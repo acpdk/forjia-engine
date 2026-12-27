@@ -32,7 +32,7 @@
 | E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |
 | E30 | A small model with millions of triangles on top of each other takes minutes with a software driver, and nothing stops it | The time depends on the graphics card; the triangles of a picture are limited | Medium | 0.3 |
 | E31 | Phones have no touch controls and no package to install. A hidden game pauses, but nothing opens the drawing surface again if the system took it away, as Android does; CI only checks that the crates without SDL compile | Computers first | Medium | 0.3 |
-| E32 | On Windows and macOS no test opens a real window or plays with the keyboard | The test uses `xdotool`, which only exists for Linux | Medium | 0.3 |
+| E32 | On Windows, macOS and Wayland no test opens a real window, plays with the keyboard or hides the game. On Wayland a hidden game pauses only if the desktop reports it, seconds later in GNOME | The test uses `xdotool`, which only works with X11 | Medium | 0.3 |
 | E34 | A slow device cannot lower the resolution of the picture | Nothing needs it with these scenes | Medium | 0.3 |
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
 | E36 | A sound list can name a `.flac` file outside its folder, with `../` or a link | Models already refuse it; the shared check is missing. The file is only decoded and played | Low | 0.2 |

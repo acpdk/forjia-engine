@@ -69,17 +69,19 @@ fn a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal() {
     assert_eq!(answer["data"]["status"], "playing", "a game without speakers goes on");
     assert!(answer["warnings"][0].as_str().unwrap().contains("no sound"), "{answer}");
 
-    // Hidden for two seconds in the middle of 120 ticks, which otherwise last one.
-    let game = play("dummy", &["--ticks", "120"]);
+    // Hidden for two seconds in the middle of 240 ticks, which otherwise last two.
     let started = Instant::now();
+    let game = play("dummy", &["--ticks", "240"]);
     xdotool(&["search", "--name", "^minimal$", "windowunmap", "--sync"]);
     thread::sleep(4 * HALF_A_SECOND);
     xdotool(&["search", "--name", "^minimal$", "windowmap", "--sync"]);
     let answer = answer_of(game);
-    assert_eq!((&answer["data"]["pauses"], &answer["data"]["tick"]), (&1.into(), &120.into()));
-    assert!(started.elapsed() > 5 * HALF_A_SECOND, "a hidden game does not go on");
+    assert_eq!((&answer["data"]["pauses"], &answer["data"]["tick"]), (&1.into(), &240.into()));
+    assert!(started.elapsed() > 7 * HALF_A_SECOND, "a hidden game does not go on");
 
+    // The system can also end a game that is hidden.
     let game = play("dummy", &[]);
+    xdotool(&["search", "--name", "^minimal$", "windowunmap", "--sync"]);
     thread::sleep(HALF_A_SECOND);
     let asked = Command::new("kill").args(["-TERM", &game.id().to_string()]).status().unwrap();
     assert!(asked.success());
