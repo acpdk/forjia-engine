@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
-use forja_schema::{Camera, Scene};
-use glam::Vec3;
+use forja_schema::{Camera, Entity, Scene, Shape};
+use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::Serialize;
@@ -36,7 +36,11 @@ pub struct Body {
     pub tags: BTreeSet<String>,
     /// Centre, in metres.
     pub position: Vec3,
-    /// Full width, height and depth, in metres.
+    /// How it is turned, always a unit quaternion.
+    pub rotation: Quat,
+    /// What it looks like.
+    pub shape: Shape,
+    /// Full width, height and depth before it turns, in metres.
     pub size: Vec3,
     /// Linear RGB from 0 to 1.
     pub color: [f32; 3],
@@ -55,15 +59,7 @@ pub struct Event {
 
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
-        let bodies = scene.entities.iter().map(|entity| {
-            let body = Body {
-                tags: entity.tags.clone(),
-                position: entity.position.into(),
-                size: entity.size.into(),
-                color: entity.color,
-            };
-            (entity.id.clone(), body)
-        });
+        let bodies = scene.entities.iter().map(|entity| (entity.id.clone(), Body::from(entity)));
         Self {
             tick: 0,
             bodies: bodies.collect(),
@@ -145,8 +141,23 @@ impl std::fmt::Display for HashError {
 
 impl std::error::Error for HashError {}
 
+impl From<&Entity> for Body {
+    fn from(entity: &Entity) -> Self {
+        let [x, y, z] = entity.rotation.map(f32::to_radians);
+        Self {
+            tags: entity.tags.clone(),
+            position: entity.position.into(),
+            rotation: Quat::from_euler(EulerRot::XYZEx, x, y, z),
+            shape: entity.shape,
+            size: entity.size.into(),
+            color: entity.color,
+        }
+    }
+}
+
 impl Body {
-    /// Whether the two boxes share space; touching sides do not count.
+    /// Whether the boxes given by `size` share space, as if neither was turned; touching sides do
+    /// not count.
     pub fn overlaps(&self, other: &Self) -> bool {
         let distance = (self.position - other.position).abs() * 2.0;
         distance.cmplt(self.size + other.size).all()
@@ -188,6 +199,8 @@ mod tests {
         Body {
             tags: BTreeSet::new(),
             position: Vec3::new(x, 0.0, 0.0),
+            rotation: Quat::IDENTITY,
+            shape: Shape::Box,
             size: Vec3::ONE,
             color: [0.0; 3],
         }
@@ -197,6 +210,33 @@ mod tests {
     fn touching_boxes_do_not_overlap() {
         assert!(body(0.0).overlaps(&body(0.99)));
         assert!(!body(0.0).overlaps(&body(1.0)));
+    }
+
+    #[test]
+    fn turns_around_x_then_y_then_z_of_the_level() {
+        let turned = |rotation: [f32; 3], point| {
+            let entity = Entity {
+                id: "a".to_string(),
+                tags: BTreeSet::new(),
+                position: [0.0; 3],
+                rotation,
+                shape: Shape::Box,
+                size: [1.0; 3],
+                color: [0.0; 3],
+            };
+            Body::from(&entity).rotation * point
+        };
+        let cases = [
+            ([90.0, 0.0, 0.0], Vec3::Y, Vec3::Z),
+            ([0.0, 90.0, 0.0], Vec3::Z, Vec3::X),
+            ([0.0, 0.0, 90.0], Vec3::X, Vec3::Y),
+            ([90.0, 90.0, 0.0], Vec3::Y, Vec3::X),
+            ([0.0, 90.0, 90.0], Vec3::Z, Vec3::Y),
+        ];
+        for (rotation, from, to) in cases {
+            let found = turned(rotation, from);
+            assert!(found.distance(to) < 1e-6, "{rotation:?}: {found}");
+        }
     }
 
     #[test]

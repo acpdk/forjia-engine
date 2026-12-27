@@ -1,4 +1,4 @@
-use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection};
+use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
 
@@ -10,15 +10,19 @@ pub struct Frame {
     /// Point of view.
     pub camera: Camera,
     /// Everything to draw.
-    pub boxes: Vec<Box3>,
+    pub items: Vec<Item>,
 }
 
-/// A box to draw.
+/// One thing to draw.
 #[derive(Clone, Copy, Debug)]
-pub struct Box3 {
+pub struct Item {
+    /// What it looks like.
+    pub shape: Shape,
     /// Centre, in metres.
     pub position: [f32; 3],
-    /// Full width, height and depth, in metres.
+    /// Unit quaternion `x, y, z, w` that turns it.
+    pub rotation: [f32; 4],
+    /// Full width, height and depth before it turns, in metres.
     pub size: [f32; 3],
     /// Linear RGB.
     pub color: [f32; 3],
@@ -41,10 +45,23 @@ impl Frame {
         to_bytes(&view_projection(&self.camera, width as f32 / height as f32).to_cols_array())
     }
 
-    /// Position, size and colour of each box, as the shader's vertex attributes expect them.
-    pub(crate) fn box_bytes(&self) -> Vec<u8> {
-        let fields = self.boxes.iter().flat_map(|item| [item.position, item.size, item.color]);
-        to_bytes(&fields.flatten().collect::<Vec<f32>>())
+    /// The boxes and then the round items, as the shader's vertex attributes expect them, and how
+    /// many there are of each.
+    pub(crate) fn item_bytes(&self) -> (Vec<u8>, u32, u32) {
+        let (boxes, round): (Vec<&Item>, Vec<&Item>) =
+            self.items.iter().partition(|item| item.shape == Shape::Box);
+        let fields: Vec<f32> = boxes.iter().chain(&round).flat_map(|item| item.fields()).collect();
+        let count = |items: &[&Item]| u32::try_from(items.len()).unwrap_or(u32::MAX);
+        (to_bytes(&fields), count(&boxes), count(&round))
+    }
+}
+
+impl Item {
+    /// Position, rotation, size, colour and whether it is round.
+    fn fields(&self) -> impl Iterator<Item = f32> {
+        let round = if self.shape == Shape::Box { 0.0 } else { 1.0 };
+        let fields = self.position.into_iter().chain(self.rotation).chain(self.size);
+        fields.chain(self.color).chain([round])
     }
 }
 

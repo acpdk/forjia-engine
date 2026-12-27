@@ -16,7 +16,7 @@ forja-platform = { path = "crates/forja-platform" }
 forja-render = { path = "crates/forja-render" }
 forja-cli = { path = "crates/forja-cli" }
 clap = { version = "4", features = ["derive"] }
-glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "serde"] }
+glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "libm", "serde"] }
 png = "0.18"
 pollster = "0.4"
 postcard = { version = "1", default-features = false, features = ["use-std"] }

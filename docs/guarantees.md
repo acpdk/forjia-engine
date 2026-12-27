@@ -15,6 +15,7 @@
 | `play` works in a real window with the keyboard, and answers when Escape or the system ends it | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
+| Items are drawn turned and with their shape | `turns_items_counter_clockwise`, `balls_and_capsules_are_round`, `turns_around_x_then_y_then_z_of_the_level` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
 Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);

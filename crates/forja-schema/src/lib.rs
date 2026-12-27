@@ -9,6 +9,7 @@ mod forces;
 mod input;
 mod parse;
 mod scene;
+mod shape;
 mod unique;
 
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
@@ -19,9 +20,10 @@ pub use input::{
 };
 pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene};
 pub use scene::{
-    Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_ENTITIES, MAX_NAME_LENGTH, MAX_TAGS,
-    NEAR_METRES, Projection, Scene,
+    Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_NAME_LENGTH,
+    MAX_TAGS, NEAR_METRES, Projection, Scene,
 };
+pub use shape::Shape;
 
 /// Version of the scene and input log formats this engine reads.
 pub const FORMAT_VERSION: u32 = 1;

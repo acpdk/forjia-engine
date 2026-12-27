@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Diagnostic;
+use crate::{Diagnostic, Shape};
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
@@ -13,6 +13,8 @@ pub const MAX_NAME_LENGTH: usize = 64;
 pub const MAX_TAGS: usize = 16;
 /// Largest coordinate and size, in metres; beyond it 32-bit floats lose the centimetres.
 pub const MAX_COORDINATE: f32 = 100_000.0;
+/// Furthest an entity may start turned around each axis, in degrees.
+pub const MAX_DEGREES: f32 = 360.0;
 /// Nothing closer to the camera is drawn.
 pub const NEAR_METRES: f32 = 0.1;
 /// Nothing further from the camera is drawn.
@@ -70,7 +72,7 @@ pub enum Projection {
     },
 }
 
-/// One thing in the level, drawn as a box.
+/// One thing in the level.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Entity {
@@ -81,11 +83,19 @@ pub struct Entity {
     #[serde(default)]
     #[schemars(length(max = MAX_TAGS), inner(regex(pattern = r"^[a-z0-9_-]{1,64}$")))]
     pub tags: BTreeSet<String>,
-    /// Centre of the box.
+    /// Its centre.
     pub position: [f32; 3],
-    /// Full width, height and depth; each above 0.
+    /// Degrees it is turned around the x, y and z axes of the level, in that order. Seen from the
+    /// positive end of the axis, a positive angle turns counter-clockwise.
+    #[serde(default)]
+    #[schemars(inner(range(min = -MAX_DEGREES, max = MAX_DEGREES)))]
+    pub rotation: [f32; 3],
+    /// What it looks like.
+    #[serde(default)]
+    pub shape: Shape,
+    /// Full width, height and depth before it turns; each above 0.
     pub size: [f32; 3],
-    /// Colour of the box.
+    /// Its colour.
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: [f32; 3],
 }
@@ -193,6 +203,14 @@ impl Entity {
         }
         check_coordinates(&format!("{path}.position"), &self.position, found);
         check_color(&format!("{path}.color"), self.color, found);
+        if !self.rotation.iter().all(|degrees| degrees.abs() <= MAX_DEGREES) {
+            found.push(Diagnostic::new(
+                "bad_rotation",
+                format!("{path}.rotation"),
+                format!("every angle must be between -{MAX_DEGREES} and {MAX_DEGREES} degrees"),
+                "Use degrees around x, y and z, such as [0, 90, 0].",
+            ));
+        }
         if !self.size.iter().all(|side| *side > 0.0 && *side <= MAX_COORDINATE) {
             found.push(Diagnostic::new(
                 "bad_size",
@@ -200,6 +218,8 @@ impl Entity {
                 format!("every side must be above 0 and at most {MAX_COORDINATE}"),
                 "Use metres, such as [1, 1, 1].",
             ));
+        } else {
+            self.shape.check_size(path, self.size, found);
         }
     }
 }

@@ -5,7 +5,7 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | Crate | Used for |
 |---|---|
 | wgpu | Graphics on Vulkan, Metal and DirectX 12 |
-| glam | Vectors and matrices, in scalar mode so results do not depend on the processor |
+| glam | Vectors and matrices, in scalar mode and with sines from the `libm` crate, so results do not depend on the processor or the system |
 | serde, serde_json, serde_path_to_error | Read and write JSON; the place of a mistake |
 | schemars | JSON Schema of the formats, from the same types |
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
