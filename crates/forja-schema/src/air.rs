@@ -41,6 +41,13 @@ pub struct Look {
     #[serde(default)]
     #[schemars(range(min = 0, max = 1))]
     pub glow: f32,
+    /// Smooths the steps at the edges of things. Pixel art keeps them in any case.
+    #[serde(default = "yes")]
+    pub smooth_edges: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn one() -> f32 {

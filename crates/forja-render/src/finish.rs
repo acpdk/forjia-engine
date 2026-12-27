@@ -17,6 +17,7 @@ pub(crate) struct Finish {
     shrink: wgpu::RenderPipeline,
     grow: wgpu::RenderPipeline,
     finish: wgpu::RenderPipeline,
+    edges: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     /// Takes the place of the spread light when there is none.
     nothing: wgpu::TextureView,
@@ -25,13 +26,14 @@ pub(crate) struct Finish {
 impl Finish {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("finish.wgsl"));
-        let pipeline = |entry_point, format, is_first: bool, blend| {
+        let edges = device.create_shader_module(wgpu::include_wgsl!("edges.wgsl"));
+        let pipeline = |shader: &wgpu::ShaderModule, entry_point, format, is_first: bool, blend| {
             let write_mask = wgpu::ColorWrites::ALL;
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
                 layout: None,
                 vertex: wgpu::VertexState {
-                    module: &shader,
+                    module: shader,
                     entry_point: None,
                     compilation_options: Default::default(),
                     buffers: &[],
@@ -40,10 +42,10 @@ impl Finish {
                 depth_stencil: None,
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
-                    module: &shader,
+                    module: shader,
                     entry_point: Some(entry_point),
                     compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("IS_FIRST", f64::from(u8::from(is_first)))],
+                        constants: if is_first { &[("IS_FIRST", 1.0)] } else { &[] },
                         ..Default::default()
                     },
                     targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask })],
@@ -65,22 +67,25 @@ impl Finish {
             ..Default::default()
         });
         Self {
-            first: pipeline("shrink", LIGHT, true, None),
-            shrink: pipeline("shrink", LIGHT, false, None),
-            grow: pipeline("grow", LIGHT, false, Some(mix)),
-            finish: pipeline("finish", COLOR, false, None),
+            first: pipeline(&shader, "shrink", LIGHT, true, None),
+            shrink: pipeline(&shader, "shrink", LIGHT, false, None),
+            grow: pipeline(&shader, "grow", LIGHT, false, Some(mix)),
+            finish: pipeline(&shader, "finish", COLOR, false, None),
+            edges: pipeline(&edges, "fragment", COLOR, false, None),
             sampler,
-            nothing: create_step(device, (1, 1)),
+            nothing: create_step(device, LIGHT, (1, 1)),
         }
     }
 
-    /// Writes `light` in `picture`, of the same size. Without a look, the light as it is.
+    /// Writes `light` in `picture`, of the same size. Without a look, the light as it is. With
+    /// `keeps_pixels` edges are never smoothed.
     pub(crate) fn apply(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         look: Option<&Look>,
         (light, picture): (&wgpu::TextureView, &wgpu::Texture),
+        keeps_pixels: bool,
     ) {
         let size = (picture.width(), picture.height());
         let spread = look.filter(|look| look.glow > 0.0);
@@ -99,7 +104,12 @@ impl Finish {
             (3, numbers.as_entire_binding()),
         ];
         let target = picture.create_view(&Default::default());
-        fill(device, encoder, &self.finish, &entries, (&target, 0.0));
+        if keeps_pixels || !look.is_some_and(|look| look.smooth_edges) {
+            return fill(device, encoder, &self.finish, &entries, (&target, 0.0));
+        }
+        let stepped = create_step(device, COLOR, size);
+        fill(device, encoder, &self.finish, &entries, (&stepped, 0.0));
+        fill(device, encoder, &self.edges, &self.source(&stepped), (&target, 0.0));
     }
 
     /// The light around everything, at half the size. Nothing when the picture is too small.
@@ -116,7 +126,7 @@ impl Finish {
                 break;
             }
             (width, height) = (width / 2, height / 2);
-            let half = create_step(device, (width, height));
+            let half = create_step(device, LIGHT, (width, height));
             let pipeline = if steps.is_empty() { &self.first } else { &self.shrink };
             let source = self.source(steps.last().unwrap_or(light));
             fill(device, encoder, pipeline, &source, (&half, 0.0));
@@ -177,14 +187,18 @@ fn fill(
     pass.draw(0..3, 0..1);
 }
 
-fn create_step(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::TextureView {
+fn create_step(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    (width, height): (u32, u32),
+) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("glow"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: LIGHT,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,

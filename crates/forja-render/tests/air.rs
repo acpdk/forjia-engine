@@ -6,7 +6,7 @@
 
 use forja_assets::{Material, Mesh, Model, Texture, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
-use forja_schema::{Animation, Camera, Fog, Look, Projection, Shape, Sheet, Sprite, Sun};
+use forja_schema::{Animation, Camera, Fog, Look, Pixels, Projection, Shape, Sheet, Sprite, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 64;
@@ -50,6 +50,12 @@ fn byte(light: f32) -> u8 {
     let srgb =
         if light < 0.003_130_8 { light * 12.92 } else { 1.055 * light.powf(1.0 / 2.4) - 0.055 };
     (srgb * 255.0).round() as u8
+}
+
+/// The amount of light of a byte.
+fn to_light(byte: u8) -> f32 {
+    let srgb = f32::from(byte) / 255.0;
+    if srgb < 0.040_45 { srgb / 12.92 } else { ((srgb + 0.055) / 1.055).powf(2.4) }
 }
 
 fn assert_near(found: [u8; 3], expected: [f32; 3], what: &str) {
@@ -144,7 +150,7 @@ fn a_look_keeps_the_shape_of_what_is_brighter_than_white() {
         frame.look = look;
         center(&frame)
     };
-    let look = |exposure| Some(Look { exposure, glow: 0.0 });
+    let look = |exposure| Some(Look { exposure, glow: 0.0, smooth_edges: false });
     assert_eq!(shown(4.0, None), [255; 3]);
     let (dim, bright) = (shown(1.0, look(1.0)), shown(4.0, look(1.0)));
     assert!(dim[0] < bright[0] && dim[2] < bright[2], "{dim:?} {bright:?}");
@@ -157,7 +163,7 @@ fn a_look_keeps_the_shape_of_what_is_brighter_than_white() {
 #[test]
 fn glow_spreads_the_light_evenly_around_bright_things() {
     let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 0.5)], [20.0; 3]);
-    frame.look = Some(Look { exposure: 1.0, glow: 0.0 });
+    frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges: false });
     let middle = SIDE / 2;
     let sides = |image: &Image, far: u32| {
         [(far, 0), (0, far)].map(|(x, y)| {
@@ -167,7 +173,7 @@ fn glow_spreads_the_light_evenly_around_bright_things() {
     };
     let none = draw_with(&Art::default(), &frame, SIDE);
     assert_eq!(sides(&none, 8), [[0; 2]; 2]);
-    frame.look = Some(Look { exposure: 1.0, glow: 0.1 });
+    frame.look = Some(Look { exposure: 1.0, glow: 0.1, smooth_edges: false });
     let image = draw_with(&Art::default(), &frame, SIDE);
     let (near, far) = (sides(&image, 8), sides(&image, 20));
     let (first, second) = (near[0][0], far[0][0]);
@@ -179,4 +185,51 @@ fn glow_spreads_the_light_evenly_around_bright_things() {
     for side in [1, 3, 5] {
         assert_eq!(draw_with(&Art::default(), &frame, side).width, side);
     }
+}
+
+#[test]
+fn a_look_smooths_edges_and_keeps_the_rest() {
+    let mut leaning = wall([0.0, 0.0, -2.0], 2.0);
+    leaning.rotation = Quat::from_rotation_z(0.15).to_array();
+    let mut frame = ahead(vec![leaning], [0.5; 3]);
+    let mut shades = |smooth_edges, art: &Art| {
+        frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges });
+        let image = draw_with(art, &frame, SIDE);
+        let inside = pixel(&image, SIDE / 2, SIDE / 2);
+        let outside = pixel(&image, 2, 2);
+        let between = image.rgba.chunks(4).filter(|it| it[0] != inside[0] && it[0] != 0).count();
+        (inside, outside, between)
+    };
+    let (inside, outside, between) = shades(false, &Art::default());
+    assert_eq!((outside, between), ([0; 3], 0));
+    let smooth = shades(true, &Art::default());
+    assert_eq!((smooth.0, smooth.1), (inside, outside));
+    // Its four sides are 32 pixels long, and one or two pixels wide where they are smoothed.
+    assert!((60..260).contains(&smooth.2), "{}", smooth.2);
+    let pixels = Pixels { width: SIDE, height: SIDE, palette: Vec::new() };
+    assert_eq!(shades(true, &Art { pixels: Some(pixels), ..Art::default() }).2, 0, "pixel art");
+}
+
+#[test]
+fn a_smooth_edge_covers_as_much_as_the_real_one() {
+    // An edge that goes down one pixel every eight: each pixel of a step is a little darker.
+    let mut leaning = wall([0.0, -10.0, -2.0], 20.0);
+    leaning.rotation = Quat::from_rotation_z(-(0.125_f32).atan()).to_array();
+    leaning.position = [-10.0 * 0.124, -10.0 * 0.992, -2.0];
+    let mut frame = ahead(vec![leaning], [0.5; 3]);
+    let mut column_sums = |smooth_edges| {
+        frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges });
+        let image = draw_with(&Art::default(), &frame, SIDE);
+        let full = to_light(pixel(&image, SIDE / 2, SIDE - 4)[0]);
+        let sum = |x| (0..SIDE).map(|y| to_light(pixel(&image, x, y)[0]) / full).sum::<f32>();
+        (16..48).map(sum).collect::<Vec<f32>>()
+    };
+    // How far the height of the edge is from a straight line, at most.
+    let error = |sums: Vec<f32>| {
+        let mean = sums.iter().sum::<f32>() / sums.len() as f32;
+        let line = |x: usize| mean - (x as f32 - 15.5) / 8.0;
+        sums.iter().enumerate().map(|(x, sum)| (sum - line(x)).abs()).fold(0.0, f32::max)
+    };
+    let (rough, smooth) = (error(column_sums(false)), error(column_sums(true)));
+    assert!(rough > 0.4 && smooth < 0.25, "{rough} {smooth}");
 }

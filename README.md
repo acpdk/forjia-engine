@@ -90,6 +90,8 @@ A scene names its models and an entity uses one by its name:
   light around bright things, and what is brighter than white keeps its shape and colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
   which is what pixel art usually wants.
+- `look` also smooths the steps at the edges of things, except in pixel art. `"smooth_edges": false`
+  turns it off, for flat drawings whose pixels should stay sharp.
 - Rules may change `world.fog` and `world.look` too.
 
 ## Pixel art

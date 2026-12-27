@@ -61,7 +61,8 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Animation | Bones, computed in the vertex shader | Works everywhere |
 | Final image (done, except colour) | Bloom by mipmaps, exposure, one tone curve and colour, joined in one pass | Fewer trips to memory [1]. The glow halves the light up to 6 times with 13 samples and adds it back smoothed [17]. The curve is PBR Neutral, by Khronos, which keeps the colours that the agent wrote [18] |
 | Simple fog (done) | Thicker with distance, and thinner upwards, computed exactly for each pixel | It needs no more passes; the fog of step 3 is lit |
-| Edges and size | Temporal smoothing and enlargement, starting from Arm ASR | MIT licence, made from FSR 2 for phones [4]. It has to be translated to WGSL |
+| Edges (done) | One pass over the finished picture, as FXAA 3.11 of NVIDIA [19] | It is cheap, works with any way of drawing, and one picture alone is already smooth, so that `capture` shows what the player sees |
+| Edges in movement, and size | Temporal smoothing and enlargement, starting from Arm ASR | MIT licence, made from FSR 2 for phones [4]. It has to be translated to WGSL |
 
 | Shine without sparkle | Rougher small copies of each texture, and more roughness where the surface curves within a pixel | Valve's answer to shine that flickers on detailed models [10]. It costs a few instructions and leaves less work to the temporal smoothing |
 | Text and icons | Distance fields | Valve's method: one small texture stays sharp at any size [11] |
@@ -121,3 +122,4 @@ stays out for now.
 16. Crytek, [Voxel-Based Global Illumination](https://cryengine.com/docs/static/engines/cryengine-5/categories/23756816/pages/25535599).
 17. Jorge Jimenez, [Next Generation Post Processing in Call of Duty: Advanced Warfare](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/), SIGGRAPH 2014.
 18. Khronos, [PBR Neutral tone mapper](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral).
+19. Timothy Lottes, [FXAA](https://developer.download.nvidia.com/assets/gamedev/files/sdk/11/FXAA_WhitePaper.pdf), NVIDIA, 2009.

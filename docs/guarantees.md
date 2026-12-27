@@ -42,6 +42,7 @@
 | A surface does not shade itself, and shadows do not shake when the camera moves or turns | `a_surface_does_not_shade_itself`, `the_shadows_do_not_shake_when_the_camera_moves_or_turns`, `the_maps_cover_what_is_seen_from_fine_to_coarse` |
 | Fog hides boxes, models and sprites by their distance, and is thinner upwards when asked | `fog_hides_what_is_far_and_nothing_without_it`, `fog_with_a_height_is_thinner_upwards`, `fog_covers_models_and_sprites_too`, `capture_shows_the_fog_and_the_look_of_the_scene` |
 | With a look, light brighter than white keeps its shape and glows evenly; without it, nothing changes | `a_look_keeps_the_shape_of_what_is_brighter_than_white`, `glow_spreads_the_light_evenly_around_bright_things` |
+| With a look, edges are smoothed in the place of the real edge, and pixel art keeps its pixels | `a_look_smooths_edges_and_keeps_the_rest`, `a_smooth_edge_covers_as_much_as_the_real_one` |
 | In pixel art, every pixel becomes a square of whole pixels, with bars around | `each_pixel_grows_to_a_square_with_bars_around`, `a_picture_grows_by_a_whole_number_and_stays_in_the_middle` |
 | Sprites keep their exact pixels and do not shake when the camera moves | `a_sprite_shows_its_exact_pixels_and_what_is_behind_its_holes`, `a_sprite_always_takes_whole_pixels_and_does_not_shake_when_the_camera_moves` |
 | Animations follow the tick, and maps draw each tile in its place | `an_animation_follows_the_tick`, `a_map_draws_each_tile_in_its_place`, `capture_shows_the_sprites_and_maps_that_the_rules_change` |

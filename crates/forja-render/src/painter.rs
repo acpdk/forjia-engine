@@ -170,7 +170,14 @@ impl Painter {
         pass.set_bind_group(0, &views.picture, &[]);
         self.draw_all(&mut pass, Stage::Picture, &things);
         drop(pass);
-        self.finish.apply(&self.device, encoder, frame.look.as_ref(), (&light, picture));
+        let look = frame.look.as_ref();
+        self.finish.apply(
+            &self.device,
+            encoder,
+            look,
+            (&light, picture),
+            self.small_size.is_some(),
+        );
     }
 
     /// Draws what the sun sees in each map, two by two in one texture.
