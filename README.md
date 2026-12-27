@@ -141,6 +141,9 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.
+- `look` with `"drawn": true` makes things look drawn: light falls in steps, shadows end in a line, a
+  dark line goes around what is in front, and models with bones have a bright edge that tells them
+  from what is behind. It looks best with plain colours; photographs keep their detail.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 
 ## Text

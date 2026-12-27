@@ -65,6 +65,10 @@ pub struct Look {
     #[serde(default = "one")]
     #[schemars(range(min = MIN_CONTRAST, max = MAX_CONTRAST))]
     pub contrast: f32,
+    /// Makes things look drawn: light falls in steps, shadows end in a line, a dark line goes
+    /// around what is in front, and models with bones have a bright edge. It looks best with plain colours.
+    #[serde(default)]
+    pub drawn: bool,
 }
 
 impl Default for Look {
@@ -77,6 +81,7 @@ impl Default for Look {
             tint: white(),
             saturation: one(),
             contrast: one(),
+            drawn: false,
         }
     }
 }

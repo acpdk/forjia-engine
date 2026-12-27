@@ -9,6 +9,7 @@ mod error;
 mod finish;
 mod frame;
 mod grid;
+mod ink;
 mod items;
 mod kept;
 mod lamp_shadows;

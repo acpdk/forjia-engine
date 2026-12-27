@@ -28,6 +28,8 @@ struct Corner {
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
     @location(4) tint: vec3f,
+    // 1 for models with bones.
+    @location(5) @interpolate(flat) is_figure: f32,
 }
 
 // Light a surface that is not metal reflects when seen from the front.
@@ -66,7 +68,9 @@ fn vertex_with_bones(in: Vertex, place: Place, hold: Hold) -> Corner {
     var posed = in;
     posed.position = vec4f(in.position, 1) * pose;
     posed.normal = turn_normal(in.normal, pose);
-    return corner_of(posed, place);
+    var out = corner_of(posed, place);
+    out.is_figure = 1;
+    return out;
 }
 
 // Turns the relief of the texture to the surface, whose directions come from how the place and
@@ -110,6 +114,14 @@ fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
     return reflection * (-1.04 * a + r.z) + 1.04 * a + r.w;
 }
 
+// The bright edge of a figure in a drawing, which tells it from what is behind: the light from above
+// where the surface turns away from the eye, as in Team Fortress 2.
+fn edge_light(place: vec3f, normal: vec3f, eye: vec3f) -> vec3f {
+    let turned = 1 - saturate(dot(normal, eye));
+    let edge = smoothstep(0.55, 0.75, turned) * saturate(normal.y * 0.5 + 0.5);
+    return light_around(place, vec3f(0, 1, 0)) * edge * 0.6;
+}
+
 fn seen(in: Corner, is_front: bool) -> Seen {
     let metal_rough = textureSample(metal_rough_texture, metal_rough_sampler, in.uv);
     let relief = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2 - 1;
@@ -128,7 +140,8 @@ fn seen(in: Corner, is_front: bool) -> Seen {
         return Seen(vec4f(through_fog(base.rgb, in.world), alpha), vec4f(0, 0, 0, alpha));
     }
 
-    var normal = select(surface_normal, bumped, material.relief != 0);
+    // In a drawing the relief would break the steps of the light into noise.
+    var normal = select(surface_normal, bumped, material.relief != 0 && view.style.x == 0);
     if !is_front { normal = -normal; }
     let metallic = saturate(material.metallic * metal_rough.b);
     let roughness = clamp(material.roughness * metal_rough.g, MIN_ROUGHNESS, 1.0);
@@ -155,6 +168,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
             + highlight(normal, eye, ray.toward, roughness, reflection);
         lit += sent * ray.light;
     }
+    if view.style.x * in.is_figure > 0 { lit += edge_light(in.world, normal, eye); }
     let whole = lit + glow * material.emissive.rgb * in.tint;
     return seen_in_room(vec4f(through_fog(whole, in.world), alpha), (matt + shine) * open, in.world);
 }
