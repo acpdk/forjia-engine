@@ -10,6 +10,6 @@ mod picture;
 mod window;
 
 pub use error::RenderError;
-pub use frame::{Box3, Frame, Image};
+pub use frame::{Frame, Image, Item};
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;
