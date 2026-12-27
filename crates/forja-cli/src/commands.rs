@@ -466,23 +466,34 @@ mod tests {
     }
 
     #[test]
-    fn capture_shows_the_fog_the_look_and_the_effects_of_the_scene() {
+    fn capture_shows_what_is_around_the_things_of_the_scene() {
         let scene = |extra: &str, of_hero: &str| {
             format!(
                 r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], {extra},
+                "sun": {{"direction": [0, 0, 1], "color": [0, 0, 0], "ambient": [0, 0, 0]}},
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 2}}}},
                 "entities": [{{"id": "hero", "position": [0, 0, 0], "size": [9, 9, 1],
-                              "color": [0, 0, 0]{of_hero}}}]}}"#
+                              "color": [1, 1, 1]{of_hero}}}]}}"#
             )
         };
         let effect = |start: u32| format!(r#", "emitter": {{"effect": "dark", "start": {start}}}"#);
         let dark = r#""effects": {"dark": {"count": 1000, "life": 9, "once": true, "size": [9, 9],
                       "color": [[0.1, 0.1, 0.1], [0.1, 0.1, 0.1]], "opacity": [1, 1]}}"#;
+        // A second entity behind the camera.
+        let lamp = r#"}, {"id": "torch", "position": [0, 0, 20], "size": [1, 1, 1],
+                      "color": [1, 1, 1], "lamp": {"color": [100, 100, 100], "reach": 100}"#
+            .to_string();
+        let nothing = "[0, 0, 0]";
+        let dark_sky = format!(
+            r#""sky": {{"top": {nothing}, "horizon": {nothing}, "ground": {nothing}}}, {dark}"#
+        );
         for (extra, of_hero, expected) in [
-            // The hero is not drawn: only what comes out of it, as black as it is, when it starts.
-            (dark, effect(1), 0..1),
+            // The hero is not drawn: only what comes out of it, when it starts.
+            (dark, effect(1), 85..95),
             (dark, effect(2), 255..256),
+            (&dark_sky, effect(2), 0..1),
+            (dark, lamp, 120..150),
             (r#""fog": {"visibility": 1000}"#, String::new(), 29..34),
             (r#""fog": {"visibility": 0.5}"#, String::new(), 255..256),
             (r#""fog": {"visibility": 0.5}, "look": {"exposure": 0}"#, String::new(), 0..1),

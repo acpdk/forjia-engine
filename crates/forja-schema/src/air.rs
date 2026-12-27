@@ -16,7 +16,7 @@ pub struct Fog {
     /// Metres at which almost nothing is seen: 5 % of a thing and 95 % of the fog.
     #[schemars(range(min = MIN_FOG_METRES, max = MAX_COORDINATE))]
     pub visibility: f32,
-    /// Its colour. Without it, the one of `background`, so that far things disappear in it.
+    /// Its colour. Without it, the one of the horizon of the `sky`, or `background`, so that far things disappear in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: Option<[f32; 3]>,
@@ -44,6 +44,9 @@ pub struct Look {
     /// Smooths the steps at the edges of things. Pixel art keeps them in any case.
     #[serde(default = "yes")]
     pub smooth_edges: bool,
+    /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
+    #[serde(default = "yes")]
+    pub contact_shade: bool,
 }
 
 fn yes() -> bool {

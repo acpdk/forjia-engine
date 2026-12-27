@@ -1,5 +1,7 @@
 use forja_core::{Game, Status, World};
-use forja_render::{Frame, Item, PlacedEffect, PlacedMap, PlacedModel, PlacedSprite, RenderError};
+use forja_render::{
+    Frame, Item, PlacedEffect, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite, RenderError,
+};
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -50,6 +52,7 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
 pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let mut frame = Frame::new(world.camera.clone(), world.background);
     frame.sun = world.sun.clone();
+    frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
     for (id, body) in &world.bodies {
@@ -60,6 +63,9 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             size: body.size.into(),
             color: body.color,
         };
+        if let Some(lamp) = body.lamp.clone() {
+            frame.lamps.push(PlacedLamp { lamp, item });
+        }
         if let Some(emitter) = body.emitter.clone() {
             // FNV-1a of the name.
             let seed = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
@@ -73,7 +79,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {
             frame.maps.push(PlacedMap { map, item });
-        } else if body.emitter.is_none() {
+        } else if body.emitter.is_none() && body.lamp.is_none() {
             frame.items.push(item);
         }
     }

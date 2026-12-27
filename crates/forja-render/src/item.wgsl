@@ -41,7 +41,9 @@ fn vertex(
 
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4f {
-    let light = view.ambient.rgb + sun_on(in.world, normalize(in.normal));
+    let normal = normalize(in.normal);
+    let light = light_around(normal) * contact_at(in.clip) + sun_on(in.world, normal)
+        + lamps_on(in.clip, in.world, normal);
     return vec4f(through_fog(in.color * light, in.world), 1);
 }
 

@@ -7,9 +7,10 @@ use wgpu::util::DeviceExt;
 
 use crate::error::gpu;
 use crate::frame::to_bytes;
+use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::Materials;
 use crate::view::{Stage, Views};
-use crate::{Frame, Item, PlacedModel, RenderError};
+use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError};
 
 /// Most triangles of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
@@ -63,6 +64,8 @@ pub(crate) struct Prepared<'a> {
     solid: Vec<(&'a Loaded, Range<u32>)>,
     /// One by one from the farthest to the nearest, so that each shows what is behind.
     see_through: Vec<(&'a Loaded, Range<u32>)>,
+    /// Middle and radius of the ball around each place.
+    balls: Vec<(Vec3, f32)>,
 }
 
 impl Models {
@@ -90,7 +93,7 @@ impl Models {
         let source = concat!(include_str!("place.wgsl"), include_str!("model.wgsl"));
         let shader = Stage::compile(device, "models", source);
         let mut pipelines = BTreeMap::new();
-        for stage in [Stage::Picture, Stage::Shadows] {
+        for stage in [Stage::Picture, Stage::Depth, Stage::Shadows] {
             for number in 0..8 {
                 let is_set = |bit| number & bit != 0;
                 let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
@@ -136,10 +139,32 @@ impl Models {
             parts = parts.saturating_add(loaded.parts.len() as u64);
             bones = bones.saturating_add(loaded.rig.as_ref().map_or(0, Rig::size) as u64);
         }
+        // Each lamp with shadows draws again what is near it, for each of its sides.
+        let mut of_lamps: Vec<(u64, u64)> = frame
+            .lamps
+            .iter()
+            .filter(|it| it.lamp.shadows)
+            .map(|it| self.work_near(frame, it))
+            .collect();
+        of_lamps.sort_unstable_by(|a, b| b.cmp(a));
+        for (more_triangles, more_parts) in of_lamps.into_iter().take(MAX_SHADOWS) {
+            triangles = triangles.saturating_add(more_triangles.saturating_mul(FACES as u64));
+            parts = parts.saturating_add(more_parts.saturating_mul(FACES as u64));
+        }
         let is_too_much = triangles > MAX_PICTURE_TRIANGLES
             || parts > MAX_PICTURE_PARTS
             || bones > MAX_PICTURE_BONES;
         if is_too_much { Err(RenderError::TooMuch) } else { Ok(()) }
+    }
+
+    /// Triangles and materials of what a lamp reaches.
+    fn work_near(&self, frame: &Frame, PlacedLamp { lamp, item }: &PlacedLamp) -> (u64, u64) {
+        let ball = (item.position.into(), lamp.reach);
+        let near = frame.models.iter().filter(|it| do_touch(ball_of(it), ball));
+        near.filter_map(|it| self.loaded.get(&it.model)).fold((0, 0), |(triangles, parts), it| {
+            let more = it.parts.len() as u64;
+            (triangles.saturating_add(it.triangles), parts.saturating_add(more))
+        })
     }
 
     /// The models that are not loaded.
@@ -166,6 +191,7 @@ impl Models {
             by_model.entry(&placed.model).or_default().push(placed);
         }
         let mut bytes = Vec::new();
+        let mut balls = Vec::new();
         // An empty buffer cannot be bound, so there is always one bone.
         let mut bones = bone_bytes(&[Mat4::IDENTITY]);
         let mut bone_count = 1_u32;
@@ -176,6 +202,7 @@ impl Models {
             let first = next;
             for placed in places {
                 bytes.extend(place_bytes(placed, loaded));
+                balls.push(ball_of(placed));
                 bytes.extend(bone_count.to_le_bytes());
                 if let Some(rig) = &loaded.rig {
                     let pose = pose_of(rig, placed, frame);
@@ -208,15 +235,17 @@ impl Models {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: bones.as_entire_binding() }],
         });
         let see_through = see_through.into_iter().map(|(_, loaded, place)| (loaded, place));
-        Prepared { places, bones, solid, see_through: see_through.collect() }
+        Prepared { places, bones, solid, see_through: see_through.collect(), balls }
     }
 
-    /// The first group of bindings is already there. See-through parts cast no shadow.
+    /// The first group of bindings is already there. See-through parts cast no shadow. With a ball,
+    /// only the models that touch it.
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
         prepared: &Prepared<'_>,
+        within: Option<(Vec3, f32)>,
     ) {
         if prepared.solid.is_empty() {
             return;
@@ -238,11 +267,34 @@ impl Models {
                         pass.set_vertex_buffer(2, holds.slice(..));
                     }
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..part.count, 0, places.clone());
+                    let Some(ball) = within else {
+                        pass.draw_indexed(0..part.count, 0, places.clone());
+                        continue;
+                    };
+                    for place in places.clone().filter(|it| prepared.touches(*it, ball)) {
+                        pass.draw_indexed(0..part.count, 0, place..place.saturating_add(1));
+                    }
                 }
             }
         }
     }
+}
+
+impl Prepared<'_> {
+    fn touches(&self, place: u32, ball: (Vec3, f32)) -> bool {
+        self.balls.get(place as usize).is_some_and(|it| do_touch(*it, ball))
+    }
+}
+
+fn ball_of(placed: &PlacedModel) -> (Vec3, f32) {
+    let across = Vec3::from(placed.item.size).length();
+    // What moves may stretch out of its box.
+    let radius = if placed.animation.is_some() { across } else { across / 2.0 };
+    (placed.item.position.into(), radius)
+}
+
+fn do_touch(a: (Vec3, f32), b: (Vec3, f32)) -> bool {
+    a.0.distance(b.0) <= a.1 + b.1
 }
 
 impl Loaded {

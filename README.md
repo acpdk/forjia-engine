@@ -101,22 +101,35 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   sprites without `relief`, which keep their own colours. `"shadows": false` turns them off.
 - There is nothing to adjust: the engine fits the shadows to what the camera sees.
 - Rules may move `world.sun`, for a day that passes.
+- Any entity gives light with `lamp`: `"lamp": {"color": [9, 3.6, 1.1], "reach": 14}`. `color` is its
+  light one metre away, and at `reach` metres nothing is left. Up to 128 light one picture, the
+  nearest to the camera. Rules change `body.lamp`, to make a fire shake. Without `model`, `sprite` or
+  `map`, the entity itself is not drawn.
+- `"shadows": true` in a `lamp` makes things stop its light, except what is inside the box of its
+  entity, such as the glass of a lantern. Each one draws the scene around it six times more, so give
+  them to the few that matter: up to 16 in one picture, finer when the level has 4 or fewer.
 
 ```json
+"sky": {"top": [0.16, 0.36, 0.85], "horizon": [0.62, 0.74, 0.9], "ground": [0.3, 0.27, 0.23]},
 "fog": {"visibility": 80, "height": 6, "color": [0.5, 0.6, 0.75]},
 "look": {"exposure": 1.1, "glow": 0.05}
 ```
 
+- `sky` surrounds the level instead of `background`, and takes the place of `ambient`: each side of a
+  thing receives the light of what it looks at, and metal reflects it. The sun is seen in it. Give
+  `ground` the colour of the floor. Without perspective it is one colour.
 - `fog` hides what is far: at `visibility` metres almost nothing is seen. Without `color` it has the
-  one of `background`, and far things disappear in it. With `height` it stays near the ground (`y` = 0)
-  and gets thinner upwards. It does not cover the background, which has no distance.
+  one of the horizon of the `sky`, or `background`, and far things disappear in it. With `height` it stays near the ground (`y` = 0)
+  and gets thinner upwards. It does not cover the sky or the background, which has no distance.
 - `look` treats light as a camera does: `exposure` makes everything brighter or darker, `glow` spreads
   light around bright things, and what is brighter than white keeps its shape and colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
   which is what pixel art usually wants.
 - `look` also smooths the steps at the edges of things, except in pixel art. `"smooth_edges": false`
   turns it off, for flat drawings whose pixels should stay sharp.
-- Rules may change `world.fog` and `world.look` too.
+- `look` darkens corners and what is under things, where less light from all sides arrives, except in
+  pixel art. `"contact_shade": false` turns it off.
+- Rules may change `world.sky`, `world.fog` and `world.look` too.
 
 ## Particles
 
