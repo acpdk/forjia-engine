@@ -61,6 +61,19 @@ pub struct Platform {
     has_focus: bool,
 }
 
+/// SDL's name for the screen system of each platform.
+const DRIVERS_WITH_WINDOWS: &[&str] = if cfg!(target_os = "windows") {
+    &["windows"]
+} else if cfg!(target_os = "macos") {
+    &["cocoa"]
+} else if cfg!(target_os = "ios") {
+    &["uikit"]
+} else if cfg!(target_os = "android") {
+    &["android"]
+} else {
+    &["x11", "wayland"]
+};
+
 impl Platform {
     /// Starts SDL and opens every device already connected. It needs no screen.
     ///
@@ -99,9 +112,9 @@ impl Platform {
             return Err(PlatformError("the window is already open".to_string()));
         }
         let video = self.sdl.video().map_err(failure)?;
-        // Sdl3 panics when it is asked for the handles of the other drivers.
+        // Asked for the handles of any other driver, sdl3 panics or makes one from a null address.
         let driver = video.current_video_driver();
-        if cfg!(all(unix, not(target_vendor = "apple"))) && !["x11", "wayland"].contains(&driver) {
+        if !DRIVERS_WITH_WINDOWS.contains(&driver) {
             return Err(PlatformError(format!("SDL's `{driver}` driver has no window to draw in")));
         }
         let mut builder = video.window(&options.title, options.size.0, options.size.1);
