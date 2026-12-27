@@ -173,7 +173,11 @@ Both builds play the same: the tests compare the same recorded result in each.
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |
 
 How the parts fit and why: [docs/architecture.md](docs/architecture.md). Systems and graphics rules:
-[docs/platforms.md](docs/platforms.md).
+[docs/platforms.md](docs/platforms.md). What every change keeps, the security model and the checks:
+[docs/FOUNDATIONS.md](docs/FOUNDATIONS.md).
+
+To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities as
+[SECURITY.md](SECURITY.md) says.
 
 ## License
 

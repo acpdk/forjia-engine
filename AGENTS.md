@@ -1,7 +1,7 @@
 # Working on ForjIA Engine
 
 - **No personal data**: no names, emails, user names, machine names, home paths or keys in code,
-  docs, tests or commits.
+  docs, tests or commits, except the `Signed-off-by` line.
 - **English only**, written for an AI agent to read: explicit, literal, one meaning per sentence.
 - **Before a PR**: `sh scripts/ci.sh fast` passes; `sh scripts/ci.sh full` when you touch the
   simulation or a build profile.
@@ -16,4 +16,6 @@
 - **A game looks the same everywhere**: `forja-render` follows [docs/platforms.md](docs/platforms.md).
   Nothing of one maker, and no optional feature of wgpu in the universal level.
 - **Formats only grow**: a new field is optional; changing or removing one needs a new `format`.
+- **A pull request** has one goal, fills in the template, and at least one of its commits carries the
+  `Signed-off-by` line of the maintainer ([CONTRIBUTING.md](CONTRIBUTING.md)); `ci-fast` checks it.
 - New debt goes in `docs/debt.md`; a new promise goes in `docs/guarantees.md` with its test.

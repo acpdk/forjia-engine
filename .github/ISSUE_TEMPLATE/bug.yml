@@ -1,0 +1,32 @@
+name: Bug report
+description: A command, a game or a picture does something wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For security issues, do not use this form. Report them privately from the Security tab.
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The commit you tested (`git rev-parse HEAD`).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: The command, with the scene and the input log it reads.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what you expected
+      description: Paste the JSON answer if there is one, without private details such as local paths.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System, processor and graphics card
