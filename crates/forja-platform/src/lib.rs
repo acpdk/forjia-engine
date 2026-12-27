@@ -6,8 +6,10 @@
 
 mod control;
 mod device;
+mod haptics;
 mod map;
 mod platform;
+mod pulse;
 mod state;
 mod surface;
 

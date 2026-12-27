@@ -8,7 +8,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 
 - Done: a window and every input device through SDL3, bindings in a text file, analogue inputs in the
   input log, input read right before the tick that uses it.
-- Force feedback for wheels: constant force, spring, damper and friction, not only rumble.
+- Done: force feedback for wheels (push, spring, damper and friction) and rumble for gamepads.
 - The delay from input to picture, measured and reported.
 - What a person played, saved as an input log.
 - glTF models, PNG textures, text on screen and sound.

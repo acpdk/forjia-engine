@@ -5,6 +5,7 @@
 
 mod bindings;
 mod diagnostic;
+mod forces;
 mod input;
 mod parse;
 mod scene;
@@ -12,6 +13,7 @@ mod unique;
 
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
+pub use forces::Forces;
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
 };

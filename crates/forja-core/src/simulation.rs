@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use forja_schema::{Controls, Diagnostic, InputFrame, InputLog, Scene};
+use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene};
 use serde::Serialize;
 
 use crate::{HashError, MAX_TICKS_PER_SECOND, World};
@@ -29,6 +29,12 @@ pub trait Game {
     fn start(&self, scene: &Scene) -> Self::State;
     /// Advances the game by one tick with what the player does in it.
     fn step(&self, world: &mut World<Self::State>, input: &Input<Self>);
+    /// What the player should feel in the hands now. Nothing unless the game says otherwise.
+    /// A force lasts half a second, so below 5 ticks per second it comes and goes.
+    fn forces(&self, _world: &World<Self::State>) -> Forces {
+        Forces::default()
+    }
+
     /// Whether the game goes on.
     fn status(&self, world: &World<Self::State>) -> Status;
 }
@@ -104,6 +110,14 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.game.status(&self.world)
     }
 
+    /// What the player should feel now; nothing once the game has ended.
+    pub fn forces(&self) -> Forces {
+        match self.status() {
+            Status::Playing => self.game.forces(&self.world).scaled(1.0),
+            Status::Won | Status::Lost => Forces::default(),
+        }
+    }
+
     /// Plays one tick. Returns false, and changes nothing, once the game has ended.
     pub fn step(&mut self, input: &Input<G>) -> bool {
         let goes_on = self.status() == Status::Playing;
@@ -142,6 +156,11 @@ impl<'a, G: Game> Replay<'a, G> {
     /// Whether the game goes on.
     pub fn status(&self) -> Status {
         self.simulation.status()
+    }
+
+    /// What the player should feel now; nothing once the game has ended.
+    pub fn forces(&self) -> Forces {
+        self.simulation.forces()
     }
 
     /// Plays one tick. Returns false, and changes nothing, once the game or the log has ended.
