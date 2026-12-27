@@ -1,5 +1,5 @@
 use forja_schema::{
-    Camera, Emitter, FAR_METRES, Fog, Look, NEAR_METRES, Projection, Shape, Sprite, Sun,
+    Camera, Emitter, FAR_METRES, Fog, Lamp, Look, NEAR_METRES, Projection, Shape, Sky, Sprite, Sun,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -13,6 +13,8 @@ pub struct Frame {
     pub camera: Camera,
     /// The light.
     pub sun: Sun,
+    /// What surrounds everything, instead of `background`.
+    pub sky: Option<Sky>,
     /// The air.
     pub fog: Option<Fog>,
     /// How the light becomes a picture.
@@ -25,6 +27,8 @@ pub struct Frame {
     pub sprites: Vec<PlacedSprite>,
     /// Every tile map to draw.
     pub maps: Vec<PlacedMap>,
+    /// Every light besides the sun.
+    pub lamps: Vec<PlacedLamp>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
     /// Tick of the game, which says the cell of each animation and where each particle is.
@@ -48,6 +52,15 @@ pub struct PlacedMap {
     /// Its name when it was loaded. Without a map of that name the item is drawn.
     pub map: String,
     /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
+}
+
+/// A light, in the middle of an item.
+#[derive(Clone, Debug)]
+pub struct PlacedLamp {
+    /// Its light.
+    pub lamp: Lamp,
+    /// Where it is. Nothing inside its box casts a shadow of this light.
     pub item: Item,
 }
 
@@ -104,12 +117,14 @@ impl Frame {
             background,
             camera,
             sun: Sun::default(),
+            sky: None,
             fog: None,
             look: None,
             items: Vec::new(),
             models: Vec::new(),
             sprites: Vec::new(),
             maps: Vec::new(),
+            lamps: Vec::new(),
             effects: Vec::new(),
             tick: 0,
             tick_seconds: 0.0,

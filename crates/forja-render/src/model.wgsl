@@ -92,6 +92,13 @@ fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection
     return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
 }
 
+// How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
+fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
+    let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
+    return reflection * (-1.04 * a + r.z) + 1.04 * a + r.w;
+}
+
 @fragment
 fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
     let metal_rough = textureSample(metal_rough_texture, metal_rough_sampler, in.uv);
@@ -117,8 +124,21 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     let light = view.sun.xyz;
     let reflection = mix(vec3f(PLAIN_REFLECTION), base.rgb, metallic);
     let direct = base.rgb * (1 - metallic) + highlight(normal, eye, light, roughness, reflection);
-    let ambient = base.rgb * view.ambient.rgb * mix(1.0, shade, material.occlusion);
-    let lit = ambient + direct * sun_on(in.world, normal);
+    let open = min(mix(1.0, shade, material.occlusion), contact_at(in.clip));
+    var ambient = base.rgb * view.ambient.rgb * open;
+    if view.ambient.w > 0 {
+        let mirrored = sky_from(reflect(-eye, normal), roughness);
+        let shine = mirrored * reflected_share(max(dot(normal, eye), 0), roughness, reflection);
+        ambient = (base.rgb * (1 - metallic) * light_around(normal) + shine) * open;
+    }
+    var lit = ambient + direct * sun_on(in.world, normal);
+    var left = lamps_near(in.clip);
+    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
+        let ray = lamp_at(index, in.world, normal);
+        let sent = base.rgb * (1 - metallic)
+            + highlight(normal, eye, ray.toward, roughness, reflection);
+        lit += sent * ray.light;
+    }
     let whole = lit + glow * material.emissive.rgb * in.tint;
     return vec4f(through_fog(whole, in.world), alpha);
 }

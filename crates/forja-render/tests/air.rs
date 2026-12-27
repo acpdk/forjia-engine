@@ -150,7 +150,8 @@ fn a_look_keeps_the_shape_of_what_is_brighter_than_white() {
         frame.look = look;
         center(&frame)
     };
-    let look = |exposure| Some(Look { exposure, glow: 0.0, smooth_edges: false });
+    let look =
+        |exposure| Some(Look { exposure, glow: 0.0, smooth_edges: false, contact_shade: false });
     assert_eq!(shown(4.0, None), [255; 3]);
     let (dim, bright) = (shown(1.0, look(1.0)), shown(4.0, look(1.0)));
     assert!(dim[0] < bright[0] && dim[2] < bright[2], "{dim:?} {bright:?}");
@@ -163,7 +164,7 @@ fn a_look_keeps_the_shape_of_what_is_brighter_than_white() {
 #[test]
 fn glow_spreads_the_light_evenly_around_bright_things() {
     let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 0.5)], [20.0; 3]);
-    frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges: false });
+    frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges: false, contact_shade: false });
     let middle = SIDE / 2;
     let sides = |image: &Image, far: u32| {
         [(far, 0), (0, far)].map(|(x, y)| {
@@ -173,7 +174,7 @@ fn glow_spreads_the_light_evenly_around_bright_things() {
     };
     let none = draw_with(&Art::default(), &frame, SIDE);
     assert_eq!(sides(&none, 8), [[0; 2]; 2]);
-    frame.look = Some(Look { exposure: 1.0, glow: 0.1, smooth_edges: false });
+    frame.look = Some(Look { exposure: 1.0, glow: 0.1, smooth_edges: false, contact_shade: false });
     let image = draw_with(&Art::default(), &frame, SIDE);
     let (near, far) = (sides(&image, 8), sides(&image, 20));
     let (first, second) = (near[0][0], far[0][0]);
@@ -193,7 +194,7 @@ fn a_look_smooths_edges_and_keeps_the_rest() {
     leaning.rotation = Quat::from_rotation_z(0.15).to_array();
     let mut frame = ahead(vec![leaning], [0.5; 3]);
     let mut shades = |smooth_edges, art: &Art| {
-        frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges });
+        frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges, contact_shade: false });
         let image = draw_with(art, &frame, SIDE);
         let inside = pixel(&image, SIDE / 2, SIDE / 2);
         let outside = pixel(&image, 2, 2);
@@ -218,7 +219,7 @@ fn a_smooth_edge_covers_as_much_as_the_real_one() {
     leaning.position = [-10.0 * 0.124, -10.0 * 0.992, -2.0];
     let mut frame = ahead(vec![leaning], [0.5; 3]);
     let mut column_sums = |smooth_edges| {
-        frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges });
+        frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges, contact_shade: false });
         let image = draw_with(&Art::default(), &frame, SIDE);
         let full = to_light(pixel(&image, SIDE / 2, SIDE - 4)[0]);
         let sum = |x| (0..SIDE).map(|y| to_light(pixel(&image, x, y)[0]) / full).sum::<f32>();

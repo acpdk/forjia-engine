@@ -297,6 +297,7 @@ mod tests {
             models: Default::default(),
             pixels: None,
             sun: None,
+            sky: None,
             fog: None,
             look: None,
             sheets: Default::default(),

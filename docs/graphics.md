@@ -34,7 +34,7 @@ Pixel art is a style of the universal level, not a third level.
 
 ## Step 1: pixel art
 
-Done. Of the lights of the scene there is only the sun.
+Done.
 
 | Technique | Why |
 |---|---|
@@ -55,8 +55,9 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Surfaces | Metal and roughness | The models already use it, and they look right under any light |
 | Order of drawing | Deferred, with 64 bits per pixel besides depth, and as few passes as possible | Light costs the same whatever the scene has. HypeHype just reaches 60 pictures per second on a 99-dollar phone [1] |
 | Sun shadows (done) | Four shadow maps of 1024 pixels a side in cascades, in one atlas, drawn in one pass | [1]. Each covers a ball around its part of the view and moves by whole pixels, so that edges do not shake |
-| Other lights | Lists of lights for each tile of 32 x 32 pixels, made in the processor; shadows in a shared atlas | The plan of HypeHype before its random choice of lights, which is in step 3; it needs no compute shader, slow on common phones [1] |
-| Contact shade | GTAO at half resolution | Replaces part of the light that is not baked [1] |
+| Other lights (done) | Lists of up to 128 lights for each tile of 32 x 32 pixels, made in the processor; shadows in a shared atlas | The plan of HypeHype before its random choice of lights, which is in step 3; it needs no compute shader, slow on common phones [1] |
+| Contact shade (done) | GTAO at half resolution [21] | Replaces part of the light that is not baked [1] |
+| Sky (done) | Three colours, and the sun, computed for each direction and width of reflection. The share that reaches the eye is the fit of Brian Karis for phones [20] | No textures to prepare, and the rules can change it in each tick |
 | Reflections | Surroundings drawn when the level loads, in octahedral maps | One pass instead of six [1] |
 | Animation | Bones, computed in the vertex shader | Works everywhere |
 | Final image (done, except colour) | Bloom by mipmaps, exposure, one tone curve and colour, joined in one pass | Fewer trips to memory [1]. The glow halves the light up to 6 times with 13 samples and adds it back smoothed [17]. The curve is PBR Neutral, by Khronos, which keeps the colours that the agent wrote [18] |
@@ -124,3 +125,5 @@ stays out for now.
 17. Jorge Jimenez, [Next Generation Post Processing in Call of Duty: Advanced Warfare](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/), SIGGRAPH 2014.
 18. Khronos, [PBR Neutral tone mapper](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral).
 19. Timothy Lottes, [FXAA](https://developer.download.nvidia.com/assets/gamedev/files/sdk/11/FXAA_WhitePaper.pdf), NVIDIA, 2009.
+20. Brian Karis, [Physically Based Shading on Mobile](https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile), Epic Games, 2014.
+21. Jorge Jimenez and others, [Practical Realtime Strategies for Accurate Indirect Occlusion](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf), 2016.

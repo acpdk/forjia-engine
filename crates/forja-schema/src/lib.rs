@@ -9,10 +9,12 @@ mod diagnostic;
 mod effects;
 mod forces;
 mod input;
+mod lamp;
 mod parse;
 mod physics;
 mod scene;
 mod shape;
+mod sky;
 mod sound_loop;
 mod sounds;
 mod sprites;
@@ -29,6 +31,7 @@ pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
     PHYSICS_WORK,
 };
+pub use lamp::Lamp;
 pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene, parse_sounds};
 pub use physics::{
     EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY, MAX_OVERLAPS,
@@ -39,6 +42,7 @@ pub use scene::{
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,
 };
 pub use shape::Shape;
+pub use sky::Sky;
 pub use sound_loop::SoundLoop;
 pub use sounds::{
     Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB,

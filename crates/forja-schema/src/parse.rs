@@ -224,6 +224,24 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_a_lamp_is() {
+        let mut scene = scene();
+        scene["entities"][0]["lamp"] = json!({"color": [9, 4, 1], "reach": 8});
+        assert!(parse_scene(&scene.to_string()).is_ok());
+        for (field, value, code) in
+            [("color", json!([-1, 0, 0]), "bad_light"), ("reach", json!(0), "bad_reach")]
+        {
+            let mut bad = scene.clone();
+            bad["entities"][0]["lamp"][field] = value;
+            let found = parse_scene(&bad.to_string()).unwrap_err();
+            assert_eq!(
+                (found[0].code, &*found[0].path),
+                (code, &*format!("entities[0].lamp.{field}"))
+            );
+        }
+    }
+
+    #[test]
     fn says_where_each_mistake_of_an_effect_is() {
         let effect =
             json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [50, 0, 0]]});
@@ -277,6 +295,12 @@ mod tests {
             ("fog", json!({"visibility": 0}), "bad_fog", "fog.visibility"),
             ("fog", json!({"visibility": 9, "height": -1}), "bad_fog", "fog.height"),
             ("fog", json!({"visibility": 9, "color": [2, 0, 0]}), "bad_color", "fog.color"),
+            (
+                "sky",
+                json!({"top": [0, 0, 101], "horizon": [0, 0, 0], "ground": [0, 0, 0]}),
+                "bad_light",
+                "sky.top",
+            ),
             ("look", json!({"exposure": 101}), "bad_look", "look.exposure"),
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
         ] {

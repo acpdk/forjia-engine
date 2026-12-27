@@ -8,8 +8,8 @@ use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::unique::unique_names;
 use crate::{
-    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Look, Pixels, ScenePhysics, Shape, Sheet,
-    Sprite, Sun, TileMap,
+    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Lamp, Look, Pixels, ScenePhysics, Shape,
+    Sheet, Sky, Sprite, Sun, TileMap,
 };
 
 /// Most entities a scene may hold.
@@ -49,6 +49,9 @@ pub struct Scene {
     /// The light. Without it, white light comes from above and there are no shadows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sun: Option<Sun>,
+    /// What surrounds the level, instead of `background`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky: Option<Sky>,
     /// Air that hides what is far. Without it everything is clear.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog: Option<Fog>,
@@ -174,6 +177,9 @@ pub struct Entity {
     /// shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emitter: Option<Emitter>,
+    /// Light that it gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp: Option<Lamp>,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
@@ -188,6 +194,9 @@ impl Scene {
         self.camera.validate(&mut found);
         if let Some(sun) = &self.sun {
             sun.validate(&mut found);
+        }
+        if let Some(sky) = &self.sky {
+            sky.validate(&mut found);
         }
         if let Some(fog) = &self.fog {
             fog.validate(&mut found);
@@ -323,6 +332,9 @@ impl Entity {
         }
         check_coordinates(&format!("{path}.position"), &self.position, found);
         check_color(&format!("{path}.color"), self.color, found);
+        if let Some(lamp) = &self.lamp {
+            lamp.validate(&format!("{path}.lamp"), found);
+        }
         if !self.rotation.iter().all(|degrees| degrees.abs() <= MAX_DEGREES) {
             found.push(Diagnostic::new(
                 "bad_rotation",
