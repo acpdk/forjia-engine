@@ -6,6 +6,10 @@ use crate::scene::{MAX_COORDINATE, check_color};
 
 /// Largest exposure.
 const MAX_EXPOSURE: f32 = 100.0;
+/// Most saturation, and least and most contrast.
+const MAX_SATURATION: f32 = 2.0;
+const MIN_CONTRAST: f32 = 0.5;
+const MAX_CONTRAST: f32 = 2.0;
 /// Shortest distance that a fog may let see, and least height it may have, in metres.
 const MIN_FOG_METRES: f32 = 0.1;
 
@@ -47,6 +51,34 @@ pub struct Look {
     /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
+    /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
+    /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
+    #[serde(default = "white")]
+    #[schemars(inner(range(min = 0, max = 1)))]
+    pub tint: [f32; 3],
+    /// How strong the colours are: 0 is black and white, 1 leaves them as they are and 2 is the most.
+    #[serde(default = "one")]
+    #[schemars(range(min = 0, max = MAX_SATURATION))]
+    pub saturation: f32,
+    /// How far light and dark are from each other: less than 1 brings them closer, more than 1 takes
+    /// them apart. A middle grey does not change.
+    #[serde(default = "one")]
+    #[schemars(range(min = MIN_CONTRAST, max = MAX_CONTRAST))]
+    pub contrast: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            exposure: one(),
+            glow: 0.0,
+            smooth_edges: yes(),
+            contact_shade: yes(),
+            tint: white(),
+            saturation: one(),
+            contrast: one(),
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -55,6 +87,10 @@ fn yes() -> bool {
 
 fn one() -> f32 {
     1.0
+}
+
+fn white() -> [f32; 3] {
+    [1.0; 3]
 }
 
 impl Fog {
@@ -75,15 +111,19 @@ impl Fog {
 
 impl Look {
     pub(crate) fn validate(&self, found: &mut Vec<Diagnostic>) {
-        for (name, value, most) in
-            [("exposure", self.exposure, MAX_EXPOSURE), ("glow", self.glow, 1.0)]
-        {
-            if !(0.0..=most).contains(&value) {
+        check_color("look.tint", self.tint, found);
+        for (name, value, range) in [
+            ("exposure", self.exposure, 0.0..=MAX_EXPOSURE),
+            ("glow", self.glow, 0.0..=1.0),
+            ("saturation", self.saturation, 0.0..=MAX_SATURATION),
+            ("contrast", self.contrast, MIN_CONTRAST..=MAX_CONTRAST),
+        ] {
+            if !range.contains(&value) {
                 found.push(Diagnostic::new(
                     "bad_look",
                     format!("look.{name}"),
-                    format!("{value} is outside 0 to {most}"),
-                    "Start with an `exposure` of 1 and a `glow` of 0.05.",
+                    format!("{value} is outside {} to {}", range.start(), range.end()),
+                    "Start with a `glow` of 0.05, and with 1 for the rest.",
                 ));
             }
         }

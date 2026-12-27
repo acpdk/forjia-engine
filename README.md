@@ -138,6 +138,9 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
   pixel art. `"contact_shade": false` turns it off.
+- `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
+  0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
+  1 everywhere, nothing changes.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 
 ## Particles
