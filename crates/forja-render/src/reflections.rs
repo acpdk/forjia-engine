@@ -372,6 +372,12 @@ impl Reflections {
         [&textures.sides, &textures.shares, &textures.depths].map(|it| view_of_one(it, face, 0))
     }
 
+    /// Where to add to what a room sees to a side, with all its light: it and its depth.
+    pub(crate) fn relit_side(&self, device: &wgpu::Device, face: u32) -> [wgpu::TextureView; 2] {
+        let textures = self.textures(device);
+        [&textures.relit, &textures.depths].map(|it| view_of_one(it, face, 0))
+    }
+
     /// Joins the six sides in the texture of the room, for every roughness.
     pub(crate) fn join(
         &self,

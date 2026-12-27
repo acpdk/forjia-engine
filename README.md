@@ -172,7 +172,7 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
 ```json
 "effects": {
   "fire": {"count": 200, "life": 0.9, "spread": 14, "speed": [1.5, 3], "size": [0.7, 0.1],
-           "color": [[4, 1.3, 0.25], [2, 0.15, 0.02]], "opacity": [0.35, 0], "adds_light": true}
+           "color": [[1.6, 0.42, 0.05], [0.9, 0.08, 0.01]], "opacity": [0.5, 0]}
 },
 "entities": [{"id": "torch", "position": [0, 1, 0], "size": [0.6, 0.1, 0.6], "color": [1, 1, 1],
               "emitter": {"effect": "fire"}}]
@@ -182,6 +182,10 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
   They are born in the box of the entity, whose shape is not drawn; its model, sprite or map is.
 - `"once": true` makes all of them come out together and end, as in an explosion. Rules start it with
   `body.emitter = Some(Emitter { effect, start: world.tick() })`.
+- With `"adds_light": true` a particle adds its light to what is behind, which suits sparks and magic.
+  Where many meet they turn white, so flames keep their orange better without it.
+- They light nothing: a fire needs a `lamp` too. What shines in a `room` reflects them, except the
+  nearest to its middle.
 - Particles never change the game, and the same tick always shows the same ones. When the entity moves
   they move with it.
 - One picture shows 200,000 particles at most.
