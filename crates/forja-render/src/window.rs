@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use forja_assets::Model;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::error::gpu;
@@ -55,6 +58,14 @@ impl WindowRenderer {
             wgpu::PresentMode::AutoNoVsync
         };
         Ok(Self { painter, open_surface, surface, config })
+    }
+
+    /// Prepares models to be drawn by name, instead of the ones there were.
+    ///
+    /// # Errors
+    /// [`RenderError::Gpu`] when they do not fit in the graphics card.
+    pub fn load_models(&mut self, models: &BTreeMap<String, Model>) -> Result<(), RenderError> {
+        self.painter.load_models(models)
     }
 
     /// Shows `frame`. `size` is the window in pixels. Returns false when the window cannot show

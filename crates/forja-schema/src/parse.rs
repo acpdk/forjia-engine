@@ -61,7 +61,7 @@ fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnosti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS};
+    use crate::{InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS, MAX_TICKS};
     use serde_json::{Value, json};
 
     fn scene() -> Value {
@@ -129,6 +129,21 @@ mod tests {
         unknown["gravity"] = json!(9.8);
         assert_eq!(parse_scene(&unknown.to_string()).unwrap_err()[0].code, "bad_shape");
         assert_eq!(parse_scene(&format!("{} x", scene())).unwrap_err()[0].code, "bad_shape");
+    }
+
+    #[test]
+    fn a_model_needs_a_name_from_the_scene() {
+        let mut scene = scene();
+        scene["entities"][0]["model"] = json!("robot");
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.into_iter().map(|found| found.code).collect()
+        };
+        assert_eq!(codes(&scene), ["unknown_model"]);
+        scene["models"] = json!({"robot": "models/robot.glb"});
+        assert!(codes(&scene).is_empty());
+        scene["models"] = (0..=MAX_MODELS).map(|i| (format!("m{i}"), json!("a.glb"))).collect();
+        assert_eq!(codes(&scene), ["too_many_models"]);
     }
 
     #[test]

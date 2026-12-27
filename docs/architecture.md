@@ -8,14 +8,14 @@ scene.json + inputs.json ──► forja-schema: parse, validate, explain mistak
                                    │
 rules of the game (Rust) ──► forja-core: one step per tick, events, hash
                                    │ read only
-                             forja-render: picture of a tick
+models (.glb) ──► forja-assets ──► forja-render: picture of a tick
                                    │
                              forja-cli: one JSON answer per command
 
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← core`, `schema ← render`, `schema ← platform`, and `cli` joins them. The rules of a
+Dependencies go one way: `schema ← core`, `schema ← render`, `schema ← platform`, `assets ← render`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu and SDL are linked by the commands.
 
 ## Decisions
@@ -37,6 +37,9 @@ game only use `forja-core` and `forja-schema`; wgpu and SDL are linked by the co
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
+| One model format, GLB, with its textures inside | One file cannot lose its parts. Khronos defines it, and Blender and the generators of 3D models export it |
+| A model is scaled evenly to fit in the `size` of its entity | The size that the rules use is the one that is seen, whatever unit the model was made in |
+| Rules never read a model | A game plays the same without its models, and `run` does not load them |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 

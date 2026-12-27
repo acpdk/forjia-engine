@@ -1,14 +1,17 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::Diagnostic;
+use crate::unique::unique_names;
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
 /// Longest entity id or tag, in bytes.
 pub const MAX_NAME_LENGTH: usize = 64;
+/// Most models of one scene.
+pub const MAX_MODELS: usize = 256;
 /// Most tags of one entity.
 pub const MAX_TAGS: usize = 16;
 /// Largest coordinate and size, in metres; beyond it 32-bit floats lose the centimetres.
@@ -35,6 +38,15 @@ pub struct Scene {
     pub background: [f32; 3],
     /// Point of view.
     pub camera: Camera,
+    /// The 3D models of the level: a name for each `.glb` file. Paths are relative to the
+    /// scene and use `/`. The `check` command shows the proportions of each model.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_MODELS))]
+    pub models: BTreeMap<String, String>,
     /// Everything in the level; each `id` is unique.
     #[schemars(length(max = MAX_ENTITIES))]
     pub entities: Vec<Entity>,
@@ -70,7 +82,7 @@ pub enum Projection {
     },
 }
 
-/// One thing in the level, drawn as a box.
+/// One thing in the level, drawn as a box or as a model.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Entity {
@@ -85,9 +97,13 @@ pub struct Entity {
     pub position: [f32; 3],
     /// Full width, height and depth; each above 0.
     pub size: [f32; 3],
-    /// Colour of the box.
+    /// Colour of the box. It multiplies the colours of a model: `[1, 1, 1]` leaves them as they are.
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: [f32; 3],
+    /// Name of the model to draw instead of the box, from `models`. It is centred in the box and as
+    /// large as fits without changing its proportions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl Scene {
@@ -97,6 +113,18 @@ impl Scene {
         check_format(self.format, &mut found);
         check_color("background", self.background, &mut found);
         self.camera.validate(&mut found);
+        if self.models.len() > MAX_MODELS {
+            found.push(Diagnostic::new(
+                "too_many_models",
+                "models",
+                format!("{} models, the limit is {MAX_MODELS}", self.models.len()),
+                "Keep only the ones this level uses.",
+            ));
+            return found;
+        }
+        for name in self.models.keys() {
+            check_name("models", name, &mut found);
+        }
         if self.entities.len() > MAX_ENTITIES {
             found.push(Diagnostic::new(
                 "too_many_entities",
@@ -109,6 +137,14 @@ impl Scene {
         let mut ids = BTreeSet::new();
         for (index, entity) in self.entities.iter().enumerate() {
             entity.validate(&format!("entities[{index}]"), &mut found);
+            if let Some(model) = entity.model.as_ref().filter(|it| !self.models.contains_key(*it)) {
+                found.push(Diagnostic::new(
+                    "unknown_model",
+                    format!("entities[{index}].model"),
+                    format!("`models` has no `{model}`"),
+                    "Add it to `models` with its file, or use a name from there.",
+                ));
+            }
             if !ids.insert(&entity.id) {
                 found.push(Diagnostic::new(
                     "duplicate_id",

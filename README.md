@@ -4,10 +4,8 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws flat-coloured boxes and plays one small example, in a window or without
-one. It has no sound, models, textures, text or physics yet, and ForjIA cannot use it
-yet. What comes next
-is in [docs/roadmap.md](docs/roadmap.md).
+**State: early.** It draws boxes and 3D models with textures, and plays one small example, in a window or without
+one. It has no sound, animations, text or physics yet, and ForjIA cannot use it yet. What comes next is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
 
@@ -27,7 +25,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | Command | What it answers |
 |---|---|
 | `schema scene\|input\|bindings` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
-| `check SCENE [--inputs FILE] [--bindings FILE]` | The mistakes of the first file that has any, each with its place and how to fix it |
+| `check SCENE [--inputs FILE] [--bindings FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles and textures of each model |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
@@ -36,6 +34,31 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
 0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver or no screen).
+
+## Models and textures
+
+A scene names its models and an entity uses one by its name:
+
+```json
+"models": {"coin": "models/coin.glb"},
+"entities": [
+  {"id": "coin_1", "tags": ["coin"], "position": [0, 0, 4], "size": [0.4, 0.4, 0.4],
+   "color": [1, 1, 1], "model": "coin"}
+]
+```
+
+- **The only format is GLB** (binary glTF 2.0), with everything inside: triangles, and textures in PNG
+  or JPEG. In Blender: *File > Export > glTF 2.0*, format *glTF Binary*, without compression. The path
+  starts at the folder of the scene.
+- The model is centred in the box of its entity and as large as fits without changing its proportions.
+  `check` shows the `size` of each model, to choose proportions. Y is up and the front looks at +z.
+- `color` multiplies the colours of the model; `[1, 1, 1]` leaves them as they are.
+- Materials: base colour, metal and roughness, normals, occlusion, light of their own, and opaque, cut out
+  or see-through surfaces. `check` lists in `ignored` what a model has and the engine does not draw, such
+  as animations.
+- Limits of one model: 256 MB, 2 million triangles, 256 textures of 8192 pixels a side. The models of a
+  scene take 2 GB of memory at most.
+- Rules may change `body.model` during the game.
 
 ## Controls
 
@@ -82,6 +105,7 @@ Both builds play the same: the tests compare the same recorded result in each.
 |---|---|
 | `crates/forja-schema` | Scene, input and bindings formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
+| `crates/forja-assets` | Reads 3D models and their textures |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-platform` | The window and the input devices; the only crate that uses SDL and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |

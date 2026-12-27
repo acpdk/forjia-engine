@@ -15,3 +15,7 @@
 | E11 | On Windows and macOS the game stops while the window is dragged or resized | The system keeps the main thread busy; Linux is not affected | Low | 0.3 |
 | E12 | A gamepad keeps shaking for up to 65 seconds when the game stops responding, and no test checks rumble | SDL only ends rumble while the game reads events | Medium | 0.3 |
 | E13 | With SDL's own driver for older Logitech wheels, a force may stay on when the system kills the game | That driver sends the end of a force from the game's own process; `SDL_JOYSTICK_HIDAPI_LG4FF=0` uses the system's driver instead | Medium | When somebody has one |
+| E14 | Models do not move by themselves: animations, bones and morph targets are left out, and `check` lists them in `ignored` | Static models first | Medium | 0.3 |
+| E15 | Every model of the scene is loaded before the game starts, and textures are not compressed in the graphics card | The scenes are small; a 2048 x 2048 texture takes 21 MB | Medium | 0.3 |
+| E16 | Metal reflects an even light instead of its surroundings, there are no shadows, and edges are not smoothed | They need more passes over the picture | Medium | 0.3 |
+| E17 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |

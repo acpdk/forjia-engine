@@ -40,6 +40,8 @@ pub struct Body {
     pub size: Vec3,
     /// Linear RGB from 0 to 1.
     pub color: [f32; 3],
+    /// Name of the model to draw instead of the box, from the scene. The rules may change it.
+    pub model: Option<String>,
 }
 
 /// Something the rules report, so that a reader knows why the state changed.
@@ -61,6 +63,7 @@ impl<S: Serialize> World<S> {
                 position: entity.position.into(),
                 size: entity.size.into(),
                 color: entity.color,
+                model: entity.model.clone(),
             };
             (entity.id.clone(), body)
         });
@@ -190,6 +193,7 @@ mod tests {
             position: Vec3::new(x, 0.0, 0.0),
             size: Vec3::ONE,
             color: [0.0; 3],
+            model: None,
         }
     }
 

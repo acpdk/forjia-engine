@@ -1,0 +1,130 @@
+struct Camera {
+    view_projection: mat4x4f,
+    // A place and 1, or a direction towards the camera and 0.
+    eye: vec4f,
+}
+struct Material {
+    base_color: vec4f,
+    emissive: vec4f,
+    metallic: f32,
+    roughness: f32,
+    relief: f32,
+    occlusion: f32,
+    alpha_cutoff: f32,
+    is_see_through: f32,
+    is_unlit: f32,
+}
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(0) var<uniform> material: Material;
+@group(1) @binding(1) var base_texture: texture_2d<f32>;
+@group(1) @binding(2) var base_sampler: sampler;
+@group(1) @binding(3) var metal_rough_texture: texture_2d<f32>;
+@group(1) @binding(4) var metal_rough_sampler: sampler;
+@group(1) @binding(5) var normal_texture: texture_2d<f32>;
+@group(1) @binding(6) var normal_sampler: sampler;
+@group(1) @binding(7) var occlusion_texture: texture_2d<f32>;
+@group(1) @binding(8) var occlusion_sampler: sampler;
+@group(1) @binding(9) var emissive_texture: texture_2d<f32>;
+@group(1) @binding(10) var emissive_sampler: sampler;
+
+struct Corner {
+    @builtin(position) clip: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) color: vec4f,
+}
+
+// The same light as the boxes.
+const LIGHT = vec3f(0.36, 0.80, 0.48);
+const AMBIENT = 0.35;
+// Light a surface that is not metal reflects when seen from the front.
+const PLAIN_REFLECTION = 0.04;
+// A smaller one makes a highlight too small to see.
+const MIN_ROUGHNESS = 0.05;
+
+@vertex
+fn vertex(
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) color: vec4f,
+    @location(4) row_x: vec4f,
+    @location(5) row_y: vec4f,
+    @location(6) row_z: vec4f,
+    @location(7) tint: vec4f,
+) -> Corner {
+    let rows = mat3x4f(row_x, row_y, row_z);
+    let world = vec4f(position, 1) * rows;
+    var out: Corner;
+    out.clip = camera.view_projection * vec4f(world, 1);
+    out.world = world;
+    out.normal = vec4f(normal, 0) * rows;
+    out.uv = uv;
+    out.color = color * tint;
+    return out;
+}
+
+// Turns the relief of the texture to the surface, whose directions come from how the place and
+// the UV change between pixels, so models need no tangents.
+fn add_relief(normal: vec3f, relief: vec3f, world: vec3f, uv: vec2f) -> vec3f {
+    let across = dpdx(world);
+    let down = dpdy(world);
+    let uv_across = dpdx(uv);
+    let uv_down = dpdy(uv);
+    let a = cross(normal, down);
+    let b = cross(across, normal);
+    let tangent = a * uv_across.x + b * uv_down.x;
+    let bitangent = a * uv_across.y + b * uv_down.y;
+    let longest = max(dot(tangent, tangent), dot(bitangent, bitangent));
+    if longest <= 0 { return normal; }
+    // The green of glTF points up the image, and V goes down.
+    let turned = (tangent * relief.x - bitangent * relief.y) * inverseSqrt(longest);
+    return normalize(turned + normal * relief.z);
+}
+
+// Highlight of the light: GGX with the height-correlated Smith term, as in the glTF definition.
+fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection: vec3f) -> vec3f {
+    let half_way = normalize(eye + light);
+    let to_light = max(dot(normal, light), 0);
+    let to_eye = max(dot(normal, eye), 0.0001);
+    let to_half = max(dot(normal, half_way), 0);
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let spread = to_half * to_half * (a2 - 1) + 1;
+    let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
+        + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
+    let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
+    let fresnel = reflection + (1 - reflection) * grazing;
+    return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
+}
+
+@fragment
+fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+    let metal_rough = textureSample(metal_rough_texture, metal_rough_sampler, in.uv);
+    let relief = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2 - 1;
+    let shade = textureSample(occlusion_texture, occlusion_sampler, in.uv).r;
+    let glow = textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
+    let base = textureSample(base_texture, base_sampler, in.uv) * material.base_color * in.color;
+    let surface_normal = normalize(in.normal);
+    // Seen from behind, the pixels go the other way.
+    let lean = select(-material.relief, material.relief, is_front);
+    let bumped = add_relief(
+        surface_normal, relief * vec3f(lean, lean, 1), in.world, in.uv);
+
+    if base.a < material.alpha_cutoff { discard; }
+    let alpha = select(1.0, base.a, material.is_see_through > 0);
+    if material.is_unlit > 0 { return vec4f(base.rgb, alpha); }
+
+    var normal = select(surface_normal, bumped, material.relief != 0);
+    if !is_front { normal = -normal; }
+    let metallic = saturate(material.metallic * metal_rough.b);
+    let roughness = clamp(material.roughness * metal_rough.g, MIN_ROUGHNESS, 1.0);
+    let eye = normalize(camera.eye.xyz - in.world * camera.eye.w);
+    let light = normalize(LIGHT);
+    let reflection = mix(vec3f(PLAIN_REFLECTION), base.rgb, metallic);
+    let direct = base.rgb * (1 - metallic) + highlight(normal, eye, light, roughness, reflection);
+    let ambient = base.rgb * AMBIENT * mix(1.0, shade, material.occlusion);
+    let lit = ambient + direct * (1 - AMBIENT) * max(dot(normal, light), 0);
+    return vec4f(lit + glow * material.emissive.rgb, alpha);
+}

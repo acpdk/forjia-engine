@@ -11,11 +11,13 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: force feedback for wheels (push, spring, damper and friction) and rumble for gamepads.
 - The delay from input to picture, measured and reported.
 - What a person played, saved as an input log.
-- glTF models, PNG textures, text on screen and sound.
+- Done: 3D models with their textures, from GLB files.
+- Text on screen and sound.
 - Equal results proven on Windows, macOS and Linux.
 
 ## 0.3: an engine of ForjIA
 
 - The twelve operations of ForjIA's engine contract, and `engine-forjia` in ForjIA.
 - Physics with Rapier in its deterministic mode.
+- Animated models.
 - Web build.

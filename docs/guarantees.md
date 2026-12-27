@@ -15,6 +15,10 @@
 | `play` works in a real window with the keyboard, and answers when Escape or the system ends it | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
+| A damaged or hostile model never stops the program, and above a limit it is refused | `random_damage_never_panics`, `absurd_values_never_panic`, `refuses_damaged_data`, `stops_at_its_limits_before_using_the_memory` |
+| A scene cannot open a model outside its folder, and a model cannot open another file | `only_opens_files_inside_the_folder`, `refuses_what_it_cannot_show_right` |
+| A mistake in a model is reported with its name in the scene, and what the engine leaves out is listed | `check_describes_each_model_and_says_which_file_is_wrong`, `says_what_it_leaves_out` |
+| A model never changes how the game plays | `check_describes_each_model_and_says_which_file_is_wrong` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
 Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);

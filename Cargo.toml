@@ -11,12 +11,15 @@ publish = false
 
 [workspace.dependencies]
 forja-schema = { path = "crates/forja-schema" }
+forja-assets = { path = "crates/forja-assets" }
 forja-core = { path = "crates/forja-core" }
 forja-platform = { path = "crates/forja-platform" }
 forja-render = { path = "crates/forja-render" }
 forja-cli = { path = "crates/forja-cli" }
 clap = { version = "4", features = ["derive"] }
 glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "serde"] }
+gltf = { version = "1.4", default-features = false, features = ["KHR_materials_emissive_strength", "KHR_materials_unlit"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 png = "0.18"
 pollster = "0.4"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
@@ -52,6 +55,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+
+# Reading a large model is work on every byte, like in a library.
+[profile.dev.package.forja-assets]
+opt-level = 3
 
 [profile.dev.build-override]
 opt-level = 0

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_scene};
+use crate::models::load_models;
 use crate::pace::Pace;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
 use crate::screen::Screen;
@@ -66,6 +67,7 @@ impl PlayOptions {
 pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
     let scene = read_scene(game, &options.scene)?;
     let controls = read_bindings::<G>(&options.bindings)?;
+    let models = load_models(&options.scene, &scene)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let window = platform
         .open_window(&WindowOptions {
@@ -76,7 +78,9 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
             close_on_escape: !controls.uses_escape(),
         })
         .map_err(platform_failure)?;
-    let renderer = WindowRenderer::new(window, options.vsync).map_err(render_failure)?;
+    let mut renderer = WindowRenderer::new(window, options.vsync).map_err(render_failure)?;
+    renderer.load_models(&models).map_err(render_failure)?;
+    drop(models);
     let screen = Screen::start(renderer);
     let mut simulation = Simulation::new(game, &scene);
     run(&mut simulation, &mut platform, &controls, &screen, options);

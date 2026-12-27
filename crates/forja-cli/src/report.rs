@@ -1,5 +1,5 @@
 use forja_core::{Status, World};
-use forja_render::{Box3, Frame, RenderError};
+use forja_render::{Box3, Frame, PlacedModel, RenderError};
 use forja_schema::Forces;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::envelope::Envelope;
 
 const EVENTS_SHOWN: usize = 50;
+const NOT_TURNED: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// The game as it is now: ending, state, forces, last events and the entities asked for.
 pub(crate) fn describe<S: Serialize>(
@@ -44,12 +45,16 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
 
 /// What the camera sees now.
 pub(crate) fn frame_of<S>(world: &World<S>) -> Frame {
-    let boxes = world.bodies.values().map(|body| Box3 {
-        position: body.position.into(),
-        size: body.size.into(),
-        color: body.color,
-    });
-    Frame { background: world.background, camera: world.camera.clone(), boxes: boxes.collect() }
+    let (mut boxes, mut models) = (Vec::new(), Vec::new());
+    for body in world.bodies.values() {
+        let (position, size) = (body.position.into(), body.size.into());
+        let place = Box3 { position, size, color: body.color };
+        match body.model.clone() {
+            Some(model) => models.push(PlacedModel { model, place, rotation: NOT_TURNED }),
+            None => boxes.push(place),
+        }
+    }
+    Frame { background: world.background, camera: world.camera.clone(), boxes, models }
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {

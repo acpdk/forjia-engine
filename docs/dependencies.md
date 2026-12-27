@@ -14,6 +14,8 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels and joysticks; SDL 3 is built from source with CMake |
 | raw-window-handle | Pass the window to wgpu |
 | png | Write pictures |
+| gltf | Read the description of a GLB model. Its own reader of files and its image support are not used |
+| image | Decode the PNG and JPEG textures of models, with limits; its other formats are not compiled |
 | pollster | Wait for wgpu without an async runtime |
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between

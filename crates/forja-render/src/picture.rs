@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+
+use forja_assets::Model;
+
 use crate::error::gpu;
 use crate::painter::Painter;
 use crate::{Frame, Image, RenderError};
@@ -28,6 +32,14 @@ impl Renderer {
     /// Name of the graphics device, which decides the exact pixels.
     pub fn adapter_name(&self) -> &str {
         &self.adapter_name
+    }
+
+    /// Prepares models to be drawn by name, instead of the ones there were.
+    ///
+    /// # Errors
+    /// [`RenderError::Gpu`] when they do not fit in the graphics card.
+    pub fn load_models(&mut self, models: &BTreeMap<String, Model>) -> Result<(), RenderError> {
+        self.painter.load_models(models)
     }
 
     /// Draws `frame`.
