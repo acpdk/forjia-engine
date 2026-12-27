@@ -5,18 +5,22 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | Crate | Used for |
 |---|---|
 | wgpu | Graphics on Vulkan, Metal and DirectX 12 |
-| glam | Vectors and matrices, in scalar mode so results do not depend on the processor |
+| glam | Vectors and matrices, in scalar mode and with sines from the `libm` crate, so results do not depend on the processor or the system |
 | serde, serde_json, serde_path_to_error | Read and write JSON; the place of a mistake |
 | schemars | JSON Schema of the formats, from the same types |
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
 | postcard | Compact bytes of the world for its hash, with the exact bits of each number |
 | clap | Command line |
-| sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels and joysticks; SDL 3 is built from source with CMake |
+| sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels, joysticks and speakers; SDL 3 is built from source with CMake |
+| kira | Mixes the sounds; it also decodes FLAC, through symphonia. Its output to the sound card (cpal) is left out |
+| hound | Write sound files |
+| assert_no_alloc | Only in tests: stops them when the sound thread asks for memory |
 | raw-window-handle | Pass the window to wgpu |
-| png | Write pictures |
+| png | Write pictures, and decode the PNG textures of models |
 | gltf | Read the description of a GLB model. Its own reader of files and its image support are not used |
-| image | Decode the PNG and JPEG textures of models, with limits; its other formats are not compiled |
+| zune-jpeg | Decode the JPEG textures of models |
 | pollster | Wait for wgpu without an async runtime |
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between
-Rust versions. It finds differences; it is not for security.
+Rust versions. It finds differences; it is not for security. Also the limiter of the mix (20 lines),
+because Kira only has a compressor, which lets peaks through.

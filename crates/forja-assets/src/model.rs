@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use glam::Vec3;
@@ -14,8 +15,8 @@ pub const MAX_VERTICES: usize = 2_000_000;
 pub const MAX_TEXTURE_SIDE: u32 = 8_192;
 
 const KNOWN_EXTENSIONS: [&str; 2] = ["KHR_materials_emissive_strength", "KHR_materials_unlit"];
-const MAX_IGNORED: usize = 20;
-const MAX_IGNORED_LENGTH: usize = 100;
+const MAX_IGNORED: usize = 5;
+const MAX_IGNORED_LENGTH: usize = 50;
 
 /// A 3D model that does not move by itself. Metres, Y up, right-handed.
 #[derive(Clone, Debug, PartialEq)]
@@ -178,12 +179,22 @@ impl Model {
         })
     }
 
-    /// Memory its triangles and textures take.
-    pub fn bytes(&self) -> usize {
+    /// Memory it takes in the graphics card. A texture used both as a colour and as numbers is there
+    /// twice, and its smaller copies add a third. One that is not used counts as if it were.
+    pub fn graphics_bytes(&self) -> usize {
         let meshes = self.meshes.iter().map(|mesh| {
             size_of_val(&mesh.vertices[..]).saturating_add(size_of_val(&mesh.indices[..]))
         });
-        let textures = self.textures.iter().map(|texture| texture.rgba.len());
+        let uses = self.meshes.iter().flat_map(|mesh| mesh.material.textures());
+        let uses = uses.filter_map(|(texture, is_color)| Some((texture?.index, is_color)));
+        let mut uses: BTreeSet<_> = uses.collect();
+        for index in 0..self.textures.len() {
+            if !uses.contains(&(index, true)) {
+                uses.insert((index, false));
+            }
+        }
+        let textures = uses.iter().filter_map(|(index, _)| self.textures.get(*index));
+        let textures = textures.map(|it| it.rgba.len().saturating_add(it.rgba.len() / 3));
         meshes.chain(textures).fold(0, usize::saturating_add)
     }
 
@@ -193,8 +204,16 @@ impl Model {
     }
 }
 
-/// Extensions that change how the model looks and are not in this engine, the first few.
-fn unknown_extensions(document: &gltf::Document) -> impl Iterator<Item = String> {
+/// The first extensions that are not in this engine. A name is free text, and an agent will read it,
+/// so only those that look like one are repeated.
+fn unknown_extensions(document: &gltf::Document) -> BTreeSet<String> {
     let used = document.extensions_used().filter(|name| !KNOWN_EXTENSIONS.contains(name));
-    used.take(MAX_IGNORED).map(|name| name.chars().take(MAX_IGNORED_LENGTH).collect())
+    let shown = used.take(MAX_IGNORED).map(|name| {
+        let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '_';
+        let is_name = name.len() <= MAX_IGNORED_LENGTH
+            && ["KHR_", "EXT_"].iter().any(|start| name.starts_with(start))
+            && name.chars().all(is_plain);
+        if is_name { name.to_string() } else { "an extension of another maker".to_string() }
+    });
+    shown.collect()
 }

@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 
 use crate::diagnostic::limit;
-use crate::{Bindings, Controls, Diagnostic, InputLog, Scene};
+use crate::{Bindings, Controls, Diagnostic, InputLog, Scene, Sounds};
 
 /// Largest file the engine reads, in bytes.
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -32,6 +32,15 @@ pub fn parse_input_log(text: &str, controls: &Controls) -> Result<InputLog, Vec<
 pub fn parse_bindings(text: &str, controls: &Controls) -> Result<Bindings, Vec<Diagnostic>> {
     let bindings: Bindings = parse(text, "bindings")?;
     fail_on_any(bindings.validate(controls)).map(|()| bindings)
+}
+
+/// Reads the sounds of a game. It does not open the audio files.
+///
+/// # Errors
+/// As [`parse_scene`].
+pub fn parse_sounds(text: &str) -> Result<Sounds, Vec<Diagnostic>> {
+    let sounds: Sounds = parse(text, "sounds")?;
+    fail_on_any(sounds.validate()).map(|()| sounds)
 }
 
 fn fail_on_any(mut found: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {
@@ -69,7 +78,8 @@ mod tests {
             "format": 1, "seed": 7, "background": [0, 0, 0],
             "camera": {"position": [0, 5, 5], "target": [0, 0, 0],
                        "projection": {"kind": "perspective", "fov_degrees": 60}},
-            "entities": [{"id": "a", "tags": [], "position": [0, 0, 0], "size": [1, 1, 1], "color": [1, 0, 0]}]
+            "entities": [{"id": "a", "tags": [], "position": [0, 0, 0],
+                          "rotation": [0, 0, 0], "shape": "box", "size": [1, 1, 1], "color": [1, 0, 0]}]
         })
     }
 
@@ -112,10 +122,36 @@ mod tests {
             ("/entities/0/id", json!("a".repeat(65)), "bad_name", "entities[0].id"),
             ("/entities/0/position", json!([1e300, 0, 0]), "out_of_range", "entities[0].position"),
             ("/entities/0/size", json!([1, 0, 1]), "bad_size", "entities[0].size"),
+            ("/entities/0/rotation", json!([0, 361, 0]), "bad_rotation", "entities[0].rotation"),
+            ("/entities/0/shape", json!("cone"), "bad_shape", "entities[0].shape"),
+            ("/entities/0/shape", json!({"ball": null}), "bad_shape", "entities[0].shape"),
             ("/entities/0/size", json!([1, 1]), "bad_shape", "entities[0].size"),
         ];
         for (pointer, value, code, path) in cases {
             assert_eq!(codes(pointer, value), [(code, path.to_string())], "{pointer}");
+        }
+    }
+
+    #[test]
+    fn the_size_must_fit_the_shape() {
+        let codes = |shape: &str, size: [f32; 3]| {
+            let mut scene = scene();
+            scene["entities"][0]["shape"] = json!(shape);
+            scene["entities"][0]["size"] = json!(size);
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.iter().map(|found| found.code).collect::<Vec<_>>()
+        };
+        for (shape, size) in [("box", [1.0, 2.0, 3.0]), ("ball", [2.0; 3]), ("capsule", [1.0; 3])] {
+            assert!(codes(shape, size).is_empty(), "{shape}");
+        }
+        let wrong = [
+            ("ball", [1.0, 1.0, 2.0]),
+            ("ball", [1.0, 2.0, 1.0]),
+            ("capsule", [1.0, 0.9, 1.0]),
+            ("capsule", [1.0, 2.0, 1.5]),
+        ];
+        for (shape, size) in wrong {
+            assert_eq!(codes(shape, size), ["size_does_not_fit_shape"], "{shape} {size:?}");
         }
     }
 
@@ -142,6 +178,8 @@ mod tests {
         assert_eq!(codes(&scene), ["unknown_model"]);
         scene["models"] = json!({"robot": "models/robot.glb"});
         assert!(codes(&scene).is_empty());
+        scene["models"] = json!({"robot": "models/robot.glb", "same": "models/robot.glb"});
+        assert_eq!(codes(&scene), ["repeated_model"]);
         scene["models"] = (0..=MAX_MODELS).map(|i| (format!("m{i}"), json!("a.glb"))).collect();
         assert_eq!(codes(&scene), ["too_many_models"]);
     }

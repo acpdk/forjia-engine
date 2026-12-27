@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::MAX_IMAGE_SIDE;
+use crate::models::{MAX_PICTURE_PARTS, MAX_PICTURE_TRIANGLES};
 
 /// Why there is no picture.
 #[derive(Debug)]
@@ -9,6 +10,8 @@ pub enum RenderError {
     NoAdapter(String),
     /// The size is 0 or above [`MAX_IMAGE_SIDE`].
     BadSize(u32, u32),
+    /// The models of the picture have more triangles or parts than can be drawn in time.
+    TooMuch,
     /// The graphics driver refused the work.
     Gpu(String),
 }
@@ -20,6 +23,11 @@ impl fmt::Display for RenderError {
             Self::BadSize(width, height) => {
                 write!(f, "{width}x{height} is not between 1x1 and {MAX_IMAGE_SIDE} pixels a side")
             }
+            Self::TooMuch => write!(
+                f,
+                "the models of one picture have more than {MAX_PICTURE_TRIANGLES} triangles or \
+                 {MAX_PICTURE_PARTS} materials together, counting each entity"
+            ),
             Self::Gpu(reason) => write!(f, "the graphics driver failed: {reason}"),
         }
     }

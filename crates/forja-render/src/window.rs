@@ -72,13 +72,14 @@ impl WindowRenderer {
     /// anything now, such as when it is minimized.
     ///
     /// # Errors
-    /// [`RenderError::Gpu`] when the graphics driver fails.
+    /// [`RenderError::TooMuch`], or [`RenderError::Gpu`] when the graphics driver fails.
     pub fn show(&mut self, frame: &Frame, size: (u32, u32)) -> Result<bool, RenderError> {
         let largest = self.painter.device.limits().max_texture_dimension_2d;
         let (width, height) = (size.0.min(largest), size.1.min(largest));
         if width == 0 || height == 0 {
             return Ok(false);
         }
+        self.painter.check_work(frame)?;
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = self.draw(frame, width, height);
         pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)))

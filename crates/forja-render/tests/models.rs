@@ -2,8 +2,8 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
-use forja_render::{Box3, Frame, Image, PlacedModel, Renderer};
-use forja_schema::{Camera, Projection};
+use forja_render::{Frame, Image, Item, PlacedModel, RenderError, Renderer};
+use forja_schema::{Camera, Projection, Shape};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 100;
@@ -40,16 +40,19 @@ fn first_texture() -> Option<TextureUse> {
 
 /// A sheet named `sheet` that fills the middle half of the picture.
 fn placed() -> PlacedModel {
-    let place = Box3 { position: [0.0; 3], size: [2.0; 3], color: [1.0; 3] };
-    PlacedModel { model: "sheet".to_string(), place, rotation: NOT_TURNED }
+    PlacedModel { model: "sheet".to_string(), item: cube([0.0; 3], 2.0, [1.0; 3]) }
 }
 
-fn draw(model: &Model, models: Vec<PlacedModel>, boxes: Vec<Box3>) -> Image {
+fn cube(position: [f32; 3], side: f32, color: [f32; 3]) -> Item {
+    Item { shape: Shape::Box, position, rotation: NOT_TURNED, size: [side; 3], color }
+}
+
+fn draw(model: &Model, models: Vec<PlacedModel>, items: Vec<Item>) -> Image {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let mut renderer = Renderer::new().unwrap();
     renderer.load_models(&[("sheet".to_string(), model.clone())].into()).unwrap();
-    let frame = Frame { background: [0.0, 0.0, 1.0], camera, boxes, models };
+    let frame = Frame { background: [0.0, 0.0, 1.0], camera, items, models };
     renderer.render(&frame, SIDE, SIDE).unwrap()
 }
 
@@ -74,8 +77,8 @@ fn a_texture_is_not_turned_and_keeps_its_exact_colours() {
 #[test]
 fn a_model_fits_centred_in_its_box_without_changing_its_proportions() {
     let mut place = placed();
-    place.place.size = [3.0, 1.0, 1.0];
-    place.place.position = [0.5, 0.0, 0.0];
+    place.item.size = [3.0, 1.0, 1.0];
+    place.item.position = [0.5, 0.0, 0.0];
     let image = draw(&sheet(unlit([1.0; 4]), Vec::new()), vec![place.clone()], Vec::new());
     // 25 pixels a metre: from 0 to 1 metre across, half a metre up and down.
     for (x, y, is_inside) in
@@ -84,7 +87,7 @@ fn a_model_fits_centred_in_its_box_without_changing_its_proportions() {
         assert_eq!(pixel(&image, x, y) == [255; 3], is_inside, "{x} {y}");
     }
     // Seen from its edge, a sheet has no width.
-    place.rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2).to_array();
+    place.item.rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2).to_array();
     let image = draw(&sheet(unlit([1.0; 4]), Vec::new()), vec![place], Vec::new());
     assert_eq!(pixel(&image, 55, 50), BLUE);
 }
@@ -92,7 +95,7 @@ fn a_model_fits_centred_in_its_box_without_changing_its_proportions() {
 #[test]
 fn the_colour_of_the_entity_tints_the_model() {
     let mut place = placed();
-    place.place.color = [1.0, 0.0, 0.0];
+    place.item.color = [1.0, 0.0, 0.0];
     let image = draw(&sheet(unlit([1.0; 4]), Vec::new()), vec![place], Vec::new());
     assert_eq!(pixel(&image, 50, 50), [255, 0, 0]);
 }
@@ -109,7 +112,7 @@ fn a_model_that_is_not_loaded_is_drawn_as_its_box() {
 #[test]
 fn only_a_double_sided_surface_is_seen_from_behind() {
     let mut place = placed();
-    place.rotation = Quat::from_rotation_y(std::f32::consts::PI).to_array();
+    place.item.rotation = Quat::from_rotation_y(std::f32::consts::PI).to_array();
     for double_sided in [false, true] {
         let model = sheet(Material { double_sided, ..unlit([1.0; 4]) }, Vec::new());
         let image = draw(&model, vec![place.clone()], Vec::new());
@@ -119,7 +122,7 @@ fn only_a_double_sided_surface_is_seen_from_behind() {
 
 #[test]
 fn transparency_is_ignored_cut_or_mixed_as_the_material_says() {
-    let red = Box3 { position: [0.0, 0.0, -2.0], size: [1.0; 3], color: [1.0, 0.0, 0.0] };
+    let red = cube([0.0, 0.0, -2.0], 1.0, [1.0, 0.0, 0.0]);
     let center = |alpha, opacity| {
         let model = sheet(Material { alpha, ..unlit([0.0, 1.0, 0.0, opacity]) }, Vec::new());
         pixel(&draw(&model, vec![placed()], vec![red]), 50, 50)
@@ -136,7 +139,7 @@ fn see_through_models_are_mixed_from_far_to_near() {
     let model = sheet(Material { alpha: Alpha::Blend, ..unlit([1.0, 1.0, 1.0, 0.5]) }, Vec::new());
     let at = |z, color| {
         let mut place = placed();
-        (place.place.position, place.place.color) = ([0.0, 0.0, z], color);
+        (place.item.position, place.item.color) = ([0.0, 0.0, z], color);
         place
     };
     let (red, green) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
@@ -149,7 +152,7 @@ fn see_through_models_are_mixed_from_far_to_near() {
 
 #[test]
 fn a_rough_model_has_the_light_of_a_box() {
-    let white = Box3 { position: [0.0; 3], size: [2.0; 3], color: [0.5; 3] };
+    let white = cube([0.0; 3], 2.0, [0.5; 3]);
     let empty =
         sheet(Material { base_color: [0.5, 0.5, 0.5, 1.0], ..Material::default() }, Vec::new());
     let boxed = pixel(&draw(&empty, Vec::new(), vec![white]), 50, 50);
@@ -163,8 +166,8 @@ fn relief_that_leans_towards_the_light_is_brighter() {
         let material = Material { normal_texture: first_texture(), ..Material::default() };
         let model = sheet(material, vec![texture(1, &[[red, green, 230, 255]])]);
         let mut place = placed();
-        place.place.color = [0.5; 3];
-        place.rotation = rotation;
+        place.item.color = [0.5; 3];
+        place.item.rotation = rotation;
         pixel(&draw(&model, vec![place], Vec::new()), 50, 50)[0]
     };
     // The light comes from above and from the right.
@@ -194,8 +197,21 @@ fn a_far_texture_shows_the_average_of_its_colours() {
     let material = Material { base_texture: first_texture(), ..unlit([1.0; 4]) };
     let model = sheet(material, vec![texture(64, &pixels)]);
     let mut place = placed();
-    place.place.size = [0.4; 3];
+    place.item.size = [0.4; 3];
     let [r, ..] = pixel(&draw(&model, vec![place], Vec::new()), 50, 50);
     // Half the light is 188 in sRGB.
     assert!((180..196).contains(&r), "{r}");
+}
+
+#[test]
+fn a_picture_with_too_many_triangles_is_refused() {
+    let mut model = sheet(unlit([1.0; 4]), Vec::new());
+    model.meshes[0].indices = [0, 1, 2].repeat(1_000);
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load_models(&[("sheet".to_string(), model)].into()).unwrap();
+    let projection = Projection::Orthographic { height: 4.0 };
+    let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+    let models = vec![placed(); 50_001];
+    let frame = Frame { background: [0.0; 3], camera, items: Vec::new(), models };
+    assert!(matches!(renderer.render(&frame, 8, 8), Err(RenderError::TooMuch)));
 }

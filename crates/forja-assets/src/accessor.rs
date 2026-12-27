@@ -4,11 +4,18 @@ use gltf::accessor::{DataType, Dimensions};
 use crate::AssetError;
 use crate::source::Source;
 
-/// Reads the `N` numbers of each element. Whole numbers that stand for 0 to 1 become that.
+/// Reads `N` numbers of each of the `count` corners. Whole numbers that stand for 0 to 1 become that.
 pub(crate) fn read_floats<const N: usize>(
     source: &Source,
     accessor: &Accessor<'_>,
+    count: usize,
 ) -> Result<Vec<[f32; N]>, AssetError> {
+    if accessor.count() != count {
+        return Err(AssetError::broken("its corners do not all have the same data"));
+    }
+    if accessor.dimensions().multiplicity() != N {
+        return Err(AssetError::broken("a list has the wrong number of numbers for each corner"));
+    }
     let is_float = accessor.data_type() == DataType::F32;
     if !is_float && !accessor.normalized() {
         return Err(AssetError::broken("a list of numbers has the wrong type"));
@@ -25,7 +32,7 @@ pub(crate) fn read_floats<const N: usize>(
     };
     let elements = elements(source, accessor)?;
     let size = accessor.data_type().size();
-    let mut values = Vec::with_capacity(accessor.count().min(crate::MAX_VERTICES));
+    let mut values = Vec::with_capacity(count);
     for element in elements {
         let mut value = [0.0; N];
         for (value, bytes) in value.iter_mut().zip(element.chunks_exact(size)) {

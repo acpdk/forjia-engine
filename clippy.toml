@@ -1,7 +1,7 @@
 allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-unwrap-in-tests = true
-arithmetic-side-effects-allowed = ["forja_core::Vec3", "glam::Vec3"]
+arithmetic-side-effects-allowed = ["forja_core::Quat", "forja_core::Vec3", "glam::Quat", "glam::Vec3"]
 disallowed-types = [
     { path = "std::collections::HashMap", reason = "iteration order is random; use BTreeMap" },
     { path = "std::collections::HashSet", reason = "iteration order is random; use BTreeSet" },
@@ -61,13 +61,6 @@ disallowed-methods = [
     { path = "f64::log10", reason = "the result differs between platforms" },
     { path = "f64::cbrt", reason = "the result differs between platforms" },
     { path = "f64::hypot", reason = "the result differs between platforms" },
-    { path = "glam::Vec3::rotate_x", reason = "the result differs between platforms" },
-    { path = "glam::Vec3::rotate_y", reason = "the result differs between platforms" },
-    { path = "glam::Vec3::rotate_z", reason = "the result differs between platforms" },
-    { path = "glam::Vec3::rotate_axis", reason = "the result differs between platforms" },
-    { path = "glam::Vec3::rotate_towards", reason = "the result differs between platforms" },
-    { path = "glam::Vec3::angle_between", reason = "the result differs between platforms" },
-    { path = "glam::Vec3::slerp", reason = "the result differs between platforms" },
     { path = "std::env::var", reason = "the game must not depend on the computer" },
     { path = "std::env::var_os", reason = "the game must not depend on the computer" },
     { path = "std::env::vars", reason = "the game must not depend on the computer" },

@@ -1,4 +1,4 @@
-use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection};
+use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
 
@@ -9,29 +9,31 @@ pub struct Frame {
     pub background: [f32; 3],
     /// Point of view.
     pub camera: Camera,
-    /// Everything to draw as a box.
-    pub boxes: Vec<Box3>,
+    /// Everything to draw as a shape.
+    pub items: Vec<Item>,
     /// Everything to draw as a model.
     pub models: Vec<PlacedModel>,
 }
 
-/// A model to draw, as large as fits in a box without changing its proportions.
+/// A model to draw, as large as fits in the size of an item without changing its proportions.
 #[derive(Clone, Debug)]
 pub struct PlacedModel {
-    /// Its name when it was loaded. Without a model of that name the box is drawn.
+    /// Its name when it was loaded. Without a model of that name the item is drawn.
     pub model: String,
-    /// The box. White leaves the colours of the model as they are.
-    pub place: Box3,
-    /// How the model is turned, as a unit quaternion: x, y, z, w.
-    pub rotation: [f32; 4],
+    /// Where it goes. White leaves the colours of the model as they are.
+    pub item: Item,
 }
 
-/// A box to draw.
+/// One thing to draw.
 #[derive(Clone, Copy, Debug)]
-pub struct Box3 {
+pub struct Item {
+    /// What it looks like.
+    pub shape: Shape,
     /// Centre, in metres.
     pub position: [f32; 3],
-    /// Full width, height and depth, in metres.
+    /// Unit quaternion `x, y, z, w` that turns it.
+    pub rotation: [f32; 4],
+    /// Full width, height and depth before it turns, in metres.
     pub size: [f32; 3],
     /// Linear RGB.
     pub color: [f32; 3],
@@ -72,12 +74,29 @@ impl Frame {
         let eye = Vec3::from(self.camera.position);
         (Vec3::from(point) - eye).dot(Vec3::from(self.camera.target) - eye)
     }
+}
 
-    /// Position, size and colour of each box, as the shader's vertex attributes expect them.
-    pub(crate) fn box_bytes(boxes: &[Box3]) -> Vec<u8> {
-        let fields = boxes.iter().flat_map(|item| [item.position, item.size, item.color]);
-        to_bytes(&fields.flatten().collect::<Vec<f32>>())
+impl Item {
+    /// Position, rotation, size, colour and shape.
+    fn fields(&self) -> impl Iterator<Item = f32> {
+        let shape = match self.shape {
+            Shape::Box => 0.0,
+            Shape::Ball => 1.0,
+            Shape::Capsule => 2.0,
+        };
+        let fields = self.position.into_iter().chain(self.rotation).chain(self.size);
+        fields.chain(self.color).chain([shape])
     }
+}
+
+/// The boxes and then the round items, as the shader's vertex attributes expect them, and how many
+/// there are of each.
+pub(crate) fn item_bytes(items: &[Item]) -> (Vec<u8>, u32, u32) {
+    let (boxes, round): (Vec<&Item>, Vec<&Item>) =
+        items.iter().partition(|item| item.shape == Shape::Box);
+    let fields: Vec<f32> = boxes.iter().chain(&round).flat_map(|item| item.fields()).collect();
+    let count = |items: &[&Item]| u32::try_from(items.len()).unwrap_or(u32::MAX);
+    (to_bytes(&fields), count(&boxes), count(&round))
 }
 
 /// wgpu shares DirectX's clip space: Y up and depth from 0 to 1.

@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use glam::{Mat3, Mat4, Vec3};
+use gltf::accessor::Dimensions;
 use gltf::mesh::Mode;
-use gltf::{Node, Primitive, Semantic};
+use gltf::{Accessor, Node, Primitive, Semantic};
 
 use crate::accessor::{read_floats, read_indices};
 use crate::material;
@@ -180,22 +181,13 @@ fn read_vertices(
     place: Mat4,
 ) -> Result<Vec<Vertex>, AssetError> {
     let read = |semantic| primitive.get(&semantic);
-    let positions = read(Semantic::Positions).map(|it| read_floats::<3>(source, &it));
-    let normals = read(Semantic::Normals).map(|it| read_floats::<3>(source, &it));
-    let uvs = read(Semantic::TexCoords(0)).map(|it| read_floats::<2>(source, &it));
-    let colors = read(Semantic::Colors(0))
-        .map(|it| read_floats::<4>(source, &it).map(|colors| (it.dimensions(), colors)));
+    let count = read(Semantic::Positions).map_or(0, |it| it.count());
+    let positions = read(Semantic::Positions).map(|it| read_floats::<3>(source, &it, count));
+    let normals = read(Semantic::Normals).map(|it| read_floats::<3>(source, &it, count));
+    let uvs = read(Semantic::TexCoords(0)).map(|it| read_floats::<2>(source, &it, count));
+    let colors = read(Semantic::Colors(0)).map(|it| read_colors(source, &it, count));
     let positions = positions.transpose()?.unwrap_or_default();
-    let (normals, uvs) = (normals.transpose()?, uvs.transpose()?);
-    let colors = colors.transpose()?;
-    let count = positions.len();
-    let has_all = |length: Option<usize>| length.is_none_or(|length| length == count);
-    if !(has_all(normals.as_ref().map(Vec::len))
-        && has_all(uvs.as_ref().map(Vec::len))
-        && has_all(colors.as_ref().map(|it| it.1.len())))
-    {
-        return Err(AssetError::broken("its corners do not all have the same data"));
-    }
+    let (normals, uvs, colors) = (normals.transpose()?, uvs.transpose()?, colors.transpose()?);
     // Normals turn with the surface, not with its points, when the scale is uneven.
     let turn = Mat3::from_mat4(place);
     let turn = Mat3::from_cols(
@@ -211,18 +203,28 @@ fn read_vertices(
         }
         let normal = normals.as_ref().and_then(|it| it.get(index)).copied().unwrap_or_default();
         let uv = uvs.as_ref().and_then(|it| it.get(index)).copied().unwrap_or_default();
-        let color = colors.as_ref().and_then(|(kind, it)| {
-            let [r, g, b, a] = *it.get(index)?;
-            Some([r, g, b, if *kind == gltf::accessor::Dimensions::Vec3 { 1.0 } else { a }])
-        });
+        let color = colors.as_ref().and_then(|it| it.get(index)).copied().unwrap_or([1.0; 4]);
         Ok(Vertex {
             position,
             normal: turn.mul_vec3(normal.into()).try_normalize().unwrap_or(Vec3::Y),
             uv,
-            color: color.unwrap_or([1.0; 4]).map(|it| (it.clamp(0.0, 1.0) * 255.0).round() as u8),
+            color: color.map(|it| (it.clamp(0.0, 1.0) * 255.0).round() as u8),
         })
     };
     positions.iter().enumerate().map(vertex).collect()
+}
+
+/// Reads colours with or without opacity.
+fn read_colors(
+    source: &Source,
+    accessor: &Accessor<'_>,
+    count: usize,
+) -> Result<Vec<[f32; 4]>, AssetError> {
+    if accessor.dimensions() == Dimensions::Vec4 {
+        return read_floats::<4>(source, accessor, count);
+    }
+    let colors = read_floats::<3>(source, accessor, count)?;
+    Ok(colors.into_iter().map(|[r, g, b]| [r, g, b, 1.0]).collect())
 }
 
 /// Gives each triangle its own corners, pointing straight away from it.

@@ -4,8 +4,9 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws boxes and 3D models with textures, and plays one small example, in a window or without
-one. It has no sound, animations, text or physics yet, and ForjIA cannot use it yet. What comes next is in [docs/roadmap.md](docs/roadmap.md).
+**State: early.** It draws boxes, balls, capsules and 3D models with textures, and plays one small
+example, in a window or without one, with sound. It has no animations, text or physics yet, and ForjIA
+cannot use it yet. What comes next is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
 
@@ -19,17 +20,18 @@ cargo run -p minimal -- run games/minimal/scenes/arena.json \
 cargo run -p minimal -- capture games/minimal/scenes/arena.json \
     --inputs games/minimal/inputs/win.json --tick 220 --out arena.png
 cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
-    --bindings games/minimal/bindings.json
+    --bindings games/minimal/bindings.json --sounds games/minimal/sounds.json
 ```
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input\|bindings` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
-| `check SCENE [--inputs FILE] [--bindings FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles and textures of each model |
+| `schema scene\|input\|bindings\|sounds` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
+| `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles and textures of each model |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
-| `play SCENE --bindings FILE [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events without one |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
@@ -51,13 +53,14 @@ A scene names its models and an entity uses one by its name:
   or JPEG. In Blender: *File > Export > glTF 2.0*, format *glTF Binary*, without compression. The path
   starts at the folder of the scene.
 - The model is centred in the box of its entity and as large as fits without changing its proportions.
-  `check` shows the `size` of each model, to choose proportions. Y is up and the front looks at +z.
+  `check` shows the `size` of each model, to choose proportions. Y is up, the front looks at +z, and `rotation` turns the model with its box.
 - `color` multiplies the colours of the model; `[1, 1, 1]` leaves them as they are.
 - Materials: base colour, metal and roughness, normals, occlusion, light of their own, and opaque, cut out
   or see-through surfaces. `check` lists in `ignored` what a model has and the engine does not draw, such
   as animations.
-- Limits of one model: 256 MB, 2 million triangles, 256 textures of 8192 pixels a side. The models of a
-  scene take 2 GB of memory at most.
+- Limits of one model: a file of 256 MB, 2 million triangles, and 256 textures of 8192 pixels a side that
+  take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
+  1 GB in the graphics card. One picture shows 50 million triangles at most, counting each entity.
 - Rules may change `body.model` during the game.
 
 ## Controls
@@ -90,6 +93,24 @@ system's for the rest.
   or `hid-tmff2`, and let the user write to it. `devices` shows the forces that can be used; when it
   shows none for a wheel with a motor, look there.
 
+## Sound
+
+`sounds.json` says which files are heard when the rules report an event, and which music repeats;
+`schema sounds` explains the format and [the example](games/minimal/sounds.json) uses it. The rules
+do not change: `world.emit("coin_collected", &coin)` is enough. Report the event before removing its
+entity, and the sound comes from its side of the screen.
+
+- There is one format: FLAC at 48 kHz, mono or stereo. It loses nothing, starts at once, repeats
+  without a gap and is what most devices play without converting it. `check --sounds` says how to
+  convert any other file with FFmpeg.
+- An agent checks the sound without speakers: `listen` writes the same mix a player hears, and
+  answers with its loudest peak and with the sounds that never played.
+- `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
+  sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
+- When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
+
+The sounds of the example were made by a program for this repository and have its license.
+
 ## Fast builds and final builds
 
 | Build | Command | For |
@@ -103,11 +124,12 @@ Both builds play the same: the tests compare the same recorded result in each.
 
 | Path | What |
 |---|---|
-| `crates/forja-schema` | Scene, input and bindings formats, limits and diagnostics |
+| `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
 | `crates/forja-assets` | Reads 3D models and their textures |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
-| `crates/forja-platform` | The window and the input devices; the only crate that uses SDL and `unsafe` |
+| `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
+| `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 

@@ -1,5 +1,5 @@
 use forja_core::{Status, World};
-use forja_render::{Box3, Frame, PlacedModel, RenderError};
+use forja_render::{Frame, Item, PlacedModel, RenderError};
 use forja_schema::Forces;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use crate::envelope::Envelope;
 
 const EVENTS_SHOWN: usize = 50;
-const NOT_TURNED: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// The game as it is now: ending, state, forces, last events and the entities asked for.
 pub(crate) fn describe<S: Serialize>(
@@ -45,16 +44,21 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
 
 /// What the camera sees now.
 pub(crate) fn frame_of<S>(world: &World<S>) -> Frame {
-    let (mut boxes, mut models) = (Vec::new(), Vec::new());
+    let (mut items, mut models) = (Vec::new(), Vec::new());
     for body in world.bodies.values() {
-        let (position, size) = (body.position.into(), body.size.into());
-        let place = Box3 { position, size, color: body.color };
+        let item = Item {
+            shape: body.shape,
+            position: body.position.into(),
+            rotation: body.rotation.to_array(),
+            size: body.size.into(),
+            color: body.color,
+        };
         match body.model.clone() {
-            Some(model) => models.push(PlacedModel { model, place, rotation: NOT_TURNED }),
-            None => boxes.push(place),
+            Some(model) => models.push(PlacedModel { model, item }),
+            None => items.push(item),
         }
     }
-    Frame { background: world.background, camera: world.camera.clone(), boxes, models }
+    Frame { background: world.background, camera: world.camera.clone(), items, models }
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {
@@ -76,7 +80,9 @@ pub(crate) fn render_failure(error: RenderError) -> Envelope {
             summary,
             "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers.",
         ),
-        RenderError::BadSize(..) => Envelope::bad_input(summary, Value::Null),
+        RenderError::BadSize(..) | RenderError::TooMuch => {
+            Envelope::bad_input(summary, Value::Null)
+        }
         RenderError::Gpu(_) => Envelope::check_failed(summary, Value::Null),
     }
 }

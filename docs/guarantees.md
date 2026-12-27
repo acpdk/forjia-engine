@@ -13,13 +13,21 @@
 | Every force reaches a wheel that Linux simulates, with the level and direction of SDL's convention, and is stopped | `a_wheel_is_recognised_steers_and_receives_every_force` |
 | A binding to a control that does not exist is reported with its place | `says_which_controls_do_not_exist`, `checks_bindings`, `refuses_repeated_names_and_too_many_controls` |
 | `play` works in a real window with the keyboard, and answers when Escape or the system ends it | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
+| A sound is heard as recorded, from the first frame mixed after its event | `a_sound_is_heard_bit_by_bit_from_the_first_frame` |
+| The mix never clips, and the sound thread never asks for memory while mixing | `too_many_loud_sounds_neither_clip_nor_ask_for_memory`, `leaves_a_normal_mix_alone_and_never_passes_the_ceiling` |
+| Music repeats without a gap | `music_repeats_without_a_gap` |
+| An audio file that cannot be played is reported with its place | `a_file_that_cannot_be_played_is_reported_with_its_place`, `says_what_is_wrong_with_each_sound` |
+| `play` goes on without speakers and says so | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
+| `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |
 | A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
-| A damaged or hostile model never stops the program, and above a limit it is refused | `random_damage_never_panics`, `absurd_values_never_panic`, `refuses_damaged_data`, `stops_at_its_limits_before_using_the_memory` |
-| A scene cannot open a model outside its folder, and a model cannot open another file | `only_opens_files_inside_the_folder`, `refuses_what_it_cannot_show_right` |
+| A damaged or hostile model never stops the program | `random_damage_never_panics`, `absurd_values_never_panic`, `refuses_damaged_data`, `a_wrong_length_in_the_header_is_damage`, `numbers_beyond_their_range_are_limited`, `reads_grey_and_jpeg_textures_and_refuses_the_rest` |
+| Above a limit a model, the models of a scene or a picture are refused, before using the memory or the time (exception: E25) | `stops_at_its_limits_before_using_the_memory`, `small_files_that_ask_for_too_much_are_refused_at_once`, `all_the_models_of_a_scene_share_the_limits`, `a_picture_with_too_many_triangles_is_refused` |
+| A scene cannot open a model outside its folder, and a model cannot open another file | `only_opens_files_inside_the_folder`, `a_link_does_not_lead_out_of_the_folder`, `refuses_what_it_cannot_show_right` |
 | A mistake in a model is reported with its name in the scene, and what the engine leaves out is listed | `check_describes_each_model_and_says_which_file_is_wrong`, `says_what_it_leaves_out` |
 | A model never changes how the game plays | `check_describes_each_model_and_says_which_file_is_wrong` |
+| Items are drawn turned and with their shape | `turns_items_counter_clockwise`, `balls_and_capsules_are_round`, `light_follows_a_turned_box`, `boxes_and_balls_share_a_picture`, `a_ball_shows_its_front_from_above_and_below`, `turns_around_x_then_y_then_z_of_the_level` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
-Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
+Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
 a value read from the computer and kept while the program runs (E6).

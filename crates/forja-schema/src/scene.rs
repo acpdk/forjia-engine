@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Diagnostic;
+use crate::shape::only_a_name;
 use crate::unique::unique_names;
+use crate::{Diagnostic, Shape};
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
@@ -16,6 +17,8 @@ pub const MAX_MODELS: usize = 256;
 pub const MAX_TAGS: usize = 16;
 /// Largest coordinate and size, in metres; beyond it 32-bit floats lose the centimetres.
 pub const MAX_COORDINATE: f32 = 100_000.0;
+/// Furthest an entity may start turned around each axis, in degrees.
+pub const MAX_DEGREES: f32 = 360.0;
 /// Nothing closer to the camera is drawn.
 pub const NEAR_METRES: f32 = 0.1;
 /// Nothing further from the camera is drawn.
@@ -82,7 +85,7 @@ pub enum Projection {
     },
 }
 
-/// One thing in the level, drawn as a box or as a model.
+/// One thing in the level, drawn with its shape or as a model.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Entity {
@@ -93,15 +96,23 @@ pub struct Entity {
     #[serde(default)]
     #[schemars(length(max = MAX_TAGS), inner(regex(pattern = r"^[a-z0-9_-]{1,64}$")))]
     pub tags: BTreeSet<String>,
-    /// Centre of the box.
+    /// Its centre.
     pub position: [f32; 3],
-    /// Full width, height and depth; each above 0.
+    /// Degrees it is turned around the x, y and z axes of the level, in that order. Seen from the
+    /// positive end of the axis, a positive angle turns counter-clockwise.
+    #[serde(default)]
+    #[schemars(inner(range(min = -MAX_DEGREES, max = MAX_DEGREES)))]
+    pub rotation: [f32; 3],
+    /// What it looks like.
+    #[serde(default, deserialize_with = "only_a_name")]
+    pub shape: Shape,
+    /// Full width, height and depth before it turns; each above 0.
     pub size: [f32; 3],
-    /// Colour of the box. It multiplies the colours of a model: `[1, 1, 1]` leaves them as they are.
+    /// Its colour. It multiplies the colours of a model: `[1, 1, 1]` leaves them as they are.
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: [f32; 3],
-    /// Name of the model to draw instead of the box, from `models`. It is centred in the box and as
-    /// large as fits without changing its proportions.
+    /// Name of the model to draw instead of the shape, from `models`. It is centred in the box of
+    /// `size`, turned with it, and as large as fits without changing its proportions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
@@ -122,8 +133,17 @@ impl Scene {
             ));
             return found;
         }
-        for name in self.models.keys() {
+        let mut files = BTreeSet::new();
+        for (name, file) in &self.models {
             check_name("models", name, &mut found);
+            if !files.insert(file) {
+                found.push(Diagnostic::new(
+                    "repeated_model",
+                    format!("models.{name}"),
+                    "another model has the same file",
+                    "Keep one of them; many entities can use the same model.",
+                ));
+            }
         }
         if self.entities.len() > MAX_ENTITIES {
             found.push(Diagnostic::new(
@@ -229,6 +249,14 @@ impl Entity {
         }
         check_coordinates(&format!("{path}.position"), &self.position, found);
         check_color(&format!("{path}.color"), self.color, found);
+        if !self.rotation.iter().all(|degrees| degrees.abs() <= MAX_DEGREES) {
+            found.push(Diagnostic::new(
+                "bad_rotation",
+                format!("{path}.rotation"),
+                format!("every angle must be between -{MAX_DEGREES} and {MAX_DEGREES} degrees"),
+                "Use degrees around x, y and z, such as [0, 90, 0].",
+            ));
+        }
         if !self.size.iter().all(|side| *side > 0.0 && *side <= MAX_COORDINATE) {
             found.push(Diagnostic::new(
                 "bad_size",
@@ -236,6 +264,8 @@ impl Entity {
                 format!("every side must be above 0 and at most {MAX_COORDINATE}"),
                 "Use metres, such as [1, 1, 1].",
             ));
+        } else {
+            self.shape.check_size(path, self.size, found);
         }
     }
 }
@@ -251,7 +281,7 @@ pub(crate) fn check_format(format: u32, found: &mut Vec<Diagnostic>) {
     }
 }
 
-fn check_name(path: &str, name: &str, found: &mut Vec<Diagnostic>) {
+pub(crate) fn check_name(path: &str, name: &str, found: &mut Vec<Diagnostic>) {
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c);
     if name.is_empty() || name.len() > MAX_NAME_LENGTH || !name.chars().all(allowed) {
         found.push(Diagnostic::new(

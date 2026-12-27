@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
-use forja_schema::{Camera, Scene};
-use glam::Vec3;
+use forja_schema::{Camera, Entity, Scene, Shape};
+use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::Serialize;
@@ -36,16 +36,20 @@ pub struct Body {
     pub tags: BTreeSet<String>,
     /// Centre, in metres.
     pub position: Vec3,
-    /// Full width, height and depth, in metres.
+    /// How it is turned; it must be a unit quaternion. Written as `[x, y, z, w]`, not in degrees.
+    pub rotation: Quat,
+    /// What it looks like.
+    pub shape: Shape,
+    /// Full width, height and depth before it turns, in metres.
     pub size: Vec3,
     /// Linear RGB from 0 to 1.
     pub color: [f32; 3],
-    /// Name of the model to draw instead of the box, from the scene. The rules may change it.
+    /// Name of the model to draw instead of the shape, from the scene. The rules may change it.
     pub model: Option<String>,
 }
 
 /// Something the rules report, so that a reader knows why the state changed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Event {
     /// The tick that shows its result: `capture` it to see what happened.
     pub tick: u64,
@@ -53,20 +57,13 @@ pub struct Event {
     pub kind: &'static str,
     /// The entity it happened to.
     pub entity: String,
+    /// Where the entity was, in metres; nothing when it no longer existed.
+    pub position: Option<Vec3>,
 }
 
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
-        let bodies = scene.entities.iter().map(|entity| {
-            let body = Body {
-                tags: entity.tags.clone(),
-                position: entity.position.into(),
-                size: entity.size.into(),
-                color: entity.color,
-                model: entity.model.clone(),
-            };
-            (entity.id.clone(), body)
-        });
+        let bodies = scene.entities.iter().map(|entity| (entity.id.clone(), Body::from(entity)));
         Self {
             tick: 0,
             bodies: bodies.collect(),
@@ -100,9 +97,15 @@ impl<S: Serialize> World<S> {
         self.tick = self.tick.saturating_add(1);
     }
 
-    /// Reports that something happened to `entity`.
+    /// Reports that something happened to `entity`. Report it before removing the entity, so that
+    /// the event, and its sound, have a place.
     pub fn emit(&mut self, kind: &'static str, entity: &str) {
-        let event = Event { tick: self.tick.saturating_add(1), kind, entity: entity.to_string() };
+        let event = Event {
+            tick: self.tick.saturating_add(1),
+            kind,
+            entity: entity.to_string(),
+            position: self.bodies.get(entity).map(|body| body.position),
+        };
         let mut hash = Fnv1a(self.events_hash);
         for bytes in [&event.tick.to_le_bytes()[..], kind.as_bytes(), &[0], entity.as_bytes(), &[0]]
         {
@@ -119,6 +122,12 @@ impl<S: Serialize> World<S> {
     /// The last [`MAX_EVENTS`] events, oldest first.
     pub fn events(&self) -> impl ExactSizeIterator<Item = &Event> {
         self.events.iter()
+    }
+
+    /// The events of the last tick played.
+    pub fn new_events(&self) -> impl Iterator<Item = &Event> {
+        let older = self.events.partition_point(|event| event.tick < self.tick);
+        self.events.range(older..)
     }
 
     /// How many events happened, kept or not.
@@ -148,8 +157,24 @@ impl std::fmt::Display for HashError {
 
 impl std::error::Error for HashError {}
 
+impl From<&Entity> for Body {
+    fn from(entity: &Entity) -> Self {
+        let [x, y, z] = entity.rotation.map(f32::to_radians);
+        Self {
+            tags: entity.tags.clone(),
+            position: entity.position.into(),
+            rotation: Quat::from_euler(EulerRot::XYZEx, x, y, z),
+            shape: entity.shape,
+            size: entity.size.into(),
+            color: entity.color,
+            model: entity.model.clone(),
+        }
+    }
+}
+
 impl Body {
-    /// Whether the two boxes share space; touching sides do not count.
+    /// Whether the boxes given by `size` share space, as if neither was turned; touching sides do
+    /// not count.
     pub fn overlaps(&self, other: &Self) -> bool {
         let distance = (self.position - other.position).abs() * 2.0;
         distance.cmplt(self.size + other.size).all()
@@ -191,6 +216,8 @@ mod tests {
         Body {
             tags: BTreeSet::new(),
             position: Vec3::new(x, 0.0, 0.0),
+            rotation: Quat::IDENTITY,
+            shape: Shape::Box,
             size: Vec3::ONE,
             color: [0.0; 3],
             model: None,
@@ -204,10 +231,60 @@ mod tests {
     }
 
     #[test]
+    fn turns_around_x_then_y_then_z_of_the_level() {
+        let turned = |rotation: [f32; 3], point| {
+            let entity = Entity {
+                id: "a".to_string(),
+                tags: BTreeSet::new(),
+                position: [0.0; 3],
+                rotation,
+                shape: Shape::Box,
+                size: [1.0; 3],
+                color: [0.0; 3],
+                model: None,
+            };
+            Body::from(&entity).rotation * point
+        };
+        let cases = [
+            ([90.0, 0.0, 0.0], Vec3::Y, Vec3::Z),
+            ([0.0, 90.0, 0.0], Vec3::Z, Vec3::X),
+            ([0.0, 0.0, 90.0], Vec3::X, Vec3::Y),
+            ([90.0, 90.0, 0.0], Vec3::Y, Vec3::X),
+            ([0.0, 90.0, 90.0], Vec3::Z, Vec3::Y),
+        ];
+        let bits = turned([10.0, 20.0, 30.0], Vec3::X).to_array().map(f32::to_bits);
+        assert_eq!(bits, [0x3f50_550b, 0x3ef0_8fb1, 0xbeaf_1d44], "the same on every system");
+        for (rotation, from, to) in cases {
+            let found = turned(rotation, from);
+            assert!(found.distance(to) < 1e-6, "{rotation:?}: {found}");
+        }
+    }
+
+    #[test]
     fn hash_matches_the_published_fnv1a_values() {
         let mut hash = Fnv1a::default();
         assert_eq!(hash.0, 0xcbf2_9ce4_8422_2325);
         hash.add(b"foobar");
         assert_eq!(hash.0, 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn an_event_keeps_the_place_of_its_entity_and_is_new_for_one_tick() {
+        let scene = forja_schema::parse_scene(
+            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
+            "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
+            [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0]}]}"#,
+        );
+        let mut world = World::new(&scene.unwrap(), ());
+        world.emit("found", "coin");
+        world.bodies.remove("coin");
+        world.emit("gone", "coin");
+        world.advance();
+        let new = |world: &World<()>| -> Vec<_> {
+            world.new_events().map(|event| (event.kind, event.position)).collect()
+        };
+        assert_eq!(new(&world), [("found", Some(Vec3::new(3.0, 0.0, 0.0))), ("gone", None)]);
+        world.advance();
+        assert_eq!(new(&world), []);
     }
 }

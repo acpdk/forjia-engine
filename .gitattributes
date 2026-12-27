@@ -1,3 +1,5 @@
 * text=auto eol=lf
+*.flac binary
 *.png binary
 *.glb binary
+*.jpg binary

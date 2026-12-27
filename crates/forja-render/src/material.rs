@@ -60,7 +60,7 @@ impl Materials {
         let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
         let white = self.mipmaps.upload(device, queue, &white, false);
         let mut uploaded = Uploaded::new();
-        for (texture, is_color) in model.meshes.iter().flat_map(|mesh| textures(&mesh.material)) {
+        for (texture, is_color) in model.meshes.iter().flat_map(|mesh| mesh.material.textures()) {
             let Some(index) = texture.map(|it| it.index) else { continue };
             if let Some(image) = model.textures.get(index) {
                 uploaded
@@ -84,7 +84,7 @@ impl Materials {
             contents: &numbers_of(material),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let bound = textures(material).map(|(texture, is_color)| {
+        let bound = material.textures().map(|(texture, is_color)| {
             let view = texture.and_then(|it| uploaded.get(&(it.index, is_color)));
             (view.unwrap_or(white), create_sampler(device, texture))
         });
@@ -102,17 +102,6 @@ impl Materials {
             entries: &entries,
         })
     }
-}
-
-/// The textures in the order of the shader, and whether each one is a colour.
-fn textures(material: &Material) -> [(Option<TextureUse>, bool); TEXTURES_PER_MATERIAL] {
-    [
-        (material.base_texture, true),
-        (material.metal_rough_texture, false),
-        (material.normal_texture, false),
-        (material.occlusion_texture, false),
-        (material.emissive_texture, true),
-    ]
 }
 
 /// The numbers of the shader's `Material`.

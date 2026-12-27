@@ -5,11 +5,16 @@ use forja_assets::{Alpha, Mesh, Model};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::error::gpu;
 use crate::frame::to_bytes;
 use crate::material::Materials;
 use crate::painter::DEPTH;
-use crate::{Box3, Frame, PlacedModel};
+use crate::{Frame, Item, PlacedModel, RenderError};
 
+/// Most triangles of the models in one picture, counting each entity.
+pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
+/// Most materials of the models in one picture, counting each entity.
+pub(crate) const MAX_PICTURE_PARTS: u64 = 100_000;
 const BYTES_PER_VERTEX: u64 = 36;
 const BYTES_PER_PLACE: u64 = 64;
 
@@ -30,6 +35,7 @@ struct Look {
 
 struct Loaded {
     bounds: [Vec3; 2],
+    triangles: u64,
     parts: Vec<Part>,
 }
 
@@ -87,20 +93,35 @@ impl Models {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         models: &BTreeMap<String, Model>,
-    ) {
+    ) -> Result<(), RenderError> {
         let load = |model: &Model| {
             let materials = self.materials.upload(device, queue, model);
             let parts = model.meshes.iter().zip(materials);
             let parts = parts.map(|(mesh, material)| Part::new(device, mesh, material)).collect();
-            Loaded { bounds: model.bounds, parts }
+            // Frees the copies of the textures that were made on the way to the graphics card.
+            device.poll(wgpu::PollType::wait_indefinitely()).map_err(gpu)?;
+            Ok(Loaded { bounds: model.bounds, triangles: model.triangles() as u64, parts })
         };
-        self.loaded = models.iter().map(|(name, model)| (name.clone(), load(model))).collect();
+        let loaded = models.iter().map(|(name, model)| Ok((name.clone(), load(model)?)));
+        self.loaded = loaded.collect::<Result<_, RenderError>>()?;
+        Ok(())
     }
 
-    /// Everything drawn as a box: also the models that are not loaded, to make the mistake visible.
-    pub(crate) fn boxes_of(&self, frame: &Frame) -> Vec<Box3> {
+    /// Refuses a picture that would keep the graphics card busy for too long.
+    pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
+        let (mut triangles, mut parts) = (0_u64, 0_u64);
+        for loaded in frame.models.iter().filter_map(|it| self.loaded.get(&it.model)) {
+            triangles = triangles.saturating_add(loaded.triangles);
+            parts = parts.saturating_add(loaded.parts.len() as u64);
+        }
+        let is_too_much = triangles > MAX_PICTURE_TRIANGLES || parts > MAX_PICTURE_PARTS;
+        if is_too_much { Err(RenderError::TooMuch) } else { Ok(()) }
+    }
+
+    /// Everything drawn as a shape: also the models that are not loaded, to make the mistake visible.
+    pub(crate) fn items_of(&self, frame: &Frame) -> Vec<Item> {
         let missing = frame.models.iter().filter(|it| !self.loaded.contains_key(&it.model));
-        frame.boxes.iter().copied().chain(missing.map(|it| it.place)).collect()
+        frame.items.iter().copied().chain(missing.map(|it| it.item)).collect()
     }
 
     pub(crate) fn prepare(
@@ -123,7 +144,7 @@ impl Models {
                 bytes.extend(place_bytes(placed, loaded.bounds));
                 let after = next.saturating_add(1);
                 if loaded.parts.iter().any(|part| part.look.is_see_through) {
-                    see_through.push((frame.distance(placed.place.position), loaded, next..after));
+                    see_through.push((frame.distance(placed.item.position), loaded, next..after));
                 }
                 next = after;
             }
@@ -197,19 +218,19 @@ impl Part {
 /// The three rows that move a point of the model to its place, and the colour that multiplies it.
 fn place_bytes(placed: &PlacedModel, [low, high]: [Vec3; 2]) -> Vec<u8> {
     let extent = high - low;
-    let room = Vec3::from(placed.place.size);
+    let room = Vec3::from(placed.item.size);
     // A flat model has no thickness to fit.
     let fits = room.to_array().into_iter().zip(extent.to_array());
     let fits = fits.filter(|(_, extent)| *extent > 0.0).map(|(room, extent)| room / extent);
     let scale = fits.fold(f32::INFINITY, f32::min);
-    let turn = Quat::from_array(placed.rotation);
+    let turn = Quat::from_array(placed.item.rotation);
     let place = Mat4::from_scale_rotation_translation(
         Vec3::splat(scale),
         turn,
-        Vec3::from(placed.place.position),
+        Vec3::from(placed.item.position),
     );
     let place = place.mul_mat4(&Mat4::from_translation(-low.midpoint(high)));
-    let [r, g, b] = placed.place.color;
+    let [r, g, b] = placed.item.color;
     let rows = [place.row(0), place.row(1), place.row(2)].map(|row| row.to_array());
     to_bytes(&[rows.as_flattened(), &[r, g, b, 1.0]].concat())
 }

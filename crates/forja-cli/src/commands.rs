@@ -4,11 +4,14 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use forja_core::{Game, Replay, Status, controls_of, first_divergence};
 use forja_render::Renderer;
-use forja_schema::{Bindings, InputLog, Scene};
+use forja_schema::{Bindings, InputLog, Scene, Sounds};
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
-use crate::files::{check_picture_path, read_bindings, read_inputs, read_scene, write_png};
+use crate::files::{
+    check_output_path, read_bindings, read_inputs, read_scene, read_sounds, write_png,
+};
+use crate::listen::listen;
 use crate::models::{describe_models, load_models};
 use crate::play::{PlayOptions, live, watch_devices};
 use crate::report::{
@@ -26,13 +29,16 @@ pub(crate) struct Cli {
 enum Command {
     /// Print the JSON Schema of a file format and the controls of this game
     Schema { format: Format },
-    /// Check a scene with its models and, when given, an input log and control bindings
+    /// Check a scene with its models and, when given, an input log, control bindings and sounds
     Check {
         scene: String,
         #[arg(long)]
         inputs: Option<String>,
         #[arg(long)]
         bindings: Option<String>,
+        /// Also opens every audio file it names
+        #[arg(long)]
+        sounds: Option<String>,
     },
     /// Play an input log and report how the game ended
     Run {
@@ -64,6 +70,17 @@ enum Command {
         #[arg(long, default_value_t = 540)]
         height: u32,
     },
+    /// Play an input log and save what the player hears, without speakers
+    Listen {
+        #[command(flatten)]
+        files: Files,
+        /// File that says which events are heard, and the music
+        #[arg(long)]
+        sounds: String,
+        /// File to write, ending in .wav; replaced when it exists
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
     /// List the controllers, wheels and joysticks connected, with the names of their controls
@@ -75,7 +92,7 @@ enum Command {
 }
 
 #[derive(Args)]
-struct Files {
+pub(crate) struct Files {
     scene: String,
     #[arg(long)]
     inputs: String,
@@ -86,6 +103,7 @@ enum Format {
     Scene,
     Input,
     Bindings,
+    Sounds,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -105,14 +123,15 @@ impl Cli {
     fn answer<G: Game>(self, game: &G) -> Envelope {
         let answer = match self.command {
             Command::Schema { format } => Ok(schema::<G>(format)),
-            Command::Check { scene, inputs, bindings } => {
-                check(game, &scene, inputs.as_deref(), bindings.as_deref())
+            Command::Check { scene, inputs, bindings, sounds } => {
+                check(game, &scene, inputs.as_deref(), bindings.as_deref(), sounds.as_deref())
             }
             Command::Run { files, expect, entity } => play(game, &files, expect, &entity),
             Command::Verify { files } => verify(game, &files),
             Command::Capture { files, tick, out, width, height } => {
                 capture(game, &files, tick, &out, (width, height))
             }
+            Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
             Command::Play(options) => live(game, &options),
             Command::Devices { watch } => watch_devices(watch),
         };
@@ -121,7 +140,7 @@ impl Cli {
 }
 
 impl Files {
-    fn read<G: Game>(&self, game: &G) -> Result<(Scene, InputLog), Envelope> {
+    pub(crate) fn read<G: Game>(&self, game: &G) -> Result<(Scene, InputLog), Envelope> {
         let (scene, inputs) = (read_scene(game, &self.scene)?, read_inputs::<G>(&self.inputs)?);
         match inputs.check_work(&scene) {
             Some(found) => Err(Envelope::bad_file(&self.inputs, &[found])),
@@ -145,6 +164,7 @@ fn schema<G: Game>(format: Format) -> Envelope {
         Format::Scene => schemars::schema_for!(Scene),
         Format::Input => schemars::schema_for!(InputLog),
         Format::Bindings => schemars::schema_for!(Bindings),
+        Format::Sounds => schemars::schema_for!(Sounds),
     };
     let controls = controls_of::<G>();
     let data = json!({
@@ -161,6 +181,7 @@ fn check<G: Game>(
     scene: &str,
     inputs: Option<&str>,
     bindings: Option<&str>,
+    sounds: Option<&str>,
 ) -> Result<Envelope, Envelope> {
     let (found, ticks) = match inputs {
         Some(inputs) => {
@@ -172,6 +193,9 @@ fn check<G: Game>(
     };
     if let Some(bindings) = bindings {
         read_bindings::<G>(bindings)?;
+    }
+    if let Some(sounds) = sounds {
+        read_sounds(sounds)?;
     }
     let models = describe_models(&load_models(scene, &found)?);
     let data = json!({ "entities": found.entities.len(), "ticks": ticks, "models": models });
@@ -222,7 +246,7 @@ fn capture<G: Game>(
     out: &std::path::Path,
     (width, height): (u32, u32),
 ) -> Result<Envelope, Envelope> {
-    check_picture_path(out)?;
+    check_output_path(out, "png")?;
     let (scene, inputs) = files.read(game)?;
     let models = load_models(&files.scene, &scene)?;
     let mut replay = Replay::new(game, &scene, &inputs);

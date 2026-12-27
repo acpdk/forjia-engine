@@ -13,7 +13,8 @@ workspace = true
 [dependencies]
 glam.workspace = true
 gltf.workspace = true
-image.workspace = true
+png.workspace = true
+zune-jpeg.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

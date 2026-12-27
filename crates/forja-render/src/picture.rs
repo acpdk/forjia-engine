@@ -45,12 +45,13 @@ impl Renderer {
     /// Draws `frame`.
     ///
     /// # Errors
-    /// [`RenderError::BadSize`] or [`RenderError::Gpu`].
+    /// [`RenderError::BadSize`], [`RenderError::TooMuch`] or [`RenderError::Gpu`].
     pub fn render(&self, frame: &Frame, width: u32, height: u32) -> Result<Image, RenderError> {
         let sides = 1..=MAX_IMAGE_SIDE;
         if !sides.contains(&width) || !sides.contains(&height) {
             return Err(RenderError::BadSize(width, height));
         }
+        self.painter.check_work(frame)?;
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let target =
             self.painter.create_texture(COLOR, wgpu::TextureUsages::COPY_SRC, width, height);

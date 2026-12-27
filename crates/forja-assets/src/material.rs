@@ -5,6 +5,8 @@ use crate::{Alpha, AssetError, Material, TextureUse, Wrap};
 
 /// The only UV map this engine reads.
 const UV_MAP: u32 = 0;
+/// Most relief, and most light a surface gives. The picture shows no more than 1.
+const MAX_STRENGTH: f32 = 1_000.0;
 
 impl Default for Material {
     /// A white and rough surface, for a mesh without a material.
@@ -25,6 +27,20 @@ impl Default for Material {
             double_sided: false,
             unlit: false,
         }
+    }
+}
+
+impl Material {
+    /// Every texture it may use, and whether its numbers are sRGB colours: base, metal and
+    /// roughness, normals, occlusion and light of its own.
+    pub fn textures(&self) -> [(Option<TextureUse>, bool); 5] {
+        [
+            (self.base_texture, true),
+            (self.metal_rough_texture, false),
+            (self.normal_texture, false),
+            (self.occlusion_texture, false),
+            (self.emissive_texture, true),
+        ]
     }
 }
 
@@ -62,22 +78,25 @@ pub(crate) fn read(material: &gltf::Material<'_>) -> Result<Material, AssetError
     let surface = material.pbr_metallic_roughness();
     let normal = material.normal_texture();
     let occlusion = material.occlusion_texture().filter(|_| has_usable_occlusion(material));
-    let strength = material.emissive_strength().unwrap_or(1.0);
+    let strength = material.emissive_strength().unwrap_or(1.0).clamp(0.0, MAX_STRENGTH);
+    let share = |number: f32| number.clamp(0.0, 1.0);
     Ok(Material {
-        base_color: surface.base_color_factor(),
+        base_color: surface.base_color_factor().map(share),
         base_texture: texture(surface.base_color_texture())?,
-        metallic: surface.metallic_factor(),
-        roughness: surface.roughness_factor(),
+        metallic: share(surface.metallic_factor()),
+        roughness: share(surface.roughness_factor()),
         metal_rough_texture: texture(surface.metallic_roughness_texture())?,
-        normal_scale: normal.as_ref().map_or(1.0, |it| it.scale()),
+        normal_scale: normal
+            .as_ref()
+            .map_or(1.0, |it| it.scale().clamp(-MAX_STRENGTH, MAX_STRENGTH)),
         normal_texture: normal.map(|it| on_uv_map(it.texture(), it.tex_coord())).transpose()?,
-        occlusion_strength: occlusion.as_ref().map_or(1.0, |it| it.strength()),
+        occlusion_strength: occlusion.as_ref().map_or(1.0, |it| share(it.strength())),
         occlusion_texture: occlusion.map(|it| it.texture().into()),
-        emissive: material.emissive_factor().map(|channel| channel * strength),
+        emissive: material.emissive_factor().map(|channel| share(channel) * strength),
         emissive_texture: texture(material.emissive_texture())?,
         alpha: match material.alpha_mode() {
             AlphaMode::Opaque => Alpha::Opaque,
-            AlphaMode::Mask => Alpha::Mask(material.alpha_cutoff().unwrap_or(0.5)),
+            AlphaMode::Mask => Alpha::Mask(share(material.alpha_cutoff().unwrap_or(0.5))),
             AlphaMode::Blend => Alpha::Blend,
         },
         double_sided: material.double_sided(),
