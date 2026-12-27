@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+
+use forja_assets::Model;
+
 use crate::error::gpu;
 use crate::painter::Painter;
 use crate::{Frame, Image, RenderError};
@@ -30,15 +34,24 @@ impl Renderer {
         &self.adapter_name
     }
 
+    /// Prepares models to be drawn by name, instead of the ones there were.
+    ///
+    /// # Errors
+    /// [`RenderError::Gpu`] when they do not fit in the graphics card.
+    pub fn load_models(&mut self, models: &BTreeMap<String, Model>) -> Result<(), RenderError> {
+        self.painter.load_models(models)
+    }
+
     /// Draws `frame`.
     ///
     /// # Errors
-    /// [`RenderError::BadSize`] or [`RenderError::Gpu`].
+    /// [`RenderError::BadSize`], [`RenderError::TooMuch`] or [`RenderError::Gpu`].
     pub fn render(&self, frame: &Frame, width: u32, height: u32) -> Result<Image, RenderError> {
         let sides = 1..=MAX_IMAGE_SIDE;
         if !sides.contains(&width) || !sides.contains(&height) {
             return Err(RenderError::BadSize(width, height));
         }
+        self.painter.check_work(frame)?;
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let target =
             self.painter.create_texture(COLOR, wgpu::TextureUsages::COPY_SRC, width, height);

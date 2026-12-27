@@ -1,9 +1,15 @@
+use std::collections::BTreeMap;
+
+use forja_assets::Model;
+
 use crate::error::gpu;
+use crate::frame::item_bytes;
+use crate::models::Models;
 use crate::{Frame, RenderError};
 
 use wgpu::util::DeviceExt;
 
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const BYTES_PER_ITEM: u64 = 56;
 const VERTICES_PER_BOX: u32 = 36;
 /// Bands, slices and vertices of each patch in `item.wgsl`.
@@ -15,6 +21,7 @@ pub(crate) struct Painter {
     pub(crate) queue: wgpu::Queue,
     pub(crate) adapter: wgpu::Adapter,
     pipeline: wgpu::RenderPipeline,
+    models: Models,
 }
 
 impl Painter {
@@ -39,8 +46,27 @@ impl Painter {
             adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(gpu)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipeline = create_pipeline(&device, format);
+        let models = Models::new(&device, format);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
-        Ok(Self { device, queue, adapter, pipeline })
+        Ok(Self { device, queue, adapter, pipeline, models })
+    }
+
+    /// Prepares models to be drawn by name, instead of the ones there were.
+    pub(crate) fn load_models(
+        &mut self,
+        models: &BTreeMap<String, Model>,
+    ) -> Result<(), RenderError> {
+        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let result = self.models.load(&self.device, &self.queue, models);
+        let mistake = pollster::block_on(scope.pop());
+        let mistake = mistake.or(pollster::block_on(memory.pop()));
+        mistake.map_or(result, |error| Err(gpu(error)))
+    }
+
+    /// Refuses a picture that would take too long.
+    pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
+        self.models.check_work(frame)
     }
 
     pub(crate) fn draw(
@@ -59,8 +85,9 @@ impl Painter {
         };
         let camera =
             buffer("camera", &frame.camera_bytes(width, height), wgpu::BufferUsages::UNIFORM);
-        let (item_bytes, boxes, round) = frame.item_bytes();
+        let (item_bytes, boxes, round) = item_bytes(&self.models.items_of(frame));
         let items = buffer("items", &item_bytes, wgpu::BufferUsages::VERTEX);
+        let models = self.models.prepare(&self.device, frame, &camera);
         let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("camera"),
             layout: &self.pipeline.get_bind_group_layout(0),
@@ -96,6 +123,7 @@ impl Painter {
             pass.draw(0..VERTICES_PER_BOX, 0..boxes);
             pass.draw(0..VERTICES_PER_ROUND_ITEM, boxes..count);
         }
+        self.models.draw(&mut pass, &models);
     }
 
     pub(crate) fn create_texture(

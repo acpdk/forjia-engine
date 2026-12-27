@@ -49,6 +49,8 @@ pub struct Body {
     pub size: Vec3,
     /// Linear RGB from 0 to 1.
     pub color: [f32; 3],
+    /// Name of the model to draw instead of the shape, from the scene. The rules may change it.
+    pub model: Option<String>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
     /// Radians per second around each axis; like `velocity`, only for physics.
@@ -222,6 +224,7 @@ impl Default for Body {
             color: [1.0; 3],
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
+            model: None,
             physics: None,
         }
     }
@@ -237,6 +240,7 @@ impl From<&Entity> for Body {
             shape: entity.shape,
             size: entity.size.into(),
             color: entity.color,
+            model: entity.model.clone(),
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
@@ -305,6 +309,7 @@ mod tests {
                 shape: Shape::Box,
                 size: [1.0; 3],
                 color: [0.0; 3],
+                model: None,
                 physics: None,
             };
             Body::from(&entity).rotation * point

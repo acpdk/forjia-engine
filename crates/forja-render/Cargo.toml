@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+forja-assets.workspace = true
 forja-schema.workspace = true
 glam.workspace = true
 pollster.workspace = true

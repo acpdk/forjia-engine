@@ -270,7 +270,15 @@ mod tests {
     fn scene(seed: u64) -> Scene {
         let projection = Projection::Orthographic { height: 1.0 };
         let camera = Camera { position: [0.0, 1.0, 1.0], target: [0.0; 3], projection };
-        Scene { format: 1, seed, background: [0.0; 3], camera, physics: None, entities: Vec::new() }
+        Scene {
+            format: 1,
+            seed,
+            background: [0.0; 3],
+            camera,
+            models: Default::default(),
+            physics: None,
+            entities: Vec::new(),
+        }
     }
 
     fn log(ticks: u64) -> InputLog {

@@ -14,12 +14,14 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: physics with Rapier in 2D and 3D: boxes, balls, capsules, sensors, lifts and rays.
 - The delay from input to picture, measured and reported.
 - What a person played, saved as an input log.
-- glTF models, PNG textures, and text on screen.
+- Done: 3D models with their textures, from GLB files.
+- Text on screen.
 - Equal results proven on Windows, macOS and Linux.
 
 ## 0.3: an engine of ForjIA
 
 - The twelve operations of ForjIA's engine contract, and `engine-forjia` in ForjIA.
+- Animated models.
 - More physics: joints, a character that climbs steps and slopes, layers that ignore each other, and
   collisions with the shape of a model.
 - Web build.

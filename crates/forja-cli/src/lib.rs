@@ -10,6 +10,7 @@ mod commands;
 mod envelope;
 mod files;
 mod listen;
+mod models;
 mod pace;
 mod play;
 mod report;

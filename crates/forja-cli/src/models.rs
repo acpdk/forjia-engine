@@ -1,0 +1,115 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use forja_assets::Model;
+use forja_schema::{Diagnostic, Scene};
+use serde_json::{Value, json};
+
+use crate::envelope::Envelope;
+
+/// Most memory all the models of a scene take in the graphics card.
+const MAX_SCENE_BYTES: usize = 1024 * 1024 * 1024;
+/// Most materials, and most textures, of all the models of a scene. Drivers fail with too many.
+const MAX_SCENE_PIECES: usize = 1024;
+/// Models with mistakes reported at once. Reading each may take a second.
+const MAX_BAD_MODELS: usize = 5;
+
+/// What the models read so far take.
+#[derive(Default)]
+struct Total {
+    bytes: usize,
+    materials: usize,
+    textures: usize,
+}
+
+/// Reads every model of the scene at `path`.
+pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, Model>, Envelope> {
+    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+    let mut models = BTreeMap::new();
+    let mut found = Vec::new();
+    let mut total = Total::default();
+    for (name, file) in &scene.models {
+        let at = format!("models.{name}");
+        match Model::load(folder, file) {
+            Ok(model) => {
+                if let Some(limit) = total.add(&model) {
+                    let fix = "Use fewer models, or simpler ones with smaller textures.";
+                    found.push(Diagnostic::new("models_too_large", at, limit, fix));
+                    break;
+                }
+                models.insert(name.clone(), model);
+            }
+            Err(error) => {
+                found.push(Diagnostic::new("bad_model", at, error.message, error.fix));
+                if found.len() >= MAX_BAD_MODELS {
+                    break;
+                }
+            }
+        }
+    }
+    if found.is_empty() { Ok(models) } else { Err(Envelope::bad_file(path, &found)) }
+}
+
+impl Total {
+    /// Counts a model and says which limit it goes above.
+    fn add(&mut self, model: &Model) -> Option<String> {
+        self.bytes = self.bytes.saturating_add(model.graphics_bytes());
+        self.materials = self.materials.saturating_add(model.meshes.len());
+        self.textures = self.textures.saturating_add(model.textures.len());
+        if self.bytes > MAX_SCENE_BYTES {
+            return Some(format!(
+                "up to this one, the models take more than {MAX_SCENE_BYTES} bytes in the graphics card"
+            ));
+        }
+        (self.materials.max(self.textures) > MAX_SCENE_PIECES).then(|| {
+            format!(
+                "up to this one, the models have more than {MAX_SCENE_PIECES} materials or textures"
+            )
+        })
+    }
+}
+
+/// What helps to choose the size of the entities that use each model.
+pub(crate) fn describe_models(models: &BTreeMap<String, Model>) -> Value {
+    let describe = |model: &Model| {
+        let [low, high] = model.bounds;
+        let sides = model.textures.iter().flat_map(|it| [it.width, it.height]);
+        json!({
+            "size": (high - low).to_array(),
+            "triangles": model.triangles(),
+            "materials": model.meshes.len(),
+            "textures": model.textures.len(),
+            "largest_texture_side": sides.max(),
+            "ignored": model.ignored,
+        })
+    };
+    models.iter().map(|(name, model)| (name.clone(), describe(model))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use forja_assets::{Material, Mesh, Texture};
+
+    use super::*;
+
+    #[test]
+    fn all_the_models_of_a_scene_share_the_limits() {
+        let mesh =
+            Mesh { vertices: Vec::new(), indices: Vec::new(), material: Material::default() };
+        let mut model = Model {
+            meshes: vec![mesh; 256],
+            textures: Vec::new(),
+            bounds: Default::default(),
+            ignored: Vec::new(),
+        };
+        let mut total = Total::default();
+        assert!((0..4).all(|_| total.add(&model).is_none()));
+        assert!(total.add(&model).unwrap().contains("1024 materials"));
+
+        let texture = Texture { width: 1, height: 1, rgba: vec![0; MAX_SCENE_BYTES / 4] };
+        (model.meshes, model.textures) = (Vec::new(), vec![texture]);
+        let mut total = Total::default();
+        assert!((0..3).all(|_| total.add(&model).is_none()));
+        assert!(total.add(&model).unwrap().contains("bytes"));
+    }
+}
