@@ -30,7 +30,7 @@ def run(*command, **options):
     return subprocess.run([str(part) for part in command], check=True, cwd=ROOT, **options)
 
 
-def build_library(game, target, is_debug):
+def build_library(game, target):
     """The program as a library: SDL's activity loads it and calls its `main`."""
     ndk = Path(os.environ["ANDROID_NDK_HOME"])
     tools = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -43,12 +43,11 @@ def build_library(game, target, is_debug):
         f"CARGO_TARGET_{name.upper()}_LINKER": str(clang),
         f"CMAKE_TOOLCHAIN_FILE_{name}": str(ndk / "build/cmake/android.toolchain.cmake"),
     }
-    profile = [] if is_debug else ["--release"]
     # SDL has some C++, whose library Android does not provide. Some devices have pages of 16 KB.
     link = ["-shared", "-lc++_static", "-lc++abi", "-Wl,--no-undefined,-z,max-page-size=16384"]
-    command = ["cargo", "rustc", "-p", game, "--bin", game, "--target", target, "--locked"]
+    command = ["cargo", "rustc", "-p", game, "--bin", game, "--target", target]
     messages = ["--message-format=json-render-diagnostics"]
-    built = run(*command, *profile, *messages, "--",
+    built = run(*command, "--release", "--locked", *messages, "--",
                 *(f"-Clink-arg={it}" for it in link), env=environment, stdout=subprocess.PIPE)
     programs = [json.loads(line).get("executable") for line in built.stdout.splitlines()]
     return Path([program for program in programs if program][-1])
@@ -106,10 +105,10 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--target", choices=ABIS, default="aarch64-linux-android")
     parser.add_argument("--version-code", type=int, default=1)
-    parser.add_argument("--debug", action="store_true", help="a development build that adb can inspect")
+    parser.add_argument("--debug", action="store_true", help="let adb read the files of the game")
     parser.add_argument("arguments", nargs="+", help="command line of the game")
     options = parser.parse_args()
-    library = build_library(options.game, options.target, options.debug)
+    library = build_library(options.game, options.target)
     with tempfile.TemporaryDirectory() as folder:
         package(options, library, Path(folder))
     print(options.out)
