@@ -124,11 +124,44 @@ fn balls_and_capsules_are_round() {
 }
 
 #[test]
-fn a_ball_shows_its_front_from_every_side() {
+fn a_ball_shows_its_front_from_above_and_below() {
     let renderer = Renderer::new().unwrap();
     let ball = Item { shape: Shape::Ball, ..cube([0.0; 3], RED) };
     let brightness =
         |camera| pixel(&renderer.render(&frame(camera, vec![ball]), 101, 101).unwrap(), 50, 50)[0];
     let (above, below) = (brightness([0.0, 5.0, 0.01]), brightness([0.0, -5.0, 0.01]));
     assert!(above > below && below > 100, "{above} {below}");
+}
+
+#[test]
+fn a_squashed_ball_keeps_its_size() {
+    let renderer = Renderer::new().unwrap();
+    let ball = Item { shape: Shape::Ball, size: [3.0, 1.0, 1.0], ..cube([0.0; 3], RED) };
+    let red = red_seen(&renderer, ball);
+    assert!(red(0.0, 0.0) && red(1.4, 0.0) && red(0.0, 0.45));
+    assert!(!red(0.0, 0.6) && !red(0.0, -0.6) && !red(1.4, 0.3));
+}
+
+#[test]
+fn light_follows_a_turned_box() {
+    let renderer = Renderer::new().unwrap();
+    let brightness = |rotation| {
+        let item = Item { rotation, ..cube([0.0; 3], RED) };
+        let image = renderer.render(&frame([0.0, 5.0, 0.01], vec![item]), 101, 101).unwrap();
+        pixel(&image, 50, 50)[0]
+    };
+    let quarter_turn_around_x =
+        [std::f32::consts::FRAC_1_SQRT_2, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2];
+    assert!(brightness(UPRIGHT).abs_diff(brightness(quarter_turn_around_x)) <= 1);
+}
+
+#[test]
+fn boxes_and_balls_share_a_picture() {
+    let renderer = Renderer::new().unwrap();
+    let ball = Item { shape: Shape::Ball, ..cube([-1.0, 0.0, 0.0], RED) };
+    let items = vec![ball, cube([1.0, 0.0, 0.0], GREEN)];
+    let image = renderer.render(&frame([0.0, 0.0, 5.0], items), 101, 101).unwrap();
+    assert!(pixel(&image, 25, 50)[0] > 100 && pixel(&image, 75, 50)[1] > 100);
+    assert_eq!(pixel(&image, 14, 39), [0, 0, 255]); // The corner a box would fill.
+    assert!(pixel(&image, 64, 39)[1] > 100);
 }

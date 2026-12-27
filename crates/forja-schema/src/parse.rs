@@ -115,6 +115,7 @@ mod tests {
             ("/entities/0/size", json!([1, 0, 1]), "bad_size", "entities[0].size"),
             ("/entities/0/rotation", json!([0, 361, 0]), "bad_rotation", "entities[0].rotation"),
             ("/entities/0/shape", json!("cone"), "bad_shape", "entities[0].shape"),
+            ("/entities/0/shape", json!({"ball": null}), "bad_shape", "entities[0].shape"),
             ("/entities/0/size", json!([1, 1]), "bad_shape", "entities[0].size"),
         ];
         for (pointer, value, code, path) in cases {

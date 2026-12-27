@@ -4,10 +4,9 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws flat-coloured boxes, balls and capsules and plays one small example, in a window or without
-one. It has no sound, models, textures, text or physics yet, and ForjIA cannot use it
-yet. What comes next
-is in [docs/roadmap.md](docs/roadmap.md).
+**State: early.** It draws flat-coloured boxes, balls and capsules and plays one small example, in a
+window or without one. It has no sound, models, textures, text or physics yet, and ForjIA cannot use
+it yet. What comes next is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
 

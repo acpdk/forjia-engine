@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::shape::only_a_name;
 use crate::{Diagnostic, Shape};
 
 /// Most entities a scene may hold.
@@ -91,7 +92,7 @@ pub struct Entity {
     #[schemars(inner(range(min = -MAX_DEGREES, max = MAX_DEGREES)))]
     pub rotation: [f32; 3],
     /// What it looks like.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "only_a_name")]
     pub shape: Shape,
     /// Full width, height and depth before it turns; each above 0.
     pub size: [f32; 3],

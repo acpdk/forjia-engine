@@ -36,7 +36,7 @@ pub struct Body {
     pub tags: BTreeSet<String>,
     /// Centre, in metres.
     pub position: Vec3,
-    /// How it is turned, always a unit quaternion.
+    /// How it is turned; it must be a unit quaternion. Written as `[x, y, z, w]`, not in degrees.
     pub rotation: Quat,
     /// What it looks like.
     pub shape: Shape,
@@ -233,6 +233,8 @@ mod tests {
             ([90.0, 90.0, 0.0], Vec3::Y, Vec3::X),
             ([0.0, 90.0, 90.0], Vec3::Z, Vec3::Y),
         ];
+        let bits = turned([10.0, 20.0, 30.0], Vec3::X).to_array().map(f32::to_bits);
+        assert_eq!(bits, [0x3f50_550b, 0x3ef0_8fb1, 0xbeaf_1d44], "the same on every system");
         for (rotation, from, to) in cases {
             let found = turned(rotation, from);
             assert!(found.distance(to) < 1e-6, "{rotation:?}: {found}");

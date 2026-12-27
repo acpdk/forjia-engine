@@ -1,5 +1,6 @@
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::de::value::StringDeserializer;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::Diagnostic;
 
@@ -15,6 +16,16 @@ pub enum Shape {
     /// A standing cylinder with round ends: `size` is its diameter, its whole height and its
     /// diameter again.
     Capsule,
+}
+
+/// Reads the name of a variant. Without this, serde also takes `{"ball": null}`, which the JSON
+/// Schema forbids.
+pub(crate) fn only_a_name<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(StringDeserializer::new(String::deserialize(deserializer)?))
 }
 
 impl Shape {

@@ -16,6 +16,8 @@ struct Surface {
 const PATCH = array(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1));
 const LIGHT = vec3f(0.36, 0.80, 0.48);
 const AMBIENT = 0.35;
+const BOX = 0.0;
+const BALL = 1.0;
 const PI = 3.14159265;
 // `painter.rs` counts the vertices of these. The middle band is the straight side of a capsule.
 const BANDS = 13u;
@@ -28,10 +30,10 @@ fn vertex(
     @location(1) rotation: vec4f,
     @location(2) size: vec3f,
     @location(3) color: vec3f,
-    @location(4) is_round: f32,
+    @location(4) shape: f32,
 ) -> Corner {
     var surface: Surface;
-    if is_round > 0.5 { surface = capsule(index, size); } else { surface = cuboid(index, size); }
+    if shape == BOX { surface = cuboid(index, size); } else { surface = round(index, size, shape); }
     let normal = turn(rotation, surface.normal);
     var out: Corner;
     out.clip = camera.view_projection * vec4f(position + turn(rotation, surface.point), 1);
@@ -58,8 +60,7 @@ fn cuboid(index: u32, size: vec3f) -> Surface {
     return Surface(corner * size / 2, normal);
 }
 
-// A ball is a capsule as tall as it is wide.
-fn capsule(index: u32, size: vec3f) -> Surface {
+fn round(index: u32, size: vec3f, shape: f32) -> Surface {
     var patch_corners = PATCH;
     let corner = vec2u((patch_corners[index % 6] + 1) / 2);
     let slice = (index / 6) % SLICES + corner.x;
@@ -69,10 +70,12 @@ fn capsule(index: u32, size: vec3f) -> Surface {
     let step = f32(select(row, row - 1, is_top));
     let latitude = PI * (step / f32(BANDS - 1) - 0.5);
     let longitude = 2 * PI * f32(slice % SLICES) / f32(SLICES);
-    let normal = vec3f(cos(latitude) * sin(longitude), sin(latitude), cos(latitude) * cos(longitude));
-    let half_side = (size.y - size.x) / 2;
+    let direction = vec3f(cos(latitude) * sin(longitude), sin(latitude), cos(latitude) * cos(longitude));
+    // A ball has no straight side. Uneven sizes, which only rules can make, squash both shapes.
+    let half_side = select(max(size.y - size.x, 0) / 2, 0, shape == BALL);
+    let radii = vec3f(size.x, size.y - 2 * half_side, size.z) / 2;
     let center = vec3f(0, select(-half_side, half_side, is_top), 0);
-    return Surface(center + normal * size.x / 2, normal);
+    return Surface(center + direction * radii, normalize(direction / radii));
 }
 
 // Turns `v` by the unit quaternion `q`.

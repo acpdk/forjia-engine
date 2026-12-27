@@ -57,11 +57,15 @@ impl Frame {
 }
 
 impl Item {
-    /// Position, rotation, size, colour and whether it is round.
+    /// Position, rotation, size, colour and shape.
     fn fields(&self) -> impl Iterator<Item = f32> {
-        let round = if self.shape == Shape::Box { 0.0 } else { 1.0 };
+        let shape = match self.shape {
+            Shape::Box => 0.0,
+            Shape::Ball => 1.0,
+            Shape::Capsule => 2.0,
+        };
         let fields = self.position.into_iter().chain(self.rotation).chain(self.size);
-        fields.chain(self.color).chain([round])
+        fields.chain(self.color).chain([shape])
     }
 }
 
