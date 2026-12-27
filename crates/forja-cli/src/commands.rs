@@ -13,6 +13,7 @@ use crate::files::{
     check_output_path, read_bindings, read_inputs, read_scene, read_sounds, write_png,
 };
 use crate::listen::listen;
+use crate::measure::measure;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live, watch_devices};
 use crate::report::{
@@ -70,6 +71,20 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 540)]
         height: u32,
+    },
+    /// Measure how long the picture of a tick takes on this computer, whole and without each part
+    Measure {
+        #[command(flatten)]
+        files: Files,
+        #[arg(long)]
+        tick: u64,
+        #[arg(long, default_value_t = 1920)]
+        width: u32,
+        #[arg(long, default_value_t = 1080)]
+        height: u32,
+        /// How many times each picture is drawn
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10_000))]
+        pictures: u32,
     },
     /// Play an input log and save what the player hears, without speakers
     Listen {
@@ -131,6 +146,9 @@ impl Cli {
             Command::Verify { files } => verify(game, &files),
             Command::Capture { files, tick, out, width, height } => {
                 capture(game, &files, tick, &out, (width, height))
+            }
+            Command::Measure { files, tick, width, height, pictures } => {
+                measure(game, &files, tick, (width, height), pictures)
             }
             Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
             Command::Play(options) => live(game, &options),
@@ -463,6 +481,19 @@ mod tests {
             let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
             assert_eq!([is_white(50, 30), is_white(30, 50)], [!is_bent, is_bent], "{tick}");
         }
+    }
+
+    #[test]
+    fn measure_says_what_a_picture_takes_with_and_without_its_parts() {
+        let options =
+            ["measure", "--width", "8", "--height", "8", "--tick", "0", "--pictures", "3"];
+        let answer = answer(&Jumper, EMPTY_SCENE, &[], &options).json;
+        assert_eq!(answer["ok"], true, "{answer}");
+        let of = &answer["data"];
+        let times = &of["milliseconds"];
+        assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
+        assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 7, "{answer}");
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod common;
 mod envelope;
 mod files;
 mod listen;
+mod measure;
 mod models;
 mod pace;
 mod play;
