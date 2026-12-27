@@ -18,6 +18,7 @@ clap = { version = "4", features = ["derive"] }
 glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "serde"] }
 png = "0.18"
 pollster = "0.4"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 rand_core = "0.10"
 rand_pcg = { version = "0.10", features = ["serde"] }
 schemars = "1.2"
@@ -55,3 +56,5 @@ opt-level = 0
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
+# An overflow stops the game in both builds, so they never play differently.
+overflow-checks = true

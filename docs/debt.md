@@ -7,3 +7,5 @@
 | E3 | The parsers have no fuzzing, and the logic has no mutation testing | First skeleton | Medium | 0.2 |
 | E4 | No automatic check of vulnerabilities and licences of dependencies | First skeleton | Medium | 0.2 |
 | E5 | `capture` opens the graphics device again for every picture | One picture per command is enough today | Low | 0.3 |
+| E6 | `verify` plays twice in one program, so it misses a value read once from the computer, such as an environment variable | Clippy rejects the usual functions; two programs would need a different command | Low | 0.3 |
+| E7 | Scene entities have no game-specific properties, such as health | No example needs them yet; an optional field keeps old scenes valid | Medium | 0.2 |

@@ -3,13 +3,15 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Diagnostic;
 use crate::scene::check_format;
+use crate::{Diagnostic, Scene};
 
 /// Longest simulation, in ticks.
 pub const MAX_TICKS: u64 = 1_000_000;
 /// Most spans an input log may hold.
 pub const MAX_SPANS: usize = 1_000;
+/// Most entities multiplied by ticks, so that every command ends in a reasonable time.
+pub const MAX_ENTITY_TICKS: u64 = 100_000_000;
 
 /// The controls of a whole game, written before it is played.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -18,8 +20,10 @@ pub struct InputLog {
     /// Format version; this engine reads 1.
     pub format: u32,
     /// How many ticks to simulate; 60 ticks are one second.
+    #[schemars(range(max = MAX_TICKS))]
     pub ticks: u64,
     /// Which actions are held and when; spans may overlap.
+    #[schemars(length(max = MAX_SPANS))]
     pub spans: Vec<InputSpan>,
 }
 
@@ -63,6 +67,31 @@ impl InputLog {
         found
     }
 
+    /// Whether playing this log in `scene` would take too long.
+    pub fn check_work(&self, scene: &Scene) -> Option<Diagnostic> {
+        let entities = scene.entities.len() as u64;
+        (entities.saturating_mul(self.ticks) > MAX_ENTITY_TICKS).then(|| {
+            Diagnostic::new(
+                "too_much_work",
+                "ticks",
+                format!(
+                    "{entities} entities for {} ticks pass the limit of {MAX_ENTITY_TICKS}",
+                    self.ticks
+                ),
+                format!(
+                    "Use at most {} ticks with this scene.",
+                    MAX_ENTITY_TICKS.checked_div(entities).unwrap_or(MAX_TICKS)
+                ),
+            )
+        })
+    }
+
+    /// The first tick after `tick` at which the held actions may change.
+    pub fn next_change(&self, tick: u64) -> u64 {
+        let edges = self.spans.iter().flat_map(|span| [span.from, span.to]);
+        edges.filter(|edge| *edge > tick).min().unwrap_or(u64::MAX)
+    }
+
     /// The actions held at `tick`.
     pub fn actions_at(&self, tick: u64) -> BTreeSet<&str> {
         self.spans
@@ -83,15 +112,13 @@ impl InputSpan {
                 "Make `from` smaller than `to`, and `to` at most `ticks`.",
             ));
         }
-        for action in &self.actions {
-            if !known.contains(&action.as_str()) {
-                found.push(Diagnostic::new(
-                    "unknown_action",
-                    format!("{path}.actions"),
-                    format!("the game has no action `{action}`"),
-                    format!("Use one of: {}.", known.join(", ")),
-                ));
-            }
+        if let Some(action) = self.actions.iter().find(|name| !known.contains(&name.as_str())) {
+            found.push(Diagnostic::new(
+                "unknown_action",
+                format!("{path}.actions"),
+                format!("the game has no action `{action}`"),
+                format!("Use one of: {}.", known.join(", ")),
+            ));
         }
     }
 }

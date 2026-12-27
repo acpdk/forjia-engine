@@ -5,10 +5,13 @@ mod input;
 mod parse;
 mod scene;
 
-pub use diagnostic::Diagnostic;
-pub use input::{InputLog, InputSpan, MAX_SPANS, MAX_TICKS};
+pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS};
+pub use input::{InputLog, InputSpan, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS};
 pub use parse::{MAX_FILE_BYTES, parse_input_log, parse_scene};
-pub use scene::{Camera, Entity, MAX_ENTITIES, MAX_ID_LENGTH, Projection, Scene};
+pub use scene::{
+    Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_ENTITIES, MAX_NAME_LENGTH, MAX_TAGS,
+    NEAR_METRES, Projection, Scene,
+};
 
 /// Version of the scene and input log formats this engine reads.
 pub const FORMAT_VERSION: u32 = 1;

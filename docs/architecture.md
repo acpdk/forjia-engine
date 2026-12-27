@@ -14,7 +14,7 @@ rules of the game (Rust) ──► forja-core: one step per tick, events, hash
 ```
 
 Dependencies go one way: `schema ← core`, `schema ← render`, and `cli` joins them. The rules of a
-game do not depend on wgpu.
+game only use `forja-core` and `forja-schema`; wgpu is linked by the commands.
 
 ## Decisions
 

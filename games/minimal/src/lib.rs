@@ -1,8 +1,6 @@
 //! Collect every coin before the guard, who wanders at random, touches you.
 
-use std::collections::BTreeSet;
-
-use forja_core::{Game, Status, TICK_SECONDS, TICKS_PER_SECOND, Vec3, World};
+use forja_core::{Actions, Game, Status, TICK_SECONDS, TICKS_PER_SECOND, Vec3, World};
 use forja_schema::{Diagnostic, Scene};
 use serde::Serialize;
 
@@ -19,6 +17,19 @@ const ARENA_HALF: f32 = 5.0;
 /// The rules of the game.
 pub struct Collector;
 
+/// What the player can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Move {
+    /// Towards -x.
+    Left,
+    /// Towards +x.
+    Right,
+    /// Towards -z, away from the camera.
+    Up,
+    /// Towards +z.
+    Down,
+}
+
 /// What the rules remember between ticks.
 #[derive(Clone, Default, Serialize)]
 pub struct Score {
@@ -32,35 +43,47 @@ pub struct Score {
 
 impl Game for Collector {
     type State = Score;
-    const ACTIONS: &'static [&'static str] = &["left", "right", "up", "down"];
+    type Action = Move;
+    const ACTIONS: &'static [(&'static str, Move)] =
+        &[("left", Move::Left), ("right", Move::Right), ("up", Move::Up), ("down", Move::Down)];
 
     fn check_scene(&self, scene: &Scene) -> Vec<Diagnostic> {
-        let count = |tag| scene.entities.iter().filter(|e| e.tags.contains(tag)).count();
         let mut found = Vec::new();
         for id in [PLAYER, GUARD] {
-            if !scene.entities.iter().any(|entity| entity.id == id) {
-                found.push(Diagnostic::new(
+            match scene.entities.iter().find(|entity| entity.id == id) {
+                None => found.push(Diagnostic::new(
                     "missing_entity",
                     "entities",
                     format!("there is no entity with id `{id}`"),
                     format!("Add an entity with \"id\": \"{id}\"."),
-                ));
+                )),
+                Some(entity) if entity.tags.contains(COIN) => found.push(Diagnostic::new(
+                    "not_a_coin",
+                    "entities",
+                    format!("`{id}` has the tag `coin`, so it would be collected"),
+                    "Remove the tag.",
+                )),
+                Some(_) => {}
             }
         }
-        if count(COIN) == 0 {
+        if !scene.entities.iter().any(|entity| entity.tags.contains(COIN)) {
             found.push(Diagnostic::new(
                 "missing_coin",
                 "entities",
-                "no entity has the tag `coin`, so the game cannot be won",
+                "no entity has the tag `coin`, so there is nothing to win",
                 "Add at least one entity with \"tags\": [\"coin\"].",
             ));
         }
         found
     }
 
-    fn step(&self, world: &mut World<Score>, actions: &BTreeSet<&str>) {
+    fn start(&self, _: &Scene) -> Score {
+        Score::default()
+    }
+
+    fn step(&self, world: &mut World<Score>, actions: &Actions<Move>) {
         walk(world, PLAYER, direction_of(actions) * PLAYER_SPEED);
-        if world.tick.is_multiple_of(TICKS_BETWEEN_TURNS) {
+        if world.tick().is_multiple_of(TICKS_BETWEEN_TURNS) {
             world.state.guard_direction = random_direction(world);
         }
         walk(world, GUARD, world.state.guard_direction * GUARD_SPEED);
@@ -82,12 +105,12 @@ impl Game for Collector {
     }
 }
 
-fn direction_of(actions: &BTreeSet<&str>) -> Vec3 {
+fn direction_of(actions: &Actions<Move>) -> Vec3 {
     let axis = |negative, positive| {
-        f32::from(u8::from(actions.contains(positive)))
-            - f32::from(u8::from(actions.contains(negative)))
+        f32::from(u8::from(actions.is_held(positive)))
+            - f32::from(u8::from(actions.is_held(negative)))
     };
-    Vec3::new(axis("left", "right"), 0.0, axis("up", "down")).normalize_or_zero()
+    Vec3::new(axis(Move::Left, Move::Right), 0.0, axis(Move::Up, Move::Down)).normalize_or_zero()
 }
 
 fn random_direction(world: &mut World<Score>) -> Vec3 {

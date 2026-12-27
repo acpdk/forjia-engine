@@ -1,5 +1,5 @@
 //! The answers of the command line, as an agent reads them.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
 
 use std::process::Command;
 
@@ -66,4 +66,45 @@ fn capture_writes_a_picture_and_refuses_a_bad_size() {
     std::fs::remove_file(&picture).unwrap();
     assert_eq!(capture("0").0, 2);
     assert!(!picture.exists());
+}
+
+#[test]
+fn a_capture_of_an_event_shows_its_result() {
+    let (_, answer) = run(&["run", SCENE, "--inputs", WIN]);
+    let events = answer["data"]["events"].as_array().unwrap();
+    assert_eq!(events.last().unwrap()["tick"], answer["data"]["tick"]);
+}
+
+#[test]
+fn capture_never_replaces_something_that_is_not_a_picture() {
+    let before = std::fs::read(SCENE).unwrap();
+    for out in [SCENE, "scenes", "/dev/null"] {
+        let answer = run(&["capture", SCENE, "--inputs", WIN, "--tick", "1", "--out", out]);
+        assert_eq!(answer.0, 2, "{out}");
+    }
+    assert_eq!(std::fs::read(SCENE).unwrap(), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_output_or_a_strange_path_does_not_panic() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_minimal"));
+        command.current_dir(env!("CARGO_MANIFEST_DIR"));
+        command
+    };
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let status = command().args(["schema", "scene"]).stdout(full).status().unwrap();
+    assert_eq!(status.code(), Some(1));
+
+    let directory = std::env::temp_dir().into_os_string().into_encoded_bytes();
+    let name = format!("/forja-{}-", std::process::id());
+    let path = [&directory[..], name.as_bytes(), b"\xff.png"].concat();
+    let path = std::ffi::OsStr::from_bytes(&path);
+    let capture = ["capture", SCENE, "--inputs", WIN, "--tick", "1", "--width", "16", "--out"];
+    let output = command().args(capture).arg(path).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    std::fs::remove_file(path).unwrap();
 }

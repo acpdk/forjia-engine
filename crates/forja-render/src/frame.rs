@@ -1,9 +1,6 @@
-use forja_schema::{Camera, Projection};
+use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
-
-const NEAR_METRES: f32 = 0.1;
-const FAR_METRES: f32 = 1000.0;
 
 /// What one picture shows.
 #[derive(Clone, Debug)]

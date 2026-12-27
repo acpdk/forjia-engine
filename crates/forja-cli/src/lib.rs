@@ -8,6 +8,7 @@ mod commands;
 mod envelope;
 mod files;
 
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -19,10 +20,17 @@ pub fn run<G: Game>(game: &G) -> ExitCode {
         Ok(cli) => cli.execute(game),
         Err(error) if error.use_stderr() => envelope::Envelope::bad_usage(&error),
         Err(help) => {
-            print!("{help}");
-            return ExitCode::SUCCESS;
+            return print(&help.to_string(), ExitCode::SUCCESS);
         }
     };
-    println!("{}", envelope.to_json());
-    envelope.exit_code()
+    print(&envelope.to_json(), envelope.exit_code())
+}
+
+/// A reader that closed the output early gets the exit code of a failure, not a panic.
+fn print(text: &str, code: ExitCode) -> ExitCode {
+    let mut output = io::stdout().lock();
+    match writeln!(output, "{text}").and_then(|()| output.flush()) {
+        Ok(()) => code,
+        Err(_) => ExitCode::FAILURE,
+    }
 }

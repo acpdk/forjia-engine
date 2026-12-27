@@ -69,3 +69,20 @@ fn refuses_sizes_outside_the_limit() {
     }
     assert!(renderer.render(&empty, MAX_IMAGE_SIDE, 1).is_ok());
 }
+
+#[test]
+fn up_is_up_and_far_boxes_look_smaller_in_perspective() {
+    let renderer = Renderer::new().unwrap();
+    let mut above = frame([0.0, 0.0, 5.0], vec![cube([0.0, 1.5, 0.0], RED)]);
+    let image = renderer.render(&above, 100, 100).unwrap();
+    assert!(pixel(&image, 50, 13)[0] > 100);
+    assert_eq!(pixel(&image, 50, 87), [0, 0, 255]);
+
+    let mut red_pixels = |z| {
+        above.camera.projection = Projection::Perspective { fov_degrees: 60.0 };
+        above.boxes = vec![cube([0.0, 0.0, z], RED)];
+        let image = renderer.render(&above, 100, 100).unwrap();
+        image.rgba.chunks(4).filter(|pixel| pixel[0] > 100).count()
+    };
+    assert!(red_pixels(0.0) > 2 * red_pixels(-5.0) && red_pixels(-5.0) > 0);
+}

@@ -9,6 +9,7 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | serde, serde_json, serde_path_to_error | Read and write JSON; the place of a mistake |
 | schemars | JSON Schema of the formats, from the same types |
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
+| postcard | Compact bytes of the world for its hash, with the exact bits of each number |
 | clap | Command line |
 | png | Write pictures |
 | pollster | Wait for wgpu without an async runtime |

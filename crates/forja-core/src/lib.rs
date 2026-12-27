@@ -7,8 +7,10 @@ mod simulation;
 mod world;
 
 pub use glam::Vec3;
-pub use simulation::{Divergence, Game, Simulation, Status, first_divergence};
-pub use world::{Body, Event, MAX_EVENTS, World};
+pub use simulation::{
+    Actions, Divergence, Game, Simulation, Status, action_names, first_divergence,
+};
+pub use world::{Body, Event, HashError, MAX_EVENTS, World};
 
 /// Ticks in one second of game time.
 pub const TICKS_PER_SECOND: u32 = 60;

@@ -23,10 +23,10 @@ cargo run -p minimal -- capture games/minimal/scenes/arena.json \
 | Command | What it answers |
 |---|---|
 | `schema scene\|input` | JSON Schema of the format, and the actions of the game |
-| `check SCENE [--inputs FILE]` | Every mistake, with its place and how to fix it |
+| `check SCENE [--inputs FILE]` | The mistakes of the first file that has any, each with its place and how to fix it |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
-| `capture SCENE --inputs FILE --tick N --out FILE.png` | What the camera sees at a tick |
+| `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
 0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver).

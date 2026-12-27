@@ -47,6 +47,13 @@ impl Envelope {
             .with_next("Apply the `fix` of each diagnostic and run the command again.")
     }
 
+    pub(crate) fn panicked(panic: &(dyn std::any::Any + Send)) -> Self {
+        let text = panic.downcast_ref::<&str>().map(ToString::to_string);
+        let reason = text.or_else(|| panic.downcast_ref::<String>().cloned()).unwrap_or_default();
+        Self::check_failed(format!("the game or the engine stopped: {reason}"), Value::Null)
+            .with_next("The error output has the file and line; correct the rules there.")
+    }
+
     pub(crate) fn bad_usage(error: &clap::Error) -> Self {
         Self::bad_input(error.to_string().trim(), Value::Null).with_next("Run it with --help.")
     }
