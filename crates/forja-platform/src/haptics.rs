@@ -5,18 +5,16 @@ use sdl3::HapticSubsystem;
 use sdl3::haptic::Haptic;
 use sdl3::joystick::Joystick;
 use sdl3_sys::haptic::{
-    SDL_CreateHapticEffect, SDL_GetHapticFeatures, SDL_HAPTIC_AUTOCENTER, SDL_HAPTIC_CONSTANT,
-    SDL_HAPTIC_DAMPER, SDL_HAPTIC_FRICTION, SDL_HAPTIC_GAIN, SDL_HAPTIC_SPRING,
-    SDL_HAPTIC_STEERING_AXIS, SDL_HapticCondition, SDL_HapticConstant, SDL_HapticDirection,
-    SDL_HapticEffect, SDL_HapticEffectID, SDL_HapticEffectType, SDL_OpenHapticFromJoystick,
-    SDL_RunHapticEffect, SDL_SetHapticAutocenter, SDL_SetHapticGain, SDL_StopHapticEffect,
+    SDL_CreateHapticEffect, SDL_GetHapticFeatures, SDL_HAPTIC_CONSTANT, SDL_HAPTIC_DAMPER,
+    SDL_HAPTIC_FRICTION, SDL_HAPTIC_SPRING, SDL_HAPTIC_STEERING_AXIS, SDL_HapticCondition,
+    SDL_HapticConstant, SDL_HapticDirection, SDL_HapticEffect, SDL_HapticEffectID,
+    SDL_HapticEffectType, SDL_OpenHapticFromJoystick, SDL_RunHapticEffect, SDL_StopHapticEffect,
     SDL_UpdateHapticEffect,
 };
 
 use crate::pulse::{LENGTH_MS, Order, Pulse};
 
 const FULL_LEVEL: f32 = i16::MAX as f32;
-const FULL_GAIN: i32 = 100;
 
 /// The motor of a wheel, with one effect for each force it can do.
 pub(crate) struct Haptics {
@@ -51,15 +49,6 @@ impl Haptics {
         // SAFETY: `haptic` is open.
         let features = unsafe { SDL_GetHapticFeatures(haptic.raw()) };
         let has = |feature: SDL_HapticEffectType| features & u32::from(feature.0) != 0;
-        // A device that refuses either setting still works, so their results do not matter.
-        if has(SDL_HAPTIC_GAIN) {
-            // SAFETY: as above.
-            unsafe { SDL_SetHapticGain(haptic.raw(), FULL_GAIN) };
-        }
-        if has(SDL_HAPTIC_AUTOCENTER) {
-            // SAFETY: as above. The spring of the game replaces the device's own.
-            unsafe { SDL_SetHapticAutocenter(haptic.raw(), 0) };
-        }
         let kinds = [Kind::Push, Kind::Spring, Kind::Damper, Kind::Friction];
         let kinds = kinds.into_iter().filter(|kind| has(kind.sdl_type()));
         let effects = kinds.filter_map(|kind| Effect::new(&haptic, kind)).collect();
@@ -88,18 +77,23 @@ impl Effect {
     /// A device that refuses an order is asked again when the force is renewed.
     fn play(&mut self, haptic: &Haptic, level: i16, now_ms: u64) {
         let order = self.pulse.set(level.into(), now_ms);
-        if matches!(order, Order::Change | Order::Start) {
-            let description = self.kind.description(level);
-            // SAFETY: `haptic` is open, `id` is one of its effects and keeps its type, and SDL
-            // copies the description before it returns.
-            unsafe { SDL_UpdateHapticEffect(haptic.raw(), self.id, &description) };
-        }
-        match order {
+        let is_accepted = match order {
+            Order::Nothing => return,
+            Order::Stop => false,
+            Order::Change | Order::Start => {
+                let description = self.kind.description(level);
+                // SAFETY: `haptic` is open, `id` is one of its effects and keeps its type, and SDL
+                // copies the description before it returns.
+                unsafe { SDL_UpdateHapticEffect(haptic.raw(), self.id, &description) }
+            }
+        };
+        if !is_accepted {
+            // After a refusal the device still has the previous force, which nobody wants now.
             // SAFETY: `haptic` is open and `id` is one of its effects.
-            Order::Start => _ = unsafe { SDL_RunHapticEffect(haptic.raw(), self.id, 1) },
+            unsafe { SDL_StopHapticEffect(haptic.raw(), self.id) };
+        } else if order == Order::Start {
             // SAFETY: as above.
-            Order::Stop => _ = unsafe { SDL_StopHapticEffect(haptic.raw(), self.id) },
-            Order::Change | Order::Nothing => {}
+            unsafe { SDL_RunHapticEffect(haptic.raw(), self.id, 1) };
         }
     }
 }

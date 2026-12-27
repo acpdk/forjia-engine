@@ -30,6 +30,7 @@ pub trait Game {
     /// Advances the game by one tick with what the player does in it.
     fn step(&self, world: &mut World<Self::State>, input: &Input<Self>);
     /// What the player should feel in the hands now. Nothing unless the game says otherwise.
+    /// A force lasts half a second, so below 5 ticks per second it comes and goes.
     fn forces(&self, _world: &World<Self::State>) -> Forces {
         Forces::default()
     }

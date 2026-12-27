@@ -28,6 +28,8 @@ UPLOAD_BYTES = 8 + 2 * EFFECT_BYTES
 ERASE_BYTES = 12
 SECONDS_TO_APPEAR = 2
 SECONDS_AT_MOST = 30
+# Closing the wheel also stops its forces; a stop counts only when it comes this long before.
+PAUSE_SECONDS = 0.1
 
 
 def request(number, size=0, reads=False):
@@ -76,8 +78,10 @@ def steer(wheel, position):
 
 
 def watch(wheel, program):
-    """Answers the wheel's requests until the program ends; returns what each force received."""
+    """Answers the wheel's requests until the program ends; returns what each force received and
+    which ones were stopped before the program closed the wheel."""
     kinds, received, position = {}, {name: [] for name in FORCES.values()}, 20000
+    stopped_at, erased_at = {}, None
     end = time.monotonic() + SECONDS_AT_MOST
     while program.poll() is None:
         if time.monotonic() > end:
@@ -94,20 +98,25 @@ def watch(wheel, program):
             received[name].append(("set", direction, length, level))
         elif (kind, code) == (EV_UINPUT, ERASE):
             answer_erase(wheel, value)
+            erased_at = erased_at or time.monotonic()
         elif kind == EV_FF and code in kinds:
             received[kinds[code]].append(("play", value))
-    return received
+            if value == 0:
+                stopped_at.setdefault(kinds[code], time.monotonic())
+    in_time = [name for name, at in stopped_at.items() if at < (erased_at or 0) - PAUSE_SECONDS]
+    return received, in_time
 
 
-def mistakes(received):
-    # 0x4000 is a force that comes from the left side in Linux, so a negative level goes right.
+def mistakes(received, stopped):
+    # 0x4000 is what SDL sends for a force along the steering axis. Its convention is that a
+    # positive level turns to the left; only a real wheel can confirm it.
     levels = {"push": -32767, "spring": 16383, "damper": 8191, "friction": 4095}
     for name, orders in received.items():
         if ("set", 0x4000, 500, levels[name]) not in orders:
             yield f"{name}: the level {levels[name]} did not arrive"
         if orders.count(("play", 1)) < 3:
             yield f"{name}: it was not renewed"
-        if [order for order in orders if order[0] == "play"][-1:] != [("play", 0)]:
+        if name not in stopped:
             yield f"{name}: it was not stopped"
 
 
@@ -115,8 +124,8 @@ def main():
     wheel = create_wheel()
     time.sleep(SECONDS_TO_APPEAR)
     program = subprocess.Popen(sys.argv[1:])
-    received = watch(wheel, program)
-    found = list(mistakes(received))
+    received, stopped = watch(wheel, program)
+    found = list(mistakes(received, stopped))
     if program.returncode != 0 or found:
         print(received)
         sys.exit("\n".join(found) or "the program failed")

@@ -87,7 +87,8 @@ impl OpenDevice {
         if let Some(haptics) = &mut self.haptics {
             haptics.feel(forces, now_ms);
         }
-        let Ok(joystick) = &mut self.joystick else { return };
+        // Some wheels offer rumble too, but SDL would leave it on if the game stopped responding.
+        let (DeviceKind::Gamepad, Ok(joystick)) = (self.kind, &mut self.joystick) else { return };
         let level = (forces.rumble * f32::from(u16::MAX)) as u16;
         match self.rumble.set(level.into(), now_ms) {
             Order::Nothing => {}
@@ -108,8 +109,9 @@ impl OpenDevice {
             _ => Vec::new(),
         };
         let forces = self.haptics.iter().flat_map(Haptics::names);
+        let gamepad = joystick.filter(|_| self.kind == DeviceKind::Gamepad);
         // SAFETY: the joystick is open.
-        let rumble = joystick.filter(|joystick| unsafe { joystick.has_rumble() });
+        let rumble = gamepad.filter(|joystick| unsafe { joystick.has_rumble() });
         Device {
             // Not the gamepad's own name: sdl3 panics when that is not UTF-8.
             name: joystick.map(Joystick::name).unwrap_or_default(),

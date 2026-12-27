@@ -13,4 +13,5 @@
 | E9 | `play` cannot save what the player did as an input log | An axis changes every tick, and a log holds 1,000 spans | Medium | 0.2 |
 | E10 | The delay from an input to its picture is not measured | It needs marks from the screen driver | Medium | 0.2 |
 | E11 | On Windows and macOS the game stops while the window is dragged or resized | The system keeps the main thread busy; Linux is not affected | Low | 0.3 |
-| E12 | Rumble was never felt or measured: no simulated gamepad receives it in the tests | The simulated wheel covers the same code only up to SDL | Low | 0.3 |
+| E12 | A gamepad keeps shaking for up to 65 seconds when the game stops responding, and no test checks rumble | SDL only ends rumble while the game reads events | Medium | 0.3 |
+| E13 | With SDL's own driver for older Logitech wheels, a force may stay on when the system kills the game | That driver sends the end of a force from the game's own process; `SDL_JOYSTICK_HIDAPI_LG4FF=0` uses the system's driver instead | Medium | When somebody has one |

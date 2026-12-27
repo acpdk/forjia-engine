@@ -25,4 +25,7 @@ fn a_wheel_is_recognised_steers_and_receives_every_force() {
     }
     assert!(platform.controls().moved().contains_key("wheel:axis_0"));
     platform.feel(&Forces::default());
+    // Closing the wheel stops it too; the script tells one from the other by this pause.
+    platform.wait(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300));
 }

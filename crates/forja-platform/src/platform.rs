@@ -112,6 +112,7 @@ impl Platform {
         let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
         self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
         self.close_on_escape = options.close_on_escape;
+        self.has_focus = window.has_input_focus();
         self.window = Some(window);
         SurfaceHandle::new(window).map_err(failure)
     }
@@ -137,7 +138,7 @@ impl Platform {
     }
 
     /// Makes the player feel `forces` on every device that can, until the next call. Without one
-    /// they stop by themselves in half a second. They also stop while another window is in use.
+    /// a wheel stops by itself in half a second. They also stop while another window is in use.
     pub fn feel(&mut self, forces: &Forces) {
         let forces = if self.has_focus { forces.scaled(1.0) } else { Forces::default() };
         let now_ms = sdl3::timer::ticks();

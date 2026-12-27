@@ -52,15 +52,17 @@ real device has been tried yet; the tests use simulated ones.
 ### Force feedback
 
 `Game::forces` says what the player should feel after each tick: a push to a side, a spring to the
-centre, a damper, friction, and rumble for gamepads. `run` shows it, so an agent can check it without
-a wheel. SDL drives the motors, with its own driver for the older Logitech wheels and the system's
-for the rest.
+centre, a damper, friction, and rumble for gamepads. `run` shows it for the last tick,
+so an agent can check it without a wheel; use an input log that ends at the moment of interest. SDL
+drives the motors, on Linux and macOS with its own driver for the older Logitech wheels, and with the
+system's for the rest.
 
 - `play` uses half of the device's force unless `--force` says otherwise. **Start low with a strong
   wheel and keep the hands clear the first time.** `--reverse-force` is for a wheel that pushes to the
   wrong side.
-- Forces stop when the game ends, when another window is in use, and by themselves half a second
-  after a game stops responding.
+- Forces stop when the game ends, and when another window is in use. Those of a wheel also stop by
+  themselves half a second after the game stops responding; [debt](docs/debt.md) E12 and E13 say when
+  that is not certain.
 - On Linux the system must have a driver with force feedback for the wheel, such as `hid-logitech`
   or `hid-tmff2`, and let the user write to it. `devices` shows the forces that can be used; when it
   shows none for a wheel with a motor, look there.

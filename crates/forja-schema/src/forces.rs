@@ -17,11 +17,11 @@ pub struct Forces {
 }
 
 impl Forces {
-    /// These forces times `strength`, each within its limits. What is not a number becomes 0.
+    /// These forces brought within their limits and then multiplied by `strength`, from 0 to 1. What
+    /// is not a number becomes 0.
     pub fn scaled(self, strength: f32) -> Self {
         let within = |value: f32, lowest: f32| {
-            let scaled = value * strength;
-            if scaled.is_nan() { 0.0 } else { scaled.clamp(lowest, 1.0) }
+            if value.is_nan() { 0.0 } else { value.clamp(lowest, 1.0) * strength.clamp(0.0, 1.0) }
         };
         Self {
             push: within(self.push, -1.0),
@@ -41,7 +41,7 @@ mod tests {
     fn no_rule_can_ask_for_more_than_the_player_allows() {
         let wild =
             Forces { push: -9.0, spring: 0.5, damper: -1.0, friction: f32::NAN, rumble: 9.0 };
-        let expected = Forces { push: -1.0, spring: 0.25, damper: 0.0, friction: 0.0, rumble: 1.0 };
+        let expected = Forces { push: -0.5, spring: 0.25, damper: 0.0, friction: 0.0, rumble: 0.5 };
         assert_eq!(wild.scaled(0.5), expected);
         assert_eq!(wild.scaled(0.0), Forces::default());
         let endless = Forces { push: f32::INFINITY, ..Forces::default() };
