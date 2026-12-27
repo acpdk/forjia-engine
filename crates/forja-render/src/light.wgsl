@@ -190,15 +190,14 @@ fn lamp_at(index: u32, place: vec3f, normal: vec3f) -> Ray {
     return Ray(light * lamp_shadow(lamp, -away, normal), toward);
 }
 
-// Takes the next lamp out of the ones of a tile, or says 128 when there are no more.
+// Takes the next lamp out of the ones of a tile, or says 128 when there are no more. Each part is
+// named, because the compiler of Direct3D refuses a loop that writes to a part chosen by a number.
 fn next_lamp(left: ptr<function, vec4u>) -> u32 {
-    for (var word = 0u; word < 4; word++) {
-        let bits = (*left)[word];
-        if bits != 0 {
-            (*left)[word] = bits & (bits - 1);
-            return word * 32 + firstTrailingBit(bits);
-        }
-    }
+    let bits = *left;
+    if bits.x != 0 { (*left).x = bits.x & (bits.x - 1); return firstTrailingBit(bits.x); }
+    if bits.y != 0 { (*left).y = bits.y & (bits.y - 1); return 32 + firstTrailingBit(bits.y); }
+    if bits.z != 0 { (*left).z = bits.z & (bits.z - 1); return 64 + firstTrailingBit(bits.z); }
+    if bits.w != 0 { (*left).w = bits.w & (bits.w - 1); return 96 + firstTrailingBit(bits.w); }
     return 128;
 }
 

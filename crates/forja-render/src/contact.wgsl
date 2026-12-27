@@ -80,7 +80,8 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
                 let raised = smoothstep(0.02, 0.12, dot(other, normal) / max(distance, 0.0001));
                 let near = saturate(2 - 2 * distance / REACH) * raised;
                 let cosine = dot(other, eye) / max(distance, 0.0001);
-                highest[end] = max(highest[end], mix(lowest[end], cosine, near));
+                let found = max(highest, mix(lowest, vec2f(cosine), near));
+                highest = select(highest, found, vec2<bool>(end == 0, end == 1));
             }
         }
         let limits = vec2f(acos(clamp(highest.x, -1, 1)), -acos(clamp(highest.y, -1, 1)));
