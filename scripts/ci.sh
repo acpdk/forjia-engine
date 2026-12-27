@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel|native|cross|crates
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel|native|cross|android|crates
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -27,15 +27,21 @@ native)
     cargo test --workspace --locked
     ;;
 cross)
-    # SDL needs the C tools of each system, so what links it is left out: two crates and the games.
-    set -- --exclude forja-platform --exclude forja-cli
-    for game in games/*/; do
-        set -- "$@" --exclude "$(basename "$game")"
-    done
+    # To check does not link, so SDL is not compiled, which would need the C tools of each system.
+    export DOCS_RS=1
     for target in aarch64-linux-android aarch64-apple-ios aarch64-pc-windows-msvc x86_64-apple-darwin; do
         rustup target add "$target"
-        cargo check --workspace "$@" --target "$target" --locked
+        cargo check --workspace --target "$target" --locked
     done
+    ;;
+android)
+    # Needs the Android SDK and NDK, a JDK and an Android x86-64 that `adb` reaches.
+    rustup target add x86_64-linux-android
+    package=$(mktemp -d)/minimal.apk
+    python3 scripts/package_android.py minimal --id engine.forja.minimal --out "$package" \
+        --target x86_64-linux-android --debug \
+        -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 1200
+    python3 scripts/play_android.py "$package"
     ;;
 crates)
     # Needs cargo-deny and cargo-machete, and the network for the list of vulnerabilities.
@@ -43,7 +49,7 @@ crates)
     cargo machete
     ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|wheel|native|cross|crates" >&2
+    echo "usage: sh scripts/ci.sh fast|full|wheel|native|cross|android|crates" >&2
     exit 2
     ;;
 esac

@@ -1,0 +1,52 @@
+"""Plays the minimal game on the Android that `adb` reaches, with a finger on the stick.
+
+    python3 scripts/play_android.py minimal.apk
+"""
+
+import json
+import re
+import subprocess
+import sys
+import time
+
+GAME = "engine.forja.minimal"
+SECONDS_TO_FINISH = 180
+
+
+def adb(*command):
+    return subprocess.run(["adb", *command], check=True, capture_output=True, text=True).stdout
+
+
+def answer():
+    """What the game printed, or nothing while it plays."""
+    text = adb("shell", f"run-as {GAME} cat files/answer.json 2>/dev/null || true")
+    return json.loads(text) if text.strip() else None
+
+
+def main():
+    adb("install", "-r", sys.argv[1])
+    adb("logcat", "-c")
+    adb("shell", "am", "start", "-W", "-n", f"{GAME}/engine.forja.GameActivity")
+    time.sleep(5)
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    shorter = min(width, height)
+    # The stick is 0.3 from the lower left corner and has a radius of 0.2.
+    x, y = 0.3 * shorter, height - 0.35 * shorter
+    push = [str(round(it)) for it in (x, y, x + 0.2 * shorter, y, 8000)]
+    adb("shell", "input", "touchscreen", "swipe", *push)
+    found = None
+    for _ in range(SECONDS_TO_FINISH):
+        found = answer()
+        if found:
+            break
+        time.sleep(1)
+    print(json.dumps(found, indent=2))
+    if not (found and found["ok"] and found["data"]["frames_shown"] > 0):
+        print(adb("logcat", "-d", "-t", "400"))
+        sys.exit("the game did not play")
+    if not found["data"]["events_total"]:
+        sys.exit("the finger did not reach the first coin")
+
+
+if __name__ == "__main__":
+    main()
