@@ -4,6 +4,7 @@ it once for another application.
     python3 scripts/play_android.py minimal.apk
 """
 
+import base64
 import json
 import re
 import subprocess
@@ -38,6 +39,12 @@ def middle_of_screen():
     return pixels[len(pixels) // 4 : len(pixels) // 4 * 3]
 
 
+def print_screen():
+    command = ["adb", "exec-out", "screencap", "-p"]
+    picture = subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=120).stdout
+    print("PICTURE", base64.b64encode(picture).decode(), flush=True)
+
+
 def push_and_look(x, y, side):
     """Pushes the stick for two seconds. Whether the screen changed while the game ran."""
     before = middle_of_screen()
@@ -45,6 +52,7 @@ def push_and_look(x, y, side):
     touch("MOVE", x + side, y)
     time.sleep(2)
     after = middle_of_screen()
+    print_screen()
     touch("UP", x, y)
     return after != before and is_running()
 
