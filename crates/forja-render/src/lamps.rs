@@ -24,15 +24,20 @@ pub(crate) struct LampTiles {
 }
 
 impl LampTiles {
-    /// When there are too many, the furthest from `eye` do not light.
+    /// When there are too many, the furthest from `eye` do not light. Without `matrix`, which goes
+    /// from the scene to the picture, every lamp is in every tile.
     pub(crate) fn new(
         placed: &[PlacedLamp],
-        matrix: Mat4,
+        matrix: Option<Mat4>,
         eye: Vec3,
         (width, height): (u32, u32),
     ) -> Self {
         let size = (width.div_ceil(TILE).max(1), height.div_ceil(TILE).max(1));
-        let seen = |it: &PlacedLamp| Some((area_of(it, matrix, (width, height))?, it.clone()));
+        let area = |it: &PlacedLamp| match matrix {
+            Some(matrix) => area_of(it, matrix, (width, height)),
+            None => Some([0, 0, u32::MAX, u32::MAX]),
+        };
+        let seen = |it: &PlacedLamp| Some((area(it)?, it.clone()));
         let mut lamps: Vec<_> = placed.iter().filter_map(seen).collect();
         lamps.sort_by(|(_, a), (_, b)| distance(a, eye).total_cmp(&distance(b, eye)));
         lamps.truncate(MAX_LAMPS);
@@ -122,7 +127,7 @@ mod tests {
         let projection = Projection::Orthographic { height: 2.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let matrix = view_projection(&camera, 2.0);
-        let found = LampTiles::new(lamps, matrix, Vec3::new(0.0, 0.0, 5.0), (128, 64));
+        let found = LampTiles::new(lamps, Some(matrix), Vec3::new(0.0, 0.0, 5.0), (128, 64));
         assert_eq!(found.size, (4, 2));
         let tile = |bytes: &[u8]| u128::from_le_bytes(bytes.try_into().unwrap());
         found.tiles.chunks(16).map(tile).collect()

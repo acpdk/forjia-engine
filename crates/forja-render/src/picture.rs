@@ -50,10 +50,10 @@ impl Renderer {
         })
     }
 
-    /// Draws every shadow again in the next picture, as if all had changed. Otherwise those that
-    /// show the same as in the last one are kept.
-    pub fn forget_shadows(&self) {
-        self.painter.forget_shadows();
+    /// Draws every shadow and reflection again in the next picture, as if all had changed.
+    /// Otherwise those that show the same as in the last one are kept.
+    pub fn forget(&self) {
+        self.painter.forget();
     }
 
     /// Draws `frame` and waits until it is done, without reading it, to measure how long it takes.

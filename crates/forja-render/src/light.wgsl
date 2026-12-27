@@ -13,7 +13,8 @@ struct View {
     sun_color: vec4f,
     // The light from all sides, and 1 when the sky takes its place.
     ambient: vec4f,
-    // The last numbers of these are 1 when there are lamps, and when there is contact shade.
+    // The last numbers of these are 1 when there are lamps, 1 when there is contact shade, and how
+    // many `rooms` there are, or -1 while what they reflect is drawn.
     sky_top: vec4f,
     sky_horizon: vec4f,
     sky_ground: vec4f,
@@ -91,6 +92,60 @@ fn sky_from(toward: vec3f, width: f32) -> vec3f {
     let above = mix(view.sky_horizon.rgb, view.sky_top.rgb, climb);
     let share = saturate(0.5 + toward.y / (2 * max(width, 0.01)));
     return mix(view.sky_ground.rgb, above, share);
+}
+
+// A box inside which what shines reflects what is seen from its middle.
+struct Room {
+    // From the scene to the box, whose sides are at -1 and 1.
+    rows: array<vec4f, 3>,
+    middle: vec4f,
+}
+// The smallest first.
+@group(0) @binding(7) var<uniform> rooms: array<Room, 8>;
+// What each one sees to all sides, folded in a square as an octahedron. Its small copies are what
+// a rough surface reflects, up to the roughest.
+@group(0) @binding(8) var reflections: texture_2d_array<f32>;
+@group(0) @binding(9) var reflection_sampler: sampler;
+// The share of a room around it in which its reflections turn into those of the sky.
+const ROOM_EDGE = 0.1;
+
+// Where a direction is in the folded square of `side` pixels. The middles of the pixels at the edge
+// are the fold, so that the smoothing needs none beyond it.
+fn fold(toward: vec3f, side: f32) -> vec2f {
+    let flat = toward / (abs(toward.x) + abs(toward.y) + abs(toward.z));
+    let turned = (1 - abs(flat.zx)) * select(vec2f(-1), vec2f(1), flat.xz >= vec2f(0));
+    let at = select(turned, flat.xz, flat.y >= 0);
+    return ((at * 0.5 + 0.5) * (side - 1) + 0.5) / side;
+}
+
+// What a surface at `place` reflects from a direction, and how much of it the rooms know.
+fn reflected(place: vec3f, toward: vec3f, roughness: f32) -> vec4f {
+    var sum = vec4f(0);
+    for (var index = 0; index < i32(view.sky_ground.w); index++) {
+        let rows = rooms[index].rows;
+        let at = vec3f(dot(rows[0], vec4f(place, 1)), dot(rows[1], vec4f(place, 1)), dot(rows[2], vec4f(place, 1)));
+        let furthest = max(abs(at.x), max(abs(at.y), abs(at.z)));
+        let share = saturate((1 + ROOM_EDGE - furthest) / ROOM_EDGE) * (1 - sum.a);
+        if share <= 0 { continue; }
+        // The wall of the box that it reflects, seen from the middle.
+        let turned = vec3f(dot(rows[0].xyz, toward), dot(rows[1].xyz, toward), dot(rows[2].xyz, toward));
+        let going = select(vec3f(-1), vec3f(1), turned >= vec3f(0));
+        let walls = (going - clamp(at, vec3f(-1), vec3f(1))) / (going * max(abs(turned), vec3f(0.000001)));
+        let wall = place + toward * min(walls.x, min(walls.y, walls.z)) - rooms[index].middle.xyz;
+        // A rough surface reflects so much of the room that no wall is right for all of it.
+        let seen = mix(normalize(wall), toward, roughness * roughness);
+        let last = f32(textureNumLevels(reflections) - 1);
+        let side = f32(textureDimensions(reflections).x);
+        let level = roughness * last;
+        let fine = floor(level);
+        let rough = min(fine + 1, last);
+        let a = textureSampleLevel(
+            reflections, reflection_sampler, fold(seen, side / exp2(fine)), index, fine);
+        let b = textureSampleLevel(
+            reflections, reflection_sampler, fold(seen, side / exp2(rough)), index, rough);
+        sum += vec4f(mix(a.rgb, b.rgb, level - fine), 1) * share;
+    }
+    return sum;
 }
 
 // How much light from all sides reaches what is seen in a pixel, and how far it is.
