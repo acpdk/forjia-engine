@@ -3,8 +3,10 @@
 
 #![forbid(unsafe_code)]
 
+mod air;
 mod bindings;
 mod diagnostic;
+mod effects;
 mod forces;
 mod input;
 mod parse;
@@ -18,8 +20,10 @@ mod sun;
 mod touch;
 mod unique;
 
+pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
+pub use effects::{Effect, Emitter, MAX_PARTICLES};
 pub use forces::Forces;
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,

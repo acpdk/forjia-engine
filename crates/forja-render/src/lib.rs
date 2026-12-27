@@ -5,6 +5,7 @@
 
 mod art;
 mod error;
+mod finish;
 mod frame;
 mod grid;
 mod items;
@@ -13,6 +14,7 @@ mod mipmaps;
 mod models;
 mod painter;
 mod palette;
+mod particles;
 mod picture;
 mod screen;
 mod shadows;
@@ -22,6 +24,6 @@ mod window;
 
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
-pub use frame::{Frame, Image, Item, PlacedMap, PlacedModel, PlacedSprite};
+pub use frame::{Frame, Image, Item, PlacedEffect, PlacedMap, PlacedModel, PlacedSprite};
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

@@ -1,4 +1,6 @@
-use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape, Sprite, Sun};
+use forja_schema::{
+    Camera, Emitter, FAR_METRES, Fog, Look, NEAR_METRES, Projection, Shape, Sprite, Sun,
+};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
 
@@ -11,6 +13,10 @@ pub struct Frame {
     pub camera: Camera,
     /// The light.
     pub sun: Sun,
+    /// The air.
+    pub fog: Option<Fog>,
+    /// How the light becomes a picture.
+    pub look: Option<Look>,
     /// Everything to draw as a shape.
     pub items: Vec<Item>,
     /// Everything to draw as a model.
@@ -19,8 +25,12 @@ pub struct Frame {
     pub sprites: Vec<PlacedSprite>,
     /// Every tile map to draw.
     pub maps: Vec<PlacedMap>,
-    /// Tick of the game, which says the cell of each animation.
+    /// All the particles to draw.
+    pub effects: Vec<PlacedEffect>,
+    /// Tick of the game, which says the cell of each animation and where each particle is.
     pub tick: u64,
+    /// Seconds that a tick lasts.
+    pub tick_seconds: f32,
 }
 
 /// A sprite to draw, as wide and high as an item.
@@ -39,6 +49,17 @@ pub struct PlacedMap {
     pub map: String,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+}
+
+/// Particles to draw, born in the box of an item.
+#[derive(Clone, Debug)]
+pub struct PlacedEffect {
+    /// Its effect and when it starts. Nothing is drawn for one that was not loaded.
+    pub emitter: Emitter,
+    /// Where they come from. White leaves their colours as they are.
+    pub item: Item,
+    /// Makes the same effect look different in each place.
+    pub seed: u64,
 }
 
 /// A model to draw, as large as fits in the size of an item without changing its proportions.
@@ -83,11 +104,15 @@ impl Frame {
             background,
             camera,
             sun: Sun::default(),
+            fog: None,
+            look: None,
             items: Vec::new(),
             models: Vec::new(),
             sprites: Vec::new(),
             maps: Vec::new(),
+            effects: Vec::new(),
             tick: 0,
+            tick_seconds: 0.0,
         }
     }
 

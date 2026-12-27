@@ -1,5 +1,5 @@
-use forja_core::{Status, World};
-use forja_render::{Frame, Item, PlacedMap, PlacedModel, PlacedSprite, RenderError};
+use forja_core::{Game, Status, World};
+use forja_render::{Frame, Item, PlacedEffect, PlacedMap, PlacedModel, PlacedSprite, RenderError};
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -47,11 +47,12 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
 }
 
 /// What the camera sees now.
-pub(crate) fn frame_of<S: Serialize>(world: &World<S>) -> Frame {
+pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let mut frame = Frame::new(world.camera.clone(), world.background);
     frame.sun = world.sun.clone();
-    frame.tick = world.tick();
-    for body in world.bodies.values() {
+    (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
+    (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
+    for (id, body) in &world.bodies {
         let item = Item {
             shape: body.shape,
             position: body.position.into(),
@@ -59,13 +60,20 @@ pub(crate) fn frame_of<S: Serialize>(world: &World<S>) -> Frame {
             size: body.size.into(),
             color: body.color,
         };
+        if let Some(emitter) = body.emitter.clone() {
+            // FNV-1a of the name.
+            let seed = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+            frame.effects.push(PlacedEffect { emitter, item, seed });
+        }
         if let Some(model) = body.model.clone() {
             frame.models.push(PlacedModel { model, item });
         } else if let Some(sprite) = body.sprite.clone() {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {
             frame.maps.push(PlacedMap { map, item });
-        } else {
+        } else if body.emitter.is_none() {
             frame.items.push(item);
         }
     }
@@ -91,7 +99,7 @@ pub(crate) fn render_failure(error: RenderError) -> Envelope {
             summary,
             "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers.",
         ),
-        RenderError::BadSize(..) | RenderError::TooMuch => {
+        RenderError::BadSize(..) | RenderError::TooMuch | RenderError::TooManyParticles => {
             Envelope::bad_input(summary, Value::Null)
         }
         RenderError::Gpu(_) => Envelope::check_failed(summary, Value::Null),

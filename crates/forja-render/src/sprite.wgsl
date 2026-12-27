@@ -69,12 +69,13 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     let color = textureLoad(image, pixel, 0);
     if color.a < 0.5 { discard; }
     let base = color.rgb * in.tint;
-    if sheet.has_relief == 0 { return vec4f(base, 1); }
+    if sheet.has_relief == 0 { return vec4f(through_fog(base, in.world), 1); }
 
     let bump = textureLoad(relief, pixel, 0).xyz * 2 - 1;
     let front = select(-in.front, in.front, is_front);
     let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
-    return vec4f(base * (view.ambient.rgb + sun_on(in.world, normal)), 1);
+    let light = view.ambient.rgb + sun_on(in.world, normal);
+    return vec4f(through_fog(base * light, in.world), 1);
 }
 
 @fragment

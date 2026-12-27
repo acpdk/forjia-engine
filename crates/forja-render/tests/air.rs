@@ -1,0 +1,235 @@
+//! Fog, exposure and glow.
+//!
+//! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
+#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods)]
+
+use forja_assets::{Material, Mesh, Model, Texture, Vertex};
+use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
+use forja_schema::{Animation, Camera, Fog, Look, Pixels, Projection, Shape, Sheet, Sprite, Sun};
+use glam::{Quat, Vec3};
+
+const SIDE: u32 = 64;
+const RED: [f32; 3] = [1.0, 0.0, 0.0];
+
+/// A flat thing that faces the camera at `position`, with sides of `side` metres.
+fn wall(position: [f32; 3], side: f32) -> Item {
+    let rotation = Quat::IDENTITY.to_array();
+    Item { shape: Shape::Box, position, rotation, size: [side, side, 0.001], color: [1.0; 3] }
+}
+
+/// From 0, 0, 0 towards -z. Without a sun, what faces the camera has the light `ambient`.
+fn ahead(items: Vec<Item>, ambient: [f32; 3]) -> Frame {
+    let projection = Projection::Orthographic { height: 4.0 };
+    let camera = Camera { position: [0.0; 3], target: [0.0, 0.0, -1.0], projection };
+    let sun = Sun { color: [0.0; 3], ambient, ..Sun::default() };
+    Frame { items, sun, ..Frame::new(camera, [0.0; 3]) }
+}
+
+fn fog(visibility: f32, height: Option<f32>) -> Option<Fog> {
+    Some(Fog { visibility, color: Some(RED), height })
+}
+
+fn draw_with(art: &Art, frame: &Frame, side: u32) -> Image {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(art).unwrap();
+    renderer.render(frame, side, side).unwrap()
+}
+
+fn pixel(image: &Image, x: u32, y: u32) -> [u8; 3] {
+    let start = ((y * image.width + x) * 4) as usize;
+    image.rgba[start..start + 3].try_into().unwrap()
+}
+
+fn center(frame: &Frame) -> [u8; 3] {
+    pixel(&draw_with(&Art::default(), frame, SIDE), SIDE / 2, SIDE / 2)
+}
+
+/// The byte of an amount of light.
+fn byte(light: f32) -> u8 {
+    let srgb =
+        if light < 0.003_130_8 { light * 12.92 } else { 1.055 * light.powf(1.0 / 2.4) - 0.055 };
+    (srgb * 255.0).round() as u8
+}
+
+/// The amount of light of a byte.
+fn to_light(byte: u8) -> f32 {
+    let srgb = f32::from(byte) / 255.0;
+    if srgb < 0.040_45 { srgb / 12.92 } else { ((srgb + 0.055) / 1.055).powf(2.4) }
+}
+
+fn assert_near(found: [u8; 3], expected: [f32; 3], what: &str) {
+    let expected = expected.map(byte);
+    let is_near = found.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2);
+    assert!(is_near, "{what}: {found:?} is not {expected:?}");
+}
+
+/// White seen through a red fog of which `clear` is not seen.
+fn faded(clear: f32) -> [f32; 3] {
+    [1.0, clear, clear]
+}
+
+#[test]
+fn fog_hides_what_is_far_and_nothing_without_it() {
+    let mut frame = ahead(vec![wall([0.0, 0.0, -20.0], 9.0)], [1.0; 3]);
+    assert_eq!(center(&frame), [255; 3]);
+    for (visibility, clear) in [(20.0, 0.05), (40.0, 0.223), (200.0, 0.741)] {
+        frame.fog = fog(visibility, None);
+        assert_near(center(&frame), faded(clear), "flat");
+        frame.camera.projection = Projection::Perspective { fov_degrees: 40.0 };
+        assert_near(center(&frame), faded(clear), "with depth");
+        frame.camera.projection = Projection::Orthographic { height: 4.0 };
+    }
+    // Without a colour it is the one behind everything.
+    frame.background = [0.0, 1.0, 0.0];
+    frame.fog = Some(Fog { visibility: 20.0, color: None, height: None });
+    assert_near(center(&frame), [0.05, 1.0, 0.05], "background");
+}
+
+#[test]
+fn fog_with_a_height_is_thinner_upwards() {
+    // Looks along the ground, from 5 metres high, and from 20 metres straight down.
+    let mut frame = ahead(vec![wall([0.0, 0.0, -20.0], 60.0)], [1.0; 3]);
+    frame.fog = fog(20.0, Some(5.0));
+    assert_near(center(&frame), faded(0.05), "along the ground");
+    (frame.camera.position[1], frame.camera.target[1]) = (5.0, 5.0);
+    assert_near(center(&frame), faded(0.332), "higher");
+    let mut floor = wall([0.0; 3], 60.0);
+    floor.rotation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2).to_array();
+    frame.items = vec![floor];
+    (frame.camera.position, frame.camera.target) = ([0.0, 20.0, 0.01], [0.0; 3]);
+    assert_near(center(&frame), faded(0.479), "from above");
+}
+
+#[test]
+fn fog_covers_models_and_sprites_too() {
+    let mut frame = ahead(Vec::new(), [1.0; 3]);
+    frame.fog = fog(20.0, None);
+    let item = wall([0.0, 0.0, -20.0], 3.0);
+
+    let corner = |x, y| Vertex {
+        position: Vec3::new(x, y, 0.0),
+        normal: Vec3::Z,
+        uv: [0.0; 2],
+        color: [u16::MAX; 4],
+    };
+    let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
+    let material = Material { unlit: true, ..Material::default() };
+    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
+    let bounds = [Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0)];
+    let model = Model { meshes: vec![mesh], textures: Vec::new(), bounds, ignored: Vec::new() };
+
+    let animation = Animation { cells: vec![0], ticks: 1, once: false };
+    let sheet = Sheet {
+        image: "a.png".to_string(),
+        relief: None,
+        cell: [1, 1],
+        animations: [("still".to_string(), animation)].into(),
+    };
+    let image = Texture { width: 1, height: 1, rgba: vec![255; 4] };
+    let art = Art {
+        models: [("a".to_string(), model)].into(),
+        sheets: [("a".to_string(), SheetArt { sheet, image, relief: None })].into(),
+        ..Art::default()
+    };
+    let sprite =
+        Sprite { sheet: "a".to_string(), animation: "still".to_string(), start: 0, flipped: false };
+
+    frame.models = vec![PlacedModel { model: "a".to_string(), item }];
+    let middle = SIDE / 2;
+    assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "model");
+    frame.models.clear();
+    frame.sprites = vec![PlacedSprite { sprite, item }];
+    assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "sprite");
+}
+
+#[test]
+fn a_look_keeps_the_shape_of_what_is_brighter_than_white() {
+    let shown = |light: f32, look: Option<Look>| {
+        let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 9.0)], [light, light / 2.0, light / 4.0]);
+        frame.look = look;
+        center(&frame)
+    };
+    let look = |exposure| Some(Look { exposure, glow: 0.0, smooth_edges: false });
+    assert_eq!(shown(4.0, None), [255; 3]);
+    let (dim, bright) = (shown(1.0, look(1.0)), shown(4.0, look(1.0)));
+    assert!(dim[0] < bright[0] && dim[2] < bright[2], "{dim:?} {bright:?}");
+    assert!(bright[0] > bright[1] && bright[1] > bright[2], "it keeps its colour: {bright:?}");
+    // The exposure is the same as more light.
+    assert_eq!(shown(1.0, look(4.0)), bright);
+    assert_eq!(shown(1.0, look(0.0)), [0; 3]);
+}
+
+#[test]
+fn glow_spreads_the_light_evenly_around_bright_things() {
+    let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 0.5)], [20.0; 3]);
+    frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges: false });
+    let middle = SIDE / 2;
+    let sides = |image: &Image, far: u32| {
+        [(far, 0), (0, far)].map(|(x, y)| {
+            let after = pixel(image, middle + x, middle + y)[0];
+            [after, pixel(image, middle - x.min(1) - x, middle - y.min(1) - y)[0]]
+        })
+    };
+    let none = draw_with(&Art::default(), &frame, SIDE);
+    assert_eq!(sides(&none, 8), [[0; 2]; 2]);
+    frame.look = Some(Look { exposure: 1.0, glow: 0.1, smooth_edges: false });
+    let image = draw_with(&Art::default(), &frame, SIDE);
+    let (near, far) = (sides(&image, 8), sides(&image, 20));
+    let (first, second) = (near[0][0], far[0][0]);
+    assert!(first > second && second > 0, "{near:?} {far:?}");
+    for (found, expected) in [(near, first), (far, second)] {
+        assert!(found.concat().iter().all(|it| it.abs_diff(expected) <= 3), "{found:?}");
+    }
+    // Pictures too small to be halved.
+    for side in [1, 3, 5] {
+        assert_eq!(draw_with(&Art::default(), &frame, side).width, side);
+    }
+}
+
+#[test]
+fn a_look_smooths_edges_and_keeps_the_rest() {
+    let mut leaning = wall([0.0, 0.0, -2.0], 2.0);
+    leaning.rotation = Quat::from_rotation_z(0.15).to_array();
+    let mut frame = ahead(vec![leaning], [0.5; 3]);
+    let mut shades = |smooth_edges, art: &Art| {
+        frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges });
+        let image = draw_with(art, &frame, SIDE);
+        let inside = pixel(&image, SIDE / 2, SIDE / 2);
+        let outside = pixel(&image, 2, 2);
+        let between = image.rgba.chunks(4).filter(|it| it[0] != inside[0] && it[0] != 0).count();
+        (inside, outside, between)
+    };
+    let (inside, outside, between) = shades(false, &Art::default());
+    assert_eq!((outside, between), ([0; 3], 0));
+    let smooth = shades(true, &Art::default());
+    assert_eq!((smooth.0, smooth.1), (inside, outside));
+    // Its four sides are 32 pixels long, and one or two pixels wide where they are smoothed.
+    assert!((60..260).contains(&smooth.2), "{}", smooth.2);
+    let pixels = Pixels { width: SIDE, height: SIDE, palette: Vec::new() };
+    assert_eq!(shades(true, &Art { pixels: Some(pixels), ..Art::default() }).2, 0, "pixel art");
+}
+
+#[test]
+fn a_smooth_edge_covers_as_much_as_the_real_one() {
+    // An edge that goes down one pixel every eight: each pixel of a step is a little darker.
+    let mut leaning = wall([0.0, -10.0, -2.0], 20.0);
+    leaning.rotation = Quat::from_rotation_z(-(0.125_f32).atan()).to_array();
+    leaning.position = [-10.0 * 0.124, -10.0 * 0.992, -2.0];
+    let mut frame = ahead(vec![leaning], [0.5; 3]);
+    let mut column_sums = |smooth_edges| {
+        frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges });
+        let image = draw_with(&Art::default(), &frame, SIDE);
+        let full = to_light(pixel(&image, SIDE / 2, SIDE - 4)[0]);
+        let sum = |x| (0..SIDE).map(|y| to_light(pixel(&image, x, y)[0]) / full).sum::<f32>();
+        (16..48).map(sum).collect::<Vec<f32>>()
+    };
+    // How far the height of the edge is from a straight line, at most.
+    let error = |sums: Vec<f32>| {
+        let mean = sums.iter().sum::<f32>() / sums.len() as f32;
+        let line = |x: usize| mean - (x as f32 - 15.5) / 8.0;
+        sums.iter().enumerate().map(|(x, sum)| (sum - line(x)).abs()).fold(0.0, f32::max)
+    };
+    let (rough, smooth) = (error(column_sums(false)), error(column_sums(true)));
+    assert!(rough > 0.4 && smooth < 0.25, "{rough} {smooth}");
+}

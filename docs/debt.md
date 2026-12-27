@@ -28,7 +28,7 @@
 | E25 | A scene where solid metal of 1 km starts inside things of 1 cm can stop the game with an error that names the entity: 35 of 40,000 scenes made at random from the extremes | Such masses do not fit together in 32-bit floats | Low | When a game needs it |
 | E26 | Models do not move by themselves: animations, bones and morph targets are left out, so a mesh with bones is drawn as it was before they were attached, and `check` lists them in `ignored` | Static models first | Medium | 0.3 |
 | E27 | Every model of the scene is loaded before the game starts, and textures are not compressed in the graphics card | The scenes are small; a 2048 x 2048 texture takes 21 MB | Medium | 0.3 |
-| E28 | Metal reflects an even light instead of its surroundings, and edges are not smoothed | They need more passes over the picture | Medium | 0.3 |
+| E28 | Metal reflects an even light instead of its surroundings | They need more passes over the picture | Medium | 0.3 |
 | E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |
 | E30 | A small model with millions of triangles on top of each other takes minutes with a software driver, and nothing stops it | The time depends on the graphics card; the triangles of a picture are limited | Medium | 0.3 |
 | E31 | Touch buttons and sticks work but are not drawn, a touch screen unplugged during a press leaves it held until the window loses focus, no finger can drag to turn a camera, and there is no package to install. A hidden game pauses, but nothing opens the drawing surface again if the system took it away, as Android does; CI only checks that the crates without SDL compile | Computers first | Medium | 0.3 |
@@ -39,6 +39,10 @@
 | E37 | The tiles of a map do not collide: the physics see its entity as one box | The physics have boxes, balls and capsules only; rules can read the tiles | Medium | 0.3 |
 | E38 | The only light of a scene is the sun: there are no lamps, and more than one light is not possible | The sun covers the levels there are | Medium | 0.3 |
 | E41 | The shadow of something much closer to the sun than what receives it is as sharp as a near one, and its edge has steps when the camera is very close | The maps have 1024 pixels a side, which fits in phones | Low | 0.3 |
+| E42 | The fog has one colour: the sun does not light it, it makes no rays of light, and the background is not covered. Smooth changes of colour show faint bands | One exact sum for each pixel, with no more passes; the grid of cells is in the advanced level | Low | 0.3 |
+| E47 | Every picture asks the graphics card for its textures again, and the glow adds up to 11 small passes; not measured on a phone | The driver reuses the memory, and there is no phone to measure | Medium | 0.3 |
+| E48 | Smoothed edges still shake a little when the camera moves, and things thinner than a pixel break up | It looks at one finished picture; joining several needs how each thing moved | Medium | 0.3 |
+| E49 | Particles follow their entity instead of staying behind, go through things, are round without an image, receive no light and cast no shadow; they are drawn over every see-through model | Their place is computed from the tick alone, which needs no memory and makes each picture the same | Medium | 0.3 |
 | E39 | Sprites have no half transparent pixels, and in pixel art the edges of a 3D model or a shape that moves change from one picture to the next | Only flat images are moved to a whole pixel | Low | When a game needs it |
 | E40 | A palette of 256 colours compares each pixel with all of them: 58 thousand pixels at 320 x 180, a million at the largest size | It is one short pass; not measured on a phone | Low | 0.3 |
 | E43 | The volumes of music and effects are chosen when the game starts, not during it | There is no menu yet to change them in | Low | 0.3 |
