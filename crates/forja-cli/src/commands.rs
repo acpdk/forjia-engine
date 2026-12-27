@@ -93,9 +93,9 @@ enum Command {
 
 #[derive(Args)]
 pub(crate) struct Files {
-    scene: String,
+    pub(crate) scene: String,
     #[arg(long)]
-    inputs: String,
+    pub(crate) inputs: String,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -215,7 +215,7 @@ fn play<G: Game>(
     let mut replay = Replay::new(game, &scene, &inputs);
     replay.run_until(u64::MAX);
     let status = replay.status();
-    let data = describe(replay.world(), status, &replay.forces(), shown)?;
+    let data = describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
     let summary = format!("{} after {} ticks", status_name(status), replay.world().tick());
     let envelope = match expect.map(Status::from) {
         Some(expected) if expected != status => {

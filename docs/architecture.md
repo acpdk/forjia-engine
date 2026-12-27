@@ -12,7 +12,7 @@ models (.glb) ──► forja-assets ──► forja-render: picture of a tick
                                    │
                              forja-cli: one JSON answer per command
 
-events of a tick + sounds.json ──► forja-audio: mix ──► speakers, or a file with `listen`
+events and loops of a tick + sounds.json ──► forja-audio: mix ──► speakers, or a file with `listen`
 
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
@@ -40,6 +40,7 @@ commands.
 | The rules say what the player feels after each tick, as plain numbers | They stay deterministic, and an agent reads the forces without a wheel |
 | A force of a wheel lasts half a second and is renewed while the game goes on | A game that hangs lets go of the wheel |
 | Sounds follow the events of the rules, in a text file | An agent adds or changes them without touching the rules, and they can never change the game |
+| The rules give the whole list of loops after each tick, instead of starting and stopping them | Nothing can be left playing by mistake, and an agent reads in `run` what is heard |
 | Kira mixes and SDL sends the mix to the speakers, instead of Kira's own output (cpal) | SDL asks Windows for its short shared buffers, which cpal 0.18.2 does not; it speaks to PipeWire without a library the player must have, and it is already in the game |
 | Sound has one format, FLAC at 48 kHz, and is whole in memory | An agent converts any file once and there is nothing to choose; playing one reads no file and converts nothing, and `listen` writes the same mix that `play` makes |
 | The limiter does not look ahead | Looking ahead would delay every sound |

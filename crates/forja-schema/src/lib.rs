@@ -11,6 +11,7 @@ mod parse;
 mod physics;
 mod scene;
 mod shape;
+mod sound_loop;
 mod sounds;
 mod touch;
 mod unique;
@@ -32,9 +33,10 @@ pub use scene::{
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,
 };
 pub use shape::Shape;
+pub use sound_loop::SoundLoop;
 pub use sounds::{
-    Fade, MAX_CUES, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB, SOUND_FIX, SOUND_RATE,
-    SoundCue, Sounds,
+    Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB,
+    SOUND_FIX, SOUND_RATE, SoundCue, Sounds,
 };
 pub use touch::{Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind};
 

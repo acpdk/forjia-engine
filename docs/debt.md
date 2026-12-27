@@ -18,7 +18,7 @@
 | E15 | A ball or capsule costs about 15 times more to draw than a box with the software driver: 10,000 balls take half a second at 640x360 in a development build | They have no index buffer | Low | 0.3 |
 | E16 | Sound is only tested with SDL's simulated speakers, and by hand with PipeWire and a virtual device on Linux; the delay until it leaves real speakers is not measured | No sound card in CI | High | 0.2 |
 | E17 | Music is whole in memory: 23 MB per minute at 48 kHz, and a compressed file is decoded before its length is checked | It never waits for the disk; 1,200 seconds of sound are accepted | Medium | 0.3 |
-| E18 | No sound that lasts and changes with the game, such as an engine, no groups of volume (music, effects) for the player, and no echo | One sound per event covers the example | Medium | 0.2 |
+| E18 | No echo, and a sound does not get higher when its entity comes closer (Doppler) unless the rules change its value | Events, loops and music come first | Medium | 0.3 |
 | E19 | Position is only left, right and distance; headphones do not tell front from back | It needs a filter shaped like a head (HRTF) and its measurements | Medium | 0.3 |
 | E20 | Speakers connected after a game that started without any are not used | SDL only moves sound that is already playing | Low | 0.3 |
 | E21 | A tick in which thousands of entities hit each other for the first time takes several times longer than the others: 4.4 ms with 1,000 in 3D and 76 ms with 10,000, on one core of a server | One thread keeps the result the same everywhere | Medium | 0.3 |
@@ -36,3 +36,7 @@
 | E34 | A slow device cannot lower the resolution of the picture | Nothing needs it with these scenes | Medium | 0.3 |
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
 | E36 | A sound list can name a `.flac` file outside its folder, with `../` or a link | Models already refuse it; the shared check is missing. The file is only decoded and played | Low | 0.2 |
+| E37 | The volumes of music and effects are chosen when the game starts, not during it | There is no menu yet to change them in | Low | 0.3 |
+| E38 | A loop that plays faster than it was recorded may add faint high tones that are not in the file | Kira reads between samples with four of them and no filter; layers near the values of the game avoid it | Low | 0.3 |
+| E39 | Loops were only heard as numbers in tests: no recording of a real engine was tried | None in the repository | Medium | When a game needs it |
+| E40 | Between two layers of a loop the volume can drop or rise by several decibels, depending on when each started | Both have the same height there, so their waves add or cancel; the recordings are not kept in step | Medium | 0.3 |

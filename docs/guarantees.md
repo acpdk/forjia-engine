@@ -23,7 +23,10 @@
 | `play` works in a real window with the keyboard, and answers when Escape or the system ends it | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A sound is heard as recorded, from the first frame mixed after its event | `a_sound_is_heard_bit_by_bit_from_the_first_frame` |
 | The mix never clips, and the sound thread never asks for memory while mixing | `too_many_loud_sounds_neither_clip_nor_ask_for_memory`, `leaves_a_normal_mix_alone_and_never_passes_the_ceiling` |
-| Music repeats without a gap | `music_repeats_without_a_gap` |
+| Music and loops repeat without a gap | `music_repeats_without_a_gap`, `a_loop_goes_on_without_a_gap_and_as_recorded` |
+| A loop follows its value and strength without clicks (exception: E40), and ends when the rules stop giving it or the game ends | `the_value_changes_the_height_of_the_sound`, `changes_starts_and_ends_do_not_click`, `a_loop_is_heard_until_the_game_ends` |
+| With too many loops the loudest are heard, one already heard being preferred by 3 dB; if all change at once they may take 0.1 seconds | `above_the_limit_the_loudest_are_heard` |
+| The player sets the volume of music and effects | `the_player_sets_the_volume_of_each_group` |
 | An audio file that cannot be played is reported with its place | `a_file_that_cannot_be_played_is_reported_with_its_place`, `says_what_is_wrong_with_each_sound` |
 | `play` goes on without speakers and says so | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |

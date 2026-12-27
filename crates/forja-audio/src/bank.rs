@@ -11,8 +11,10 @@ pub const MAX_SOUND_SECONDS: usize = 1_200;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Every sound of a game in memory, ready to play.
+#[derive(Default)]
 pub struct SoundBank {
     pub(crate) cues: BTreeMap<String, Cue>,
+    pub(crate) loops: BTreeMap<String, LoopCue>,
     pub(crate) music: Option<StaticSoundData>,
 }
 
@@ -21,6 +23,18 @@ pub(crate) struct Cue {
     pub variants: Vec<StaticSoundData>,
     pub volume_db: f32,
     pub fade: Option<Fade>,
+}
+
+/// A sound that lasts, with its recordings by rising `at`.
+pub(crate) struct LoopCue {
+    pub layers: Vec<LoopLayer>,
+    pub volume_db: f32,
+    pub fade: Option<Fade>,
+}
+
+pub(crate) struct LoopLayer {
+    pub data: StaticSoundData,
+    pub at: f32,
 }
 
 impl SoundBank {
@@ -40,17 +54,28 @@ impl SoundBank {
             (kind.clone(), Cue { variants, volume_db: cue.volume_db, fade: cue.fade })
         });
         let cues = cues.collect();
+        let loops = sounds.loops.iter().map(|(name, cue)| {
+            let layers = cue.layers.iter().enumerate().filter_map(|(index, layer)| {
+                let data =
+                    loader.load(&format!("loops.{name}.layers[{index}].file"), &layer.file)?;
+                Some(LoopLayer { data: data.loop_region(..), at: layer.at })
+            });
+            let layers = layers.collect();
+            (name.clone(), LoopCue { layers, volume_db: cue.volume_db, fade: cue.fade })
+        });
+        let loops = loops.collect();
         let music = sounds.music.as_ref().and_then(|music| {
             let data = loader.load("music.file", &music.file)?;
             Some(data.volume(music.volume_db).loop_region(..))
         });
-        if loader.found.is_empty() { Ok(Self { cues, music }) } else { Err(loader.found) }
+        if loader.found.is_empty() { Ok(Self { cues, loops, music }) } else { Err(loader.found) }
     }
 }
 
 struct Loader<'a> {
     folder: &'a Path,
-    loaded: BTreeMap<&'a str, StaticSoundData>,
+    /// Nothing for a file that cannot be played, which is reported at its first use.
+    loaded: BTreeMap<&'a str, Option<StaticSoundData>>,
     frames: usize,
     found: Vec<Diagnostic>,
 }
@@ -59,7 +84,7 @@ impl<'a> Loader<'a> {
     fn load(&mut self, place: &str, file: &'a str) -> Option<StaticSoundData> {
         const MAX_FRAMES: usize = MAX_SOUND_SECONDS * SOUND_RATE as usize;
         if let Some(data) = self.loaded.get(file) {
-            return Some(data.clone());
+            return data.clone();
         }
         // Nothing more is read above the limit, which would fill the memory.
         if self.frames > MAX_FRAMES {
@@ -76,11 +101,12 @@ impl<'a> Loader<'a> {
                         "Shorten the music or remove files.",
                     ));
                 }
-                self.loaded.insert(file, data.clone());
+                self.loaded.insert(file, Some(data.clone()));
                 Some(data)
             }
             Err((reason, fix)) => {
                 let message = format!("{file}: {reason}");
+                self.loaded.insert(file, None);
                 self.found.push(Diagnostic::new("bad_sound", place, message, fix));
                 None
             }
@@ -146,6 +172,7 @@ mod tests {
         let names: Vec<&str> = files.iter().map(|(name, ..)| *name).collect();
         let sounds = format!(
             r#"{{"format": 1, "events": {{"hit": {{"files": {:?}}}}},
+                "loops": {{"engine": {{"layers": [{{"file": "gone.flac"}}, {{"file": "gone.flac", "at": 2}}]}}}},
                 "music": {{"file": "missing.flac"}}}}"#,
             [&["good.flac"], &names[..]].concat(),
         );
@@ -153,7 +180,9 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         let places: Vec<_> = found.iter().map(|d| d.path.clone()).collect();
         let wanted = (1..=files.len()).map(|index| format!("events.hit.files[{index}]"));
-        let wanted: Vec<_> = wanted.chain(["music.file".to_string()]).collect();
+        let wanted: Vec<_> = wanted
+            .chain(["loops.engine.layers[0].file".to_string(), "music.file".to_string()])
+            .collect();
         assert_eq!(places, wanted, "{found:?}");
         for ((_, _, reason), found) in files.iter().zip(&found) {
             assert!(found.message.contains(reason), "{found:?}");

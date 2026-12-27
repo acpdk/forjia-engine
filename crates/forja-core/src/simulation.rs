@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene};
+use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene, SoundLoop};
 use serde::Serialize;
 
 use crate::{HashError, MAX_TICKS_PER_SECOND, World};
@@ -34,6 +34,12 @@ pub trait Game {
     /// A force lasts half a second, so below 5 ticks per second it comes and goes.
     fn forces(&self, _world: &World<Self::State>) -> Forces {
         Forces::default()
+    }
+    /// What is heard now and lasts, such as an engine or the wind. A sound starts when it appears
+    /// here, follows its changes and ends when it is no longer here. For what happens at one
+    /// moment use `World::emit`.
+    fn sound_loops(&self, _world: &World<Self::State>) -> Vec<SoundLoop> {
+        Vec::new()
     }
 
     /// Whether the game goes on.
@@ -119,6 +125,14 @@ impl<'a, G: Game> Simulation<'a, G> {
         }
     }
 
+    /// The sounds that last and are heard now; none once the game has ended.
+    pub fn sound_loops(&self) -> Vec<SoundLoop> {
+        match self.status() {
+            Status::Playing => self.game.sound_loops(&self.world),
+            Status::Won | Status::Lost => Vec::new(),
+        }
+    }
+
     /// Plays one tick. Returns false, and changes nothing, once the game has ended.
     pub fn step(&mut self, input: &Input<G>) -> bool {
         let goes_on = self.status() == Status::Playing;
@@ -162,6 +176,11 @@ impl<'a, G: Game> Replay<'a, G> {
     /// What the player should feel now; nothing once the game has ended.
     pub fn forces(&self) -> Forces {
         self.simulation.forces()
+    }
+
+    /// The sounds that last and are heard now; none once the game has ended.
+    pub fn sound_loops(&self) -> Vec<SoundLoop> {
+        self.simulation.sound_loops()
     }
 
     /// Plays one tick. Returns false, and changes nothing, once the game or the log has ended.
