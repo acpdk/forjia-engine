@@ -2,10 +2,12 @@ package engine.forja;
 
 import android.content.res.AssetManager;
 import android.os.Bundle;
+import android.os.Process;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -22,11 +24,19 @@ public final class GameActivity extends SDLActivity {
     protected void onCreate(Bundle state) {
         try {
             unpack();
-            writeOutputTo(new File(getFilesDir(), "answer.json"));
+            write(OsConstants.STDOUT_FILENO, "answer.json");
+            write(OsConstants.STDERR_FILENO, "errors.txt");
         } catch (IOException | ErrnoException error) {
             throw new IllegalStateException("the files of the game cannot be written", error);
         }
         super.onCreate(state);
+    }
+
+    /** SDL refuses to start twice in one process, so the next game needs a new one. */
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        Process.killProcess(Process.myPid());
     }
 
     @Override
@@ -60,7 +70,19 @@ public final class GameActivity extends SDLActivity {
 
     /** The engine reads files, and those of a package are not files until they are copied. */
     private void unpack() throws IOException {
+        delete(gameFolder());
         copy(getAssets(), GAME, gameFolder());
+    }
+
+    /** Files that an earlier version of the game had must not stay. */
+    private static void delete(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                delete(child);
+            }
+        }
+        file.delete();
     }
 
     private static void copy(AssetManager assets, String from, File to) throws IOException {
@@ -78,8 +100,10 @@ public final class GameActivity extends SDLActivity {
     }
 
     /** The system throws away what a program prints. */
-    private static void writeOutputTo(File file) throws ErrnoException {
+    private void write(int output, String name) throws ErrnoException {
         int flags = OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_TRUNC;
-        Os.dup2(Os.open(file.getPath(), flags, 0600), OsConstants.STDOUT_FILENO);
+        FileDescriptor file = Os.open(new File(getFilesDir(), name).getPath(), flags, 0600);
+        Os.dup2(file, output);
+        Os.close(file);
     }
 }

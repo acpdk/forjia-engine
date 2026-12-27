@@ -4,8 +4,10 @@
         [--target aarch64-linux-android] [--debug] -- play scenes/arena.json --bindings bindings.json
 
 GAME is a program of the workspace in `games/GAME`, whose folder goes in the package without its
-code. What follows `--` is its command line. It needs the Android SDK in `ANDROID_HOME`, its NDK in
-`ANDROID_NDK_HOME`, a JDK, and `rustup target add` for the target.
+code. What follows `--` is its command line, with each file as an argument of its own: `--sounds FILE`,
+not `--sounds=FILE`. It runs on Linux x86-64 with `zip`, the Android SDK in `ANDROID_HOME` with platform
+35 and build tools 35 or later, its NDK in `ANDROID_NDK_HOME`, a JDK, and `rustup target add` for the
+target.
 """
 
 import argparse
@@ -19,10 +21,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ABIS = {"aarch64-linux-android": "arm64-v8a", "x86_64-linux-android": "x86_64"}
-# Android 9, the first where every device has Vulkan 1.1 if it has Vulkan.
+# Android 9, the first with Vulkan 1.1. The manifest leaves out the devices without it.
 OLDEST_API = 28
 TARGET_API = 35
 CODE = shutil.ignore_patterns("src", "tests", "Cargo.toml", "*.md")
+# Android only replaces a game by one with the same key, so it is kept between builds.
+TEST_KEY = ROOT / "target/android-test.keystore"
 TEST_PASSWORD = "android"
 
 
@@ -90,11 +94,13 @@ def package(options, library, folder):
     shutil.copy(library, libraries / "libmain.so")
     subprocess.run(["zip", "-qr", unsigned, "classes.dex", "lib"], check=True, cwd=folder)
 
-    aligned, key = folder / "aligned.apk", folder / "test.keystore"
+    aligned = folder / "aligned.apk"
     run(tools / "zipalign", "-P", 16, 4, unsigned, aligned)
-    run("keytool", "-genkeypair", "-keystore", key, "-storepass", TEST_PASSWORD, "-alias", "test",
-        "-keyalg", "RSA", "-validity", 365, "-dname", "CN=test")
-    run(tools / "apksigner", "sign", "--ks", key, "--ks-pass", f"pass:{TEST_PASSWORD}",
+    if not TEST_KEY.exists():
+        TEST_KEY.parent.mkdir(exist_ok=True)
+        run("keytool", "-genkeypair", "-keystore", TEST_KEY, "-storepass", TEST_PASSWORD, "-alias",
+            "test", "-keyalg", "RSA", "-validity", 10000, "-dname", "CN=test")
+    run(tools / "apksigner", "sign", "--ks", TEST_KEY, "--ks-pass", f"pass:{TEST_PASSWORD}",
         "--out", options.out.resolve(), aligned)
 
 

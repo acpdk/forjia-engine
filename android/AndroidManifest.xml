@@ -14,7 +14,7 @@
         <!-- Every change of the screen goes to the game, instead of starting it again. -->
         <activity
             android:name="engine.forja.GameActivity"
-            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
             android:launchMode="singleInstance"
             android:alwaysRetainTaskState="true"
             android:exported="true">

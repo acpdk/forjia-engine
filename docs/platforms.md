@@ -47,7 +47,7 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 ## Platforms
 
 "Tests" are those of `sh scripts/ci.sh native`: all but the real window and the simulated wheel.
-"Code checked" is `cargo check` without the window, input, commands and games: nothing is linked or run.
+"Code checked" is `cargo check` of the whole workspace: SDL is not compiled, and nothing is linked or run.
 
 | Platform | Graphics | Checked by CI |
 |---|---|---|
