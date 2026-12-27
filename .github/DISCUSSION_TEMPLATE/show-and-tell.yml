@@ -1,0 +1,13 @@
+title: "[Show] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Made a game with the engine, tried a real wheel, found something odd? Show it here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What you did
+      description: Pictures, logs or a link are welcome. Leave out private details such as host names, IP addresses or local paths.
+    validations:
+      required: true

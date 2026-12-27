@@ -1,0 +1,51 @@
+# Foundations
+
+What every change to ForjIA Engine keeps, what the engine protects from, and which check covers
+what. How the parts fit is in [architecture.md](architecture.md).
+
+## What every change keeps
+
+- **An agent can do everything alone.** Levels are text, every command answers in JSON, and a mistake
+  comes with its place and its fix.
+- **A game repeats exactly.** The same scene and inputs give the same game on every system.
+- **A game looks the same everywhere**, by the rules of [platforms.md](platforms.md).
+- **A person's input waits as little as possible**: no picture, sound or file delays it.
+
+The promises behind these are in [guarantees.md](guarantees.md), each with its tests. What is
+promised but incomplete is in [debt.md](debt.md).
+
+## Security model
+
+| Input | Threat | Defence |
+|---|---|---|
+| Scenes, input logs, bindings and sound lists | A damaged or hostile file stops the program or exhausts it | Every field is validated at the edge, with limits, and a mistake is an answer, not a crash |
+| Models and their textures | The same, and reading files outside the folder of the scene | Limits are checked before the memory is used, links that leave the folder are refused, and a model cannot name another file |
+| Sound files | A damaged file stops the program | Decoded before the game starts; its length is checked after decoding (E17) |
+| Dependencies | A malicious or withdrawn release | Exact versions with hashes in `Cargo.lock`, no release younger than 7 days, and few crates, each with its reason in [dependencies.md](dependencies.md) |
+| Pull requests from outside | Code that weakens its own checks | [CONTRIBUTING.md](../CONTRIBUTING.md) says which files only the project changes; a workflow that never runs the code of the pull request closes the rest |
+
+The rules of a game are Rust code compiled into it, so they are trusted: the engine does not protect
+the computer from the game's own author. The engine opens no network connection and collects
+nothing. `unsafe` is only in `forja-platform`, each block with a `// SAFETY:` comment.
+
+There has been no external security audit. Reports go through [SECURITY.md](../SECURITY.md).
+
+## What checks what
+
+| Check | Where | Covers |
+|---|---|---|
+| Sign-off | `ci-fast` | A person answers for each pull request |
+| `rustfmt`, `clippy` and `rustdoc`, with warnings as errors | `ci-fast` | Format, unchecked arithmetic and indexing, ignored errors, functions that make a game differ between computers, documentation |
+| Tests in a development build, and a window played with the keyboard | `ci-fast` | Behaviour on Linux x86-64 |
+| Tests in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
+| Tests on Windows, macOS and Linux ARM64, and `cargo check` for phones and other processors | `ci-platforms` | The same game on every system |
+
+`sh scripts/ci.sh` runs the same steps locally, except the sign-off.
+
+## Repository
+
+The settings are those of `scripts/github-settings.sh`. An administrator runs it once, and again
+after changing it. With them `main` takes changes only through pull requests, squash-merged with
+linear history, after `ci-fast` and `ci-full` pass on a branch that is up to date, and nobody can
+bypass that. Dependabot, secret scanning with push protection, private vulnerability reports and
+CodeQL are on, and workflows from outside contributors wait for approval.
