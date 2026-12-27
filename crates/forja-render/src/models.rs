@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::hash::DefaultHasher;
 use std::ops::Range;
 
 use forja_assets::{Alpha, Layer, Mesh, Model, Rig};
@@ -9,7 +10,7 @@ use crate::error::gpu;
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::Materials;
-use crate::sight::{Ball, Sight};
+use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::view::{Stage, Views};
 use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError};
 
@@ -67,8 +68,8 @@ pub(crate) struct Prepared<'a> {
     solid: Vec<(&'a Loaded, Range<u32>)>,
     /// One by one from the farthest to the nearest, so that each shows what is behind.
     see_through: Vec<(&'a Loaded, Range<u32>)>,
-    /// The ball around each place.
-    balls: Vec<Ball>,
+    /// What `places` has.
+    things: Places,
 }
 
 impl Models {
@@ -195,8 +196,7 @@ impl Models {
         for placed in &frame.models {
             by_model.entry(&placed.model).or_default().push(placed);
         }
-        let mut bytes = Vec::new();
-        let mut balls = Vec::new();
+        let mut things = Places::default();
         // An empty buffer cannot be bound, so there is always one bone.
         let mut bones = bone_bytes(&[Mat4::IDENTITY]);
         let mut bone_count = 1_u32;
@@ -206,17 +206,20 @@ impl Models {
             let Some(loaded) = self.loaded.get(name) else { continue };
             let first = next;
             for placed in places {
-                bytes.extend(place_bytes(placed, loaded));
+                let mut bytes = place_bytes(placed, loaded);
                 bytes.extend(bone_count.to_le_bytes());
                 let mut ball = loaded.ball_at_rest(placed);
+                let mut mark = mark_of(name);
                 if let Some(rig) = &loaded.rig {
                     let pose = pose_of(rig, placed, frame);
                     let count = u32::try_from(pose.len()).unwrap_or(u32::MAX);
                     bone_count = bone_count.saturating_add(count);
-                    bones.extend(bone_bytes(&pose));
+                    let pose_bytes = bone_bytes(&pose);
+                    mark = mark_of((name, &pose_bytes));
+                    bones.extend(pose_bytes);
                     ball = loaded.ball_of_pose(placed, &pose);
                 }
-                balls.push(ball);
+                things.push(&bytes, ball, mark);
                 let after = next.saturating_add(1);
                 if loaded.parts.iter().any(|part| part.look.is_see_through) {
                     see_through.push((frame.distance(placed.item.position), loaded, next..after));
@@ -228,7 +231,7 @@ impl Models {
         see_through.sort_by(|a, b| b.0.total_cmp(&a.0));
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("places of the models"),
-            contents: &bytes,
+            contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
         let bones = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -242,7 +245,7 @@ impl Models {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: bones.as_entire_binding() }],
         });
         let see_through = see_through.into_iter().map(|(_, loaded, place)| (loaded, place));
-        Prepared { places, bones, solid, see_through: see_through.collect(), balls }
+        Prepared { places, bones, solid, see_through: see_through.collect(), things }
     }
 
     /// The first group of bindings is already there. See-through parts cast no shadow. Only what
@@ -264,7 +267,7 @@ impl Models {
             lists.into_iter().filter(|(_, it)| stage == Stage::Picture || !it)
         {
             for (loaded, places) in list {
-                let seen = prepared.seen(places.clone(), sight);
+                let seen = prepared.things.seen(places.clone(), sight);
                 if seen.is_empty() {
                     continue;
                 }
@@ -288,20 +291,9 @@ impl Models {
 }
 
 impl Prepared<'_> {
-    /// The places in sight, with those that follow each other together.
-    fn seen(&self, places: Range<u32>, sight: &Sight) -> Vec<Range<u32>> {
-        let mut found: Vec<Range<u32>> = Vec::new();
-        for place in places {
-            if !self.balls.get(place as usize).is_some_and(|it| sight.sees(*it)) {
-                continue;
-            }
-            let after = place.saturating_add(1);
-            match found.last_mut() {
-                Some(last) if last.end == place => last.end = after,
-                _ => found.push(place..after),
-            }
-        }
-        found
+    /// Adds to `hasher` every model in sight.
+    pub(crate) fn mark(&self, sight: &Sight, hasher: &mut DefaultHasher) {
+        self.things.mark(sight, hasher);
     }
 }
 

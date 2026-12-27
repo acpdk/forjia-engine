@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
 use crate::grid::Grid;
+use crate::sight::{Ball, Places, mark_of};
 use crate::view::{Stage, Views};
 use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
 
@@ -49,6 +50,8 @@ struct LoadedMap {
 pub(crate) struct Prepared<'a> {
     places: wgpu::Buffer,
     batches: Vec<Batch<'a>>,
+    /// What `places` has.
+    pub(crate) things: Places,
 }
 
 /// Images of the same sheet, drawn together.
@@ -147,38 +150,44 @@ impl Sprites {
         frame: &Frame,
         grid: Option<&Grid>,
     ) -> Prepared<'_> {
-        let mut by_sheet: BTreeMap<&str, Vec<Place>> = BTreeMap::new();
+        let mut by_sheet: BTreeMap<&str, Vec<(Place, Ball)>> = BTreeMap::new();
         for placed in &frame.sprites {
             let Some(cell) = self.cell_of(placed, frame.tick) else { continue };
             let place = Place::new(&placed.item, grid, cell as f32, placed.sprite.flipped);
-            by_sheet.entry(&placed.sprite.sheet).or_default().push(place);
+            by_sheet
+                .entry(&placed.sprite.sheet)
+                .or_default()
+                .push((place, Ball::around(&placed.item)));
         }
-        let mut places = Vec::new();
+        let mut things = Places::default();
         let mut batches = Vec::new();
-        let mut add = |sheet, tiles, added: Vec<Place>| {
-            let first = as_count(places.len());
-            places.extend(added);
-            batches.push(Batch { sheet, tiles, places: first..as_count(places.len()) });
+        let mut add = |sheet, tiles, added: Vec<(Place, Ball)>, mark| {
+            let first = things.count();
+            for (place, ball) in added {
+                things.push(&to_bytes(&place.0), ball, mark);
+            }
+            batches.push(Batch { sheet, tiles, places: first..things.count() });
         };
         for (name, added) in by_sheet {
             let Some(sheet) = self.sheets.get(name) else { continue };
-            add(&sheet.bindings, None, added);
+            add(&sheet.bindings, None, added, mark_of(name));
         }
-        for PlacedMap { map, item } in &frame.maps {
-            let Some(map) = self.maps.get(map) else { continue };
+        for PlacedMap { map: name, item } in &frame.maps {
+            let Some(map) = self.maps.get(name) else { continue };
             let Some(sheet) = self.sheets.get(&map.sheet) else { continue };
             let animations = sheet.sheet.animations.values();
             let cells: Vec<u32> =
                 animations.map(|it| it.cell_after(frame.tick).unwrap_or_default()).collect();
             let tiles = bind_tiles(device, &self.layouts, &map.tiles, &cells);
-            add(&sheet.bindings, Some(tiles), vec![Place::new(item, grid, EACH_TILE, false)]);
+            let place = (Place::new(item, grid, EACH_TILE, false), Ball::around(item));
+            add(&sheet.bindings, Some(tiles), vec![place], mark_of((name, cells)));
         }
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("places of the sprites"),
-            contents: &to_bytes(&places.iter().flat_map(|place| place.0).collect::<Vec<_>>()),
+            contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, batches }
+        Prepared { places, batches, things }
     }
 
     /// The first group of bindings is already there.

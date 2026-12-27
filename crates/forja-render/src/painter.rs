@@ -1,8 +1,13 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use glam::Mat4;
+
 use crate::contact::{Contact, create_shade};
 use crate::error::gpu;
 use crate::finish::Finish;
 use crate::grid::Grid;
 use crate::items::Items;
+use crate::kept::{Emptier, KeptMaps, Map};
 use crate::models::Models;
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
@@ -36,6 +41,9 @@ pub(crate) struct Painter {
     particles: Particles,
     contact: Contact,
     finish: Finish,
+    emptier: Emptier,
+    sun_maps: KeptMaps,
+    lamp_maps: KeptMaps,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     palette: Option<Palette>,
@@ -47,6 +55,19 @@ struct Things<'a> {
     models: models::Prepared<'a>,
     sprites: sprites::Prepared<'a>,
     particles: particles::Prepared,
+}
+
+impl Things<'_> {
+    /// A number that changes with what a map that sees with `matrix` shows.
+    fn mark(&self, matrix: Mat4) -> u64 {
+        let sight = Sight::new(matrix);
+        let mut hasher = DefaultHasher::new();
+        matrix.to_cols_array().map(f32::to_bits).hash(&mut hasher);
+        self.items.things.mark(&sight, &mut hasher);
+        self.sprites.things.mark(&sight, &mut hasher);
+        self.models.mark(&sight, &mut hasher);
+        hasher.finish()
+    }
 }
 
 impl Painter {
@@ -76,6 +97,7 @@ impl Painter {
         let particles = Particles::new(&device, &views);
         let contact = Contact::new(&device, &views);
         let finish = Finish::new(&device);
+        let emptier = Emptier::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
             device,
@@ -89,6 +111,9 @@ impl Painter {
             particles,
             contact,
             finish,
+            emptier,
+            sun_maps: KeptMaps::default(),
+            lamp_maps: KeptMaps::default(),
             small_size: None,
             palette: None,
         })
@@ -98,6 +123,7 @@ impl Painter {
     pub(crate) fn load(&mut self, art: &Art) -> Result<(), RenderError> {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.forget_shadows();
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(art);
@@ -107,6 +133,26 @@ impl Painter {
         let mistake = pollster::block_on(scope.pop());
         let mistake = mistake.or(pollster::block_on(memory.pop()));
         mistake.map_or(result, |error| Err(gpu(error)))
+    }
+
+    /// Draws every shadow again in the next picture, even if nothing moved.
+    pub(crate) fn forget_shadows(&self) {
+        self.sun_maps.forget();
+        self.lamp_maps.forget();
+    }
+
+    /// The result of a picture, or the error in `scope`. After either error nobody knows what is
+    /// in the shadow maps.
+    pub(crate) fn end<T>(
+        &self,
+        scope: wgpu::ErrorScopeGuard,
+        result: Result<T, RenderError>,
+    ) -> Result<T, RenderError> {
+        let result = pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)));
+        if result.is_err() {
+            self.forget_shadows();
+        }
+        result
     }
 
     /// Refuses a picture that would take too long.
@@ -257,14 +303,12 @@ impl Painter {
         things: &Things<'_>,
         (maps, views): (&[ShadowMap; MAPS], &[wgpu::BindGroup]),
     ) {
-        let mut pass = shadow_pass(encoder, self.views.shadows(&self.device));
-        let side = shadows::SIDE as f32;
-        for (index, (map, view)) in maps.iter().zip(views).enumerate() {
-            let (column, row) = ((index % 2) as f32, (index / 2) as f32);
-            pass.set_viewport(column * side, row * side, side, side, 0.0, 1.0);
-            pass.set_bind_group(0, view, &[]);
-            self.draw_all(&mut pass, Stage::Shadows, things, &Sight::new(map.matrix));
-        }
+        let side = shadows::SIDE;
+        let corners = [(0, 0), (side, 0), (0, side), (side, side)];
+        let maps = corners.into_iter().zip(maps).zip(views);
+        let maps = maps.map(|((corner, map), view)| Map { corner, matrix: map.matrix, view });
+        let target = self.views.shadows(&self.device);
+        self.draw_maps(encoder, things, (&self.sun_maps, target, side), maps.collect());
     }
 
     /// Draws what each lamp sees to its six sides, all in one texture.
@@ -274,20 +318,48 @@ impl Painter {
         things: &Things<'_>,
         views: &view::Prepared,
     ) {
-        let mut pass = shadow_pass(encoder, self.views.lamp_shadows(&self.device));
-        let side = views.lamp_side as f32;
-        for (lamp, views) in &views.lamps {
-            for (map, view) in lamp.maps.iter().zip(views) {
-                let (left, top) = map.corner;
-                pass.set_viewport(left as f32, top as f32, side, side, 0.0, 1.0);
-                pass.set_bind_group(0, view, &[]);
-                self.draw_all(&mut pass, Stage::Shadows, things, &Sight::new(map.matrix));
+        let maps = views.lamps.iter().flat_map(|(lamp, views)| lamp.maps.iter().zip(views));
+        let maps =
+            maps.map(|(map, view)| Map { corner: map.corner, matrix: map.matrix, view }).collect();
+        let target = self.views.lamp_shadows(&self.device);
+        self.draw_maps(encoder, things, (&self.lamp_maps, target, views.lamp_side), maps);
+    }
+
+    /// Draws in `target` the maps that show something else than what `kept` has.
+    fn draw_maps(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        (kept, target, side): (&KeptMaps, &wgpu::TextureView, u32),
+        maps: Vec<Map<'_>>,
+    ) {
+        let (changed, are_all) = kept.changed(side, maps, |map| things.mark(map.matrix));
+        if changed.is_empty() {
+            return;
+        }
+        let load = if are_all { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shadows"),
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: target,
+                depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        for Map { corner: (left, top), matrix, view } in changed {
+            let side = side as f32;
+            pass.set_viewport(left as f32, top as f32, side, side, 0.0, 1.0);
+            if !are_all {
+                self.emptier.draw(&mut pass);
             }
+            pass.set_bind_group(0, view, &[]);
+            self.draw_all(&mut pass, Stage::Shadows, things, &Sight::new(matrix));
         }
     }
 
-    /// See-through models go last, because what is behind them has to be there. Models out of
-    /// `sight` are left out, which is only faster.
+    /// See-through models go last, because what is behind them has to be there. What is out of
+    /// `sight` is left out, which is only faster.
     fn draw_all(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -295,7 +367,7 @@ impl Painter {
         things: &Things<'_>,
         sight: &Sight,
     ) {
-        self.items.draw(pass, stage, &things.items);
+        self.items.draw(pass, stage, &things.items, sight);
         self.sprites.draw(pass, stage, &things.sprites);
         self.models.draw(pass, stage, &things.models, sight);
     }
@@ -326,23 +398,4 @@ impl Painter {
             texture_binding_view_dimension: None,
         })
     }
-}
-
-/// Draws only depth in `target`, which is emptied first.
-fn shadow_pass<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    target: &wgpu::TextureView,
-) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("shadows"),
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: target,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.0),
-                store: wgpu::StoreOp::Store,
-            }),
-            stencil_ops: None,
-        }),
-        ..Default::default()
-    })
 }

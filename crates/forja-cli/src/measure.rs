@@ -47,8 +47,10 @@ pub(crate) fn measure<G: Game>(
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     let frame = frame_of::<G>(replay.world());
-    let time = |frame: &Frame| time_of(&renderer, frame, size, pictures).map_err(render_failure);
+    let time =
+        |frame: &Frame| time_of(&renderer, frame, size, pictures, true).map_err(render_failure);
     let (middle, slowest) = time(&frame)?;
+    let (still, _) = time_of(&renderer, &frame, size, pictures, false).map_err(render_failure)?;
     let mut without = Map::new();
     for (name, leave_out) in PARTS {
         let mut less = frame.clone();
@@ -58,7 +60,10 @@ pub(crate) fn measure<G: Game>(
     let data = json!({
         "adapter": renderer.adapter_name(), "tick": replay.world().tick(),
         "width": size.0, "height": size.1, "pictures": pictures,
-        "milliseconds": {"middle": milliseconds(middle), "slowest": milliseconds(slowest)},
+        "milliseconds": {
+            "middle": milliseconds(middle), "slowest": milliseconds(slowest),
+            "nothing_moved": milliseconds(still),
+        },
         "milliseconds_without": without,
     });
     let summary = format!("A picture takes {:.2} ms", middle.as_secs_f64() * 1000.0);
@@ -66,17 +71,22 @@ pub(crate) fn measure<G: Game>(
 }
 
 /// Middle and longest time of a picture, from asking for it until the graphics card ends.
+/// Shadows of things that do not move are kept, so `everything_moves` tells the longest it can take.
 fn time_of(
     renderer: &Renderer,
     frame: &Frame,
     size: (u32, u32),
     pictures: u32,
+    everything_moves: bool,
 ) -> Result<(Duration, Duration), RenderError> {
     for _ in 0..WARM_UP {
         renderer.draw(frame, size.0, size.1)?;
     }
     let mut times = Vec::new();
     for _ in 0..pictures {
+        if everything_moves {
+            renderer.forget_shadows();
+        }
         let start = Instant::now();
         renderer.draw(frame, size.0, size.1)?;
         times.push(start.elapsed());

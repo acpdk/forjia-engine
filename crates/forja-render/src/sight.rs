@@ -1,4 +1,9 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
+
 use glam::{Mat4, Vec3};
+
+use crate::Item;
 
 /// What a camera, the sun or a lamp sees, to leave out what is outside.
 pub(crate) struct Sight {
@@ -40,7 +45,66 @@ impl Sight {
     }
 }
 
+/// Things to draw together, in the order of their bytes.
+#[derive(Default)]
+pub(crate) struct Places {
+    /// What the shaders read.
+    pub(crate) bytes: Vec<u8>,
+    things: Vec<(Ball, u64)>,
+}
+
+impl Places {
+    /// `mark` changes with everything that its bytes do not say, such as its pose.
+    pub(crate) fn push(&mut self, bytes: &[u8], ball: Ball, mark: u64) {
+        let mut hasher = DefaultHasher::new();
+        (bytes, mark).hash(&mut hasher);
+        self.bytes.extend(bytes);
+        self.things.push((ball, hasher.finish()));
+    }
+
+    pub(crate) fn count(&self) -> u32 {
+        u32::try_from(self.things.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The things of `range` in sight, with those that follow each other together.
+    pub(crate) fn seen(&self, range: Range<u32>, sight: &Sight) -> Vec<Range<u32>> {
+        let mut found: Vec<Range<u32>> = Vec::new();
+        for place in range {
+            if !self.things.get(place as usize).is_some_and(|(ball, _)| sight.sees(*ball)) {
+                continue;
+            }
+            let after = place.saturating_add(1);
+            match found.last_mut() {
+                Some(last) if last.end == place => last.end = after,
+                _ => found.push(place..after),
+            }
+        }
+        found
+    }
+
+    /// Adds to `hasher` everything in sight.
+    pub(crate) fn mark(&self, sight: &Sight, hasher: &mut DefaultHasher) {
+        for (_, mark) in self.things.iter().filter(|(ball, _)| sight.sees(*ball)) {
+            mark.hash(hasher);
+        }
+        // Where what comes next begins.
+        u64::MAX.hash(hasher);
+    }
+}
+
+/// A number that changes with `value`.
+pub(crate) fn mark_of(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Ball {
+    /// The one around the box of an entity.
+    pub(crate) fn around(item: &Item) -> Self {
+        Self { middle: item.position.into(), radius: Vec3::from(item.size).length() / 2.0 }
+    }
+
     pub(crate) fn touches(self, other: Self) -> bool {
         self.middle.distance(other.middle) <= self.radius + other.radius
     }

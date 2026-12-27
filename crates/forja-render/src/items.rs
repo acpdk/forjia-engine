@@ -1,7 +1,9 @@
+use forja_schema::Shape;
 use wgpu::util::DeviceExt;
 
 use crate::Item;
 use crate::frame::item_bytes;
+use crate::sight::{Ball, Places, Sight};
 use crate::view::{Stage, Views};
 
 const BYTES_PER_ITEM: u64 = 56;
@@ -19,8 +21,9 @@ pub(crate) struct Items {
 /// The items of one picture, ready to draw.
 pub(crate) struct Prepared {
     places: wgpu::Buffer,
+    /// What `places` has: the boxes and then the round items.
+    pub(crate) things: Places,
     boxes: u32,
-    round: u32,
 }
 
 impl Items {
@@ -40,23 +43,30 @@ impl Items {
     }
 
     pub(crate) fn prepare(device: &wgpu::Device, items: &[Item]) -> Prepared {
-        let (bytes, boxes, round) = item_bytes(items);
+        let (boxes, round): (Vec<&Item>, Vec<&Item>) =
+            items.iter().partition(|item| item.shape == Shape::Box);
+        let mut things = Places::default();
+        for item in boxes.iter().chain(&round) {
+            things.push(&item_bytes(item), Ball::around(item), 0);
+        }
+        let boxes = u32::try_from(boxes.len()).unwrap_or(u32::MAX);
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("items"),
-            contents: &bytes,
+            contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, boxes, round }
+        Prepared { places, things, boxes }
     }
 
-    /// The first group of bindings is already there.
+    /// The first group of bindings is already there. Only what is in `sight`.
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
-        Prepared { places, boxes, round }: &Prepared,
+        Prepared { places, things, boxes }: &Prepared,
+        sight: &Sight,
     ) {
-        let count = boxes.saturating_add(*round);
+        let count = things.count();
         if count == 0 {
             return;
         }
@@ -66,8 +76,12 @@ impl Items {
             Stage::Shadows => &self.shadows,
         });
         pass.set_vertex_buffer(0, places.slice(..));
-        pass.draw(0..VERTICES_PER_BOX, 0..*boxes);
-        pass.draw(0..VERTICES_PER_ROUND_ITEM, *boxes..count);
+        for seen in things.seen(0..*boxes, sight) {
+            pass.draw(0..VERTICES_PER_BOX, seen);
+        }
+        for seen in things.seen(*boxes..count, sight) {
+            pass.draw(0..VERTICES_PER_ROUND_ITEM, seen);
+        }
     }
 }
 

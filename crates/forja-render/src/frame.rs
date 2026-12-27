@@ -174,14 +174,9 @@ pub(crate) fn eye_of(camera: &Camera) -> [f32; 4] {
     .to_array()
 }
 
-/// The boxes and then the round items, as the shader's vertex attributes expect them, and how many
-/// there are of each.
-pub(crate) fn item_bytes(items: &[Item]) -> (Vec<u8>, u32, u32) {
-    let (boxes, round): (Vec<&Item>, Vec<&Item>) =
-        items.iter().partition(|item| item.shape == Shape::Box);
-    let fields: Vec<f32> = boxes.iter().chain(&round).flat_map(|item| item.fields()).collect();
-    let count = |items: &[&Item]| u32::try_from(items.len()).unwrap_or(u32::MAX);
-    (to_bytes(&fields), count(&boxes), count(&round))
+/// An item as the shader's vertex attributes expect it.
+pub(crate) fn item_bytes(item: &Item) -> Vec<u8> {
+    to_bytes(&item.fields().collect::<Vec<_>>())
 }
 
 /// wgpu shares DirectX's clip space: Y up and depth from 0 to 1.

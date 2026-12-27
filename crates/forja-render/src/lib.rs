@@ -10,6 +10,7 @@ mod finish;
 mod frame;
 mod grid;
 mod items;
+mod kept;
 mod lamp_shadows;
 mod lamps;
 mod material;

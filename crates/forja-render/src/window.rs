@@ -77,7 +77,7 @@ impl WindowRenderer {
         self.painter.check_work(frame)?;
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = self.draw(frame, width, height);
-        pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)))
+        self.painter.end(scope, result)
     }
 
     fn draw(&mut self, frame: &Frame, width: u32, height: u32) -> Result<bool, RenderError> {
