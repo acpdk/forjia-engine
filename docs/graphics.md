@@ -59,6 +59,10 @@ No smoothing of edges, mipmaps or temporal effects in this style.
 | Final image | Bloom by mipmaps, exposure, one tone curve and colour, joined in one pass | Fewer trips to memory [1] |
 | Edges and size | Temporal smoothing and enlargement, starting from Arm ASR | MIT licence, made from FSR 2 for phones [4]. It has to be translated to WGSL |
 
+| Shine without sparkle | Rougher small copies of each texture, and more roughness where the surface curves within a pixel | Valve's answer to shine that flickers on detailed models [10]. It costs a few instructions and leaves less work to the temporal smoothing |
+| Text and icons | Distance fields | Valve's method: one small texture stays sharp at any size [11] |
+| Drawn look, as an option | Light passed through a small table of colours, and a bright edge on the figures | Team Fortress 2 uses it so that a player tells each figure at a glance [12]. It needs less detailed models than realism |
+
 ## Step 3: advanced level
 
 In this order, each part measured on real graphics cards before the next one starts.
@@ -67,10 +71,12 @@ In this order, each part measured on real graphics cards before the next one sta
 |---|---|---|
 | Geometry | Models cut into small groups of triangles, chosen and discarded by the graphics card, drawn into a visibility buffer | DOOM: The Dark Ages uses a visibility buffer with deferred light [5]. Detail that changes by group, as in Nanite, comes after it |
 | Indirect light | The caches of idTech 8: light of the world in a hash table, volumes around the camera, and one ray per pixel at reduced resolution that computes no light | About 2 ms on consoles at 60 pictures per second or more, and nothing baked [6] |
-| Rays for that light | First through the depth of the picture, then through a distance field made by compute shaders | **Not proven together**: idTech 8 uses the ray hardware. AMD Brixelizer GI shows that distance fields can feed such caches [7] |
+| Rays for that light | As Lumen without ray hardware: first through the depth of the picture, then a short way through the distance field of each model, then through one distance field of the whole scene | Unreal ships it, and it needs no special hardware [13]; AMD does something similar [7]. The fields are made when a model loads, and only what moved is merged again. **To prove**: idTech 8 feeds its caches with ray hardware, and nobody has shown them with these fields |
 | Many lights with shadows | A few lights chosen at random for each tile, then cleaned over time | Fixed cost with any number of lights. HypeHype runs it on cheap phones, so it can move to the universal level [2] |
 | Reflections | The picture itself, then the surroundings, corrected with the indirect light | What DOOM: The Dark Ages falls back to when it traces no rays [6] |
-| Fog and smoke | A grid of cells in front of the camera, lit by the same volumes | The same grid lights glass and particles [6] |
+| Fog | A grid of cells in front of the camera, lit by the same volumes | The same grid lights glass and particles [6] |
+| Smoke that fills rooms | The rules keep a coarse grid of smoke, and the picture is drawn from it | In Counter-Strike 2 every player sees the same smoke, and it reacts to shots [14]. How Valve does it is not published. In the rules it is deterministic, and an agent can ask whether it hides something |
+| Fine sun shadows | Virtual shadow maps, as Unreal: only the pieces that the picture needs, kept while nothing moves | Only if the cascades are not enough. Each light adds its own cost [15], so other lights keep the shared atlas |
 
 If a phone needs indirect light, the candidate is voxels in bricks: about 2 ms and 30 MB on the best
 phones of 2023 [8]. That is too much for cheap ones, and the level must look the same on all, so it
@@ -85,6 +91,8 @@ stays out for now.
 | Mesh shaders | wgpu translates them from WGSL only for Vulkan [9]; compute shaders do the same work |
 | DLSS, FSR 4 and other enlargers of one maker | The game would look different on each card |
 | Path tracing, ReSTIR for each pixel | Too slow without ray hardware, and heavy on memory [2] |
+| Light through voxels, as SVOGI of CryEngine | 3 to 4 ms on Xbox One without ray hardware [16], but Epic tried it for Lumen and light leaked through walls [13]. It is the second option if the distance fields fail |
+| STP of Unity | It does the same work as Arm ASR, whose licence is known to be free |
 | Light with surfels | They know nothing of what the camera has not seen yet [8] |
 | MSAA | It multiplies the memory of deferred drawing |
 | Hair by strands, tessellation | Much work for few games. Look again when a game needs them |
@@ -97,6 +105,13 @@ stays out for now.
 4. Arm, [Accuracy Super Resolution](https://github.com/arm/accuracy-super-resolution).
 5. id Software, [the rendering of DOOM: The Dark Ages](https://gdcvault.com/play/1035744/Rip-Tear-Breaking-Down-the), GDC. Only its summary was read.
 6. Tiago Sousa, [idTech 8 Global Illumination](https://www.advances.realtimerendering.com/s2025/content/SOUSA_SIGGRAPH_2025_Final.pdf), SIGGRAPH 2025.
-7. AMD, [FidelityFX Brixelizer GI](https://gpuopen.com/fidelityfx-brixelizer/).
+7. AMD, [FidelityFX Brixelizer GI](https://gpuopen.com/fidelityfx-brixelizer/): another example of indirect light from distance fields, with code under the MIT licence.
 8. Shun Cao, [SmartGI](https://community.arm.com/cfs-file/__key/communityserver-blogs-components-weblogfiles/00-00-00-20-66/siggraph_5F00_mmg_5F00_2024_5F00_SmartGI0722.pdf), SIGGRAPH 2024.
 9. [wgpu-types 31.0.1](https://docs.rs/crate/wgpu-types/31.0.1), `Features`.
+10. Alex Vlachos, [Advanced VR Rendering](http://media.steampowered.com/apps/valve/2015/Alex_Vlachos_Advanced_VR_Rendering_GDC2015.pdf), GDC 2015.
+11. Chris Green, [Improved Alpha-Tested Magnification](https://cdn.fastly.steamstatic.com/apps/valve/2007/SIGGRAPH2007_AlphaTestedMagnification.pdf), SIGGRAPH 2007.
+12. Jason Mitchell and others, [Illustrative Rendering in Team Fortress 2](https://cdn.fastly.steamstatic.com/apps/valve/2007/NPAR07_IllustrativeRenderingInTeamFortress2.pdf), NPAR 2007.
+13. Daniel Wright and others, [Lumen](https://advances.realtimerendering.com/s2022/SIGGRAPH2022-Advances-Lumen-Wright%20et%20al.pdf), SIGGRAPH 2022.
+14. [What Valve said about the smoke of Counter-Strike 2](https://esports.gg/news/cs-go/counter-strike-2-innovates-in-the-way-smokes-are-used-in-game), as reported by esports.gg.
+15. Krzysztof Narkowicz and Tiago Costa, [MegaLights](https://advances.realtimerendering.com/s2025/content/MegaLights_Stochastic_Direct_Lighting_2025.pdf), SIGGRAPH 2025.
+16. Crytek, [Voxel-Based Global Illumination](https://cryengine.com/docs/static/engines/cryengine-5/categories/23756816/pages/25535599).
