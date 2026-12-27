@@ -44,9 +44,13 @@ impl Grid {
     pub(crate) fn offset_of(&self, item: &Item) -> Vec3 {
         let [width, height, _] = item.size;
         let corner = Vec3::new(-width / 2.0, height / 2.0, 0.0);
-        let corner = Vec3::from(item.position) + Quat::from_array(item.rotation) * corner;
+        self.offset_of_point(Vec3::from(item.position) + Quat::from_array(item.rotation) * corner)
+    }
+
+    /// The same for a point.
+    pub(crate) fn offset_of_point(&self, point: Vec3) -> Vec3 {
         let middle = self.size / 2.0;
-        to_whole(self.pixel_of(corner - self.eye) + middle) / middle
+        to_whole(self.pixel_of(point - self.eye) + middle) / middle
     }
 
     fn pixel_of(&self, point: Vec3) -> Vec3 {

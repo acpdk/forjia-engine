@@ -1,6 +1,7 @@
 use forja_core::{Game, Status, World};
 use forja_render::{
-    Frame, Item, PlacedEffect, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite, RenderError,
+    Frame, Item, PlacedEffect, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
+    RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -66,6 +67,9 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         };
         if let Some(lamp) = body.lamp.clone() {
             frame.lamps.push(PlacedLamp { lamp, item });
+        }
+        if let Some(label) = body.label.clone() {
+            frame.labels.push(PlacedLabel { label, item });
         }
         if body.room {
             frame.rooms.push(item);

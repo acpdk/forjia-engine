@@ -1,6 +1,6 @@
 use forja_schema::{
-    Camera, Emitter, FAR_METRES, Fog, Lamp, Look, ModelAnimation, NEAR_METRES, Projection, Shape,
-    Sky, Sprite, Sun, Text,
+    Camera, Emitter, FAR_METRES, Fog, Label, Lamp, Look, ModelAnimation, NEAR_METRES, Projection,
+    Shape, Sky, Sprite, Sun, Text,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -35,6 +35,8 @@ pub struct Frame {
     pub rooms: Vec<Item>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
+    /// The letters on things or above them.
+    pub labels: Vec<PlacedLabel>,
     /// The letters over the picture, from the lowest to the one on top.
     pub texts: Vec<Text>,
     /// Tick of the game, which says the cell of each animation and where each particle is.
@@ -67,6 +69,15 @@ pub struct PlacedLamp {
     /// Its light.
     pub lamp: Lamp,
     /// Where it is. Nothing inside its box casts a shadow of this light.
+    pub item: Item,
+}
+
+/// Letters on the box of an item or above it.
+#[derive(Clone, Debug)]
+pub struct PlacedLabel {
+    /// What it says and how. Without its font, the first one takes its place.
+    pub label: Label,
+    /// What has them. Its shape and colour say nothing here.
     pub item: Item,
 }
 
@@ -136,6 +147,7 @@ impl Frame {
             lamps: Vec::new(),
             rooms: Vec::new(),
             effects: Vec::new(),
+            labels: Vec::new(),
             texts: Vec::new(),
             tick: 0,
             tick_seconds: 0.0,

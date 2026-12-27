@@ -66,14 +66,19 @@ fn load_fonts(folder: &Path, scene: &Scene, found: &mut Vec<Diagnostic>) -> BTre
             }
         }
     }
-    for (name, text) in &scene.texts {
-        let Some(font) = fonts.get(&text.font) else { continue };
-        let missing = text.text.chars().find(|it| *it != '\n' && !font.has(*it));
+    let texts = scene.texts.iter().map(|(name, it)| (format!("texts.{name}"), &it.font, &it.text));
+    let labels = scene.entities.iter().enumerate().filter_map(|(index, entity)| {
+        let label = entity.label.as_ref()?;
+        Some((format!("entities[{index}].label"), &label.font, &label.text))
+    });
+    for (at, name, text) in texts.chain(labels) {
+        let Some(font) = fonts.get(name) else { continue };
+        let missing = text.chars().find(|it| *it != '\n' && !font.has(*it));
         if let Some(letter) = missing {
             found.push(Diagnostic::new(
                 "missing_letter",
-                format!("texts.{name}.text"),
-                format!("the font `{}` does not have {letter:?}", text.font),
+                format!("{at}.text"),
+                format!("the font `{name}` does not have {letter:?}"),
                 "Use a font that has it, or write the text without it.",
             ));
         }
@@ -182,15 +187,11 @@ fn image_size(scene: &Scene, entity: &Entity) -> Option<[f32; 2]> {
 }
 
 #[cfg(test)]
-#[path = "../../forja-assets/tests/letters/mod.rs"]
-mod letters;
-
-#[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
-    use super::letters::letters;
     use super::*;
+    use crate::letters::letters;
 
     /// A black PNG.
     fn image(width: u8, height: u8) -> Vec<u8> {
@@ -235,13 +236,21 @@ mod tests {
         std::fs::write(folder.join("good.ttf"), letters()).unwrap();
         std::fs::write(folder.join("cut.ttf"), &letters()[..40]).unwrap();
         let path = folder.join("scene.json");
-        let answers = [("good.ttf", "oO\n+"), ("cut.ttf", "o"), ("good.ttf", "oh")].map(|it| {
+        let answers = [
+            ("good.ttf", "oO\n+", "o"),
+            ("cut.ttf", "o", "o"),
+            ("good.ttf", "oh", "o"),
+            ("good.ttf", "o", "o\nh"),
+        ]
+        .map(|it| {
             let mut scene = scene();
             for field in ["sheets", "maps", "entities"] {
                 scene[field] = if field == "entities" { json!([]) } else { json!({}) };
             }
             scene["fonts"] = json!({"f": it.0});
             scene["texts"] = json!({"t": {"text": it.1, "font": "f", "place": "top", "size": 0.1}});
+            scene["entities"] = json!([{"id": "a", "position": [0, 0, 0], "size": [1, 1, 1],
+                "color": [1, 1, 1], "label": {"text": it.2, "font": "f", "size": 0.1}}]);
             let scene = forja_schema::parse_scene(&scene.to_string()).unwrap();
             let answer = load_art(path.to_str().unwrap(), &scene).err()?.to_json();
             let answer: Value = serde_json::from_str(&answer).unwrap();
@@ -250,8 +259,12 @@ mod tests {
         });
         std::fs::remove_dir_all(&folder).unwrap();
         let wrong = |code: &str, path: &str| Some((json!(code), json!(path)));
-        let expected =
-            [None, wrong("bad_font", "fonts.f"), wrong("missing_letter", "texts.t.text")];
+        let expected = [
+            None,
+            wrong("bad_font", "fonts.f"),
+            wrong("missing_letter", "texts.t.text"),
+            wrong("missing_letter", "entities[0].label.text"),
+        ];
         assert_eq!(answers, expected);
     }
 

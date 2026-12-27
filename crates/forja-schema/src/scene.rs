@@ -9,7 +9,7 @@ use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::{
-    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Lamp, Look, ModelAnimation, Pixels,
+    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Pixels,
     ScenePhysics, Shape, Sheet, Sky, Sprite, Sun, Text, TileMap,
 };
 
@@ -201,6 +201,9 @@ pub struct Entity {
     /// shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emitter: Option<Emitter>,
+    /// Letters on it or above it, such as a sign or a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Label>,
     /// Light that it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp: Option<Lamp>,

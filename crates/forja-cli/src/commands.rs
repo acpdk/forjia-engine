@@ -498,6 +498,28 @@ mod tests {
     }
 
     #[test]
+    fn capture_shows_the_letters_of_a_thing() {
+        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 2}},
+            "fonts": {"f": "f.ttf"},
+            "entities": [{"id": "hero", "position": [0, 0, 0], "size": [1, 1, 1],
+                          "color": [0, 0, 0],
+                          "label": {"text": "+", "font": "f", "place": "above", "size": 0.5}}]}"#;
+        let files = [("f.ttf", &crate::letters::letters()[..])];
+        let options = ["capture", "--width", "100", "--height", "100", "--tick", "1"];
+        let answer = answer(&Jumper, scene, &files, &options);
+        assert_eq!(answer.json["ok"], true, "{}", answer.json);
+        let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+        let mut reader = decoder.read_info().unwrap();
+        let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut rgba).unwrap();
+        // The middle of the cross is half a line down, and half a line is 12.5 pixels.
+        let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
+        assert_eq!([is_white(50, 12), is_white(50, 50)], [true, false]);
+    }
+
+    #[test]
     fn capture_shows_what_is_around_the_things_of_the_scene() {
         let scene = |extra: &str, of_hero: &str| {
             format!(

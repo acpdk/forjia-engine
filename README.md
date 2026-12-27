@@ -164,6 +164,21 @@ Points, warnings and menus are `texts` over the picture, with the fonts of `font
 - `check` says which letter a font does not have. The engine brings no font: use one whose licence
   lets you give it with the game.
 - Rules change what it says, add texts and remove them in `world.texts`.
+- Icons are letters too: with a font of icons, `"text": "\ue5cd"` shows the one with that code, in
+  any colour and size.
+
+Signs, screens and names are the `label` of an entity, with the same fonts:
+
+```json
+{"id": "sign", "position": [0, 2, 0], "size": [1.5, 0.5, 0.05], "color": [0.3, 0.2, 0.1],
+ "label": {"text": "Exit", "font": "title", "size": 0.3, "color": [1, 0.8, 0.3]}}
+```
+
+- `size` is in metres. The letters are painted in the middle of the side that looks at +z before the
+  entity turns: they turn with it, take the light and are seen in reflections.
+- `"place": "above"` puts them over the entity, always towards the camera and without light, as the
+  name of a character. An `outline` makes them easy to read over anything. Walls hide them.
+- Rules change them in `body.label`.
 
 ## Particles
 

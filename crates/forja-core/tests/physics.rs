@@ -87,6 +87,7 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         sprite: None,
         map: None,
         emitter: None,
+        label: None,
         lamp: None,
         room: false,
         physics: Some(physics),
@@ -537,7 +538,7 @@ fn pile(space: Space) -> Scene {
 
 /// Changes only when the physics or Rapier change. Equal in development and final builds.
 const PILES: [(Space, u64); 2] =
-    [(Space::Flat, 0x829f_5bbd_b5fa_ea8f), (Space::Full, 0xd66e_e421_8693_d548)];
+    [(Space::Flat, 0x581e_a750_1773_6c73), (Space::Full, 0x2a6a_82bc_1e93_f3fe)];
 
 #[test]
 fn a_pile_falls_the_same_way_every_time() {

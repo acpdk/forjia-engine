@@ -10,6 +10,8 @@ use crate::grid::Grid;
 use crate::ink::Ink;
 use crate::items::Items;
 use crate::kept::{Emptier, KeptMaps, Map};
+use crate::labels::{self, Labels};
+use crate::letters::Letters;
 use crate::models::Models;
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
@@ -46,6 +48,8 @@ pub(crate) struct Painter {
     contact: Contact,
     ink: Ink,
     finish: Finish,
+    letters: Letters,
+    labels: Labels,
     texts: Texts,
     emptier: Emptier,
     sun_maps: KeptMaps,
@@ -61,6 +65,7 @@ struct Things<'a> {
     items: items::Prepared,
     models: models::Prepared<'a>,
     sprites: sprites::Prepared<'a>,
+    labels: labels::Prepared,
     particles: particles::Prepared,
 }
 
@@ -105,6 +110,7 @@ impl Painter {
         let contact = Contact::new(&device, &views);
         let ink = Ink::new(&device, &views);
         let finish = Finish::new(&device);
+        let labels = Labels::new(&device, &views);
         let texts = Texts::new(&device);
         let emptier = Emptier::new(&device);
         let reflections = Reflections::new(&device, &views);
@@ -122,6 +128,8 @@ impl Painter {
             contact,
             ink,
             finish,
+            letters: Letters::default(),
+            labels,
             texts,
             emptier,
             sun_maps: KeptMaps::default(),
@@ -140,7 +148,7 @@ impl Painter {
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(art);
-        self.texts.load(&art.fonts);
+        self.letters.load(&art.fonts);
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
@@ -174,7 +182,7 @@ impl Painter {
     pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
         self.models.check_work(frame)?;
         self.particles.check_work(frame)?;
-        self.texts.check_work(frame)
+        self.letters.check_work(frame)
     }
 
     /// The picture to draw for a window or file of `size`.
@@ -188,6 +196,7 @@ impl Painter {
         frame: &Frame,
         picture: &wgpu::Texture,
     ) {
+        self.letters.prepare(&self.device, &self.queue, frame);
         let Some(palette) = &self.palette else {
             self.draw_things(encoder, frame, picture);
             return self.draw_texts(encoder, frame, picture);
@@ -205,7 +214,7 @@ impl Painter {
         picture: &wgpu::Texture,
     ) {
         let picture = (picture, self.small_size.is_some());
-        self.texts.draw(&self.device, &self.queue, encoder, &frame.texts, picture);
+        self.texts.draw(&self.device, encoder, (&self.letters, &frame.texts), picture);
     }
 
     fn draw_things(
@@ -228,6 +237,12 @@ impl Painter {
             items: Items::prepare(&self.device, &shapes),
             models: self.models.prepare(&self.device, frame),
             sprites: self.sprites.prepare(&self.device, frame, grid.as_ref()),
+            labels: self.labels.prepare(
+                &self.device,
+                &self.letters,
+                frame,
+                (&camera, grid.as_ref(), self.small_size.is_some()),
+            ),
             particles: self.particles.prepare(&self.device, frame),
         };
         let aspect = width as f32 / height as f32;
@@ -277,12 +292,13 @@ impl Painter {
         let lit = (&views.picture, &sight);
         let mut pass = self.draw_lit(encoder, frame, &things, targets, lit, is_drawn);
         if is_drawn {
-            // Smoke hides the lines, so it goes after them.
+            // Letters and smoke are not crossed by the lines, so they go after them.
             drop(pass);
             self.ink.draw(&self.device, encoder, &views.picture, (&depth, &light));
             pass = begin_again(encoder, &light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
+        self.labels.draw(&mut pass, Stage::Picture, &things.labels);
         self.particles.draw(&mut pass, &things.particles);
         drop(pass);
         self.finish.apply(
@@ -294,7 +310,7 @@ impl Painter {
         );
     }
 
-    /// Draws everything but the particles with its light, on the sky. With a second target, as the
+    /// Draws everything but letters and particles with its light, on the sky. With a second target, as the
     /// middle of a room sees it. With `keeps_depth` the depth can be read later.
     fn draw_lit<'a>(
         &self,
@@ -354,7 +370,9 @@ impl Painter {
             things.mark(matrix).hash(&mut hasher);
         }
         for matrix in room.faces {
-            things.particles.mark(&Sight::new(matrix), &mut hasher);
+            let sight = Sight::new(matrix);
+            things.labels.mark(&sight, &mut hasher);
+            things.particles.mark(&sight, &mut hasher);
         }
         if !self.reflections.has_changed(index, hasher.finish()) {
             return;
@@ -369,7 +387,8 @@ impl Painter {
             let [light, share, depth] = self.reflections.side(&self.device, face);
             let sight = Sight::new(matrix);
             let targets = (&light, Some(&share), &depth);
-            self.draw_lit(encoder, frame, things, targets, (view, &sight), true);
+            let mut pass = self.draw_lit(encoder, frame, things, targets, (view, &sight), true);
+            self.labels.draw(&mut pass, Stage::Room, &things.labels);
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
         self.reflections.bounce(&self.device, encoder, (index, item, false));
