@@ -27,7 +27,8 @@ pub trait Game {
     fn check_scene(&self, scene: &Scene) -> Vec<Diagnostic>;
     /// The game's own state before the first tick.
     fn start(&self, scene: &Scene) -> Self::State;
-    /// Advances the game by one tick with what the player does in it.
+    /// Advances the game by one tick with what the player does in it. Then the physics of the
+    /// scene, if it has any, move the entities with the velocity the rules left them.
     fn step(&self, world: &mut World<Self::State>, input: &Input<Self>);
     /// What the player should feel in the hands now. Nothing unless the game says otherwise.
     /// A force lasts half a second, so below 5 ticks per second it comes and goes.
@@ -123,7 +124,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         let goes_on = self.status() == Status::Playing;
         if goes_on {
             self.game.step(&mut self.world, input);
-            self.world.advance();
+            self.world.advance(G::TICK_SECONDS);
         }
         goes_on
     }
@@ -269,7 +270,7 @@ mod tests {
     fn scene(seed: u64) -> Scene {
         let projection = Projection::Orthographic { height: 1.0 };
         let camera = Camera { position: [0.0, 1.0, 1.0], target: [0.0; 3], projection };
-        Scene { format: 1, seed, background: [0.0; 3], camera, entities: Vec::new() }
+        Scene { format: 1, seed, background: [0.0; 3], camera, physics: None, entities: Vec::new() }
     }
 
     fn log(ticks: u64) -> InputLog {

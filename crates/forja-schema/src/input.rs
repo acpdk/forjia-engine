@@ -14,6 +14,9 @@ pub const MAX_SPANS: usize = 1_000;
 /// Most entities multiplied by ticks, so that every command ends in a reasonable time.
 pub const MAX_ENTITY_TICKS: u64 = 100_000_000;
 
+/// An entity with physics counts as this many; measured with piles that fall.
+pub const PHYSICS_WORK: u64 = 10;
+
 /// Largest value of an axis; a stick goes from -1 to 1, a mouse counts further.
 pub const MAX_AXIS: f32 = 10_000.0;
 
@@ -101,13 +104,16 @@ impl InputLog {
 
     /// Whether playing this log in `scene` would take too long.
     pub fn check_work(&self, scene: &Scene) -> Option<Diagnostic> {
-        let entities = scene.entities.len() as u64;
+        let solids = scene.entities.iter().filter(|entity| entity.physics.is_some()).count() as u64;
+        let extra = solids.saturating_mul(PHYSICS_WORK.saturating_sub(1));
+        let entities = (scene.entities.len() as u64).saturating_add(extra);
         (entities.saturating_mul(self.ticks) > MAX_ENTITY_TICKS).then(|| {
             Diagnostic::new(
                 "too_much_work",
                 "ticks",
                 format!(
-                    "{entities} entities for {} ticks pass the limit of {MAX_ENTITY_TICKS}",
+                    "{entities} entities for {} ticks pass the limit of {MAX_ENTITY_TICKS}; one with \
+                     physics counts as {PHYSICS_WORK}",
                     self.ticks
                 ),
                 format!(

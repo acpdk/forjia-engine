@@ -13,6 +13,7 @@ publish = false
 forja-schema = { path = "crates/forja-schema" }
 forja-core = { path = "crates/forja-core" }
 forja-audio = { path = "crates/forja-audio" }
+forja-physics = { path = "crates/forja-physics" }
 forja-platform = { path = "crates/forja-platform" }
 forja-render = { path = "crates/forja-render" }
 forja-cli = { path = "crates/forja-cli" }
@@ -26,6 +27,8 @@ pollster = "0.4"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 rand_core = "0.10"
 rand_pcg = { version = "0.10", features = ["serde"] }
+rapier2d = { version = "0.36", features = ["enhanced-determinism"] }
+rapier3d = { version = "0.36", features = ["enhanced-determinism"] }
 raw-window-handle = "0.6"
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }

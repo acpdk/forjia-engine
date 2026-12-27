@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
-use forja_schema::{Camera, Entity, Scene, Shape};
+use forja_physics::{Physics, Ray, RayHit, Solid};
+use forja_schema::{Camera, Entity, EntityPhysics, Scene, Shape};
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
@@ -11,7 +12,7 @@ use serde::Serialize;
 pub const MAX_EVENTS: usize = 10_000;
 
 /// Everything that exists at one tick. `S` is the game's own state, such as the score.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Serialize)]
 pub struct World<S> {
     tick: u64,
     /// Every entity by id, always visited in the same order.
@@ -23,6 +24,10 @@ pub struct World<S> {
     /// Colour behind everything.
     pub background: [f32; 3],
     random: Pcg32,
+    /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
+    /// difference in it moves them.
+    #[serde(skip)]
+    physics: Option<Physics>,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -44,6 +49,12 @@ pub struct Body {
     pub size: Vec3,
     /// Linear RGB from 0 to 1.
     pub color: [f32; 3],
+    /// Metres per second. It only moves an entity with `physics` in a scene with physics.
+    pub velocity: Vec3,
+    /// Radians per second around each axis; like `velocity`, only for physics.
+    pub spin: Vec3,
+    /// How it collides, if it does.
+    pub physics: Option<EntityPhysics>,
 }
 
 /// Something the rules report, so that a reader knows why the state changed.
@@ -62,13 +73,17 @@ pub struct Event {
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
         let bodies = scene.entities.iter().map(|entity| (entity.id.clone(), Body::from(entity)));
+        let mut bodies = bodies.collect();
+        let physics = scene.physics.as_ref();
+        let physics = physics.map(|physics| Physics::new(physics, &mut solids_of(&mut bodies)));
         Self {
             tick: 0,
-            bodies: bodies.collect(),
+            bodies,
             state,
             camera: scene.camera.clone(),
             background: scene.background,
             random: Pcg32::seed_from_u64(scene.seed),
+            physics,
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
@@ -91,7 +106,31 @@ impl<S: Serialize> World<S> {
         self.tick
     }
 
-    pub(crate) fn advance(&mut self) {
+    /// The entities that touch `id`, or are about to, in alphabetical order. The physics look for
+    /// them before they move things, so the answer can be one tick late.
+    pub fn touching(&self, id: &str) -> Vec<&str> {
+        let mut found = self.physics.as_ref().map(|it| it.touching(id)).unwrap_or_default();
+        found.retain(|other| self.bodies.contains_key(id) && self.bodies.contains_key(*other));
+        found
+    }
+
+    /// Pairs of entities that began to touch in the last tick, each pair in alphabetical order.
+    pub fn began_touching(&self) -> &[(String, String)] {
+        self.physics.as_ref().map(Physics::began_touching).unwrap_or_default()
+    }
+
+    /// The first entity with physics on the way of `ray`, as the physics left them. Sensors and the
+    /// entity `ignored`, usually the one that looks, do not stop it.
+    pub fn cast_ray(&self, ray: &Ray, ignored: &str) -> Option<RayHit> {
+        let ignored = |id: &str| id == ignored || !self.bodies.contains_key(id);
+        self.physics.as_ref()?.cast_ray(ray, &ignored)
+    }
+
+    /// Ends the tick: the physics move everything.
+    pub(crate) fn advance(&mut self, seconds: f32) {
+        if let Some(physics) = &mut self.physics {
+            physics.step(seconds, &mut solids_of(&mut self.bodies));
+        }
         self.tick = self.tick.saturating_add(1);
     }
 
@@ -133,7 +172,7 @@ impl<S: Serialize> World<S> {
         self.events_total
     }
 
-    /// Fingerprint of the whole world, past events included: equal worlds have equal hashes on
+    /// Fingerprint of everything the rules can change, past events included: equal worlds have equal hashes on
     /// every run. It reads the exact bits of each number, so NaN and infinity count as different.
     ///
     /// # Errors
@@ -141,6 +180,22 @@ impl<S: Serialize> World<S> {
     pub fn hash(&self) -> Result<u64, HashError> {
         postcard::to_io(self, Fnv1a::default()).map(|hash| hash.0).map_err(HashError)
     }
+}
+
+fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
+    let solids = bodies.iter_mut().filter_map(|(id, body)| {
+        Some(Solid {
+            id,
+            settings: body.physics.as_ref()?,
+            shape: body.shape,
+            size: body.size,
+            position: &mut body.position,
+            rotation: &mut body.rotation,
+            velocity: &mut body.velocity,
+            spin: &mut body.spin,
+        })
+    });
+    solids.collect()
 }
 
 /// The game's own state cannot be serialized.
@@ -155,6 +210,23 @@ impl std::fmt::Display for HashError {
 
 impl std::error::Error for HashError {}
 
+/// A white box of one metre that does not collide.
+impl Default for Body {
+    fn default() -> Self {
+        Self {
+            tags: BTreeSet::new(),
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            shape: Shape::Box,
+            size: Vec3::ONE,
+            color: [1.0; 3],
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            physics: None,
+        }
+    }
+}
+
 impl From<&Entity> for Body {
     fn from(entity: &Entity) -> Self {
         let [x, y, z] = entity.rotation.map(f32::to_radians);
@@ -165,6 +237,9 @@ impl From<&Entity> for Body {
             shape: entity.shape,
             size: entity.size.into(),
             color: entity.color,
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            physics: entity.physics.clone(),
         }
     }
 }
@@ -210,14 +285,7 @@ mod tests {
     use super::*;
 
     fn body(x: f32) -> Body {
-        Body {
-            tags: BTreeSet::new(),
-            position: Vec3::new(x, 0.0, 0.0),
-            rotation: Quat::IDENTITY,
-            shape: Shape::Box,
-            size: Vec3::ONE,
-            color: [0.0; 3],
-        }
+        Body { position: Vec3::new(x, 0.0, 0.0), ..Body::default() }
     }
 
     #[test]
@@ -237,6 +305,7 @@ mod tests {
                 shape: Shape::Box,
                 size: [1.0; 3],
                 color: [0.0; 3],
+                physics: None,
             };
             Body::from(&entity).rotation * point
         };
@@ -274,12 +343,12 @@ mod tests {
         world.emit("found", "coin");
         world.bodies.remove("coin");
         world.emit("gone", "coin");
-        world.advance();
+        world.advance(0.1);
         let new = |world: &World<()>| -> Vec<_> {
             world.new_events().map(|event| (event.kind, event.position)).collect()
         };
         assert_eq!(new(&world), [("found", Some(Vec3::new(3.0, 0.0, 0.0))), ("gone", None)]);
-        world.advance();
+        world.advance(0.1);
         assert_eq!(new(&world), []);
     }
 }

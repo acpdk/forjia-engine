@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+forja-physics.workspace = true
 forja-schema.workspace = true
 glam.workspace = true
 rand_core.workspace = true
