@@ -11,7 +11,12 @@ struct View {
     sun: vec4f,
     // Its light, and how many of `shadow_maps` there are.
     sun_color: vec4f,
+    // The light from all sides, and 1 when the sky takes its place.
     ambient: vec4f,
+    // The last numbers of these are 1 when there are lamps, and when there is contact shade.
+    sky_top: vec4f,
+    sky_horizon: vec4f,
+    sky_ground: vec4f,
     // From the scene to each shadow map, the finest first.
     shadow_maps: array<mat4x4f, 4>,
     // Metres that a pixel of each shadow map measures.
@@ -21,6 +26,22 @@ struct View {
 // The four maps, two by two.
 @group(0) @binding(1) var shadows: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
+
+struct Lamp {
+    place: vec3f,
+    reach: f32,
+    // Light at one metre, and the pixels of a side of its shadow maps, or 0 without them.
+    color: vec4f,
+    // Where the maps begin for each axis, and which is the first.
+    maps: vec4f,
+}
+@group(0) @binding(3) var<uniform> lamps: array<Lamp, 128>;
+// The lamps that reach each tile of the picture, one for each bit.
+@group(0) @binding(4) var lamp_tiles: texture_2d<u32>;
+// Pixels of a side of each tile, as in `lamps.rs`.
+const LAMP_TILE = 32u;
+// The maps of every lamp with shadows, six for each.
+@group(0) @binding(6) var lamp_shadows: texture_depth_2d;
 
 // Pixels of a side of each shadow map, as in `shadows.rs`.
 const SHADOW_SIDE = 1024.0;
@@ -61,9 +82,137 @@ fn through_fog(color: vec3f, place: vec3f) -> vec3f {
     return mix(view.fog.rgb, color, exp(-view.place.w * length(ray) * mean));
 }
 
+// Light of the sky that comes from around a direction: from it alone with a `width` of 0, and from
+// the whole half of the sky that looks at it with 1.
+fn sky_from(toward: vec3f, width: f32) -> vec3f {
+    let height = saturate(toward.y);
+    // How much of the way from the horizon to the top; the horizon is a narrow band.
+    let climb = mix(sqrt(height), mix(0.6, 0.8, height), width);
+    let above = mix(view.sky_horizon.rgb, view.sky_top.rgb, climb);
+    let share = saturate(0.5 + toward.y / (2 * max(width, 0.01)));
+    return mix(view.sky_ground.rgb, above, share);
+}
+
+// How much light from all sides reaches what is seen in a pixel, and how far it is.
+@group(0) @binding(5) var contact: texture_2d<f32>;
+
+// The camera draws nothing nearer or further, in metres, as in `scene.rs`.
+const NEAR = 0.1;
+const FAR = 1000.0;
+
+// How far in front of the camera a depth of the picture is.
+fn metres_away(depth: f32) -> f32 {
+    if view.eye.w == 0 { return mix(NEAR, FAR, depth); }
+    return NEAR * FAR / (FAR - depth * (FAR - NEAR));
+}
+
+// It has half the pixels of the picture, so it joins the four around that are as far as this one.
+fn contact_at(pixel: vec4f) -> f32 {
+    if view.sky_horizon.w == 0 { return 1.0; }
+    let size = vec2i(textureDimensions(contact));
+    let away = metres_away(pixel.z);
+    let at = pixel.xy / 2 - 0.5;
+    let part = fract(at);
+    var sum = vec2f(0);
+    for (var index = 0; index < 4; index++) {
+        let corner = vec2i(index & 1, index >> 1);
+        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0).rg;
+        let beside = mix(1 - part, part, vec2f(corner));
+        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
+        sum += vec2f(shade.r, 1) * weight;
+    }
+    return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+}
+
+// Light from all sides on a surface that looks at `normal`.
+fn light_around(normal: vec3f) -> vec3f {
+    if view.ambient.w == 0 { return view.ambient.rgb; }
+    return sky_from(normal, 1);
+}
+
 // Light of the sun on a surface that looks at `normal`.
 fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
     let facing = dot(normal, view.sun.xyz);
     if facing <= 0 { return vec3f(0); }
     return view.sun_color.rgb * facing * sun_at(place, normal);
+}
+
+// Light that arrives at a surface that looks at a direction, and where it comes from.
+struct Ray {
+    light: vec3f,
+    toward: vec3f,
+}
+
+// How much of a lamp reaches a place, which is `away` from it, whose surface looks at `normal`.
+fn lamp_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
+    if lamp.color.w == 0 { return 1.0; }
+    // The part of the map without the margin.
+    let part = 1 - 2 * SHADOW_MARGIN / lamp.color.w;
+    let reach = max(abs(away.x), max(abs(away.y), abs(away.z)));
+    // Away from the surface, so that it does not shade itself.
+    let raised = away + normal * (3 * reach / (lamp.color.w * part));
+    let size = abs(raised);
+    // The axis it looks along goes first, then the one that is up in the map.
+    var axis = 0u;
+    var seen = raised;
+    if size.y >= size.x && size.y >= size.z { axis = 1; seen = raised.yzx; }
+    else if size.z >= size.x { axis = 2; seen = raised.zxy; }
+    let far = abs(seen.x);
+    let near = lamp.maps[axis];
+    if far <= near { return 1.0; }
+    let depth = lamp.reach * (far - near) / (far * (lamp.reach - near));
+    let across = vec2f(seen.z * sign(seen.x), -seen.y) / far * part * 0.5 + 0.5;
+    let atlas = vec2f(textureDimensions(lamp_shadows));
+    let columns = u32(atlas.x / lamp.color.w);
+    let index = u32(lamp.maps.w) + axis * 2 + select(0u, 1u, seen.x < 0);
+    let corner = vec2f(f32(index % columns), f32(index / columns)) * lamp.color.w;
+    let middle = corner + across * lamp.color.w;
+    var light = 0.0;
+    for (var x = -1; x <= 1; x++) {
+        for (var y = -1; y <= 1; y++) {
+            let at = (middle + vec2f(f32(x), f32(y))) / atlas;
+            light += textureSampleCompareLevel(lamp_shadows, shadow_sampler, at, depth);
+        }
+    }
+    return light / 9;
+}
+
+fn lamp_at(index: u32, place: vec3f, normal: vec3f) -> Ray {
+    let lamp = lamps[index];
+    let away = lamp.place - place;
+    let distance = length(away);
+    // It spreads as real light, and ends softly at its reach.
+    let part = saturate(distance / lamp.reach);
+    let end = 1 - part * part * part * part;
+    let toward = away / max(distance, 0.0001);
+    let facing = dot(normal, toward);
+    if facing <= 0 || end <= 0 { return Ray(vec3f(0), toward); }
+    let light = lamp.color.rgb * end * end * facing / max(distance * distance, 0.01);
+    return Ray(light * lamp_shadow(lamp, -away, normal), toward);
+}
+
+// Takes the next lamp out of the ones of a tile, or says 128 when there are no more. Each part is
+// named, because the compiler of Direct3D refuses a loop that writes to a part chosen by a number.
+fn next_lamp(left: ptr<function, vec4u>) -> u32 {
+    let bits = *left;
+    if bits.x != 0 { (*left).x = bits.x & (bits.x - 1); return firstTrailingBit(bits.x); }
+    if bits.y != 0 { (*left).y = bits.y & (bits.y - 1); return 32 + firstTrailingBit(bits.y); }
+    if bits.z != 0 { (*left).z = bits.z & (bits.z - 1); return 64 + firstTrailingBit(bits.z); }
+    if bits.w != 0 { (*left).w = bits.w & (bits.w - 1); return 96 + firstTrailingBit(bits.w); }
+    return 128;
+}
+
+fn lamps_near(pixel: vec4f) -> vec4u {
+    if view.sky_top.w == 0 { return vec4u(0); }
+    return textureLoad(lamp_tiles, vec2u(pixel.xy) / LAMP_TILE, 0);
+}
+
+// Light of the lamps on a surface without shine that looks at `normal`.
+fn lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
+    var left = lamps_near(pixel);
+    var sum = vec3f(0);
+    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
+        sum += lamp_at(index, place, normal).light;
+    }
+    return sum;
 }

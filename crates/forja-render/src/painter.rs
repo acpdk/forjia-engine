@@ -1,3 +1,6 @@
+use glam::Vec3;
+
+use crate::contact::{Contact, create_shade};
 use crate::error::gpu;
 use crate::finish::Finish;
 use crate::grid::Grid;
@@ -6,9 +9,10 @@ use crate::models::Models;
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::shadows::{self, MAPS};
+use crate::sky::SkyPainter;
 use crate::sprites::Sprites;
 use crate::view::{Stage, Views};
-use crate::{Art, Frame, Item, RenderError, items, models, sprites};
+use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// `screen.rs` also reads the bytes of a picture as they are.
@@ -26,10 +30,12 @@ pub(crate) struct Painter {
     pub(crate) queue: wgpu::Queue,
     pub(crate) adapter: wgpu::Adapter,
     views: Views,
+    sky: SkyPainter,
     items: Items,
     models: Models,
     sprites: Sprites,
     particles: Particles,
+    contact: Contact,
     finish: Finish,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
@@ -64,10 +70,12 @@ impl Painter {
             adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(gpu)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let views = Views::new(&device);
+        let sky = SkyPainter::new(&device, &views);
         let items = Items::new(&device, &views);
         let models = Models::new(&device, &views);
         let sprites = Sprites::new(&device, &queue, &views);
         let particles = Particles::new(&device, &views);
+        let contact = Contact::new(&device, &views);
         let finish = Finish::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
@@ -75,10 +83,12 @@ impl Painter {
             queue,
             adapter,
             views,
+            sky,
             items,
             models,
             sprites,
             particles,
+            contact,
             finish,
             small_size: None,
             palette: None,
@@ -148,10 +158,31 @@ impl Painter {
         let aspect = width as f32 / height as f32;
         let maps = frame.sun.shadows.then(|| frame.boxes(self.models.boxes(frame)));
         let maps = maps.and_then(|boxes| shadows::maps_of(&frame.sun, &camera, aspect, &boxes));
-        let seen = (&camera, aspect, grid.is_some());
-        let views = self.views.prepare(&self.device, seen, frame, maps.as_ref());
+        let seen = (&camera, (width, height), grid.is_some());
+        let has_contact =
+            self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
+        let half = wgpu::Extent3d {
+            width: width.div_ceil(2),
+            height: height.div_ceil(2),
+            depth_or_array_layers: 1,
+        };
+        let contact = has_contact.then(|| create_shade(&self.device, half));
+        let views = self.views.prepare(
+            &self.device,
+            &self.queue,
+            seen,
+            frame,
+            maps.as_ref(),
+            contact.as_ref(),
+        );
+        if let Some(contact) = &contact {
+            self.draw_contact(encoder, &things, &views.depth, (half, contact));
+        }
         if maps.is_some() {
             self.draw_shadows(encoder, &things, &views.shadows);
+        }
+        if !views.lamps.is_empty() {
+            self.draw_lamp_shadows(encoder, &things, &views);
         }
         let [r, g, b] = frame.background.map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -176,7 +207,10 @@ impl Painter {
             ..Default::default()
         });
         pass.set_bind_group(0, &views.picture, &[]);
-        self.draw_all(&mut pass, Stage::Picture, &things);
+        if frame.sky.is_some() {
+            self.sky.draw(&mut pass);
+        }
+        self.draw_all(&mut pass, Stage::Picture, &things, None);
         self.particles.draw(&mut pass, &things.particles);
         drop(pass);
         let look = frame.look.as_ref();
@@ -189,17 +223,20 @@ impl Painter {
         );
     }
 
-    /// Draws what the sun sees in each map, two by two in one texture.
-    fn draw_shadows(
+    /// Measures in `target`, of `size`, the light from all sides that reaches each place.
+    fn draw_contact(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
-        views: &[wgpu::BindGroup],
+        view: &wgpu::BindGroup,
+        (size, target): (wgpu::Extent3d, &wgpu::TextureView),
     ) {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth = self.create_texture(DEPTH, usage, &[], size.width, size.height);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("shadows"),
+            label: Some("depth"),
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: self.views.shadows(&self.device),
+                view: &depth.create_view(&Default::default()),
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -208,20 +245,61 @@ impl Painter {
             }),
             ..Default::default()
         });
+        pass.set_bind_group(0, view, &[]);
+        self.draw_all(&mut pass, Stage::Depth, things, None);
+        drop(pass);
+        self.contact.shade(&self.device, encoder, view, &depth, target);
+    }
+
+    /// Draws what the sun sees in each map, two by two in one texture.
+    fn draw_shadows(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        views: &[wgpu::BindGroup],
+    ) {
+        let mut pass = shadow_pass(encoder, self.views.shadows(&self.device));
         let side = shadows::SIDE as f32;
         for (index, view) in views.iter().enumerate().take(MAPS) {
             let (column, row) = ((index % 2) as f32, (index / 2) as f32);
             pass.set_viewport(column * side, row * side, side, side, 0.0, 1.0);
             pass.set_bind_group(0, view, &[]);
-            self.draw_all(&mut pass, Stage::Shadows, things);
+            self.draw_all(&mut pass, Stage::Shadows, things, None);
         }
     }
 
-    /// See-through models go last, because what is behind them has to be there.
-    fn draw_all(&self, pass: &mut wgpu::RenderPass<'_>, stage: Stage, things: &Things<'_>) {
+    /// Draws what each lamp sees to its six sides, all in one texture.
+    fn draw_lamp_shadows(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        views: &view::Prepared,
+    ) {
+        let mut pass = shadow_pass(encoder, self.views.lamp_shadows(&self.device));
+        let side = views.lamp_side as f32;
+        for (lamp, views) in &views.lamps {
+            for (map, view) in lamp.maps.iter().zip(views) {
+                let (left, top) = map.corner;
+                pass.set_viewport(left as f32, top as f32, side, side, 0.0, 1.0);
+                pass.set_bind_group(0, view, &[]);
+                let within = Some((lamp.position, lamp.reach));
+                self.draw_all(&mut pass, Stage::Shadows, things, within);
+            }
+        }
+    }
+
+    /// See-through models go last, because what is behind them has to be there. With a ball, models
+    /// that do not touch it are left out, which is only faster.
+    fn draw_all(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        things: &Things<'_>,
+        within: Option<(Vec3, f32)>,
+    ) {
         self.items.draw(pass, stage, &things.items);
         self.sprites.draw(pass, stage, &things.sprites);
-        self.models.draw(pass, stage, &things.models);
+        self.models.draw(pass, stage, &things.models, within);
     }
 
     /// A place to draw, that a window can show and a file can hold.
@@ -250,4 +328,23 @@ impl Painter {
             texture_binding_view_dimension: None,
         })
     }
+}
+
+/// Draws only depth in `target`, which is emptied first.
+fn shadow_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("shadows"),
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: target,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
 }

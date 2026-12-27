@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Diagnostic;
 use crate::scene::check_coordinates;
+use crate::sky::check_light;
 
 /// Brightest light of each colour.
 pub(crate) const MAX_LIGHT: f32 = 100.0;
@@ -17,6 +18,8 @@ pub struct Sun {
     #[schemars(inner(range(min = 0, max = MAX_LIGHT)))]
     pub color: [f32; 3],
     /// Light on every surface, also in the shadow.
+    ///
+    /// With a `sky` its light takes the place of this one.
     #[schemars(inner(range(min = 0, max = MAX_LIGHT)))]
     pub ambient: [f32; 3],
     /// Whether things cast shadows. A see-through surface never does.
@@ -39,14 +42,7 @@ impl Sun {
     pub(crate) fn validate(&self, found: &mut Vec<Diagnostic>) {
         check_coordinates("sun.direction", &self.direction, found);
         for (name, light) in [("color", self.color), ("ambient", self.ambient)] {
-            if !light.iter().all(|channel| (0.0..=MAX_LIGHT).contains(channel)) {
-                found.push(Diagnostic::new(
-                    "bad_light",
-                    format!("sun.{name}"),
-                    format!("each channel must be between 0 and {MAX_LIGHT}"),
-                    "Use linear red, green and blue, such as [0.8, 0.75, 0.65].",
-                ));
-            }
+            check_light(&format!("sun.{name}"), light, found);
         }
         if self.direction.iter().all(|it| it.abs() < 1e-3) {
             found.push(Diagnostic::new(
