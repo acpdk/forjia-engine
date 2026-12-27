@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used)]
 
 use forja_core::{Game, Replay, Status, controls_of, first_divergence};
-use forja_schema::{InputLog, InputSpan, Scene, parse_bindings, parse_input_log, parse_scene};
+use forja_schema::{
+    Forces, InputLog, InputSpan, Scene, parse_bindings, parse_input_log, parse_scene,
+};
 use minimal::Collector;
 
 const ARENA: &str = include_str!("../scenes/arena.json");
@@ -92,4 +94,20 @@ fn a_stick_walks_as_fast_as_the_keys_and_half_a_stick_half_as_fast() {
 fn the_example_bindings_are_valid() {
     let text = include_str!("../bindings.json");
     assert_eq!(parse_bindings(text, &controls_of::<Collector>()).err(), None);
+}
+
+#[test]
+fn the_gamepad_shakes_near_the_guard_and_stops_when_the_game_ends() {
+    let mut scene = arena();
+    let player = scene.entities.iter().find(|it| it.id == "player").unwrap().position;
+    let guard = scene.entities.iter_mut().find(|it| it.id == "guard").unwrap();
+    guard.position = [player[0] + 1.5, player[1], player[2]];
+    let inputs = idle(1_200);
+    let replay = Replay::new(&Collector, &scene, &inputs);
+    assert!((replay.forces().rumble - 0.25).abs() < 1e-6);
+
+    scene.entities.iter_mut().find(|it| it.id == "guard").unwrap().position = player;
+    let mut replay = Replay::new(&Collector, &scene, &inputs);
+    replay.step();
+    assert_eq!((replay.status(), replay.forces()), (Status::Lost, Forces::default()));
 }

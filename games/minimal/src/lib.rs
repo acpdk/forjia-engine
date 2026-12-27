@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use forja_core::{Game, Input, Status, Vec3, World};
-use forja_schema::{Diagnostic, Scene};
+use forja_schema::{Diagnostic, Forces, Scene};
 use serde::Serialize;
 
 const PLAYER: &str = "player";
@@ -13,6 +13,8 @@ const PLAYER_SPEED: f32 = 4.0;
 const GUARD_SPEED: f32 = 2.0;
 /// The guard may turn once per second.
 const TICKS_BETWEEN_TURNS: u64 = Collector::TICKS_PER_SECOND as u64;
+/// The gamepad shakes when the guard is nearer than this, in metres.
+const ALARM_DISTANCE: f32 = 2.0;
 /// Half the side of the square nobody can leave.
 const ARENA_HALF: f32 = 5.0;
 
@@ -105,6 +107,13 @@ impl Game for Collector {
             world.state.caught = true;
             world.emit("player_caught", PLAYER);
         }
+    }
+
+    fn forces(&self, world: &World<Score>) -> Forces {
+        let (player, guard) = (world.bodies.get(PLAYER), world.bodies.get(GUARD));
+        let distance = player.zip(guard).map(|(a, b)| a.position.distance(b.position));
+        let rumble = 1.0 - distance.unwrap_or(ALARM_DISTANCE) / ALARM_DISTANCE;
+        Forces { rumble: rumble.max(0.0), ..Forces::default() }
     }
 
     fn status(&self, world: &World<Score>) -> Status {

@@ -1,11 +1,14 @@
 #![allow(unsafe_code)]
 
+use forja_schema::Forces;
 use sdl3::gamepad::{Axis, Button, Gamepad};
 use sdl3::joystick::{Joystick, JoystickId, JoystickType};
-use sdl3::{GamepadSubsystem, JoystickSubsystem};
+use sdl3::{GamepadSubsystem, HapticSubsystem, JoystickSubsystem};
 use serde::Serialize;
 
 use crate::Control;
+use crate::haptics::Haptics;
+use crate::pulse::{LENGTH_MS, Order, Pulse};
 
 /// What kind of device it is, which decides the names of its controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -28,60 +31,93 @@ pub struct Device {
     pub kind: DeviceKind,
     /// Every control it has, as bindings write it.
     pub controls: Vec<String>,
+    /// Forces it can make the player feel, as the game names them.
+    pub forces: Vec<&'static str>,
     /// Why it cannot be used, when it could not be opened.
     pub problem: Option<String>,
 }
 
-/// SDL only reports a device while it is open, so these are kept until it is unplugged.
-pub(crate) enum OpenDevice {
-    Gamepad(Gamepad, String),
-    Numbered(Joystick, DeviceKind),
-    Refused(DeviceKind, String),
+/// SDL only reports a device while it is open, so these are kept until it is unplugged. Fields
+/// close in this order: the motor before the device that has it.
+pub(crate) struct OpenDevice {
+    kind: DeviceKind,
+    haptics: Option<Haptics>,
+    rumble: Pulse,
+    pad: Option<Gamepad>,
+    joystick: Result<Joystick, String>,
+}
+
+/// The parts of SDL that open devices.
+pub(crate) struct Subsystems {
+    pub(crate) joysticks: JoystickSubsystem,
+    pub(crate) gamepads: GamepadSubsystem,
+    /// Missing on systems where SDL cannot move motors; everything else still works.
+    pub(crate) haptics: Option<HapticSubsystem>,
 }
 
 impl OpenDevice {
-    pub(crate) fn open(
-        joysticks: &JoystickSubsystem,
-        gamepads: &GamepadSubsystem,
-        id: JoystickId,
-    ) -> Self {
-        let kind = kind_of(gamepads, id);
-        let opened = if kind == DeviceKind::Gamepad {
-            // Sdl3 panics on a gamepad name that is not UTF-8; for a joystick it replaces the bytes.
-            let name = joysticks.open(id).map(|joystick| joystick.name()).unwrap_or_default();
-            let pad = gamepads.open(id).map_err(|error| error.to_string());
-            pad.map(|pad| Self::Gamepad(pad, name))
-        } else {
-            let joystick = joysticks.open(id).map_err(|error| error.to_string());
-            joystick.map(|joystick| Self::Numbered(joystick, kind))
-        };
-        opened.unwrap_or_else(|problem| Self::Refused(kind, problem))
+    pub(crate) fn open(sdl: &Subsystems, id: JoystickId) -> Self {
+        let kind = kind_of(&sdl.gamepads, id);
+        let mut joystick = sdl.joysticks.open(id).map_err(|error| error.to_string());
+        let mut pad = None;
+        if kind == DeviceKind::Gamepad {
+            match sdl.gamepads.open(id) {
+                Ok(opened) => pad = Some(opened),
+                Err(error) => joystick = Err(error.to_string()),
+            }
+        }
+        // A gamepad shakes without this; opening its motor twice can make the two disagree.
+        let has_motor = kind != DeviceKind::Gamepad;
+        let haptics = sdl.haptics.as_ref().zip(joystick.as_ref().ok()).filter(|_| has_motor);
+        let haptics = haptics.and_then(|(haptics, joystick)| Haptics::open(haptics, joystick));
+        Self { kind, haptics, rumble: Pulse::default(), pad, joystick }
     }
 
     /// `wheel` or `joystick`, for the devices whose controls have numbers.
     pub(crate) fn numbered_name(&self) -> Option<&'static str> {
-        match self {
-            Self::Numbered(_, DeviceKind::Wheel) => Some("wheel"),
-            Self::Numbered(..) => Some("joystick"),
-            Self::Gamepad(..) | Self::Refused(..) => None,
+        match self.kind {
+            DeviceKind::Wheel => Some("wheel"),
+            DeviceKind::Joystick => Some("joystick"),
+            DeviceKind::Gamepad => None,
+        }
+    }
+
+    /// Makes the player feel `forces` until the next call, or for a moment without one.
+    pub(crate) fn feel(&mut self, forces: &Forces, now_ms: u64) {
+        if let Some(haptics) = &mut self.haptics {
+            haptics.feel(forces, now_ms);
+        }
+        let Ok(joystick) = &mut self.joystick else { return };
+        let level = (forces.rumble * f32::from(u16::MAX)) as u16;
+        match self.rumble.set(level.into(), now_ms) {
+            Order::Nothing => {}
+            // A device without rumble refuses, which changes nothing.
+            Order::Change | Order::Start => _ = joystick.set_rumble(level, level, LENGTH_MS),
+            Order::Stop => _ = joystick.set_rumble(0, 0, 0),
         }
     }
 
     pub(crate) fn describe(&self) -> Device {
-        let (name, kind, controls, problem) = match self {
-            Self::Gamepad(pad, name) => {
-                (name.clone(), DeviceKind::Gamepad, gamepad_controls(pad), None)
-            }
-            Self::Numbered(joystick, kind) => {
-                let device = self.numbered_name().unwrap_or_default();
-                (joystick.name(), *kind, numbered_controls(joystick, device), None)
-            }
-            Self::Refused(kind, problem) => {
-                (String::new(), *kind, Vec::new(), Some(problem.clone()))
-            }
+        let (joystick, problem) = match &self.joystick {
+            Ok(joystick) => (Some(joystick), None),
+            Err(problem) => (None, Some(problem.clone())),
         };
-        let controls = controls.iter().map(|control| control.name().to_string()).collect();
-        Device { name, kind, controls, problem }
+        let controls = match (&self.pad, self.numbered_name(), joystick) {
+            (Some(pad), _, _) => gamepad_controls(pad),
+            (None, Some(device), Some(joystick)) => numbered_controls(joystick, device),
+            _ => Vec::new(),
+        };
+        let forces = self.haptics.iter().flat_map(Haptics::names);
+        // SAFETY: the joystick is open.
+        let rumble = joystick.filter(|joystick| unsafe { joystick.has_rumble() });
+        Device {
+            // Not the gamepad's own name: sdl3 panics when that is not UTF-8.
+            name: joystick.map(Joystick::name).unwrap_or_default(),
+            kind: self.kind,
+            controls: controls.iter().map(|control| control.name().to_string()).collect(),
+            forces: forces.chain(rumble.map(|_| "rumble")).collect(),
+            problem,
+        }
     }
 }
 

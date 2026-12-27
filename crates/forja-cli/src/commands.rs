@@ -189,7 +189,7 @@ fn play<G: Game>(
     let mut replay = Replay::new(game, &scene, &inputs);
     replay.run_until(u64::MAX);
     let status = replay.status();
-    let data = describe(replay.world(), status, shown)?;
+    let data = describe(replay.world(), status, &replay.forces(), shown)?;
     let summary = format!("{} after {} ticks", status_name(status), replay.world().tick());
     let envelope = match expect.map(Status::from) {
         Some(expected) if expected != status => {

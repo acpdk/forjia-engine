@@ -8,6 +8,7 @@ use clap::Args;
 use forja_core::{Game, Input, Simulation};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
 use forja_render::WindowRenderer;
+use forja_schema::Forces;
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
@@ -38,10 +39,27 @@ pub(crate) struct PlayOptions {
     vsync: bool,
     #[arg(long)]
     fullscreen: bool,
+    /// Most force of the wheel, and rumble of a gamepad, in percent; start low with a strong wheel
+    #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u8).range(..=100))]
+    force: u8,
+    /// Turn the wheel to the other side, for one that pushes the wrong way
+    #[arg(long)]
+    reverse_force: bool,
     #[arg(long, default_value_t = 1280, value_parser = clap::value_parser!(u32).range(1..=16384))]
     width: u32,
     #[arg(long, default_value_t = 720, value_parser = clap::value_parser!(u32).range(1..=16384))]
     height: u32,
+}
+
+impl PlayOptions {
+    /// The forces as this player wants them.
+    fn limit(&self, forces: Forces) -> Forces {
+        let mut forces = forces.scaled(f32::from(self.force) / 100.0);
+        if self.reverse_force {
+            forces.push = -forces.push;
+        }
+        forces
+    }
 }
 
 /// Opens a window and plays until the game ends or the player closes it.
@@ -61,11 +79,12 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     let renderer = WindowRenderer::new(window, options.vsync).map_err(render_failure)?;
     let screen = Screen::start(renderer);
     let mut simulation = Simulation::new(game, &scene);
-    run(&mut simulation, &mut platform, &controls, &screen, options.ticks.unwrap_or(u64::MAX));
+    run(&mut simulation, &mut platform, &controls, &screen, options);
+    platform.feel(&Forces::default());
     let drawn = screen.finish();
 
     let status = simulation.status();
-    let mut data = describe(simulation.world(), status, &[])?;
+    let mut data = describe(simulation.world(), status, &simulation.forces(), &[])?;
     let drawn = match drawn {
         Ok(drawn) => drawn,
         Err(error) => return Err(render_failure(error).with_data(data)),
@@ -83,8 +102,9 @@ fn run<G: Game>(
     platform: &mut Platform,
     controls: &ControlMap,
     screen: &Screen,
-    ticks: u64,
+    options: &PlayOptions,
 ) {
+    let ticks = options.ticks.unwrap_or(u64::MAX);
     let start = Instant::now();
     let mut pace = Pace::new(G::TICKS_PER_SECOND);
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
@@ -97,6 +117,7 @@ fn run<G: Game>(
         if !simulation.step(&input) {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
         }
+        platform.feel(&options.limit(simulation.forces()));
         pace.played(start.elapsed());
         screen.show(frame_of(simulation.world()), platform.window_pixels());
     }

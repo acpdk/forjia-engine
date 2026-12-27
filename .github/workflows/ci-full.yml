@@ -26,3 +26,11 @@ jobs:
         run: sudo sh scripts/install-linux-packages.sh
       - name: Same as `sh scripts/ci.sh full`
         run: sh scripts/ci.sh full
+      - name: Kernel module that simulates devices
+        run: |
+          sudo modprobe uinput || {
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+            sudo modprobe uinput
+          }
+      - name: Same as `sh scripts/ci.sh wheel`
+        run: sh scripts/ci.sh wheel

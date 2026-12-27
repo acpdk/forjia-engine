@@ -1,5 +1,6 @@
 use forja_core::{Status, World};
 use forja_render::{Box3, Frame, RenderError};
+use forja_schema::Forces;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -7,10 +8,11 @@ use crate::envelope::Envelope;
 
 const EVENTS_SHOWN: usize = 50;
 
-/// The game as it is now: ending, state, last events and the entities asked for.
+/// The game as it is now: ending, state, forces, last events and the entities asked for.
 pub(crate) fn describe<S: Serialize>(
     world: &World<S>,
     status: Status,
+    forces: &Forces,
     shown: &[String],
 ) -> Result<Value, Envelope> {
     let hash = world.hash().map_err(|error| unwritable_state(&error))?;
@@ -23,6 +25,7 @@ pub(crate) fn describe<S: Serialize>(
         "tick": world.tick(),
         "hash": format!("{hash:016x}"),
         "state": state,
+        "forces": forces,
         "events": world.events().skip(hidden).collect::<Vec<_>>(),
         "events_total": world.events_total(),
         "entities": entities,

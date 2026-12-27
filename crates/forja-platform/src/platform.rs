@@ -2,14 +2,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use sdl3::event::Event;
+use forja_schema::Forces;
+use sdl3::event::{Event, WindowEvent};
 use sdl3::joystick::{HatState, JoystickId};
 use sdl3::keyboard::Scancode;
 use sdl3::mouse::MouseWheelDirection;
 use sdl3::video::Window;
-use sdl3::{EventPump, GamepadSubsystem, JoystickSubsystem, Sdl};
+use sdl3::{EventPump, Sdl};
 
-use crate::device::{Device, OpenDevice};
+use crate::device::{Device, OpenDevice, Subsystems};
 use crate::state::KEYBOARD_AND_MOUSE;
 use crate::{Control, ControlState, SurfaceHandle};
 
@@ -50,14 +51,14 @@ pub struct WindowOptions {
 /// SDL with every device open. It must stay on the thread that starts the program.
 pub struct Platform {
     sdl: Sdl,
-    joysticks: JoystickSubsystem,
-    gamepads: GamepadSubsystem,
     events: EventPump,
     devices: BTreeMap<u32, OpenDevice>,
+    subsystems: Subsystems,
     controls: ControlState,
     window: Option<&'static Window>,
     close_on_escape: bool,
     is_closing: bool,
+    has_focus: bool,
 }
 
 impl Platform {
@@ -71,8 +72,12 @@ impl Platform {
         }
         let sdl = sdl3::init().map_err(failure)?;
         let mut platform = Self {
-            joysticks: sdl.joystick().map_err(failure)?,
-            gamepads: sdl.gamepad().map_err(failure)?,
+            subsystems: Subsystems {
+                joysticks: sdl.joystick().map_err(failure)?,
+                gamepads: sdl.gamepad().map_err(failure)?,
+                haptics: sdl.haptic().ok(),
+            },
+            has_focus: true,
             events: sdl.event_pump().map_err(failure)?,
             sdl,
             devices: BTreeMap::new(),
@@ -131,6 +136,16 @@ impl Platform {
         &mut self.controls
     }
 
+    /// Makes the player feel `forces` on every device that can, until the next call. Without one
+    /// they stop by themselves in half a second. They also stop while another window is in use.
+    pub fn feel(&mut self, forces: &Forces) {
+        let forces = if self.has_focus { forces.scaled(1.0) } else { Forces::default() };
+        let now_ms = sdl3::timer::ticks();
+        for device in self.devices.values_mut() {
+            device.feel(&forces, now_ms);
+        }
+    }
+
     /// Reads everything the devices have said, without waiting.
     pub fn poll(&mut self) {
         while let Some(event) = self.events.poll_event() {
@@ -148,6 +163,8 @@ impl Platform {
 
     fn handle(&mut self, event: Event) {
         match event {
+            Event::Window { win_event: WindowEvent::FocusLost, .. } => self.has_focus = false,
+            Event::Window { win_event: WindowEvent::FocusGained, .. } => self.has_focus = true,
             Event::Quit { .. } => self.is_closing = true,
             Event::JoyDeviceAdded { which, .. } => self.add_device(which),
             Event::JoyDeviceRemoved { which, .. } => {
@@ -215,7 +232,7 @@ impl Platform {
     }
 
     fn add_device(&mut self, id: JoystickId) {
-        let device = OpenDevice::open(&self.joysticks, &self.gamepads, id);
+        let device = OpenDevice::open(&self.subsystems, id);
         self.devices.insert(id.raw(), device);
     }
 

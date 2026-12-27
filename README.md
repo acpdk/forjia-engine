@@ -5,7 +5,7 @@ agent writes a level as text and rules as code, plays the game without a window 
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
 **State: early.** It draws flat-coloured boxes and plays one small example, in a window or without
-one. It has no sound, models, textures, text, physics or force feedback yet, and ForjIA cannot use it
+one. It has no sound, models, textures, text or physics yet, and ForjIA cannot use it
 yet. What comes next
 is in [docs/roadmap.md](docs/roadmap.md).
 
@@ -31,8 +31,8 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
-| `play SCENE --bindings FILE [--ticks N] [--vsync] [--fullscreen]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
-| `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, and which ones move while it watches |
+| `play SCENE --bindings FILE [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
 0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver or no screen).
@@ -47,7 +47,23 @@ every brand. The controls of wheels and joysticks have numbers that depend on th
 
 SDL knows most wheels by their maker and model. When yours appears as `joystick`, use `joystick:` in
 the bindings, or set `SDL_JOYSTICK_WHEEL_DEVICES=0xVVVV/0xPPPP` with its USB numbers. No wheel or other
-real device has been tried yet; the tests use SDL's virtual ones.
+real device has been tried yet; the tests use simulated ones.
+
+### Force feedback
+
+`Game::forces` says what the player should feel after each tick: a push to a side, a spring to the
+centre, a damper, friction, and rumble for gamepads. `run` shows it, so an agent can check it without
+a wheel. SDL drives the motors, with its own driver for the older Logitech wheels and the system's
+for the rest.
+
+- `play` uses half of the device's force unless `--force` says otherwise. **Start low with a strong
+  wheel and keep the hands clear the first time.** `--reverse-force` is for a wheel that pushes to the
+  wrong side.
+- Forces stop when the game ends, when another window is in use, and by themselves half a second
+  after a game stops responding.
+- On Linux the system must have a driver with force feedback for the wheel, such as `hid-logitech`
+  or `hid-tmff2`, and let the user write to it. `devices` shows the forces that can be used; when it
+  shows none for a wheel with a motor, look there.
 
 ## Fast builds and final builds
 

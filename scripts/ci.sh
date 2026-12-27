@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -14,8 +14,14 @@ fast)
 full)
     cargo test --workspace --release --locked
     ;;
+wheel)
+    # Needs Linux with the uinput module, and sudo.
+    program=$(cargo test -p forja-platform --test wheel_motor --locked --no-run --message-format=json |
+        sed -n 's/.*"executable":"\([^"]*wheel_motor[^"]*\)".*/\1/p')
+    sudo python3 scripts/wheel_motor.py "$program" --ignored
+    ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full" >&2
+    echo "usage: sh scripts/ci.sh fast|full|wheel" >&2
     exit 2
     ;;
 esac
