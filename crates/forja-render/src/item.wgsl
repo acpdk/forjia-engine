@@ -39,12 +39,21 @@ fn vertex(
     return out;
 }
 
-@fragment
-fn fragment(in: Corner) -> @location(0) vec4f {
+fn color_of(in: Corner) -> vec4f {
     let normal = normalize(in.normal);
     let light = light_around(in.world, normal) * contact_at(in.clip) + sun_on(in.world, normal)
         + lamps_on(in.clip, in.world, normal);
     return vec4f(through_fog(in.color * light, in.world), 1);
+}
+
+@fragment
+fn fragment(in: Corner) -> @location(0) vec4f {
+    return color_of(in);
+}
+
+@fragment
+fn fragment_in_room(in: Corner) -> Seen {
+    return seen_in_room(color_of(in), in.color, in.world);
 }
 
 fn cuboid(index: u32, size: vec3f) -> Surface {

@@ -116,7 +116,7 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   looks at it. `sky`, `ambient` and `background` do not light what is inside: of the sky or, without
   one, of the background, only what is seen through a door, a window or an open roof does. Without
   `model`, `sprite` or `map`, the entity itself is not drawn. When something that it sees changes,
-  the room is drawn twelve times more. Up to 8 in one picture, the nearest to the camera.
+  the room is drawn six times more. Up to 8 in one picture, the nearest to the camera.
 
 ```json
 "sky": {"top": [0.16, 0.36, 0.85], "horizon": [0.62, 0.74, 0.9], "ground": [0.3, 0.27, 0.23]},

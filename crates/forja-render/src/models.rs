@@ -97,7 +97,7 @@ impl Models {
         let source = concat!(include_str!("place.wgsl"), include_str!("model.wgsl"));
         let shader = Stage::compile(device, "models", source);
         let mut pipelines = BTreeMap::new();
-        for stage in [Stage::Picture, Stage::Depth, Stage::Shadows] {
+        for stage in [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows] {
             for number in 0..8 {
                 let is_set = |bit| number & bit != 0;
                 let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
@@ -263,9 +263,7 @@ impl Models {
         pass.set_bind_group(2, &prepared.bones, &[]);
         pass.set_vertex_buffer(1, prepared.places.slice(..));
         let lists = [(&prepared.solid, false), (&prepared.see_through, true)];
-        for (list, is_see_through) in
-            lists.into_iter().filter(|(_, it)| stage == Stage::Picture || !it)
-        {
+        for (list, is_see_through) in lists.into_iter().filter(|(_, it)| stage.is_lit() || !it) {
             for (loaded, places) in list {
                 let seen = prepared.things.seen(places.clone(), sight);
                 if seen.is_empty() {

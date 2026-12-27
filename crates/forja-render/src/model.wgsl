@@ -110,8 +110,7 @@ fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
     return reflection * (-1.04 * a + r.z) + 1.04 * a + r.w;
 }
 
-@fragment
-fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+fn seen(in: Corner, is_front: bool) -> Seen {
     let metal_rough = textureSample(metal_rough_texture, metal_rough_sampler, in.uv);
     let relief = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2 - 1;
     let shade = textureSample(occlusion_texture, occlusion_sampler, in.uv).r;
@@ -125,7 +124,9 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
 
     if base.a < material.alpha_cutoff { discard; }
     let alpha = select(1.0, base.a, material.is_see_through > 0);
-    if material.is_unlit > 0 { return vec4f(through_fog(base.rgb, in.world), alpha); }
+    if material.is_unlit > 0 {
+        return Seen(vec4f(through_fog(base.rgb, in.world), alpha), vec4f(0, 0, 0, alpha));
+    }
 
     var normal = select(surface_normal, bumped, material.relief != 0);
     if !is_front { normal = -normal; }
@@ -139,11 +140,12 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     var ambient = base.rgb * view.ambient.rgb * open;
     let mirror = reflect(-eye, normal);
     let near = reflected(in.world, mirror, roughness);
+    let shine = reflected_share(max(dot(normal, eye), 0), roughness, reflection);
+    let matt = base.rgb * (1 - metallic);
     if view.ambient.w > 0 || near.a > 0 {
         let far = select(view.ambient.rgb, sky_from(mirror, roughness), view.ambient.w > 0);
         let mirrored = near.rgb + far * (1 - near.a);
-        let shine = mirrored * reflected_share(max(dot(normal, eye), 0), roughness, reflection);
-        ambient = (base.rgb * (1 - metallic) * light_around(in.world, normal) + shine) * open;
+        ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
     }
     var lit = ambient + direct * sun_on(in.world, normal);
     var left = lamps_near(in.clip);
@@ -154,7 +156,17 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
         lit += sent * ray.light;
     }
     let whole = lit + glow * material.emissive.rgb * in.tint;
-    return vec4f(through_fog(whole, in.world), alpha);
+    return seen_in_room(vec4f(through_fog(whole, in.world), alpha), (matt + shine) * open, in.world);
+}
+
+@fragment
+fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+    return seen(in, is_front).light;
+}
+
+@fragment
+fn fragment_in_room(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
+    return seen(in, is_front);
 }
 
 // Leaves out the holes of the surface.

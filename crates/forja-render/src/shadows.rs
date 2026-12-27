@@ -46,6 +46,15 @@ pub(crate) fn maps_of(
     }))
 }
 
+/// The map that covers a room, with the shadows that `items` out of it cast in it.
+pub(crate) fn map_of_room(sun: &Sun, room: &Item, items: &[Item]) -> Option<ShadowMap> {
+    let sun = Vec3::from(sun.direction).normalize_or_zero();
+    let (lowest, highest) = range_of(items, Vec3::ZERO, sun)?;
+    let is_seen = sun != Vec3::ZERO && lowest < highest;
+    let radius = Vec3::from(room.size).length() / 2.0;
+    is_seen.then(|| look_from(sun, room.position.into(), radius, (lowest, highest)))
+}
+
 /// Nearest and furthest that things are from `from` along `direction`.
 fn range_of(items: &[Item], from: Vec3, direction: Vec3) -> Option<(f32, f32)> {
     let mut range = (f32::INFINITY, f32::NEG_INFINITY);
@@ -170,6 +179,24 @@ mod tests {
                 assert!((by.y - by.y.round()).abs() < 0.02, "{by}");
             }
         }
+    }
+
+    #[test]
+    fn one_map_covers_a_whole_room_and_what_shades_it() {
+        let room = Item { size: [8.0, 3.0, 5.0], ..cube([4.0, 1.5, -20.0], 1.0) };
+        let tree = cube([14.0, 11.5, -20.0], 2.0);
+        let sun = Sun { direction: [1.0, 1.0, 0.0], ..Sun::default() };
+        let map = map_of_room(&sun, &room, &[room, tree]).unwrap();
+        let seen = |place: Vec3| map.matrix.transform_point3(place);
+        for corner in 0..8_u8 {
+            let side = |bit: u8, half: f32| if corner & bit == 0 { -half } else { half };
+            let corner = Vec3::new(side(1, 4.0), side(2, 1.5), side(4, 2.5));
+            let at = seen(Vec3::from(room.position) + corner);
+            assert!(at.abs().max_element() <= 1.0 && at.z >= 0.0, "{at}");
+        }
+        let (tree, room) = (seen(tree.position.into()), seen(room.position.into()));
+        assert!((0.0..room.z).contains(&tree.z), "{tree} is between the sun and {room}");
+        assert!(map_of_room(&sun, &cube([0.0; 3], 1.0), &[]).is_none());
     }
 
     #[test]
