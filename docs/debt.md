@@ -52,5 +52,5 @@
 | E45 | Loops were only heard as numbers in tests: no recording of a real engine was tried | None in the repository | Medium | When a game needs it |
 | E46 | Between two layers of a loop the volume can drop or rise by several decibels, depending on when each started | Both have the same height there, so their waves add or cancel; the recordings are not kept in step | Medium | 0.3 |
 | E50 | An Android package copies its files each time it starts, keeps them twice, and is signed for tests, not in the format of the Play store | The engine reads files, not packages, and nothing is published yet | Medium | 0.3 |
-| E60 | Above 20 metres per second, what is pushed without friction against the wall of a map that changes thickness in every row falls up to a tenth slower | Rapier sweeps against each box of a map on its own | Low | When a game needs it |
-| E61 | Rules can add entities with a map, and more things inside maps, beyond the limits that `check` gives a scene | Counting them in every tick costs time | Low | 0.3 |
+| E70 | Above 20 metres per second, what is pushed without friction against the wall of a map that changes thickness in every row falls up to a tenth slower | Rapier sweeps against each box of a map on its own | Low | When a game needs it |
+| E71 | Rules can add entities with a map, and more things inside maps, beyond the limits that `check` gives a scene | Counting them in every tick costs time | Low | 0.3 |
