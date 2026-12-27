@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
 
-pub(crate) const EVENTS_SHOWN: usize = 50;
+const EVENTS_SHOWN: usize = 50;
 
 /// The game as it is now: ending, state, last events and the entities asked for.
 pub(crate) fn describe<S: Serialize>(
@@ -27,6 +27,16 @@ pub(crate) fn describe<S: Serialize>(
         "events_total": world.events_total(),
         "entities": entities,
     }))
+}
+
+pub(crate) fn warn_of_hidden_events<S: Serialize>(
+    envelope: Envelope,
+    world: &World<S>,
+) -> Envelope {
+    match world.events_total().saturating_sub(EVENTS_SHOWN as u64) {
+        0 => envelope,
+        hidden => envelope.with_warning(format!("{hidden} earlier event(s) are not shown")),
+    }
 }
 
 /// What the camera sees now.

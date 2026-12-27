@@ -1,6 +1,8 @@
 use sdl3::gamepad::{Axis, Button};
 use sdl3::keyboard::Scancode;
 
+/// SDL numbers keys below this.
+const SCANCODE_COUNT: i32 = 512;
 const MOUSE_BUTTONS: [&str; 5] = ["left", "middle", "right", "x1", "x2"];
 const MOUSE_AXES: [&str; 3] = ["x", "y", "scroll"];
 const HAT_SIDES: [&str; 4] = ["up", "right", "down", "left"];
@@ -59,8 +61,8 @@ impl Control {
         let (device, part) = name.split_once(':')?;
         let shape = match device {
             "key" => {
-                let scancode = Scancode::from_name(&part.replace('_', " "))?;
-                return Some((Self::key(scancode), Shape::Switch));
+                let name = part.to_lowercase().replace(' ', "_");
+                return Some((Self::key(key_named(&name)?), Shape::Switch));
             }
             "mouse" if MOUSE_BUTTONS.contains(&part) => Shape::Switch,
             "mouse" if MOUSE_AXES.contains(&part) => Shape::Analog,
@@ -91,6 +93,12 @@ impl Control {
     }
 }
 
+/// Sdl3's own search panics on names it has no key for, so this looks through the keys it has.
+fn key_named(name: &str) -> Option<Scancode> {
+    let keys = (0..SCANCODE_COUNT).filter_map(Scancode::from_i32);
+    keys.filter(|_| !name.is_empty()).find(|key| key_name(*key) == name)
+}
+
 fn key_name(scancode: Scancode) -> String {
     scancode.name().to_lowercase().replace(' ', "_")
 }
@@ -118,7 +126,8 @@ mod tests {
 
     #[test]
     fn every_key_has_a_name_that_reads_back_as_itself() {
-        let named = (0..512).filter_map(Scancode::from_i32).filter(|it| !it.name().is_empty());
+        let named =
+            (0..SCANCODE_COUNT).filter_map(Scancode::from_i32).filter(|it| !it.name().is_empty());
         let wrong: Vec<_> = named
             .map(|scancode| (Control::key(scancode), scancode))
             .filter(|(control, _)| {
@@ -145,6 +154,7 @@ mod tests {
             "w",
             "key:",
             "key:nothing",
+            "key:front",
             "mouse:6",
             "gamepad:axis_0",
             "wheel:axis_256",

@@ -106,7 +106,7 @@ fn mouse_travel_adds_up_within_a_tick_and_then_starts_again() {
     assert_eq!(turn(&map, &mut state), 4.0);
     assert_eq!(turn(&map, &mut state), 0.0);
     state.push(control("mouse:x"), f32::MAX);
-    assert_eq!(turn(&map, &mut state), MAX_AXIS);
+    assert_eq!(turn(&map, &mut state), MAX_AXIS / 2.0);
 }
 
 #[test]
@@ -129,4 +129,53 @@ fn says_which_controls_do_not_exist() {
     let found = ControlMap::new(&bindings).unwrap_err();
     let paths: Vec<_> = found.iter().map(|found| found.path.as_str()).collect();
     assert_eq!(paths, ["actions.go[0]", "actions.go[1]", "axes.turn[0]"]);
+
+    let actions = [("go".to_string(), vec!["key:nothing".to_string(); 60])].into();
+    let bindings = Bindings { format: 1, actions, axes: BTreeMap::new() };
+    assert_eq!(ControlMap::new(&bindings).unwrap_err().len(), forja_schema::MAX_DIAGNOSTICS + 1);
+}
+
+#[test]
+fn a_pedal_at_rest_never_hides_another_device() {
+    let gas = moving(vec![analog("joystick:axis_0", true, true, 0.0, 1.0)]);
+    let brake = holding(&["joystick:-axis_0"]);
+    let mut state = ControlState::default();
+    state.place(FIRST, control("joystick:axis_0"), 1.0);
+    state.place(SECOND, control("wheel:axis_0"), -0.75);
+    assert_eq!(turn(&gas, &mut state), 0.875);
+    assert!(goes(&brake, &mut state));
+}
+
+#[test]
+fn a_trigger_pulled_and_released_within_a_tick_counts_for_one_tick() {
+    let (map, mut state) = (holding(&["gamepad:+righttrigger"]), ControlState::default());
+    for value in [0.0, 1.0, 0.0] {
+        state.place(FIRST, control("gamepad:righttrigger"), value);
+    }
+    assert!(goes(&map, &mut state));
+    assert!(!goes(&map, &mut state));
+}
+
+#[test]
+fn absurd_mouse_travel_stays_a_number() {
+    let map = moving(vec![analog("mouse:x", false, false, 0.0, 0.0)]);
+    let mut state = ControlState::default();
+    for _ in 0..2 {
+        state.push(control("mouse:x"), f32::MAX);
+    }
+    assert_eq!(turn(&map, &mut state), 0.0);
+}
+
+#[test]
+fn a_watch_shows_a_short_press_and_the_whole_travel_of_an_axis() {
+    let mut state = ControlState::default();
+    state.press(FIRST, control("wheel:button_1"), true);
+    state.press(FIRST, control("wheel:button_1"), false);
+    for value in [0.0, 0.5, -0.25] {
+        state.place(FIRST, control("wheel:axis_0"), value);
+    }
+    assert_eq!(
+        state.moved(),
+        [("wheel:axis_0", [-0.25, 0.5]), ("wheel:button_1", [0.0, 1.0])].into()
+    );
 }

@@ -1,71 +1,110 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use forja_schema::MAX_AXIS;
+
 use crate::Control;
 
 /// The keyboard and the mouse. SDL never gives this number to another device.
 pub(crate) const KEYBOARD_AND_MOUSE: u32 = 0;
 
-/// Where every control of every device is now, and what was pressed since the last tick.
+/// Where every control of every device is now, and what happened since the last tick.
 #[derive(Clone, Debug, Default)]
 pub struct ControlState {
-    values: BTreeMap<(Control, u32), f32>,
+    readings: BTreeMap<(Control, u32), Reading>,
     /// Pressed since the last tick, so that a press shorter than a tick still counts.
     pressed: BTreeSet<Control>,
 }
 
+/// One control of one device.
+#[derive(Clone, Copy, Debug)]
+struct Reading {
+    value: f32,
+    /// Lowest and highest of the values that arrived since the last tick.
+    range: Option<[f32; 2]>,
+}
+
+impl Reading {
+    fn extremes(&self) -> [f32; 2] {
+        self.range.unwrap_or([self.value; 2])
+    }
+}
+
 impl ControlState {
-    /// Every control that is not at rest, or has moved, with its value on one device.
-    pub fn moved(&self) -> impl Iterator<Item = (&Control, f32)> {
-        self.values.iter().map(|((control, _), value)| (control, *value))
+    /// Lowest and highest value of every control that moved since the last tick or is not at rest.
+    pub fn moved(&self) -> BTreeMap<&str, [f32; 2]> {
+        let mut moved = BTreeMap::<&str, [f32; 2]>::new();
+        for ((control, _), reading) in &self.readings {
+            let range = moved.entry(control.name()).or_insert(reading.extremes());
+            *range = widest(*range, reading.extremes());
+        }
+        moved.extend(self.pressed.iter().map(|control| (control.name(), [0.0, 1.0])));
+        moved
     }
 
     pub(crate) fn press(&mut self, device: u32, control: Control, is_down: bool) {
         if is_down {
             self.pressed.insert(control.clone());
-            self.values.insert((control, device), 1.0);
+            self.place(device, control, 1.0);
         } else {
-            self.values.remove(&(control, device));
+            self.readings.remove(&(control, device));
         }
     }
 
     pub(crate) fn place(&mut self, device: u32, control: Control, value: f32) {
-        self.values.insert((control, device), value);
+        let reading =
+            self.readings.entry((control, device)).or_insert(Reading { value, range: None });
+        let range = reading.range.map_or([value; 2], |range| widest(range, [value; 2]));
+        *reading = Reading { value, range: Some(range) };
     }
 
+    /// Adds mouse travel, never so much that it stops being a number.
     pub(crate) fn push(&mut self, control: Control, distance: f32) {
-        *self.values.entry((control, KEYBOARD_AND_MOUSE)).or_default() += distance;
+        let travelled = self.values(&control).next().unwrap_or(0.0);
+        let total = (travelled + distance).clamp(-MAX_AXIS, MAX_AXIS);
+        self.place(KEYBOARD_AND_MOUSE, control, total);
     }
 
     /// Forgets a device that is gone, so that nothing stays held.
     pub(crate) fn remove_device(&mut self, device: u32) {
-        self.values.retain(|(_, owner), _| *owner != device);
+        self.readings.retain(|(_, owner), _| *owner != device);
     }
 
-    /// Value of a control: the furthest from rest of the devices that have it, or nothing when
-    /// none has moved it yet.
-    pub(crate) fn value(&self, control: &Control) -> Option<f32> {
-        let on_wheel = control.on_wheel().and_then(|control| self.furthest(&control));
-        let values = self.furthest(control).into_iter().chain(on_wheel);
-        values.max_by(|a, b| a.abs().total_cmp(&b.abs()))
+    /// Value of a control on each device that has moved it.
+    pub(crate) fn values(&self, control: &Control) -> impl Iterator<Item = f32> {
+        self.readings(control).map(|reading| reading.value)
+    }
+
+    /// Whether a device has the control past `threshold` on the side of `sign`, or had it since
+    /// the last tick.
+    pub(crate) fn passed(&self, control: &Control, sign: f32, threshold: f32) -> bool {
+        self.readings(control).any(|it| it.extremes().iter().any(|value| value * sign > threshold))
     }
 
     /// Whether a switch is held now or was pressed since the last tick.
     pub(crate) fn is_down(&self, control: &Control) -> bool {
-        let pressed = |control: &Control| self.pressed.contains(control);
-        self.value(control).is_some()
-            || pressed(control)
-            || control.on_wheel().is_some_and(|control| pressed(&control))
+        let was_pressed = |control: &Control| self.pressed.contains(control);
+        self.readings(control).next().is_some()
+            || was_pressed(control)
+            || control.on_wheel().is_some_and(|control| was_pressed(&control))
     }
 
     /// Starts the next tick: presses and mouse travel are counted from zero.
     pub(crate) fn begin_tick(&mut self) {
         self.pressed.clear();
-        self.values.retain(|(control, _), _| !control.is_relative());
+        self.readings.retain(|(control, _), _| !control.is_relative());
+        for reading in self.readings.values_mut() {
+            reading.range = None;
+        }
     }
 
-    fn furthest(&self, control: &Control) -> Option<f32> {
-        let devices = (control.clone(), u32::MIN)..=(control.clone(), u32::MAX);
-        let values = self.values.range(devices).map(|(_, value)| *value);
-        values.max_by(|a, b| a.abs().total_cmp(&b.abs()))
+    fn readings(&self, control: &Control) -> impl Iterator<Item = &Reading> {
+        [Some(control.clone()), control.on_wheel()].into_iter().flatten().flat_map(|control| {
+            let devices = (control.clone(), u32::MIN)..=(control, u32::MAX);
+            self.readings.range(devices).map(|(_, reading)| reading)
+        })
     }
+}
+
+fn widest([low, high]: [f32; 2], [other_low, other_high]: [f32; 2]) -> [f32; 2] {
+    [low.min(other_low), high.max(other_high)]
 }

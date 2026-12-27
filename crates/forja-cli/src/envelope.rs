@@ -63,6 +63,11 @@ impl Envelope {
         self
     }
 
+    pub(crate) fn with_data(mut self, data: Value) -> Self {
+        self.data = data;
+        self
+    }
+
     pub(crate) fn with_warning(mut self, warning: String) -> Self {
         self.warnings.push(warning);
         self

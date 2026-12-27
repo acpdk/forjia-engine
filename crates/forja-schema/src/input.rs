@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::scene::check_format;
+use crate::unique::unique_names;
 use crate::{Diagnostic, Scene};
 
 /// Longest simulation, in ticks.
@@ -62,7 +63,11 @@ pub struct InputSpan {
     pub actions: BTreeSet<String>,
     /// Values of the axes, from the game's own list: -1 to 1 for sticks and wheels, 0 to 1 for
     /// pedals and triggers, counts per tick for a mouse.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub axes: BTreeMap<String, f32>,
 }
 

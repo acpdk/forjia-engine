@@ -11,7 +11,7 @@ use crate::envelope::Envelope;
 use crate::files::{check_picture_path, read_bindings, read_inputs, read_scene, write_png};
 use crate::play::{PlayOptions, live, watch_devices};
 use crate::report::{
-    EVENTS_SHOWN, describe, frame_of, render_failure, status_name, unwritable_state,
+    describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
 };
 
 #[derive(Parser)]
@@ -191,7 +191,6 @@ fn play<G: Game>(
     let status = replay.status();
     let data = describe(replay.world(), status, shown)?;
     let summary = format!("{} after {} ticks", status_name(status), replay.world().tick());
-    let hidden = replay.world().events_total().saturating_sub(EVENTS_SHOWN as u64);
     let envelope = match expect.map(Status::from) {
         Some(expected) if expected != status => {
             Envelope::check_failed(format!("{summary}; expected {}", status_name(expected)), data)
@@ -199,11 +198,7 @@ fn play<G: Game>(
         }
         _ => Envelope::success(summary, data),
     };
-    Ok(if hidden > 0 {
-        envelope.with_warning(format!("{hidden} earlier event(s) are not shown"))
-    } else {
-        envelope
-    })
+    Ok(warn_of_hidden_events(envelope, replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {

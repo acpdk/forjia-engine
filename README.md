@@ -31,7 +31,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
-| `play SCENE --bindings FILE [--ticks N] [--vsync] [--fullscreen]` | Opens a window for a person to play; how the game was when it closed |
+| `play SCENE --bindings FILE [--ticks N] [--vsync] [--fullscreen]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, and which ones move while it watches |
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with

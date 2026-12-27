@@ -4,6 +4,8 @@
 //! JSON object with the fields `ok`, `summary`, `data`, `warnings` and `next`, and exits with 0
 //! (ok), 1 (the check failed), 2 (bad input) or 3 (a graphics driver or a screen is missing).
 
+#![forbid(unsafe_code)]
+
 mod commands;
 mod envelope;
 mod files;

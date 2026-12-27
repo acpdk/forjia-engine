@@ -34,7 +34,7 @@ pub struct Device {
 
 /// SDL only reports a device while it is open, so these are kept until it is unplugged.
 pub(crate) enum OpenDevice {
-    Gamepad(Gamepad),
+    Gamepad(Gamepad, String),
     Numbered(Joystick, DeviceKind),
     Refused(DeviceKind, String),
 }
@@ -47,7 +47,10 @@ impl OpenDevice {
     ) -> Self {
         let kind = kind_of(gamepads, id);
         let opened = if kind == DeviceKind::Gamepad {
-            gamepads.open(id).map(Self::Gamepad).map_err(|error| error.to_string())
+            // Sdl3 panics on a gamepad name that is not UTF-8; for a joystick it replaces the bytes.
+            let name = joysticks.open(id).map(|joystick| joystick.name()).unwrap_or_default();
+            let pad = gamepads.open(id).map_err(|error| error.to_string());
+            pad.map(|pad| Self::Gamepad(pad, name))
         } else {
             let joystick = joysticks.open(id).map_err(|error| error.to_string());
             joystick.map(|joystick| Self::Numbered(joystick, kind))
@@ -60,15 +63,14 @@ impl OpenDevice {
         match self {
             Self::Numbered(_, DeviceKind::Wheel) => Some("wheel"),
             Self::Numbered(..) => Some("joystick"),
-            Self::Gamepad(_) | Self::Refused(..) => None,
+            Self::Gamepad(..) | Self::Refused(..) => None,
         }
     }
 
     pub(crate) fn describe(&self) -> Device {
         let (name, kind, controls, problem) = match self {
-            Self::Gamepad(pad) => {
-                let name = pad.name().unwrap_or_default();
-                (name, DeviceKind::Gamepad, gamepad_controls(pad), None)
+            Self::Gamepad(pad, name) => {
+                (name.clone(), DeviceKind::Gamepad, gamepad_controls(pad), None)
             }
             Self::Numbered(joystick, kind) => {
                 let device = self.numbered_name().unwrap_or_default();
@@ -103,7 +105,7 @@ fn gamepad_controls(pad: &Gamepad) -> Vec<Control> {
 }
 
 fn numbered_controls(joystick: &Joystick, device: &str) -> Vec<Control> {
-    let indices = |count: u32| 0..u8::try_from(count).unwrap_or(u8::MAX);
+    let indices = |count: u32| (0..=u8::MAX).zip(0..count).map(|(index, _)| index);
     let axes = indices(joystick.num_axes()).map(|it| Control::numbered(device, "axis", it));
     let buttons = indices(joystick.num_buttons()).map(|it| Control::numbered(device, "button", it));
     let hats = indices(joystick.num_hats()).flat_map(|it| Control::hat(device, it));

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+const FIND_WINDOW: [&str; 5] = ["search", "--sync", "--onlyvisible", "--name", "^minimal$"];
 const HALF_A_SECOND: Duration = Duration::from_millis(500);
 
 fn play(extra: &[&str]) -> Child {
@@ -21,8 +22,7 @@ fn play(extra: &[&str]) -> Child {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let window = ["search", "--sync", "--onlyvisible", "--name", "^minimal$"];
-    xdotool(&[&window[..], &["windowfocus", "--sync"]].concat());
+    xdotool(&[&FIND_WINDOW[..], &["windowfocus", "--sync"]].concat());
     game
 }
 
@@ -39,7 +39,7 @@ fn answer_of(game: Child) -> Value {
 
 #[test]
 #[ignore = "needs a screen and xdotool; scripts/ci.sh runs it"]
-fn a_person_plays_with_the_keyboard_and_closes_the_window() {
+fn a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal() {
     // Two seconds to the right reach the first coin; without the key nothing is collected.
     let game = play(&["--ticks", "480"]);
     xdotool(&["keydown", "d"]);
@@ -48,6 +48,11 @@ fn a_person_plays_with_the_keyboard_and_closes_the_window() {
     let answer = answer_of(game);
     assert_eq!(answer["data"]["events"][0]["kind"], "coin_collected", "{answer}");
     assert!(answer["data"]["frames_shown"].as_u64().unwrap() > 0);
+
+    let game = play(&[]);
+    thread::sleep(HALF_A_SECOND);
+    xdotool(&["key", "Escape"]);
+    assert_eq!(answer_of(game)["data"]["status"], "playing");
 
     let game = play(&[]);
     thread::sleep(HALF_A_SECOND);

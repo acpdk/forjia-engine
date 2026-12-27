@@ -1,13 +1,17 @@
-//! Text formats of the engine: scenes, input logs, control bindings and the diagnostics that explain a mistake.
+//! Text formats of the engine: scenes, input logs, control bindings and the diagnostics
+//! that explain a mistake.
+
+#![forbid(unsafe_code)]
 
 mod bindings;
 mod diagnostic;
 mod input;
 mod parse;
 mod scene;
+mod unique;
 
-pub use bindings::{AxisBinding, Bindings, unknown_control};
-pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS};
+pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
+pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
 };

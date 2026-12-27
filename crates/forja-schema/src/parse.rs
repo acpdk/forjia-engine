@@ -61,7 +61,7 @@ fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnosti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputSpan, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS};
+    use crate::{InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS};
     use serde_json::{Value, json};
 
     fn scene() -> Value {
@@ -207,6 +207,38 @@ mod tests {
         let steer: Vec<_> = (0..6).map(|tick| log.at(tick).axes.get("steer").copied()).collect();
         assert_eq!(steer, [None, None, Some(0.5), Some(-1.0), Some(-1.0), None]);
         assert!(log.at(4).actions.contains("jump") && log.at(5).actions.is_empty());
+    }
+
+    #[test]
+    fn explains_a_mistake_inside_an_axis_binding() {
+        let message = |binding: Value| {
+            let text = json!({"format": 1, "axes": {"steer": [binding]}}).to_string();
+            parse_bindings(&text, &controls()).unwrap_err().remove(0).message
+        };
+        let misspelled = message(json!({"source": "mouse:x", "deadzon": 0}));
+        assert!(misspelled.contains("unknown field `deadzon`"), "{misspelled}");
+        for mixed in [
+            json!({}),
+            json!({"negative": "key:a"}),
+            json!({"source": "mouse:x", "negative": "key:a", "positive": "key:d"}),
+            json!({"negative": "key:a", "positive": "key:d", "scale": 2}),
+        ] {
+            assert!(message(mixed).contains("or only `negative` and `positive`"));
+        }
+    }
+
+    #[test]
+    fn refuses_repeated_names_and_too_many_controls() {
+        let text = r#"{"format": 1, "actions": {"jump": ["key:a"], "jump": ["key:b"]}}"#;
+        let found = parse_bindings(text, &controls()).unwrap_err();
+        assert!(found[0].message.contains("duplicate name `jump`"), "{found:?}");
+        let actions = |count| json!({"format": 1, "actions": {"jump": vec!["key:a"; count]}});
+        let codes = |count| -> Vec<_> {
+            let found = parse_bindings(&actions(count).to_string(), &controls()).unwrap_err();
+            found.iter().map(|found| found.code).collect()
+        };
+        assert_eq!(codes(MAX_CONTROLS), ["unbound"]);
+        assert_eq!(codes(MAX_CONTROLS + 1), ["too_many_controls"]);
     }
 
     #[test]

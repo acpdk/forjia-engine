@@ -31,7 +31,7 @@ game only use `forja-core` and `forja-schema`; wgpu and SDL are linked by the co
 | `play` reads the devices right before each tick, and draws on another thread | A slow picture never delays the input or the rules. An older picture that was not drawn in time is dropped |
 | The screen is not waited for unless `--vsync` | It shows each picture sooner; the picture may tear |
 | Pictures show the last tick, without smoothing between two | Smoothing would show the past |
-| A press shorter than a tick holds its action for one tick | No press is lost |
+| A press shorter than a tick holds its action for one tick | A quick press is not lost; two presses within one tick count as one |
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |

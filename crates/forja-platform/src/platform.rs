@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use sdl3::event::Event;
 use sdl3::joystick::{HatState, JoystickId};
+use sdl3::keyboard::Scancode;
 use sdl3::mouse::MouseWheelDirection;
 use sdl3::video::Window;
 use sdl3::{EventPump, GamepadSubsystem, JoystickSubsystem, Sdl};
@@ -42,6 +43,8 @@ pub struct WindowOptions {
     pub fullscreen: bool,
     /// Hide the pointer and report how far the mouse travels instead of where it is.
     pub capture_mouse: bool,
+    /// Close the window with the Escape key.
+    pub close_on_escape: bool,
 }
 
 /// SDL with every device open. It must stay on the thread that starts the program.
@@ -53,6 +56,7 @@ pub struct Platform {
     devices: BTreeMap<u32, OpenDevice>,
     controls: ControlState,
     window: Option<&'static Window>,
+    close_on_escape: bool,
     is_closing: bool,
 }
 
@@ -74,6 +78,7 @@ impl Platform {
             devices: BTreeMap::new(),
             controls: ControlState::default(),
             window: None,
+            close_on_escape: false,
             is_closing: false,
         };
         platform.poll();
@@ -89,6 +94,11 @@ impl Platform {
             return Err(PlatformError("the window is already open".to_string()));
         }
         let video = self.sdl.video().map_err(failure)?;
+        // Sdl3 panics when it is asked for the handles of the other drivers.
+        let driver = video.current_video_driver();
+        if cfg!(all(unix, not(target_vendor = "apple"))) && !["x11", "wayland"].contains(&driver) {
+            return Err(PlatformError(format!("SDL's `{driver}` driver has no window to draw in")));
+        }
         let mut builder = video.window(&options.title, options.size.0, options.size.1);
         builder.resizable().high_pixel_density();
         if options.fullscreen {
@@ -96,6 +106,7 @@ impl Platform {
         }
         let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
         self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
+        self.close_on_escape = options.close_on_escape;
         self.window = Some(window);
         SurfaceHandle::new(window).map_err(failure)
     }
@@ -144,6 +155,7 @@ impl Platform {
                 self.controls.remove_device(which.raw());
             }
             Event::KeyDown { scancode: Some(key), repeat: false, .. } => {
+                self.is_closing |= self.close_on_escape && key == Scancode::Escape;
                 self.controls.press(KEYBOARD_AND_MOUSE, Control::key(key), true);
             }
             Event::KeyUp { scancode: Some(key), .. } => {
@@ -169,9 +181,11 @@ impl Platform {
                 self.controls.push(mouse_x, xrel);
                 self.controls.push(mouse_y, yrel);
             }
-            Event::MouseWheel { y, direction, .. } => {
+            Event::MouseWheel { integer_y, direction, .. } => {
+                // Whole notches: SDL adds up the fractions that fine wheels send.
                 let is_flipped = direction == MouseWheelDirection::Flipped;
-                self.controls.push(scroll, if is_flipped { -y } else { y });
+                let notches = integer_y as f32;
+                self.controls.push(scroll, if is_flipped { -notches } else { notches });
             }
             Event::MouseButtonDown { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, true),
             Event::MouseButtonUp { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, false),

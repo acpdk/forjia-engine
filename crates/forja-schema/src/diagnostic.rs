@@ -44,7 +44,7 @@ fn shorten(mut text: String) -> String {
 }
 
 /// Keeps the first [`MAX_DIAGNOSTICS`] and says how many are left out.
-pub(crate) fn limit(found: &mut Vec<Diagnostic>) {
+pub fn limit(found: &mut Vec<Diagnostic>) {
     let hidden = found.len().saturating_sub(MAX_DIAGNOSTICS);
     if hidden > 0 {
         found.truncate(MAX_DIAGNOSTICS);

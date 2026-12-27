@@ -1,4 +1,8 @@
-use forja_schema::{AxisBinding, Bindings, Diagnostic, InputFrame, MAX_AXIS, unknown_control};
+use forja_schema::{
+    AxisBinding, Bindings, Diagnostic, InputFrame, MAX_AXIS, limit, unknown_control,
+};
+
+use sdl3::keyboard::Scancode;
 
 use crate::control::Shape;
 use crate::{Control, ControlState};
@@ -56,11 +60,21 @@ impl ControlMap {
             (name.clone(), sources.collect())
         });
         let axes = axes.collect();
+        limit(&mut found);
         if found.is_empty() { Ok(Self { actions, axes }) } else { Err(found) }
     }
 
     /// Whether the game follows the movement of the mouse, so that the window should capture it.
     pub fn uses_mouse_motion(&self) -> bool {
+        self.controls().any(Control::is_mouse_motion)
+    }
+
+    /// Whether the game uses the Escape key, which otherwise closes the window.
+    pub fn uses_escape(&self) -> bool {
+        self.controls().any(|control| *control == Control::key(Scancode::Escape))
+    }
+
+    fn controls(&self) -> impl Iterator<Item = &Control> {
         let holds = self.actions.iter().flat_map(|(_, holds)| holds.iter().map(Hold::control));
         let sources = self.axes.iter().flat_map(|(_, sources)| sources);
         let axes = sources.flat_map(|source| match source {
@@ -69,14 +83,14 @@ impl ControlMap {
             }
             AxisSource::Analog { control, .. } => vec![control],
         });
-        holds.chain(axes).any(Control::is_mouse_motion)
+        holds.chain(axes)
     }
 
     /// What the player does in this tick. Presses and mouse travel start from zero for the next.
     pub fn read(&self, state: &mut ControlState) -> InputFrame {
         let held = self.actions.iter().filter(|(_, holds)| holds.iter().any(|it| it.is_on(state)));
         let axes = self.axes.iter().filter_map(|(name, sources)| {
-            let values = sources.iter().map(|source| source.value(state));
+            let values = sources.iter().flat_map(|source| source.values(state));
             let value = values.max_by(|a, b| a.abs().total_cmp(&b.abs()))?;
             (value != 0.0).then(|| (name.clone(), value.clamp(-MAX_AXIS, MAX_AXIS)))
         });
@@ -118,9 +132,7 @@ impl Hold {
     fn is_on(&self, state: &ControlState) -> bool {
         match self {
             Self::Switch(control) => state.is_down(control),
-            Self::Push { control, sign } => {
-                state.value(control).is_some_and(|value| value * sign > HOLD_THRESHOLD)
-            }
+            Self::Push { control, sign } => state.passed(control, *sign, HOLD_THRESHOLD),
         }
     }
 }
@@ -146,22 +158,21 @@ impl AxisSource {
         }
     }
 
-    fn value(&self, state: &ControlState) -> f32 {
+    /// The value on each device, so that a pedal at rest never hides another one.
+    fn values(&self, state: &ControlState) -> Vec<f32> {
         match self {
             Self::Pair { negative, positive } => {
-                f32::from(u8::from(positive.is_on(state)))
-                    - f32::from(u8::from(negative.is_on(state)))
+                let [negative, positive] =
+                    [negative, positive].map(|hold| f32::from(u8::from(hold.is_on(state))));
+                vec![positive - negative]
             }
             Self::Analog { control, invert, pedal, deadzone, scale } => {
-                // A control that has not moved yet is at rest, whichever end a pedal rests at.
-                let Some(mut value) = state.value(control) else { return 0.0 };
-                if *invert {
-                    value = -value;
-                }
-                if *pedal {
-                    value = f32::midpoint(value, 1.0);
-                }
-                past_deadzone(value, *deadzone) * scale
+                let read = |value: f32| {
+                    let value = if *invert { -value } else { value };
+                    let value = if *pedal { f32::midpoint(value, 1.0) } else { value };
+                    past_deadzone(value, *deadzone) * scale
+                };
+                state.values(control).map(read).collect()
             }
         }
     }

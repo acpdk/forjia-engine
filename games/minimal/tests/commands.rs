@@ -66,6 +66,17 @@ fn play_checks_its_files_and_says_when_there_is_no_screen() {
 }
 
 #[test]
+fn a_screen_system_without_windows_gives_an_answer() {
+    let output = Command::new(env!("CARGO_BIN_EXE_minimal"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["play", SCENE, "--bindings", BINDINGS, "--ticks", "1"])
+        .env("SDL_VIDEO_DRIVER", "dummy")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+}
+
+#[test]
 fn devices_answers_without_a_screen() {
     let (code, answer) = run(&["devices"]);
     assert_eq!(code, 0);

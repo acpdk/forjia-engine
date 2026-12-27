@@ -3,6 +3,8 @@
 //! Rules of a game run once per tick and only through [`World`]. They never read the clock, files
 //! or the screen, so a game can be repeated, compared tick by tick and tested without a window.
 
+#![forbid(unsafe_code)]
+
 mod simulation;
 mod world;
 

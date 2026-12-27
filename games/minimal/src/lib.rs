@@ -1,5 +1,7 @@
 //! Collect every coin before the guard, who wanders at random, touches you.
 
+#![forbid(unsafe_code)]
+
 use forja_core::{Game, Input, Status, Vec3, World};
 use forja_schema::{Diagnostic, Scene};
 use serde::Serialize;

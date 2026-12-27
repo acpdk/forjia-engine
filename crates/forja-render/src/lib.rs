@@ -1,6 +1,8 @@
 //! Draws a frame in a window or without one. No other crate names wgpu, so that updating it stays
 //! here.
 
+#![forbid(unsafe_code)]
+
 mod error;
 mod frame;
 mod painter;

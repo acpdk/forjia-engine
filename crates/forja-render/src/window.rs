@@ -7,9 +7,12 @@ use crate::{Frame, RenderError};
 /// Pictures that may wait for the screen. One is the least, so the newest picture shows soonest.
 const PICTURES_WAITING: u32 = 1;
 
+type OpenSurface = Box<dyn Fn() -> Result<wgpu::Surface<'static>, RenderError> + Send>;
+
 /// Draws in a window. It may move to another thread after it is opened.
 pub struct WindowRenderer {
     painter: Painter,
+    open_surface: OpenSurface,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
 }
@@ -23,11 +26,17 @@ impl WindowRenderer {
     /// refuses to start.
     pub fn new<W>(window: W, wait_for_screen: bool) -> Result<Self, RenderError>
     where
-        W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
+        W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Clone + Send + Sync + 'static,
     {
         let instance = wgpu::Instance::default();
-        let target = wgpu::SurfaceTarget::DisplayAndWindow(Box::new(window));
-        let surface = instance.create_surface(target).map_err(gpu)?;
+        let source = instance.clone();
+        let open_surface: OpenSurface = Box::new(move || {
+            let target = wgpu::SurfaceTarget::DisplayAndWindow(Box::new(window.clone()));
+            let failure =
+                |error: wgpu::CreateSurfaceError| RenderError::NoAdapter(error.to_string());
+            source.create_surface(target).map_err(failure)
+        });
+        let surface = open_surface()?;
         let format_for = |adapter: &wgpu::Adapter| {
             let formats = surface.get_capabilities(adapter).formats;
             let srgb = formats.iter().find(|format| format.remove_srgb_suffix() != **format);
@@ -45,7 +54,7 @@ impl WindowRenderer {
         } else {
             wgpu::PresentMode::AutoNoVsync
         };
-        Ok(Self { painter, surface, config })
+        Ok(Self { painter, open_surface, surface, config })
     }
 
     /// Shows `frame`. `size` is the window in pixels. Returns false when the window cannot show
@@ -74,7 +83,12 @@ impl WindowRenderer {
         let texture = match self.surface.get_current_texture() {
             Current::Success(texture) | Current::Suboptimal(texture) => texture,
             Current::Timeout | Current::Occluded => return Ok(false),
-            Current::Outdated | Current::Lost => {
+            Current::Lost => {
+                self.surface = (self.open_surface)()?;
+                self.surface.configure(&self.painter.device, &self.config);
+                return Ok(false);
+            }
+            Current::Outdated => {
                 self.surface.configure(&self.painter.device, &self.config);
                 return Ok(false);
             }
