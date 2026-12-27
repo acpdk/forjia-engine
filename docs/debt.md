@@ -18,7 +18,7 @@
 | E15 | A ball or capsule costs about 15 times more to draw than a box with the software driver: 10,000 balls take half a second at 640x360 in a development build | They have no index buffer | Low | 0.3 |
 | E16 | Sound is only tested with SDL's simulated speakers, and by hand with PipeWire and a virtual device on Linux; the delay until it leaves real speakers is not measured | No sound card in CI | High | 0.2 |
 | E17 | Music is whole in memory: 23 MB per minute at 48 kHz, and a compressed file is decoded before its length is checked | It never waits for the disk; 1,200 seconds of sound are accepted | Medium | 0.3 |
-| E18 | No sound that lasts and changes with the game, such as an engine, no groups of volume (music, effects) for the player, and no echo | One sound per event covers the example | Medium | 0.2 |
+| E18 | No echo, and a sound does not get higher when its entity comes closer (Doppler) unless the rules change its value | Events, loops and music come first | Medium | 0.3 |
 | E19 | Position is only left, right and distance; headphones do not tell front from back | It needs a filter shaped like a head (HRTF) and its measurements | Medium | 0.3 |
 | E20 | Speakers connected after a game that started without any are not used | SDL only moves sound that is already playing | Low | 0.3 |
 | E21 | A tick in which thousands of entities hit each other for the first time takes several times longer than the others: 4.4 ms with 1,000 in 3D and 76 ms with 10,000, on one core of a server | One thread keeps the result the same everywhere | Medium | 0.3 |
@@ -45,3 +45,7 @@
 | E49 | Particles follow their entity instead of staying behind, go through things, are round without an image, receive no light and cast no shadow; they are drawn over every see-through model | Their place is computed from the tick alone, which needs no memory and makes each picture the same | Medium | 0.3 |
 | E39 | Sprites have no half transparent pixels, and in pixel art the edges of a 3D model or a shape that moves change from one picture to the next | Only flat images are moved to a whole pixel | Low | When a game needs it |
 | E40 | A palette of 256 colours compares each pixel with all of them: 58 thousand pixels at 320 x 180, a million at the largest size | It is one short pass; not measured on a phone | Low | 0.3 |
+| E43 | The volumes of music and effects are chosen when the game starts, not during it | There is no menu yet to change them in | Low | 0.3 |
+| E44 | A loop that plays faster than it was recorded may add faint high tones that are not in the file | Kira reads between samples with four of them and no filter; layers near the values of the game avoid it | Low | 0.3 |
+| E45 | Loops were only heard as numbers in tests: no recording of a real engine was tried | None in the repository | Medium | When a game needs it |
+| E46 | Between two layers of a loop the volume can drop or rise by several decibels, depending on when each started | Both have the same height there, so their waves add or cancel; the recordings are not kept in step | Medium | 0.3 |

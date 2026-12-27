@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use forja_audio::{CHANNELS, Mixer};
+use forja_audio::{CHANNELS, MAX_LOOP_VOICES, Mixer, Volumes};
 use forja_core::World;
 use forja_platform::{Platform, PlatformError, Playback, SoundOutput};
-use forja_schema::SOUND_RATE;
+use forja_schema::{SOUND_RATE, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -37,9 +37,10 @@ impl LiveSound {
     pub(crate) fn open(
         platform: &Platform,
         sounds: &str,
+        volumes: Volumes,
         buffer_frames: u32,
     ) -> Result<Self, Envelope> {
-        let (mixer, mut voices) = Mixer::new(read_sounds(sounds)?);
+        let (mixer, mut voices) = Mixer::new(read_sounds(sounds)?, volumes);
         let without = |error: PlatformError| Self::Silent { reason: Some(error.to_string()) };
         let speakers = match platform.speakers(buffer_frames) {
             Ok(speakers) => speakers,
@@ -64,6 +65,18 @@ impl LiveSound {
     pub(crate) fn play_events<S: Serialize>(&mut self, world: &World<S>) {
         if let Self::Playing { mixer, .. } = self {
             play_new_events(mixer, world);
+        }
+    }
+
+    /// Makes `loops` the sounds that last.
+    pub(crate) fn set_loops<S: Serialize>(
+        &mut self,
+        loops: &[SoundLoop],
+        world: &World<S>,
+        tick_seconds: f32,
+    ) {
+        if let Self::Playing { mixer, .. } = self {
+            set_loops(mixer, loops, world, tick_seconds);
         }
     }
 
@@ -97,7 +110,7 @@ impl LiveSound {
                 let late = (late > 0).then(|| {
                     format!("the sound was late {late} time(s); try a larger --sound-buffer")
                 });
-                late.into_iter().chain(warn_of_dropped(mixer)).collect()
+                late.into_iter().chain(warnings_of_limits(mixer)).collect()
             }
         }
     }
@@ -121,22 +134,42 @@ pub(crate) fn play_new_events<S: Serialize>(mixer: &mut Mixer, world: &World<S>)
     }
 }
 
+/// Makes `loops` the sounds that last, each at the place of its entity.
+pub(crate) fn set_loops<S: Serialize>(
+    mixer: &mut Mixer,
+    loops: &[SoundLoop],
+    world: &World<S>,
+    tick_seconds: f32,
+) {
+    let position_of = |id: &str| world.bodies.get(id).map(|body| body.position.into());
+    mixer.set_loops(loops, position_of, &world.camera, tick_seconds);
+}
+
 pub(crate) fn describe_mix(mixer: &Mixer) -> Value {
     json!({
         "played": mixer.played(),
+        "loops_heard_ticks": mixer.loops_heard(),
         "dropped": mixer.dropped(),
         "limited_db": mixer.limited_db(),
     })
 }
 
-pub(crate) fn warn_of_dropped(mixer: &Mixer) -> Option<String> {
-    let dropped = mixer.dropped();
-    (dropped > 0).then(|| {
+/// What was not heard because there was too much at once.
+pub(crate) fn warnings_of_limits(mixer: &Mixer) -> impl Iterator<Item = String> {
+    let (dropped, loops) = (mixer.dropped(), mixer.most_loop_voices());
+    let dropped = (dropped > 0).then(|| {
         format!(
             "{dropped} sound(s) were not heard: {} were already playing",
             forja_audio::MAX_VOICES
         )
-    })
+    });
+    let loops = (loops > MAX_LOOP_VOICES).then(|| {
+        format!(
+            "only the {MAX_LOOP_VOICES} loudest recordings of loops were heard of {loops}; a \
+             `fade` leaves out the far ones"
+        )
+    });
+    dropped.into_iter().chain(loops)
 }
 
 #[cfg(test)]

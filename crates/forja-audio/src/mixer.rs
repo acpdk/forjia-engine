@@ -2,18 +2,20 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use forja_schema::{Camera, SILENCE_DB, SOUND_RATE};
+use forja_schema::{Camera, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
-use kira::track::MainTrackBuilder;
+use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Capacities};
 
 use crate::SoundBank;
+use crate::bank::Cue;
 use crate::limiter::{Limiter, LowestGain};
+use crate::loops::Loops;
 use crate::place::{Placement, place};
 
 /// The mix is stereo: each frame is a left sample and a right one.
 pub const CHANNELS: usize = 2;
-/// Most sounds at the same time, music included; one more is not heard.
+/// Most sounds of events at the same time; one more is not heard.
 pub const MAX_VOICES: usize = 256;
 /// Kira stops the program when all its places are taken and a sound starts just as another ends, so
 /// it gets more than are ever used.
@@ -21,11 +23,30 @@ const KIRA_CAPACITY: usize = 2 * MAX_VOICES;
 
 /// Starts the sounds of a game.
 pub struct Mixer {
-    manager: AudioManager<Handover>,
-    bank: SoundBank,
+    effects: TrackHandle,
+    pub(crate) loops: Loops,
+    cues: BTreeMap<String, Cue>,
     played: BTreeMap<String, u64>,
     dropped: u64,
     lowest_gain: Arc<LowestGain>,
+    /// The groups of sounds end with these.
+    _music: TrackHandle,
+    _manager: AudioManager<Handover>,
+}
+
+/// How loud the player wants each group, from 0 to 1. Half sounds about half as loud.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volumes {
+    /// The music.
+    pub music: f32,
+    /// Events and loops.
+    pub effects: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Self { music: 1.0, effects: 1.0 }
+    }
 }
 
 /// The sounds that are playing. It belongs to the thread that feeds the speakers.
@@ -42,19 +63,19 @@ impl Voices {
 
 impl Mixer {
     /// Prepares the mix, with the music already started.
-    pub fn new(bank: SoundBank) -> (Self, Voices) {
+    pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Voices) {
         let (limiter, lowest_gain) = Limiter::new();
-        let mut main_track = MainTrackBuilder::new().sound_capacity(KIRA_CAPACITY);
+        let mut main_track = MainTrackBuilder::new().sound_capacity(0);
         main_track.add_built_effect(Box::new(limiter));
-        let unused = Capacities {
-            sub_track_capacity: 0,
+        let capacities = Capacities {
+            sub_track_capacity: 2,
             send_track_capacity: 0,
             clock_capacity: 0,
             modulator_capacity: 0,
             listener_capacity: 0,
         };
         let settings = AudioManagerSettings {
-            capacities: unused,
+            capacities,
             main_track_builder: main_track,
             ..AudioManagerSettings::default()
         };
@@ -65,18 +86,38 @@ impl Mixer {
             },
             Err(never) => match never {},
         };
+        let music_track = TrackBuilder::new().sound_capacity(1).volume(decibels(volumes.music));
+        let effects_track = TrackBuilder::new()
+            .sound_capacity(KIRA_CAPACITY)
+            .sub_track_capacity(1)
+            .volume(decibels(volumes.effects));
+        let tracks = (manager.add_sub_track(music_track), manager.add_sub_track(effects_track));
+        let (Ok(mut music), Ok(mut effects)) = tracks else {
+            unreachable!("the capacity is enough for both tracks")
+        };
         let mut dropped = 0_u64;
-        if let Some(music) = &bank.music {
-            dropped = u64::from(manager.play(music.clone()).is_err());
+        if let Some(data) = bank.music {
+            dropped = u64::from(music.play(data).is_err());
         }
+        let loops = Loops::new(bank.loops, &mut effects);
         let played = bank.cues.keys().map(|kind| (kind.clone(), 0)).collect();
-        (Self { manager, bank, played, dropped, lowest_gain }, voices)
+        let mixer = Self {
+            effects,
+            loops,
+            cues: bank.cues,
+            played,
+            dropped,
+            lowest_gain,
+            _music: music,
+            _manager: manager,
+        };
+        (mixer, voices)
     }
 
     /// Plays the sound of an event of this `kind`, if it has one, as heard from `camera`. Without
     /// a `position` it comes from the centre.
     pub fn play(&mut self, kind: &str, position: Option<[f32; 3]>, camera: &Camera) {
-        let (Some(cue), Some(times)) = (self.bank.cues.get(kind), self.played.get_mut(kind)) else {
+        let (Some(cue), Some(times)) = (self.cues.get(kind), self.played.get_mut(kind)) else {
             return;
         };
         let turn = times.checked_rem(cue.variants.len() as u64).unwrap_or(0) as usize;
@@ -87,10 +128,33 @@ impl Mixer {
         let Some(sound) = cue.variants.get(turn).filter(|_| volume_db > SILENCE_DB) else {
             return;
         };
-        let is_full = self.manager.main_track().num_sounds() >= MAX_VOICES;
-        if is_full || self.manager.play(sound.volume(volume_db).panning(pan)).is_err() {
+        let is_full = self.effects.num_sounds() >= MAX_VOICES;
+        if is_full || self.effects.play(sound.volume(volume_db).panning(pan)).is_err() {
             self.dropped = self.dropped.saturating_add(1);
         }
+    }
+
+    /// Makes `loops` the sounds that last, from now on. Each comes from the place of its entity,
+    /// which `position_of` gives. It takes the `seconds` of a tick to reach what is new.
+    pub fn set_loops(
+        &mut self,
+        loops: &[SoundLoop],
+        position_of: impl Fn(&str) -> Option<[f32; 3]>,
+        camera: &Camera,
+        seconds: f32,
+    ) {
+        self.loops.set(loops, position_of, camera, seconds);
+    }
+
+    /// For how many ticks each loop has been heard.
+    pub fn loops_heard(&self) -> &BTreeMap<String, u64> {
+        self.loops.heard()
+    }
+
+    /// Most recordings of loops wanted at once; above [`crate::MAX_LOOP_VOICES`] the quietest were
+    /// not heard.
+    pub fn most_loop_voices(&self) -> usize {
+        self.loops.most_wanted()
     }
 
     /// How many times each kind of event with a sound has happened.
@@ -107,6 +171,15 @@ impl Mixer {
     pub fn limited_db(&self) -> f32 {
         self.lowest_gain.decibels()
     }
+}
+
+/// Only 0 is silent.
+const FAINTEST_DB: f32 = SILENCE_DB + 1.0;
+
+/// Hearing follows a power of the strength: ten decibels less sound half as loud.
+fn decibels(volume: f32) -> f32 {
+    let volume = volume.clamp(0.0, 1.0);
+    if volume > 0.0 { (10.0 * volume.log2()).max(FAINTEST_DB) } else { SILENCE_DB }
 }
 
 /// Keeps what Kira made for a sound card, so that any thread or file can ask for the mix.
