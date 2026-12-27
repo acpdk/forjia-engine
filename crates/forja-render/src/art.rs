@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use forja_assets::{Model, Texture};
+use forja_assets::{Font, Model, Texture};
 use forja_schema::{Effect, Pixels, Sheet, TileMap};
 
 /// Everything a level needs to be drawn, by the names that its frames use.
@@ -14,6 +14,8 @@ pub struct Art {
     pub maps: BTreeMap<String, TileMap>,
     /// The particles.
     pub effects: BTreeMap<String, Effect>,
+    /// The fonts of the texts.
+    pub fonts: BTreeMap<String, Font>,
     /// The small picture of a pixel art level.
     pub pixels: Option<Pixels>,
 }

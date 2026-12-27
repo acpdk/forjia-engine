@@ -50,6 +50,7 @@
 | A surface does not shade itself, and shadows do not shake when the camera moves or turns | `a_surface_does_not_shade_itself`, `the_shadows_do_not_shake_when_the_camera_moves_or_turns`, `the_maps_cover_what_is_seen_from_fine_to_coarse` |
 | Fog hides boxes, models and sprites by their distance, and is thinner upwards when asked | `fog_hides_what_is_far_and_nothing_without_it`, `fog_with_a_height_is_thinner_upwards`, `fog_covers_models_and_sprites_too`, `capture_shows_what_is_around_the_things_of_the_scene` |
 | With a look, light brighter than white keeps its shape and glows evenly; without it, nothing changes | `a_look_keeps_the_shape_of_what_is_brighter_than_white`, `glow_spreads_the_light_evenly_around_bright_things` |
+| Letters are sharp, in their place and with whole pixels in pixel art, whatever was drawn before | `a_letter_is_sharp_and_in_its_place_at_any_size`, `a_text_is_beside_its_place_and_its_lines_too`, `in_pixel_art_no_pixel_of_a_letter_is_half_covered`, `letters_that_come_later_do_not_change_the_others` |
 | With a look, smooth changes of colour show no bands | `a_look_shows_smooth_changes_of_colour_without_bands` |
 | The look changes the colour, the saturation and the contrast of the picture | `a_look_changes_the_colour_of_the_picture` |
 | With a look, edges are smoothed in the place of the real edge, and pixel art keeps its pixels | `a_look_smooths_edges_and_keeps_the_rest`, `a_smooth_edge_covers_as_much_as_the_real_one` |

@@ -6,7 +6,7 @@ result as JSON. It is meant to become one of the engines of [ForjIA](https://git
 
 **State: early.** It draws boxes, balls, capsules, 3D models with textures and animations, and pixel art, moves
 things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
-It has no text yet, and ForjIA cannot use it yet. What comes next is in
+ForjIA cannot use it yet. What comes next is in
 [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
@@ -142,6 +142,25 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
+
+## Text
+
+Points, warnings and menus are `texts` over the picture, with the fonts of `fonts`:
+
+```json
+"fonts": {"title": "fonts/title.ttf"},
+"texts": {
+  "points": {"text": "Points: 0", "font": "title", "place": "top_left", "offset": [0.04, 0.04],
+             "size": 0.06, "color": [1, 1, 1], "outline": [0, 0, 0]}
+}
+```
+
+- `size` is the height of a line, and `offset` goes from `place` towards the middle. Both are shares
+  of the shorter side of the picture, so the text fits a phone and a computer. `\n` starts a line.
+- Letters are sharp at any size. In pixel art they take whole pixels of the small picture.
+- `check` says which letter a font does not have. The engine brings no font: use one whose licence
+  lets you give it with the game.
+- Rules change what it says, add texts and remove them in `world.texts`.
 
 ## Particles
 

@@ -6,10 +6,11 @@ use serde::{Deserialize, Serialize};
 use crate::effects::MAX_EFFECTS;
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
+use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::{
     Diagnostic, Effect, Emitter, EntityPhysics, Fog, Lamp, Look, ModelAnimation, Pixels,
-    ScenePhysics, Shape, Sheet, Sky, Sprite, Sun, TileMap,
+    ScenePhysics, Shape, Sheet, Sky, Sprite, Sun, Text, TileMap,
 };
 
 /// Most entities a scene may hold.
@@ -96,6 +97,24 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_EFFECTS))]
     pub effects: BTreeMap<String, Effect>,
+    /// The fonts of the texts: a name for each `.ttf` or `.otf` file, with paths like those of
+    /// `models`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_FONTS))]
+    pub fonts: BTreeMap<String, String>,
+    /// Letters over the picture, by name. The rules may change them. In the alphabetical order of
+    /// their names, the last one is on top.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_TEXTS))]
+    pub texts: BTreeMap<String, Text>,
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
@@ -266,6 +285,7 @@ impl Scene {
         self.check_sprites(&mut found);
         self.check_animations(&mut found);
         self.check_effects(&mut found);
+        self.check_texts(&mut found);
         self.check_physics(&mut found);
         found
     }

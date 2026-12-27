@@ -21,6 +21,8 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | png | Write pictures, and decode the PNG textures of models |
 | gltf | Read the description of a GLB model. Its own reader of files and its image support are not used |
 | zune-jpeg | Decode the JPEG textures of models |
+| skrifa | Read the letters of a font: the crate of Google Fonts, which Chrome uses |
+| half | Numbers of 16 bits for the texture of letters; wgpu already brings it |
 | pollster | Wait for wgpu without an async runtime |
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between

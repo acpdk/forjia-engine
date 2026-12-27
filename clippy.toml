@@ -1,7 +1,7 @@
 allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-unwrap-in-tests = true
-arithmetic-side-effects-allowed = ["forja_core::Quat", "forja_core::Vec3", "glam::Quat", "glam::Vec3"]
+arithmetic-side-effects-allowed = ["forja_core::Quat", "forja_core::Vec3", "glam::Quat", "glam::Vec2", "glam::Vec3"]
 disallowed-types = [
     { path = "std::collections::HashMap", reason = "iteration order is random; use BTreeMap" },
     { path = "std::collections::HashSet", reason = "iteration order is random; use BTreeSet" },

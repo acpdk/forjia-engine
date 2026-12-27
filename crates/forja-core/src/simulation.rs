@@ -303,6 +303,8 @@ mod tests {
             sheets: Default::default(),
             maps: Default::default(),
             effects: Default::default(),
+            fonts: Default::default(),
+            texts: Default::default(),
             physics: None,
             entities: Vec::new(),
         }

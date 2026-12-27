@@ -1,0 +1,142 @@
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::scene::{check_color, check_name};
+use crate::{Diagnostic, Scene};
+
+/// Most fonts of one scene.
+pub(crate) const MAX_FONTS: usize = 16;
+/// Most texts of one scene.
+pub(crate) const MAX_TEXTS: usize = 256;
+/// Most letters of a text of a scene.
+const MAX_LETTERS: usize = 2_000;
+/// Largest height of a line, and largest distance from its place.
+const MAX_SHARE: f32 = 2.0;
+
+/// Letters over the picture, such as points, a warning or a menu. Nothing hides or lights them.
+///
+/// Distances and sizes are shares of the shorter side of the picture, so 0.5 is half of it.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Text {
+    /// What it says. `\n` starts another line.
+    #[schemars(length(max = MAX_LETTERS))]
+    pub text: String,
+    /// Its font, from `fonts`.
+    pub font: String,
+    /// The place of the picture where it is. Its lines are aligned to that side too.
+    pub place: TextPlace,
+    /// Distance from that place, across and then up or down, towards the middle of the picture.
+    /// In the middle it goes to the right and down.
+    #[serde(default)]
+    #[schemars(inner(range(min = -MAX_SHARE, max = MAX_SHARE)))]
+    pub offset: [f32; 2],
+    /// Height of a line, from the top of the tallest letters to the bottom of the lowest: 0.05 is
+    /// easy to read.
+    #[schemars(range(min = 0, max = MAX_SHARE))]
+    pub size: f32,
+    /// Its colour.
+    #[serde(default = "white")]
+    #[schemars(inner(range(min = 0, max = 1)))]
+    pub color: [f32; 3],
+    /// Colour of a line around each letter, so that it is read over anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(inner(inner(range(min = 0, max = 1))))]
+    pub outline: Option<[f32; 3]>,
+}
+
+/// A place of the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[allow(missing_docs, reason = "the names say it")]
+pub enum TextPlace {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Middle,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+fn white() -> [f32; 3] {
+    [1.0; 3]
+}
+
+impl TextPlace {
+    /// Where it is, from 0 to 1, to the right and down.
+    pub fn shares(self) -> [f32; 2] {
+        let across = match self {
+            Self::TopLeft | Self::Left | Self::BottomLeft => 0.0,
+            Self::Top | Self::Middle | Self::Bottom => 0.5,
+            Self::TopRight | Self::Right | Self::BottomRight => 1.0,
+        };
+        let down = match self {
+            Self::TopLeft | Self::Top | Self::TopRight => 0.0,
+            Self::Left | Self::Middle | Self::Right => 0.5,
+            Self::BottomLeft | Self::Bottom | Self::BottomRight => 1.0,
+        };
+        [across, down]
+    }
+}
+
+impl Scene {
+    pub(crate) fn check_texts(&self, found: &mut Vec<Diagnostic>) {
+        let counts =
+            [("fonts", self.fonts.len(), MAX_FONTS), ("texts", self.texts.len(), MAX_TEXTS)];
+        for (field, count, most) in counts {
+            if count > most {
+                found.push(Diagnostic::new(
+                    "too_many_texts",
+                    field,
+                    format!("{count} {field}, the limit is {most}"),
+                    "Keep only the ones this level uses.",
+                ));
+                return;
+            }
+        }
+        self.fonts.keys().for_each(|name| check_name("fonts", name, found));
+        for (name, text) in &self.texts {
+            check_name("texts", name, found);
+            text.validate(&format!("texts.{name}"), &self.fonts, found);
+        }
+    }
+}
+
+impl Text {
+    fn validate(&self, path: &str, fonts: &BTreeMap<String, String>, found: &mut Vec<Diagnostic>) {
+        check_color(&format!("{path}.color"), self.color, found);
+        check_color(&format!("{path}.outline"), self.outline.unwrap_or_default(), found);
+        if !fonts.contains_key(&self.font) {
+            found.push(Diagnostic::new(
+                "unknown_font",
+                format!("{path}.font"),
+                format!("`fonts` has no `{}`", self.font),
+                "Add it to `fonts` with its file, or use a name from there.",
+            ));
+        }
+        let letters = self.text.chars().count();
+        if letters > MAX_LETTERS {
+            found.push(Diagnostic::new(
+                "text_too_long",
+                format!("{path}.text"),
+                format!("{letters} letters, the limit is {MAX_LETTERS}"),
+                "Show less at once.",
+            ));
+        }
+        let is_good = self.size > 0.0 && self.size <= MAX_SHARE;
+        if !is_good || !self.offset.iter().all(|it| it.abs() <= MAX_SHARE) {
+            let field = if is_good { "offset" } else { "size" };
+            found.push(Diagnostic::new(
+                "bad_text",
+                format!("{path}.{field}"),
+                format!("`size` goes above 0 and up to {MAX_SHARE}, `offset` from -{MAX_SHARE} to {MAX_SHARE}"),
+                "Use shares of the shorter side of the picture, such as 0.05.",
+            ));
+        }
+    }
+}

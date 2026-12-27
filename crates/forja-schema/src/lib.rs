@@ -20,6 +20,7 @@ mod sound_loop;
 mod sounds;
 mod sprites;
 mod sun;
+mod text;
 mod touch;
 mod unique;
 
@@ -55,6 +56,7 @@ pub use sprites::{
     MAX_SHEETS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
 };
 pub use sun::Sun;
+pub use text::{Text, TextPlace};
 pub use touch::{Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchMark};
 
 /// Version of the scene and input log formats this engine reads.

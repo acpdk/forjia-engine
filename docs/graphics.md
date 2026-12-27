@@ -66,7 +66,7 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Simple fog (done) | Thicker with distance, and thinner upwards, computed exactly for each pixel | It needs no more passes; the fog of step 3 is lit |
 | Edges (done) | One pass over the finished picture, as FXAA 3.11 of NVIDIA [19] | It is cheap, works with any way of drawing, and one picture alone is already smooth, so that `capture` shows what the player sees |
 | Edges in movement, and size | Temporal smoothing and enlargement, starting from Arm ASR | MIT licence, made from FSR 2 for phones [4]. It has to be translated to WGSL |
-| Text and icons | Distance fields | Valve's method: one small texture stays sharp at any size [11] |
+| Text (done; icons are not) | Distance fields | Valve's method: one small texture stays sharp at any size [11]. Each letter is 128 pixels a side and is made when it is first seen, from the exact outline |
 | Drawn look, as an option | Light passed through a small table of colours, and a bright edge on the figures | Team Fortress 2 uses it so that a player tells each figure at a glance [12]. It needs less detailed models than realism |
 
 ## Step 3: advanced level
