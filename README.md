@@ -188,8 +188,8 @@ shows its middle.
 - Rules change what is seen with `body.sprite`: `sprite.play("walk", world.tick())` starts an animation
   unless it is already playing, and `sprite.flipped` turns it to the other side. An animation with
   `"once": true` stops at its last cell.
-- `scene.maps` says the rules where each tile is, with `TileMap::tiles`. The physics do not know the
-  tiles ([debt](docs/debt.md) E37).
+- `scene.maps` says the rules where each tile is, with `TileMap::tiles`. With [physics](#physics) the
+  tiles also collide.
 - Sprites and maps also work without `pixels`, with square pixels.
 - Limits: a small picture of 1024 pixels a side, 256 colours, 64 sheets that take 256 MB together, and
   64 maps of 1024 x 1024 tiles in a scene file of 16 MB.
@@ -246,6 +246,11 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
 - Rules write plain fields: `body.velocity` to walk or jump, `body.position` to teleport. Removing an
   entity from `world.bodies` or adding one is enough. After the rules of a tick, the physics move
   everything.
+- An entity with a `map` collides with each of its tiles that is not empty, and nothing trips where two
+  tiles meet. It must be `fixed`, or `kinematic` for a level that moves. Put what only decorates in
+  another map without `physics`, and spikes or water in one with `"sensor": true`. All the maps that
+  collide have 1,048,576 tiles together at most, also counting the empty ones, and two maps never
+  notice each other.
 - `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
   the way, such as the ground under the feet.
 - Physics look for what touches before they move things, so these answers can be one tick late.

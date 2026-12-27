@@ -345,14 +345,15 @@ mod tests {
     fn fixed_things_may_be_larger_and_only_dynamic_ones_are_fast() {
         let codes = |motion, fast, side| {
             let physics = EntityPhysics { fast, ..EntityPhysics::new(motion) };
-            let found = physics.mistakes("a", Shape::Box, [1.0, side, 1.0]);
+            let found = physics.mistakes("a", Shape::Box, [1.0, side, 1.0], None);
             found.iter().map(|found| found.code).collect::<Vec<_>>()
         };
         assert!(codes(Motion::Dynamic, true, 1_000.0).is_empty());
         assert!(codes(Motion::Fixed, false, 10_000.0).is_empty());
         assert_eq!(codes(Motion::Fixed, false, 10_001.0), ["bad_solid_size"]);
         assert_eq!(codes(Motion::Kinematic, true, 1.0), ["fast_is_for_dynamic"]);
-        let found = EntityPhysics::new(Motion::Fixed).mistakes("a", Shape::Ball, [1.0, 2.0, 1.0]);
+        let found =
+            EntityPhysics::new(Motion::Fixed).mistakes("a", Shape::Ball, [1.0, 2.0, 1.0], None);
         assert_eq!(found[0].code, "size_does_not_fit_shape");
     }
 
@@ -378,6 +379,41 @@ mod tests {
         }
         assert!(codes("dynamic", 1_000, "3d", 1.0, 0.0).is_empty(), "they only touch");
         assert!(codes("fixed", 1_000, "3d", 0.0, 0.0).is_empty());
+    }
+
+    #[test]
+    fn the_tiles_that_collide_have_limits() {
+        let codes = |side: usize, levels: usize, size: f32, motion: &str, things: &[f32]| {
+            let mut scene = scene();
+            scene["physics"] = json!({"space": "2d"});
+            scene["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8],
+                "animations": {"wall": {"cells": [0]}}}});
+            scene["maps"] = json!({"m": {"sheet": "a", "legend": {"#": "wall"},
+                "rows": vec!["#".repeat(side); side]}});
+            let level = |i: usize| {
+                json!({"id": format!("m{i}"), "position": [0, 0, 0], "size": [size, size, 1],
+                       "color": [0, 0, 0], "map": "m", "physics": {"motion": motion}})
+            };
+            let thing = |(i, width): (usize, &f32)| {
+                json!({"id": format!("e{i}"), "position": [i, 0, 0], "size": [width, 1, 1],
+                       "color": [0, 0, 0], "physics": {"motion": "dynamic"}})
+            };
+            scene["entities"] =
+                (0..levels).map(level).chain(things.iter().enumerate().map(thing)).collect();
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.iter().map(|found| found.code).collect::<Vec<_>>()
+        };
+        assert!(codes(1024, 1, 1_024.0, "fixed", &[]).is_empty(), "the largest map fits");
+        assert_eq!(codes(1024, 2, 1_024.0, "fixed", &[]), ["too_many_solid_tiles"]);
+        assert_eq!(codes(8, 1, 8.0, "dynamic", &[]), ["map_is_dynamic"]);
+        assert!(codes(8, 1, 0.08, "kinematic", &[]).is_empty());
+        assert_eq!(codes(8, 1, 0.079, "kinematic", &[]), ["bad_solid_size"]);
+        // Maps never notice each other.
+        assert!(codes(1, 1_000, 5_000.0, "kinematic", &[1.0; 100]).is_empty());
+        assert_eq!(codes(1, 1_000, 5_000.0, "kinematic", &[1.0; 101]), ["too_many_overlaps"]);
+        // Each metre of width covers 10,000 tiles.
+        assert!(codes(1024, 1, 10.24, "fixed", &[10.0]).is_empty());
+        assert_eq!(codes(1024, 1, 10.24, "fixed", &[10.0, 1.0]), ["too_many_overlaps"]);
     }
 
     #[test]

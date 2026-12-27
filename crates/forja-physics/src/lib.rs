@@ -10,8 +10,11 @@
 mod flat;
 mod full;
 mod solid;
+mod tiles;
 
-use forja_schema::{ScenePhysics, Space};
+use std::collections::BTreeMap;
+
+use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
 
 pub use solid::{Ray, RayHit, Solid};
@@ -35,12 +38,17 @@ macro_rules! in_either_space {
 }
 
 impl Physics {
-    /// Starts with `solids` where they are, and finds which ones touch.
-    pub fn new(settings: &ScenePhysics, solids: &mut [Solid]) -> Self {
+    /// Starts with `solids` where they are, and finds which ones touch. `maps` are the ones that
+    /// they can name.
+    pub fn new(
+        settings: &ScenePhysics,
+        maps: BTreeMap<String, TileMap>,
+        solids: &mut [Solid],
+    ) -> Self {
         let gravity = Vec3::from(settings.gravity);
         Self(match settings.space {
-            Space::Flat => Engine::Flat(Box::new(flat::Engine::new(gravity, solids))),
-            Space::Full => Engine::Full(Box::new(full::Engine::new(gravity, solids))),
+            Space::Flat => Engine::Flat(Box::new(flat::Engine::new(gravity, maps, solids))),
+            Space::Full => Engine::Full(Box::new(full::Engine::new(gravity, maps, solids))),
         })
     }
 

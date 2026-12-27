@@ -36,7 +36,6 @@
 | E34 | A slow device cannot lower the resolution of the picture | Nothing needs it with these scenes | Medium | 0.3 |
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
 | E36 | A sound list can name a `.flac` file outside its folder, with `../` or a link | Models already refuse it; the shared check is missing. The file is only decoded and played | Low | 0.2 |
-| E37 | The tiles of a map do not collide: the physics see its entity as one box | The physics have boxes, balls and capsules only; rules can read the tiles | Medium | 0.3 |
 | E38 | Only 16 lamps cast shadows in one picture, and only 128 light it; when there are more, the shadow of one appears as the camera comes near. Their maps are drawn again for every picture, even if nothing moved, and their edges are equally sharp at any distance | Six maps for each lamp share one atlas of 24 MB; keeping those that do not change comes after measuring on a phone | Medium | 0.3 |
 | E41 | The shadow of something much closer to the sun than what receives it is as sharp as a near one, and its edge has steps when the camera is very close | The maps have 1024 pixels a side, which fits in phones | Low | 0.3 |
 | E42 | The fog has one colour: the sun does not light it, it makes no rays of light, and the background is not covered. Smooth changes of colour show faint bands | One exact sum for each pixel, with no more passes; the grid of cells is in the advanced level | Low | 0.3 |
@@ -53,3 +52,5 @@
 | E45 | Loops were only heard as numbers in tests: no recording of a real engine was tried | None in the repository | Medium | When a game needs it |
 | E46 | Between two layers of a loop the volume can drop or rise by several decibels, depending on when each started | Both have the same height there, so their waves add or cancel; the recordings are not kept in step | Medium | 0.3 |
 | E50 | An Android package copies its files each time it starts, keeps them twice, and is signed for tests, not in the format of the Play store | The engine reads files, not packages, and nothing is published yet | Medium | 0.3 |
+| E70 | Above 20 metres per second, what is pushed without friction against the wall of a map that changes thickness in every row falls up to a tenth slower | Rapier sweeps against each box of a map on its own | Low | When a game needs it |
+| E71 | Rules can add entities with a map, and more things inside maps, beyond the limits that `check` gives a scene | Counting them in every tick costs time | Low | 0.3 |
