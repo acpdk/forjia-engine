@@ -1,0 +1,87 @@
+use gltf::Accessor;
+use gltf::accessor::{DataType, Dimensions};
+
+use crate::AssetError;
+use crate::source::Source;
+
+/// Reads `N` numbers of each of the `count` corners. Whole numbers that stand for 0 to 1 become that.
+pub(crate) fn read_floats<const N: usize>(
+    source: &Source,
+    accessor: &Accessor<'_>,
+    count: usize,
+) -> Result<Vec<[f32; N]>, AssetError> {
+    if accessor.count() != count {
+        return Err(AssetError::broken("its corners do not all have the same data"));
+    }
+    if accessor.dimensions().multiplicity() != N {
+        return Err(AssetError::broken("a list has the wrong number of numbers for each corner"));
+    }
+    let is_float = accessor.data_type() == DataType::F32;
+    if !is_float && !accessor.normalized() {
+        return Err(AssetError::broken("a list of numbers has the wrong type"));
+    }
+    let read = |bytes: &[u8]| match (accessor.data_type(), bytes) {
+        (DataType::F32, &[a, b, c, d]) => f32::from_le_bytes([a, b, c, d]),
+        (DataType::U8, &[a]) => f32::from(a) / f32::from(u8::MAX),
+        (DataType::I8, &[a]) => (f32::from(a as i8) / f32::from(i8::MAX)).max(-1.0),
+        (DataType::U16, &[a, b]) => f32::from(u16::from_le_bytes([a, b])) / f32::from(u16::MAX),
+        (DataType::I16, &[a, b]) => {
+            (f32::from(i16::from_le_bytes([a, b])) / f32::from(i16::MAX)).max(-1.0)
+        }
+        _ => f32::NAN,
+    };
+    let elements = elements(source, accessor)?;
+    let size = accessor.data_type().size();
+    let mut values = Vec::with_capacity(count);
+    for element in elements {
+        let mut value = [0.0; N];
+        for (value, bytes) in value.iter_mut().zip(element.chunks_exact(size)) {
+            *value = read(bytes);
+        }
+        if !value.iter().all(|number| number.is_finite()) {
+            return Err(AssetError::broken("a list of numbers has one that is not a number"));
+        }
+        values.push(value);
+    }
+    Ok(values)
+}
+
+/// Reads whole numbers, for the corners of the triangles.
+pub(crate) fn read_indices(
+    source: &Source,
+    accessor: &Accessor<'_>,
+) -> Result<Vec<u32>, AssetError> {
+    if accessor.dimensions() != Dimensions::Scalar {
+        return Err(AssetError::broken("its triangles have the wrong type"));
+    }
+    let read = |bytes: &[u8]| match (accessor.data_type(), bytes) {
+        (DataType::U8, &[a]) => Ok(u32::from(a)),
+        (DataType::U16, &[a, b]) => Ok(u32::from(u16::from_le_bytes([a, b]))),
+        (DataType::U32, &[a, b, c, d]) => Ok(u32::from_le_bytes([a, b, c, d])),
+        _ => Err(AssetError::broken("its triangles have the wrong type")),
+    };
+    elements(source, accessor)?.map(read).collect()
+}
+
+/// The bytes of each element, checked to be inside the file.
+fn elements<'a>(
+    source: &'a Source,
+    accessor: &Accessor<'a>,
+) -> Result<impl Iterator<Item = &'a [u8]>, AssetError> {
+    let view = accessor.view().filter(|_| accessor.sparse().is_none()).ok_or_else(|| {
+        AssetError::new(
+            "the model has sparse data, which this engine does not read",
+            "Export it without shape keys.",
+        )
+    })?;
+    let size = accessor.size();
+    let stride = view.stride().unwrap_or(size);
+    let bytes = source.view(&view)?.get(accessor.offset()..).unwrap_or_default();
+    let last = accessor.count().checked_sub(1);
+    let end = last.and_then(|last| last.checked_mul(stride)?.checked_add(size));
+    let bytes = end
+        .and_then(|end| bytes.get(..end))
+        .filter(|_| stride >= size)
+        .ok_or_else(|| AssetError::broken("a list of numbers is longer than its data"))?;
+    Ok(bytes.chunks(stride).filter_map(move |chunk| chunk.get(..size)))
+}

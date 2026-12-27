@@ -27,6 +27,12 @@
 | `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |
 | A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
+| A damaged or hostile model never stops the program | `random_damage_never_panics`, `absurd_values_never_panic`, `refuses_damaged_data`, `a_wrong_length_in_the_header_is_damage`, `numbers_beyond_their_range_are_limited`, `reads_grey_and_jpeg_textures_and_refuses_the_rest` |
+| Above a limit a model, the models of a scene or a picture are refused, before using the memory or the time (exception: E30) | `stops_at_its_limits_before_using_the_memory`, `small_files_that_ask_for_too_much_are_refused_at_once`, `all_the_models_of_a_scene_share_the_limits`, `a_picture_with_too_many_triangles_is_refused` |
+| A scene cannot open a model outside its folder, and a model cannot open another file | `only_opens_files_inside_the_folder`, `a_link_does_not_lead_out_of_the_folder`, `refuses_what_it_cannot_show_right` |
+| Models are drawn with their colours, textures, relief, light and transparency, turned and at the size of their entity | `a_texture_is_not_turned_and_keeps_its_exact_colours`, `a_model_fits_centred_in_its_box_without_changing_its_proportions`, `relief_is_the_same_as_a_leaning_surface_on_both_sides`, `every_texture_and_number_of_a_material_counts`, `textures_repeat_mirror_or_stop_at_their_edges`, `transparency_is_ignored_cut_or_mixed_as_the_material_says`, `a_far_texture_shows_the_average_of_its_colours`, `hidden_colours_do_not_darken_the_edges` |
+| A mistake in a model is reported with its name in the scene, and what the engine leaves out is listed | `check_describes_each_model_and_says_which_file_is_wrong`, `says_what_it_leaves_out` |
+| A model never changes how the game plays | `check_describes_each_model_and_says_which_file_is_wrong` |
 | Items are drawn turned and with their shape | `turns_items_counter_clockwise`, `balls_and_capsules_are_round`, `light_follows_a_turned_box`, `boxes_and_balls_share_a_picture`, `a_ball_shows_its_front_from_above_and_below`, `turns_around_x_then_y_then_z_of_the_level` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 

@@ -1,5 +1,5 @@
 use forja_core::{Status, World};
-use forja_render::{Frame, Item, RenderError};
+use forja_render::{Frame, Item, PlacedModel, RenderError};
 use forja_schema::Forces;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -44,14 +44,21 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
 
 /// What the camera sees now.
 pub(crate) fn frame_of<S>(world: &World<S>) -> Frame {
-    let items = world.bodies.values().map(|body| Item {
-        shape: body.shape,
-        position: body.position.into(),
-        rotation: body.rotation.to_array(),
-        size: body.size.into(),
-        color: body.color,
-    });
-    Frame { background: world.background, camera: world.camera.clone(), items: items.collect() }
+    let (mut items, mut models) = (Vec::new(), Vec::new());
+    for body in world.bodies.values() {
+        let item = Item {
+            shape: body.shape,
+            position: body.position.into(),
+            rotation: body.rotation.to_array(),
+            size: body.size.into(),
+            color: body.color,
+        };
+        match body.model.clone() {
+            Some(model) => models.push(PlacedModel { model, item }),
+            None => items.push(item),
+        }
+    }
+    Frame { background: world.background, camera: world.camera.clone(), items, models }
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {
@@ -73,7 +80,9 @@ pub(crate) fn render_failure(error: RenderError) -> Envelope {
             summary,
             "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers.",
         ),
-        RenderError::BadSize(..) => Envelope::bad_input(summary, Value::Null),
+        RenderError::BadSize(..) | RenderError::TooMuch => {
+            Envelope::bad_input(summary, Value::Null)
+        }
         RenderError::Gpu(_) => Envelope::check_failed(summary, Value::Null),
     }
 }

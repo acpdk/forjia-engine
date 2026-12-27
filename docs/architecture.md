@@ -8,7 +8,7 @@ scene.json + inputs.json ──► forja-schema: parse, validate, explain mistak
                                    │
 rules of the game (Rust) ──► forja-core: one step per tick, events, hash ◄──► forja-physics
                                    │ read only
-                             forja-render: picture of a tick
+models (.glb) ──► forja-assets ──► forja-render: picture of a tick
                                    │
                              forja-cli: one JSON answer per command
 
@@ -18,7 +18,7 @@ play: devices ──► forja-platform + bindings.json ──► the same step �
 ```
 
 Dependencies go one way: `schema ← physics ← core`, `schema ← render`, `schema ← platform`,
-`schema ← audio`, and `cli` joins them. The rules of a
+`schema ← audio`, `assets ← render`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
 commands.
 
@@ -45,6 +45,9 @@ commands.
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
+| One model format, GLB, with its textures inside | One file cannot lose its parts. Khronos defines it, and Blender and the generators of 3D models export it |
+| A model is scaled evenly to fit in the `size` of its entity | The size that the rules use is the one that is seen, whatever unit the model was made in |
+| Rules never read a model | A game plays the same without its models, and `run` does not load them |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
 | Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
 | The physics move after the rules of the tick | What the player does moves the entity in the same tick |

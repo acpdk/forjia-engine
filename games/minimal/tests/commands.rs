@@ -172,3 +172,30 @@ fn check_opens_the_sounds() {
     assert_eq!((code, &answer["data"]["diagnostics"][0]["code"]), (2, &"bad_shape".into()));
     assert_eq!(run(&["schema", "sounds"]).0, 0);
 }
+
+#[test]
+fn check_describes_each_model_and_says_which_file_is_wrong() {
+    let (code, answer) = run(&["check", SCENE]);
+    let coin = &answer["data"]["models"]["coin"];
+    assert_eq!((code, &coin["triangles"]), (0, &Value::from(124)));
+    assert_eq!((&coin["textures"], &coin["largest_texture_side"]), (&1.into(), &64.into()));
+
+    let folder = std::env::temp_dir().join(format!("forja-models-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let scene = folder.join("scene.json");
+    let text = include_str!("../scenes/arena.json");
+    std::fs::write(&scene, text.replace("models/coin.glb", "missing.glb")).unwrap();
+    let scene = scene.to_str().unwrap();
+    let out = folder.join("out.png");
+    let capture =
+        ["capture", scene, "--inputs", WIN, "--tick", "1", "--out", out.to_str().unwrap()];
+    let answers = [run(&["check", scene]), run(&capture)];
+    // The rules never see the models, so the game still plays.
+    let (played, _) = run(&["run", scene, "--inputs", WIN, "--expect", "won"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+    for (code, answer) in answers {
+        let found = &answer["data"]["diagnostics"][0];
+        assert_eq!((code, &found["path"]), (2, &Value::from("models.coin")), "{answer}");
+    }
+    assert_eq!(played, 0);
+}

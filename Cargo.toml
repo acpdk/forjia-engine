@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 forja-schema = { path = "crates/forja-schema" }
+forja-assets = { path = "crates/forja-assets" }
 forja-core = { path = "crates/forja-core" }
 forja-audio = { path = "crates/forja-audio" }
 forja-physics = { path = "crates/forja-physics" }
@@ -20,6 +21,7 @@ forja-cli = { path = "crates/forja-cli" }
 assert_no_alloc = { version = "1.1.2", default-features = false }
 clap = { version = "4", features = ["derive"] }
 glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "libm", "serde"] }
+gltf = { version = "1.4", default-features = false, features = ["KHR_materials_emissive_strength", "KHR_materials_unlit"] }
 hound = "3.5"
 kira = { version = "0.12.6", default-features = false, features = ["flac"] }
 png = "0.18"
@@ -36,6 +38,7 @@ serde_json = "1"
 serde_path_to_error = "0.1"
 sdl3 = { version = "0.23", features = ["build-from-source-static", "raw-window-handle"] }
 sdl3-sys = "0.7"
+zune-jpeg = "0.5"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "dx12", "wgsl"] }
 
 [workspace.lints.rust]
@@ -59,6 +62,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+
+# Reading a large model is work on every byte, like in a library.
+[profile.dev.package.forja-assets]
+opt-level = 3
 
 [profile.dev.build-override]
 opt-level = 0

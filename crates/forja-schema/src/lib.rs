@@ -27,8 +27,8 @@ pub use physics::{
     MAX_SOLID_SIZE, MIN_DENSITY, MIN_SOLID_SIZE, Motion, ScenePhysics, Space,
 };
 pub use scene::{
-    Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_NAME_LENGTH,
-    MAX_TAGS, NEAR_METRES, Projection, Scene,
+    Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_MODELS,
+    MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,
 };
 pub use shape::Shape;
 pub use sounds::{

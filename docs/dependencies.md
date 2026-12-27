@@ -17,7 +17,9 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | hound | Write sound files |
 | assert_no_alloc | Only in tests: stops them when the sound thread asks for memory |
 | raw-window-handle | Pass the window to wgpu |
-| png | Write pictures |
+| png | Write pictures, and decode the PNG textures of models |
+| gltf | Read the description of a GLB model. Its own reader of files and its image support are not used |
+| zune-jpeg | Decode the JPEG textures of models |
 | pollster | Wait for wgpu without an async runtime |
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between

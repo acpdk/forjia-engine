@@ -5,11 +5,14 @@
 
 mod error;
 mod frame;
+mod material;
+mod mipmaps;
+mod models;
 mod painter;
 mod picture;
 mod window;
 
 pub use error::RenderError;
-pub use frame::{Frame, Image, Item};
+pub use frame::{Frame, Image, Item, PlacedModel};
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;
