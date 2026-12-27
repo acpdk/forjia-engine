@@ -89,7 +89,7 @@ impl ControlState {
     }
 
     /// Starts the next tick: presses and mouse travel are counted from zero.
-    pub(crate) fn begin_tick(&mut self) {
+    pub fn begin_tick(&mut self) {
         self.pressed.clear();
         self.readings.retain(|(control, _), _| !control.is_relative());
         for reading in self.readings.values_mut() {

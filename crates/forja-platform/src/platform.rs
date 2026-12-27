@@ -7,7 +7,7 @@ use sdl3::event::{Event, WindowEvent};
 use sdl3::joystick::{HatState, JoystickId};
 use sdl3::keyboard::Scancode;
 use sdl3::mouse::MouseWheelDirection;
-use sdl3::video::Window;
+use sdl3::video::{Window, WindowFlags};
 use sdl3::{EventPump, Sdl};
 
 use crate::device::{Device, OpenDevice, Subsystems};
@@ -147,6 +147,14 @@ impl Platform {
     /// Whether the player asked to close the window.
     pub fn is_closing(&self) -> bool {
         self.is_closing
+    }
+
+    /// Whether the player cannot see the game: its window is minimized, or a phone shows another
+    /// application. A window behind another one does not count.
+    pub fn is_hidden(&self) -> bool {
+        // SDL's own record, because which event ends it depends on the system.
+        let hidden = WindowFlags::MINIMIZED | WindowFlags::HIDDEN;
+        self.window.is_some_and(|it| WindowFlags::from(it.window_flags()).intersects(hidden))
     }
 
     /// Every device that is connected, apart from the keyboard and the mouse.
