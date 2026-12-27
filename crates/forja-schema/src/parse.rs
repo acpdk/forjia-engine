@@ -63,6 +63,7 @@ mod tests {
     use super::*;
     use crate::{
         EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS, Motion,
+        Shape,
     };
     use serde_json::{Value, json};
 
@@ -126,6 +127,45 @@ mod tests {
     }
 
     #[test]
+    fn fixed_things_may_be_larger_and_only_dynamic_ones_are_fast() {
+        let codes = |motion, fast, side| {
+            let physics = EntityPhysics { fast, ..EntityPhysics::new(motion) };
+            let found = physics.mistakes("a", Shape::Box, [1.0, side, 1.0]);
+            found.iter().map(|found| found.code).collect::<Vec<_>>()
+        };
+        assert!(codes(Motion::Dynamic, true, 1_000.0).is_empty());
+        assert!(codes(Motion::Fixed, false, 10_000.0).is_empty());
+        assert_eq!(codes(Motion::Fixed, false, 10_001.0), ["bad_solid_size"]);
+        assert_eq!(codes(Motion::Kinematic, true, 1.0), ["fast_is_for_dynamic"]);
+        let found = EntityPhysics::new(Motion::Fixed).mistakes("a", Shape::Ball, [1.0, 2.0, 1.0]);
+        assert_eq!(found[0].code, "size_does_not_fit_shape");
+    }
+
+    #[test]
+    fn refuses_too_many_entities_inside_each_other() {
+        let codes = |motion: &str, count: u16, space: &str, gap: f32, turn: f32| {
+            let mut scene = scene();
+            scene["physics"] = json!({"space": space});
+            let entity = |i: u16| {
+                json!({"id": format!("e{i}"), "position": [0, 0, f32::from(i) * gap],
+                       "size": [1, 1, 1], "rotation": [0, 0, turn], "color": [0, 0, 0],
+                       "physics": {"motion": motion}})
+            };
+            scene["entities"] = (0..count).map(entity).collect();
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.iter().map(|found| found.code).collect::<Vec<_>>()
+        };
+        // 142 things make 10,011 pairs.
+        assert!(codes("dynamic", 141, "3d", 0.0, 0.0).is_empty());
+        for turn in [0.0, 45.0] {
+            assert_eq!(codes("dynamic", 142, "3d", 0.0, turn), ["too_many_overlaps"]);
+            assert_eq!(codes("dynamic", 142, "2d", 2.0, turn), ["too_many_overlaps"]);
+        }
+        assert!(codes("dynamic", 1_000, "3d", 1.0, 0.0).is_empty(), "they only touch");
+        assert!(codes("fixed", 1_000, "3d", 0.0, 0.0).is_empty());
+    }
+
+    #[test]
     fn the_size_must_fit_the_shape() {
         let codes = |shape: &str, size: [f32; 3]| {
             let mut scene = scene();
@@ -169,7 +209,7 @@ mod tests {
                 let found = read(physics.clone(), &format!("{entity}/{name}"), json!(value));
                 assert_eq!(found, [("out_of_range", format!("entities[0].physics.{name}"))]);
             }
-            for side in [0.009, 10_001.0] {
+            for side in [0.009, 1_001.0] {
                 let found = read(physics.clone(), "/entities/0/size", json!([1, side, 1]));
                 assert_eq!(found, [("bad_solid_size", "entities[0].size".to_string())]);
             }

@@ -1,4 +1,4 @@
-use forja_schema::{EntityPhysics, MAX_SOLID_SIZE, MIN_SOLID_SIZE, Shape};
+use forja_schema::{EntityPhysics, Shape};
 use glam::{Quat, Vec3};
 use serde::Serialize;
 
@@ -44,24 +44,33 @@ pub struct RayHit {
     pub normal: Vec3,
 }
 
+/// Largest number the rules may give, far beyond any level and small enough to be squared.
+const MAX_NUMBER: f32 = 1e9;
+
 impl Solid<'_> {
     /// Rapier hides bodies with broken numbers; stopping here says which rule is wrong.
-    pub(crate) fn assert_possible(&self) {
+    pub(crate) fn assert_moves(&self) {
         let numbers = [*self.position, *self.velocity, *self.spin];
-        let is_finite =
-            numbers.iter().all(|vector| vector.is_finite()) && self.rotation.is_finite();
+        let is_sane = numbers.iter().all(|it| it.abs().cmple(Vec3::splat(MAX_NUMBER)).all());
         assert!(
-            is_finite && self.rotation.length_squared() > 0.0,
-            "the rules gave `{}` a position, rotation, velocity or spin that is not a number",
+            is_sane,
+            "the rules gave `{}` a position, velocity or spin above {MAX_NUMBER} or not a number",
             self.id
         );
-        let sides = MIN_SOLID_SIZE..=MAX_SOLID_SIZE;
+        let length = self.rotation.length_squared();
         assert!(
-            self.size.to_array().iter().all(|side| sides.contains(side)),
-            "the rules gave `{}` the size {}, but what collides measures {MIN_SOLID_SIZE} to \
-             {MAX_SOLID_SIZE} metres",
+            (0.5..2.0).contains(&length),
+            "the rules gave `{}` a rotation that is not a unit quaternion: {}",
             self.id,
-            self.size
+            self.rotation
         );
+    }
+
+    /// The limits of a scene, for what the rules change during the game.
+    pub(crate) fn assert_collides(&self) {
+        let found = self.settings.mistakes(self.id, self.shape, self.size.to_array());
+        if let Some(first) = found.first() {
+            assert!(found.is_empty(), "the rules broke {}: {}", first.path, first.message);
+        }
     }
 }

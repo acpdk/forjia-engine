@@ -1,9 +1,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Diagnostic;
 use crate::scene::Scene;
 use crate::shape::only_a_name;
+use crate::{Diagnostic, Entity, Shape};
 
 /// Strongest gravity along each axis, in metres per second squared.
 pub const MAX_GRAVITY: f32 = 1_000.0;
@@ -11,8 +11,12 @@ pub const MAX_GRAVITY: f32 = 1_000.0;
 pub const MIN_SOLID_SIZE: f32 = 0.01;
 /// Largest side of an entity that collides, in metres.
 pub const MAX_SOLID_SIZE: f32 = 10_000.0;
-/// Heaviest material, in kilograms per cubic metre.
-pub const MAX_DENSITY: f32 = 100_000.0;
+/// Largest side of a dynamic entity, in metres; the mass of a larger one breaks 32-bit floats.
+pub const MAX_DYNAMIC_SIZE: f32 = 1_000.0;
+/// Most pairs of entities that may start inside each other; each one costs time and memory.
+pub const MAX_OVERLAPS: usize = 10_000;
+/// Heaviest material, in kilograms per cubic metre; the heaviest metal has 22,600.
+pub const MAX_DENSITY: f32 = 25_000.0;
 /// Lightest material, in kilograms per cubic metre.
 pub const MIN_DENSITY: f32 = 0.01;
 /// Highest friction.
@@ -52,6 +56,7 @@ pub struct EntityPhysics {
     #[serde(deserialize_with = "only_a_name")]
     pub motion: Motion,
     /// Notices what touches it without stopping it, such as a coin or a goal.
+    /// Two `fixed` entities never notice each other.
     #[serde(default)]
     pub sensor: bool,
     /// Kilograms per cubic metre, 1000 for water. In `2d` everything is one metre deep.
@@ -70,7 +75,8 @@ pub struct EntityPhysics {
     /// Whether collisions can turn it; `false` keeps a character upright.
     #[serde(default = "yes")]
     pub turns: bool,
-    /// Never passes through a thin entity, however fast it goes, such as a bullet. Costs more.
+    /// Looks ahead so that it does not pass through something thin, such as a bullet and a wall.
+    /// Only for `dynamic`, and it does not notice what comes towards it fast. Costs more.
     #[serde(default)]
     pub fast: bool,
 }
@@ -102,7 +108,37 @@ impl EntityPhysics {
         }
     }
 
-    fn validate(&self, path: &str, found: &mut Vec<Diagnostic>) {
+    /// What cannot be simulated in an entity called `path`.
+    pub fn mistakes(&self, path: &str, shape: Shape, size: [f32; 3]) -> Vec<Diagnostic> {
+        let mut found = Vec::new();
+        shape.check_size(path, size, &mut found);
+        self.check_values(path, &mut found);
+        self.check_solid_size(path, size, &mut found);
+        found
+    }
+
+    fn check_solid_size(&self, path: &str, size: [f32; 3], found: &mut Vec<Diagnostic>) {
+        let is_dynamic = self.motion == Motion::Dynamic;
+        let largest = if is_dynamic { MAX_DYNAMIC_SIZE } else { MAX_SOLID_SIZE };
+        if !size.iter().all(|side| (MIN_SOLID_SIZE..=largest).contains(side)) {
+            found.push(Diagnostic::new(
+                "bad_solid_size",
+                format!("{path}.size"),
+                format!("every side must be from {MIN_SOLID_SIZE} to {largest} to collide"),
+                "Change the size, or remove `physics` from this entity.",
+            ));
+        }
+    }
+
+    fn check_values(&self, path: &str, found: &mut Vec<Diagnostic>) {
+        if self.fast && self.motion != Motion::Dynamic {
+            found.push(Diagnostic::new(
+                "fast_is_for_dynamic",
+                format!("{path}.physics.fast"),
+                "only a dynamic entity can look ahead",
+                "Remove `fast`, or use \"motion\": \"dynamic\".",
+            ));
+        }
         let limits = [
             ("density", self.density, MIN_DENSITY..=MAX_DENSITY),
             ("friction", self.friction, 0.0..=MAX_FRICTION),
@@ -130,7 +166,8 @@ impl Scene {
         for (index, entity) in self.entities.iter().enumerate() {
             let Some(physics) = &entity.physics else { continue };
             let path = format!("entities[{index}]");
-            physics.validate(&path, found);
+            physics.check_values(&path, found);
+            physics.check_solid_size(&path, entity.size, found);
             if space.is_none() {
                 found.push(Diagnostic::new(
                     "scene_without_physics",
@@ -148,18 +185,58 @@ impl Scene {
                     "Use [0, 0, degrees].",
                 ));
             }
-            if !entity.size.iter().all(|side| (MIN_SOLID_SIZE..=MAX_SOLID_SIZE).contains(side)) {
-                found.push(Diagnostic::new(
-                    "bad_solid_size",
-                    format!("{path}.size"),
-                    format!(
-                        "the sides of what collides go from {MIN_SOLID_SIZE} to {MAX_SOLID_SIZE}"
-                    ),
-                    "Change the size, or remove `physics` from this entity.",
-                ));
-            }
+        }
+        if has_too_many_overlaps(&self.entities, space) {
+            found.push(Diagnostic::new(
+                "too_many_overlaps",
+                "entities",
+                format!("more than {MAX_OVERLAPS} pairs of entities start inside each other"),
+                "Leave space between the entities that collide.",
+            ));
         }
     }
+}
+
+/// The lowest and highest corner of the space an entity takes, and whether it is fixed.
+type Limits = ([f32; 3], [f32; 3], bool);
+
+/// Counts pairs that share space, except those that never collide.
+fn has_too_many_overlaps(entities: &[Entity], space: Option<Space>) -> bool {
+    let limits_of = |entity: &Entity| limits(entity, space);
+    let mut limits: Vec<Limits> = entities.iter().filter_map(limits_of).collect();
+    limits.sort_by(|one, other| one.0[0].total_cmp(&other.0[0]));
+    let mut overlaps = 0_usize;
+    for (index, (low, high, is_fixed)) in limits.iter().enumerate() {
+        let next = limits.iter().skip(index.saturating_add(1));
+        let near = next.take_while(|(other_low, ..)| other_low[0] < high[0]);
+        let inside = near.filter(|(other_low, other_high, other_is_fixed)| {
+            let shares = |axis: usize| low[axis] < other_high[axis] && other_low[axis] < high[axis];
+            !(*is_fixed && *other_is_fixed) && shares(1) && shares(2)
+        });
+        overlaps = overlaps.saturating_add(inside.count());
+        if overlaps > MAX_OVERLAPS {
+            return true;
+        }
+    }
+    false
+}
+
+fn limits(entity: &Entity, space: Option<Space>) -> Option<Limits> {
+    /// Leaves out neighbours that only touch.
+    const INSIDE: f32 = 0.49;
+    let is_fixed = entity.physics.as_ref()?.motion == Motion::Fixed;
+    let [width, height, depth] = entity.size;
+    let half = if entity.rotation == [0.0; 3] {
+        entity.size.map(|side| side * INSIDE)
+    } else {
+        [(width * width + height * height + depth * depth).sqrt() * INSIDE; 3]
+    };
+    let [x, y, z] = entity.position;
+    let [half_x, half_y, half_z] = half;
+    // In 2d the depth keeps nothing apart.
+    let (z, half_z) = if space == Some(Space::Flat) { (0.0, 1.0) } else { (z, half_z) };
+    let low = [x - half_x, y - half_y, z - half_z];
+    Some((low, [x + half_x, y + half_y, z + half_z], is_fixed))
 }
 
 impl ScenePhysics {

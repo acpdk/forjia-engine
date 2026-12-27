@@ -104,8 +104,8 @@ impl<S: Serialize> World<S> {
         self.tick
     }
 
-    /// The entities that touch `id`, or are about to, as the physics left them. They do not notice
-    /// what the rules move until the end of the tick.
+    /// The entities that touch `id`, or are about to, in alphabetical order. The physics look for
+    /// them before they move things, so the answer can be one tick late.
     pub fn touching(&self, id: &str) -> Vec<&str> {
         let mut found = self.physics.as_ref().map(|it| it.touching(id)).unwrap_or_default();
         found.retain(|other| self.bodies.contains_key(id) && self.bodies.contains_key(*other));

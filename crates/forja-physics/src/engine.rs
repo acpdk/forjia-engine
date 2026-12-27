@@ -10,7 +10,7 @@ use glam::Vec3;
 use super::rapier::{
     ActiveCollisionTypes, ActiveEvents, CoefficientCombineRule, Collider, ColliderHandle,
     ColliderSet, CollisionEvent, ContactPair, EventHandler, PhysicsWorld, Pose, QueryFilter, Real,
-    RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SoftBodySet, SoftBodyTearEvent,
+    RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SoftBodySet, SoftBodyTearEvent, Vector,
 };
 use super::{collider, moved, rapier, rotation, spin, spun, turned, vector};
 use crate::{Ray, RayHit, Solid};
@@ -22,6 +22,9 @@ pub(crate) struct Engine {
     names: BTreeMap<u32, String>,
     began_touching: Vec<(String, String)>,
 }
+
+/// Rapier lets nothing go faster, in metres per second.
+const MAX_SPEED: Real = 400.0;
 
 /// What Rapier knows of a solid, to notice what the rules change.
 struct Member {
@@ -47,8 +50,12 @@ impl Engine {
     }
 
     pub(crate) fn step(&mut self, seconds: f32, solids: &mut [Solid]) {
+        let mut remade = BTreeSet::new();
         for solid in &*solids {
-            solid.assert_possible();
+            solid.assert_moves();
+            if self.members.get(solid.id).is_some_and(|member| !member.is_like(solid)) {
+                remade.extend(self.touching(solid.id).into_iter().map(|it| pair(it, solid.id)));
+            }
             self.follow(solid);
         }
         if self.members.len() > solids.len() {
@@ -57,11 +64,24 @@ impl Engine {
         self.world.integration_parameters.dt = seconds;
         let began = Began::default();
         self.world.step_with_events(&(), &began);
-        assert!(self.world.quarantine().is_empty(), "the physics gave a number that is not finite");
+        self.assert_finite();
+        // What the rules change is made again; what it touched before did not begin now.
         self.began_touching = self.named(began);
+        self.began_touching.retain(|pair| !remade.contains(pair));
         for solid in solids {
             self.report(solid);
         }
+    }
+
+    fn assert_finite(&self) {
+        let broken = self.world.quarantine().bodies();
+        let is_broken = |member: &Member| broken.contains(&member.body);
+        let names = self.members.iter().filter(|(_, member)| is_broken(member));
+        let names: Vec<&str> = names.map(|(id, _)| id.as_str()).collect();
+        assert!(
+            self.world.quarantine().is_empty(),
+            "the physics cannot follow {names:?}: use smaller sizes, densities or speeds"
+        );
     }
 
     pub(crate) fn touching(&self, id: &str) -> Vec<&str> {
@@ -82,7 +102,8 @@ impl Engine {
     }
 
     pub(crate) fn cast_ray(&self, ray: &Ray, ignored: &dyn Fn(&str) -> bool) -> Option<RayHit> {
-        let direction = vector(ray.direction).try_normalize()?;
+        let longest_side = ray.direction.abs().max_element();
+        let direction = vector(ray.direction / longest_side).try_normalize()?;
         if !ray.from.is_finite() || ray.length.is_nan() {
             return None;
         }
@@ -102,7 +123,11 @@ impl Engine {
         Some(RayHit {
             entity: self.name_of(handle)?.to_string(),
             distance: hit.time_of_impact,
-            normal: moved(Vec3::ZERO, hit.normal),
+            normal: if hit.time_of_impact > 0.0 {
+                moved(Vec3::ZERO, hit.normal)
+            } else {
+                Vec3::ZERO
+            },
         })
     }
 
@@ -112,10 +137,9 @@ impl Engine {
 
     fn named(&self, began: Began) -> Vec<(String, String)> {
         let pairs = began.0.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let pairs = pairs.into_iter().filter_map(|(one, two)| {
-            let (one, two) = (self.name_of(one)?.to_string(), self.name_of(two)?.to_string());
-            Some(if one < two { (one, two) } else { (two, one) })
-        });
+        let pairs = pairs
+            .into_iter()
+            .filter_map(|(one, two)| Some(pair(self.name_of(one)?, self.name_of(two)?)));
         pairs.collect::<BTreeSet<_>>().into_iter().collect()
     }
 
@@ -160,6 +184,7 @@ impl Engine {
     }
 
     fn add(&mut self, solid: &Solid) {
+        solid.assert_collides();
         let settings = solid.settings;
         let body = match settings.motion {
             Motion::Fixed => RigidBodyBuilder::fixed(),
@@ -170,7 +195,10 @@ impl Engine {
             .pose(pose_of(solid))
             .linvel(vector(*solid.velocity))
             .angvel(spin(*solid.spin))
-            .ccd_enabled(settings.fast);
+            // A ball sweeps nothing new when it turns, so a wheel may turn as fast as it likes.
+            .allow_fast_rotation(solid.shape == Shape::Ball)
+            .ccd_enabled(settings.fast)
+            .soft_ccd_prediction(look_ahead(settings));
         let body = if settings.turns { body } else { body.lock_rotations() };
         let collider = collider(solid.shape, solid.size)
             .sensor(settings.sensor)
@@ -185,14 +213,8 @@ impl Engine {
             );
         let (body, collider) = self.world.insert(body, collider);
         self.names.insert(collider.into_raw_parts().0, solid.id.to_string());
-        let member = Member {
-            body,
-            collider,
-            shape: solid.shape,
-            size: solid.size,
-            settings: settings.clone(),
-        };
-        self.members.insert(solid.id.to_string(), member);
+        let (shape, size, settings) = (solid.shape, solid.size, settings.clone());
+        self.members.insert(solid.id.to_string(), Member { body, collider, shape, size, settings });
     }
 
     fn report(&self, solid: &mut Solid) {
@@ -200,16 +222,29 @@ impl Engine {
         if let Some(body) = member.and_then(|member| self.world.bodies.get(member.body)) {
             *solid.position = moved(*solid.position, body.translation());
             *solid.rotation = turned(*body.rotation());
-            *solid.velocity = moved(*solid.velocity, body.linvel());
-            *solid.spin = spun(body.angvel());
+            let is_fixed = solid.settings.motion == Motion::Fixed;
+            let velocity = if is_fixed { Vector::ZERO } else { body.linvel() };
+            *solid.velocity = moved(*solid.velocity, velocity);
+            *solid.spin = if is_fixed { Vec3::ZERO } else { spun(body.angvel()) };
         }
     }
+}
+
+/// How far ahead a solid looks for what it will hit, in metres; Rapier never looks further than it
+/// moves in a step. Its other way to stop fast solids misses some 3D boxes when used alone.
+fn look_ahead(settings: &EntityPhysics) -> Real {
+    if settings.fast { MAX_SPEED } else { 0.0 }
 }
 
 impl Member {
     fn is_like(&self, solid: &Solid) -> bool {
         self.shape == solid.shape && self.size == solid.size && self.settings == *solid.settings
     }
+}
+
+/// Both names in alphabetical order.
+fn pair(one: &str, two: &str) -> (String, String) {
+    (one.min(two).to_string(), one.max(two).to_string())
 }
 
 fn pose_of(solid: &Solid) -> Pose {
