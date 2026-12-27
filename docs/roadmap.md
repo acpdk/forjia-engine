@@ -29,7 +29,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Animated models.
 - More physics: collisions with the tiles of a map, joints, a character that climbs steps and slopes, layers that ignore each other, and
   collisions with the shape of a model.
-- What the engine needs on Android: touch controls that are drawn, a new drawing surface after a pause, and a
-  package. iOS after it.
+- What the engine needs on Android: touch controls that are drawn, and a new
+  drawing surface after a pause. iOS after it.
 - The advanced graphics level of [platforms](platforms.md).
 - Web build.

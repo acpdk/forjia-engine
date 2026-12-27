@@ -273,6 +273,13 @@ The sounds of the example were made by a program for this repository and have it
 
 Both builds play the same: the tests compare the same recorded result in each.
 
+### Android
+
+`python3 scripts/package_android.py GAME --id com.example.game --out game.apk -- play SCENE --bindings FILE`
+packs a game of `games/` with its files, for Android 9 or later. It needs Linux x86-64,
+the Android SDK and NDK, and a JDK. The package is signed for tests, not for a store (E50), and no real
+phone has been tried (E31).
+
 ## Where things are
 
 | Path | What |
@@ -285,6 +292,7 @@ Both builds play the same: the tests compare the same recorded result in each.
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
+| `android` | What a package for Android adds to a game |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |
 
