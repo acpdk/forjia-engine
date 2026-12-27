@@ -7,6 +7,9 @@ struct Look {
     is_asked: f32,
     // 1 when smooth changes of colour must not show bands.
     hides_bands: f32,
+    tint: vec3f,
+    contrast: f32,
+    saturation: f32,
 }
 // Whether this is the first step, which reads the light of the scene.
 override IS_FIRST: bool = false;
@@ -88,6 +91,18 @@ fn tone(light: vec3f) -> vec3f {
     return mix(base * new_peak / peak, vec3f(new_peak), white);
 }
 
+// The light with the colour that the scene asks for. It is changed before the tone curve, so that
+// nothing is cut.
+fn graded(light: vec3f) -> vec3f {
+    var color = light * look.exposure * look.tint;
+    if look.contrast != 1 {
+        // 0.18 is the light of a middle grey.
+        color = 0.18 * pow(max(color, vec3f(0)) / 0.18, vec3f(look.contrast));
+    }
+    let grey = vec3f(dot(color, vec3f(0.2126, 0.7152, 0.0722)));
+    return max(mix(grey, color, look.saturation), vec3f(0));
+}
+
 // Between a byte and the next there is no colour, so a smooth change shows bands. Each pixel rounds
 // up or down in its own place, always the same, and together they show the colour between both.
 // The places are the "interleaved gradient noise" of the same presentation. A colour that a byte
@@ -106,7 +121,7 @@ fn finish(in: Corner) -> @location(0) vec4f {
     let light = textureLoad(source, vec2u(in.clip.xy), 0).rgb;
     if look.is_asked == 0 { return vec4f(light, 1); }
     let spread = textureSampleLevel(glow, smoothly, in.at, 0).rgb;
-    let color = tone(mix(light, spread, look.glow) * look.exposure);
+    let color = tone(graded(mix(light, spread, look.glow)));
     if look.hides_bands == 0 { return vec4f(color, 1); }
     return vec4f(without_bands(color, in.clip.xy), 1);
 }

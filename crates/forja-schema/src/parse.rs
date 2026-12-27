@@ -335,6 +335,9 @@ mod tests {
             ),
             ("look", json!({"exposure": 101}), "bad_look", "look.exposure"),
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
+            ("look", json!({"saturation": 2.5}), "bad_look", "look.saturation"),
+            ("look", json!({"contrast": 0}), "bad_look", "look.contrast"),
+            ("look", json!({"tint": [1, 1, 2]}), "bad_color", "look.tint"),
         ] {
             let found = read(field, value).unwrap_err();
             assert_eq!((found[0].code, found[0].path.as_str()), (code, path));

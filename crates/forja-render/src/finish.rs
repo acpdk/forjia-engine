@@ -91,10 +91,14 @@ impl Finish {
         let spread = look.filter(|look| look.glow > 0.0);
         let spread = spread.and_then(|_| self.spread(device, encoder, light, size));
         let hides_bands = if keeps_pixels { 0.0 } else { 1.0 };
-        let numbers = look.map_or([0.0; 4], |look| [look.exposure, look.glow, 1.0, hides_bands]);
+        let numbers = look.map_or([[0.0; 4]; 3], |look| {
+            let [red, green, blue] = look.tint;
+            let first = [look.exposure, look.glow, 1.0, hides_bands];
+            [first, [red, green, blue, look.contrast], [look.saturation, 0.0, 0.0, 0.0]]
+        });
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("look"),
-            contents: &to_bytes(&numbers),
+            contents: &to_bytes(numbers.as_flattened()),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let glow = spread.as_ref().unwrap_or(&self.nothing);

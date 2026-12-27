@@ -18,7 +18,7 @@ fn corner(contact_shade: bool) -> Frame {
     let sun = Sun { color: [0.0; 3], ambient: [0.5; 3], ..Sun::default() };
     let items =
         vec![cube([0.0, -0.5, 0.0], [20.0, 1.0, 20.0]), cube([0.0, 5.0, -0.5], [20.0, 10.0, 1.0])];
-    let look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges: false, contact_shade });
+    let look = Some(Look { smooth_edges: false, contact_shade, ..Look::default() });
     Frame { items, sun, look, ..Frame::new(camera, [0.0; 3]) }
 }
 
