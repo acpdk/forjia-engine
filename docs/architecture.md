@@ -55,6 +55,8 @@ commands.
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 
+The techniques the graphics will use, and those left out: [graphics.md](graphics.md).
+
 ## Compared with an existing engine
 
 Bevy would give graphics much sooner. It was left out because its frequent breaking versions and its
