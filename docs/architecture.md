@@ -60,6 +60,7 @@ commands.
 | Sprites and the camera are moved to a whole pixel only when they are drawn | The rules keep exact positions, and nothing shakes |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
 | Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
+| The tiles of a map that collide are joined in large boxes, and touches on a side that another tile covers are ignored | Things trip where two tiles meet otherwise, also with the voxels of Rapier. In 3D this needs the touches of each box apart, so Rapier does not join them; a map of a million tiles is ready in 0.1 s, or 0.5 s when no two tiles touch |
 | The physics move after the rules of the tick | What the player does moves the entity in the same tick |
 | Rapier runs on one thread, in its deterministic mode | The same game on every computer matters more than larger piles |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |

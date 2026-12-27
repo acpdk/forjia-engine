@@ -6,9 +6,10 @@
 | Development builds give the same game, physics included, on Linux x86-64, Linux ARM64, Windows x86-64 and macOS ARM64 | `the_example_inputs_win_with_the_recorded_result` of each example, run on every system by `ci-fast` and `ci-platforms` |
 | The physics give the same bits every time, in development and final builds | `a_pile_falls_the_same_way_every_time`, `the_example_inputs_win_with_the_recorded_result` |
 | The same rules play in 2D and in 3D | every test in `crates/forja-core/tests/physics.rs` |
-| An entity marked `fast` does not cross a thin fixed wall up to 400 metres per second, nor another thing up to 150 | `a_fast_thing_does_not_cross_a_thin_wall_or_another_thing` |
-| Physics given a value that cannot be simulated stop with the name of the entity | `values_that_cannot_be_simulated_say_who_has_them` |
-| The largest and heaviest entities do not break the physics, and `check` refuses a scene with too many inside each other | `the_largest_and_heaviest_things_do_not_break_the_physics`, `refuses_too_many_entities_inside_each_other` |
+| An entity marked `fast` does not cross a thin fixed wall or a tile up to 400 metres per second, nor another thing up to 150 | `a_fast_thing_does_not_cross_a_thin_wall_or_another_thing`, `a_fast_shot_does_not_enter_a_tile` |
+| Things rest on the tiles of a map, slide along them without tripping where two meet, and do not end inside one (exception: E70) | `things_rest_on_tiles_and_fall_through_the_empty_ones`, `what_fits_exactly_in_a_hole_rests_on_its_bottom`, `things_rest_where_several_boxes_of_a_map_touch_them`, `nothing_trips_where_two_tiles_meet`, `nothing_ends_inside_a_tile`, `a_fast_shot_does_not_enter_a_tile` |
+| Physics given a value that cannot be simulated stop with the name of the entity | `values_that_cannot_be_simulated_say_who_has_them`, `a_map_that_cannot_collide_says_who_has_it` |
+| The largest and heaviest entities do not break the physics, and `check` refuses a scene with too many inside each other or too many tiles that collide (exception: E71) | `the_largest_and_heaviest_things_do_not_break_the_physics`, `refuses_too_many_entities_inside_each_other`, `the_tiles_that_collide_have_limits` |
 | An entity that rests does not begin to touch again when the rules change it | `changing_a_resting_thing_does_not_make_it_touch_again` |
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
 | Rules that panic or overflow give an answer, the same in both builds | `rules_that_panic_or_overflow_still_give_an_answer` |
