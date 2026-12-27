@@ -277,6 +277,7 @@ mod tests {
             camera,
             models: Default::default(),
             pixels: None,
+            sun: None,
             sheets: Default::default(),
             maps: Default::default(),
             physics: None,

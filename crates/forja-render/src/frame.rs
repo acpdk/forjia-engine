@@ -1,4 +1,4 @@
-use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape, Sprite};
+use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape, Sprite, Sun};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
 
@@ -9,6 +9,8 @@ pub struct Frame {
     pub background: [f32; 3],
     /// Point of view.
     pub camera: Camera,
+    /// The light.
+    pub sun: Sun,
     /// Everything to draw as a shape.
     pub items: Vec<Item>,
     /// Everything to draw as a model.
@@ -80,12 +82,21 @@ impl Frame {
         Self {
             background,
             camera,
+            sun: Sun::default(),
             items: Vec::new(),
             models: Vec::new(),
             sprites: Vec::new(),
             maps: Vec::new(),
             tick: 0,
         }
+    }
+
+    /// The box around each thing, whatever it is drawn as.
+    pub(crate) fn boxes(&self) -> Vec<Item> {
+        let models = self.models.iter().map(|it| it.item);
+        let sprites = self.sprites.iter().map(|it| it.item);
+        let maps = self.maps.iter().map(|it| it.item);
+        self.items.iter().copied().chain(models).chain(sprites).chain(maps).collect()
     }
 
     /// How far in front of the camera a point is.
@@ -108,14 +119,8 @@ impl Item {
     }
 }
 
-/// Matrix and place of `camera`, as the shader's `Camera` expects them.
-pub(crate) fn camera_bytes(camera: &Camera, width: u32, height: u32) -> Vec<u8> {
-    let matrix = view_projection(camera, width as f32 / height as f32);
-    to_bytes(&[&matrix.to_cols_array()[..], &eye_of(camera)].concat())
-}
-
 /// Where the camera is, then 1; or the direction towards it, then 0, when it has no place.
-fn eye_of(camera: &Camera) -> [f32; 4] {
+pub(crate) fn eye_of(camera: &Camera) -> [f32; 4] {
     let position = Vec3::from(camera.position);
     match camera.projection {
         Projection::Perspective { .. } => position.extend(1.0),
@@ -137,7 +142,7 @@ pub(crate) fn item_bytes(items: &[Item]) -> (Vec<u8>, u32, u32) {
 }
 
 /// wgpu shares DirectX's clip space: Y up and depth from 0 to 1.
-fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
+pub(crate) fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
     let view = view::look_at_mat4(Vec3::from(camera.position), Vec3::from(camera.target), Vec3::Y);
     let projection = match camera.projection {
         Projection::Perspective { fov_degrees } => {
