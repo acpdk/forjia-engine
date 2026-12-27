@@ -106,6 +106,12 @@ test("changes to .github, even by a rename, are refused", () => {
     "deny.toml",
     ".gitattributes",
     "docs/FOUNDATIONS.md",
+    "AGENTS.md",
+    "crates/forja-core/CLAUDE.md",
+    ".claude/settings.json",
+    ".mcp.json",
+    "CONTRIBUTING.md",
+    "crates/forja-core/Build.rs",
     "docs/guarantees.md",
   ]) {
     assert.match(problems(pr(), [file(path, 1)]).join(), /how the code is checked/, path);

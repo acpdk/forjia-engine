@@ -13,9 +13,11 @@ most useful contributions are the ones that test how well that works:
 ## Before opening a pull request
 
 ```sh
-sh scripts/ci.sh fast   # format, lint, documentation and tests; needs Linux with xvfb and xdotool
+sh scripts/ci.sh fast   # format, lint, documentation and tests
 sh scripts/ci.sh full   # the tests in a final build, if you touch the simulation or a build profile
 ```
+
+They need Linux; `sudo sh scripts/install-linux-packages.sh` installs the packages on Ubuntu or Debian.
 
 Follow the rules in [AGENTS.md](AGENTS.md) and [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md):
 
@@ -68,8 +70,11 @@ comment that says why, when:
 - it changes what decides how the code is checked, built or which crates it trusts: `.github/`,
   `scripts/`, any `.cargo/` directory, `Cargo.toml`, `Cargo.lock` or build script, the
   `rust-toolchain`, `deny`, `clippy` or `rustfmt` settings, `.gitattributes`,
-  `docs/FOUNDATIONS.md` or `docs/guarantees.md`. Open an issue instead and the project makes that
-  part of the change.
+  `docs/FOUNDATIONS.md` or `docs/guarantees.md`;
+- it changes what agents that work here are told or run: `AGENTS.md`, `CLAUDE.md`, `.claude/`,
+  `.mcp.json` or this guide.
+
+For the last two, open an issue instead and the project makes that part of the change.
 
 Drafts are checked once they are marked ready. Pull requests and issues that add nothing to the code
 or the design, such as cosmetic churn, untested changes or reports without a way to reproduce them,

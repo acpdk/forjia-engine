@@ -36,3 +36,4 @@
 | E33 | In a window that offers no sRGB format, colours are darker than in `capture`, against rule 4 of [platforms](platforms.md) | The picture is drawn straight on the window; the fix waits for the models | High | 0.2 |
 | E34 | A slow device cannot lower the resolution of the picture | Nothing needs it with these scenes | Medium | 0.3 |
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
+| E36 | A sound list can name a `.flac` file outside its folder, with `../` or a link | Models already refuse it; the shared check is missing. The file is only decoded and played | Low | 0.2 |

@@ -25,20 +25,25 @@ const MAINTAINER_ROLES = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MAINTAINER_PERMISSIONS = new Set(["admin", "maintain", "write"]);
 /**
  * Files only the project changes, because they decide what CI checks, how
- * the code is built, or which crates it trusts. A change from outside here
+ * the code is built, which crates it trusts, or what the agents that work here
+ * are told. Any case counts, because some systems ignore it. A change from outside here
  * could weaken a check in the very pull request it lets through, or bring in
  * a crate nobody chose: a new crate is proposed in an issue first.
  */
 export const MAINTAINER_ONLY = [
-  /^\.github\//,
-  /^scripts\//,
-  /(^|\/)\.cargo\//,
-  /(^|\/)Cargo\.(toml|lock)$/,
-  /^(?!.*\/src\/).*(^|\/)build\.rs$/,
-  /(^|\/)\.?(deny|clippy|rustfmt)\.toml$/,
-  /(^|\/)rust-toolchain(\.toml)?$/,
-  /(^|\/)\.gitattributes$/,
-  /^docs\/(FOUNDATIONS|guarantees)\.md$/,
+  /^\.github\//i,
+  /^scripts\//i,
+  /(^|\/)\.cargo\//i,
+  /(^|\/)Cargo\.(toml|lock)$/i,
+  /^(?!.*\/src\/).*(^|\/)build\.rs$/i,
+  /(^|\/)\.?(deny|clippy|rustfmt)\.toml$/i,
+  /(^|\/)rust-toolchain(\.toml)?$/i,
+  /(^|\/)\.gitattributes$/i,
+  /^docs\/(FOUNDATIONS|guarantees)\.md$/i,
+  /(^|\/)(AGENTS|CLAUDE)(\.local)?\.md$/i,
+  /(^|\/)\.claude\//i,
+  /(^|\/)\.mcp\.json$/i,
+  /^CONTRIBUTING\.md$/i,
 ];
 
 /** Whether only the project may change `path`. */
@@ -94,7 +99,7 @@ export function problems(pr, files, commits = []) {
   const kept = paths.filter(isMaintainerOnly);
   if (kept.length > 0) {
     found.push(
-      `It changes files that decide how the code is checked, built or which crates it trusts (${[...new Set(kept)].map((path) => `\`${path}\``).join(", ")}). ` +
+      `It changes files that decide how the code is checked, built which crates it trusts or what agents are told (${[...new Set(kept)].map((path) => `\`${path}\``).join(", ")}). ` +
         "Open an issue instead, above all to propose a new crate.",
     );
   }

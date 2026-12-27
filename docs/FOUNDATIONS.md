@@ -20,7 +20,7 @@ promised but incomplete is in [debt.md](debt.md).
 |---|---|---|
 | Scenes, input logs, bindings and sound lists | A damaged or hostile file stops the program or exhausts it | Every field is validated at the edge, with limits, and a mistake is an answer, not a crash |
 | Models and their textures | The same, and reading files outside the folder of the scene | Limits are checked before the memory is used, links that leave the folder are refused, and a model cannot name another file |
-| Sound files | A damaged file stops the program | Decoded before the game starts; its length is checked after decoding (E17) |
+| Sound files | A damaged or huge file stops the program or fills the memory | Decoded before the game starts, with a limit on the size of the file and on the seconds of sound. The limit of seconds is checked after decoding (E17), and a file outside the folder is accepted (E36) |
 | Dependencies | A malicious or withdrawn release | Exact versions with hashes in `Cargo.lock`, no release younger than 7 days, and few crates, each with its reason in [dependencies.md](dependencies.md) |
 | Pull requests from outside | Code that weakens its own checks | [CONTRIBUTING.md](../CONTRIBUTING.md) says which files only the project changes; a workflow that never runs the code of the pull request closes the rest |
 
@@ -40,7 +40,8 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | Tests in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
 | Tests on Windows, macOS and Linux ARM64, and `cargo check` for phones and other processors | `ci-platforms` | The same game on every system |
 
-`sh scripts/ci.sh` runs the same steps locally, except the sign-off.
+`sh scripts/ci.sh` runs the same steps locally, except the sign-off and the tests of
+`.github/scripts`.
 
 ## Repository
 

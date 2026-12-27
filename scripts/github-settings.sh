@@ -31,33 +31,21 @@ gh api -X PUT "repos/$REPO/automated-security-fixes" --silent
 # These, and the approval rule below, need a public repository (or, for scanning, GitHub
 # Advanced Security on a private one).
 gh api -X PUT "repos/$REPO/private-vulnerability-reporting" --silent \
-    || say "skipped private vulnerability reporting: needs a public repository"
+    || say "skipped private vulnerability reporting: see the error above"
 gh api -X PATCH "repos/$REPO" --silent --input - <<'JSON' \
-    || say "skipped secret scanning: needs a public repository or Advanced Security"
+    || say "skipped secret scanning: see the error above"
 {"security_and_analysis": {"secret_scanning": {"status": "enabled"},
                            "secret_scanning_push_protection": {"status": "enabled"}}}
 JSON
 gh api -X PATCH "repos/$REPO/code-scanning/default-setup" --silent --input - <<'JSON' \
-    || say "skipped CodeQL: needs a public repository or Advanced Security"
-{"state": "configured", "query_suite": "default",
- "languages": ["rust", "python", "javascript-typescript", "actions"]}
+    || say "skipped CodeQL: see the error above"
+{"state": "configured", "query_suite": "default"}
 JSON
 
 say "Actions: workflows from outside contributors wait for approval"
 gh api -X PUT "repos/$REPO/actions/permissions/fork-pr-contributor-approval" --silent \
     -f approval_policy=all_external_contributors \
-    || say "skipped approval for outside contributors: needs a public repository"
-
-say "labels"
-for label in "bug:d73a4a:Something does not work" "design:5319e7:Ideas and criticism of the design" \
-             "debt:fbca04:Recorded in docs/debt.md" \
-             "dependencies:0366d6:Pull requests that update a dependency file" \
-             "github_actions:000000:Pull requests that update GitHub Actions code"; do
-    name=${label%%:*}; rest=${label#*:}; color=${rest%%:*}; text=${rest#*:}
-    gh api -X POST "repos/$REPO/labels" --silent -f name="$name" -f color="$color" \
-        -f description="A game engine written for AI agents, in Rust on wgpu: levels are text, rules are code, and every command answers in JSON." 2>/dev/null \
-        || gh api -X PATCH "repos/$REPO/labels/$name" --silent -f color="$color" -f description="A game engine written for AI agents, in Rust on wgpu: levels are text, rules are code, and every command answers in JSON."
-done
+    || say "skipped approval for outside contributors: see the error above"
 
 say "ruleset for main: pull requests only, linear history, ci-fast and ci-full required"
 ruleset_json=$(cat <<'JSON'
@@ -87,11 +75,22 @@ ruleset_json=$(cat <<'JSON'
 }
 JSON
 )
-existing=$(gh api "repos/$REPO/rulesets" --jq ".[] | select(.name == \"$RULESET\") | .id" | head -n 1)
+existing=$(gh api "repos/$REPO/rulesets" --jq "[.[] | select(.name == \"$RULESET\") | .id][0] // empty")
 if [ -n "$existing" ]; then
     printf '%s' "$ruleset_json" | gh api -X PUT "repos/$REPO/rulesets/$existing" --silent --input -
 else
     printf '%s' "$ruleset_json" | gh api -X POST "repos/$REPO/rulesets" --silent --input -
 fi
+
+say "labels"
+for label in "bug:d73a4a:Something does not work" "design:5319e7:Ideas and criticism of the design" \
+             "debt:fbca04:Recorded in docs/debt.md" \
+             "dependencies:0366d6:Pull requests that update a dependency file" \
+             "github_actions:000000:Pull requests that update GitHub Actions code"; do
+    name=${label%%:*}; rest=${label#*:}; color=${rest%%:*}; text=${rest#*:}
+    gh api -X POST "repos/$REPO/labels" --silent -f name="$name" -f color="$color" \
+        -f description="$text" 2>/dev/null \
+        || gh api -X PATCH "repos/$REPO/labels/$name" --silent -f color="$color" -f description="$text"
+done
 
 say "done. Check Settings > Rules and Settings > Code security on GitHub."

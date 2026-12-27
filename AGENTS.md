@@ -1,7 +1,7 @@
 # Working on ForjIA Engine
 
 - **No personal data**: no names, emails, user names, machine names, home paths or keys in code,
-  docs, tests or commits.
+  docs, tests or commits, except the `Signed-off-by` line.
 - **English only**, written for an AI agent to read: explicit, literal, one meaning per sentence.
 - **Before a PR**: `sh scripts/ci.sh fast` passes; `sh scripts/ci.sh full` when you touch the
   simulation or a build profile.
