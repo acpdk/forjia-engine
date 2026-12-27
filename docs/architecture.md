@@ -23,6 +23,8 @@ game only use `forja-core` and `forja-schema`; wgpu is linked by the commands.
 | Scenes and inputs are JSON with a schema | Every model writes it, and each mistake has a place, a cause and a fix |
 | No editor | Nobody would use it; the commands do its work |
 | Fixed ticks, all state in `World`, ordered maps | The same files always give the same game, so a failure can be repeated and located |
+| 120 ticks per second unless the game says otherwise | An input waits for the next tick: 8.3 ms at most, against 16.7 ms at 60 |
+| Window and input will use SDL3, not winit | One library covers window, controllers, wheels and force feedback; winit has no controllers |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |

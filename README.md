@@ -17,12 +17,12 @@ card, install `mesa-vulkan-drivers`.
 cargo run -p minimal -- run games/minimal/scenes/arena.json \
     --inputs games/minimal/inputs/win.json --expect won
 cargo run -p minimal -- capture games/minimal/scenes/arena.json \
-    --inputs games/minimal/inputs/win.json --tick 110 --out arena.png
+    --inputs games/minimal/inputs/win.json --tick 220 --out arena.png
 ```
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input` | JSON Schema of the format, and the actions of the game |
+| `schema scene\|input` | JSON Schema of the format, the actions of the game and its ticks per second |
 | `check SCENE [--inputs FILE]` | The mistakes of the first file that has any, each with its place and how to fix it |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |

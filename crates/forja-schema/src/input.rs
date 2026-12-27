@@ -19,7 +19,7 @@ pub const MAX_ENTITY_TICKS: u64 = 100_000_000;
 pub struct InputLog {
     /// Format version; this engine reads 1.
     pub format: u32,
-    /// How many ticks to simulate; 60 ticks are one second.
+    /// How many ticks to simulate; the `schema` command says how many make one second.
     #[schemars(range(max = MAX_TICKS))]
     pub ticks: u64,
     /// Which actions are held and when; spans may overlap.

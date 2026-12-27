@@ -128,7 +128,11 @@ fn schema<G: Game>(format: Format) -> Envelope {
         Format::Scene => schemars::schema_for!(Scene),
         Format::Input => schemars::schema_for!(InputLog),
     };
-    let data = json!({ "schema": schema, "actions": action_names::<G>() });
+    let data = json!({
+        "schema": schema,
+        "actions": action_names::<G>(),
+        "ticks_per_second": G::TICKS_PER_SECOND,
+    });
     Envelope::success("JSON Schema of the format", data)
 }
 

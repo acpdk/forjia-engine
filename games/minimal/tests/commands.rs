@@ -57,10 +57,10 @@ fn capture_writes_a_picture_and_refuses_a_bad_size() {
     let picture = std::env::temp_dir().join(format!("forja-capture-{}.png", std::process::id()));
     let out = picture.to_str().unwrap();
     let capture = |width| {
-        run(&["capture", SCENE, "--inputs", WIN, "--tick", "999", "--out", out, "--width", width])
+        run(&["capture", SCENE, "--inputs", WIN, "--tick", "9999", "--out", out, "--width", width])
     };
     let (code, answer) = capture("320");
-    assert_eq!((code, &answer["data"]["tick"]), (0, &Value::from(172)));
+    assert_eq!((code, &answer["data"]["tick"]), (0, &Value::from(343)));
     assert_eq!(answer["warnings"].as_array().unwrap().len(), 1);
     assert!(std::fs::read(&picture).unwrap().starts_with(b"\x89PNG"));
     std::fs::remove_file(&picture).unwrap();

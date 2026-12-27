@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use forja_schema::{Diagnostic, InputLog, Scene};
 use serde::Serialize;
 
-use crate::{HashError, World};
+use crate::{HashError, MAX_TICKS_PER_SECOND, World};
 
 /// The rules of one game.
 pub trait Game {
@@ -13,6 +13,11 @@ pub trait Game {
     type Action: Copy + Ord + 'static;
     /// Every action with its name in input logs.
     const ACTIONS: &'static [(&'static str, Self::Action)];
+    /// Ticks in one second of game time, from 1 to [`MAX_TICKS_PER_SECOND`]. An input waits for
+    /// the next tick, so a faster game answers sooner and costs more.
+    const TICKS_PER_SECOND: u32 = 120;
+    /// Game time of one tick, in seconds.
+    const TICK_SECONDS: f32 = 1.0 / Self::TICKS_PER_SECOND as f32;
 
     /// What this game needs from a scene and `scene` does not have.
     fn check_scene(&self, scene: &Scene) -> Vec<Diagnostic>;
@@ -70,6 +75,9 @@ pub struct Simulation<'a, G: Game> {
 impl<'a, G: Game> Simulation<'a, G> {
     /// Starts a game. Both files must be valid: `parse_scene` and `parse_input_log` check them.
     pub fn new(game: &'a G, scene: &Scene, inputs: &'a InputLog) -> Self {
+        const {
+            assert!(G::TICKS_PER_SECOND >= 1 && G::TICKS_PER_SECOND <= MAX_TICKS_PER_SECOND);
+        }
         Self {
             game,
             inputs,
