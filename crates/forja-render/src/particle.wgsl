@@ -106,7 +106,9 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     var alpha = in.color.a * thick.x;
     // The thin edge of a flame is colder: its colour goes on in the same way.
     let hottest = max(max(in.color.r, max(in.color.g, in.color.b)), 0.0001);
-    let color = in.color.rgb * pow(in.color.rgb / hottest, vec3f(1 - thick.y));
+    // Direct3D gives no number for 0 raised to 0.
+    let share = max(in.color.rgb / hottest, vec3f(0.0001));
+    let color = in.color.rgb * pow(share, vec3f(1 - thick.y));
     // It ends softly where it meets something solid.
     let behind = metres_away(textureLoad(depths, vec2i(in.clip.xy), 0));
     alpha *= saturate((behind - metres_away(in.clip.z)) / max(in.size * 0.25, 0.001));
