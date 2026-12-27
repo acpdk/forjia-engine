@@ -13,6 +13,7 @@ mod pulse;
 mod speakers;
 mod state;
 mod surface;
+mod touch;
 
 pub use control::Control;
 pub use device::{Device, DeviceKind};
@@ -21,3 +22,4 @@ pub use platform::{Platform, PlatformError, WindowOptions};
 pub use speakers::{Playback, SoundOutput, Speakers};
 pub use state::ControlState;
 pub use surface::SurfaceHandle;
+pub use touch::TouchPad;

@@ -46,6 +46,11 @@ impl Control {
         Self(format!("gamepad:{}", axis.string()))
     }
 
+    /// `part` is the name of a touch button, or that of a stick with `.x` or `.y`.
+    pub(crate) fn touch(part: &str) -> Self {
+        Self(format!("touch:{part}"))
+    }
+
     /// `device` is `wheel` or `joystick`; `part` is `button` or `axis`.
     pub(crate) fn numbered(device: &str, part: &str, index: u8) -> Self {
         Self(format!("{device}:{part}_{index}"))
@@ -73,6 +78,9 @@ impl Control {
                 Shape::Switch
             }
             "wheel" | "joystick" => numbered_shape(part)?,
+            // Which areas exist is checked with the bindings that define them.
+            "touch" if part.ends_with(".x") || part.ends_with(".y") => Shape::Analog,
+            "touch" if !part.is_empty() => Shape::Switch,
             _ => return None,
         };
         Some((Self(name.to_string()), shape))
@@ -142,11 +150,19 @@ mod tests {
         for name in ["key:w", "key:Left Shift", "key:left_shift", "key:;", "mouse:x1"] {
             assert_eq!(Control::parse(name).map(|it| it.1), Some(Shape::Switch), "{name}");
         }
-        for name in ["gamepad:a", "gamepad:dpup", "wheel:button_255", "joystick:hat_0_up"] {
+        for name in
+            ["gamepad:a", "gamepad:dpup", "wheel:button_255", "joystick:hat_0_up", "touch:jump"]
+        {
             assert_eq!(Control::parse(name).map(|it| it.1), Some(Shape::Switch), "{name}");
         }
-        for name in ["mouse:x", "mouse:scroll", "gamepad:leftx", "wheel:axis_0", "joystick:axis_9"]
-        {
+        for name in [
+            "mouse:x",
+            "mouse:scroll",
+            "gamepad:leftx",
+            "wheel:axis_0",
+            "joystick:axis_9",
+            "touch:move.x",
+        ] {
             assert_eq!(Control::parse(name).map(|it| it.1), Some(Shape::Analog), "{name}");
         }
         for name in [
@@ -163,6 +179,7 @@ mod tests {
             "wheel:hat_0",
             "wheel:hat_0_north",
             "wheel:axis_0_up",
+            "touch:",
         ] {
             assert_eq!(Control::parse(name), None, "{name}");
         }

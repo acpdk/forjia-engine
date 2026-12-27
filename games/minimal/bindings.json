@@ -7,7 +7,10 @@
     "down": ["key:s", "key:down", "gamepad:dpdown", "joystick:hat_0_down"]
   },
   "axes": {
-    "x": [{"source": "gamepad:leftx", "deadzone": 0.15}, {"source": "joystick:axis_0", "deadzone": 0.05}],
-    "y": [{"source": "gamepad:lefty", "deadzone": 0.15}]
+    "x": [{"source": "gamepad:leftx", "deadzone": 0.15}, {"source": "joystick:axis_0", "deadzone": 0.05}, {"source": "touch:move.x", "deadzone": 0.15}],
+    "y": [{"source": "gamepad:lefty", "deadzone": 0.15}, {"source": "touch:move.y", "deadzone": 0.15}]
+  },
+  "touch": {
+    "move": {"kind": "stick", "corner": "bottom_left", "offset": [0.3, 0.3], "radius": 0.2}
   }
 }

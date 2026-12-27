@@ -61,8 +61,9 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 | iOS ARM64 | Metal | Code checked |
 | Consoles | One for each console | Nothing |
 
-Phones still need touch controls, a new drawing surface after a pause, and a package to install
-(E31).
+A game puts buttons and sticks on a touch screen in its bindings file, measured from the corners so
+that they are in the same place on every screen. Phones still need to draw them, a new drawing surface after
+a pause, and a package to install (E31).
 
 ## Consoles
 

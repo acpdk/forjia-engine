@@ -77,6 +77,9 @@ SDL knows most wheels by their maker and model. When yours appears as `joystick`
 the bindings, or set `SDL_JOYSTICK_WHEEL_DEVICES=0xVVVV/0xPPPP` with its USB numbers. No wheel or other
 real device has been tried yet; the tests use simulated ones.
 
+`touch` in the bindings puts round buttons and sticks on a touch screen, measured from its corners.
+They work but are not drawn yet, and no real touch screen has been tried.
+
 ### Force feedback
 
 `Game::forces` says what the player should feel after each tick: a push to a side, a spring to the
