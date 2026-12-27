@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use forja_assets::Model;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::error::gpu;
@@ -57,17 +60,26 @@ impl WindowRenderer {
         Ok(Self { painter, open_surface, surface, config })
     }
 
+    /// Prepares models to be drawn by name, instead of the ones there were.
+    ///
+    /// # Errors
+    /// [`RenderError::Gpu`] when they do not fit in the graphics card.
+    pub fn load_models(&mut self, models: &BTreeMap<String, Model>) -> Result<(), RenderError> {
+        self.painter.load_models(models)
+    }
+
     /// Shows `frame`. `size` is the window in pixels. Returns false when the window cannot show
     /// anything now, such as when it is minimized.
     ///
     /// # Errors
-    /// [`RenderError::Gpu`] when the graphics driver fails.
+    /// [`RenderError::TooMuch`], or [`RenderError::Gpu`] when the graphics driver fails.
     pub fn show(&mut self, frame: &Frame, size: (u32, u32)) -> Result<bool, RenderError> {
         let largest = self.painter.device.limits().max_texture_dimension_2d;
         let (width, height) = (size.0.min(largest), size.1.min(largest));
         if width == 0 || height == 0 {
             return Ok(false);
         }
+        self.painter.check_work(frame)?;
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = self.draw(frame, width, height);
         pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)))

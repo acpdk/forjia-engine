@@ -12,6 +12,7 @@ use crate::files::{
     check_output_path, read_bindings, read_inputs, read_scene, read_sounds, write_png,
 };
 use crate::listen::listen;
+use crate::models::{describe_models, load_models};
 use crate::play::{PlayOptions, live, watch_devices};
 use crate::report::{
     describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
@@ -28,7 +29,7 @@ pub(crate) struct Cli {
 enum Command {
     /// Print the JSON Schema of a file format and the controls of this game
     Schema { format: Format },
-    /// Check a scene and, when given, an input log, control bindings and sounds
+    /// Check a scene with its models and, when given, an input log, control bindings and sounds
     Check {
         scene: String,
         #[arg(long)]
@@ -182,13 +183,13 @@ fn check<G: Game>(
     bindings: Option<&str>,
     sounds: Option<&str>,
 ) -> Result<Envelope, Envelope> {
-    let (entities, ticks) = match inputs {
+    let (found, ticks) = match inputs {
         Some(inputs) => {
             let files = Files { scene: scene.to_string(), inputs: inputs.to_string() };
             let (scene, inputs) = files.read(game)?;
-            (scene.entities.len(), Some(inputs.ticks))
+            (scene, Some(inputs.ticks))
         }
-        None => (read_scene(game, scene)?.entities.len(), None),
+        None => (read_scene(game, scene)?, None),
     };
     if let Some(bindings) = bindings {
         read_bindings::<G>(bindings)?;
@@ -196,7 +197,8 @@ fn check<G: Game>(
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;
     }
-    let data = json!({ "entities": entities, "ticks": ticks });
+    let models = describe_models(&load_models(scene, &found)?);
+    let data = json!({ "entities": found.entities.len(), "ticks": ticks, "models": models });
     Ok(Envelope::success("No mistakes found", data))
 }
 
@@ -246,10 +248,12 @@ fn capture<G: Game>(
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "png")?;
     let (scene, inputs) = files.read(game)?;
+    let models = load_models(&files.scene, &scene)?;
     let mut replay = Replay::new(game, &scene, &inputs);
     replay.run_until(tick);
     let reached = replay.world().tick();
-    let renderer = Renderer::new().map_err(render_failure)?;
+    let mut renderer = Renderer::new().map_err(render_failure)?;
+    renderer.load_models(&models).map_err(render_failure)?;
     let image =
         renderer.render(&frame_of(replay.world()), width, height).map_err(render_failure)?;
     write_png(out, &image)?;

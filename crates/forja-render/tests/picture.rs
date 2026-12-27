@@ -15,7 +15,7 @@ fn cube(position: [f32; 3], color: [f32; 3]) -> Item {
 fn frame(camera_position: [f32; 3], items: Vec<Item>) -> Frame {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: camera_position, target: [0.0; 3], projection };
-    Frame { background: [0.0, 0.0, 1.0], camera, items }
+    Frame { background: [0.0, 0.0, 1.0], camera, items, models: Vec::new() }
 }
 
 fn pixel(image: &Image, x: u32, y: u32) -> [u8; 3] {

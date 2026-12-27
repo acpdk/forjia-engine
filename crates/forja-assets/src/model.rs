@@ -1,0 +1,223 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use glam::Vec3;
+
+use crate::AssetError;
+use crate::geometry::Geometry;
+use crate::source::Source;
+
+/// Most triangles of one model.
+pub const MAX_TRIANGLES: usize = 2_000_000;
+/// Most corners of one model.
+pub const MAX_VERTICES: usize = 2_000_000;
+/// Largest width or height of a texture, in pixels.
+pub const MAX_TEXTURE_SIDE: u32 = 8_192;
+
+const KNOWN_EXTENSIONS: [&str; 2] = ["KHR_materials_emissive_strength", "KHR_materials_unlit"];
+const MAX_IGNORED: usize = 5;
+const MAX_IGNORED_LENGTH: usize = 50;
+
+/// A 3D model that does not move by itself. Metres, Y up, right-handed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Model {
+    /// One mesh for each material in use.
+    pub meshes: Vec<Mesh>,
+    /// The images the materials use.
+    pub textures: Vec<Texture>,
+    /// Lowest and highest corner of the box around the model.
+    pub bounds: [Vec3; 2],
+    /// What the file has and this engine leaves out, such as animations or glTF extensions.
+    pub ignored: Vec<String>,
+}
+
+/// Every triangle with the same material.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mesh {
+    /// Corners of the triangles.
+    pub vertices: Vec<Vertex>,
+    /// Three per triangle, counter-clockwise seen from outside; each is below `vertices.len()`.
+    pub indices: Vec<u32>,
+    /// How its surface looks.
+    pub material: Material,
+}
+
+/// A corner of a triangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vertex {
+    /// Place in the model.
+    pub position: Vec3,
+    /// Direction away from the surface, of length 1.
+    pub normal: Vec3,
+    /// Place in the textures; 0 to 1 is the whole image, from the top left.
+    pub uv: [f32; 2],
+    /// Multiplies the colour of the material, linear; 65535 leaves it as it is.
+    pub color: [u16; 4],
+}
+
+/// How a surface looks, as glTF's metallic and roughness model defines it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Material {
+    /// Linear RGB and opacity.
+    pub base_color: [f32; 4],
+    /// Image that multiplies `base_color`, in sRGB.
+    pub base_texture: Option<TextureUse>,
+    /// 0 is plastic or wood, 1 is metal.
+    pub metallic: f32,
+    /// 0 is a mirror, 1 is chalk.
+    pub roughness: f32,
+    /// Image that multiplies `roughness` with its green and `metallic` with its blue.
+    pub metal_rough_texture: Option<TextureUse>,
+    /// Image with small relief.
+    pub normal_texture: Option<TextureUse>,
+    /// How strong the relief is.
+    pub normal_scale: f32,
+    /// Image whose red darkens the light that comes from everywhere.
+    pub occlusion_texture: Option<TextureUse>,
+    /// How strong that darkening is, from 0 to 1.
+    pub occlusion_strength: f32,
+    /// Light the surface gives, linear RGB.
+    pub emissive: [f32; 3],
+    /// Image that multiplies `emissive`, in sRGB.
+    pub emissive_texture: Option<TextureUse>,
+    /// What transparency means.
+    pub alpha: Alpha,
+    /// Whether the back of each triangle is drawn too.
+    pub double_sided: bool,
+    /// Whether to show the base colour as it is, without light.
+    pub unlit: bool,
+}
+
+/// What the transparency of a surface means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Alpha {
+    /// It is ignored.
+    Opaque,
+    /// A point less opaque than this is not drawn.
+    Mask(f32),
+    /// What is behind shows through.
+    Blend,
+}
+
+/// One image and how it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureUse {
+    /// Place in [`Model::textures`].
+    pub index: usize,
+    /// What is beyond the left and right edges.
+    pub wrap_u: Wrap,
+    /// What is beyond the top and bottom edges.
+    pub wrap_v: Wrap,
+    /// Whether near pixels stay square, for pixel art.
+    pub is_pixelated: bool,
+}
+
+/// What a texture shows beyond its edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrap {
+    /// It starts again.
+    Repeat,
+    /// It starts again, mirrored.
+    Mirror,
+    /// The last pixel goes on.
+    Clamp,
+}
+
+/// An image, 4 bytes per pixel in rows from top to bottom: red, green, blue and opacity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Texture {
+    /// Width in pixels, from 1 to [`MAX_TEXTURE_SIDE`].
+    pub width: u32,
+    /// Height in pixels, from 1 to [`MAX_TEXTURE_SIDE`].
+    pub height: u32,
+    /// The pixels.
+    pub rgba: Vec<u8>,
+}
+
+impl Model {
+    /// Reads `file`, a GLB with everything inside. Its path is relative to `folder`, uses `/`
+    /// and does not leave it.
+    ///
+    /// # Errors
+    /// When the file cannot be read or [`from_glb`](Self::from_glb) refuses it.
+    pub fn load(folder: &Path, file: &str) -> Result<Self, AssetError> {
+        Self::from_glb(&crate::source::read(folder, file)?)
+    }
+
+    /// Reads the bytes of a GLB file.
+    ///
+    /// # Errors
+    /// When it is damaged, needs other files, is above a limit or needs a glTF extension this
+    /// engine does not have.
+    pub fn from_glb(bytes: &[u8]) -> Result<Self, AssetError> {
+        let source = Source::new(bytes)?;
+        let geometry = Geometry::read(&source)?;
+        let textures = crate::texture::read_all(&source)?;
+        let document = &source.document;
+        let ignored = [
+            ("animations", document.animations().len() > 0),
+            ("bones", document.skins().len() > 0),
+            (
+                "occlusion on a second UV map",
+                document.materials().any(|it| {
+                    it.occlusion_texture().is_some() && !crate::material::has_usable_occlusion(&it)
+                }),
+            ),
+            ("morph targets", geometry.has_morphs),
+            ("lines and points", geometry.has_lines),
+        ];
+        Ok(Self {
+            meshes: geometry.meshes,
+            textures,
+            bounds: geometry.bounds,
+            ignored: ignored
+                .iter()
+                .filter(|(_, is_there)| *is_there)
+                .map(|(name, _)| (*name).to_string())
+                .chain(unknown_extensions(document))
+                .collect(),
+        })
+    }
+
+    /// Memory it takes in the graphics card. A texture used both as a colour and as numbers is there
+    /// twice, and its smaller copies add a third. One that is not used counts as if it were.
+    pub fn graphics_bytes(&self) -> usize {
+        let meshes = self.meshes.iter().map(|mesh| {
+            size_of_val(&mesh.vertices[..]).saturating_add(size_of_val(&mesh.indices[..]))
+        });
+        let uses = self.meshes.iter().flat_map(|mesh| mesh.material.textures());
+        let uses = uses.filter_map(|(texture, is_color)| Some((texture?.index, is_color)));
+        let mut uses: BTreeSet<_> = uses.collect();
+        for index in 0..self.textures.len() {
+            if !uses.contains(&(index, true)) {
+                uses.insert((index, false));
+            }
+        }
+        let textures = uses.iter().filter_map(|(index, _)| self.textures.get(*index));
+        let textures = textures.map(|it| it.rgba.len().saturating_add(it.rgba.len() / 3));
+        meshes.chain(textures).fold(0, usize::saturating_add)
+    }
+
+    /// Triangles of all its meshes.
+    pub fn triangles(&self) -> usize {
+        self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum()
+    }
+}
+
+/// The first extensions that are not in this engine. A name is free text, and an agent will read it,
+/// so only those that look like one are repeated.
+fn unknown_extensions(document: &gltf::Document) -> Vec<String> {
+    let used = document.extensions_used().filter(|name| !KNOWN_EXTENSIONS.contains(name));
+    let names: BTreeSet<_> = used
+        .map(|name| {
+            let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '_';
+            let is_name = name.len() <= MAX_IGNORED_LENGTH
+                && ["KHR_", "EXT_"].iter().any(|start| name.starts_with(start))
+                && name.chars().all(is_plain);
+            if is_name { name.to_string() } else { "an extension of another maker".to_string() }
+        })
+        .collect();
+    let has_more = names.len() > MAX_IGNORED;
+    let more = has_more.then(|| "more extensions".to_string());
+    names.into_iter().take(MAX_IGNORED).chain(more).collect()
+}

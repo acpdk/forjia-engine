@@ -4,9 +4,10 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws flat-coloured boxes, balls and capsules, moves them with physics in
-2D or 3D, and plays two small examples, in a window or without one, with sound. It has no models,
-textures or text yet, and ForjIA cannot use it yet. What comes next is in [docs/roadmap.md](docs/roadmap.md).
+**State: early.** It draws boxes, balls, capsules and 3D models with textures, moves things with
+physics in 2D or 3D, and plays two small examples, in a window or without one, with sound. It has no
+animations or text yet, and ForjIA cannot use it yet. What comes next is in
+[docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
 
@@ -26,7 +27,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | Command | What it answers |
 |---|---|
 | `schema scene\|input\|bindings\|sounds` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
-| `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it |
+| `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles and textures of each model |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
@@ -36,6 +37,33 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
 0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver or no screen).
+
+## Models and textures
+
+A scene names its models and an entity uses one by its name:
+
+```json
+"models": {"coin": "models/coin.glb"},
+"entities": [
+  {"id": "coin_1", "tags": ["coin"], "position": [0, 0, 4], "size": [0.4, 0.4, 0.4],
+   "color": [1, 1, 1], "model": "coin"}
+]
+```
+
+- **The only format is GLB** (binary glTF 2.0), with everything inside: triangles, and textures in PNG
+  or JPEG. In Blender: *File > Export > glTF 2.0*, format *glTF Binary*, without compression. The path
+  starts at the folder of the scene.
+- The model is centred in the box of its entity and as large as fits without changing its proportions.
+  `check` shows the `size` of each model, to choose proportions. Y is up, the front looks at +z, and `rotation` turns the model with its box.
+- `color` multiplies the colours of the model; `[1, 1, 1]` leaves them as they are.
+- Materials: base colour, metal and roughness, normals, occlusion, light of their own, and opaque, cut out
+  or see-through surfaces. `check` lists in `ignored` what a model has and the engine does not draw, such
+  as animations.
+- Limits of one model: a file of 256 MB, 2 million triangles with 2 million corners between
+  them, and 256 textures of 8192 pixels a side that
+  take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
+  1 GB in the graphics card. One picture shows 50 million triangles at most, counting each entity.
+- Rules may change `body.model` during the game.
 
 ## Controls
 
@@ -135,6 +163,7 @@ Both builds play the same: the tests compare the same recorded result in each.
 |---|---|
 | `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
+| `crates/forja-assets` | Reads 3D models and their textures |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |

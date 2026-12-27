@@ -26,6 +26,11 @@
 | E23 | Rules that put thousands of dynamic entities in the same place during the game exhaust the time and the memory | Every pair that touches is kept; a scene that starts like that is refused, but the rules are trusted | Medium | 0.3 |
 | E24 | Further than 10 km from the centre small entities sink into the floor and jitter | Positions are 32-bit floats | Low | When a game needs it |
 | E25 | A scene where solid metal of 1 km starts inside things of 1 cm can stop the game with an error that names the entity: 35 of 40,000 scenes made at random from the extremes | Such masses do not fit together in 32-bit floats | Low | When a game needs it |
+| E26 | Models do not move by themselves: animations, bones and morph targets are left out, so a mesh with bones is drawn as it was before they were attached, and `check` lists them in `ignored` | Static models first | Medium | 0.3 |
+| E27 | Every model of the scene is loaded before the game starts, and textures are not compressed in the graphics card | The scenes are small; a 2048 x 2048 texture takes 21 MB | Medium | 0.3 |
+| E28 | Metal reflects an even light instead of its surroundings, there are no shadows, and edges are not smoothed | They need more passes over the picture | Medium | 0.3 |
+| E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |
+| E30 | A small model with millions of triangles on top of each other takes minutes with a software driver, and nothing stops it | The time depends on the graphics card; the triangles of a picture are limited | Medium | 0.3 |
 | E31 | Phones have no touch controls, no pause when the system hides the game, and no package to install; CI only checks that the crates without SDL compile | Computers first | Medium | 0.3 |
 | E32 | On Windows and macOS no test opens a real window or plays with the keyboard | The test uses `xdotool`, which only exists for Linux | Medium | 0.3 |
 | E33 | In a window that offers no sRGB format, colours are darker than in `capture`, against rule 4 of [platforms](platforms.md) | The picture is drawn straight on the window; the fix waits for the models | High | 0.2 |
