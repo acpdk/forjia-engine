@@ -7,9 +7,9 @@ use minimal::Collector;
 
 const ARENA: &str = include_str!("../scenes/arena.json");
 const WIN: &str = include_str!("../inputs/win.json");
-const WIN_TICKS: u64 = 172;
+const WIN_TICKS: u64 = 343;
 /// Changes only when the rules, the example files or the simulation change.
-const WIN_HASH: u64 = 0xdced_01c3_94a2_6fbf;
+const WIN_HASH: u64 = 0x1152_3633_5078_997d;
 
 fn arena() -> Scene {
     parse_scene(ARENA).unwrap()

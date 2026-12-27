@@ -12,7 +12,5 @@ pub use simulation::{
 };
 pub use world::{Body, Event, HashError, MAX_EVENTS, World};
 
-/// Ticks in one second of game time.
-pub const TICKS_PER_SECOND: u32 = 60;
-/// Game time of one tick, in seconds.
-pub const TICK_SECONDS: f32 = 1.0 / 60.0;
+/// Fastest simulation a game may ask for.
+pub const MAX_TICKS_PER_SECOND: u32 = 1_000;

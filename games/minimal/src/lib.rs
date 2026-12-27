@@ -1,6 +1,6 @@
 //! Collect every coin before the guard, who wanders at random, touches you.
 
-use forja_core::{Actions, Game, Status, TICK_SECONDS, TICKS_PER_SECOND, Vec3, World};
+use forja_core::{Actions, Game, Status, Vec3, World};
 use forja_schema::{Diagnostic, Scene};
 use serde::Serialize;
 
@@ -10,7 +10,7 @@ const COIN: &str = "coin";
 const PLAYER_SPEED: f32 = 4.0;
 const GUARD_SPEED: f32 = 2.0;
 /// The guard may turn once per second.
-const TICKS_BETWEEN_TURNS: u64 = TICKS_PER_SECOND as u64;
+const TICKS_BETWEEN_TURNS: u64 = Collector::TICKS_PER_SECOND as u64;
 /// Half the side of the square nobody can leave.
 const ARENA_HALF: f32 = 5.0;
 
@@ -124,7 +124,7 @@ fn random_direction(world: &mut World<Score>) -> Vec3 {
 
 fn walk(world: &mut World<Score>, id: &str, velocity: Vec3) {
     if let Some(body) = world.bodies.get_mut(id) {
-        let moved = body.position + velocity * TICK_SECONDS;
+        let moved = body.position + velocity * Collector::TICK_SECONDS;
         let limit = Vec3::new(ARENA_HALF, f32::MAX, ARENA_HALF);
         body.position = moved.clamp(-limit, limit);
     }
