@@ -4,11 +4,14 @@
 #![forbid(unsafe_code)]
 
 mod art;
+mod contact;
 mod error;
 mod finish;
 mod frame;
 mod grid;
 mod items;
+mod lamp_shadows;
+mod lamps;
 mod material;
 mod mipmaps;
 mod models;
@@ -18,12 +21,15 @@ mod particles;
 mod picture;
 mod screen;
 mod shadows;
+mod sky;
 mod sprites;
 mod view;
 mod window;
 
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
-pub use frame::{Frame, Image, Item, PlacedEffect, PlacedMap, PlacedModel, PlacedSprite};
+pub use frame::{
+    Frame, Image, Item, PlacedEffect, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
+};
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

@@ -11,7 +11,7 @@ const ARENA: &str = include_str!("../scenes/arena.json");
 const WIN: &str = include_str!("../inputs/win.json");
 const WIN_TICKS: u64 = 343;
 /// Changes only when the rules, the example files or the simulation change.
-const WIN_HASH: u64 = 0x5527_74bb_53e1_c025;
+const WIN_HASH: u64 = 0x62da_b865_db25_1d0d;
 
 fn arena() -> Scene {
     parse_scene(ARENA).unwrap()

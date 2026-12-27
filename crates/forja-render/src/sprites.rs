@@ -20,6 +20,7 @@ const CELLS: usize = forja_schema::MAX_ANIMATIONS;
 /// Draws the sprites and tile maps that were loaded before.
 pub(crate) struct Sprites {
     picture: wgpu::RenderPipeline,
+    depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
     layouts: Layouts,
     sheets: BTreeMap<String, LoadedSheet>,
@@ -61,11 +62,19 @@ struct Batch<'a> {
 impl Sprites {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
         let layouts = Layouts::new(device);
-        let [picture, shadows] = [Stage::Picture, Stage::Shadows]
+        let [picture, depth, shadows] = [Stage::Picture, Stage::Depth, Stage::Shadows]
             .map(|stage| create_pipeline(device, views, &layouts, stage));
         let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
         let one_tile = bind_tiles(device, &layouts, &tile, &[]);
-        Self { picture, shadows, layouts, sheets: BTreeMap::new(), maps: BTreeMap::new(), one_tile }
+        Self {
+            picture,
+            depth,
+            shadows,
+            layouts,
+            sheets: BTreeMap::new(),
+            maps: BTreeMap::new(),
+            one_tile,
+        }
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
@@ -184,6 +193,7 @@ impl Sprites {
         }
         pass.set_pipeline(match stage {
             Stage::Picture => &self.picture,
+            Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
         });
         pass.set_vertex_buffer(0, prepared.places.slice(..));

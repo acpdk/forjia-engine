@@ -74,7 +74,8 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     let bump = textureLoad(relief, pixel, 0).xyz * 2 - 1;
     let front = select(-in.front, in.front, is_front);
     let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
-    let light = view.ambient.rgb + sun_on(in.world, normal);
+    let light = light_around(normal) * contact_at(in.clip) + sun_on(in.world, normal)
+        + lamps_on(in.clip, in.world, normal);
     return vec4f(through_fog(base * light, in.world), 1);
 }
 
