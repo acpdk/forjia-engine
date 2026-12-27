@@ -108,10 +108,11 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
         })
         .map_err(platform_failure)?;
     platform.use_touch(controls.touch_pad());
-    let mut renderer = WindowRenderer::new(window, options.vsync).map_err(render_failure)?;
+    let mut renderer =
+        WindowRenderer::new(window.clone(), options.vsync).map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
-    let screen = Screen::start(renderer);
+    let screen = Screen::start(renderer, window);
     let mut simulation = Simulation::new(game, &scene);
     let pauses = run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options);
     platform.feel(&Forces::default());
@@ -167,7 +168,10 @@ fn run<G: Game>(
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
         pace.played(start.elapsed());
-        screen.show(frame_of::<G>(simulation.world()), platform.window_pixels());
+        // A phone has no place to draw since a moment before it says that the game is hidden.
+        if let Ok(window) = platform.surface() {
+            screen.show(frame_of::<G>(simulation.world()), window, platform.window_pixels());
+        }
     }
     pauses
 }

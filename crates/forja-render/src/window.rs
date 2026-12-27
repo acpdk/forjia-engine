@@ -7,16 +7,22 @@ use crate::{Art, Frame, RenderError};
 
 /// Pictures that may wait for the screen. One is the least, so the newest picture shows soonest.
 const PICTURES_WAITING: u32 = 1;
+/// Pictures in a row that may be lost with their surface before it counts as a failure.
+const MOST_LOST_PICTURES: u32 = 120;
 
 type OpenSurface = Box<dyn Fn() -> Result<wgpu::Surface<'static>, RenderError> + Send>;
 
 /// Draws in a window. It may move to another thread after it is opened.
 pub struct WindowRenderer {
     painter: Painter,
+    instance: wgpu::Instance,
     screen: Screen,
     open_surface: OpenSurface,
-    surface: wgpu::Surface<'static>,
+    /// None after it was lost, until the next picture. A window has at most one.
+    surface: Option<wgpu::Surface<'static>>,
     config: wgpu::SurfaceConfiguration,
+    /// Since the last one that was shown.
+    lost_pictures: u32,
 }
 
 impl WindowRenderer {
@@ -31,13 +37,7 @@ impl WindowRenderer {
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Clone + Send + Sync + 'static,
     {
         let instance = wgpu::Instance::default();
-        let source = instance.clone();
-        let open_surface: OpenSurface = Box::new(move || {
-            let target = wgpu::SurfaceTarget::DisplayAndWindow(Box::new(window.clone()));
-            let failure =
-                |error: wgpu::CreateSurfaceError| RenderError::NoAdapter(error.to_string());
-            source.create_surface(target).map_err(failure)
-        });
+        let open_surface = opener(&instance, window);
         let surface = open_surface()?;
         let painter = pollster::block_on(Painter::new(&instance, Some(&surface)))?;
         let refused = || RenderError::NoAdapter("it cannot draw in this window".to_string());
@@ -52,7 +52,25 @@ impl WindowRenderer {
         } else {
             wgpu::PresentMode::AutoNoVsync
         };
-        Ok(Self { painter, screen, open_surface, surface, config })
+        Ok(Self {
+            painter,
+            screen,
+            instance,
+            open_surface,
+            surface: Some(surface),
+            config,
+            lost_pictures: 0,
+        })
+    }
+
+    /// Goes on in another window, such as the one a phone gives after it took the first away.
+    pub fn move_to<W>(&mut self, window: W)
+    where
+        W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Clone + Send + Sync + 'static,
+    {
+        self.open_surface = opener(&self.instance, window);
+        self.surface = None;
+        self.lost_pictures = 0;
     }
 
     /// Prepares what the next frames name, instead of what there was.
@@ -75,29 +93,52 @@ impl WindowRenderer {
             return Ok(false);
         }
         self.painter.check_work(frame)?;
+        if self.surface.is_none() || (self.config.width, self.config.height) != (width, height) {
+            (self.config.width, self.config.height) = (width, height);
+            if let Err(error) = self.prepare_surface() {
+                return self.lose_picture(error);
+            }
+        }
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let result = self.draw(frame, width, height);
+        let result = self.draw(frame);
         pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)))
     }
 
-    fn draw(&mut self, frame: &Frame, width: u32, height: u32) -> Result<bool, RenderError> {
+    /// Opens the surface if there is none, and gives it the size of the window.
+    fn prepare_surface(&mut self) -> Result<(), RenderError> {
+        let surface = match self.surface.take() {
+            Some(surface) => surface,
+            None => (self.open_surface)()?,
+        };
+        let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        surface.configure(&self.painter.device, &self.config);
+        self.surface = Some(surface);
+        pollster::block_on(scope.pop()).map_or(Ok(()), |error| Err(gpu(error)))
+    }
+
+    /// A phone takes the surface away before it says that the game is hidden, so it is only a
+    /// failure when it goes on.
+    fn lose_picture(&mut self, error: RenderError) -> Result<bool, RenderError> {
+        self.surface = None;
+        self.lost_pictures = self.lost_pictures.saturating_add(1);
+        if self.lost_pictures > MOST_LOST_PICTURES { Err(error) } else { Ok(false) }
+    }
+
+    fn draw(&mut self, frame: &Frame) -> Result<bool, RenderError> {
         use wgpu::CurrentSurfaceTexture as Current;
 
-        if (self.config.width, self.config.height) != (width, height) {
-            (self.config.width, self.config.height) = (width, height);
-            self.surface.configure(&self.painter.device, &self.config);
-        }
-        let texture = match self.surface.get_current_texture() {
+        let Some(surface) = &self.surface else {
+            return Ok(false);
+        };
+        let texture = match surface.get_current_texture() {
             Current::Success(texture) | Current::Suboptimal(texture) => texture,
             Current::Timeout | Current::Occluded => return Ok(false),
-            Current::Lost => {
-                self.surface = (self.open_surface)()?;
-                self.surface.configure(&self.painter.device, &self.config);
-                return Ok(false);
-            }
+            Current::Lost => return self.lose_picture(gpu("the window lost its surface")),
             Current::Outdated => {
-                self.surface.configure(&self.painter.device, &self.config);
-                return Ok(false);
+                return match self.prepare_surface() {
+                    Ok(()) => Ok(false),
+                    Err(error) => self.lose_picture(error),
+                };
             }
             Current::Validation => return Err(gpu("the window refused the picture")),
         };
@@ -105,6 +146,19 @@ impl WindowRenderer {
         self.screen.show(&self.painter, &mut encoder, frame, &texture.texture);
         self.painter.queue.submit([encoder.finish()]);
         self.painter.queue.present(texture);
+        self.lost_pictures = 0;
         Ok(true)
     }
+}
+
+fn opener<W>(instance: &wgpu::Instance, window: W) -> OpenSurface
+where
+    W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Clone + Send + Sync + 'static,
+{
+    let instance = instance.clone();
+    Box::new(move || {
+        let target = wgpu::SurfaceTarget::DisplayAndWindow(Box::new(window.clone()));
+        let failure = |error: wgpu::CreateSurfaceError| RenderError::NoAdapter(error.to_string());
+        instance.create_surface(target).map_err(failure)
+    })
 }
