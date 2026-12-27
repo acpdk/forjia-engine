@@ -63,7 +63,7 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 
 A game puts buttons and sticks on a touch screen in its bindings file, measured from the corners so
 that they are in the same place on every screen.
-Phones still need to draw them, and a new drawing surface after a pause (E31).
+They are not drawn yet (E31).
 
 ## Consoles
 

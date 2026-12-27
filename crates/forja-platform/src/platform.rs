@@ -18,9 +18,12 @@ use crate::{Control, ControlState, Speakers, SurfaceHandle, TouchPad};
 
 /// Set before SDL starts. The user can still change any of SDL's settings with an environment
 /// variable of the same name, such as `SDL_JOYSTICK_WHEEL_DEVICES`.
-const SETTINGS: [(&str, &str); 1] = [
+const SETTINGS: [(&str, &str); 2] = [
     // Windows gives keys straight from the keyboard instead of through its message queue.
     ("SDL_WINDOWS_RAW_KEYBOARD", "1"),
+    // Otherwise SDL stops the program inside a wait until the phone shows it again, and the game
+    // never learns that it was hidden.
+    ("SDL_ANDROID_BLOCK_ON_PAUSE", "0"),
 ];
 
 /// SDL refused to start or to open something.
@@ -132,6 +135,15 @@ impl Platform {
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
         SurfaceHandle::new(window).map_err(failure)
+    }
+
+    /// Where to draw now. Only a phone changes it, after the game was hidden.
+    ///
+    /// # Errors
+    /// Without a window, or while the system does not let it draw.
+    pub fn surface(&self) -> Result<SurfaceHandle, PlatformError> {
+        let none = || PlatformError("the window is not open".to_string());
+        SurfaceHandle::new(self.window.ok_or_else(none)?).map_err(failure)
     }
 
     /// Puts these buttons and sticks on the touch screens. Until then a finger does nothing.

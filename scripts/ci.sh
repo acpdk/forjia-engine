@@ -11,6 +11,7 @@ fast)
     cargo clippy --workspace --all-targets --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
     cargo test --workspace --locked
+    xvfb-run -a cargo test -p forja-cli --test drawing --locked -- --ignored
     xvfb-run -a cargo test -p minimal --test window --locked -- --ignored
     ;;
 full)
@@ -38,9 +39,10 @@ android)
     # Needs the Android SDK and NDK, a JDK and an Android x86-64 that `adb` reaches.
     rustup target add x86_64-linux-android
     package=$(mktemp -d)/minimal.apk
+    # The guard catches a player who only goes right at tick 4387.
     python3 scripts/package_android.py minimal --id engine.forja.minimal --out "$package" \
         --target x86_64-linux-android --debug \
-        -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 2400
+        -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 4200
     python3 scripts/play_android.py "$package"
     ;;
 crates)
