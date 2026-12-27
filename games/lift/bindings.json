@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "actions": {"jump": ["key:space", "gamepad:a"]},
+  "axes": {
+    "x": [{"negative": "key:a", "positive": "key:d"}, {"negative": "key:left", "positive": "key:right"}, {"source": "gamepad:leftx"}],
+    "z": [{"negative": "key:w", "positive": "key:s"}, {"negative": "key:up", "positive": "key:down"}, {"source": "gamepad:lefty"}]
+  }
+}

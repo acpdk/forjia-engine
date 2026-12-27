@@ -6,7 +6,7 @@ something it can write as text and check by itself.
 ```text
 scene.json + inputs.json ──► forja-schema: parse, validate, explain mistakes
                                    │
-rules of the game (Rust) ──► forja-core: one step per tick, events, hash
+rules of the game (Rust) ──► forja-core: one step per tick, events, hash ◄──► forja-physics
                                    │ read only
                              forja-render: picture of a tick
                                    │
@@ -15,7 +15,7 @@ rules of the game (Rust) ──► forja-core: one step per tick, events, hash
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← core`, `schema ← render`, `schema ← platform`, and `cli` joins them. The rules of a
+Dependencies go one way: `schema ← physics ← core`, `schema ← render`, `schema ← platform`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu and SDL are linked by the commands.
 
 ## Decisions
@@ -37,6 +37,10 @@ game only use `forja-core` and `forja-schema`; wgpu and SDL are linked by the co
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
+| Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
+| Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
+| The physics move after the rules of the tick | What the player does moves the entity in the same tick |
+| Rapier runs on one thread, in its deterministic mode | The same game on every computer matters more than larger piles |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 

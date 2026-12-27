@@ -4,9 +4,9 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws flat-coloured boxes, balls and capsules and plays one small example, in a
-window or without one. It has no sound, models, textures, text or physics yet, and ForjIA cannot use
-it yet. What comes next is in [docs/roadmap.md](docs/roadmap.md).
+**State: early.** It draws flat-coloured boxes, balls and capsules, moves them with physics in
+2D or 3D, and plays two small examples, in a window or without one. It has no sound, models,
+textures or text yet, and ForjIA cannot use it yet. What comes next is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
 
@@ -66,6 +66,35 @@ system's for the rest.
   or `hid-tmff2`, and let the user write to it. `devices` shows the forces that can be used; when it
   shows none for a wheel with a motor, look there.
 
+## Physics
+
+A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
+
+```json
+"physics": {"space": "2d", "gravity": [0, -9.81, 0]},
+"entities": [
+  {"id": "floor", "position": [0, 0, 0], "size": [20, 1, 1], "color": [0.2, 0.2, 0.2],
+   "physics": {"motion": "fixed"}},
+  {"id": "ball", "shape": "ball", "position": [0, 5, 0], "size": [1, 1, 1], "color": [1, 0, 0],
+   "physics": {"motion": "dynamic", "bounce": 0.8}}
+]
+```
+
+- `fixed` never moves, `dynamic` falls and collides, `kinematic` only follows its velocity and pushes.
+  `schema scene` explains the other fields: `sensor`, `density`, `friction`, `bounce`, `turns`, `fast`.
+- Rules write plain fields: `body.velocity` to walk or jump, `body.position` to teleport. Removing an
+  entity from `world.bodies` or adding one is enough. After the rules of a tick, the physics move
+  everything.
+- `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
+  the way, such as the ground under the feet.
+- Nothing goes faster than 400 metres per second. Below 60 ticks per second collisions get worse.
+
+[The lift example](games/lift/src/lib.rs) plays a 2D and a 3D level with the same rules:
+
+```sh
+cargo run --release -p lift -- play games/lift/scenes/full.json --bindings games/lift/bindings.json
+```
+
 ## Fast builds and final builds
 
 | Build | Command | For |
@@ -81,10 +110,12 @@ Both builds play the same: the tests compare the same recorded result in each.
 |---|---|
 | `crates/forja-schema` | Scene, input and bindings formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
+| `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-platform` | The window and the input devices; the only crate that uses SDL and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `games/minimal` | The example: collect the coins, avoid the guard |
+| `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |
 
 How the parts fit and why: [docs/architecture.md](docs/architecture.md).
 

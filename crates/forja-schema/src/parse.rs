@@ -61,7 +61,9 @@ fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnosti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS};
+    use crate::{
+        EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS, Motion,
+    };
     use serde_json::{Value, json};
 
     fn scene() -> Value {
@@ -147,6 +149,59 @@ mod tests {
     }
 
     #[test]
+    fn checks_physics() {
+        let read = |scene_physics: Value, pointer: &str, value: Value| {
+            let mut scene = scene();
+            scene["physics"] = scene_physics;
+            scene["entities"][0]["physics"] =
+                json!({"motion": "dynamic", "density": 5, "friction": 1, "bounce": 1});
+            *scene.pointer_mut(pointer).unwrap() = value;
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.into_iter().map(|found| (found.code, found.path)).collect::<Vec<_>>()
+        };
+        let (flat, full) = (json!({"space": "2d"}), json!({"space": "3d", "gravity": [0, 0, 1]}));
+        let entity = "/entities/0/physics";
+        for physics in [&flat, &full] {
+            assert!(read(physics.clone(), entity, json!({"motion": "fixed"})).is_empty());
+            for (name, value) in
+                [("density", 0.0), ("density", 1e6), ("friction", -1.0), ("bounce", 1.1)]
+            {
+                let found = read(physics.clone(), &format!("{entity}/{name}"), json!(value));
+                assert_eq!(found, [("out_of_range", format!("entities[0].physics.{name}"))]);
+            }
+            for side in [0.009, 10_001.0] {
+                let found = read(physics.clone(), "/entities/0/size", json!([1, side, 1]));
+                assert_eq!(found, [("bad_solid_size", "entities[0].size".to_string())]);
+            }
+        }
+        let codes = |physics: Value, pointer, value| {
+            let found = read(physics, pointer, value);
+            found.into_iter().map(|(code, _)| code).collect::<Vec<_>>()
+        };
+        assert_eq!(codes(Value::Null, "/seed", json!(1)), ["scene_without_physics"]);
+        let turned = json!([0, 10, 0]);
+        assert!(codes(full.clone(), "/entities/0/rotation", turned.clone()).is_empty());
+        assert_eq!(
+            codes(flat.clone(), "/entities/0/rotation", turned),
+            ["turned_out_of_the_plane"]
+        );
+        for (physics, code) in [
+            (json!({"space": "2d", "gravity": [0, 0, 1]}), "gravity_out_of_the_plane"),
+            (json!({"space": "3d", "gravity": [0, 1001, 0]}), "out_of_range"),
+            (json!({"space": "4d"}), "bad_shape"),
+            (json!({"space": {"2d": null}}), "bad_shape"),
+            (json!({}), "bad_shape"),
+        ] {
+            assert_eq!(codes(flat.clone(), "/physics", physics), [code]);
+        }
+        for physics in
+            [json!({}), json!({"motion": "flying"}), json!({"motion": "fixed", "mass": 1})]
+        {
+            assert_eq!(codes(flat.clone(), entity, physics), ["bad_shape"]);
+        }
+    }
+
+    #[test]
     fn rejects_duplicates_unknown_fields_and_trailing_text() {
         let entity = scene()["entities"][0].clone();
         let duplicated = codes("/entities", json!([entity, entity]));
@@ -193,6 +248,11 @@ mod tests {
         scene.entities = vec![scene.entities[0].clone(); MAX_ENTITIES];
         assert_eq!(log(10_000).check_work(&scene), None);
         assert_eq!(log(10_001).check_work(&scene).unwrap().code, "too_much_work");
+        let physics = Some(EntityPhysics::new(Motion::Dynamic));
+        scene.entities.iter_mut().for_each(|entity| entity.physics.clone_from(&physics));
+        assert_eq!(log(1_000).check_work(&scene), None);
+        let found = log(1_001).check_work(&scene).unwrap();
+        assert!(found.fix.contains("at most 1000 ticks"), "{found:?}");
     }
 
     fn controls() -> Controls {
