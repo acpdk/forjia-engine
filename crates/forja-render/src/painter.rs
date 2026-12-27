@@ -17,6 +17,7 @@ use crate::shadows::{self, ShadowMap};
 use crate::sight::Sight;
 use crate::sky::SkyPainter;
 use crate::sprites::Sprites;
+use crate::texts::Texts;
 use crate::view::{RoomView, ShadowViews, Stage, Views};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
@@ -43,6 +44,7 @@ pub(crate) struct Painter {
     particles: Particles,
     contact: Contact,
     finish: Finish,
+    texts: Texts,
     emptier: Emptier,
     sun_maps: KeptMaps,
     lamp_maps: KeptMaps,
@@ -100,6 +102,7 @@ impl Painter {
         let particles = Particles::new(&device, &views);
         let contact = Contact::new(&device, &views);
         let finish = Finish::new(&device);
+        let texts = Texts::new(&device);
         let emptier = Emptier::new(&device);
         let reflections = Reflections::new(&device, &views);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
@@ -115,6 +118,7 @@ impl Painter {
             particles,
             contact,
             finish,
+            texts,
             emptier,
             sun_maps: KeptMaps::default(),
             lamp_maps: KeptMaps::default(),
@@ -132,6 +136,7 @@ impl Painter {
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(art);
+        self.texts.load(&art.fonts);
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
@@ -164,7 +169,8 @@ impl Painter {
     /// Refuses a picture that would take too long.
     pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
         self.models.check_work(frame)?;
-        self.particles.check_work(frame)
+        self.particles.check_work(frame)?;
+        self.texts.check_work(frame)
     }
 
     /// The picture to draw for a window or file of `size`.
@@ -178,10 +184,24 @@ impl Painter {
         frame: &Frame,
         picture: &wgpu::Texture,
     ) {
-        let Some(palette) = &self.palette else { return self.draw_things(encoder, frame, picture) };
+        let Some(palette) = &self.palette else {
+            self.draw_things(encoder, frame, picture);
+            return self.draw_texts(encoder, frame, picture);
+        };
         let every_color = self.create_picture(picture.width(), picture.height());
         self.draw_things(encoder, frame, &every_color);
+        self.draw_texts(encoder, frame, &every_color);
         palette.apply(&self.device, encoder, &every_color, picture);
+    }
+
+    fn draw_texts(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        picture: &wgpu::Texture,
+    ) {
+        let picture = (picture, self.small_size.is_some());
+        self.texts.draw(&self.device, &self.queue, encoder, &frame.texts, picture);
     }
 
     fn draw_things(

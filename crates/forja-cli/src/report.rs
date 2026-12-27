@@ -54,6 +54,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
+    frame.texts = world.texts.values().cloned().collect();
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
     for (id, body) in &world.bodies {
         let item = Item {
@@ -108,9 +109,10 @@ pub(crate) fn render_failure(error: RenderError) -> Envelope {
             summary,
             "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers.",
         ),
-        RenderError::BadSize(..) | RenderError::TooMuch | RenderError::TooManyParticles => {
-            Envelope::bad_input(summary, Value::Null)
-        }
+        RenderError::BadSize(..)
+        | RenderError::TooMuch
+        | RenderError::TooManyParticles
+        | RenderError::TooManyLetters => Envelope::bad_input(summary, Value::Null),
         RenderError::Gpu(_) => Envelope::check_failed(summary, Value::Null),
     }
 }

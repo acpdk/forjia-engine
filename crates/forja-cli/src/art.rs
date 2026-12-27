@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use forja_assets::Texture;
+use forja_assets::{Font, Texture};
 use forja_render::{Art, SheetArt};
 use forja_schema::{Diagnostic, Entity, Projection, Scene, Sheet, limit};
 
@@ -38,6 +38,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
         }
         sheets.insert(name.clone(), art);
     }
+    let fonts = load_fonts(folder, scene, &mut found);
     limit(&mut found);
     if found.is_empty() {
         Ok(Art {
@@ -45,11 +46,39 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             sheets,
             maps: scene.maps.clone(),
             effects: scene.effects.clone(),
+            fonts,
             pixels: scene.pixels.clone(),
         })
     } else {
         Err(Envelope::bad_file(path, &found))
     }
+}
+
+/// Reads the fonts, and checks that they have the letters of the texts of the scene.
+fn load_fonts(folder: &Path, scene: &Scene, found: &mut Vec<Diagnostic>) -> BTreeMap<String, Font> {
+    let mut fonts = BTreeMap::new();
+    for (name, file) in &scene.fonts {
+        match Font::load(folder, file) {
+            Ok(font) => drop(fonts.insert(name.clone(), font)),
+            Err(error) => {
+                let at = format!("fonts.{name}");
+                found.push(Diagnostic::new("bad_font", at, error.message, error.fix));
+            }
+        }
+    }
+    for (name, text) in &scene.texts {
+        let Some(font) = fonts.get(&text.font) else { continue };
+        let missing = text.text.chars().find(|it| *it != '\n' && !font.has(*it));
+        if let Some(letter) = missing {
+            found.push(Diagnostic::new(
+                "missing_letter",
+                format!("texts.{name}.text"),
+                format!("the font `{}` does not have {letter:?}", text.font),
+                "Use a font that has it, or write the text without it.",
+            ));
+        }
+    }
+    fonts
 }
 
 /// Reads the images of a sheet and checks that its cells are there. Nothing after a mistake.
@@ -153,9 +182,14 @@ fn image_size(scene: &Scene, entity: &Entity) -> Option<[f32; 2]> {
 }
 
 #[cfg(test)]
+#[path = "../../forja-assets/tests/letters/mod.rs"]
+mod letters;
+
+#[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
+    use super::letters::letters;
     use super::*;
 
     /// A black PNG.
@@ -191,6 +225,34 @@ mod tests {
         let mut scene = scene();
         *scene.pointer_mut(pointer).unwrap() = value;
         forja_schema::parse_scene(&scene.to_string()).unwrap()
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn says_which_font_is_wrong_and_which_letter_it_does_not_have() {
+        let folder = std::env::temp_dir().join(format!("forja-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("good.ttf"), letters()).unwrap();
+        std::fs::write(folder.join("cut.ttf"), &letters()[..40]).unwrap();
+        let path = folder.join("scene.json");
+        let answers = [("good.ttf", "oO\n+"), ("cut.ttf", "o"), ("good.ttf", "oh")].map(|it| {
+            let mut scene = scene();
+            for field in ["sheets", "maps", "entities"] {
+                scene[field] = if field == "entities" { json!([]) } else { json!({}) };
+            }
+            scene["fonts"] = json!({"f": it.0});
+            scene["texts"] = json!({"t": {"text": it.1, "font": "f", "place": "top", "size": 0.1}});
+            let scene = forja_schema::parse_scene(&scene.to_string()).unwrap();
+            let answer = load_art(path.to_str().unwrap(), &scene).err()?.to_json();
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            let found = &answer["data"]["diagnostics"][0];
+            Some((found["code"].clone(), found["path"].clone()))
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+        let wrong = |code: &str, path: &str| Some((json!(code), json!(path)));
+        let expected =
+            [None, wrong("bad_font", "fonts.f"), wrong("missing_letter", "texts.t.text")];
+        assert_eq!(answers, expected);
     }
 
     #[test]

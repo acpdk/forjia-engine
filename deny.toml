@@ -15,6 +15,11 @@ exceptions = [
     { crate = "libloading", allow = ["ISC"] },
     # Also inside naga, so a game ships it.
     { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    # Inside skrifa, which reads fonts.
+    { crate = "yoke", allow = ["Unicode-3.0"] },
+    { crate = "yoke-derive", allow = ["Unicode-3.0"] },
+    { crate = "zerofrom", allow = ["Unicode-3.0"] },
+    { crate = "zerofrom-derive", allow = ["Unicode-3.0"] },
     # Kira's decoder and one of its queues. The licence covers their own files
     # only: a game that ships them says where their source code is.
     { crate = "symphonia", allow = ["MPL-2.0"] },

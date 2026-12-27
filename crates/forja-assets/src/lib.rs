@@ -9,6 +9,7 @@
 mod accessor;
 mod curve;
 mod error;
+mod font;
 mod geometry;
 mod material;
 mod model;
@@ -18,6 +19,7 @@ mod texture;
 mod tree;
 
 pub use error::AssetError;
+pub use font::{Font, LETTER_SIDE, Letter, LetterPicture};
 pub use model::{
     Alpha, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh, Model, Texture,
     TextureUse, Vertex, Wrap,

@@ -345,6 +345,30 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_the_texts_is() {
+        let read = |change: Value| {
+            let mut scene = scene();
+            scene["fonts"] = json!({"a": "a.ttf"});
+            let mut text = json!({"text": "Hi", "font": "a", "place": "top", "size": 0.1});
+            text.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            scene["texts"] = json!({"t": text});
+            parse_scene(&scene.to_string())
+        };
+        assert_eq!(read(json!({})).unwrap().texts["t"].color, [1.0; 3]);
+        for (change, code, path) in [
+            (json!({"font": "b"}), "unknown_font", "texts.t.font"),
+            (json!({"size": 0}), "bad_text", "texts.t.size"),
+            (json!({"offset": [0, 3]}), "bad_text", "texts.t.offset"),
+            (json!({"color": [2, 0, 0]}), "bad_color", "texts.t.color"),
+            (json!({"outline": [2, 0, 0]}), "bad_color", "texts.t.outline"),
+            (json!({"text": "a".repeat(2_001)}), "text_too_long", "texts.t.text"),
+        ] {
+            let found = read(change).unwrap_err();
+            assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
+        }
+    }
+
+    #[test]
     fn fixed_things_may_be_larger_and_only_dynamic_ones_are_fast() {
         let codes = |motion, fast, side| {
             let physics = EntityPhysics { fast, ..EntityPhysics::new(motion) };

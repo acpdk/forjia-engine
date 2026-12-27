@@ -66,9 +66,7 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Simple fog (done) | Thicker with distance, and thinner upwards, computed exactly for each pixel | It needs no more passes; the fog of step 3 is lit |
 | Edges (done) | One pass over the finished picture, as FXAA 3.11 of NVIDIA [19] | It is cheap, works with any way of drawing, and one picture alone is already smooth, so that `capture` shows what the player sees |
 | Edges in movement, and size | Temporal smoothing and enlargement, starting from Arm ASR | MIT licence, made from FSR 2 for phones [4]. It has to be translated to WGSL |
-
-| Shine without sparkle | Rougher small copies of each texture, and more roughness where the surface curves within a pixel | Valve's answer to shine that flickers on detailed models [10]. It costs a few instructions and leaves less work to the temporal smoothing |
-| Text and icons | Distance fields | Valve's method: one small texture stays sharp at any size [11] |
+| Text (done; icons are not) | Distance fields | Valve's method: one small texture stays sharp at any size [11]. Each letter is 128 pixels a side and is made when it is first seen, from the exact outline |
 | Drawn look, as an option | Light passed through a small table of colours, and a bright edge on the figures | Team Fortress 2 uses it so that a player tells each figure at a glance [12]. It needs less detailed models than realism |
 
 ## Step 3: advanced level
@@ -102,6 +100,7 @@ game needs it.
 | Light through voxels, as SVOGI of CryEngine | 3 to 4 ms on Xbox One without ray hardware [16], but Epic tried it for Lumen and light leaked through walls [13]. It is the second option if the distance fields fail |
 | STP of Unity | It does the same work as Arm ASR, whose licence is known to be free |
 | Light with surfels | They know nothing of what the camera has not seen yet [8] |
+| More roughness where the surface or its relief curves within a pixel, against shine that sparkles [10] | Tried in the reference scene with the camera moving: it took away 2 % of the flicker, and curved metal shone far more than in a picture 16 times larger |
 | MSAA | It multiplies the memory of deferred drawing |
 | Hair by strands, tessellation | Much work for few games. Look again when a game needs them |
 

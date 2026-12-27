@@ -4,7 +4,7 @@ use std::io;
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Emitter, Entity, EntityPhysics, Fog, Lamp, Look, ModelAnimation, Scene, Shape, Sky,
-    Sprite, Sun,
+    Sprite, Sun, Text,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -34,6 +34,8 @@ pub struct World<S> {
     pub fog: Option<Fog>,
     /// How the light becomes a picture.
     pub look: Option<Look>,
+    /// The letters over the picture, by name.
+    pub texts: BTreeMap<String, Text>,
     random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
@@ -113,6 +115,7 @@ impl<S: Serialize> World<S> {
             sky: scene.sky.clone(),
             fog: scene.fog.clone(),
             look: scene.look.clone(),
+            texts: scene.texts.clone(),
             random: Pcg32::seed_from_u64(scene.seed),
             physics,
             events: VecDeque::new(),

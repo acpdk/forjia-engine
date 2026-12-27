@@ -3,6 +3,7 @@ use std::fmt;
 use crate::MAX_IMAGE_SIDE;
 use crate::models::{MAX_PICTURE_BONES, MAX_PICTURE_PARTS, MAX_PICTURE_TRIANGLES};
 use crate::particles::MAX_PICTURE_PARTICLES;
+use crate::texts::{MAX_DIFFERENT, MAX_PICTURE_LETTERS};
 
 /// Why there is no picture.
 #[derive(Debug)]
@@ -15,6 +16,8 @@ pub enum RenderError {
     TooMuch,
     /// The effects of the picture have more particles than can be drawn in time.
     TooManyParticles,
+    /// The texts of the picture have more letters than can be drawn.
+    TooManyLetters,
     /// The graphics driver refused the work.
     Gpu(String),
 }
@@ -35,6 +38,11 @@ impl fmt::Display for RenderError {
                 f,
                 "the effects of one picture have more than {MAX_PICTURE_PARTICLES} particles \
                  together, counting each entity"
+            ),
+            Self::TooManyLetters => write!(
+                f,
+                "the texts of one picture have more than {MAX_PICTURE_LETTERS} letters, or more \
+                 than {MAX_DIFFERENT} different ones"
             ),
             Self::Gpu(reason) => write!(f, "the graphics driver failed: {reason}"),
         }

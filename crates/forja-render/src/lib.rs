@@ -27,6 +27,7 @@ mod shadows;
 mod sight;
 mod sky;
 mod sprites;
+mod texts;
 mod view;
 mod window;
 
