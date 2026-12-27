@@ -89,8 +89,8 @@ impl PlayOptions {
 /// Opens a window and plays until the game ends or the player closes it.
 pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
     let scene = read_scene(game, &options.scene)?;
-    let controls = read_bindings::<G>(&options.bindings)?;
     let art = load_art(&options.scene, &scene)?;
+    let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let mut sound = match &options.sounds {
         Some(sounds) => {

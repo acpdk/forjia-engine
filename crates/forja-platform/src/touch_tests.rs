@@ -7,7 +7,7 @@ const FIRST: FingerId = (7, 1);
 const SECOND: FingerId = (7, 2);
 
 fn area(kind: TouchKind, corner: Corner, offset: [f32; 2]) -> TouchArea {
-    TouchArea { kind, corner, offset, radius: 0.2 }
+    TouchArea { kind, corner, offset, radius: 0.2, label: None }
 }
 
 fn pad() -> (TouchPad, ControlState) {
@@ -150,4 +150,9 @@ fn marks_are_where_fingers_work_and_show_what_they_do() {
     pad.lift(FIRST, &mut state);
     let marks = pad.marks(PHONE, 2.0, &state);
     assert_eq!((marks[1].knob, marks[1].is_held), (Some([0.0; 2]), false));
+
+    // A picture is a screen without notches.
+    let at_rest = pad.marks_at_rest(1_000, 500);
+    near(at_rest[1].centre, [150.0, 350.0]);
+    assert_eq!((at_rest[1].knob, at_rest[1].is_held), (Some([0.0; 2]), false));
 }

@@ -48,7 +48,7 @@ pub(crate) struct Painter {
     contact: Contact,
     ink: Ink,
     finish: Finish,
-    letters: Letters,
+    pub(crate) letters: Letters,
     labels: Labels,
     texts: Texts,
     emptier: Emptier,
@@ -111,7 +111,7 @@ impl Painter {
         let ink = Ink::new(&device, &views);
         let finish = Finish::new(&device);
         let labels = Labels::new(&device, &views);
-        let texts = Texts::new(&device);
+        let texts = Texts::new(&device, COLOR);
         let emptier = Emptier::new(&device);
         let reflections = Reflections::new(&device, &views);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;

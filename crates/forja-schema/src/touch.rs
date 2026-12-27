@@ -7,6 +7,8 @@ use crate::Diagnostic;
 
 /// Most touch areas in one file; a person has ten fingers.
 pub const MAX_TOUCH_AREAS: usize = 32;
+/// Most letters on a touch area.
+pub const MAX_TOUCH_LETTERS: usize = 12;
 /// Smallest radius of a touch area: 4 mm on a phone 70 mm wide.
 pub const MIN_TOUCH_RADIUS: f32 = 0.06;
 
@@ -28,6 +30,20 @@ pub struct TouchArea {
     /// Its radius, from 0.06. A stick reaches its end there.
     #[schemars(range(min = MIN_TOUCH_RADIUS, max = 0.5))]
     pub radius: f32,
+    /// What it says, such as an icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<TouchLabel>,
+}
+
+/// Letters in the middle of a button, or on the knob of a stick, as large as fits.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TouchLabel {
+    /// The letters. With a font of icons, the code of one, such as `\ue5cd`.
+    #[schemars(length(max = MAX_TOUCH_LETTERS))]
+    pub text: String,
+    /// Their font, from `fonts` of the scene.
+    pub font: String,
 }
 
 /// What a touch area does.
@@ -63,6 +79,8 @@ pub struct TouchMark {
     pub knob: Option<[f32; 2]>,
     /// Whether a finger holds it.
     pub is_held: bool,
+    /// What it says.
+    pub label: Option<TouchLabel>,
 }
 
 impl TouchKind {
@@ -88,6 +106,15 @@ impl TouchArea {
                     self.radius, self.offset
                 ),
                 format!("Use a radius from {MIN_TOUCH_RADIUS} and an offset from it to 1 less it."),
+            ));
+        }
+        let letters = self.label.as_ref().map_or(0, |it| it.text.chars().count());
+        if letters > MAX_TOUCH_LETTERS {
+            found.push(Diagnostic::new(
+                "text_too_long",
+                format!("{path}.label.text"),
+                format!("{letters} letters, the limit is {MAX_TOUCH_LETTERS}"),
+                "Use an icon or a short word.",
             ));
         }
     }

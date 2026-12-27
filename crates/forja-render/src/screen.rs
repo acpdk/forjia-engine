@@ -165,7 +165,7 @@ impl Screen {
         }
         painter.draw(encoder, frame, &self.picture);
         let mut pass = self.enlarger.copy(&painter.device, encoder, &self.picture, window);
-        self.marks.draw(&painter.device, &mut pass, marks, window.size());
+        self.marks.draw(painter, &mut pass, marks, window.size());
     }
 }
 

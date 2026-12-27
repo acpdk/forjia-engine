@@ -16,6 +16,9 @@ mod labels;
 mod lamp_shadows;
 mod lamps;
 mod letters;
+#[cfg(test)]
+#[path = "../../forja-assets/tests/letters/mod.rs"]
+mod letters_for_tests;
 mod marks;
 mod material;
 mod mipmaps;

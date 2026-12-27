@@ -18,6 +18,7 @@
 | A device that is unplugged leaves nothing held, and one at rest does not hide another | `a_pedal_at_rest_never_hides_another_device`, `virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held` |
 | A finger only moves the touch button or stick it landed on, and leaves nothing held | `a_finger_only_works_where_it_landed`, `a_second_finger_neither_moves_a_stick_nor_lets_go_a_button`, `virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held` |
 | Touch buttons and sticks are drawn where a finger works them, over the picture and visible on any colour | `marks_are_where_fingers_work_and_show_what_they_do`, `touch_marks_are_drawn_over_the_picture_in_their_place` |
+| Touch buttons and sticks show the letters or the icon that says what they do, in a window and in a capture | `touch_marks_say_what_they_do_in_a_window_and_in_a_picture`, `capture_shows_the_touch_controls_and_check_their_letters` |
 | The rules cannot ask for more force than the player allows | `no_rule_can_ask_for_more_than_the_player_allows` |
 | A force of a wheel is only given for half a second at a time (exceptions: E13), and when the game ends | `a_force_is_renewed_before_it_ends_and_stops_once`, `the_gamepad_shakes_near_the_guard_and_stops_when_the_game_ends` |
 | Every force reaches a wheel that Linux simulates, with the level and direction of SDL's convention, and is stopped | `a_wheel_is_recognised_steers_and_receives_every_force` |

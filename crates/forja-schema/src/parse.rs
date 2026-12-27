@@ -742,6 +742,13 @@ mod tests {
             let touch = json!({"move": area("stick", offset, radius)});
             assert_eq!(read("key:a", touch), one("bad_touch_area", "touch.move"));
         }
+        let mut said = jump.clone();
+        for (text, expected) in
+            [("\u{e5cd}", vec![]), ("thirteen long", one("text_too_long", "touch.jump.label.text"))]
+        {
+            said["label"] = json!({"text": text, "font": "icons"});
+            assert_eq!(read("touch:jump", json!({"move": stick, "jump": said})), expected);
+        }
         let named = json!({"move": stick, "a.x": jump});
         assert_eq!(read("touch:a.x", named), one("bad_touch_name", "touch.a.x"));
         let unnamed = json!({"move": stick, "": jump});

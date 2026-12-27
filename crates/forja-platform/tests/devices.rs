@@ -120,6 +120,7 @@ fn virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held() 
         corner: Corner::BottomLeft,
         offset: [0.3, 0.3],
         radius: 0.2,
+        label: None,
     };
     let bindings = Bindings {
         axes: [axis("touch:move.x", false)].into(),

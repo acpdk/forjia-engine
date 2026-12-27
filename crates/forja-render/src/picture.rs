@@ -1,4 +1,7 @@
 use crate::error::gpu;
+use forja_schema::TouchMark;
+
+use crate::marks::Marks;
 use crate::painter::{COLOR, Painter};
 use crate::screen::Enlarger;
 use crate::{Art, Frame, Image, RenderError};
@@ -12,6 +15,7 @@ const BYTES_PER_PIXEL: u32 = 4;
 pub struct Renderer {
     painter: Painter,
     enlarger: Enlarger,
+    marks: Marks,
     adapter_name: String,
 }
 
@@ -24,7 +28,8 @@ impl Renderer {
         let instance = wgpu::Instance::default();
         let painter = pollster::block_on(Painter::new(&instance, None))?;
         let enlarger = Enlarger::new(&painter.device, COLOR.remove_srgb_suffix())?;
-        Ok(Self { adapter_name: painter.adapter.get_info().name, painter, enlarger })
+        let marks = Marks::new(&painter.device, COLOR.remove_srgb_suffix());
+        Ok(Self { marks, adapter_name: painter.adapter.get_info().name, painter, enlarger })
     }
 
     /// Name of the graphics device, which decides the exact pixels.
@@ -45,7 +50,39 @@ impl Renderer {
     /// # Errors
     /// [`RenderError::BadSize`], [`RenderError::TooMuch`] or [`RenderError::Gpu`].
     pub fn render(&self, frame: &Frame, width: u32, height: u32) -> Result<Image, RenderError> {
-        self.record(frame, width, height, |encoder, picture| {
+        self.render_with(frame, &[], width, height)
+    }
+
+    /// The same with the touch buttons and sticks over it, as a phone shows them.
+    ///
+    /// # Errors
+    /// The same as [`Self::render`].
+    pub fn render_with(
+        &self,
+        frame: &Frame,
+        marks: &[TouchMark],
+        width: u32,
+        height: u32,
+    ) -> Result<Image, RenderError> {
+        self.record(frame, width, height, |mut encoder, picture| {
+            if !marks.is_empty() {
+                let format = Some(COLOR.remove_srgb_suffix());
+                let view = wgpu::TextureViewDescriptor { format, ..Default::default() };
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("marks"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &picture.create_view(&view),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                self.marks.draw(&self.painter, &mut pass, marks, picture.size());
+            }
             Ok(Image { width, height, rgba: self.finish(encoder, picture)? })
         })
     }
@@ -143,8 +180,9 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects, clippy::indexing_slicing)]
 
     use super::*;
+    use crate::letters_for_tests as letters;
     use crate::screen::Screen;
-    use forja_schema::{Camera, Pixels, Projection, TouchMark};
+    use forja_schema::{Camera, Pixels, Projection, TouchLabel};
     use wgpu::TextureFormat::{
         Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8UnormSrgb, Rgba16Float,
     };
@@ -223,7 +261,13 @@ mod tests {
         let projection = Projection::Orthographic { height: 4.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let (width, height) = (400, 300);
-        let button = TouchMark { centre: [300.0, 100.0], radius: 60.0, knob: None, is_held: false };
+        let button = TouchMark {
+            centre: [300.0, 100.0],
+            radius: 60.0,
+            knob: None,
+            is_held: false,
+            label: None,
+        };
         let stick = TouchMark { centre: [100.0, 100.0], knob: Some([0.0, 1.0]), ..button.clone() };
         let held = TouchMark { is_held: true, ..button.clone() };
         let device = &renderer.painter.device;
@@ -248,5 +292,50 @@ mod tests {
         let knob = at(&shown, 100, 170);
         assert!(knob > at(&shown, 100, 80) + 80, "the knob is at the lower end");
         assert!(at(&show(0.0, &[held]), 300, 100) > at(&shown, 300, 100) + 40, "held is brighter");
+    }
+
+    #[test]
+    fn touch_marks_say_what_they_do_in_a_window_and_in_a_picture() {
+        let font = forja_assets::Font::read(letters::letters()).unwrap();
+        let mut renderer = Renderer::new().unwrap();
+        let fonts = [("font".to_string(), font)].into();
+        renderer.load(&Art { fonts, ..Art::default() }).unwrap();
+        let projection = Projection::Orthographic { height: 4.0 };
+        let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+        let frame = Frame::new(camera, [0.0; 3]);
+        let label = Some(TouchLabel { text: "o".to_string(), font: "font".to_string() });
+        let button = TouchMark {
+            centre: [300.0, 100.0],
+            radius: 60.0,
+            knob: None,
+            is_held: false,
+            label: label.clone(),
+        };
+        let stick = TouchMark { centre: [100.0, 100.0], knob: Some([0.0, 1.0]), ..button.clone() };
+        let silent = |mark: &TouchMark| TouchMark { label: None, ..mark.clone() };
+        let (width, height) = (400, 300);
+        let draw =
+            |marks: &[TouchMark]| renderer.render_with(&frame, marks, width, height).unwrap();
+        let with = draw(&[stick.clone(), button.clone()]);
+        let without = draw(&[silent(&stick), silent(&button)]);
+        // The letters are within the button and within the knob, which is 24 wide at the lower end.
+        let changed = (0..width * height).filter(|index| {
+            let start = (index * BYTES_PER_PIXEL) as usize;
+            with.rgba[start..start + 4] != without.rgba[start..start + 4]
+        });
+        let mut found = [0, 0];
+        for (x, y) in changed.map(|it| ((it % width) as f32, (it / width) as f32)) {
+            let in_button = glam::vec2(x - 300.0, y - 100.0).length() < 60.0;
+            assert!(in_button || glam::vec2(x - 100.0, y - 160.0).length() < 24.0, "{x} {y}");
+            found[usize::from(in_button)] += 1;
+        }
+        assert!(found[0] > 100 && found[1] > 600, "{found:?}");
+
+        let device = &renderer.painter.device;
+        let mut screen = Screen::new(&renderer.painter, Rgba8Unorm).unwrap();
+        let window = window_texture(device, Rgba8Unorm, width, height);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        screen.show(&renderer.painter, &mut encoder, &frame, &[stick, button], &window);
+        assert!(renderer.finish(encoder, &window).unwrap() == with.rgba);
     }
 }
