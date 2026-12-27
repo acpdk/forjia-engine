@@ -3,10 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::effects::MAX_EFFECTS;
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::unique::unique_names;
-use crate::{Diagnostic, EntityPhysics, Pixels, ScenePhysics, Shape, Sheet, Sprite, Sun, TileMap};
+use crate::{
+    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Look, Pixels, ScenePhysics, Shape, Sheet,
+    Sprite, Sun, TileMap,
+};
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
@@ -45,6 +49,13 @@ pub struct Scene {
     /// The light. Without it, white light comes from above and there are no shadows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sun: Option<Sun>,
+    /// Air that hides what is far. Without it everything is clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog: Option<Fog>,
+    /// How bright the picture is and how light spreads in it. Without it, light is shown as it is
+    /// and what is brighter than white is cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
     /// The 3D models of the level: a name for each `.glb` file. Paths are relative to the
     /// scene and use `/`. The `check` command shows the proportions of each model.
     #[serde(
@@ -74,6 +85,14 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MAPS))]
     pub maps: BTreeMap<String, TileMap>,
+    /// Particles, by name. An entity shows them with `emitter`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_EFFECTS))]
+    pub effects: BTreeMap<String, Effect>,
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
@@ -151,6 +170,10 @@ pub struct Entity {
     /// does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
+    /// Particles that come out of its box. Its model, sprite or map is drawn too, but not its
+    /// shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emitter: Option<Emitter>,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
@@ -165,6 +188,12 @@ impl Scene {
         self.camera.validate(&mut found);
         if let Some(sun) = &self.sun {
             sun.validate(&mut found);
+        }
+        if let Some(fog) = &self.fog {
+            fog.validate(&mut found);
+        }
+        if let Some(look) = &self.look {
+            look.validate(&mut found);
         }
         if self.models.len() > MAX_MODELS {
             found.push(Diagnostic::new(
@@ -217,6 +246,7 @@ impl Scene {
             }
         }
         self.check_sprites(&mut found);
+        self.check_effects(&mut found);
         self.check_physics(&mut found);
         found
     }

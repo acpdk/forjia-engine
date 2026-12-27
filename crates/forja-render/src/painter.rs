@@ -1,8 +1,10 @@
 use crate::error::gpu;
+use crate::finish::Finish;
 use crate::grid::Grid;
 use crate::items::Items;
 use crate::models::Models;
 use crate::palette::Palette;
+use crate::particles::{self, Particles};
 use crate::shadows::{self, MAPS};
 use crate::sprites::Sprites;
 use crate::view::{Stage, Views};
@@ -15,6 +17,9 @@ const PICTURE_VIEWS: [wgpu::TextureFormat; 1] = [wgpu::TextureFormat::Rgba8Unorm
 /// Every picture has this format, whether it ends in a file or in a window: sRGB with 8 bits.
 pub(crate) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+/// The light of a scene, before it is a picture: it may be brighter than white.
+pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
     pub(crate) device: wgpu::Device,
@@ -24,6 +29,8 @@ pub(crate) struct Painter {
     items: Items,
     models: Models,
     sprites: Sprites,
+    particles: Particles,
+    finish: Finish,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     palette: Option<Palette>,
@@ -34,6 +41,7 @@ struct Things<'a> {
     items: items::Prepared,
     models: models::Prepared<'a>,
     sprites: sprites::Prepared<'a>,
+    particles: particles::Prepared,
 }
 
 impl Painter {
@@ -59,6 +67,8 @@ impl Painter {
         let items = Items::new(&device, &views);
         let models = Models::new(&device, &views);
         let sprites = Sprites::new(&device, &queue, &views);
+        let particles = Particles::new(&device, &views);
+        let finish = Finish::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
             device,
@@ -68,6 +78,8 @@ impl Painter {
             items,
             models,
             sprites,
+            particles,
+            finish,
             small_size: None,
             palette: None,
         })
@@ -79,6 +91,7 @@ impl Painter {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
+        self.particles.load(art);
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
@@ -89,7 +102,8 @@ impl Painter {
 
     /// Refuses a picture that would take too long.
     pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
-        self.models.check_work(frame)
+        self.models.check_work(frame)?;
+        self.particles.check_work(frame)
     }
 
     /// The picture to draw for a window or file of `size`.
@@ -117,7 +131,9 @@ impl Painter {
     ) {
         let (width, height) = (picture.width(), picture.height());
         let depth = self.create_texture(DEPTH, wgpu::TextureUsages::empty(), &[], width, height);
-        let view = picture.create_view(&Default::default());
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let light = self.create_texture(LIGHT, usage, &[], width, height);
+        let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
         // What was not loaded is drawn as a shape, to make the mistake visible.
@@ -127,12 +143,13 @@ impl Painter {
             items: Items::prepare(&self.device, &shapes),
             models: self.models.prepare(&self.device, frame),
             sprites: self.sprites.prepare(&self.device, frame, grid.as_ref()),
+            particles: self.particles.prepare(&self.device, frame),
         };
         let aspect = width as f32 / height as f32;
         let maps = frame.sun.shadows.then(|| frame.boxes());
         let maps = maps.and_then(|boxes| shadows::maps_of(&frame.sun, &camera, aspect, &boxes));
         let seen = (&camera, aspect, grid.is_some());
-        let views = self.views.prepare(&self.device, seen, &frame.sun, maps.as_ref());
+        let views = self.views.prepare(&self.device, seen, frame, maps.as_ref());
         if maps.is_some() {
             self.draw_shadows(encoder, &things, &views.shadows);
         }
@@ -140,7 +157,7 @@ impl Painter {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("items"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
+                view: &light,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -160,6 +177,16 @@ impl Painter {
         });
         pass.set_bind_group(0, &views.picture, &[]);
         self.draw_all(&mut pass, Stage::Picture, &things);
+        self.particles.draw(&mut pass, &things.particles);
+        drop(pass);
+        let look = frame.look.as_ref();
+        self.finish.apply(
+            &self.device,
+            encoder,
+            look,
+            (&light, picture),
+            self.small_size.is_some(),
+        );
     }
 
     /// Draws what the sun sees in each map, two by two in one texture.

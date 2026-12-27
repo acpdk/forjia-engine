@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
 use forja_physics::{Physics, Ray, RayHit, Solid};
-use forja_schema::{Camera, Entity, EntityPhysics, Scene, Shape, Sprite, Sun};
+use forja_schema::{Camera, Emitter, Entity, EntityPhysics, Fog, Look, Scene, Shape, Sprite, Sun};
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
@@ -25,6 +25,10 @@ pub struct World<S> {
     pub background: [f32; 3],
     /// The light.
     pub sun: Sun,
+    /// The air.
+    pub fog: Option<Fog>,
+    /// How the light becomes a picture.
+    pub look: Option<Look>,
     random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
@@ -57,6 +61,8 @@ pub struct Body {
     pub sprite: Option<Sprite>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
+    /// The particles that come out of it. To start them, give them the tick of the world.
+    pub emitter: Option<Emitter>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
     /// Radians per second around each axis; like `velocity`, only for physics.
@@ -91,6 +97,8 @@ impl<S: Serialize> World<S> {
             camera: scene.camera.clone(),
             background: scene.background,
             sun: scene.sun.clone().unwrap_or_default(),
+            fog: scene.fog.clone(),
+            look: scene.look.clone(),
             random: Pcg32::seed_from_u64(scene.seed),
             physics,
             events: VecDeque::new(),
@@ -234,6 +242,7 @@ impl Default for Body {
             model: None,
             sprite: None,
             map: None,
+            emitter: None,
             physics: None,
         }
     }
@@ -252,6 +261,7 @@ impl From<&Entity> for Body {
             model: entity.model.clone(),
             sprite: entity.sprite.clone(),
             map: entity.map.clone(),
+            emitter: entity.emitter.clone(),
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
@@ -323,6 +333,7 @@ mod tests {
                 model: None,
                 sprite: None,
                 map: None,
+                emitter: None,
                 physics: None,
             };
             Body::from(&entity).rotation * point
