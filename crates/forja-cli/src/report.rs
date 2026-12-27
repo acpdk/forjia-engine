@@ -1,5 +1,5 @@
 use forja_core::{Status, World};
-use forja_render::{Frame, Item, PlacedModel, RenderError};
+use forja_render::{Frame, Item, PlacedMap, PlacedModel, PlacedSprite, RenderError};
 use forja_schema::Forces;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -43,8 +43,9 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
 }
 
 /// What the camera sees now.
-pub(crate) fn frame_of<S>(world: &World<S>) -> Frame {
-    let (mut items, mut models) = (Vec::new(), Vec::new());
+pub(crate) fn frame_of<S: Serialize>(world: &World<S>) -> Frame {
+    let mut frame = Frame::new(world.camera.clone(), world.background);
+    frame.tick = world.tick();
     for body in world.bodies.values() {
         let item = Item {
             shape: body.shape,
@@ -53,12 +54,17 @@ pub(crate) fn frame_of<S>(world: &World<S>) -> Frame {
             size: body.size.into(),
             color: body.color,
         };
-        match body.model.clone() {
-            Some(model) => models.push(PlacedModel { model, item }),
-            None => items.push(item),
+        if let Some(model) = body.model.clone() {
+            frame.models.push(PlacedModel { model, item });
+        } else if let Some(sprite) = body.sprite.clone() {
+            frame.sprites.push(PlacedSprite { sprite, item });
+        } else if let Some(map) = body.map.clone() {
+            frame.maps.push(PlacedMap { map, item });
+        } else {
+            frame.items.push(item);
         }
     }
-    Frame { background: world.background, camera: world.camera.clone(), items, models }
+    frame
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {

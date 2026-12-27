@@ -2,7 +2,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
-use forja_render::{Frame, Image, Item, PlacedModel, RenderError, Renderer};
+use forja_render::{Art, Frame, Image, Item, PlacedModel, RenderError, Renderer};
 use forja_schema::{Camera, Projection, Shape};
 use glam::{Quat, Vec3};
 
@@ -47,12 +47,17 @@ fn cube(position: [f32; 3], side: f32, color: [f32; 3]) -> Item {
     Item { shape: Shape::Box, position, rotation: NOT_TURNED, size: [side; 3], color }
 }
 
+fn load(renderer: &mut Renderer, sheet: Model) {
+    let models = [("sheet".to_string(), sheet)].into();
+    renderer.load(&Art { models, ..Art::default() }).unwrap();
+}
+
 fn draw(model: &Model, models: Vec<PlacedModel>, items: Vec<Item>) -> Image {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let mut renderer = Renderer::new().unwrap();
-    renderer.load_models(&[("sheet".to_string(), model.clone())].into()).unwrap();
-    let frame = Frame { background: [0.0, 0.0, 1.0], camera, items, models };
+    load(&mut renderer, model.clone());
+    let frame = Frame { items, models, ..Frame::new(camera, [0.0, 0.0, 1.0]) };
     renderer.render(&frame, SIDE, SIDE).unwrap()
 }
 
@@ -287,10 +292,10 @@ fn a_picture_with_too_many_triangles_is_refused() {
     let mut model = sheet(unlit([1.0; 4]), Vec::new());
     model.meshes[0].indices = [0, 1, 2].repeat(1_000);
     let mut renderer = Renderer::new().unwrap();
-    renderer.load_models(&[("sheet".to_string(), model)].into()).unwrap();
+    load(&mut renderer, model);
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let models = vec![placed(); 50_001];
-    let frame = Frame { background: [0.0; 3], camera, items: Vec::new(), models };
+    let frame = Frame { models, ..Frame::new(camera, [0.0; 3]) };
     assert!(matches!(renderer.render(&frame, 8, 8), Err(RenderError::TooMuch)));
 }

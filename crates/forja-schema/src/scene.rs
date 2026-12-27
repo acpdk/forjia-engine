@@ -4,8 +4,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::shape::only_a_name;
+use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::unique::unique_names;
-use crate::{Diagnostic, EntityPhysics, ScenePhysics, Shape};
+use crate::{Diagnostic, EntityPhysics, Pixels, ScenePhysics, Shape, Sheet, Sprite, TileMap};
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
@@ -50,6 +51,26 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MODELS))]
     pub models: BTreeMap<String, String>,
+    /// Makes the whole level pixel art: it is drawn in a small picture, and each of its pixels is
+    /// then shown as a square of whole pixels, with black bars around.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixels: Option<Pixels>,
+    /// The images of the sprites and tiles, by name.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_SHEETS))]
+    pub sheets: BTreeMap<String, Sheet>,
+    /// The tile maps, by name. An entity draws one with `map`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_MAPS))]
+    pub maps: BTreeMap<String, TileMap>,
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
@@ -118,6 +139,15 @@ pub struct Entity {
     /// `size`, turned with it, and as large as fits without changing its proportions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Image to draw instead of the shape. It fills the width and height of `size`, looks at +z
+    /// before it turns, and `color` multiplies its colours. What is nearer to the camera hides
+    /// the rest, so give a different z to things that cross.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite: Option<Sprite>,
+    /// Name of the tile map to draw instead of the shape, from `maps`. It fills `size` as a sprite
+    /// does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map: Option<String>,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
@@ -180,6 +210,7 @@ impl Scene {
                 ));
             }
         }
+        self.check_sprites(&mut found);
         self.check_physics(&mut found);
         found
     }

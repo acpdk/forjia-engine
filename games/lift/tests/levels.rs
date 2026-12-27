@@ -11,8 +11,8 @@ const FLAT_WIN: &str = include_str!("../inputs/flat_win.json");
 const FULL_WIN: &str = include_str!("../inputs/full_win.json");
 /// Hashes change only when the rules, the example files, the physics or the simulation change.
 const WINS: [(&str, &str, u64, u64, Climb); 2] = [
-    (FLAT, FLAT_WIN, 637, 0x84d2_e53c_6950_6a1d, Climb { jumps: 1, bumps: 3 }),
-    (FULL, FULL_WIN, 659, 0x526e_acd7_c0f2_f7bb, Climb { jumps: 1, bumps: 5 }),
+    (FLAT, FLAT_WIN, 637, 0xc42e_73ec_360a_f005, Climb { jumps: 1, bumps: 3 }),
+    (FULL, FULL_WIN, 659, 0x2c97_71ba_e131_4083, Climb { jumps: 1, bumps: 5 }),
 ];
 
 fn play(scene: &Scene, inputs: &InputLog) -> (Status, u64, Climb) {

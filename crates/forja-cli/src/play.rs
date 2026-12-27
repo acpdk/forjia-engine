@@ -11,9 +11,9 @@ use forja_render::WindowRenderer;
 use forja_schema::Forces;
 use serde_json::{Value, json};
 
+use crate::art::load_art;
 use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_scene};
-use crate::models::load_models;
 use crate::pace::Pace;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
 use crate::screen::Screen;
@@ -75,7 +75,7 @@ impl PlayOptions {
 pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
     let scene = read_scene(game, &options.scene)?;
     let controls = read_bindings::<G>(&options.bindings)?;
-    let models = load_models(&options.scene, &scene)?;
+    let art = load_art(&options.scene, &scene)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let mut sound = match &options.sounds {
         Some(sounds) => LiveSound::open(&platform, sounds, options.sound_buffer)?,
@@ -91,8 +91,8 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
         })
         .map_err(platform_failure)?;
     let mut renderer = WindowRenderer::new(window, options.vsync).map_err(render_failure)?;
-    renderer.load_models(&models).map_err(render_failure)?;
-    drop(models);
+    renderer.load(&art).map_err(render_failure)?;
+    drop(art);
     let screen = Screen::start(renderer);
     let mut simulation = Simulation::new(game, &scene);
     run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options);

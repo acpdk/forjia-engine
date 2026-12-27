@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
 use forja_physics::{Physics, Ray, RayHit, Solid};
-use forja_schema::{Camera, Entity, EntityPhysics, Scene, Shape};
+use forja_schema::{Camera, Entity, EntityPhysics, Scene, Shape, Sprite};
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
@@ -51,6 +51,10 @@ pub struct Body {
     pub color: [f32; 3],
     /// Name of the model to draw instead of the shape, from the scene. The rules may change it.
     pub model: Option<String>,
+    /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
+    pub sprite: Option<Sprite>,
+    /// Name of the tile map to draw instead of the shape, from the scene.
+    pub map: Option<String>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
     /// Radians per second around each axis; like `velocity`, only for physics.
@@ -225,6 +229,8 @@ impl Default for Body {
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             model: None,
+            sprite: None,
+            map: None,
             physics: None,
         }
     }
@@ -241,6 +247,8 @@ impl From<&Entity> for Body {
             size: entity.size.into(),
             color: entity.color,
             model: entity.model.clone(),
+            sprite: entity.sprite.clone(),
+            map: entity.map.clone(),
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
@@ -310,6 +318,8 @@ mod tests {
                 size: [1.0; 3],
                 color: [0.0; 3],
                 model: None,
+                sprite: None,
+                map: None,
                 physics: None,
             };
             Body::from(&entity).rotation * point

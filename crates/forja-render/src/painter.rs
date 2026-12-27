@@ -1,11 +1,10 @@
-use std::collections::BTreeMap;
-
-use forja_assets::Model;
-
 use crate::error::gpu;
-use crate::frame::item_bytes;
+use crate::frame::{camera_bytes, item_bytes};
+use crate::grid::Grid;
 use crate::models::Models;
-use crate::{Frame, RenderError};
+use crate::palette::Palette;
+use crate::sprites::Sprites;
+use crate::{Art, Frame, Item, RenderError};
 
 use wgpu::util::DeviceExt;
 
@@ -27,6 +26,10 @@ pub(crate) struct Painter {
     pub(crate) adapter: wgpu::Adapter,
     pipeline: wgpu::RenderPipeline,
     models: Models,
+    sprites: Sprites,
+    /// Width and height of the picture of a pixel art level.
+    small_size: Option<(u32, u32)>,
+    palette: Option<Palette>,
 }
 
 impl Painter {
@@ -50,18 +53,29 @@ impl Painter {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipeline = create_pipeline(&device);
         let models = Models::new(&device);
+        let sprites = Sprites::new(&device, &queue);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
-        Ok(Self { device, queue, adapter, pipeline, models })
+        Ok(Self {
+            device,
+            queue,
+            adapter,
+            pipeline,
+            models,
+            sprites,
+            small_size: None,
+            palette: None,
+        })
     }
 
-    /// Prepares models to be drawn by name, instead of the ones there were.
-    pub(crate) fn load_models(
-        &mut self,
-        models: &BTreeMap<String, Model>,
-    ) -> Result<(), RenderError> {
+    /// Prepares what the next frames name, instead of what there was.
+    pub(crate) fn load(&mut self, art: &Art) -> Result<(), RenderError> {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let result = self.models.load(&self.device, &self.queue, models);
+        let result = self.models.load(&self.device, &self.queue, &art.models);
+        self.sprites.load(&self.device, &self.queue, art);
+        self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
+        let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
+        self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
         let mistake = pollster::block_on(scope.pop());
         let mistake = mistake.or(pollster::block_on(memory.pop()));
         mistake.map_or(result, |error| Err(gpu(error)))
@@ -72,7 +86,24 @@ impl Painter {
         self.models.check_work(frame)
     }
 
+    /// The picture to draw for a window or file of `size`.
+    pub(crate) fn picture_size(&self, size: (u32, u32)) -> (u32, u32) {
+        self.small_size.unwrap_or(size)
+    }
+
     pub(crate) fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        picture: &wgpu::Texture,
+    ) {
+        let Some(palette) = &self.palette else { return self.draw_things(encoder, frame, picture) };
+        let every_color = self.create_picture(picture.width(), picture.height());
+        self.draw_things(encoder, frame, &every_color);
+        palette.apply(&self.device, encoder, &every_color, picture);
+    }
+
+    fn draw_things(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
@@ -86,11 +117,17 @@ impl Painter {
                 wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage };
             self.device.create_buffer_init(&descriptor)
         };
+        let mut camera = frame.camera.clone();
+        let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
         let camera =
-            buffer("camera", &frame.camera_bytes(width, height), wgpu::BufferUsages::UNIFORM);
-        let (item_bytes, boxes, round) = item_bytes(&self.models.items_of(frame));
+            buffer("camera", &camera_bytes(&camera, width, height), wgpu::BufferUsages::UNIFORM);
+        // What was not loaded is drawn as a shape, to make the mistake visible.
+        let shapes = frame.items.iter().copied().chain(self.models.missing(frame));
+        let shapes: Vec<Item> = shapes.chain(self.sprites.missing(frame)).collect();
+        let (item_bytes, boxes, round) = item_bytes(&shapes);
         let items = buffer("items", &item_bytes, wgpu::BufferUsages::VERTEX);
         let models = self.models.prepare(&self.device, frame, &camera);
+        let sprites = self.sprites.prepare(&self.device, frame, &camera, grid.as_ref());
         let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("camera"),
             layout: &self.pipeline.get_bind_group_layout(0),
@@ -126,6 +163,7 @@ impl Painter {
             pass.draw(0..VERTICES_PER_BOX, 0..boxes);
             pass.draw(0..VERTICES_PER_ROUND_ITEM, boxes..count);
         }
+        self.sprites.draw(&mut pass, &sprites);
         self.models.draw(&mut pass, &models);
     }
 

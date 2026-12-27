@@ -1,0 +1,256 @@
+//! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
+#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
+
+use forja_assets::Texture;
+use forja_render::{Art, Frame, Image, Item, PlacedMap, PlacedSprite, Renderer, SheetArt};
+use forja_schema::{Animation, Camera, Pixels, Projection, Shape, Sheet, Sprite, TileMap};
+use glam::{Quat, Vec3};
+
+const RED: [u8; 3] = [200, 0, 0];
+const GREEN: [u8; 3] = [0, 100, 0];
+const GREY: [u8; 3] = [90, 90, 90];
+const WHITE: [u8; 3] = [255; 3];
+const BLUE: [u8; 3] = [0, 0, 255];
+const BLACK: [u8; 3] = [0; 3];
+/// The small picture: one metre is 8 pixels.
+const SIDE: u32 = 32;
+
+/// Two cells of 2 x 2 pixels. The first has a colour in each corner, and nothing at the bottom
+/// left; the second is white.
+fn sheet(relief: Option<[u8; 3]>) -> SheetArt {
+    let clear = [255, 255, 255, 127];
+    let solid = |[r, g, b]: [u8; 3]| [r, g, b, 255];
+    let white = solid(WHITE);
+    let rows = [solid(RED), solid(GREEN), white, white, clear, solid(GREY), white, white];
+    let texture = |rgba| Texture { width: 4, height: 2, rgba };
+    let animation = |cells: &[u32]| Animation { cells: cells.to_vec(), ticks: 10, once: false };
+    let animations = [("blink", animation(&[0, 1])), ("still", animation(&[0]))];
+    SheetArt {
+        sheet: Sheet {
+            image: "a.png".to_string(),
+            relief: None,
+            cell: [2, 2],
+            animations: animations.map(|(name, it)| (name.to_string(), it)).into(),
+        },
+        image: texture(rows.concat()),
+        relief: relief.map(|it| texture(solid(it).repeat(8))),
+    }
+}
+
+fn art(palette: &[&str]) -> Art {
+    let palette = palette.iter().map(ToString::to_string).collect();
+    let map = TileMap {
+        sheet: "a".to_string(),
+        legend: [("#".to_string(), "still".to_string()), ("b".to_string(), "blink".to_string())]
+            .into(),
+        rows: vec!["#.".to_string(), " b".to_string()],
+    };
+    Art {
+        sheets: [("a".to_string(), sheet(None))].into(),
+        maps: [("m".to_string(), map)].into(),
+        pixels: Some(Pixels { width: SIDE, height: SIDE, palette }),
+        ..Art::default()
+    }
+}
+
+fn item(position: [f32; 3], side: f32) -> Item {
+    let rotation = Quat::IDENTITY.to_array();
+    Item { shape: Shape::Box, position, rotation, size: [side; 3], color: [1.0; 3] }
+}
+
+fn sprite(position: [f32; 3], animation: &str) -> PlacedSprite {
+    let sprite = Sprite {
+        sheet: "a".to_string(),
+        animation: animation.to_string(),
+        start: 0,
+        flipped: false,
+    };
+    // As many pixels as its cell.
+    PlacedSprite { sprite, item: item(position, 0.25) }
+}
+
+/// A blue picture seen from `x`, `y`.
+fn frame(x: f32, y: f32) -> Frame {
+    let projection = Projection::Orthographic { height: 4.0 };
+    let camera = Camera { position: [x, y, 5.0], target: [x, y, 0.0], projection };
+    Frame::new(camera, [0.0, 0.0, 1.0])
+}
+
+fn draw(art: &Art, frame: &Frame, width: u32, height: u32) -> Image {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(art).unwrap();
+    renderer.render(frame, width, height).unwrap()
+}
+
+fn small(art: &Art, frame: &Frame) -> Image {
+    draw(art, frame, SIDE, SIDE)
+}
+
+fn pixel(image: &Image, x: u32, y: u32) -> [u8; 3] {
+    let start = ((y * image.width + x) * 4) as usize;
+    image.rgba[start..start + 3].try_into().unwrap()
+}
+
+/// The square of 2 x 2 pixels at `x`, `y`.
+fn square(image: &Image, x: u32, y: u32) -> [[u8; 3]; 4] {
+    [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(right, down)| pixel(image, x + right, y + down))
+}
+
+/// What has another colour than the background, with the first pixel that has it.
+fn find(image: &Image) -> (u32, u32, usize) {
+    let places = (0..image.height).flat_map(|y| (0..image.width).map(move |x| (x, y)));
+    let drawn: Vec<_> = places.filter(|(x, y)| pixel(image, *x, *y) != BLUE).collect();
+    (drawn[0].0, drawn[0].1, drawn.len())
+}
+
+#[test]
+fn a_sprite_shows_its_exact_pixels_and_what_is_behind_its_holes() {
+    let mut frame = frame(0.0, 0.0);
+    frame.sprites = vec![sprite([0.125, -0.125, 0.0], "still")];
+    let image = small(&art(&[]), &frame);
+    assert_eq!(square(&image, 16, 16), [RED, GREEN, BLUE, GREY]);
+    assert_eq!(find(&image), (16, 16, 3));
+
+    frame.sprites[0].sprite.flipped = true;
+    assert_eq!(square(&small(&art(&[]), &frame), 16, 16), [GREEN, RED, GREY, BLUE]);
+    frame.sprites[0].item.rotation = Quat::from_rotation_y(std::f32::consts::PI).to_array();
+    frame.sprites[0].sprite.flipped = false;
+    let behind = small(&art(&[]), &frame);
+    assert_eq!(square(&behind, 16, 16), [GREEN, RED, GREY, BLUE], "seen from behind");
+}
+
+#[test]
+fn a_sprite_always_takes_whole_pixels_and_does_not_shake_when_the_camera_moves() {
+    let art = art(&[]);
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    let mut distances = std::collections::BTreeSet::new();
+    for step in 0..40_u8 {
+        let x = f32::from(step) * 0.023;
+        let mut frame = frame(x, -x);
+        // The first one falls right between two pixels when the camera is at 0.
+        let places = [[0.0625, 0.0, 0.0], [1.03, 0.77, 0.0]];
+        frame.sprites = places.map(|place| sprite(place, "still")).into();
+        let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+        let reds = (0..SIDE * SIDE).map(|it| (it % SIDE, it / SIDE));
+        let reds: Vec<_> = reds.filter(|(x, y)| pixel(&image, *x, *y) == RED).collect();
+        assert_eq!(reds.len(), 2, "step {step}");
+        for (x, y) in &reds {
+            assert_eq!(square(&image, *x, *y), [RED, GREEN, BLUE, GREY], "step {step}");
+        }
+        distances.insert((reds[0].0 - reds[1].0, reds[1].1 - reds[0].1));
+    }
+    assert_eq!(distances.len(), 1, "{distances:?}");
+}
+
+#[test]
+fn each_pixel_grows_to_a_square_with_bars_around() {
+    let mut frame = frame(0.0, 0.0);
+    frame.sprites = vec![sprite([0.125, -0.125, 0.0], "still")];
+    let art = art(&[]);
+    let small = small(&art, &frame);
+    let large = draw(&art, &frame, 110, 100);
+    // 3 times larger, 7 and 2 pixels from the corner.
+    for (x, y) in (0..large.height).flat_map(|y| (0..large.width).map(move |x| (x, y))) {
+        let inside = |at: u32, start: u32| at.checked_sub(start).map(|it| it / 3);
+        let expected = match (inside(x, 7), inside(y, 2)) {
+            (Some(x), Some(y)) if x < SIDE && y < SIDE => pixel(&small, x, y),
+            _ => BLACK,
+        };
+        assert_eq!(pixel(&large, x, y), expected, "{x} {y}");
+    }
+    let cut = draw(&art, &frame, 20, 20);
+    assert_eq!(square(&cut, 10, 10), [RED, GREEN, BLUE, GREY], "a smaller window shows the middle");
+}
+
+#[test]
+fn an_animation_follows_the_tick() {
+    let mut frame = frame(0.0, 0.0);
+    frame.sprites = vec![sprite([0.125, -0.125, 0.0], "blink")];
+    frame.sprites[0].sprite.start = 5;
+    for (tick, expected) in [(0, RED), (14, RED), (15, WHITE), (24, WHITE), (25, RED)] {
+        frame.tick = tick;
+        assert_eq!(pixel(&small(&art(&[]), &frame), 16, 16), expected, "tick {tick}");
+    }
+}
+
+#[test]
+fn a_map_draws_each_tile_in_its_place() {
+    let mut frame = frame(0.0, 0.0);
+    frame.maps = vec![PlacedMap { map: "m".to_string(), item: item([0.0; 3], 0.5) }];
+    let first = small(&art(&[]), &frame);
+    assert_eq!(square(&first, 14, 14), [RED, GREEN, BLUE, GREY]);
+    assert_eq!(square(&first, 16, 16), [RED, GREEN, BLUE, GREY]);
+    assert_eq!(find(&first), (14, 14, 6), "the other two tiles are empty");
+    frame.tick = 10;
+    let second = small(&art(&[]), &frame);
+    assert_eq!(square(&second, 14, 14), [RED, GREEN, BLUE, GREY]);
+    assert_eq!(square(&second, 16, 16), [WHITE; 4]);
+}
+
+#[test]
+fn the_nearest_image_hides_the_rest_and_color_multiplies_it() {
+    let mut frame = frame(0.0, 0.0);
+    let mut near = sprite([0.125, -0.125, 1.0], "still");
+    near.item.color = [0.0, 1.0, 1.0];
+    frame.sprites = vec![near, sprite([0.125, -0.125, 0.0], "blink")];
+    frame.tick = 10;
+    let image = small(&art(&[]), &frame);
+    assert_eq!(square(&image, 16, 16), [BLACK, GREEN, WHITE, [0, 90, 90]]);
+}
+
+#[test]
+fn relief_receives_the_light_of_its_side() {
+    let brightness = |relief, turn: f32, is_flipped| {
+        let mut art = art(&[]);
+        art.sheets = [("a".to_string(), sheet(Some(relief)))].into();
+        let mut frame = frame(0.0, 0.0);
+        frame.tick = 10;
+        frame.sprites = vec![sprite([0.125, -0.125, 0.0], "blink")];
+        frame.sprites[0].sprite.flipped = is_flipped;
+        frame.sprites[0].item.rotation = Quat::from_rotation_z(turn).to_array();
+        pixel(&small(&art, &frame), 16, 16)[0]
+    };
+    // The light comes from above, a little from the right.
+    let (up, down) = ([128, 255, 128], [128, 0, 128]);
+    let (left, right) = ([0, 128, 128], [255, 128, 128]);
+    assert!(brightness(up, 0.0, false) > brightness(down, 0.0, false));
+    assert!(brightness(right, 0.0, false) > brightness(left, 0.0, false));
+    assert_eq!(brightness(right, 0.0, true), brightness(left, 0.0, false));
+    let turned = brightness(down, std::f32::consts::PI, false);
+    assert!(turned.abs_diff(brightness(up, 0.0, false)) <= 1);
+}
+
+#[test]
+fn a_palette_leaves_its_colours_and_changes_the_rest_to_the_nearest() {
+    let mut frame = frame(0.0, 0.0);
+    frame.sprites = vec![sprite([0.125, -0.125, 0.0], "still")];
+    let palette = ["#c80000", "#5b5b5b", "#0000f0", "#208020"];
+    let image = small(&art(&palette), &frame);
+    let (green, blue, grey) = ([0x20, 0x80, 0x20], [0, 0, 0xf0], [0x5b; 3]);
+    assert_eq!(square(&image, 16, 16), [RED, green, blue, grey]);
+    // Every colour of the palette stays as it is.
+    let nearly = ["#000000", "#010101", "#020202", "#fefefe", "#ffffff", "#c80000", "#c80100"];
+    assert_eq!(pixel(&small(&art(&nearly), &frame), 16, 16), RED);
+}
+
+#[test]
+fn what_was_not_loaded_is_drawn_as_its_shape() {
+    let mut frame = frame(0.0, 0.0);
+    frame.sprites = vec![sprite([-1.0, 0.0, 0.0], "none")];
+    frame.maps = vec![PlacedMap { map: "none".to_string(), item: item([1.0, 0.0, 0.0], 0.25) }];
+    assert_eq!(find(&small(&art(&[]), &frame)).2, 8);
+}
+
+#[test]
+fn a_sprite_also_works_without_a_small_picture_and_in_perspective() {
+    let mut frame = frame(0.0, 0.0);
+    frame.camera.projection = Projection::Perspective { fov_degrees: 60.0 };
+    frame.sprites = vec![sprite(Vec3::ZERO.into(), "blink")];
+    frame.sprites[0].item.size = [2.0; 3];
+    frame.tick = 10;
+    let mut art = art(&[]);
+    assert_eq!(pixel(&small(&art, &frame), 16, 16), WHITE);
+    art.pixels = None;
+    assert_eq!(pixel(&draw(&art, &frame, 100, 60), 50, 30), WHITE);
+}

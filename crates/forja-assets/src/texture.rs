@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::path::Path;
 
 use png::{ColorType, Transformations};
 use zune_jpeg::JpegDecoder;
@@ -18,6 +19,25 @@ const BYTES_PER_PIXEL: usize = 4;
 const MAX_JPEG_PASSES: usize = 12;
 const PNG_START: &[u8] = b"\x89PNG";
 const JPEG_START: &[u8] = &[0xFF, 0xD8];
+
+impl Texture {
+    /// Reads `file`, a PNG. Its path is relative to `folder`, uses `/` and does not leave it.
+    ///
+    /// # Errors
+    /// When the file cannot be read, is damaged, is not a PNG or is larger than
+    /// [`MAX_TEXTURE_SIDE`].
+    pub fn load(folder: &Path, file: &str) -> Result<Self, AssetError> {
+        let bytes = crate::source::read(folder, file)?;
+        if !bytes.starts_with(PNG_START) {
+            return Err(AssetError::new(
+                "the file is not a PNG",
+                "Save the image as PNG, which keeps every pixel as it is.",
+            ));
+        }
+        let fix = "Save the image again as PNG, with at most 8192 pixels a side.";
+        decode_png(&bytes, MAX_TOTAL_BYTES).map_err(|error| AssetError { fix, ..error })
+    }
+}
 
 /// Decodes every image of the file, in its order.
 pub(crate) fn read_all(source: &Source) -> Result<Vec<Texture>, AssetError> {
