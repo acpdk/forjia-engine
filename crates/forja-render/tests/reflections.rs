@@ -2,8 +2,8 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::{Material, Mesh, Model, Vertex};
-use forja_render::{Art, Frame, Image, Item, PlacedModel, Renderer};
-use forja_schema::{Camera, Projection, Shape, Sun};
+use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, Renderer};
+use forja_schema::{Camera, Lamp, Projection, Shape, Sky, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 100;
@@ -51,8 +51,9 @@ fn scene(side: Vec3) -> Frame {
         items: vec![thing(on_the_wall, Quat::IDENTITY, size, [1.0, 0.0, 0.0])],
         models: vec![PlacedModel { model: "mirror".to_string(), animation: None, item }],
         rooms: vec![room(Vec3::ZERO)],
+        // In the room only the background lights it.
         sun: Sun { color: [0.0; 3], ambient: [1.0; 3], ..Sun::default() },
-        ..Frame::new(camera, [0.0, 0.0, 0.2])
+        ..Frame::new(camera, [1.0; 3])
     }
 }
 
@@ -66,7 +67,7 @@ fn room(position: Vec3) -> Item {
 fn red(image: &Image) -> Vec<(u32, u32)> {
     let is_red = |place: &u32| {
         let start = (place * 4) as usize;
-        image.rgba[start] >= 188 && image.rgba[start + 1] < 60
+        image.rgba[start] >= 188 && image.rgba[start + 1] < 188
     };
     (0..SIDE * SIDE).filter(is_red).map(|place| (place % SIDE, place / SIDE)).collect()
 }
@@ -93,7 +94,7 @@ fn reflections_follow_what_changes_in_the_room() {
     let mut moved = still.clone();
     moved.items[0].position[1] += 0.2;
     let mut dark = still.clone();
-    dark.sun.ambient = [0.5; 3];
+    dark.background = [0.5; 3];
     let without = Frame { rooms: Vec::new(), ..still.clone() };
     for (place, frame) in [&still, &still, &moved, &dark, &without, &still].iter().enumerate() {
         let after_others = renderer.render(frame, SIDE, SIDE).unwrap();
@@ -102,4 +103,73 @@ fn reflections_follow_what_changes_in_the_room() {
     }
     let of = |frame| red(&renderer.render(frame, SIDE, SIDE).unwrap());
     assert_ne!(of(&still), of(&moved));
+}
+
+/// A closed room of 10 metres, white but for its red wall at -x, seen from its middle.
+fn closed(lamps: Vec<PlacedLamp>) -> Frame {
+    let sides = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
+    let wall = |side: Vec3| {
+        let color = if side == Vec3::NEG_X { [1.0, 0.0, 0.0] } else { [1.0; 3] };
+        thing(side * 5.5, Quat::IDENTITY, Vec3::splat(12.0) - side.abs() * 11.0, color)
+    };
+    let projection = Projection::Perspective { fov_degrees: 90.0 };
+    let camera = Camera { position: [0.0; 3], target: [0.0, 0.0, -1.0], projection };
+    Frame {
+        items: sides.map(wall).into(),
+        lamps,
+        rooms: vec![room(Vec3::ZERO)],
+        sky: Some(Sky { top: [1.0; 3], horizon: [1.0; 3], ground: [1.0; 3] }),
+        sun: Sun { color: [0.0; 3], ..Sun::default() },
+        ..Frame::new(camera, [0.0; 3])
+    }
+}
+
+fn pixel(image: &Image, x: u32, y: u32) -> [u8; 3] {
+    let start = ((y * SIDE + x) * 4) as usize;
+    image.rgba[start..start + 3].try_into().unwrap()
+}
+
+#[test]
+fn the_sky_does_not_light_a_closed_room() {
+    let renderer = Renderer::new().unwrap();
+    let mut frame = closed(Vec::new());
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    assert!(image.rgba.chunks(4).all(|it| it[..3] == [0; 3]));
+    // Without the front wall it does.
+    frame.items.pop();
+    frame.camera.target = [0.0, 0.0, 1.0];
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    assert!(pixel(&image, 50, 50)[0] > 60, "{:?}", pixel(&image, 50, 50));
+}
+
+#[test]
+fn light_takes_the_colour_of_a_wall_to_what_is_near_it() {
+    // It lights the middle of the red wall alone, two metres away from it.
+    let item = thing(Vec3::new(-3.0, 0.0, 0.0), Quat::IDENTITY, Vec3::splat(0.1), [1.0; 3]);
+    let lamp = Lamp { color: [9.0; 3], reach: 3.5, shadows: false };
+    let image =
+        Renderer::new().unwrap().render(&closed(vec![PlacedLamp { lamp, item }]), SIDE, SIDE);
+    let image = image.unwrap();
+    // The wall in front, from near the red one to far.
+    let line = [3, 25, 50, 75, 97].map(|x| pixel(&image, x, 50));
+    assert!(line.iter().all(|[red, green, _]| *red > 20 && *green < red / 2), "{line:?}");
+    // The corner sees the light of the wall from its side, so it receives less.
+    assert!(line[1..].is_sorted_by(|a, b| a[0] > b[0]), "{line:?}");
+}
+
+#[test]
+fn a_room_under_an_even_sky_has_its_light() {
+    // The same from everywhere, so every side of a thing receives all of it.
+    let even = Sky { top: [0.5; 3], horizon: [0.5; 3], ground: [0.5; 3] };
+    let turn = Quat::from_rotation_y(0.6);
+    for position in [Vec3::new(3.0, 0.0, 0.0), Vec3::new(-2.0, 1.0, -3.0)] {
+        let mut frame = closed(Vec::new());
+        frame.items = vec![thing(position, turn, Vec3::ONE, [1.0; 3])];
+        frame.sky = Some(even.clone());
+        frame.camera.position = (position + Vec3::new(1.0, 2.0, 3.0)).into();
+        frame.camera.target = position.into();
+        let image = Renderer::new().unwrap().render(&frame, SIDE, SIDE).unwrap();
+        let found: Vec<_> = image.rgba.chunks(4).map(|it| it[0]).collect();
+        assert!(found.iter().all(|it| it.abs_diff(188) <= 2), "{:?}", found.iter().min());
+    }
 }

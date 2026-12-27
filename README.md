@@ -110,11 +110,13 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   entity, such as the glass of a lantern. Each one draws the scene around it six times more, so give
   them to the few that matter: up to 16 in one picture, finer when the level has 4 or fewer.
 
-- `"reflections": true` in an entity makes metal, and all that shines, inside its box reflect what is
-  seen from its middle and not only the sky. Give one to each room: a box as large as the room, with
-  the walls and the floor at its sides, and nothing in its middle. Without `model`, `sprite` or `map`,
-  the entity itself is not drawn. When something that it sees changes, it draws the room six times
-  more. Up to 8 in one picture, the nearest to the camera.
+- `"room": true` in an entity makes its box a room: light bounces between the things inside, with
+  their colours, and metal and all that shines reflects them. Give one to each room, a box as large
+  as it, with the walls and the floor at its sides and nothing in its middle, from where the engine
+  looks at it. `sky`, `ambient` and `background` do not light what is inside: of the sky or, without
+  one, of the background, only what is seen through a door, a window or an open roof does. Without
+  `model`, `sprite` or `map`, the entity itself is not drawn. When something that it sees changes,
+  the room is drawn twelve times more. Up to 8 in one picture, the nearest to the camera.
 
 ```json
 "sky": {"top": [0.16, 0.36, 0.85], "horizon": [0.62, 0.74, 0.9], "ground": [0.3, 0.27, 0.23]},

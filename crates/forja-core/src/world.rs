@@ -73,8 +73,8 @@ pub struct Body {
     pub emitter: Option<Emitter>,
     /// The light that it gives.
     pub lamp: Option<Lamp>,
-    /// Whether what shines inside its box reflects what is seen from its middle.
-    pub reflections: bool,
+    /// Whether its box is a room, in which light bounces and what shines reflects the things.
+    pub room: bool,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
     /// Radians per second around each axis; like `velocity`, only for physics.
@@ -260,7 +260,7 @@ impl Default for Body {
             map: None,
             emitter: None,
             lamp: None,
-            reflections: false,
+            room: false,
             physics: None,
         }
     }
@@ -282,7 +282,7 @@ impl From<&Entity> for Body {
             map: entity.map.clone(),
             emitter: entity.emitter.clone(),
             lamp: entity.lamp.clone(),
-            reflections: entity.reflections,
+            room: entity.room,
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
@@ -357,7 +357,7 @@ mod tests {
                 map: None,
                 emitter: None,
                 lamp: None,
-                reflections: false,
+                room: false,
                 physics: None,
             };
             Body::from(&entity).rotation * point

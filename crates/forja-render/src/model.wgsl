@@ -143,7 +143,7 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
         let far = select(view.ambient.rgb, sky_from(mirror, roughness), view.ambient.w > 0);
         let mirrored = near.rgb + far * (1 - near.a);
         let shine = mirrored * reflected_share(max(dot(normal, eye), 0), roughness, reflection);
-        ambient = (base.rgb * (1 - metallic) * light_around(normal) + shine) * open;
+        ambient = (base.rgb * (1 - metallic) * light_around(in.world, normal) + shine) * open;
     }
     var lit = ambient + direct * sun_on(in.world, normal);
     var left = lamps_near(in.clip);

@@ -94,12 +94,16 @@ impl RoomView {
     }
 }
 
+/// The rooms of a picture, with what they reflect and the light that bounces in them.
+pub(crate) type Rooms<'a> = (&'a [Item], &'a [wgpu::TextureView; 2]);
+
 /// The textures that a view reads.
 struct Textures<'a> {
     shadows: &'a wgpu::TextureView,
     contact: &'a wgpu::TextureView,
     lamp_shadows: &'a wgpu::TextureView,
     reflections: &'a wgpu::TextureView,
+    bounces: &'a wgpu::TextureView,
 }
 
 impl Stage {
@@ -227,6 +231,14 @@ impl Views {
                     },
                 ),
                 entry(9, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                entry(
+                    10,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -268,11 +280,13 @@ impl Views {
         (camera, size, has_grid): (&Camera, (u32, u32), bool),
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
-        (contact, rooms): (Option<&wgpu::TextureView>, Option<(&[Item], &wgpu::TextureView)>),
+        (contact, rooms): (Option<&wgpu::TextureView>, Option<Rooms<'_>>),
     ) -> Prepared {
         let matrix = view_projection(camera, size.0 as f32 / size.1 as f32);
         let of_sun = maps.map_or(&[][..], |maps| &maps[..]);
-        let (rooms, reflections) = rooms.unwrap_or((&[], &self.no_reflections));
+        let (rooms, textures) = rooms.map_or((&[][..], None), |(rooms, it)| (rooms, Some(it)));
+        let [reflections, bounces] = textures
+            .map_or([&self.no_reflections; 2], |[reflections, bounces]| [reflections, bounces]);
         let extras = (has_grid, contact.is_some(), rooms.len() as f32);
         let numbers = view_bytes(matrix, camera, extras, frame, of_sun);
         let found = LampTiles::new(&frame.lamps, Some(matrix), camera.position.into(), size);
@@ -280,6 +294,7 @@ impl Views {
         let textures = Textures {
             contact: contact.unwrap_or(&self.no_contact),
             reflections,
+            bounces,
             ..self.shadows_of(device, maps, &found)
         };
         Prepared {
@@ -290,17 +305,22 @@ impl Views {
         }
     }
 
-    /// The view to each side of a room, and those of the shadows in it.
+    /// The view to each side of a room, without the light that `bounces` in it and with it, and those
+    /// of the shadows in it.
     pub(crate) fn prepare_room(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &Frame,
+        (room, bounces): (&Item, &wgpu::TextureView),
         RoomView { numbers, lamps, maps, .. }: RoomView,
-    ) -> (Vec<wgpu::BindGroup>, ShadowViews) {
-        let lights = Lights::new(device, queue, &lamps, &[]);
+    ) -> ([Vec<wgpu::BindGroup>; 2], ShadowViews) {
+        let lights = Lights::new(device, queue, &lamps, &[*room]);
         let textures = self.shadows_of(device, maps.as_ref(), &lamps);
-        let faces = numbers.iter().map(|it| self.bind(device, it, &textures, &lights)).collect();
+        let views = |textures: &Textures<'_>| {
+            numbers.iter().map(|it| self.bind(device, it, textures, &lights)).collect()
+        };
+        let faces = [views(&textures), views(&Textures { bounces, ..textures })];
         let maps = maps.as_ref().map_or(&[][..], |maps| &maps[..]);
         let from = (&frame.camera, frame);
         (faces, self.prepare_shadows(device, from, maps, (lamps, &lights)))
@@ -334,6 +354,7 @@ impl Views {
             contact: &self.no_contact,
             lamp_shadows: &self.no_shadows,
             reflections: &self.no_reflections,
+            bounces: &self.no_reflections,
         }
     }
 
@@ -377,6 +398,7 @@ impl Views {
             lights.rooms.as_entire_binding(),
             wgpu::BindingResource::TextureView(textures.reflections),
             wgpu::BindingResource::Sampler(&self.smoothing),
+            wgpu::BindingResource::TextureView(textures.bounces),
         ];
         let entries: Vec<_> = (0..)
             .zip(resources)
