@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::scene::Scene;
 use crate::shape::only_a_name;
-use crate::{Diagnostic, Entity, Shape};
+use crate::{Diagnostic, Entity, Shape, TileMap};
 
 /// Strongest gravity along each axis, in metres per second squared.
 pub const MAX_GRAVITY: f32 = 1_000.0;
@@ -15,6 +17,9 @@ pub const MAX_SOLID_SIZE: f32 = 10_000.0;
 pub const MAX_DYNAMIC_SIZE: f32 = 1_000.0;
 /// Most pairs of entities that may start inside each other; each one costs time and memory.
 pub const MAX_OVERLAPS: usize = 10_000;
+/// Most tiles in the maps that collide, also the empty ones, adding those of every entity with
+/// `physics`; one entity can use the largest map.
+pub const MAX_SOLID_TILES: usize = 1_048_576;
 /// Heaviest material, in kilograms per cubic metre; the heaviest metal has 22,600.
 pub const MAX_DENSITY: f32 = 25_000.0;
 /// Lightest material, in kilograms per cubic metre.
@@ -48,7 +53,9 @@ pub enum Space {
     Full,
 }
 
-/// How an entity collides. Its `shape`, `size` and `rotation` are what it collides with.
+/// How an entity collides. Its `shape`, `size` and `rotation` are what it collides with. If it has a
+/// `map`, every tile that is not empty is a box instead of its `shape`. It must be `fixed` or
+/// `kinematic`, and two maps never notice each other.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EntityPhysics {
@@ -108,13 +115,43 @@ impl EntityPhysics {
         }
     }
 
-    /// What cannot be simulated in an entity called `path`.
-    pub fn mistakes(&self, path: &str, shape: Shape, size: [f32; 3]) -> Vec<Diagnostic> {
+    /// What cannot be simulated in an entity called `path` with this shape or, if it has one, this
+    /// map.
+    pub fn mistakes(
+        &self,
+        path: &str,
+        shape: Shape,
+        size: [f32; 3],
+        map: Option<&TileMap>,
+    ) -> Vec<Diagnostic> {
         let mut found = Vec::new();
         shape.check_size(path, size, &mut found);
         self.check_values(path, &mut found);
         self.check_solid_size(path, size, &mut found);
+        if let Some(map) = map {
+            self.check_map(path, size, map, &mut found);
+        }
         found
+    }
+
+    fn check_map(&self, path: &str, size: [f32; 3], map: &TileMap, found: &mut Vec<Diagnostic>) {
+        if self.motion == Motion::Dynamic {
+            found.push(Diagnostic::new(
+                "map_is_dynamic",
+                format!("{path}.physics.motion"),
+                "nothing can push a tile map",
+                "Use \"fixed\", or \"kinematic\" for a map that the rules move.",
+            ));
+        }
+        let [width, height, _] = map.tile_size(size);
+        if width.min(height) < MIN_SOLID_SIZE {
+            found.push(Diagnostic::new(
+                "bad_solid_size",
+                format!("{path}.size"),
+                format!("its tiles are {width} x {height}, and {MIN_SOLID_SIZE} is the smallest that collides"),
+                "Make `size` larger: it is the size of the whole map.",
+            ));
+        }
     }
 
     fn check_solid_size(&self, path: &str, size: [f32; 3], found: &mut Vec<Diagnostic>) {
@@ -168,6 +205,9 @@ impl Scene {
             let path = format!("entities[{index}]");
             physics.check_values(&path, found);
             physics.check_solid_size(&path, entity.size, found);
+            if let Some(map) = entity.map.as_ref().and_then(|name| self.maps.get(name)) {
+                physics.check_map(&path, entity.size, map, found);
+            }
             if space.is_none() {
                 found.push(Diagnostic::new(
                     "scene_without_physics",
@@ -186,51 +226,108 @@ impl Scene {
                 ));
             }
         }
-        if has_too_many_overlaps(&self.entities, space) {
+        self.check_solid_tiles(found);
+        if has_too_many_overlaps(self) {
             found.push(Diagnostic::new(
                 "too_many_overlaps",
                 "entities",
-                format!("more than {MAX_OVERLAPS} pairs of entities start inside each other"),
-                "Leave space between the entities that collide.",
+                format!("more than {MAX_OVERLAPS} pairs of entities start inside each other, and each tile near an entity counts as a tenth"),
+                "Leave space between the entities that collide, or use larger tiles.",
+            ));
+        }
+    }
+
+    fn check_solid_tiles(&self, found: &mut Vec<Diagnostic>) {
+        let sizes: BTreeMap<&str, (usize, usize)> =
+            self.maps.iter().map(|(name, map)| (name.as_str(), map.size())).collect();
+        let solid = self.entities.iter().filter(|entity| entity.physics.is_some());
+        let tiles = solid.filter_map(|entity| sizes.get(entity.map.as_deref()?));
+        let total = tiles.fold(0_usize, |total, (columns, rows)| {
+            total.saturating_add(columns.saturating_mul(*rows))
+        });
+        if total > MAX_SOLID_TILES {
+            found.push(Diagnostic::new(
+                "too_many_solid_tiles",
+                "entities",
+                format!("the maps that collide have {total} tiles, the limit is {MAX_SOLID_TILES}"),
+                "Use smaller maps, and remove `physics` from those that only decorate.",
             ));
         }
     }
 }
 
-/// The space an entity takes, as its lowest and highest corner, and whether it is fixed.
+/// The space an entity takes, as its lowest and highest corner, and what it is.
 struct Limits {
     low: [f32; 3],
     high: [f32; 3],
     is_fixed: bool,
+    grid: Option<Grid>,
+}
+
+/// The tiles of an entity with a map: how many columns and rows, and the size of each tile.
+struct Grid {
+    count: [f32; 2],
+    tile: [f32; 2],
+    is_turned: bool,
+}
+
+impl Grid {
+    /// How many tiles something may reach, when it shares a space of this size with the map.
+    fn tiles_in(&self, [width, height, depth]: [f32; 3]) -> usize {
+        let longest = (width * width + height * height + depth * depth).sqrt();
+        let sides = if self.is_turned { [longest; 2] } else { [width, height] };
+        let along = |side: f32, tile: f32, count: f32| ((side / tile).ceil() + 1.0).min(count);
+        let [columns, rows] = self.count;
+        let columns = along(sides[0], self.tile[0], columns);
+        (columns * along(sides[1], self.tile[1], rows)) as usize
+    }
 }
 
 impl Limits {
+    fn never_notices(&self, other: &Self) -> bool {
+        (self.is_fixed && other.is_fixed) || (self.grid.is_some() && other.grid.is_some())
+    }
+
     fn shares_space_with(&self, other: &Self) -> bool {
         let is_below = |low: &[f32; 3], high: &[f32; 3]| low.iter().zip(high).all(|(l, h)| l < h);
         is_below(&self.low, &other.high) && is_below(&other.low, &self.high)
     }
+
+    /// What a pair that shares space costs. With a map it depends on the tiles near the other one.
+    fn cost_with(&self, other: &Self) -> usize {
+        let Some(grid) = self.grid.as_ref().or(other.grid.as_ref()) else { return PAIR };
+        let (highs, lows) = (self.high.iter().zip(other.high), self.low.iter().zip(other.low));
+        let mut shared = [0.0; 3];
+        for (side, ((high, other_high), (low, other_low))) in shared.iter_mut().zip(highs.zip(lows))
+        {
+            *side = high.min(other_high) - low.max(other_low);
+        }
+        grid.tiles_in(shared)
+    }
 }
 
-/// Counts pairs that share space, except those that never collide.
-fn has_too_many_overlaps(entities: &[Entity], space: Option<Space>) -> bool {
-    let limits_of = |entity: &Entity| limits(entity, space);
-    let mut limits: Vec<Limits> = entities.iter().filter_map(limits_of).collect();
+/// What two entities that start inside each other cost, when a tile costs 1.
+const PAIR: usize = 10;
+
+/// Adds what the pairs that share space cost, except those that never collide.
+fn has_too_many_overlaps(scene: &Scene) -> bool {
+    let limits_of = |entity: &Entity| limits(entity, scene);
+    let mut limits: Vec<Limits> = scene.entities.iter().filter_map(limits_of).collect();
     limits.sort_by(|one, other| one.low[0].total_cmp(&other.low[0]));
-    let mut overlaps = 0_usize;
+    let mut cost = 0_usize;
     for (index, one) in limits.iter().enumerate() {
         let next = limits.iter().skip(index.saturating_add(1));
         let near = next.take_while(|other| other.low[0] < one.high[0]);
-        let inside =
-            near.filter(|other| !(one.is_fixed && other.is_fixed) && one.shares_space_with(other));
-        overlaps = overlaps.saturating_add(inside.count());
-        if overlaps > MAX_OVERLAPS {
+        let inside = near.filter(|other| !one.never_notices(other) && one.shares_space_with(other));
+        cost = inside.map(|other| one.cost_with(other)).fold(cost, usize::saturating_add);
+        if cost > MAX_OVERLAPS.saturating_mul(PAIR) {
             return true;
         }
     }
     false
 }
 
-fn limits(entity: &Entity, space: Option<Space>) -> Option<Limits> {
+fn limits(entity: &Entity, scene: &Scene) -> Option<Limits> {
     /// Leaves out neighbours that only touch.
     const INSIDE: f32 = 0.49;
     let is_fixed = entity.physics.as_ref()?.motion == Motion::Fixed;
@@ -242,12 +339,22 @@ fn limits(entity: &Entity, space: Option<Space>) -> Option<Limits> {
     };
     let [x, y, z] = entity.position;
     let [half_x, half_y, half_z] = half;
+    let is_flat = scene.physics.as_ref().is_some_and(|physics| physics.space == Space::Flat);
+    let map = entity.map.as_ref().and_then(|name| scene.maps.get(name));
     // In 2d the depth keeps nothing apart.
-    let (z, half_z) = if space == Some(Space::Flat) { (0.0, 1.0) } else { (z, half_z) };
+    let (z, half_z) = if is_flat { (0.0, 1.0) } else { (z, half_z) };
     Some(Limits {
         low: [x - half_x, y - half_y, z - half_z],
         high: [x + half_x, y + half_y, z + half_z],
         is_fixed,
+        grid: map.map(|map| {
+            let ((columns, rows), [width, height, _]) = (map.size(), map.tile_size(entity.size));
+            Grid {
+                count: [columns as f32, rows as f32],
+                tile: [width, height],
+                is_turned: entity.rotation != [0.0; 3],
+            }
+        }),
     })
 }
 

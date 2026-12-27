@@ -4,22 +4,27 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use forja_schema::{EntityPhysics, Motion, Shape};
-use glam::Vec3;
+use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
+use glam::{Quat, Vec3};
 
 use super::rapier::{
-    ActiveCollisionTypes, ActiveEvents, CoefficientCombineRule, Collider, ColliderHandle,
-    ColliderSet, CollisionEvent, ContactPair, EventHandler, PhysicsWorld, Pose, QueryFilter, Real,
-    RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SoftBodySet, SoftBodyTearEvent, Vector,
+    ActiveCollisionTypes, ActiveEvents, ActiveHooks, CoefficientCombineRule, Collider,
+    ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, ContactModificationContext,
+    ContactPair, EventHandler, Group, InteractionGroups, InteractionTestMode, PhysicsHooks,
+    PhysicsWorld, Pose, QueryFilter, Real, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
+    SoftBodySet, SoftBodyTearEvent, Vector,
 };
 use super::{collider, moved, rapier, rotation, spin, spun, turned, vector};
+use crate::tiles::Tiles;
 use crate::{Ray, RayHit, Solid};
 
 pub(crate) struct Engine {
     world: PhysicsWorld,
+    maps: BTreeMap<String, TileMap>,
     members: BTreeMap<String, Member>,
     /// The number of a collider is its place in Rapier; two never share it at the same time.
     names: BTreeMap<u32, String>,
+    tiles: AllTiles,
     began_touching: Vec<(String, String)>,
 }
 
@@ -31,17 +36,27 @@ struct Member {
     body: RigidBodyHandle,
     collider: ColliderHandle,
     shape: Shape,
+    map: Option<String>,
     size: Vec3,
     settings: EntityPhysics,
 }
 
 impl Engine {
-    pub(crate) fn new(gravity: Vec3, solids: &mut [Solid]) -> Self {
-        let world = PhysicsWorld { gravity: vector(gravity), ..PhysicsWorld::default() };
+    pub(crate) fn new(
+        gravity: Vec3,
+        maps: BTreeMap<String, TileMap>,
+        solids: &mut [Solid],
+    ) -> Self {
+        let mut world = PhysicsWorld { gravity: vector(gravity), ..PhysicsWorld::default() };
+        // In 3D it gives the touches of several boxes of a map to one of them, and [`AllTiles`]
+        // has to know which box each one belongs to.
+        world.integration_parameters.contact_clustering = false;
         let mut engine = Self {
             world,
+            maps,
             members: BTreeMap::new(),
             names: BTreeMap::new(),
+            tiles: AllTiles::default(),
             began_touching: Vec::new(),
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
@@ -63,7 +78,7 @@ impl Engine {
         }
         self.world.integration_parameters.dt = seconds;
         let began = Began::default();
-        self.world.step_with_events(&(), &began);
+        self.world.step_with_events(&self.tiles, &began);
         self.assert_finite();
         // What the rules change is made again; what it touched before did not begin now.
         self.began_touching = self.named(began);
@@ -153,7 +168,9 @@ impl Engine {
 
     fn forget(&mut self, id: &str) {
         if let Some(member) = self.members.remove(id) {
-            self.names.remove(&member.collider.into_raw_parts().0);
+            let (number, _) = member.collider.into_raw_parts();
+            self.names.remove(&number);
+            self.tiles.0.remove(&number);
             self.world.remove_body(member.body);
         }
     }
@@ -184,7 +201,8 @@ impl Engine {
     }
 
     fn add(&mut self, solid: &Solid) {
-        solid.assert_collides();
+        let map = solid.map.and_then(|name| self.maps.get(name));
+        solid.assert_collides(map);
         let settings = solid.settings;
         let body = match settings.motion {
             Motion::Fixed => RigidBodyBuilder::fixed(),
@@ -200,7 +218,12 @@ impl Engine {
             .ccd_enabled(settings.fast)
             .soft_ccd_prediction(look_ahead(settings));
         let body = if settings.turns { body } else { body.lock_rotations() };
-        let collider = collider(solid.shape, solid.size)
+        let tiles = map.map(|map| Tiles::new(map, solid.size));
+        let collider = match &tiles {
+            Some(tiles) => tiles_collider(tiles, solid.size),
+            None => collider(solid.shape, solid.size),
+        };
+        let collider = collider
             .sensor(settings.sensor)
             .density(settings.density)
             .friction(settings.friction)
@@ -212,9 +235,20 @@ impl Engine {
                 ActiveCollisionTypes::all().difference(ActiveCollisionTypes::FIXED_FIXED),
             );
         let (body, collider) = self.world.insert(body, collider);
-        self.names.insert(collider.into_raw_parts().0, solid.id.to_string());
-        let (shape, size, settings) = (solid.shape, solid.size, settings.clone());
-        self.members.insert(solid.id.to_string(), Member { body, collider, shape, size, settings });
+        let (number, _) = collider.into_raw_parts();
+        self.names.insert(number, solid.id.to_string());
+        if let Some(tiles) = tiles {
+            self.tiles.0.insert(number, tiles);
+        }
+        let member = Member {
+            body,
+            collider,
+            shape: solid.shape,
+            map: solid.map.map(str::to_string),
+            size: solid.size,
+            settings: settings.clone(),
+        };
+        self.members.insert(solid.id.to_string(), member);
     }
 
     fn report(&self, solid: &mut Solid) {
@@ -230,6 +264,50 @@ impl Engine {
     }
 }
 
+/// Every tile in one collider.
+fn tiles_collider(tiles: &Tiles, size: Vec3) -> ColliderBuilder {
+    /// No map stops another one, and comparing all their tiles is slow.
+    const MAPS: Group = Group::GROUP_2;
+    let boxes = tiles.boxes().map(|(centre, size)| {
+        let place = Pose::from_parts(vector(centre), rotation(Quat::IDENTITY));
+        (place, collider(Shape::Box, size).shape)
+    });
+    let boxes: Vec<_> = boxes.collect();
+    if boxes.is_empty() {
+        return collider(Shape::Box, size).enabled(false);
+    }
+    ColliderBuilder::compound(boxes)
+        .collision_groups(InteractionGroups::new(MAPS, !MAPS, InteractionTestMode::And))
+        .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
+}
+
+/// The tiles of every solid that has a map, by the number of its collider.
+#[derive(Default)]
+struct AllTiles(BTreeMap<u32, Tiles>);
+
+impl PhysicsHooks for AllTiles {
+    /// Forgets the contacts that [`Tiles::hides`] says are false.
+    fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
+        let tiles_of = |collider: ColliderHandle| self.0.get(&collider.into_raw_parts().0);
+        let (one, two) = (tiles_of(context.collider1), tiles_of(context.collider2));
+        let is_first = one.is_some();
+        let handle = if is_first { context.collider1 } else { context.collider2 };
+        let Some(place) = context.colliders.get(handle).map(|map| *map.position()) else { return };
+        let (Some(tiles), Some(contacts)) = (one.or(two), context.rigid_mut()) else { return };
+        let (block, normal) = if is_first {
+            (contacts.manifold.subshape1, contacts.manifold.local_n1)
+        } else {
+            (contacts.manifold.subshape2, contacts.manifold.local_n2)
+        };
+        let normal = moved(Vec3::ZERO, normal);
+        contacts.solver_contacts.retain(|contact| {
+            let point = if is_first { contact.anchor1 } else { contact.anchor2 };
+            let point = moved(Vec3::ZERO, place.inverse_transform_point(point));
+            !tiles.hides(block as usize, point, normal)
+        });
+    }
+}
+
 /// How far ahead a solid looks for what it will hit, in metres; Rapier never looks further than it
 /// moves in a step. Its other way to stop fast solids misses some 3D boxes when used alone.
 fn look_ahead(settings: &EntityPhysics) -> Real {
@@ -238,7 +316,10 @@ fn look_ahead(settings: &EntityPhysics) -> Real {
 
 impl Member {
     fn is_like(&self, solid: &Solid) -> bool {
-        self.shape == solid.shape && self.size == solid.size && self.settings == *solid.settings
+        self.shape == solid.shape
+            && self.map.as_deref() == solid.map
+            && self.size == solid.size
+            && self.settings == *solid.settings
     }
 }
 

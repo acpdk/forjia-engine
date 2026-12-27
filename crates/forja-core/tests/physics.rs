@@ -1,6 +1,9 @@
 //! What the rules see of the physics, in 2D and in 3D.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "physics/tiles.rs"]
+mod tiles;
+
 use std::collections::BTreeSet;
 
 use forja_core::{Body, Game, Input, Quat, Ray, Replay, Status, Vec3, World, first_divergence};

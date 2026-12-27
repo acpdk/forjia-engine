@@ -243,6 +243,12 @@ impl TileMap {
         (self.rows.first().map_or(0, |row| row.chars().count()), self.rows.len())
     }
 
+    /// The width, height and depth of each tile when the whole map has `size`.
+    pub fn tile_size(&self, [width, height, depth]: [f32; 3]) -> [f32; 3] {
+        let (columns, rows) = self.size();
+        [width / columns as f32, height / rows as f32, depth]
+    }
+
     /// The animation of every tile that is not empty, with its column and row from the top left.
     pub fn tiles(&self) -> impl Iterator<Item = (usize, usize, &str)> {
         self.rows.iter().enumerate().flat_map(move |(row, text)| {
