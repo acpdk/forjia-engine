@@ -57,7 +57,9 @@ pub use sprites::{
 };
 pub use sun::Sun;
 pub use text::{Label, LabelPlace, Text, TextPlace};
-pub use touch::{Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchMark};
+pub use touch::{
+    Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchLabel, TouchMark,
+};
 
 /// Version of the scene and input log formats this engine reads.
 pub const FORMAT_VERSION: u32 = 1;

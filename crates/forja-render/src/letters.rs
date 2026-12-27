@@ -67,10 +67,20 @@ impl Letters {
 
     /// Puts in the texture every letter of a picture, which has to be there at the same time.
     pub(crate) fn prepare(&self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame) {
+        self.keep(device, queue, &texts_of(frame).collect::<Vec<_>>());
+    }
+
+    /// Puts in the texture the letters of some fonts, given before each text.
+    pub(crate) fn keep(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texts: &[(&String, &String)],
+    ) {
         let mut kept = self.kept.borrow_mut();
-        if !self.fill(device, queue, &mut kept, frame) {
+        if !self.fill(device, queue, &mut kept, texts) {
             *kept = Kept::default();
-            self.fill(device, queue, &mut kept, frame);
+            self.fill(device, queue, &mut kept, texts);
         }
     }
 
@@ -90,9 +100,9 @@ impl Letters {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         kept: &mut Kept,
-        frame: &Frame,
+        texts: &[(&String, &String)],
     ) -> bool {
-        for (font, text) in texts_of(frame) {
+        for (font, text) in texts {
             let Some((name, font)) = self.font_of(font) else { continue };
             for letter in text.chars().filter(|letter| *letter != '\n') {
                 let key = (name.clone(), letter);

@@ -71,6 +71,9 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 540)]
         height: u32,
+        /// Also draw the touch buttons and sticks of this file, as a phone does
+        #[arg(long)]
+        bindings: Option<String>,
     },
     /// Measure how long the picture of a tick takes on this computer, whole and without each part
     Measure {
@@ -144,8 +147,8 @@ impl Cli {
             }
             Command::Run { files, expect, entity } => play(game, &files, expect, &entity),
             Command::Verify { files } => verify(game, &files),
-            Command::Capture { files, tick, out, width, height } => {
-                capture(game, &files, tick, &out, (width, height))
+            Command::Capture { files, tick, out, width, height, bindings } => {
+                capture(game, &files, tick, &out, (width, height), bindings.as_deref())
             }
             Command::Measure { files, tick, width, height, pictures } => {
                 measure(game, &files, tick, (width, height), pictures)
@@ -210,13 +213,14 @@ fn check<G: Game>(
         }
         None => (read_scene(game, scene)?, None),
     };
+    let art = load_art(scene, &found)?;
     if let Some(bindings) = bindings {
-        read_bindings::<G>(bindings)?;
+        read_bindings::<G>(bindings, &art.fonts)?;
     }
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;
     }
-    let models = describe_models(&load_art(scene, &found)?.models);
+    let models = describe_models(&art.models);
     let data = json!({ "entities": found.entities.len(), "ticks": ticks, "models": models });
     let envelope = Envelope::success("No mistakes found", data);
     Ok(uneven_images(&found).into_iter().fold(envelope, Envelope::with_warning))
@@ -265,17 +269,24 @@ fn capture<G: Game>(
     tick: u64,
     out: &std::path::Path,
     (width, height): (u32, u32),
+    bindings: Option<&str>,
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "png")?;
     let (scene, inputs) = files.read(game)?;
     let art = load_art(&files.scene, &scene)?;
+    let marks = match bindings {
+        Some(path) => {
+            read_bindings::<G>(path, &art.fonts)?.touch_pad().marks_at_rest(width, height)
+        }
+        None => Vec::new(),
+    };
     let mut replay = Replay::new(game, &scene, &inputs);
     replay.run_until(tick);
     let reached = replay.world().tick();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let image =
-        renderer.render(&frame_of::<G>(replay.world()), width, height).map_err(render_failure)?;
+    let frame = frame_of::<G>(replay.world());
+    let image = renderer.render_with(&frame, &marks, width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let data = json!({
         "file": out.display().to_string(), "tick": reached, "width": width, "height": height,
@@ -495,6 +506,64 @@ mod tests {
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 9, "{answer}");
+    }
+
+    /// Moves with one axis.
+    struct Slider;
+
+    impl Game for Slider {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+        const AXES: &'static [(&'static str, ())] = &[("x", ())];
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, _: &mut World<()>, _: &Input<Self>) {}
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn capture_shows_the_touch_controls_and_check_their_letters() {
+        let scene = EMPTY_SCENE.replace("\"entities\"", r#""fonts": {"f": "f.ttf"}, "entities""#);
+        let run = |label: &str, tail: &[&str]| {
+            let bindings = format!(
+                r#"{{"format": 1, "axes": {{"x": [{{"source": "touch:move.x"}}]}}, "touch": {{"move":
+                {{"kind": "stick", "corner": "top_left", "offset": [0.5, 0.5], "radius": 0.4,
+                  "label": {{"text": "{label}", "font": "f"}}}}}}}}"#
+            );
+            // `answer` removes its folder, so the bindings go beside it.
+            let test = format!("forja-cli-touch-{}.json", std::process::id());
+            let path = std::env::temp_dir().join(test);
+            std::fs::write(&path, bindings).unwrap();
+            let tail = [tail, &["--bindings", path.to_str().unwrap()]].concat();
+            let files = [("f.ttf", &crate::letters::letters()[..])];
+            let answer = answer(&Slider, &scene, &files, &tail);
+            std::fs::remove_file(&path).unwrap();
+            answer
+        };
+        let options = ["capture", "--width", "100", "--height", "100", "--tick", "1"];
+        let shown = run("+", &options);
+        assert_eq!(shown.json["ok"], true, "{}", shown.json);
+        let decoder = png::Decoder::new(std::io::Cursor::new(shown.picture));
+        let mut reader = decoder.read_info().unwrap();
+        let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut rgba).unwrap();
+        let red = |x: usize, y: usize| rgba[(y * 100 + x) * 4];
+        // Nothing, the line of the stick, and the letter on its knob.
+        assert_eq!(red(2, 2), 0);
+        assert!((100..200).contains(&red(11, 50)), "{}", red(11, 50));
+        assert!((40..60).any(|y| red(50, y) == 255));
+        let found = run("h", &["check"]).json;
+        let found = &found["data"]["diagnostics"][0];
+        assert_eq!(found["code"], "missing_letter");
+        assert_eq!(found["path"], "touch.move.label.text");
     }
 
     #[test]

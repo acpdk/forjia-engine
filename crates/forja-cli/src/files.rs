@@ -1,19 +1,22 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
+use forja_assets::Font;
 use forja_audio::{CHANNELS, SoundBank};
 use forja_core::{Game, controls_of};
 use forja_platform::ControlMap;
 use forja_render::Image;
 use forja_schema::{
-    InputLog, MAX_FILE_BYTES, SOUND_RATE, Scene, limit, parse_bindings, parse_input_log,
-    parse_scene, parse_sounds,
+    Bindings, Diagnostic, InputLog, MAX_FILE_BYTES, SOUND_RATE, Scene, limit, parse_bindings,
+    parse_input_log, parse_scene, parse_sounds,
 };
 use serde_json::Value;
 
+use crate::art::find_missing;
 use crate::envelope::Envelope;
 
 pub(crate) fn read_scene<G: Game>(game: &G, path: &str) -> Result<Scene, Envelope> {
@@ -27,11 +30,35 @@ pub(crate) fn read_inputs<G: Game>(path: &str) -> Result<InputLog, Envelope> {
         .map_err(|found| Envelope::bad_file(path, &found))
 }
 
-/// Reads bindings and finds every control they name.
-pub(crate) fn read_bindings<G: Game>(path: &str) -> Result<ControlMap, Envelope> {
+/// Reads bindings, and finds every control and every letter of `fonts` that they name.
+pub(crate) fn read_bindings<G: Game>(
+    path: &str,
+    fonts: &BTreeMap<String, Font>,
+) -> Result<ControlMap, Envelope> {
     parse_bindings(&read_text(path)?, &controls_of::<G>())
-        .and_then(|bindings| ControlMap::new(&bindings))
+        .and_then(|bindings| {
+            let found = check_labels(&bindings, fonts);
+            if found.is_empty() { ControlMap::new(&bindings) } else { Err(found) }
+        })
         .map_err(|found| Envelope::bad_file(path, &found))
+}
+
+fn check_labels(bindings: &Bindings, fonts: &BTreeMap<String, Font>) -> Vec<Diagnostic> {
+    let labels =
+        bindings.touch.iter().filter_map(|(name, area)| Some((name, area.label.as_ref()?)));
+    let mistakes = labels.filter_map(|(name, label)| {
+        let at = format!("touch.{name}.label");
+        match fonts.get(&label.font) {
+            Some(font) => find_missing(font, (&at, &label.font, &label.text)),
+            None => Some(Diagnostic::new(
+                "unknown_font",
+                format!("{at}.font"),
+                format!("`fonts` of the scene has no `{}`", label.font),
+                "Add it to `fonts` of the scene with its file, or use a name from there.",
+            )),
+        }
+    });
+    mistakes.collect()
 }
 
 /// Reads a sounds file and every audio file it names.

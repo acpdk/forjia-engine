@@ -259,7 +259,10 @@ the bindings, or set `SDL_JOYSTICK_WHEEL_DEVICES=0xVVVV/0xPPPP` with its USB num
 real device has been tried yet; the tests use simulated ones.
 
 `touch` in the bindings puts round buttons and sticks on a touch screen, measured from its corners.
-`play` draws them as light circles, and no real touch screen has been tried.
+`play` draws them as light circles, and no real touch screen has been tried. A `label` says what each
+one does, with a font of the scene: `"label": {"text": "\ue5cd", "font": "icons"}` puts an icon in the
+middle of a button or on the knob of a stick, as large as fits. `capture --bindings FILE` draws them in
+the picture, so that an agent sees where they are without a phone.
 
 ### Force feedback
 

@@ -73,17 +73,23 @@ fn load_fonts(folder: &Path, scene: &Scene, found: &mut Vec<Diagnostic>) -> BTre
     });
     for (at, name, text) in texts.chain(labels) {
         let Some(font) = fonts.get(name) else { continue };
-        let missing = text.chars().find(|it| *it != '\n' && !font.has(*it));
-        if let Some(letter) = missing {
-            found.push(Diagnostic::new(
-                "missing_letter",
-                format!("{at}.text"),
-                format!("the font `{name}` does not have {letter:?}"),
-                "Use a font that has it, or write the text without it.",
-            ));
-        }
+        found.extend(find_missing(font, (&at, name, text)));
     }
     fonts
+}
+
+/// The first letter of a text that its font does not have.
+pub(crate) fn find_missing(
+    font: &Font,
+    (at, name, text): (&str, &str, &str),
+) -> Option<Diagnostic> {
+    let letter = text.chars().find(|it| *it != '\n' && !font.has(*it))?;
+    Some(Diagnostic::new(
+        "missing_letter",
+        format!("{at}.text"),
+        format!("the font `{name}` does not have {letter:?}"),
+        "Use a font that has it, or write the text without it.",
+    ))
 }
 
 /// Reads the images of a sheet and checks that its cells are there. Nothing after a mistake.

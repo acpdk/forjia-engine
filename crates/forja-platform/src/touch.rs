@@ -127,8 +127,16 @@ impl TouchPad {
                 _ => None,
             },
             is_held: self.fingers.values().any(|it| *it == index),
+            label: area.label.clone(),
         });
         marks.collect()
+    }
+
+    /// How every area looks on a picture without notches, when nobody touches it.
+    pub fn marks_at_rest(&self, width: u32, height: u32) -> Vec<TouchMark> {
+        let size = [width as f32, height as f32];
+        let screen = Screen { size, safe_from: [0.0; 2], safe_size: size };
+        self.marks(screen, 1.0, &ControlState::default())
     }
 
     /// Forgets every finger, so that nothing stays held.
