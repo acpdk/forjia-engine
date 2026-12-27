@@ -92,6 +92,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
             close_on_escape: !controls.uses_escape(),
         })
         .map_err(platform_failure)?;
+    platform.use_touch(controls.touch_pad());
     let mut renderer = WindowRenderer::new(window, options.vsync).map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);

@@ -13,6 +13,7 @@ mod scene;
 mod shape;
 mod sounds;
 mod sprites;
+mod touch;
 mod unique;
 
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
@@ -40,6 +41,7 @@ pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
     MAX_SHEETS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
 };
+pub use touch::{Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind};
 
 /// Version of the scene and input log formats this engine reads.
 pub const FORMAT_VERSION: u32 = 1;
