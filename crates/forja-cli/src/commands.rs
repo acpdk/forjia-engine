@@ -2,19 +2,20 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use forja_core::{Game, Simulation, Status, World, action_names, first_divergence};
-use forja_render::{Box3, Frame, RenderError, Renderer};
-use forja_schema::{InputLog, Scene};
-use serde::Serialize;
+use forja_core::{Game, Replay, Status, controls_of, first_divergence};
+use forja_render::Renderer;
+use forja_schema::{Bindings, InputLog, Scene};
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
-use crate::files::{check_picture_path, read_inputs, read_scene, write_png};
-
-const EVENTS_SHOWN: usize = 50;
+use crate::files::{check_picture_path, read_bindings, read_inputs, read_scene, write_png};
+use crate::play::{PlayOptions, live, watch_devices};
+use crate::report::{
+    describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
+};
 
 #[derive(Parser)]
-#[command(about = "Play and check this game without a window. Every answer is one JSON object.")]
+#[command(about = "Play and check this game. Every answer is one JSON object.")]
 pub(crate) struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -22,13 +23,15 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print the JSON Schema of a file format and the actions of this game
+    /// Print the JSON Schema of a file format and the controls of this game
     Schema { format: Format },
-    /// Check a scene and, with --inputs, an input log
+    /// Check a scene and, when given, an input log and control bindings
     Check {
         scene: String,
         #[arg(long)]
         inputs: Option<String>,
+        #[arg(long)]
+        bindings: Option<String>,
     },
     /// Play an input log and report how the game ended
     Run {
@@ -60,6 +63,14 @@ enum Command {
         #[arg(long, default_value_t = 540)]
         height: u32,
     },
+    /// Open a window for a person to play, and report the game when it closes
+    Play(PlayOptions),
+    /// List the controllers, wheels and joysticks connected, with the names of their controls
+    Devices {
+        /// Also report which controls move during this many seconds, to find out their names
+        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(..=600))]
+        watch: u32,
+    },
 }
 
 #[derive(Args)]
@@ -73,6 +84,7 @@ struct Files {
 enum Format {
     Scene,
     Input,
+    Bindings,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -92,12 +104,16 @@ impl Cli {
     fn answer<G: Game>(self, game: &G) -> Envelope {
         let answer = match self.command {
             Command::Schema { format } => Ok(schema::<G>(format)),
-            Command::Check { scene, inputs } => check(game, &scene, inputs.as_deref()),
+            Command::Check { scene, inputs, bindings } => {
+                check(game, &scene, inputs.as_deref(), bindings.as_deref())
+            }
             Command::Run { files, expect, entity } => play(game, &files, expect, &entity),
             Command::Verify { files } => verify(game, &files),
             Command::Capture { files, tick, out, width, height } => {
                 capture(game, &files, tick, &out, (width, height))
             }
+            Command::Play(options) => live(game, &options),
+            Command::Devices { watch } => watch_devices(watch),
         };
         answer.unwrap_or_else(|failure| failure)
     }
@@ -127,16 +143,24 @@ fn schema<G: Game>(format: Format) -> Envelope {
     let schema = match format {
         Format::Scene => schemars::schema_for!(Scene),
         Format::Input => schemars::schema_for!(InputLog),
+        Format::Bindings => schemars::schema_for!(Bindings),
     };
+    let controls = controls_of::<G>();
     let data = json!({
         "schema": schema,
-        "actions": action_names::<G>(),
+        "actions": controls.actions,
+        "axes": controls.axes,
         "ticks_per_second": G::TICKS_PER_SECOND,
     });
     Envelope::success("JSON Schema of the format", data)
 }
 
-fn check<G: Game>(game: &G, scene: &str, inputs: Option<&str>) -> Result<Envelope, Envelope> {
+fn check<G: Game>(
+    game: &G,
+    scene: &str,
+    inputs: Option<&str>,
+    bindings: Option<&str>,
+) -> Result<Envelope, Envelope> {
     let (entities, ticks) = match inputs {
         Some(inputs) => {
             let files = Files { scene: scene.to_string(), inputs: inputs.to_string() };
@@ -145,6 +169,9 @@ fn check<G: Game>(game: &G, scene: &str, inputs: Option<&str>) -> Result<Envelop
         }
         None => (read_scene(game, scene)?.entities.len(), None),
     };
+    if let Some(bindings) = bindings {
+        read_bindings::<G>(bindings)?;
+    }
     let data = json!({ "entities": entities, "ticks": ticks });
     Ok(Envelope::success("No mistakes found", data))
 }
@@ -159,12 +186,11 @@ fn play<G: Game>(
     if let Some(id) = shown.iter().find(|id| !scene.entities.iter().any(|e| e.id == **id)) {
         return Err(Envelope::bad_input(format!("the scene has no entity `{id}`"), Value::Null));
     }
-    let mut simulation = Simulation::new(game, &scene, &inputs);
-    simulation.run_until(u64::MAX);
-    let status = simulation.status();
-    let data = describe(simulation.world(), status, shown)?;
-    let summary = format!("{} after {} ticks", status_name(status), simulation.world().tick());
-    let hidden = simulation.world().events_total().saturating_sub(EVENTS_SHOWN as u64);
+    let mut replay = Replay::new(game, &scene, &inputs);
+    replay.run_until(u64::MAX);
+    let status = replay.status();
+    let data = describe(replay.world(), status, shown)?;
+    let summary = format!("{} after {} ticks", status_name(status), replay.world().tick());
     let envelope = match expect.map(Status::from) {
         Some(expected) if expected != status => {
             Envelope::check_failed(format!("{summary}; expected {}", status_name(expected)), data)
@@ -172,11 +198,7 @@ fn play<G: Game>(
         }
         _ => Envelope::success(summary, data),
     };
-    Ok(if hidden > 0 {
-        envelope.with_warning(format!("{hidden} earlier event(s) are not shown"))
-    } else {
-        envelope
-    })
+    Ok(warn_of_hidden_events(envelope, replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
@@ -200,12 +222,12 @@ fn capture<G: Game>(
 ) -> Result<Envelope, Envelope> {
     check_picture_path(out)?;
     let (scene, inputs) = files.read(game)?;
-    let mut simulation = Simulation::new(game, &scene, &inputs);
-    simulation.run_until(tick);
-    let reached = simulation.world().tick();
+    let mut replay = Replay::new(game, &scene, &inputs);
+    replay.run_until(tick);
+    let reached = replay.world().tick();
     let renderer = Renderer::new().map_err(render_failure)?;
     let image =
-        renderer.render(&frame_of(simulation.world()), width, height).map_err(render_failure)?;
+        renderer.render(&frame_of(replay.world()), width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let data = json!({
         "file": out.display().to_string(), "tick": reached, "width": width, "height": height,
@@ -219,64 +241,10 @@ fn capture<G: Game>(
     })
 }
 
-fn describe<S: Serialize>(
-    world: &World<S>,
-    status: Status,
-    shown: &[String],
-) -> Result<Value, Envelope> {
-    let hash = world.hash().map_err(|error| unwritable_state(&error))?;
-    let state = serde_json::to_value(&world.state).map_err(|error| unwritable_state(&error))?;
-    let hidden = world.events().len().saturating_sub(EVENTS_SHOWN);
-    let entities: serde_json::Map<String, Value> =
-        shown.iter().map(|id| (id.clone(), json!(world.bodies.get(id)))).collect();
-    Ok(json!({
-        "status": status,
-        "tick": world.tick(),
-        "hash": format!("{hash:016x}"),
-        "state": state,
-        "events": world.events().skip(hidden).collect::<Vec<_>>(),
-        "events_total": world.events_total(),
-        "entities": entities,
-    }))
-}
-
-fn frame_of<S>(world: &World<S>) -> Frame {
-    let boxes = world.bodies.values().map(|body| Box3 {
-        position: body.position.into(),
-        size: body.size.into(),
-        color: body.color,
-    });
-    Frame { background: world.background, camera: world.camera.clone(), boxes: boxes.collect() }
-}
-
-fn status_name(status: Status) -> &'static str {
-    match status {
-        Status::Playing => "Still playing",
-        Status::Won => "Won",
-        Status::Lost => "Lost",
-    }
-}
-
-fn unwritable_state(error: &dyn std::error::Error) -> Envelope {
-    Envelope::check_failed(format!("the game's own state cannot be shown: {error}"), Value::Null)
-}
-
-fn render_failure(error: RenderError) -> Envelope {
-    let summary = error.to_string();
-    match error {
-        RenderError::NoAdapter(_) => Envelope::tool_missing(
-            summary,
-            "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers.",
-        ),
-        RenderError::BadSize(..) => Envelope::bad_input(summary, Value::Null),
-        RenderError::Gpu(_) => Envelope::check_failed(summary, Value::Null),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use forja_core::Actions;
+    use forja_core::{Input, World};
     use forja_schema::Diagnostic;
 
     const EMPTY_SCENE: &str = r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera":
@@ -289,6 +257,7 @@ mod tests {
     impl Game for Overflowing {
         type State = u8;
         type Action = ();
+        type Axis = ();
         const ACTIONS: &'static [(&'static str, ())] = &[];
 
         fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
@@ -297,7 +266,7 @@ mod tests {
         fn start(&self, _: &Scene) -> u8 {
             0
         }
-        fn step(&self, world: &mut World<u8>, _: &Actions<()>) {
+        fn step(&self, world: &mut World<u8>, _: &Input<Self>) {
             world.state = [world.state, 100].iter().sum();
         }
         fn status(&self, _: &World<u8>) -> Status {

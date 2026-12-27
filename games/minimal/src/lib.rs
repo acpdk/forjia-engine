@@ -1,6 +1,8 @@
 //! Collect every coin before the guard, who wanders at random, touches you.
 
-use forja_core::{Actions, Game, Status, Vec3, World};
+#![forbid(unsafe_code)]
+
+use forja_core::{Game, Input, Status, Vec3, World};
 use forja_schema::{Diagnostic, Scene};
 use serde::Serialize;
 
@@ -30,6 +32,15 @@ pub enum Move {
     Down,
 }
 
+/// Where the player leans, for sticks and wheels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stick {
+    /// -1 is left, 1 is right.
+    X,
+    /// -1 is up, 1 is down.
+    Y,
+}
+
 /// What the rules remember between ticks.
 #[derive(Clone, Default, Serialize)]
 pub struct Score {
@@ -44,8 +55,10 @@ pub struct Score {
 impl Game for Collector {
     type State = Score;
     type Action = Move;
+    type Axis = Stick;
     const ACTIONS: &'static [(&'static str, Move)] =
         &[("left", Move::Left), ("right", Move::Right), ("up", Move::Up), ("down", Move::Down)];
+    const AXES: &'static [(&'static str, Stick)] = &[("x", Stick::X), ("y", Stick::Y)];
 
     fn check_scene(&self, scene: &Scene) -> Vec<Diagnostic> {
         let mut found = Vec::new();
@@ -81,8 +94,8 @@ impl Game for Collector {
         Score::default()
     }
 
-    fn step(&self, world: &mut World<Score>, actions: &Actions<Move>) {
-        walk(world, PLAYER, direction_of(actions) * PLAYER_SPEED);
+    fn step(&self, world: &mut World<Score>, input: &Input<Self>) {
+        walk(world, PLAYER, direction_of(input) * PLAYER_SPEED);
         if world.tick().is_multiple_of(TICKS_BETWEEN_TURNS) {
             world.state.guard_direction = random_direction(world);
         }
@@ -105,12 +118,14 @@ impl Game for Collector {
     }
 }
 
-fn direction_of(actions: &Actions<Move>) -> Vec3 {
-    let axis = |negative, positive| {
-        f32::from(u8::from(actions.is_held(positive)))
-            - f32::from(u8::from(actions.is_held(negative)))
+fn direction_of(input: &Input<Collector>) -> Vec3 {
+    let axis = |negative, positive, stick| {
+        input.axis(stick) + f32::from(u8::from(input.is_held(positive)))
+            - f32::from(u8::from(input.is_held(negative)))
     };
-    Vec3::new(axis(Move::Left, Move::Right), 0.0, axis(Move::Up, Move::Down)).normalize_or_zero()
+    let x = axis(Move::Left, Move::Right, Stick::X);
+    let z = axis(Move::Up, Move::Down, Stick::Y);
+    Vec3::new(x, 0.0, z).clamp_length_max(1.0)
 }
 
 fn random_direction(world: &mut World<Score>) -> Vec3 {

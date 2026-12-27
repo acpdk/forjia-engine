@@ -1,0 +1,19 @@
+//! The window and every input device, through SDL3. No other crate names SDL, and no other crate
+//! contains `unsafe` code.
+//!
+//! [`Platform`] talks to SDL. [`ControlState`] and [`ControlMap`] turn what the devices say into
+//! the actions and axes of a game; they are plain data, tested without any device.
+
+mod control;
+mod device;
+mod map;
+mod platform;
+mod state;
+mod surface;
+
+pub use control::Control;
+pub use device::{Device, DeviceKind};
+pub use map::ControlMap;
+pub use platform::{Platform, PlatformError, WindowOptions};
+pub use state::ControlState;
+pub use surface::SurfaceHandle;

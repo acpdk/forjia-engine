@@ -1,6 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use forja_schema::{Diagnostic, InputLog, Scene};
+use forja_schema::{Controls, Diagnostic, InputFrame, InputLog, Scene};
 use serde::Serialize;
 
 use crate::{HashError, MAX_TICKS_PER_SECOND, World};
@@ -9,10 +9,14 @@ use crate::{HashError, MAX_TICKS_PER_SECOND, World};
 pub trait Game {
     /// The game's own state, such as the score. Every field takes part in the replay check.
     type State: Serialize;
-    /// What a player can do, usually an `enum`.
+    /// What a player can do or not do, usually an `enum`; `()` for none.
     type Action: Copy + Ord + 'static;
-    /// Every action with its name in input logs.
+    /// What a player does with a strength, such as steering; `()` for none.
+    type Axis: Copy + Ord + 'static;
+    /// Every action with its name in input logs and bindings.
     const ACTIONS: &'static [(&'static str, Self::Action)];
+    /// Every axis with its name in input logs and bindings.
+    const AXES: &'static [(&'static str, Self::Axis)] = &[];
     /// Ticks in one second of game time, from 1 to [`MAX_TICKS_PER_SECOND`]. An input waits for
     /// the next tick, so a faster game answers sooner and costs more.
     const TICKS_PER_SECOND: u32 = 120;
@@ -23,31 +27,43 @@ pub trait Game {
     fn check_scene(&self, scene: &Scene) -> Vec<Diagnostic>;
     /// The game's own state before the first tick.
     fn start(&self, scene: &Scene) -> Self::State;
-    /// Advances the game by one tick with the actions held in it.
-    fn step(&self, world: &mut World<Self::State>, actions: &Actions<Self::Action>);
+    /// Advances the game by one tick with what the player does in it.
+    fn step(&self, world: &mut World<Self::State>, input: &Input<Self>);
     /// Whether the game goes on.
     fn status(&self, world: &World<Self::State>) -> Status;
 }
 
-/// The names a game accepts in input logs.
-pub fn action_names<G: Game>() -> Vec<&'static str> {
-    G::ACTIONS.iter().map(|(name, _)| *name).collect()
+/// The names a game accepts in input logs and bindings.
+pub fn controls_of<G: Game>() -> Controls {
+    Controls {
+        actions: G::ACTIONS.iter().map(|(name, _)| *name).collect(),
+        axes: G::AXES.iter().map(|(name, _)| *name).collect(),
+    }
 }
 
-/// The actions a player holds during one tick.
-#[derive(Clone, Debug)]
-pub struct Actions<A>(BTreeSet<A>);
+/// What the player does during one tick.
+pub struct Input<G: Game + ?Sized> {
+    held: BTreeSet<G::Action>,
+    axes: BTreeMap<G::Axis, f32>,
+}
 
-impl<A: Copy + Ord + 'static> Actions<A> {
+impl<G: Game + ?Sized> Input<G> {
     /// Whether the player holds `action`.
-    pub fn is_held(&self, action: A) -> bool {
-        self.0.contains(&action)
+    pub fn is_held(&self, action: G::Action) -> bool {
+        self.held.contains(&action)
     }
 
-    fn at(inputs: &InputLog, tick: u64, known: &[(&str, A)]) -> Self {
-        let held = inputs.actions_at(tick);
-        let known = known.iter().filter(|(name, _)| held.contains(name));
-        Self(known.map(|(_, action)| *action).collect())
+    /// Strength of `axis`: -1 to 1 for a stick, 0 to 1 for a pedal, 0 at rest.
+    pub fn axis(&self, axis: G::Axis) -> f32 {
+        self.axes.get(&axis).copied().unwrap_or(0.0)
+    }
+}
+
+impl<G: Game + ?Sized> From<&InputFrame> for Input<G> {
+    fn from(frame: &InputFrame) -> Self {
+        let held = G::ACTIONS.iter().filter(|(name, _)| frame.actions.contains(*name));
+        let axes = G::AXES.iter().filter_map(|(name, axis)| Some((*axis, *frame.axes.get(*name)?)));
+        Self { held: held.map(|(_, action)| *action).collect(), axes: axes.collect() }
     }
 }
 
@@ -63,28 +79,19 @@ pub enum Status {
     Lost,
 }
 
-/// A game being played from an input log.
+/// A game being played, one tick at a time.
 pub struct Simulation<'a, G: Game> {
     game: &'a G,
-    inputs: &'a InputLog,
     world: World<G::State>,
-    actions: Actions<G::Action>,
-    actions_change_at: u64,
 }
 
 impl<'a, G: Game> Simulation<'a, G> {
-    /// Starts a game. Both files must be valid: `parse_scene` and `parse_input_log` check them.
-    pub fn new(game: &'a G, scene: &Scene, inputs: &'a InputLog) -> Self {
+    /// Starts a game. The scene must be valid: `parse_scene` checks it.
+    pub fn new(game: &'a G, scene: &Scene) -> Self {
         const {
             assert!(G::TICKS_PER_SECOND >= 1 && G::TICKS_PER_SECOND <= MAX_TICKS_PER_SECOND);
         }
-        Self {
-            game,
-            inputs,
-            world: World::new(scene, game.start(scene)),
-            actions: Actions::at(inputs, 0, G::ACTIONS),
-            actions_change_at: inputs.next_change(0),
-        }
+        Self { game, world: World::new(scene, game.start(scene)) }
     }
 
     /// The current world.
@@ -97,24 +104,62 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.game.status(&self.world)
     }
 
+    /// Plays one tick. Returns false, and changes nothing, once the game has ended.
+    pub fn step(&mut self, input: &Input<G>) -> bool {
+        let goes_on = self.status() == Status::Playing;
+        if goes_on {
+            self.game.step(&mut self.world, input);
+            self.world.advance();
+        }
+        goes_on
+    }
+}
+
+/// A game being played from an input log.
+pub struct Replay<'a, G: Game> {
+    simulation: Simulation<'a, G>,
+    inputs: &'a InputLog,
+    input: Input<G>,
+    input_changes_at: u64,
+}
+
+impl<'a, G: Game> Replay<'a, G> {
+    /// Starts a game. Both files must be valid: `parse_scene` and `parse_input_log` check them.
+    pub fn new(game: &'a G, scene: &Scene, inputs: &'a InputLog) -> Self {
+        Self {
+            simulation: Simulation::new(game, scene),
+            inputs,
+            input: Input::from(&inputs.at(0)),
+            input_changes_at: inputs.next_change(0),
+        }
+    }
+
+    /// The current world.
+    pub fn world(&self) -> &World<G::State> {
+        self.simulation.world()
+    }
+
+    /// Whether the game goes on.
+    pub fn status(&self) -> Status {
+        self.simulation.status()
+    }
+
     /// Plays one tick. Returns false, and changes nothing, once the game or the log has ended.
     pub fn step(&mut self) -> bool {
-        let tick = self.world.tick();
-        if tick >= self.inputs.ticks || self.status() != Status::Playing {
+        let tick = self.world().tick();
+        if tick >= self.inputs.ticks {
             return false;
         }
-        if tick >= self.actions_change_at {
-            self.actions = Actions::at(self.inputs, tick, G::ACTIONS);
-            self.actions_change_at = self.inputs.next_change(tick);
+        if tick >= self.input_changes_at {
+            self.input = Input::from(&self.inputs.at(tick));
+            self.input_changes_at = self.inputs.next_change(tick);
         }
-        self.game.step(&mut self.world, &self.actions);
-        self.world.advance();
-        true
+        self.simulation.step(&self.input)
     }
 
     /// Plays until `tick`, or until the game or the log ends.
     pub fn run_until(&mut self, tick: u64) {
-        while self.world.tick() < tick && self.step() {}
+        while self.world().tick() < tick && self.step() {}
     }
 }
 
@@ -150,10 +195,10 @@ fn fingerprints<G: Game>(
     scene: &Scene,
     inputs: &InputLog,
 ) -> Result<Vec<(u64, Status)>, HashError> {
-    let mut simulation = Simulation::new(game, scene, inputs);
-    let mut found = vec![(simulation.world.hash()?, simulation.status())];
-    while simulation.step() {
-        found.push((simulation.world.hash()?, simulation.status()));
+    let mut replay = Replay::new(game, scene, inputs);
+    let mut found = vec![(replay.world().hash()?, replay.status())];
+    while replay.step() {
+        found.push((replay.world().hash()?, replay.status()));
     }
     Ok(found)
 }
@@ -181,6 +226,7 @@ mod tests {
     impl Game for Leaky {
         type State = f32;
         type Action = ();
+        type Axis = ();
         const ACTIONS: &'static [(&'static str, ())] = &[("wait", ())];
 
         fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
@@ -189,7 +235,7 @@ mod tests {
         fn start(&self, scene: &Scene) -> f32 {
             scene.background[0]
         }
-        fn step(&self, world: &mut World<f32>, _: &Actions<()>) {
+        fn step(&self, world: &mut World<f32>, _: &Input<Self>) {
             (self.rule)(&self.kept, world);
         }
         fn status(&self, _: &World<f32>) -> Status {
@@ -248,7 +294,7 @@ mod tests {
         let game = Leaky::with_rule(|_, world| world.state = world.random_u32() as f32);
         let log = log(3);
         let play = |seed| {
-            let mut simulation = Simulation::new(&game, &scene(seed), &log);
+            let mut simulation = Replay::new(&game, &scene(seed), &log);
             simulation.run_until(u64::MAX);
             assert_eq!(simulation.world().tick(), 3);
             simulation.world().hash().unwrap()
@@ -258,40 +304,50 @@ mod tests {
     }
 
     #[test]
-    fn holds_actions_exactly_during_their_spans() {
+    fn holds_controls_exactly_during_their_spans() {
         struct Recorder;
         impl Game for Recorder {
-            type State = Vec<u64>;
+            type State = Vec<(u64, f32)>;
             type Action = ();
+            type Axis = ();
             const ACTIONS: &'static [(&'static str, ())] = &[("wait", ())];
+            const AXES: &'static [(&'static str, ())] = &[("steer", ())];
             fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
                 Vec::new()
             }
-            fn start(&self, _: &Scene) -> Vec<u64> {
+            fn start(&self, _: &Scene) -> Vec<(u64, f32)> {
                 Vec::new()
             }
-            fn step(&self, world: &mut World<Vec<u64>>, actions: &Actions<()>) {
-                if actions.is_held(()) {
-                    world.state.push(world.tick());
+            fn step(&self, world: &mut World<Vec<(u64, f32)>>, input: &Input<Self>) {
+                if input.is_held(()) {
+                    world.state.push((world.tick(), input.axis(())));
                 }
             }
-            fn status(&self, _: &World<Vec<u64>>) -> Status {
+            fn status(&self, _: &World<Vec<(u64, f32)>>) -> Status {
                 Status::Playing
             }
         }
-        let span = |from, to| InputSpan { from, to, actions: ["wait".to_string()].into() };
+        let span = |from, to, steer| InputSpan {
+            from,
+            to,
+            actions: ["wait".to_string()].into(),
+            axes: [("steer".to_string(), steer)].into(),
+        };
         let mut log = log(20);
-        log.spans = vec![span(0, 2), span(5, 7), span(6, 9), span(19, 20)];
-        let mut simulation = Simulation::new(&Recorder, &scene(1), &log);
+        log.spans = vec![span(0, 2, 0.5), span(5, 7, -1.0), span(6, 8, 0.0), span(19, 20, 1.0)];
+        let mut simulation = Replay::new(&Recorder, &scene(1), &log);
         simulation.run_until(u64::MAX);
-        assert_eq!(simulation.world().state, [0, 1, 5, 6, 7, 8, 19]);
+        assert_eq!(
+            simulation.world().state,
+            [(0, 0.5), (1, 0.5), (5, -1.0), (6, 0.0), (7, 0.0), (19, 1.0)]
+        );
     }
 
     #[test]
     fn keeps_the_last_events() {
         let game = Leaky::with_rule(|_, world| world.emit("ticked", "clock"));
         let log = log(MAX_EVENTS as u64 + 5);
-        let mut simulation = Simulation::new(&game, &scene(1), &log);
+        let mut simulation = Replay::new(&game, &scene(1), &log);
         simulation.run_until(u64::MAX);
         let world = simulation.world();
         assert_eq!((world.events().len(), world.events_total()), (MAX_EVENTS, log.ticks));

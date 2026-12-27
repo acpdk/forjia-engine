@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "actions": {
+    "left": ["key:a", "key:left", "gamepad:dpleft", "joystick:hat_0_left"],
+    "right": ["key:d", "key:right", "gamepad:dpright", "joystick:hat_0_right"],
+    "up": ["key:w", "key:up", "gamepad:dpup", "joystick:hat_0_up"],
+    "down": ["key:s", "key:down", "gamepad:dpdown", "joystick:hat_0_down"]
+  },
+  "axes": {
+    "x": [{"source": "gamepad:leftx", "deadzone": 0.15}, {"source": "joystick:axis_0", "deadzone": 0.05}],
+    "y": [{"source": "gamepad:lefty", "deadzone": 0.15}]
+  }
+}

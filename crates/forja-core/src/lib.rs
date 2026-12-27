@@ -3,12 +3,14 @@
 //! Rules of a game run once per tick and only through [`World`]. They never read the clock, files
 //! or the screen, so a game can be repeated, compared tick by tick and tested without a window.
 
+#![forbid(unsafe_code)]
+
 mod simulation;
 mod world;
 
 pub use glam::Vec3;
 pub use simulation::{
-    Actions, Divergence, Game, Simulation, Status, action_names, first_divergence,
+    Divergence, Game, Input, Replay, Simulation, Status, controls_of, first_divergence,
 };
 pub use world::{Body, Event, HashError, MAX_EVENTS, World};
 

@@ -11,10 +11,12 @@ rules of the game (Rust) ──► forja-core: one step per tick, events, hash
                              forja-render: picture of a tick
                                    │
                              forja-cli: one JSON answer per command
+
+play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← core`, `schema ← render`, and `cli` joins them. The rules of a
-game only use `forja-core` and `forja-schema`; wgpu is linked by the commands.
+Dependencies go one way: `schema ← core`, `schema ← render`, `schema ← platform`, and `cli` joins them. The rules of a
+game only use `forja-core` and `forja-schema`; wgpu and SDL are linked by the commands.
 
 ## Decisions
 
@@ -24,7 +26,13 @@ game only use `forja-core` and `forja-schema`; wgpu is linked by the commands.
 | No editor | Nobody would use it; the commands do its work |
 | Fixed ticks, all state in `World`, ordered maps | The same files always give the same game, so a failure can be repeated and located |
 | 120 ticks per second unless the game says otherwise | An input waits for the next tick: 8.3 ms at most, against 16.7 ms at 60 |
-| Window and input will use SDL3, not winit | One library covers window, controllers, wheels and force feedback; winit has no controllers |
+| Window and input use SDL3, not winit | One library covers window, controllers, wheels and force feedback; winit has no controllers |
+| SDL is built from source and linked into the game | The game does not depend on the version the player has |
+| `play` reads the devices right before each tick, and draws on another thread | A slow picture never delays the input or the rules. An older picture that was not drawn in time is dropped |
+| The screen is not waited for unless `--vsync` | It shows each picture sooner; the picture may tear |
+| Pictures show the last tick, without smoothing between two | Smoothing would show the past |
+| A press shorter than a tick holds its action for one tick | A quick press is not lost; two presses within one tick count as one |
+| Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |

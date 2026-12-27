@@ -1,0 +1,62 @@
+//! The game in a real window. `scripts/ci.sh` runs it on a virtual screen, with `xdotool` as the
+//! player.
+#![cfg(target_os = "linux")]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used)]
+
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+
+const FIND_WINDOW: [&str; 5] = ["search", "--sync", "--onlyvisible", "--name", "^minimal$"];
+const HALF_A_SECOND: Duration = Duration::from_millis(500);
+
+fn play(extra: &[&str]) -> Child {
+    let game = Command::new(env!("CARGO_BIN_EXE_minimal"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["play", "scenes/arena.json", "--bindings", "bindings.json"])
+        .args(["--width", "320", "--height", "180"])
+        .args(extra)
+        .env("SDL_VIDEO_DRIVER", "x11")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    xdotool(&[&FIND_WINDOW[..], &["windowfocus", "--sync"]].concat());
+    game
+}
+
+fn xdotool(arguments: &[&str]) {
+    assert!(Command::new("xdotool").args(arguments).status().unwrap().success(), "{arguments:?}");
+}
+
+fn answer_of(game: Child) -> Value {
+    let output = game.wait_with_output().unwrap();
+    let answer = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{answer}");
+    answer
+}
+
+#[test]
+#[ignore = "needs a screen and xdotool; scripts/ci.sh runs it"]
+fn a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal() {
+    // Two seconds to the right reach the first coin; without the key nothing is collected.
+    let game = play(&["--ticks", "480"]);
+    xdotool(&["keydown", "d"]);
+    thread::sleep(4 * HALF_A_SECOND);
+    xdotool(&["keyup", "d"]);
+    let answer = answer_of(game);
+    assert_eq!(answer["data"]["events"][0]["kind"], "coin_collected", "{answer}");
+    assert!(answer["data"]["frames_shown"].as_u64().unwrap() > 0);
+
+    let game = play(&[]);
+    thread::sleep(HALF_A_SECOND);
+    xdotool(&["key", "Escape"]);
+    assert_eq!(answer_of(game)["data"]["status"], "playing");
+
+    let game = play(&[]);
+    thread::sleep(HALF_A_SECOND);
+    let asked = Command::new("kill").args(["-TERM", &game.id().to_string()]).status().unwrap();
+    assert!(asked.success());
+    assert_eq!(answer_of(game)["data"]["status"], "playing");
+}

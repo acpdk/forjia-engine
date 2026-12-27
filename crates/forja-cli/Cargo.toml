@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 clap.workspace = true
 forja-core.workspace = true
+forja-platform.workspace = true
 forja-render.workspace = true
 forja-schema.workspace = true
 png.workspace = true

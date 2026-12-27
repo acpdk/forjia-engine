@@ -1,7 +1,15 @@
-//! Draws a frame without a window. No other crate names wgpu, so that updating it stays here.
+//! Draws a frame in a window or without one. No other crate names wgpu, so that updating it stays
+//! here.
 
+#![forbid(unsafe_code)]
+
+mod error;
 mod frame;
-mod gpu;
+mod painter;
+mod picture;
+mod window;
 
+pub use error::RenderError;
 pub use frame::{Box3, Frame, Image};
-pub use gpu::{MAX_IMAGE_SIDE, RenderError, Renderer};
+pub use picture::{MAX_IMAGE_SIDE, Renderer};
+pub use window::WindowRenderer;

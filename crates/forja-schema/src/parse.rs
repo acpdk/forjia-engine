@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 
 use crate::diagnostic::limit;
-use crate::{Diagnostic, InputLog, Scene};
+use crate::{Bindings, Controls, Diagnostic, InputLog, Scene};
 
 /// Largest file the engine reads, in bytes.
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -16,13 +16,22 @@ pub fn parse_scene(text: &str) -> Result<Scene, Vec<Diagnostic>> {
     fail_on_any(scene.validate()).map(|()| scene)
 }
 
-/// Reads an input log and validates it against the actions the game understands.
+/// Reads an input log and validates it against the controls the game understands.
 ///
 /// # Errors
 /// As [`parse_scene`].
-pub fn parse_input_log(text: &str, known_actions: &[&str]) -> Result<InputLog, Vec<Diagnostic>> {
+pub fn parse_input_log(text: &str, controls: &Controls) -> Result<InputLog, Vec<Diagnostic>> {
     let log: InputLog = parse(text, "input")?;
-    fail_on_any(log.validate(known_actions)).map(|()| log)
+    fail_on_any(log.validate(controls)).map(|()| log)
+}
+
+/// Reads control bindings and validates them against the controls the game understands.
+///
+/// # Errors
+/// As [`parse_scene`].
+pub fn parse_bindings(text: &str, controls: &Controls) -> Result<Bindings, Vec<Diagnostic>> {
+    let bindings: Bindings = parse(text, "bindings")?;
+    fail_on_any(bindings.validate(controls)).map(|()| bindings)
 }
 
 fn fail_on_any(mut found: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {
@@ -52,7 +61,7 @@ fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnosti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputSpan, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS};
+    use crate::{InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS};
     use serde_json::{Value, json};
 
     fn scene() -> Value {
@@ -159,29 +168,102 @@ mod tests {
         assert_eq!(log(10_001).check_work(&scene).unwrap().code, "too_much_work");
     }
 
-    #[test]
-    fn checks_input_logs() {
-        let span =
-            |from, to, action: &str| InputSpan { from, to, actions: [action.to_string()].into() };
-        let log = |ticks, spans| InputLog { format: 1, ticks, spans };
-        let codes =
-            |log: InputLog| -> Vec<_> { log.validate(&["jump"]).iter().map(|d| d.code).collect() };
-        assert!(codes(log(MAX_TICKS, vec![span(0, MAX_TICKS, "jump")])).is_empty());
-        assert_eq!(codes(log(MAX_TICKS + 1, vec![])), ["too_many_ticks"]);
-        assert_eq!(codes(log(5, vec![span(3, 3, "jump")])), ["bad_span"]);
-        assert_eq!(codes(log(5, vec![span(0, 6, "jump")])), ["bad_span"]);
-        assert_eq!(codes(log(5, vec![span(0, 5, "fly")])), ["unknown_action"]);
-        assert_eq!(codes(log(5, vec![span(0, 1, "jump"); 1_001])), ["too_many_spans"]);
+    fn controls() -> Controls {
+        Controls { actions: vec!["jump"], axes: vec!["steer"] }
+    }
+
+    fn span(from: u64, to: u64, action: &str, axes: &[(&str, f32)]) -> InputSpan {
+        let axes = axes.iter().map(|(name, value)| (name.to_string(), *value)).collect();
+        InputSpan { from, to, actions: [action.to_string()].into(), axes }
+    }
+
+    fn log(ticks: u64, spans: Vec<InputSpan>) -> InputLog {
+        InputLog { format: 1, ticks, spans }
     }
 
     #[test]
-    fn holds_actions_from_the_first_tick_until_before_the_last() {
-        let log = InputLog {
-            format: 1,
-            ticks: 9,
-            spans: vec![InputSpan { from: 2, to: 4, actions: ["jump".to_string()].into() }],
+    fn checks_input_logs() {
+        let codes = |log: InputLog| -> Vec<_> {
+            log.validate(&controls()).iter().map(|found| found.code).collect()
         };
-        let held: Vec<u64> = (0..9).filter(|tick| !log.actions_at(*tick).is_empty()).collect();
-        assert_eq!(held, [2, 3]);
+        assert!(
+            codes(log(MAX_TICKS, vec![span(0, MAX_TICKS, "jump", &[("steer", -1.0)])])).is_empty()
+        );
+        assert_eq!(codes(log(MAX_TICKS + 1, vec![])), ["too_many_ticks"]);
+        assert_eq!(codes(log(5, vec![span(3, 3, "jump", &[])])), ["bad_span"]);
+        assert_eq!(codes(log(5, vec![span(0, 6, "jump", &[])])), ["bad_span"]);
+        assert_eq!(codes(log(5, vec![span(0, 5, "fly", &[])])), ["unknown_action"]);
+        assert_eq!(codes(log(5, vec![span(0, 5, "jump", &[("fly", 1.0)])])), ["unknown_axis"]);
+        assert_eq!(codes(log(5, vec![span(0, 5, "jump", &[("steer", 1e9)])])), ["bad_axis_value"]);
+        assert_eq!(codes(log(5, vec![span(0, 1, "jump", &[]); 1_001])), ["too_many_spans"]);
+    }
+
+    #[test]
+    fn holds_controls_from_the_first_tick_until_before_the_last() {
+        let log = log(
+            9,
+            vec![span(2, 4, "jump", &[("steer", 0.5)]), span(3, 5, "jump", &[("steer", -1.0)])],
+        );
+        let steer: Vec<_> = (0..6).map(|tick| log.at(tick).axes.get("steer").copied()).collect();
+        assert_eq!(steer, [None, None, Some(0.5), Some(-1.0), Some(-1.0), None]);
+        assert!(log.at(4).actions.contains("jump") && log.at(5).actions.is_empty());
+    }
+
+    #[test]
+    fn explains_a_mistake_inside_an_axis_binding() {
+        let message = |binding: Value| {
+            let text = json!({"format": 1, "axes": {"steer": [binding]}}).to_string();
+            parse_bindings(&text, &controls()).unwrap_err().remove(0).message
+        };
+        let misspelled = message(json!({"source": "mouse:x", "deadzon": 0}));
+        assert!(misspelled.contains("unknown field `deadzon`"), "{misspelled}");
+        for mixed in [
+            json!({}),
+            json!({"negative": "key:a"}),
+            json!({"source": "mouse:x", "negative": "key:a", "positive": "key:d"}),
+            json!({"negative": "key:a", "positive": "key:d", "scale": 2}),
+        ] {
+            assert!(message(mixed).contains("or only `negative` and `positive`"));
+        }
+    }
+
+    #[test]
+    fn refuses_repeated_names_and_too_many_controls() {
+        let text = r#"{"format": 1, "actions": {"jump": ["key:a"], "jump": ["key:b"]}}"#;
+        let found = parse_bindings(text, &controls()).unwrap_err();
+        assert!(found[0].message.contains("duplicate name `jump`"), "{found:?}");
+        let actions = |count| json!({"format": 1, "actions": {"jump": vec!["key:a"; count]}});
+        let codes = |count| -> Vec<_> {
+            let found = parse_bindings(&actions(count).to_string(), &controls()).unwrap_err();
+            found.iter().map(|found| found.code).collect()
+        };
+        assert_eq!(codes(MAX_CONTROLS), ["unbound"]);
+        assert_eq!(codes(MAX_CONTROLS + 1), ["too_many_controls"]);
+    }
+
+    #[test]
+    fn checks_bindings() {
+        let read = |actions: Value, axes: Value| -> Vec<_> {
+            let text = json!({"format": 1, "actions": actions, "axes": axes}).to_string();
+            let found = parse_bindings(&text, &controls()).err().unwrap_or_default();
+            found.into_iter().map(|found| (found.code, found.path)).collect()
+        };
+        let steer = json!({"steer": [{"source": "wheel:axis_0"}, {"negative": "key:a", "positive": "key:d"}]});
+        assert!(read(json!({"jump": ["key:space", "gamepad:-lefty"]}), steer.clone()).is_empty());
+        assert_eq!(read(json!({}), steer.clone())[0].0, "unbound");
+        assert_eq!(read(json!({"jump": []}), steer.clone())[0].0, "unbound");
+        assert_eq!(
+            read(json!({"fly": ["key:a"], "jump": ["key:a"]}), steer.clone())[0].0,
+            "unknown_action"
+        );
+        assert_eq!(
+            read(json!({"jump": ["space"]}), steer)[0],
+            ("bad_control", "actions.jump[0]".to_string())
+        );
+        let deadzone = json!({"steer": [{"source": "gamepad:leftx", "deadzone": 1}]});
+        assert_eq!(
+            read(json!({"jump": ["key:a"]}), deadzone)[0],
+            ("bad_deadzone", "axes.steer[0]".to_string())
+        );
     }
 }

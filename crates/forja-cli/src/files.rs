@@ -3,9 +3,10 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-use forja_core::{Game, action_names};
+use forja_core::{Game, controls_of};
+use forja_platform::ControlMap;
 use forja_render::Image;
-use forja_schema::{InputLog, MAX_FILE_BYTES, Scene, parse_input_log, parse_scene};
+use forja_schema::{InputLog, MAX_FILE_BYTES, Scene, parse_bindings, parse_input_log, parse_scene};
 use serde_json::Value;
 
 use crate::envelope::Envelope;
@@ -17,7 +18,14 @@ pub(crate) fn read_scene<G: Game>(game: &G, path: &str) -> Result<Scene, Envelop
 }
 
 pub(crate) fn read_inputs<G: Game>(path: &str) -> Result<InputLog, Envelope> {
-    parse_input_log(&read_text(path)?, &action_names::<G>())
+    parse_input_log(&read_text(path)?, &controls_of::<G>())
+        .map_err(|found| Envelope::bad_file(path, &found))
+}
+
+/// Reads bindings and finds every control they name.
+pub(crate) fn read_bindings<G: Game>(path: &str) -> Result<ControlMap, Envelope> {
+    parse_bindings(&read_text(path)?, &controls_of::<G>())
+        .and_then(|bindings| ControlMap::new(&bindings))
         .map_err(|found| Envelope::bad_file(path, &found))
 }
 

@@ -1,0 +1,254 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::time::Duration;
+
+use sdl3::event::Event;
+use sdl3::joystick::{HatState, JoystickId};
+use sdl3::keyboard::Scancode;
+use sdl3::mouse::MouseWheelDirection;
+use sdl3::video::Window;
+use sdl3::{EventPump, GamepadSubsystem, JoystickSubsystem, Sdl};
+
+use crate::device::{Device, OpenDevice};
+use crate::state::KEYBOARD_AND_MOUSE;
+use crate::{Control, ControlState, SurfaceHandle};
+
+/// Set before SDL starts. The user can still change any of SDL's settings with an environment
+/// variable of the same name, such as `SDL_JOYSTICK_WHEEL_DEVICES`.
+const SETTINGS: [(&str, &str); 1] = [
+    // Windows gives keys straight from the keyboard instead of through its message queue.
+    ("SDL_WINDOWS_RAW_KEYBOARD", "1"),
+];
+
+/// SDL refused to start or to open something.
+#[derive(Debug)]
+pub struct PlatformError(String);
+
+impl fmt::Display for PlatformError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PlatformError {}
+
+/// How to open the window.
+#[derive(Clone, Debug)]
+pub struct WindowOptions {
+    /// Text of the title bar.
+    pub title: String,
+    /// Width and height, in the units of the desktop.
+    pub size: (u32, u32),
+    /// Cover the whole screen, which also skips the desktop's own delay on most systems.
+    pub fullscreen: bool,
+    /// Hide the pointer and report how far the mouse travels instead of where it is.
+    pub capture_mouse: bool,
+    /// Close the window with the Escape key.
+    pub close_on_escape: bool,
+}
+
+/// SDL with every device open. It must stay on the thread that starts the program.
+pub struct Platform {
+    sdl: Sdl,
+    joysticks: JoystickSubsystem,
+    gamepads: GamepadSubsystem,
+    events: EventPump,
+    devices: BTreeMap<u32, OpenDevice>,
+    controls: ControlState,
+    window: Option<&'static Window>,
+    close_on_escape: bool,
+    is_closing: bool,
+}
+
+impl Platform {
+    /// Starts SDL and opens every device already connected. It needs no screen.
+    ///
+    /// # Errors
+    /// When SDL cannot start, or when another thread started it.
+    pub fn new() -> Result<Self, PlatformError> {
+        for (name, value) in SETTINGS {
+            sdl3::hint::set(name, value);
+        }
+        let sdl = sdl3::init().map_err(failure)?;
+        let mut platform = Self {
+            joysticks: sdl.joystick().map_err(failure)?,
+            gamepads: sdl.gamepad().map_err(failure)?,
+            events: sdl.event_pump().map_err(failure)?,
+            sdl,
+            devices: BTreeMap::new(),
+            controls: ControlState::default(),
+            window: None,
+            close_on_escape: false,
+            is_closing: false,
+        };
+        platform.poll();
+        Ok(platform)
+    }
+
+    /// Opens the window. It stays open until the program ends, so call this once.
+    ///
+    /// # Errors
+    /// Without a screen, or when the window is already open.
+    pub fn open_window(&mut self, options: &WindowOptions) -> Result<SurfaceHandle, PlatformError> {
+        if self.window.is_some() {
+            return Err(PlatformError("the window is already open".to_string()));
+        }
+        let video = self.sdl.video().map_err(failure)?;
+        // Sdl3 panics when it is asked for the handles of the other drivers.
+        let driver = video.current_video_driver();
+        if cfg!(all(unix, not(target_vendor = "apple"))) && !["x11", "wayland"].contains(&driver) {
+            return Err(PlatformError(format!("SDL's `{driver}` driver has no window to draw in")));
+        }
+        let mut builder = video.window(&options.title, options.size.0, options.size.1);
+        builder.resizable().high_pixel_density();
+        if options.fullscreen {
+            builder.fullscreen();
+        }
+        let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
+        self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
+        self.close_on_escape = options.close_on_escape;
+        self.window = Some(window);
+        SurfaceHandle::new(window).map_err(failure)
+    }
+
+    /// Width and height of the window in pixels, or 0 without one.
+    pub fn window_pixels(&self) -> (u32, u32) {
+        self.window.map_or((0, 0), Window::size_in_pixels)
+    }
+
+    /// Whether the player asked to close the window.
+    pub fn is_closing(&self) -> bool {
+        self.is_closing
+    }
+
+    /// Every device that is connected, apart from the keyboard and the mouse.
+    pub fn devices(&self) -> Vec<Device> {
+        self.devices.values().map(OpenDevice::describe).collect()
+    }
+
+    /// What the devices have said until the last [`poll`](Self::poll) or [`wait`](Self::wait).
+    pub fn controls(&mut self) -> &mut ControlState {
+        &mut self.controls
+    }
+
+    /// Reads everything the devices have said, without waiting.
+    pub fn poll(&mut self) {
+        while let Some(event) = self.events.poll_event() {
+            self.handle(event);
+        }
+    }
+
+    /// Sleeps until a device says something or `limit` passes, and reads it.
+    pub fn wait(&mut self, limit: Duration) {
+        if let Some(event) = self.events.wait_event_timeout(limit) {
+            self.handle(event);
+        }
+        self.poll();
+    }
+
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Quit { .. } => self.is_closing = true,
+            Event::JoyDeviceAdded { which, .. } => self.add_device(which),
+            Event::JoyDeviceRemoved { which, .. } => {
+                self.devices.remove(&which.raw());
+                self.controls.remove_device(which.raw());
+            }
+            Event::KeyDown { scancode: Some(key), repeat: false, .. } => {
+                self.is_closing |= self.close_on_escape && key == Scancode::Escape;
+                self.controls.press(KEYBOARD_AND_MOUSE, Control::key(key), true);
+            }
+            Event::KeyUp { scancode: Some(key), .. } => {
+                self.controls.press(KEYBOARD_AND_MOUSE, Control::key(key), false);
+            }
+            Event::GamepadButtonDown { which, button, .. } => {
+                self.controls.press(which.raw(), Control::gamepad_button(button), true);
+            }
+            Event::GamepadButtonUp { which, button, .. } => {
+                self.controls.press(which.raw(), Control::gamepad_button(button), false);
+            }
+            Event::GamepadAxisMotion { which, axis, value, .. } => {
+                self.controls.place(which.raw(), Control::gamepad_axis(axis), unit(value));
+            }
+            other => self.handle_mouse_or_joystick(&other),
+        }
+    }
+
+    fn handle_mouse_or_joystick(&mut self, event: &Event) {
+        let [mouse_x, mouse_y, scroll] = Control::mouse_axes();
+        match *event {
+            Event::MouseMotion { xrel, yrel, .. } => {
+                self.controls.push(mouse_x, xrel);
+                self.controls.push(mouse_y, yrel);
+            }
+            Event::MouseWheel { integer_y, direction, .. } => {
+                // Whole notches: SDL adds up the fractions that fine wheels send.
+                let is_flipped = direction == MouseWheelDirection::Flipped;
+                let notches = integer_y as f32;
+                self.controls.push(scroll, if is_flipped { -notches } else { notches });
+            }
+            Event::MouseButtonDown { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, true),
+            Event::MouseButtonUp { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, false),
+            Event::JoyAxisMotion { which, axis_idx, value, .. } => {
+                if let Some(device) = self.numbered_device(which) {
+                    let control = Control::numbered(device, "axis", axis_idx);
+                    self.controls.place(which.raw(), control, unit(value));
+                }
+            }
+            Event::JoyButtonDown { which, button_idx, .. } => {
+                self.press_numbered(which, button_idx, true);
+            }
+            Event::JoyButtonUp { which, button_idx, .. } => {
+                self.press_numbered(which, button_idx, false);
+            }
+            Event::JoyHatMotion { which, hat_idx, state, .. } => {
+                if let Some(device) = self.numbered_device(which) {
+                    for (control, is_down) in
+                        Control::hat(device, hat_idx).into_iter().zip(sides(state))
+                    {
+                        self.controls.press(which.raw(), control, is_down);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn add_device(&mut self, id: JoystickId) {
+        let device = OpenDevice::open(&self.joysticks, &self.gamepads, id);
+        self.devices.insert(id.raw(), device);
+    }
+
+    /// `wheel` or `joystick`; nothing for a gamepad, whose buttons have names instead of numbers.
+    fn numbered_device(&self, id: JoystickId) -> Option<&'static str> {
+        self.devices.get(&id.raw())?.numbered_name()
+    }
+
+    fn press_numbered(&mut self, id: JoystickId, index: u8, is_down: bool) {
+        if let Some(device) = self.numbered_device(id) {
+            let control = Control::numbered(device, "button", index);
+            self.controls.press(id.raw(), control, is_down);
+        }
+    }
+
+    fn press_mouse(&mut self, number: u8, is_down: bool) {
+        if let Some(control) = Control::mouse_button(number) {
+            self.controls.press(KEYBOARD_AND_MOUSE, control, is_down);
+        }
+    }
+}
+
+/// SDL counts axes from -32768 to 32767; both ends must reach 1.
+fn unit(value: i16) -> f32 {
+    (f32::from(value) / f32::from(i16::MAX)).max(-1.0)
+}
+
+/// Whether a hat points up, right, down and left.
+fn sides(state: HatState) -> [bool; 4] {
+    let bits = state.to_raw();
+    [1, 2, 4, 8].map(|side| bits & side != 0)
+}
+
+fn failure(error: impl fmt::Display) -> PlatformError {
+    PlatformError(error.to_string())
+}

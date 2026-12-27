@@ -9,3 +9,7 @@
 | E5 | `capture` opens the graphics device again for every picture | One picture per command is enough today | Low | 0.3 |
 | E6 | `verify` plays twice in one program, so it misses a value read once from the computer, such as an environment variable | Clippy rejects the usual functions; two programs would need a different command | Low | 0.3 |
 | E7 | Scene entities have no game-specific properties, such as health | No example needs them yet; an optional field keeps old scenes valid | Medium | 0.2 |
+| E8 | Input is only tested with a virtual keyboard and SDL's virtual devices; no real wheel, gamepad or joystick was tried | None available | High | When somebody has one |
+| E9 | `play` cannot save what the player did as an input log | An axis changes every tick, and a log holds 1,000 spans | Medium | 0.2 |
+| E10 | The delay from an input to its picture is not measured | It needs marks from the screen driver | Medium | 0.2 |
+| E11 | On Windows and macOS the game stops while the window is dragged or resized | The system keeps the main thread busy; Linux is not affected | Low | 0.3 |

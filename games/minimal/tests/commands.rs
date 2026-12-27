@@ -8,9 +8,13 @@ use serde_json::Value;
 const SCENE: &str = "scenes/arena.json";
 const WIN: &str = "inputs/win.json";
 
+const BINDINGS: &str = "bindings.json";
+
+/// SDL's driver without a screen makes the answers the same on every computer.
 fn run(arguments: &[&str]) -> (i32, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_minimal"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("SDL_VIDEO_DRIVER", "none")
         .args(arguments)
         .output()
         .unwrap();
@@ -47,9 +51,36 @@ fn bad_input_exits_with_2_and_says_where() {
 #[test]
 fn check_verify_and_schema_answer_ok() {
     assert_eq!(run(&["check", SCENE, "--inputs", WIN]).0, 0);
+    assert_eq!(run(&["check", SCENE, "--bindings", BINDINGS]).0, 0);
     assert_eq!(run(&["verify", SCENE, "--inputs", WIN]).0, 0);
     let (code, answer) = run(&["schema", "input"]);
     assert_eq!((code, &answer["data"]["actions"][0]), (0, &Value::from("left")));
+}
+
+#[test]
+fn play_checks_its_files_and_says_when_there_is_no_screen() {
+    assert_eq!(run(&["play", SCENE, "--bindings", WIN]).0, 2);
+    let (code, answer) = run(&["play", SCENE, "--bindings", BINDINGS, "--ticks", "1"]);
+    assert_eq!((code, &answer["ok"]), (3, &Value::Bool(false)), "{answer}");
+    assert!(answer["next"].is_string());
+}
+
+#[test]
+fn a_screen_system_without_windows_gives_an_answer() {
+    let output = Command::new(env!("CARGO_BIN_EXE_minimal"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["play", SCENE, "--bindings", BINDINGS, "--ticks", "1"])
+        .env("SDL_VIDEO_DRIVER", "dummy")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+}
+
+#[test]
+fn devices_answers_without_a_screen() {
+    let (code, answer) = run(&["devices"]);
+    assert_eq!(code, 0);
+    assert!(answer["data"]["devices"].is_array() && answer["data"]["moved"].is_object());
 }
 
 #[test]
