@@ -78,7 +78,7 @@ impl Finish {
     }
 
     /// Writes `light` in `picture`, of the same size. Without a look, the light as it is. With
-    /// `keeps_pixels` edges are never smoothed.
+    /// `keeps_pixels` edges are never smoothed and colours are never mixed.
     pub(crate) fn apply(
         &self,
         device: &wgpu::Device,
@@ -90,7 +90,8 @@ impl Finish {
         let size = (picture.width(), picture.height());
         let spread = look.filter(|look| look.glow > 0.0);
         let spread = spread.and_then(|_| self.spread(device, encoder, light, size));
-        let numbers = look.map_or([0.0; 4], |look| [look.exposure, look.glow, 1.0, 0.0]);
+        let hides_bands = if keeps_pixels { 0.0 } else { 1.0 };
+        let numbers = look.map_or([0.0; 4], |look| [look.exposure, look.glow, 1.0, hides_bands]);
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("look"),
             contents: &to_bytes(&numbers),

@@ -74,5 +74,6 @@ fn the_sun_and_pixel_art_do_not_have_contact_shade() {
     frame.sun =
         Sun { color: [0.5; 3], ambient: [0.0; 3], direction: [0.0, 1.0, 0.0], shadows: false };
     let lit = draw(&frame, None);
-    assert_eq!(row(&lit, 103), row(&lit, 160));
+    // Less than half a byte: each pixel rounds its colour in its own place.
+    assert!((row(&lit, 103) - row(&lit, 160)).abs() < 0.5);
 }
