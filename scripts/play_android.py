@@ -11,10 +11,13 @@ import time
 
 GAME = "engine.forja.minimal"
 SECONDS_TO_FINISH = 180
+SECONDS_TO_START = 300
+BOOT = "while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 1; done"
 
 
-def adb(*command):
-    return subprocess.run(["adb", *command], check=True, capture_output=True, text=True).stdout
+def adb(*command, limit=120):
+    command = ["adb", *command]
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, timeout=limit).stdout
 
 
 def answer():
@@ -24,6 +27,7 @@ def answer():
 
 
 def main():
+    adb("wait-for-device", "shell", BOOT, limit=SECONDS_TO_START)
     adb("install", "-r", sys.argv[1])
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", f"{GAME}/engine.forja.GameActivity")
