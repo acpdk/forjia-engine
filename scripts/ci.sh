@@ -40,7 +40,7 @@ android)
     package=$(mktemp -d)/minimal.apk
     python3 scripts/package_android.py minimal --id engine.forja.minimal --out "$package" \
         --target x86_64-linux-android --debug \
-        -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 1200
+        -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 2400
     python3 scripts/play_android.py "$package"
     ;;
 crates)

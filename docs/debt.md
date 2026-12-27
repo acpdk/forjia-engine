@@ -35,9 +35,9 @@
 | E32 | On Windows, macOS and Wayland no test opens a real window, plays with the keyboard or hides the game. On Wayland a hidden game pauses only if the desktop reports it, seconds later in GNOME | The test uses `xdotool`, which only works with X11 | Medium | 0.3 |
 | E34 | A slow device cannot lower the resolution of the picture | Nothing needs it with these scenes | Medium | 0.3 |
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
-| E37 | An Android package copies its files each time it starts, keeps them twice, and is signed for tests, not in the format of the Play store | The engine reads files, not packages, and nothing is published yet | Medium | 0.3 |
 | E36 | A sound list can name a `.flac` file outside its folder, with `../` or a link | Models already refuse it; the shared check is missing. The file is only decoded and played | Low | 0.2 |
 | E37 | The tiles of a map do not collide: the physics see its entity as one box | The physics have boxes, balls and capsules only; rules can read the tiles | Medium | 0.3 |
 | E38 | The relief of a sheet receives one fixed light, the same as the models | Scenes have no lights yet | Medium | 0.3 |
 | E39 | Sprites have no half transparent pixels, and in pixel art the edges of a 3D model or a shape that moves change from one picture to the next | Only flat images are moved to a whole pixel | Low | When a game needs it |
 | E40 | A palette of 256 colours compares each pixel with all of them: 58 thousand pixels at 320 x 180, a million at the largest size | It is one short pass; not measured on a phone | Low | 0.3 |
+| E50 | An Android package copies its files each time it starts, keeps them twice, and is signed for tests, not in the format of the Play store | The engine reads files, not packages, and nothing is published yet | Medium | 0.3 |

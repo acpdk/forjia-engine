@@ -205,7 +205,7 @@ Both builds play the same: the tests compare the same recorded result in each.
 
 `python3 scripts/package_android.py GAME --id com.example.game --out game.apk -- play SCENE --bindings FILE`
 packs a game of `games/` with its files, for Android 9 or later. It needs the Android SDK and NDK and a
-JDK. The package is signed for tests, not for a store (E37), and no real phone has been tried (E31).
+JDK. The package is signed for tests, not for a store (E50), and no real phone has been tried (E31).
 
 ## Where things are
 

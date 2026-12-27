@@ -21,6 +21,10 @@ def adb(*command, limit=120):
     return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, timeout=limit).stdout
 
 
+def touch(action, x, y):
+    adb("shell", "input", "touchscreen", "motionevent", action, str(round(x)), str(round(y)))
+
+
 def answer():
     """What the game printed, or nothing while it plays."""
     text = adb("shell", f"run-as {GAME} cat files/answer.json 2>/dev/null || true")
@@ -32,13 +36,15 @@ def main():
     adb("install", "-r", sys.argv[1])
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", f"{GAME}/engine.forja.GameActivity")
-    time.sleep(5)
+    time.sleep(3)
     width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
     shorter = min(width, height)
-    # The stick is 0.3 from the lower left corner and has a radius of 0.2.
-    x, y = 0.3 * shorter, height - 0.35 * shorter
-    push = [str(round(it)) for it in (x, y, x + 0.2 * shorter, y, 8000)]
-    adb("shell", "input", "touchscreen", "swipe", *push)
+    # The stick is 0.3 from the lower left corner. The first coin is two seconds to the right.
+    x, y = 0.3 * shorter, height - 0.3 * shorter
+    touch("DOWN", x, y)
+    touch("MOVE", x + 0.5 * shorter, y)
+    time.sleep(4)
+    touch("UP", x, y)
     found = None
     for _ in range(SECONDS_TO_FINISH):
         found = answer()
