@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "ticks": 600,
+  "spans": [
+    {"from": 0, "to": 120, "actions": ["right"]},
+    {"from": 120, "to": 240, "actions": ["up"]}
+  ]
+}

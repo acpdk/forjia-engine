@@ -1,0 +1,19 @@
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-unwrap-in-tests = true
+arithmetic-side-effects-allowed = ["forja_core::Vec3", "glam::Vec3"]
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order is random; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "iteration order is random; use BTreeSet" },
+    { path = "std::time::Instant", reason = "the simulation counts ticks, never wall-clock time" },
+    { path = "std::time::SystemTime", reason = "the simulation counts ticks, never wall-clock time" },
+]
+disallowed-methods = [
+    { path = "f32::sin", reason = "the result differs between platforms" },
+    { path = "f32::cos", reason = "the result differs between platforms" },
+    { path = "f32::tan", reason = "the result differs between platforms" },
+    { path = "f32::atan2", reason = "the result differs between platforms" },
+    { path = "f32::powf", reason = "the result differs between platforms" },
+    { path = "f32::exp", reason = "the result differs between platforms" },
+    { path = "f32::ln", reason = "the result differs between platforms" },
+]

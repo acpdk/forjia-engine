@@ -1,0 +1,34 @@
+# Architecture
+
+The person who asks for the game does not open the engine. An AI agent does, so every part is
+something it can write as text and check by itself.
+
+```text
+scene.json + inputs.json ──► forja-schema: parse, validate, explain mistakes
+                                   │
+rules of the game (Rust) ──► forja-core: one step per tick, events, hash
+                                   │ read only
+                             forja-render: picture of a tick
+                                   │
+                             forja-cli: one JSON answer per command
+```
+
+Dependencies go one way: `schema ← core`, `schema ← render`, and `cli` joins them. The rules of a
+game do not depend on wgpu.
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| Scenes and inputs are JSON with a schema | Every model writes it, and each mistake has a place, a cause and a fix |
+| No editor | Nobody would use it; the commands do its work |
+| Fixed ticks, all state in `World`, ordered maps | The same files always give the same game, so a failure can be repeated and located |
+| Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
+| Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
+| wgpu stays in one crate | It had three major versions with breaking changes in 2026 |
+| Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
+
+## Compared with an existing engine
+
+Bevy would give graphics much sooner. It was left out because its frequent breaking versions and its
+API would decide the design, and most of it serves an application with a window.
