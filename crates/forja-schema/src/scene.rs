@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::shape::only_a_name;
 use crate::unique::unique_names;
-use crate::{Diagnostic, Shape};
+use crate::{Diagnostic, EntityPhysics, ScenePhysics, Shape};
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
@@ -50,6 +50,9 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MODELS))]
     pub models: BTreeMap<String, String>,
+    /// How the entities with `physics` collide and fall. Without it nothing does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics: Option<ScenePhysics>,
     /// Everything in the level; each `id` is unique.
     #[schemars(length(max = MAX_ENTITIES))]
     pub entities: Vec<Entity>,
@@ -115,6 +118,9 @@ pub struct Entity {
     /// `size`, turned with it, and as large as fits without changing its proportions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// How it collides. Without it, it passes through everything and only the rules move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics: Option<EntityPhysics>,
 }
 
 impl Scene {
@@ -174,6 +180,7 @@ impl Scene {
                 ));
             }
         }
+        self.check_physics(&mut found);
         found
     }
 }

@@ -8,6 +8,7 @@
 mod simulation;
 mod world;
 
+pub use forja_physics::{Ray, RayHit};
 pub use glam::{EulerRot, Quat, Vec3};
 pub use simulation::{
     Divergence, Game, Input, Replay, Simulation, Status, controls_of, first_divergence,

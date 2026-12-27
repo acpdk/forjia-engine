@@ -6,7 +6,7 @@ something it can write as text and check by itself.
 ```text
 scene.json + inputs.json ──► forja-schema: parse, validate, explain mistakes
                                    │
-rules of the game (Rust) ──► forja-core: one step per tick, events, hash
+rules of the game (Rust) ──► forja-core: one step per tick, events, hash ◄──► forja-physics
                                    │ read only
 models (.glb) ──► forja-assets ──► forja-render: picture of a tick
                                    │
@@ -17,7 +17,7 @@ events of a tick + sounds.json ──► forja-audio: mix ──► speakers, or
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← core`, `schema ← render`, `schema ← platform`,
+Dependencies go one way: `schema ← physics ← core`, `schema ← render`, `schema ← platform`,
 `schema ← audio`, `assets ← render`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
 commands.
@@ -48,6 +48,10 @@ commands.
 | One model format, GLB, with its textures inside | One file cannot lose its parts. Khronos defines it, and Blender and the generators of 3D models export it |
 | A model is scaled evenly to fit in the `size` of its entity | The size that the rules use is the one that is seen, whatever unit the model was made in |
 | Rules never read a model | A game plays the same without its models, and `run` does not load them |
+| Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
+| Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
+| The physics move after the rules of the tick | What the player does moves the entity in the same tick |
+| Rapier runs on one thread, in its deterministic mode | The same game on every computer matters more than larger piles |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 

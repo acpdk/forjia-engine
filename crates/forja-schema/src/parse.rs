@@ -70,7 +70,10 @@ fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnosti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS, MAX_TICKS};
+    use crate::{
+        EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS,
+        MAX_TICKS, Motion, Shape,
+    };
     use serde_json::{Value, json};
 
     fn scene() -> Value {
@@ -133,6 +136,45 @@ mod tests {
     }
 
     #[test]
+    fn fixed_things_may_be_larger_and_only_dynamic_ones_are_fast() {
+        let codes = |motion, fast, side| {
+            let physics = EntityPhysics { fast, ..EntityPhysics::new(motion) };
+            let found = physics.mistakes("a", Shape::Box, [1.0, side, 1.0]);
+            found.iter().map(|found| found.code).collect::<Vec<_>>()
+        };
+        assert!(codes(Motion::Dynamic, true, 1_000.0).is_empty());
+        assert!(codes(Motion::Fixed, false, 10_000.0).is_empty());
+        assert_eq!(codes(Motion::Fixed, false, 10_001.0), ["bad_solid_size"]);
+        assert_eq!(codes(Motion::Kinematic, true, 1.0), ["fast_is_for_dynamic"]);
+        let found = EntityPhysics::new(Motion::Fixed).mistakes("a", Shape::Ball, [1.0, 2.0, 1.0]);
+        assert_eq!(found[0].code, "size_does_not_fit_shape");
+    }
+
+    #[test]
+    fn refuses_too_many_entities_inside_each_other() {
+        let codes = |motion: &str, count: u16, space: &str, gap: f32, turn: f32| {
+            let mut scene = scene();
+            scene["physics"] = json!({"space": space});
+            let entity = |i: u16| {
+                json!({"id": format!("e{i}"), "position": [0, 0, f32::from(i) * gap],
+                       "size": [1, 1, 1], "rotation": [0, 0, turn], "color": [0, 0, 0],
+                       "physics": {"motion": motion}})
+            };
+            scene["entities"] = (0..count).map(entity).collect();
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.iter().map(|found| found.code).collect::<Vec<_>>()
+        };
+        // 142 things make 10,011 pairs.
+        assert!(codes("dynamic", 141, "3d", 0.0, 0.0).is_empty());
+        for turn in [0.0, 45.0] {
+            assert_eq!(codes("dynamic", 142, "3d", 0.0, turn), ["too_many_overlaps"]);
+            assert_eq!(codes("dynamic", 142, "2d", 2.0, turn), ["too_many_overlaps"]);
+        }
+        assert!(codes("dynamic", 1_000, "3d", 1.0, 0.0).is_empty(), "they only touch");
+        assert!(codes("fixed", 1_000, "3d", 0.0, 0.0).is_empty());
+    }
+
+    #[test]
     fn the_size_must_fit_the_shape() {
         let codes = |shape: &str, size: [f32; 3]| {
             let mut scene = scene();
@@ -152,6 +194,59 @@ mod tests {
         ];
         for (shape, size) in wrong {
             assert_eq!(codes(shape, size), ["size_does_not_fit_shape"], "{shape} {size:?}");
+        }
+    }
+
+    #[test]
+    fn checks_physics() {
+        let read = |scene_physics: Value, pointer: &str, value: Value| {
+            let mut scene = scene();
+            scene["physics"] = scene_physics;
+            scene["entities"][0]["physics"] =
+                json!({"motion": "dynamic", "density": 5, "friction": 1, "bounce": 1});
+            *scene.pointer_mut(pointer).unwrap() = value;
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.into_iter().map(|found| (found.code, found.path)).collect::<Vec<_>>()
+        };
+        let (flat, full) = (json!({"space": "2d"}), json!({"space": "3d", "gravity": [0, 0, 1]}));
+        let entity = "/entities/0/physics";
+        for physics in [&flat, &full] {
+            assert!(read(physics.clone(), entity, json!({"motion": "fixed"})).is_empty());
+            for (name, value) in
+                [("density", 0.0), ("density", 1e6), ("friction", -1.0), ("bounce", 1.1)]
+            {
+                let found = read(physics.clone(), &format!("{entity}/{name}"), json!(value));
+                assert_eq!(found, [("out_of_range", format!("entities[0].physics.{name}"))]);
+            }
+            for side in [0.009, 1_001.0] {
+                let found = read(physics.clone(), "/entities/0/size", json!([1, side, 1]));
+                assert_eq!(found, [("bad_solid_size", "entities[0].size".to_string())]);
+            }
+        }
+        let codes = |physics: Value, pointer, value| {
+            let found = read(physics, pointer, value);
+            found.into_iter().map(|(code, _)| code).collect::<Vec<_>>()
+        };
+        assert_eq!(codes(Value::Null, "/seed", json!(1)), ["scene_without_physics"]);
+        let turned = json!([0, 10, 0]);
+        assert!(codes(full.clone(), "/entities/0/rotation", turned.clone()).is_empty());
+        assert_eq!(
+            codes(flat.clone(), "/entities/0/rotation", turned),
+            ["turned_out_of_the_plane"]
+        );
+        for (physics, code) in [
+            (json!({"space": "2d", "gravity": [0, 0, 1]}), "gravity_out_of_the_plane"),
+            (json!({"space": "3d", "gravity": [0, 1001, 0]}), "out_of_range"),
+            (json!({"space": "4d"}), "bad_shape"),
+            (json!({"space": {"2d": null}}), "bad_shape"),
+            (json!({}), "bad_shape"),
+        ] {
+            assert_eq!(codes(flat.clone(), "/physics", physics), [code]);
+        }
+        for physics in
+            [json!({}), json!({"motion": "flying"}), json!({"motion": "fixed", "mass": 1})]
+        {
+            assert_eq!(codes(flat.clone(), entity, physics), ["bad_shape"]);
         }
     }
 
@@ -219,6 +314,11 @@ mod tests {
         scene.entities = vec![scene.entities[0].clone(); MAX_ENTITIES];
         assert_eq!(log(10_000).check_work(&scene), None);
         assert_eq!(log(10_001).check_work(&scene).unwrap().code, "too_much_work");
+        let physics = Some(EntityPhysics::new(Motion::Dynamic));
+        scene.entities.iter_mut().for_each(|entity| entity.physics.clone_from(&physics));
+        assert_eq!(log(1_000).check_work(&scene), None);
+        let found = log(1_001).check_work(&scene).unwrap();
+        assert!(found.fix.contains("at most 1000 ticks"), "{found:?}");
     }
 
     fn controls() -> Controls {

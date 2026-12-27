@@ -11,6 +11,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: force feedback for wheels (push, spring, damper and friction) and rumble for gamepads.
 - Done: sound by event, music and position, with 2.7 ms buffers, and `listen` to check it without speakers.
 - Sounds that last and change with the game, such as an engine, and volume groups.
+- Done: physics with Rapier in 2D and 3D: boxes, balls, capsules, sensors, lifts and rays.
 - The delay from input to picture, measured and reported.
 - What a person played, saved as an input log.
 - Done: 3D models with their textures, from GLB files.
@@ -20,6 +21,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 ## 0.3: an engine of ForjIA
 
 - The twelve operations of ForjIA's engine contract, and `engine-forjia` in ForjIA.
-- Physics with Rapier in its deterministic mode.
 - Animated models.
+- More physics: joints, a character that climbs steps and slopes, layers that ignore each other, and
+  collisions with the shape of a model.
 - Web build.

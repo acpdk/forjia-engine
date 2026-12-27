@@ -3,6 +3,12 @@
 | Guarantee | Tests |
 |---|---|
 | The same scene and inputs give the same game, in development and final builds | `the_example_inputs_win_with_the_recorded_result`, `both_plays_are_identical` |
+| The physics give the same bits every time, in development and final builds | `a_pile_falls_the_same_way_every_time`, `the_example_inputs_win_with_the_recorded_result` |
+| The same rules play in 2D and in 3D | every test in `crates/forja-core/tests/physics.rs` |
+| An entity marked `fast` does not cross a thin fixed wall up to 400 metres per second, nor another thing up to 150 | `a_fast_thing_does_not_cross_a_thin_wall_or_another_thing` |
+| Physics given a value that cannot be simulated stop with the name of the entity | `values_that_cannot_be_simulated_say_who_has_them` |
+| The largest and heaviest entities do not break the physics, and `check` refuses a scene with too many inside each other | `the_largest_and_heaviest_things_do_not_break_the_physics`, `refuses_too_many_entities_inside_each_other` |
+| An entity that rests does not begin to touch again when the rules change it | `changing_a_resting_thing_does_not_make_it_touch_again` |
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
 | Rules that panic or overflow give an answer, the same in both builds | `rules_that_panic_or_overflow_still_give_an_answer` |
 | A mistake in a file never stops the program: it is reported with its place and its fix | `says_where_each_mistake_is`, `rejects_duplicates_unknown_fields_and_trailing_text` |
@@ -22,7 +28,7 @@
 | A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
 | A damaged or hostile model never stops the program | `random_damage_never_panics`, `absurd_values_never_panic`, `refuses_damaged_data`, `a_wrong_length_in_the_header_is_damage`, `numbers_beyond_their_range_are_limited`, `reads_grey_and_jpeg_textures_and_refuses_the_rest` |
-| Above a limit a model, the models of a scene or a picture are refused, before using the memory or the time (exception: E25) | `stops_at_its_limits_before_using_the_memory`, `small_files_that_ask_for_too_much_are_refused_at_once`, `all_the_models_of_a_scene_share_the_limits`, `a_picture_with_too_many_triangles_is_refused` |
+| Above a limit a model, the models of a scene or a picture are refused, before using the memory or the time (exception: E30) | `stops_at_its_limits_before_using_the_memory`, `small_files_that_ask_for_too_much_are_refused_at_once`, `all_the_models_of_a_scene_share_the_limits`, `a_picture_with_too_many_triangles_is_refused` |
 | A scene cannot open a model outside its folder, and a model cannot open another file | `only_opens_files_inside_the_folder`, `a_link_does_not_lead_out_of_the_folder`, `refuses_what_it_cannot_show_right` |
 | Models are drawn with their colours, textures, relief, light and transparency, turned and at the size of their entity | `a_texture_is_not_turned_and_keeps_its_exact_colours`, `a_model_fits_centred_in_its_box_without_changing_its_proportions`, `relief_is_the_same_as_a_leaning_surface_on_both_sides`, `every_texture_and_number_of_a_material_counts`, `textures_repeat_mirror_or_stop_at_their_edges`, `transparency_is_ignored_cut_or_mixed_as_the_material_says`, `a_far_texture_shows_the_average_of_its_colours`, `hidden_colours_do_not_darken_the_edges` |
 | A mistake in a model is reported with its name in the scene, and what the engine leaves out is listed | `check_describes_each_model_and_says_which_file_is_wrong`, `says_what_it_leaves_out` |

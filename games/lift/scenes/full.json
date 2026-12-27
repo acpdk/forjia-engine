@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "seed": 7,
+  "background": [0.02, 0.03, 0.06],
+  "camera": {"position": [4, 9, 15], "target": [4, 2, 0], "projection": {"kind": "perspective", "fov_degrees": 50}},
+  "physics": {"space": "3d"},
+  "entities": [
+    {"id": "ground", "position": [-3, -0.5, 0], "size": [6, 1, 6], "color": [0.12, 0.2, 0.16], "physics": {"motion": "fixed"}},
+    {"id": "lift", "position": [1.5, -0.1, 0], "size": [2.6, 0.2, 2.6], "color": [0.3, 0.6, 0.8], "physics": {"motion": "kinematic"}},
+    {"id": "upper_floor", "position": [8, 2.2, 0], "size": [10, 1, 6], "color": [0.12, 0.2, 0.16], "physics": {"motion": "fixed"}},
+    {"id": "player", "position": [-1.5, 0.8, 0], "shape": "capsule", "size": [0.8, 1.6, 0.8], "color": [0.1, 0.45, 1], "physics": {"motion": "dynamic", "friction": 0, "turns": false}},
+    {"id": "goal", "position": [12, 3.3, -2], "size": [0.6, 1.2, 0.6], "color": [0.2, 0.9, 0.3], "physics": {"motion": "fixed", "sensor": true}},
+    {"id": "crate_01", "tags": ["crate"], "position": [7, 3.15, -2], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_02", "tags": ["crate"], "position": [7, 4.05, -2], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_03", "tags": ["crate"], "position": [7, 4.95, -2], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_04", "tags": ["crate"], "position": [7, 3.15, -1], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_05", "tags": ["crate"], "position": [7, 4.05, -1], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_06", "tags": ["crate"], "position": [7, 4.95, -1], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_07", "tags": ["crate"], "position": [7, 3.15, 0], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_08", "tags": ["crate"], "position": [7, 4.05, 0], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_09", "tags": ["crate"], "position": [7, 4.95, 0], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_10", "tags": ["crate"], "position": [7, 3.15, 1], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_11", "tags": ["crate"], "position": [7, 4.05, 1], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_12", "tags": ["crate"], "position": [7, 4.95, 1], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_13", "tags": ["crate"], "position": [7, 3.15, 2], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_14", "tags": ["crate"], "position": [7, 4.05, 2], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "crate_15", "tags": ["crate"], "position": [7, 4.95, 2], "size": [0.9, 0.9, 0.9], "color": [0.55, 0.33, 0.14], "physics": {"motion": "dynamic", "density": 200}},
+    {"id": "ball", "position": [9, 3.1, 1], "shape": "ball", "size": [0.8, 0.8, 0.8], "color": [1, 0.7, 0.05], "physics": {"motion": "dynamic", "density": 50, "bounce": 0.7}}
+  ]
+}

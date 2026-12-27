@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "ticks": 900,
+  "spans": [
+    {"from": 0, "to": 90, "axes": {"x": 1}},
+    {"from": 30, "to": 31, "actions": ["jump"]},
+    {"from": 340, "to": 860, "axes": {"x": 1}},
+    {"from": 520, "to": 580, "axes": {"z": -1}}
+  ]
+}
