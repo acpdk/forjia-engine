@@ -1,16 +1,17 @@
 use std::cell::OnceCell;
+use std::hash::{DefaultHasher, Hash};
 
-use forja_schema::Camera;
+use forja_schema::{Camera, Projection};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
-use crate::Frame;
 use crate::contact::create_shade;
 use crate::frame::{eye_of, to_bytes, view_projection};
 use crate::lamp_shadows::{self, LampShadow};
 use crate::lamps::LampTiles;
 use crate::painter::{DEPTH, LIGHT};
 use crate::shadows::{MAPS, SIDE, ShadowMap};
+use crate::{Frame, Item, reflections};
 
 /// What is drawn: the picture, only how far each thing is, or what the sun sees.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,6 +30,8 @@ pub(crate) struct Views {
     no_shadows: wgpu::TextureView,
     /// Takes the place of the contact shade.
     no_contact: wgpu::TextureView,
+    no_reflections: wgpu::TextureView,
+    smoothing: wgpu::Sampler,
     /// Made when a scene first has shadows.
     shadows: OnceCell<wgpu::TextureView>,
     lamp_shadows: OnceCell<wgpu::TextureView>,
@@ -41,11 +44,62 @@ pub(crate) struct Prepared {
     pub(crate) matrix: Mat4,
     /// The camera without contact shade, to measure it.
     pub(crate) depth: wgpu::BindGroup,
-    pub(crate) shadows: Vec<wgpu::BindGroup>,
+    pub(crate) shadows: ShadowViews,
+}
+
+/// What the sun and the lamps see.
+pub(crate) struct ShadowViews {
+    /// One for each map of the sun.
+    pub(crate) sun: Vec<wgpu::BindGroup>,
     /// The lamps with shadows, with a view for each map.
     pub(crate) lamps: Vec<(LampShadow, Vec<wgpu::BindGroup>)>,
     /// Pixels of a side of those maps.
     pub(crate) lamp_side: u32,
+}
+
+/// What the middle of a room sees to all sides, before the graphics card knows it.
+pub(crate) struct RoomView {
+    pub(crate) faces: [Mat4; reflections::FACES as usize],
+    /// The shader's `View` for each side.
+    numbers: Vec<Vec<u8>>,
+    lamps: LampTiles,
+    pub(crate) maps: Option<[ShadowMap; MAPS]>,
+}
+
+impl RoomView {
+    pub(crate) fn new(room: &Item, frame: &Frame, maps: Option<[ShadowMap; MAPS]>) -> Self {
+        let camera = Camera {
+            position: room.position,
+            target: (Vec3::from(room.position) + Vec3::X).into(),
+            projection: Projection::Perspective { fov_degrees: 90.0 },
+        };
+        let faces = reflections::faces_of(room);
+        let of_sun = maps.as_ref().map_or(&[][..], |maps| &maps[..]);
+        let numbers = faces.map(|it| view_bytes(it, &camera, (false, false, -1.0), frame, of_sun));
+        let size = (reflections::SIDE, reflections::SIDE);
+        let lamps = LampTiles::new(&frame.lamps, None, room.position.into(), size);
+        Self { faces, numbers: numbers.into(), lamps, maps }
+    }
+
+    /// From the scene to every picture that it needs, those of the shadows too.
+    pub(crate) fn matrices(&self) -> impl Iterator<Item = Mat4> {
+        let of_sun = self.maps.iter().flatten().map(|map| map.matrix);
+        let of_lamps = self.lamps.shadows.iter().flat_map(|it| &it.maps).map(|map| map.matrix);
+        self.faces.into_iter().chain(of_sun).chain(of_lamps)
+    }
+
+    /// Adds to `hasher` the light and where it looks from.
+    pub(crate) fn mark(&self, hasher: &mut DefaultHasher) {
+        (&self.numbers, &self.lamps.lamps).hash(hasher);
+    }
+}
+
+/// The textures that a view reads.
+struct Textures<'a> {
+    shadows: &'a wgpu::TextureView,
+    contact: &'a wgpu::TextureView,
+    lamp_shadows: &'a wgpu::TextureView,
+    reflections: &'a wgpu::TextureView,
 }
 
 impl Stage {
@@ -156,6 +210,23 @@ impl Views {
                         multisampled: false,
                     },
                 ),
+                entry(
+                    7,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    8,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
+                entry(9, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -170,6 +241,8 @@ impl Views {
             sampler,
             no_shadows: create_map(device, (1, 1)),
             no_contact: create_shade(device, wgpu::Extent3d::default()),
+            no_reflections: reflections::no_reflections(device),
+            smoothing: reflections::create_sampler(device),
             shadows: OnceCell::new(),
             lamp_shadows: OnceCell::new(),
         }
@@ -187,7 +260,7 @@ impl Views {
     }
 
     /// `camera` is the one of `frame`, maybe moved. With `has_grid`, images are moved to a whole
-    /// pixel.
+    /// pixel. `rooms` have their reflections in the texture.
     pub(crate) fn prepare(
         &self,
         device: &wgpu::Device,
@@ -195,40 +268,90 @@ impl Views {
         (camera, size, has_grid): (&Camera, (u32, u32), bool),
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
-        contact: Option<&wgpu::TextureView>,
+        (contact, rooms): (Option<&wgpu::TextureView>, Option<(&[Item], &wgpu::TextureView)>),
     ) -> Prepared {
-        let bytes = |matrix: Mat4, has_grid, maps: &[ShadowMap]| {
-            view_bytes(matrix, camera, (has_grid, contact.is_some()), frame, maps)
-        };
-        let shadows = maps.map_or(&self.no_shadows, |_| self.shadows(device));
-        let maps = maps.map_or(&[][..], |maps| &maps[..]);
         let matrix = view_projection(camera, size.0 as f32 / size.1 as f32);
-        let picture = bytes(matrix, has_grid, maps);
-        let found = LampTiles::new(&frame.lamps, matrix, camera.position.into(), size);
-        let lamps = Lamps::new(device, queue, &found);
-        let of_lamps =
-            if found.shadows.is_empty() { &self.no_shadows } else { self.lamp_shadows(device) };
-        let nothing = (&self.no_shadows, &self.no_contact, &self.no_shadows);
-        let from = |matrix| self.bind(device, &bytes(matrix, false, &[]), nothing, &lamps);
+        let of_sun = maps.map_or(&[][..], |maps| &maps[..]);
+        let (rooms, reflections) = rooms.unwrap_or((&[], &self.no_reflections));
+        let extras = (has_grid, contact.is_some(), rooms.len() as f32);
+        let numbers = view_bytes(matrix, camera, extras, frame, of_sun);
+        let found = LampTiles::new(&frame.lamps, Some(matrix), camera.position.into(), size);
+        let lights = Lights::new(device, queue, &found, rooms);
+        let textures = Textures {
+            contact: contact.unwrap_or(&self.no_contact),
+            reflections,
+            ..self.shadows_of(device, maps, &found)
+        };
         Prepared {
             matrix,
-            picture: self.bind(
-                device,
-                &picture,
-                (shadows, contact.unwrap_or(&self.no_contact), of_lamps),
-                &lamps,
-            ),
-            depth: self.bind(device, &picture, nothing, &lamps),
-            shadows: maps.iter().map(|map| from(map.matrix)).collect(),
+            picture: self.bind(device, &numbers, &textures, &lights),
+            depth: self.bind(device, &numbers, &self.nothing(), &lights),
+            shadows: self.prepare_shadows(device, (camera, frame), of_sun, (found, &lights)),
+        }
+    }
+
+    /// The view to each side of a room, and those of the shadows in it.
+    pub(crate) fn prepare_room(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        RoomView { numbers, lamps, maps, .. }: RoomView,
+    ) -> (Vec<wgpu::BindGroup>, ShadowViews) {
+        let lights = Lights::new(device, queue, &lamps, &[]);
+        let textures = self.shadows_of(device, maps.as_ref(), &lamps);
+        let faces = numbers.iter().map(|it| self.bind(device, it, &textures, &lights)).collect();
+        let maps = maps.as_ref().map_or(&[][..], |maps| &maps[..]);
+        let from = (&frame.camera, frame);
+        (faces, self.prepare_shadows(device, from, maps, (lamps, &lights)))
+    }
+
+    fn prepare_shadows(
+        &self,
+        device: &wgpu::Device,
+        (camera, frame): (&Camera, &Frame),
+        maps: &[ShadowMap],
+        (found, lights): (LampTiles, &Lights),
+    ) -> ShadowViews {
+        let from = |matrix| {
+            let numbers = view_bytes(matrix, camera, (false, false, 0.0), frame, &[]);
+            self.bind(device, &numbers, &self.nothing(), lights)
+        };
+        let views = |lamp: LampShadow| {
+            let views = lamp.maps.iter().map(|map| from(map.matrix)).collect();
+            (lamp, views)
+        };
+        ShadowViews {
+            sun: maps.iter().map(|map| from(map.matrix)).collect(),
             lamp_side: found.shadow_side,
-            lamps: found
-                .shadows
-                .into_iter()
-                .map(|lamp| {
-                    let views = lamp.maps.iter().map(|map| from(map.matrix)).collect();
-                    (lamp, views)
-                })
-                .collect(),
+            lamps: found.shadows.into_iter().map(views).collect(),
+        }
+    }
+
+    fn nothing(&self) -> Textures<'_> {
+        Textures {
+            shadows: &self.no_shadows,
+            contact: &self.no_contact,
+            lamp_shadows: &self.no_shadows,
+            reflections: &self.no_reflections,
+        }
+    }
+
+    fn shadows_of(
+        &self,
+        device: &wgpu::Device,
+        maps: Option<&[ShadowMap; MAPS]>,
+        lamps: &LampTiles,
+    ) -> Textures<'_> {
+        let nothing = self.nothing();
+        Textures {
+            shadows: maps.map_or(nothing.shadows, |_| self.shadows(device)),
+            lamp_shadows: if lamps.shadows.is_empty() {
+                nothing.lamp_shadows
+            } else {
+                self.lamp_shadows(device)
+            },
+            ..nothing
         }
     }
 
@@ -236,8 +359,8 @@ impl Views {
         &self,
         device: &wgpu::Device,
         contents: &[u8],
-        (shadows, contact, of_lamps): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
-        lamps: &Lamps,
+        textures: &Textures<'_>,
+        lights: &Lights,
     ) -> wgpu::BindGroup {
         let usage = wgpu::BufferUsages::UNIFORM;
         let label = Some("view");
@@ -245,12 +368,15 @@ impl Views {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage });
         let resources = [
             numbers.as_entire_binding(),
-            wgpu::BindingResource::TextureView(shadows),
+            wgpu::BindingResource::TextureView(textures.shadows),
             wgpu::BindingResource::Sampler(&self.sampler),
-            lamps.lamps.as_entire_binding(),
-            wgpu::BindingResource::TextureView(&lamps.tiles),
-            wgpu::BindingResource::TextureView(contact),
-            wgpu::BindingResource::TextureView(of_lamps),
+            lights.lamps.as_entire_binding(),
+            wgpu::BindingResource::TextureView(&lights.tiles),
+            wgpu::BindingResource::TextureView(textures.contact),
+            wgpu::BindingResource::TextureView(textures.lamp_shadows),
+            lights.rooms.as_entire_binding(),
+            wgpu::BindingResource::TextureView(textures.reflections),
+            wgpu::BindingResource::Sampler(&self.smoothing),
         ];
         let entries: Vec<_> = (0..)
             .zip(resources)
@@ -261,19 +387,22 @@ impl Views {
     }
 }
 
-/// The lamps of a picture, in the graphics card.
-struct Lamps {
+/// The lamps and the rooms of a picture, in the graphics card.
+struct Lights {
     lamps: wgpu::Buffer,
     tiles: wgpu::TextureView,
+    rooms: wgpu::Buffer,
 }
 
-impl Lamps {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue, found: &LampTiles) -> Self {
-        let lamps = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("lamps"),
-            contents: &found.lamps,
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+impl Lights {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, found: &LampTiles, rooms: &[Item]) -> Self {
+        let numbers = |label, contents: &[u8]| {
+            let usage = wgpu::BufferUsages::UNIFORM;
+            let label = Some(label);
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage })
+        };
+        let lamps = numbers("lamps", &found.lamps);
+        let rooms = numbers("rooms", &reflections::room_bytes(rooms));
         let (width, height) = found.size;
         let descriptor = wgpu::TextureDescriptor {
             label: Some("lamps of each tile"),
@@ -288,7 +417,7 @@ impl Lamps {
         };
         let order = wgpu::util::TextureDataOrder::LayerMajor;
         let tiles = device.create_texture_with_data(queue, &descriptor, order, &found.tiles);
-        Self { lamps, tiles: tiles.create_view(&Default::default()) }
+        Self { lamps, tiles: tiles.create_view(&Default::default()), rooms }
     }
 }
 
@@ -299,7 +428,7 @@ const NEARLY_HIDDEN: f32 = 3.0;
 fn view_bytes(
     matrix: Mat4,
     camera: &Camera,
-    (has_grid, has_contact): (bool, bool),
+    (has_grid, has_contact, rooms): (bool, bool, f32),
     Frame { sun, sky, fog, background, lamps, .. }: &Frame,
     maps: &[ShadowMap],
 ) -> Vec<u8> {
@@ -317,8 +446,9 @@ fn view_bytes(
     numbers.extend(color.extend(maps.len() as f32).to_array());
     numbers.extend(ambient.extend(f32::from(u8::from(sky.is_some()))).to_array());
     let colors = sky.as_ref().map_or([[0.0; 3]; 3], |sky| [sky.top, sky.horizon, sky.ground]);
-    for (color, is_used) in colors.into_iter().zip([!lamps.is_empty(), has_contact, false]) {
-        numbers.extend(Vec3::from(color).extend(f32::from(u8::from(is_used))).to_array());
+    let is = |it| f32::from(u8::from(it));
+    for (color, last) in colors.into_iter().zip([is(!lamps.is_empty()), is(has_contact), rooms]) {
+        numbers.extend(Vec3::from(color).extend(last).to_array());
     }
     let map = |index| maps.get(index);
     numbers.extend(

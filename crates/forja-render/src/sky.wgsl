@@ -25,5 +25,6 @@ const SUN_BRIGHTNESS = 40.0;
 fn fragment(in: Corner) -> @location(0) vec4f {
     let toward = normalize(in.toward);
     let disc = smoothstep(SUN_OUTSIDE, SUN_INSIDE, dot(toward, view.sun.xyz)) * step(0, toward.y);
-    return vec4f(sky_from(toward, 0) + view.sun_color.rgb * disc * SUN_BRIGHTNESS, 1);
+    // A reflection already has the sun as a highlight.
+    return vec4f(sky_from(toward, 0) + view.sun_color.rgb * disc * SUN_BRIGHTNESS * step(0, view.sky_ground.w), 1);
 }

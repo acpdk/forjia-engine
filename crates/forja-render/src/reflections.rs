@@ -1,0 +1,268 @@
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
+
+use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection};
+use glam::camera::rh::{proj::directx, view};
+use glam::{Mat3, Mat4, Quat, Vec3};
+
+use crate::Item;
+use crate::frame::to_bytes;
+use crate::painter::{DEPTH, LIGHT};
+use crate::view::Stage;
+
+/// Most rooms with reflections in one picture, as in `light.wgsl`.
+pub(crate) const MAX_ROOMS: usize = 8;
+/// Pixels of a side of what a room sees to each side, and of the square that joins them, as in
+/// `reflections.wgsl`.
+pub(crate) const SIDE: u32 = 256;
+/// Sizes of the square, for a mirror and for each roughness, as in `reflections.wgsl`.
+const LEVELS: u32 = 6;
+pub(crate) const FACES: u32 = 6;
+
+/// The rooms of a picture: when there are too many, the nearest to `eye`. The smallest goes first,
+/// because one may be inside another.
+pub(crate) fn rooms_of(rooms: &[Item], eye: Vec3) -> Vec<Item> {
+    let distance =
+        |it: &Item| Vec3::from(it.position).distance(eye) - Vec3::from(it.size).length() / 2.0;
+    let volume = |it: &Item| it.size.iter().product::<f32>();
+    let mut rooms = rooms.to_vec();
+    rooms.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+    rooms.truncate(MAX_ROOMS);
+    let place = |it: &Item| it.position.map(f32::to_bits);
+    rooms.sort_by(|a, b| volume(a).total_cmp(&volume(b)).then_with(|| place(a).cmp(&place(b))));
+    rooms
+}
+
+/// The shader's `rooms`.
+pub(crate) fn room_bytes(rooms: &[Item]) -> Vec<u8> {
+    let mut numbers = Vec::new();
+    for room in rooms {
+        let middle = Vec3::from(room.position);
+        let turn = Mat3::from_quat(Quat::from_array(room.rotation));
+        for (axis, side) in [turn.x_axis, turn.y_axis, turn.z_axis].into_iter().zip(room.size) {
+            let row = axis * (2.0 / side);
+            numbers.extend(row.extend(-row.dot(middle)).to_array());
+        }
+        numbers.extend(middle.extend(0.0).to_array());
+    }
+    numbers.resize(MAX_ROOMS.saturating_mul(16), 0.0);
+    to_bytes(&numbers)
+}
+
+/// What the middle of a room sees to each side, in the order of a cube. A cube has its scene in a
+/// mirror, so the first axis goes the other way.
+pub(crate) fn faces_of(room: &Item) -> [Mat4; FACES as usize] {
+    let turns = [
+        (Vec3::NEG_X, Vec3::Y),
+        (Vec3::X, Vec3::Y),
+        (Vec3::Y, Vec3::NEG_Z),
+        (Vec3::NEG_Y, Vec3::Z),
+        (Vec3::Z, Vec3::Y),
+        (Vec3::NEG_Z, Vec3::Y),
+    ];
+    let near = NEAR_METRES;
+    let projection = directx::frustum(-near, near, -near, near, near, FAR_METRES);
+    turns.map(|(forward, up)| {
+        projection.mul_mat4(&view::look_to_mat4(room.position.into(), forward, up))
+    })
+}
+
+/// A camera that sees the whole room, for the shadows of the sun in it.
+pub(crate) fn camera_around(room: &Item) -> Camera {
+    let across = Vec3::from(room.size).length();
+    let middle = Vec3::from(room.position);
+    Camera {
+        position: (middle + Vec3::Z * (across / 2.0 + NEAR_METRES)).into(),
+        target: room.position,
+        projection: Projection::Orthographic { height: across },
+    }
+}
+
+/// Where the reflections of all the rooms are drawn and kept.
+pub(crate) struct Reflections {
+    finest: wgpu::RenderPipeline,
+    rougher: wgpu::RenderPipeline,
+    smoothing: wgpu::Sampler,
+    /// Made when a scene first has them.
+    textures: OnceCell<Textures>,
+    /// What each room shows, by its place in the texture.
+    marks: RefCell<BTreeMap<u32, u64>>,
+}
+
+struct Textures {
+    kept: wgpu::Texture,
+    sides: wgpu::Texture,
+    depth: wgpu::TextureView,
+}
+
+impl Reflections {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let shader = Stage::compile(device, "reflections", include_str!("reflections.wgsl"));
+        let pipeline = |entry_point| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry_point),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry_point),
+                    compilation_options: Default::default(),
+                    targets: &[Some(LIGHT.into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        Self {
+            finest: pipeline("finest"),
+            rougher: pipeline("rougher"),
+            smoothing: create_sampler(device),
+            textures: OnceCell::new(),
+            marks: RefCell::default(),
+        }
+    }
+
+    pub(crate) fn forget(&self) {
+        self.marks.borrow_mut().clear();
+    }
+
+    /// Whether the texture does not have what a room shows yet. Then the caller must draw it.
+    pub(crate) fn has_changed(&self, room: u32, mark: u64) -> bool {
+        self.marks.borrow_mut().insert(room, mark) != Some(mark)
+    }
+
+    fn textures(&self, device: &wgpu::Device) -> &Textures {
+        self.textures.get_or_init(|| {
+            let layers = u32::try_from(MAX_ROOMS).unwrap_or(1);
+            let depth = create_layers(device, DEPTH, (SIDE, 1, 1));
+            Textures {
+                kept: create_layers(device, LIGHT, (SIDE, layers, LEVELS)),
+                sides: create_layers(device, LIGHT, (SIDE, FACES, 1)),
+                depth: depth.create_view(&Default::default()),
+            }
+        })
+    }
+
+    /// All of them, for the shaders.
+    pub(crate) fn view(&self, device: &wgpu::Device) -> wgpu::TextureView {
+        view_of_all(&self.textures(device).kept)
+    }
+
+    /// Where to draw what a room sees to a side, and its depth.
+    pub(crate) fn side(
+        &self,
+        device: &wgpu::Device,
+        face: u32,
+    ) -> (wgpu::TextureView, &wgpu::TextureView) {
+        let textures = self.textures(device);
+        (view_of_one(&textures.sides, face, 0), &textures.depth)
+    }
+
+    /// Joins the six sides in the texture of the room, for every roughness.
+    pub(crate) fn join(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        room: u32,
+    ) {
+        let Textures { kept, sides, .. } = self.textures(device);
+        let sides = sides.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        for level in 0..LEVELS {
+            let (pipeline, binding, source) = match level.checked_sub(1) {
+                None => (&self.finest, 0, &sides),
+                Some(finer) => (&self.rougher, 1, &view_of_one(kept, room, finer)),
+            };
+            let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("reflections"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.smoothing),
+                    },
+                ],
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("reflections"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view_of_one(kept, room, level),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &bindings, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+
+pub(crate) fn create_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("reflections"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    })
+}
+
+/// Takes the place of the reflections when there are none, and while they are drawn.
+pub(crate) fn no_reflections(device: &wgpu::Device) -> wgpu::TextureView {
+    view_of_all(&create_layers(device, LIGHT, (1, 1, 1)))
+}
+
+fn create_layers(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    (side, layers, levels): (u32, u32, u32),
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("reflections"),
+        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: layers },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+fn view_of_all(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
+}
+
+fn view_of_one(texture: &wgpu::Texture, layer: u32, level: u32) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2),
+        base_array_layer: layer,
+        array_layer_count: Some(1),
+        base_mip_level: level,
+        mip_level_count: Some(1),
+        ..Default::default()
+    })
+}

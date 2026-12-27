@@ -58,7 +58,7 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Other lights (done) | Lists of up to 128 lights for each tile of 32 x 32 pixels, made in the processor; shadows in a shared atlas | The plan of HypeHype before its random choice of lights, which is in step 3; it needs no compute shader, slow on common phones [1] |
 | Contact shade (done) | GTAO at half resolution [21] | Replaces part of the light that is not baked [1] |
 | Sky (done) | Three colours, and the sun, computed for each direction and width of reflection. The share that reaches the eye is the fit of Brian Karis for phones [20] | No textures to prepare, and the rules can change it in each tick |
-| Reflections | Surroundings drawn when the level loads, in octahedral maps | One pass instead of six [1] |
+| Reflections (done) | What is seen from the middle of each room that asks for it, in octahedral maps of 256 pixels a side with five rougher copies, drawn again only when something in it changes | Nothing to prepare, and one picture alone is already right. What is reflected is moved to the walls of the box of the room, so that it is in its place |
 | Animation (done) | Bones, computed in the vertex shader | Works everywhere |
 | Final image (done, except colour) | Bloom by mipmaps, exposure, one tone curve and colour, joined in one pass | Fewer trips to memory [1]. The glow halves the light up to 6 times with 13 samples and adds it back smoothed [17]. The curve is PBR Neutral, by Khronos, which keeps the colours that the agent wrote [18] |
 | Particles (done) | The place of each one is computed from the tick, a number of its entity and its own number | Nothing to keep or save: `capture` shows any tick, and it is the same everywhere. The rules never read them |

@@ -66,6 +66,9 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         if let Some(lamp) = body.lamp.clone() {
             frame.lamps.push(PlacedLamp { lamp, item });
         }
+        if body.reflections {
+            frame.rooms.push(item);
+        }
         if let Some(emitter) = body.emitter.clone() {
             // FNV-1a of the name.
             let seed = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
@@ -79,7 +82,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {
             frame.maps.push(PlacedMap { map, item });
-        } else if body.emitter.is_none() && body.lamp.is_none() {
+        } else if body.emitter.is_none() && body.lamp.is_none() && !body.reflections {
             frame.items.push(item);
         }
     }
