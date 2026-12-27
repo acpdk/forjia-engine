@@ -94,7 +94,8 @@ impl<S: Serialize> World<S> {
         let bodies = scene.entities.iter().map(|entity| (entity.id.clone(), Body::from(entity)));
         let mut bodies = bodies.collect();
         let physics = scene.physics.as_ref();
-        let physics = physics.map(|physics| Physics::new(physics, &mut solids_of(&mut bodies)));
+        let physics = physics
+            .map(|physics| Physics::new(physics, scene.maps.clone(), &mut solids_of(&mut bodies)));
         Self {
             tick: 0,
             bodies,
@@ -210,6 +211,7 @@ fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
             id,
             settings: body.physics.as_ref()?,
             shape: body.shape,
+            map: body.map.as_deref(),
             size: body.size,
             position: &mut body.position,
             rotation: &mut body.rotation,

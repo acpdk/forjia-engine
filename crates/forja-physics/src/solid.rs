@@ -1,4 +1,4 @@
-use forja_schema::{EntityPhysics, Shape};
+use forja_schema::{EntityPhysics, Shape, TileMap};
 use glam::{Quat, Vec3};
 use serde::Serialize;
 
@@ -8,8 +8,10 @@ pub struct Solid<'a> {
     pub id: &'a str,
     /// How it collides.
     pub settings: &'a EntityPhysics,
-    /// What it collides with.
+    /// What it collides with, unless it has a map.
     pub shape: Shape,
+    /// Name of the tile map it collides with instead.
+    pub map: Option<&'a str>,
     /// Full width, height and depth, in metres.
     pub size: Vec3,
     /// Centre, in metres.
@@ -68,8 +70,11 @@ impl Solid<'_> {
     }
 
     /// The limits of a scene, for what the rules change during the game.
-    pub(crate) fn assert_collides(&self) {
-        let found = self.settings.mistakes(self.id, self.shape, self.size.to_array());
+    pub(crate) fn assert_collides(&self, map: Option<&TileMap>) {
+        if let (Some(name), None) = (self.map, map) {
+            panic!("the rules broke {}.map: the scene has no map `{name}`", self.id);
+        }
+        let found = self.settings.mistakes(self.id, self.shape, self.size.to_array(), map);
         if let Some(first) = found.first() {
             assert!(found.is_empty(), "the rules broke {}: {}", first.path, first.message);
         }

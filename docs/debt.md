@@ -36,7 +36,6 @@
 | E34 | A slow device cannot lower the resolution of the picture | Nothing needs it with these scenes | Medium | 0.3 |
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
 | E36 | A sound list can name a `.flac` file outside its folder, with `../` or a link | Models already refuse it; the shared check is missing. The file is only decoded and played | Low | 0.2 |
-| E37 | The tiles of a map do not collide: the physics see its entity as one box | The physics have boxes, balls and capsules only; rules can read the tiles | Medium | 0.3 |
 | E38 | The only light of a scene is the sun: there are no lamps, and more than one light is not possible | The sun covers the levels there are | Medium | 0.3 |
 | E41 | The shadow of something much closer to the sun than what receives it is as sharp as a near one, and its edge has steps when the camera is very close | The maps have 1024 pixels a side, which fits in phones | Low | 0.3 |
 | E42 | The fog has one colour: the sun does not light it, it makes no rays of light, and the background is not covered. Smooth changes of colour show faint bands | One exact sum for each pixel, with no more passes; the grid of cells is in the advanced level | Low | 0.3 |
@@ -52,3 +51,5 @@
 | E45 | Loops were only heard as numbers in tests: no recording of a real engine was tried | None in the repository | Medium | When a game needs it |
 | E46 | Between two layers of a loop the volume can drop or rise by several decibels, depending on when each started | Both have the same height there, so their waves add or cancel; the recordings are not kept in step | Medium | 0.3 |
 | E50 | An Android package copies its files each time it starts, keeps them twice, and is signed for tests, not in the format of the Play store | The engine reads files, not packages, and nothing is published yet | Medium | 0.3 |
+| E60 | Something `fast` may trip on the wall of a map that changes thickness in every row above about 50 tiles per second, and in 3D a few shots enter a tile: 2 of 574 at 150 metres per second and 7 at 400, with tiles of one metre. Above 20 metres per second, what is pushed against such a wall without friction falls up to a tenth slower | Rapier foresees and sweeps against each box of a map on its own. Loose boxes let more shots in: 5 and 12 | Low | When a game needs it |
+| E61 | Rules can add entities with a map, and more things inside maps, beyond the limits that `check` gives a scene | Counting them in every tick costs time | Low | 0.3 |

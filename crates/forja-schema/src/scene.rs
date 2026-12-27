@@ -172,7 +172,7 @@ pub struct Entity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite: Option<Sprite>,
     /// Name of the tile map to draw instead of the shape, from `maps`. It fills `size` as a sprite
-    /// does.
+    /// does. With `physics` its tiles collide; draw what only decorates with another map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
     /// Particles that come out of its box. Its model, sprite or map is drawn too, but not its
