@@ -9,6 +9,7 @@ mod diagnostic;
 mod effects;
 mod forces;
 mod input;
+mod movement;
 mod parse;
 mod physics;
 mod scene;
@@ -29,6 +30,7 @@ pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
     PHYSICS_WORK,
 };
+pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene, parse_sounds};
 pub use physics::{
     EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY, MAX_OVERLAPS,

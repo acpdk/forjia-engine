@@ -8,6 +8,9 @@
 
 mod art;
 mod commands;
+#[cfg(test)]
+#[path = "../../forja-assets/tests/common/mod.rs"]
+mod common;
 mod envelope;
 mod files;
 mod listen;

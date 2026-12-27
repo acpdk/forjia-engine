@@ -480,6 +480,7 @@ dependencies = [
  "glam 0.34.3",
  "pollster",
  "raw-window-handle",
+ "serde_json",
  "wgpu",
 ]
 

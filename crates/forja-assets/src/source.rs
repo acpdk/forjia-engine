@@ -48,7 +48,7 @@ impl Source {
         if number(DESCRIPTION_LENGTH).is_none_or(|length| length > MAX_DESCRIPTION_BYTES) {
             return Err(AssetError::new(
                 format!("its description takes more than {MAX_DESCRIPTION_BYTES} bytes"),
-                "Export it with fewer separate parts and without animations.",
+                "Export it with fewer separate parts or fewer animations.",
             ));
         }
         let gltf::Gltf { document, blob } =
@@ -141,10 +141,17 @@ fn check_references(root: &Root) -> Result<(), AssetError> {
         limits.as_ref().is_none_or(|it| it.as_array().is_some_and(|it| it.len() <= MAX_LIMITS))
     };
     let has_limits = root.accessors.iter().all(|it| is_short(&it.min) && is_short(&it.max));
-    if has_positions && has_images && has_limits {
+    let mut channels = root.animations.iter().flat_map(|animation| &animation.channels);
+    let has_targets = channels.all(|channel| {
+        let target = &channel.target;
+        target.node.value() < root.nodes.len() && matches!(target.path, Checked::Valid(_))
+    });
+    if has_positions && has_images && has_limits && has_targets {
         return Ok(());
     }
-    Err(AssetError::broken("a mesh or an image names data that does not exist or is wrong"))
+    Err(AssetError::broken(
+        "a mesh, an image or an animation names something that does not exist or is wrong",
+    ))
 }
 
 /// Says what is wrong without repeating the text of the file, because an agent will read it.
