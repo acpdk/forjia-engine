@@ -26,6 +26,7 @@
 | An audio file that cannot be played is reported with its place | `a_file_that_cannot_be_played_is_reported_with_its_place`, `says_what_is_wrong_with_each_sound` |
 | `play` goes on without speakers and says so | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |
+| A game that is minimized or hidden stops, and goes on where it was (exception: E32) | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
 | A damaged or hostile model never stops the program | `random_damage_never_panics`, `absurd_values_never_panic`, `refuses_damaged_data`, `a_wrong_length_in_the_header_is_damage`, `numbers_beyond_their_range_are_limited`, `reads_grey_and_jpeg_textures_and_refuses_the_rest` |
@@ -43,5 +44,5 @@
 | A mistake in a sprite, a map or their images is reported with its place | `says_where_each_mistake_of_a_sprite_or_a_map_is`, `says_which_image_is_wrong_and_why`, `warns_of_images_whose_pixels_do_not_fit_the_picture` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
-Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; a real graphics card and equal pictures on two systems (E2); phones (E31); a window on Windows and macOS (E32); final builds outside Linux x86-64 (E35);
+Not tested: that sound and forces stop while the game is hidden; a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; a real graphics card and equal pictures on two systems (E2); phones (E31); a window on Windows, macOS and Wayland (E32); final builds outside Linux x86-64 (E35);
 a value read from the computer and kept while the program runs (E6).

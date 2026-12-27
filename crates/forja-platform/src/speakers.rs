@@ -76,6 +76,16 @@ impl Speakers {
     }
 }
 
+impl Playback {
+    /// Stops the sound where it is, or goes on from there.
+    ///
+    /// # Errors
+    /// When the device refuses.
+    pub fn set_paused(&self, is_paused: bool) -> Result<(), PlatformError> {
+        if is_paused { self.stream.pause() } else { self.stream.resume() }.map_err(failure)
+    }
+}
+
 impl Drop for Playback {
     /// The sdl3 crate frees the callback before it closes the stream, so the sound thread could
     /// still be using it. Pausing waits for that thread and keeps it out; if it fails, the stream

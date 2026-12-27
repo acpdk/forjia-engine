@@ -18,7 +18,7 @@ use crate::files::read_sounds;
 /// The speakers, or why there is no sound. A game without sound goes on.
 pub(crate) enum LiveSound {
     Silent { reason: Option<String> },
-    Playing { mixer: Box<Mixer>, output: SoundOutput, work: Arc<Work>, _playback: Playback },
+    Playing { mixer: Box<Mixer>, output: SoundOutput, work: Arc<Work>, playback: Playback },
 }
 
 /// How long the thread of the speakers takes to mix.
@@ -54,7 +54,7 @@ impl LiveSound {
         });
         Ok(match started {
             Ok((playback, output)) => {
-                Self::Playing { mixer: Box::new(mixer), output, work, _playback: playback }
+                Self::Playing { mixer: Box::new(mixer), output, work, playback }
             }
             Err(error) => without(error),
         })
@@ -64,6 +64,14 @@ impl LiveSound {
     pub(crate) fn play_events<S: Serialize>(&mut self, world: &World<S>) {
         if let Self::Playing { mixer, .. } = self {
             play_new_events(mixer, world);
+        }
+    }
+
+    /// Stops the sound where it is, or goes on from there. A device that refuses changes nothing
+    /// else in the game.
+    pub(crate) fn set_paused(&self, is_paused: bool) {
+        if let Self::Playing { playback, .. } = self {
+            _ = playback.set_paused(is_paused);
         }
     }
 
