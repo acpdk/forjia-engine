@@ -13,6 +13,7 @@ struct View {
     sun_color: vec4f,
     // The light from all sides, and 1 when the sky takes its place.
     ambient: vec4f,
+    // The last numbers of these are 1 when there are lamps, and when there is contact shade.
     sky_top: vec4f,
     sky_horizon: vec4f,
     sky_ground: vec4f,
@@ -107,8 +108,8 @@ fn metres_away(depth: f32) -> f32 {
 
 // It has half the pixels of the picture, so it joins the four around that are as far as this one.
 fn contact_at(pixel: vec4f) -> f32 {
+    if view.sky_horizon.w == 0 { return 1.0; }
     let size = vec2i(textureDimensions(contact));
-    if size.x == 1 { return 1.0; }
     let away = metres_away(pixel.z);
     let at = pixel.xy / 2 - 0.5;
     let part = fract(at);
@@ -202,6 +203,7 @@ fn next_lamp(left: ptr<function, vec4u>) -> u32 {
 }
 
 fn lamps_near(pixel: vec4f) -> vec4u {
+    if view.sky_top.w == 0 { return vec4u(0); }
     return textureLoad(lamp_tiles, vec2u(pixel.xy) / LAMP_TILE, 0);
 }
 

@@ -196,7 +196,7 @@ impl Views {
         contact: Option<&wgpu::TextureView>,
     ) -> Prepared {
         let bytes = |matrix: Mat4, has_grid, maps: &[ShadowMap]| {
-            view_bytes(matrix, camera, has_grid, frame, maps)
+            view_bytes(matrix, camera, (has_grid, contact.is_some()), frame, maps)
         };
         let shadows = maps.map_or(&self.no_shadows, |_| self.shadows(device));
         let maps = maps.map_or(&[][..], |maps| &maps[..]);
@@ -296,8 +296,8 @@ const NEARLY_HIDDEN: f32 = 3.0;
 fn view_bytes(
     matrix: Mat4,
     camera: &Camera,
-    has_grid: bool,
-    Frame { sun, sky, fog, background, .. }: &Frame,
+    (has_grid, has_contact): (bool, bool),
+    Frame { sun, sky, fog, background, lamps, .. }: &Frame,
     maps: &[ShadowMap],
 ) -> Vec<u8> {
     let direction = Vec3::from(sun.direction).normalize_or_zero();
@@ -313,8 +313,9 @@ fn view_bytes(
     numbers.extend(direction.extend(f32::from(u8::from(has_grid))).to_array());
     numbers.extend(color.extend(maps.len() as f32).to_array());
     numbers.extend(ambient.extend(f32::from(u8::from(sky.is_some()))).to_array());
-    for light in sky.as_ref().map_or([[0.0; 3]; 3], |sky| [sky.top, sky.horizon, sky.ground]) {
-        numbers.extend(Vec3::from(light).extend(0.0).to_array());
+    let colors = sky.as_ref().map_or([[0.0; 3]; 3], |sky| [sky.top, sky.horizon, sky.ground]);
+    for (color, is_used) in colors.into_iter().zip([!lamps.is_empty(), has_contact, false]) {
+        numbers.extend(Vec3::from(color).extend(f32::from(u8::from(is_used))).to_array());
     }
     let map = |index| maps.get(index);
     numbers.extend(
