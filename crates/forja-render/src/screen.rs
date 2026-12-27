@@ -1,8 +1,9 @@
+use forja_schema::TouchMark;
 use wgpu::TextureFormat;
-
 use wgpu::util::DeviceExt;
 
 use crate::error::gpu;
+use crate::marks::Marks;
 use crate::painter::{COLOR, Painter};
 use crate::{Frame, RenderError};
 
@@ -27,6 +28,7 @@ pub(crate) struct Enlarger {
 /// Draws pictures in a window.
 pub(crate) struct Screen {
     enlarger: Enlarger,
+    marks: Marks,
     /// The last picture. The next one uses it again if it has the same size.
     picture: wgpu::Texture,
 }
@@ -139,7 +141,12 @@ impl Screen {
         window_format: TextureFormat,
     ) -> Result<Self, RenderError> {
         let enlarger = Enlarger::new(&painter.device, window_format)?;
-        Ok(Self { enlarger, picture: painter.create_picture(1, 1) })
+        let scope = painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let marks = Marks::new(&painter.device, window_format);
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(gpu(error));
+        }
+        Ok(Self { enlarger, marks, picture: painter.create_picture(1, 1) })
     }
 
     pub(crate) fn show(
@@ -147,6 +154,7 @@ impl Screen {
         painter: &Painter,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
+        marks: &[TouchMark],
         window: &wgpu::Texture,
     ) {
         let (width, height) = painter.picture_size((window.width(), window.height()));
@@ -155,6 +163,7 @@ impl Screen {
         }
         painter.draw(encoder, frame, &self.picture);
         self.enlarger.copy(&painter.device, encoder, &self.picture, window);
+        self.marks.draw(&painter.device, encoder, marks, window);
     }
 }
 

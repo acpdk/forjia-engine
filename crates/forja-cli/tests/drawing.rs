@@ -26,7 +26,7 @@ fn drawing_goes_on_after_the_window_is_given_again() {
     let camera = Camera { position: [0.0, 0.0, 1.0], target: [0.0; 3], projection };
     let frame = Frame::new(camera, [0.5; 3]);
     for _ in 0..3 {
-        assert!(renderer.show(&frame, SIZE).unwrap());
+        assert!(renderer.show(&frame, &[], SIZE).unwrap());
         renderer.move_to(window.clone());
     }
 }

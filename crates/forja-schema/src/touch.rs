@@ -52,6 +52,19 @@ pub enum Corner {
     BottomRight,
 }
 
+/// How a touch area looks now, in pixels of the window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TouchMark {
+    /// Its centre, from the upper left corner.
+    pub centre: [f32; 2],
+    /// Its radius.
+    pub radius: f32,
+    /// Where a stick is, from -1 to 1 to the right and down. Nothing for a button.
+    pub knob: Option<[f32; 2]>,
+    /// Whether a finger holds it.
+    pub is_held: bool,
+}
+
 impl TouchKind {
     /// The names of the controls of an area called `name`, without `touch:`.
     pub fn controls(self, name: &str) -> Vec<String> {

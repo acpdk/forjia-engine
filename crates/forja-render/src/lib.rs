@@ -13,6 +13,7 @@ mod items;
 mod kept;
 mod lamp_shadows;
 mod lamps;
+mod marks;
 mod material;
 mod mipmaps;
 mod models;
