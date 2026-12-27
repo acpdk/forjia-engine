@@ -7,12 +7,14 @@ use sdl3::event::{Event, WindowEvent};
 use sdl3::joystick::{HatState, JoystickId};
 use sdl3::keyboard::Scancode;
 use sdl3::mouse::MouseWheelDirection;
+use sdl3::rect::Rect;
 use sdl3::video::{Window, WindowFlags};
 use sdl3::{EventPump, Sdl};
 
 use crate::device::{Device, OpenDevice, Subsystems};
 use crate::state::KEYBOARD_AND_MOUSE;
-use crate::{Control, ControlState, Speakers, SurfaceHandle};
+use crate::touch::Screen;
+use crate::{Control, ControlState, Speakers, SurfaceHandle, TouchPad};
 
 /// Set before SDL starts. The user can still change any of SDL's settings with an environment
 /// variable of the same name, such as `SDL_JOYSTICK_WHEEL_DEVICES`.
@@ -55,6 +57,7 @@ pub struct Platform {
     devices: BTreeMap<u32, OpenDevice>,
     subsystems: Subsystems,
     controls: ControlState,
+    touch: TouchPad,
     window: Option<&'static Window>,
     close_on_escape: bool,
     is_closing: bool,
@@ -95,6 +98,7 @@ impl Platform {
             sdl,
             devices: BTreeMap::new(),
             controls: ControlState::default(),
+            touch: TouchPad::default(),
             window: None,
             close_on_escape: false,
             is_closing: false,
@@ -128,6 +132,15 @@ impl Platform {
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
         SurfaceHandle::new(window).map_err(failure)
+    }
+
+    /// Puts these buttons and sticks on the touch screens. Until then a finger does nothing.
+    pub fn use_touch(&mut self, touch: TouchPad) {
+        // SDL also makes a finger move the mouse. A game with its own areas would then press
+        // `mouse:left` with every stick; one without them can still be tapped.
+        sdl3::hint::set("SDL_TOUCH_MOUSE_EVENTS", if touch.is_empty() { "1" } else { "0" });
+        self.touch.lift_all(&mut self.controls);
+        self.touch = touch;
     }
 
     /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time if the system
@@ -203,6 +216,7 @@ impl Platform {
                 self.has_focus = false;
                 // SDL releases the keys, but not the mouse buttons let go over another window.
                 self.controls.remove_device(KEYBOARD_AND_MOUSE);
+                self.touch.lift_all(&mut self.controls);
             }
             Event::Window { win_event: WindowEvent::FocusGained, .. } => self.has_focus = true,
             Event::Quit { .. } => self.is_closing = true,
@@ -227,7 +241,28 @@ impl Platform {
             Event::GamepadAxisMotion { which, axis, value, .. } => {
                 self.controls.place(which.raw(), Control::gamepad_axis(axis), unit(value));
             }
+            Event::FingerDown { .. }
+            | Event::FingerMotion { .. }
+            | Event::FingerUp { .. }
+            | Event::FingerCanceled { .. } => self.handle_finger(&event),
             other => self.handle_mouse_or_joystick(&other),
+        }
+    }
+
+    fn handle_finger(&mut self, event: &Event) {
+        let screen = self.window.map_or(Screen::WHOLE, touch_screen);
+        match *event {
+            Event::FingerDown { touch_id, finger_id, x, y, .. } => {
+                self.touch.land((touch_id, finger_id), [x, y], screen, &mut self.controls);
+            }
+            Event::FingerMotion { touch_id, finger_id, x, y, .. } => {
+                self.touch.slide((touch_id, finger_id), [x, y], screen, &mut self.controls);
+            }
+            Event::FingerUp { touch_id, finger_id, .. }
+            | Event::FingerCanceled { touch_id, finger_id, .. } => {
+                self.touch.lift((touch_id, finger_id), &mut self.controls);
+            }
+            _ => {}
         }
     }
 
@@ -292,6 +327,17 @@ impl Platform {
         if let Some(control) = Control::mouse_button(number) {
             self.controls.press(KEYBOARD_AND_MOUSE, control, is_down);
         }
+    }
+}
+
+/// The whole window when the system does not say which part is free.
+fn touch_screen(window: &'static Window) -> Screen {
+    let (width, height) = window.size();
+    let safe = window.safe_area().unwrap_or_else(|_| Rect::new(0, 0, width, height));
+    Screen {
+        size: [width as f32, height as f32],
+        safe_from: [safe.x() as f32, safe.y() as f32],
+        safe_size: [safe.width() as f32, safe.height() as f32],
     }
 }
 

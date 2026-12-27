@@ -12,6 +12,7 @@ mod physics;
 mod scene;
 mod shape;
 mod sounds;
+mod touch;
 mod unique;
 
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
@@ -35,6 +36,7 @@ pub use sounds::{
     Fade, MAX_CUES, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB, SOUND_FIX, SOUND_RATE,
     SoundCue, Sounds,
 };
+pub use touch::{Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind};
 
 /// Version of the scene and input log formats this engine reads.
 pub const FORMAT_VERSION: u32 = 1;

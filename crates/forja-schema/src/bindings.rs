@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::input::{Controls, check_names};
 use crate::scene::check_format;
+use crate::touch::check_touch;
 use crate::unique::unique_names;
-use crate::{Diagnostic, MAX_AXIS};
+use crate::{Diagnostic, MAX_AXIS, TouchArea};
 
-const DEVICES: [&str; 5] = ["key", "mouse", "gamepad", "wheel", "joystick"];
+const DEVICES: [&str; 6] = ["key", "mouse", "gamepad", "wheel", "joystick", "touch"];
 /// Most controls in one file; each is looked up in every tick.
 pub const MAX_CONTROLS: usize = 1_000;
 
@@ -27,9 +28,11 @@ const MAX_DEADZONE: f32 = 0.95;
 /// - `wheel:` for steering wheels and `joystick:` for any device that is not a gamepad, wheels
 ///   included, with `button_0`, `hat_0_up` or, as an axis, `axis_0`. The numbers depend on the
 ///   model; the `devices` command shows them.
+/// - `touch:` and the name of an area of `touch`: `touch:jump` for a button; as an axis
+///   `touch:move.x` and `touch:move.y` for a stick.
 ///
 /// An axis also works as an action with `+` or `-` before its name: `gamepad:-leftx`.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Bindings {
     /// Format version; this engine reads 1.
@@ -40,6 +43,13 @@ pub struct Bindings {
     /// For each axis of the game, the controls that move it; the one furthest from rest decides.
     #[serde(default, deserialize_with = "unique_names")]
     pub axes: BTreeMap<String, Vec<AxisBinding>>,
+    /// Buttons and sticks on a touch screen, by name.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub touch: BTreeMap<String, TouchArea>,
 }
 
 /// One way to move an axis.
@@ -167,11 +177,13 @@ impl Bindings {
         for name in &controls.axes {
             check_bound("axes", name, self.axes.get(*name).map(Vec::len), &mut found);
         }
-        for (path, control) in self.controls() {
+        let used = self.controls();
+        for (path, control) in &used {
             if !control.split_once(':').is_some_and(|(device, _)| DEVICES.contains(&device)) {
-                found.push(unknown_control(&path, control));
+                found.push(unknown_control(path, control));
             }
         }
+        check_touch(&self.touch, &used, &mut found);
         for (name, list) in &self.axes {
             for (index, binding) in list.iter().enumerate() {
                 binding.validate(&format!("axes.{name}[{index}]"), &mut found);

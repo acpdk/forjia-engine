@@ -5,7 +5,7 @@ use forja_schema::{
 use sdl3::keyboard::Scancode;
 
 use crate::control::Shape;
-use crate::{Control, ControlState};
+use crate::{Control, ControlState, TouchPad};
 
 /// How far a stick must go to hold an action, from 0 to 1.
 const HOLD_THRESHOLD: f32 = 0.5;
@@ -15,6 +15,7 @@ const HOLD_THRESHOLD: f32 = 0.5;
 pub struct ControlMap {
     actions: Vec<(String, Vec<Hold>)>,
     axes: Vec<(String, Vec<AxisSource>)>,
+    touch: TouchPad,
 }
 
 /// What holds an action.
@@ -61,7 +62,13 @@ impl ControlMap {
         });
         let axes = axes.collect();
         limit(&mut found);
-        if found.is_empty() { Ok(Self { actions, axes }) } else { Err(found) }
+        let touch = TouchPad::new(&bindings.touch);
+        if found.is_empty() { Ok(Self { actions, axes, touch }) } else { Err(found) }
+    }
+
+    /// The buttons and sticks for a touch screen.
+    pub fn touch_pad(&self) -> TouchPad {
+        self.touch.clone()
     }
 
     /// Whether the game follows the movement of the mouse, so that the window should capture it.

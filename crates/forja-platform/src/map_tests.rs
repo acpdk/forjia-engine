@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use super::*;
 use crate::state::KEYBOARD_AND_MOUSE;
 
@@ -13,12 +11,12 @@ fn control(name: &str) -> Control {
 fn holding(controls: &[&str]) -> ControlMap {
     let list = controls.iter().map(ToString::to_string).collect();
     let actions = [("go".to_string(), list)].into();
-    ControlMap::new(&Bindings { format: 1, actions, axes: BTreeMap::new() }).unwrap()
+    ControlMap::new(&Bindings { format: 1, actions, ..Bindings::default() }).unwrap()
 }
 
 fn moving(bindings: Vec<AxisBinding>) -> ControlMap {
     let axes = [("turn".to_string(), bindings)].into();
-    ControlMap::new(&Bindings { format: 1, actions: BTreeMap::new(), axes }).unwrap()
+    ControlMap::new(&Bindings { format: 1, axes, ..Bindings::default() }).unwrap()
 }
 
 fn analog(source: &str, invert: bool, pedal: bool, deadzone: f32, scale: f32) -> AxisBinding {
@@ -125,13 +123,14 @@ fn says_which_controls_do_not_exist() {
         [("go".to_string(), vec!["key:nothing".to_string(), "gamepad:leftx".to_string()])];
     let pair = AxisBinding::Pair { negative: "key:a".into(), positive: "key:-".into() };
     let axes = [("turn".to_string(), vec![analog("key:a", false, false, 0.0, 1.0), pair])];
-    let bindings = Bindings { format: 1, actions: actions.into(), axes: axes.into() };
+    let bindings =
+        Bindings { format: 1, actions: actions.into(), axes: axes.into(), ..Bindings::default() };
     let found = ControlMap::new(&bindings).unwrap_err();
     let paths: Vec<_> = found.iter().map(|found| found.path.as_str()).collect();
     assert_eq!(paths, ["actions.go[0]", "actions.go[1]", "axes.turn[0]"]);
 
     let actions = [("go".to_string(), vec!["key:nothing".to_string(); 60])].into();
-    let bindings = Bindings { format: 1, actions, axes: BTreeMap::new() };
+    let bindings = Bindings { format: 1, actions, ..Bindings::default() };
     assert_eq!(ControlMap::new(&bindings).unwrap_err().len(), forja_schema::MAX_DIAGNOSTICS + 1);
 }
 
