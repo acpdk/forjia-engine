@@ -1,0 +1,20 @@
+[package]
+name = "forja-audio"
+description = "Decodes and mixes the sounds of a game; the only crate that uses Kira"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forja-schema.workspace = true
+kira.workspace = true
+rubato.workspace = true
+
+[dev-dependencies]
+assert_no_alloc.workspace = true
+hound.workspace = true

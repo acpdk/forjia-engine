@@ -12,7 +12,7 @@ use sdl3::{EventPump, Sdl};
 
 use crate::device::{Device, OpenDevice, Subsystems};
 use crate::state::KEYBOARD_AND_MOUSE;
-use crate::{Control, ControlState, SurfaceHandle};
+use crate::{Control, ControlState, Speakers, SurfaceHandle};
 
 /// Set before SDL starts. The user can still change any of SDL's settings with an environment
 /// variable of the same name, such as `SDL_JOYSTICK_WHEEL_DEVICES`.
@@ -115,6 +115,15 @@ impl Platform {
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
         SurfaceHandle::new(window).map_err(failure)
+    }
+
+    /// Finds the default speakers, which prepare `buffer_frames` of sound at a time if the system
+    /// allows it.
+    ///
+    /// # Errors
+    /// When the computer has none.
+    pub fn speakers(&self, buffer_frames: u32) -> Result<Speakers, PlatformError> {
+        Speakers::find(&self.sdl, buffer_frames)
     }
 
     /// Width and height of the window in pixels, or 0 without one.
@@ -267,6 +276,6 @@ fn sides(state: HatState) -> [bool; 4] {
     [1, 2, 4, 8].map(|side| bits & side != 0)
 }
 
-fn failure(error: impl fmt::Display) -> PlatformError {
+pub(crate) fn failure(error: impl fmt::Display) -> PlatformError {
     PlatformError(error.to_string())
 }

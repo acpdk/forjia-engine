@@ -43,7 +43,7 @@ pub struct Body {
 }
 
 /// Something the rules report, so that a reader knows why the state changed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Event {
     /// The tick that shows its result: `capture` it to see what happened.
     pub tick: u64,
@@ -51,6 +51,8 @@ pub struct Event {
     pub kind: &'static str,
     /// The entity it happened to.
     pub entity: String,
+    /// Where the entity was, in metres; nothing when it no longer existed.
+    pub position: Option<Vec3>,
 }
 
 impl<S: Serialize> World<S> {
@@ -97,9 +99,15 @@ impl<S: Serialize> World<S> {
         self.tick = self.tick.saturating_add(1);
     }
 
-    /// Reports that something happened to `entity`.
+    /// Reports that something happened to `entity`. Report it before removing the entity, so that
+    /// the event, and its sound, have a place.
     pub fn emit(&mut self, kind: &'static str, entity: &str) {
-        let event = Event { tick: self.tick.saturating_add(1), kind, entity: entity.to_string() };
+        let event = Event {
+            tick: self.tick.saturating_add(1),
+            kind,
+            entity: entity.to_string(),
+            position: self.bodies.get(entity).map(|body| body.position),
+        };
         let mut hash = Fnv1a(self.events_hash);
         for bytes in [&event.tick.to_le_bytes()[..], kind.as_bytes(), &[0], entity.as_bytes(), &[0]]
         {
@@ -116,6 +124,12 @@ impl<S: Serialize> World<S> {
     /// The last [`MAX_EVENTS`] events, oldest first.
     pub fn events(&self) -> impl ExactSizeIterator<Item = &Event> {
         self.events.iter()
+    }
+
+    /// The events of the last tick played.
+    pub fn new_events(&self) -> impl Iterator<Item = &Event> {
+        let older = self.events.partition_point(|event| event.tick < self.tick);
+        self.events.range(older..)
     }
 
     /// How many events happened, kept or not.
@@ -205,5 +219,25 @@ mod tests {
         assert_eq!(hash.0, 0xcbf2_9ce4_8422_2325);
         hash.add(b"foobar");
         assert_eq!(hash.0, 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn an_event_keeps_the_place_of_its_entity_and_is_new_for_one_tick() {
+        let scene = forja_schema::parse_scene(
+            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
+            "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
+            [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0]}]}"#,
+        );
+        let mut world = World::new(&scene.unwrap(), ());
+        world.emit("found", "coin");
+        world.bodies.remove("coin");
+        world.emit("gone", "coin");
+        world.advance();
+        let new = |world: &World<()>| -> Vec<_> {
+            world.new_events().map(|event| (event.kind, event.position)).collect()
+        };
+        assert_eq!(new(&world), [("found", Some(Vec3::new(3.0, 0.0, 0.0))), ("gone", None)]);
+        world.advance();
+        assert_eq!(new(&world), []);
     }
 }

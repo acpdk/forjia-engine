@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "events": {
+    "coin_collected": { "files": ["sounds/coin_1.flac", "sounds/coin_2.flac"] },
+    "player_caught": { "files": ["sounds/caught.flac"], "volume_db": 2 }
+  },
+  "music": { "file": "sounds/music.flac", "volume_db": -12 }
+}

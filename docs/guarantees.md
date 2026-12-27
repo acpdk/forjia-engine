@@ -13,9 +13,15 @@
 | Every force reaches a wheel that Linux simulates, with the level and direction of SDL's convention, and is stopped | `a_wheel_is_recognised_steers_and_receives_every_force` |
 | A binding to a control that does not exist is reported with its place | `says_which_controls_do_not_exist`, `checks_bindings`, `refuses_repeated_names_and_too_many_controls` |
 | `play` works in a real window with the keyboard, and answers when Escape or the system ends it | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
+| A sound is heard as recorded, from the first frame mixed after its event | `a_sound_is_heard_bit_by_bit_from_the_first_frame` |
+| The mix never clips, and the sound thread never asks for memory while mixing | `too_many_loud_sounds_neither_clip_nor_ask_for_memory`, `leaves_a_normal_mix_alone_and_never_passes_the_ceiling` |
+| Music repeats without a gap, and converting it to another rate adds less than -100 dB of error, the join included | `music_repeats_without_a_gap`, `music_at_another_rate_keeps_its_quality_and_repeats_without_a_click` |
+| An audio file that cannot be played is reported with its place | `a_file_that_cannot_be_played_is_reported_with_its_place`, `says_what_is_wrong_with_each_sound` |
+| `play` goes on without speakers and says so | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
+| `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |
 | A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
-Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
+Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E14); the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
 a value read from the computer and kept while the program runs (E6).

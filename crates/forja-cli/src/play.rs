@@ -16,6 +16,7 @@ use crate::files::{read_bindings, read_scene};
 use crate::pace::Pace;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
 use crate::screen::Screen;
+use crate::sound::LiveSound;
 
 /// How long the last picture stays after the game ends.
 const SECONDS_AFTER_THE_END: u32 = 2;
@@ -45,6 +46,13 @@ pub(crate) struct PlayOptions {
     /// Turn the wheel to the other side, for one that pushes the wrong way
     #[arg(long)]
     reverse_force: bool,
+    /// File that says which events are heard, and the music; silent without it
+    #[arg(long)]
+    sounds: Option<String>,
+    /// Sound prepared at a time, in frames: less is heard sooner, more avoids cuts on a slow
+    /// computer. 128 is 2.7 ms at 48 kHz
+    #[arg(long, default_value_t = 128, value_parser = clap::value_parser!(u32).range(16..=8192))]
+    sound_buffer: u32,
     #[arg(long, default_value_t = 1280, value_parser = clap::value_parser!(u32).range(1..=16384))]
     width: u32,
     #[arg(long, default_value_t = 720, value_parser = clap::value_parser!(u32).range(1..=16384))]
@@ -67,6 +75,10 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     let scene = read_scene(game, &options.scene)?;
     let controls = read_bindings::<G>(&options.bindings)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
+    let mut sound = match &options.sounds {
+        Some(sounds) => LiveSound::open(&platform, sounds, options.sound_buffer)?,
+        None => LiveSound::silent(),
+    };
     let window = platform
         .open_window(&WindowOptions {
             title: program_name(),
@@ -79,7 +91,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     let renderer = WindowRenderer::new(window, options.vsync).map_err(render_failure)?;
     let screen = Screen::start(renderer);
     let mut simulation = Simulation::new(game, &scene);
-    run(&mut simulation, &mut platform, &controls, &screen, options);
+    run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options);
     platform.feel(&Forces::default());
     let drawn = screen.finish();
 
@@ -91,10 +103,12 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     };
     if let Value::Object(fields) = &mut data {
         fields.insert("frames_shown".to_string(), json!(drawn));
+        fields.insert("sound".to_string(), sound.describe());
     }
     let ticks = simulation.world().tick();
     let summary = format!("{} after {ticks} ticks", status_name(status));
-    Ok(warn_of_hidden_events(Envelope::success(summary, data), simulation.world()))
+    let envelope = warn_of_hidden_events(Envelope::success(summary, data), simulation.world());
+    Ok(sound.warnings().into_iter().fold(envelope, Envelope::with_warning))
 }
 
 fn run<G: Game>(
@@ -102,6 +116,7 @@ fn run<G: Game>(
     platform: &mut Platform,
     controls: &ControlMap,
     screen: &Screen,
+    sound: &mut LiveSound,
     options: &PlayOptions,
 ) {
     let ticks = options.ticks.unwrap_or(u64::MAX);
@@ -114,7 +129,9 @@ fn run<G: Game>(
             return;
         }
         let input = Input::from(&controls.read(platform.controls()));
-        if !simulation.step(&input) {
+        if simulation.step(&input) {
+            sound.play_events(simulation.world());
+        } else {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
         }
         platform.feel(&options.limit(simulation.forces()));

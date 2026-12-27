@@ -215,7 +215,7 @@ pub(crate) fn check_format(format: u32, found: &mut Vec<Diagnostic>) {
     }
 }
 
-fn check_name(path: &str, name: &str, found: &mut Vec<Diagnostic>) {
+pub(crate) fn check_name(path: &str, name: &str, found: &mut Vec<Diagnostic>) {
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c);
     if name.is_empty() || name.len() > MAX_NAME_LENGTH || !name.chars().all(allowed) {
         found.push(Diagnostic::new(

@@ -1,12 +1,17 @@
 use std::ffi::OsString;
+use std::fmt::Display;
 use std::fs::{self, File};
-use std::io::{BufWriter, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
+use forja_audio::{CHANNELS, SoundBank};
 use forja_core::{Game, controls_of};
 use forja_platform::ControlMap;
 use forja_render::Image;
-use forja_schema::{InputLog, MAX_FILE_BYTES, Scene, parse_bindings, parse_input_log, parse_scene};
+use forja_schema::{
+    InputLog, MAX_FILE_BYTES, Scene, limit, parse_bindings, parse_input_log, parse_scene,
+    parse_sounds,
+};
 use serde_json::Value;
 
 use crate::envelope::Envelope;
@@ -29,6 +34,17 @@ pub(crate) fn read_bindings<G: Game>(path: &str) -> Result<ControlMap, Envelope>
         .map_err(|found| Envelope::bad_file(path, &found))
 }
 
+/// Reads a sounds file and every audio file it names, ready to play at `rate`.
+pub(crate) fn read_sounds(path: &str, rate: u32) -> Result<SoundBank, Envelope> {
+    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+    parse_sounds(&read_text(path)?)
+        .and_then(|sounds| SoundBank::load(&sounds, folder, rate))
+        .map_err(|mut found| {
+            limit(&mut found);
+            Envelope::bad_file(path, &found)
+        })
+}
+
 fn read_text(path: &str) -> Result<String, Envelope> {
     let fail = |reason: String| Envelope::bad_input(format!("{path}: {reason}"), Value::Null);
     if !fs::metadata(path).map_err(|error| fail(error.to_string()))?.is_file() {
@@ -46,22 +62,46 @@ fn read_text(path: &str) -> Result<String, Envelope> {
     Ok(text)
 }
 
-/// Refuses a picture path that would destroy something else.
-pub(crate) fn check_picture_path(path: &Path) -> Result<(), Envelope> {
-    let is_png = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
-    if is_png && fs::metadata(path).map_or(true, |found| found.is_file()) {
+/// Refuses an output path that would destroy something else.
+pub(crate) fn check_output_path(path: &Path, extension: &str) -> Result<(), Envelope> {
+    let is_right = path.extension().is_some_and(|found| found.eq_ignore_ascii_case(extension));
+    if is_right && fs::metadata(path).map_or(true, |found| found.is_file()) {
         return Ok(());
     }
-    let summary = format!("{}: the output must be a file ending in .png", path.display());
+    let summary = format!("{}: the output must be a file ending in .{extension}", path.display());
     Err(Envelope::bad_input(summary, Value::Null))
 }
 
-/// Writes the picture beside `path` and then renames it, so a failure keeps the previous one.
 pub(crate) fn write_png(path: &Path, image: &Image) -> Result<(), Envelope> {
+    replace(path, |partial| encode_png(partial, image))
+}
+
+/// Writes stereo sound without losing anything: 32-bit samples, left and right in turns.
+pub(crate) fn write_wav(path: &Path, rate: u32, samples: &[f32]) -> Result<(), Envelope> {
+    replace(path, |partial| {
+        let mut file = hound::WavWriter::create(
+            partial,
+            hound::WavSpec {
+                channels: CHANNELS as u16,
+                sample_rate: rate,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )?;
+        samples.iter().try_for_each(|sample| file.write_sample(*sample))?;
+        file.finalize()
+    })
+}
+
+/// Writes a file beside `path` and then renames it, so a failure keeps the previous one.
+fn replace<E: Display + From<io::Error>>(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), Envelope> {
     let mut partial = OsString::from(path);
     partial.push(".partial");
     let partial = PathBuf::from(partial);
-    encode_png(&partial, image).and_then(|()| Ok(fs::rename(&partial, path)?)).map_err(|error| {
+    write(&partial).and_then(|()| Ok(fs::rename(&partial, path)?)).map_err(|error| {
         // The first error is the one to report; a leftover file is replaced next time.
         drop(fs::remove_file(&partial));
         Envelope::bad_input(format!("{}: {error}", path.display()), Value::Null)
