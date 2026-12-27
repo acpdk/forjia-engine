@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 use crate::error::gpu;
 use crate::frame::to_bytes;
 use crate::material::Materials;
-use crate::painter::{COLOR, DEPTH};
+use crate::view::{Stage, Views};
 use crate::{Frame, Item, PlacedModel, RenderError};
 
 /// Most triangles of the models in one picture, counting each entity.
@@ -21,8 +21,7 @@ const BYTES_PER_PLACE: u64 = 64;
 /// Draws models that were loaded before.
 pub(crate) struct Models {
     materials: Materials,
-    camera_layout: wgpu::BindGroupLayout,
-    pipelines: BTreeMap<Look, wgpu::RenderPipeline>,
+    pipelines: BTreeMap<(Stage, Look), wgpu::RenderPipeline>,
     loaded: BTreeMap<String, Loaded>,
 }
 
@@ -50,7 +49,6 @@ struct Part {
 
 /// The models of one picture, ready to draw.
 pub(crate) struct Prepared<'a> {
-    camera: wgpu::BindGroup,
     places: wgpu::Buffer,
     /// Each model with where its places are in the buffer.
     solid: Vec<(&'a Loaded, Range<u32>)>,
@@ -59,33 +57,22 @@ pub(crate) struct Prepared<'a> {
 }
 
 impl Models {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let materials = Materials::new(device);
-        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("camera"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("models"),
-            bind_group_layouts: &[Some(&camera_layout), Some(materials.layout())],
+            bind_group_layouts: &[Some(&views.layout), Some(materials.layout())],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::include_wgsl!("model.wgsl"));
+        let shader = Stage::compile(device, "models", include_str!("model.wgsl"));
         let looks = [(false, false), (false, true), (true, false), (true, true)];
-        let pipelines = looks.map(|(is_see_through, is_double_sided)| {
+        let stages = [Stage::Picture, Stage::Shadows].into_iter();
+        let pipelines = stages.flat_map(|stage| looks.map(|look| (stage, look)));
+        let pipelines = pipelines.map(|(stage, (is_see_through, is_double_sided))| {
             let look = Look { is_see_through, is_double_sided };
-            (look, create_pipeline(device, &layout, &shader, look))
+            ((stage, look), create_pipeline(device, &layout, &shader, (stage, look)))
         });
-        Self { materials, camera_layout, pipelines: pipelines.into(), loaded: BTreeMap::new() }
+        Self { materials, pipelines: pipelines.collect(), loaded: BTreeMap::new() }
     }
 
     pub(crate) fn load(
@@ -125,12 +112,7 @@ impl Models {
         missing.map(|it| it.item)
     }
 
-    pub(crate) fn prepare(
-        &self,
-        device: &wgpu::Device,
-        frame: &Frame,
-        camera: &wgpu::Buffer,
-    ) -> Prepared<'_> {
+    pub(crate) fn prepare(&self, device: &wgpu::Device, frame: &Frame) -> Prepared<'_> {
         let mut by_model: BTreeMap<&str, Vec<&PlacedModel>> = BTreeMap::new();
         for placed in &frame.models {
             by_model.entry(&placed.model).or_default().push(placed);
@@ -157,26 +139,29 @@ impl Models {
             contents: &bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let camera = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera"),
-            layout: &self.camera_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
-        });
         let see_through = see_through.into_iter().map(|(_, loaded, place)| (loaded, place));
-        Prepared { camera, places, solid, see_through: see_through.collect() }
+        Prepared { places, solid, see_through: see_through.collect() }
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &Prepared<'_>) {
+    /// The first group of bindings is already there. See-through parts cast no shadow.
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        prepared: &Prepared<'_>,
+    ) {
         if prepared.solid.is_empty() {
             return;
         }
-        pass.set_bind_group(0, &prepared.camera, &[]);
         pass.set_vertex_buffer(1, prepared.places.slice(..));
-        for (list, is_see_through) in [(&prepared.solid, false), (&prepared.see_through, true)] {
+        let lists = [(&prepared.solid, false), (&prepared.see_through, true)];
+        for (list, is_see_through) in
+            lists.into_iter().filter(|(_, it)| stage == Stage::Picture || !it)
+        {
             for (loaded, places) in list {
                 let parts = loaded.parts.iter();
                 for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
-                    let Some(pipeline) = self.pipelines.get(&part.look) else { continue };
+                    let Some(pipeline) = self.pipelines.get(&(stage, part.look)) else { continue };
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(1, &part.material, &[]);
                     pass.set_vertex_buffer(0, part.vertices.slice(..));
@@ -250,7 +235,7 @@ fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
-    look: Look,
+    (stage, look): (Stage, Look),
 ) -> wgpu::RenderPipeline {
     let vertex =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm16x4];
@@ -259,6 +244,7 @@ fn create_pipeline(
     let buffer = |array_stride, step_mode, attributes| {
         Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
     };
+    let targets = stage.targets(look.is_see_through.then_some(wgpu::BlendState::ALPHA_BLENDING));
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("models"),
         layout: Some(layout),
@@ -275,23 +261,13 @@ fn create_pipeline(
             cull_mode: (!look.is_double_sided).then_some(wgpu::Face::Back),
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(!look.is_see_through),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
+        depth_stencil: stage.depth(!look.is_see_through),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: None,
+            entry_point: Some(stage.entry_point()),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: COLOR,
-                blend: look.is_see_through.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &targets,
         }),
         multiview_mask: None,
         cache: None,

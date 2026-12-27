@@ -1,8 +1,3 @@
-struct Camera {
-    view_projection: mat4x4f,
-    // A place and 1, or a direction towards the camera and 0.
-    eye: vec4f,
-}
 struct Material {
     base_color: vec4f,
     emissive: vec4f,
@@ -14,7 +9,6 @@ struct Material {
     is_see_through: f32,
     is_unlit: f32,
 }
-@group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_texture: texture_2d<f32>;
 @group(1) @binding(2) var base_sampler: sampler;
@@ -36,9 +30,6 @@ struct Corner {
     @location(4) tint: vec3f,
 }
 
-// The same light as the boxes.
-const LIGHT = vec3f(0.36, 0.80, 0.48);
-const AMBIENT = 0.35;
 // Light a surface that is not metal reflects when seen from the front.
 const PLAIN_REFLECTION = 0.04;
 // A smaller one makes a highlight too small to see.
@@ -58,7 +49,7 @@ fn vertex(
     let rows = mat3x4f(row_x, row_y, row_z);
     let world = vec4f(position, 1) * rows;
     var out: Corner;
-    out.clip = camera.view_projection * vec4f(world, 1);
+    out.clip = view.view_projection * vec4f(world, 1);
     out.world = world;
     out.normal = vec4f(normal, 0) * rows;
     out.uv = uv;
@@ -122,11 +113,18 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     if !is_front { normal = -normal; }
     let metallic = saturate(material.metallic * metal_rough.b);
     let roughness = clamp(material.roughness * metal_rough.g, MIN_ROUGHNESS, 1.0);
-    let eye = normalize(camera.eye.xyz - in.world * camera.eye.w);
-    let light = normalize(LIGHT);
+    let eye = normalize(view.eye.xyz - in.world * view.eye.w);
+    let light = view.sun.xyz;
     let reflection = mix(vec3f(PLAIN_REFLECTION), base.rgb, metallic);
     let direct = base.rgb * (1 - metallic) + highlight(normal, eye, light, roughness, reflection);
-    let ambient = base.rgb * AMBIENT * mix(1.0, shade, material.occlusion);
-    let lit = ambient + direct * (1 - AMBIENT) * max(dot(normal, light), 0);
+    let ambient = base.rgb * view.ambient.rgb * mix(1.0, shade, material.occlusion);
+    let lit = ambient + direct * sun_on(in.world, normal);
     return vec4f(lit + glow * material.emissive.rgb * in.tint, alpha);
+}
+
+// Leaves out the holes of the surface.
+@fragment
+fn shadow(in: Corner) {
+    let base = textureSample(base_texture, base_sampler, in.uv).a * material.base_color.a * in.color.a;
+    if base < material.alpha_cutoff { discard; }
 }

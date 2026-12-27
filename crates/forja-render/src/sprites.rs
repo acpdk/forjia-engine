@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
 use crate::grid::Grid;
-use crate::painter::{COLOR, DEPTH};
+use crate::view::{Stage, Views};
 use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;
@@ -19,11 +19,19 @@ const CELLS: usize = forja_schema::MAX_ANIMATIONS;
 
 /// Draws the sprites and tile maps that were loaded before.
 pub(crate) struct Sprites {
-    pipeline: wgpu::RenderPipeline,
+    picture: wgpu::RenderPipeline,
+    shadows: wgpu::RenderPipeline,
+    layouts: Layouts,
     sheets: BTreeMap<String, LoadedSheet>,
     maps: BTreeMap<String, LoadedMap>,
     /// What a sprite binds where a map has its tiles.
     one_tile: wgpu::BindGroup,
+}
+
+/// What a sheet and the tiles of a map bind.
+struct Layouts {
+    sheet: wgpu::BindGroupLayout,
+    tiles: wgpu::BindGroupLayout,
 }
 
 struct LoadedSheet {
@@ -38,7 +46,6 @@ struct LoadedMap {
 
 /// The sprites and maps of one picture, ready to draw.
 pub(crate) struct Prepared<'a> {
-    camera: wgpu::BindGroup,
     places: wgpu::Buffer,
     batches: Vec<Batch<'a>>,
 }
@@ -52,11 +59,13 @@ struct Batch<'a> {
 }
 
 impl Sprites {
-    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let pipeline = create_pipeline(device);
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
+        let layouts = Layouts::new(device);
+        let [picture, shadows] = [Stage::Picture, Stage::Shadows]
+            .map(|stage| create_pipeline(device, views, &layouts, stage));
         let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
-        let one_tile = bind_tiles(device, &pipeline, &tile, &[]);
-        Self { pipeline, sheets: BTreeMap::new(), maps: BTreeMap::new(), one_tile }
+        let one_tile = bind_tiles(device, &layouts, &tile, &[]);
+        Self { picture, shadows, layouts, sheets: BTreeMap::new(), maps: BTreeMap::new(), one_tile }
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
@@ -99,7 +108,7 @@ impl Sprites {
         };
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sheet"),
-            layout: &self.pipeline.get_bind_group_layout(1),
+            layout: &self.layouts.sheet,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: numbers.as_entire_binding() },
                 texture_entry(1, &color),
@@ -127,7 +136,6 @@ impl Sprites {
         &self,
         device: &wgpu::Device,
         frame: &Frame,
-        camera: &wgpu::Buffer,
         grid: Option<&Grid>,
     ) -> Prepared<'_> {
         let mut by_sheet: BTreeMap<&str, Vec<Place>> = BTreeMap::new();
@@ -153,7 +161,7 @@ impl Sprites {
             let animations = sheet.sheet.animations.values();
             let cells: Vec<u32> =
                 animations.map(|it| it.cell_after(frame.tick).unwrap_or_default()).collect();
-            let tiles = bind_tiles(device, &self.pipeline, &map.tiles, &cells);
+            let tiles = bind_tiles(device, &self.layouts, &map.tiles, &cells);
             add(&sheet.bindings, Some(tiles), vec![Place::new(item, grid, EACH_TILE, false)]);
         }
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -161,20 +169,23 @@ impl Sprites {
             contents: &to_bytes(&places.iter().flat_map(|place| place.0).collect::<Vec<_>>()),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let camera = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
-        });
-        Prepared { camera, places, batches }
+        Prepared { places, batches }
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &Prepared<'_>) {
+    /// The first group of bindings is already there.
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        prepared: &Prepared<'_>,
+    ) {
         if prepared.batches.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &prepared.camera, &[]);
+        pass.set_pipeline(match stage {
+            Stage::Picture => &self.picture,
+            Stage::Shadows => &self.shadows,
+        });
         pass.set_vertex_buffer(0, prepared.places.slice(..));
         for batch in &prepared.batches {
             pass.set_bind_group(1, batch.sheet, &[]);
@@ -230,7 +241,7 @@ fn texture_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry
 
 fn bind_tiles(
     device: &wgpu::Device,
-    pipeline: &wgpu::RenderPipeline,
+    layouts: &Layouts,
     tiles: &wgpu::TextureView,
     cells: &[u32],
 ) -> wgpu::BindGroup {
@@ -242,7 +253,7 @@ fn bind_tiles(
     });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("tiles"),
-        layout: &pipeline.get_bind_group_layout(2),
+        layout: &layouts.tiles,
         entries: &[
             texture_entry(0, tiles),
             wgpu::BindGroupEntry { binding: 1, resource: cells.as_entire_binding() },
@@ -276,11 +287,55 @@ fn upload(
     texture.create_view(&Default::default())
 }
 
-fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("sprite.wgsl"));
+impl Layouts {
+    fn new(device: &wgpu::Device) -> Self {
+        let numbers = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let image = |sample_type| wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let layout = |label, types: &[wgpu::BindingType]| {
+            let entries = (0..).zip(types).map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+                binding,
+                // The function for each corner asks how many tiles there are.
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: *ty,
+                count: None,
+            });
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries: &entries.collect::<Vec<_>>(),
+            })
+        };
+        let colors = image(wgpu::TextureSampleType::Float { filterable: false });
+        Self {
+            sheet: layout("sheet", &[numbers, colors, colors]),
+            tiles: layout("tiles", &[image(wgpu::TextureSampleType::Uint), numbers]),
+        }
+    }
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    views: &Views,
+    layouts: &Layouts,
+    stage: Stage,
+) -> wgpu::RenderPipeline {
+    let shader = Stage::compile(device, "sprites", include_str!("sprite.wgsl"));
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("sprites"),
+        bind_group_layouts: &[Some(&views.layout), Some(&layouts.sheet), Some(&layouts.tiles)],
+        immediate_size: 0,
+    });
+    let targets = stage.targets(None);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprites"),
-        layout: None,
+        layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: None,
@@ -298,19 +353,13 @@ fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
             topology: wgpu::PrimitiveTopology::TriangleStrip,
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
+        depth_stencil: stage.depth(true),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: None,
+            entry_point: Some(stage.entry_point()),
             compilation_options: Default::default(),
-            targets: &[Some(COLOR.into())],
+            targets: &targets,
         }),
         multiview_mask: None,
         cache: None,

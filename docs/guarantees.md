@@ -38,6 +38,8 @@
 | A model never changes how the game plays | `check_describes_each_model_and_says_which_file_is_wrong` |
 | Items are drawn turned and with their shape | `turns_items_counter_clockwise`, `balls_and_capsules_are_round`, `light_follows_a_turned_box`, `boxes_and_balls_share_a_picture`, `a_ball_shows_its_front_from_above_and_below`, `turns_around_x_then_y_then_z_of_the_level` |
 | A window shows the colours that `capture` saves, whatever its format | `a_window_shows_the_colours_of_the_picture_whatever_its_format`, `a_window_gets_a_format_of_8_bits_or_none` |
+| Shadows fall away from the sun, with the shape of the thing, and only when the scene asks for them | `a_shadow_falls_away_from_the_sun_and_only_when_asked`, `a_sprite_casts_the_shadow_of_its_drawing`, `the_sun_has_a_colour_and_the_rest_of_the_light_too` |
+| A surface does not shade itself, and shadows do not shake when the camera moves or turns | `a_surface_does_not_shade_itself`, `the_shadows_do_not_shake_when_the_camera_moves_or_turns`, `the_maps_cover_what_is_seen_from_fine_to_coarse` |
 | In pixel art, every pixel becomes a square of whole pixels, with bars around | `each_pixel_grows_to_a_square_with_bars_around`, `a_picture_grows_by_a_whole_number_and_stays_in_the_middle` |
 | Sprites keep their exact pixels and do not shake when the camera moves | `a_sprite_shows_its_exact_pixels_and_what_is_behind_its_holes`, `a_sprite_always_takes_whole_pixels_and_does_not_shake_when_the_camera_moves` |
 | Animations follow the tick, and maps draw each tile in its place | `an_animation_follows_the_tick`, `a_map_draws_each_tile_in_its_place`, `capture_shows_the_sprites_and_maps_that_the_rules_change` |

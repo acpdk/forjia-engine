@@ -1,9 +1,8 @@
-struct Camera { view_projection: mat4x4f }
-@group(0) @binding(0) var<uniform> camera: Camera;
-
 struct Corner {
     @builtin(position) clip: vec4f,
     @location(0) color: vec3f,
+    @location(1) world: vec3f,
+    @location(2) normal: vec3f,
 }
 
 // A point of an item before it turns, with the direction its surface faces.
@@ -14,8 +13,6 @@ struct Surface {
 
 // Two triangles per patch, counter-clockwise seen from outside.
 const PATCH = array(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1));
-const LIGHT = vec3f(0.36, 0.80, 0.48);
-const AMBIENT = 0.35;
 const BOX = 0.0;
 const BALL = 1.0;
 const PI = 3.14159265;
@@ -34,16 +31,17 @@ fn vertex(
 ) -> Corner {
     var surface: Surface;
     if shape == BOX { surface = cuboid(index, size); } else { surface = round(index, size, shape); }
-    let normal = turn(rotation, surface.normal);
     var out: Corner;
-    out.clip = camera.view_projection * vec4f(position + turn(rotation, surface.point), 1);
-    out.color = color * (AMBIENT + (1 - AMBIENT) * max(dot(normal, normalize(LIGHT)), 0));
+    out.world = position + turn(rotation, surface.point);
+    out.clip = view.view_projection * vec4f(out.world, 1);
+    out.normal = turn(rotation, surface.normal);
+    out.color = color;
     return out;
 }
 
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4f {
-    return vec4f(in.color, 1);
+    return vec4f(in.color * (view.ambient.rgb + sun_on(in.world, normalize(in.normal))), 1);
 }
 
 fn cuboid(index: u32, size: vec3f) -> Surface {

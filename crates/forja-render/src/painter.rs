@@ -1,20 +1,16 @@
 use crate::error::gpu;
-use crate::frame::{camera_bytes, item_bytes};
 use crate::grid::Grid;
+use crate::items::Items;
 use crate::models::Models;
 use crate::palette::Palette;
+use crate::shadows::{self, MAPS};
 use crate::sprites::Sprites;
-use crate::{Art, Frame, Item, RenderError};
-
-use wgpu::util::DeviceExt;
+use crate::view::{Stage, Views};
+use crate::{Art, Frame, Item, RenderError, items, models, sprites};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// `screen.rs` also reads the bytes of a picture as they are.
 const PICTURE_VIEWS: [wgpu::TextureFormat; 1] = [wgpu::TextureFormat::Rgba8Unorm];
-const BYTES_PER_ITEM: u64 = 56;
-const VERTICES_PER_BOX: u32 = 36;
-/// Bands, slices and vertices of each patch in `item.wgsl`.
-const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 
 /// Every picture has this format, whether it ends in a file or in a window: sRGB with 8 bits.
 pub(crate) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -24,12 +20,20 @@ pub(crate) struct Painter {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) adapter: wgpu::Adapter,
-    pipeline: wgpu::RenderPipeline,
+    views: Views,
+    items: Items,
     models: Models,
     sprites: Sprites,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     palette: Option<Palette>,
+}
+
+/// Everything of one picture, ready to draw.
+struct Things<'a> {
+    items: items::Prepared,
+    models: models::Prepared<'a>,
+    sprites: sprites::Prepared<'a>,
 }
 
 impl Painter {
@@ -51,15 +55,17 @@ impl Painter {
         let (device, queue) =
             adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(gpu)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pipeline = create_pipeline(&device);
-        let models = Models::new(&device);
-        let sprites = Sprites::new(&device, &queue);
+        let views = Views::new(&device);
+        let items = Items::new(&device, &views);
+        let models = Models::new(&device, &views);
+        let sprites = Sprites::new(&device, &queue, &views);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
             device,
             queue,
             adapter,
-            pipeline,
+            views,
+            items,
             models,
             sprites,
             small_size: None,
@@ -112,27 +118,24 @@ impl Painter {
         let (width, height) = (picture.width(), picture.height());
         let depth = self.create_texture(DEPTH, wgpu::TextureUsages::empty(), &[], width, height);
         let view = picture.create_view(&Default::default());
-        let buffer = |label, contents: &[u8], usage| {
-            let descriptor =
-                wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage };
-            self.device.create_buffer_init(&descriptor)
-        };
         let mut camera = frame.camera.clone();
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
-        let camera =
-            buffer("camera", &camera_bytes(&camera, width, height), wgpu::BufferUsages::UNIFORM);
         // What was not loaded is drawn as a shape, to make the mistake visible.
         let shapes = frame.items.iter().copied().chain(self.models.missing(frame));
         let shapes: Vec<Item> = shapes.chain(self.sprites.missing(frame)).collect();
-        let (item_bytes, boxes, round) = item_bytes(&shapes);
-        let items = buffer("items", &item_bytes, wgpu::BufferUsages::VERTEX);
-        let models = self.models.prepare(&self.device, frame, &camera);
-        let sprites = self.sprites.prepare(&self.device, frame, &camera, grid.as_ref());
-        let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
-        });
+        let things = Things {
+            items: Items::prepare(&self.device, &shapes),
+            models: self.models.prepare(&self.device, frame),
+            sprites: self.sprites.prepare(&self.device, frame, grid.as_ref()),
+        };
+        let aspect = width as f32 / height as f32;
+        let maps = frame.sun.shadows.then(|| frame.boxes());
+        let maps = maps.and_then(|boxes| shadows::maps_of(&frame.sun, &camera, aspect, &boxes));
+        let seen = (&camera, aspect, grid.is_some());
+        let views = self.views.prepare(&self.device, seen, &frame.sun, maps.as_ref());
+        if maps.is_some() {
+            self.draw_shadows(encoder, &things, &views.shadows);
+        }
         let [r, g, b] = frame.background.map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("items"),
@@ -155,16 +158,43 @@ impl Painter {
             }),
             ..Default::default()
         });
-        let count = boxes.saturating_add(round);
-        if count > 0 {
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bindings, &[]);
-            pass.set_vertex_buffer(0, items.slice(..));
-            pass.draw(0..VERTICES_PER_BOX, 0..boxes);
-            pass.draw(0..VERTICES_PER_ROUND_ITEM, boxes..count);
+        pass.set_bind_group(0, &views.picture, &[]);
+        self.draw_all(&mut pass, Stage::Picture, &things);
+    }
+
+    /// Draws what the sun sees in each map, two by two in one texture.
+    fn draw_shadows(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        views: &[wgpu::BindGroup],
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shadows"),
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: self.views.shadows(&self.device),
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        let side = shadows::SIDE as f32;
+        for (index, view) in views.iter().enumerate().take(MAPS) {
+            let (column, row) = ((index % 2) as f32, (index / 2) as f32);
+            pass.set_viewport(column * side, row * side, side, side, 0.0, 1.0);
+            pass.set_bind_group(0, view, &[]);
+            self.draw_all(&mut pass, Stage::Shadows, things);
         }
-        self.sprites.draw(&mut pass, &sprites);
-        self.models.draw(&mut pass, &models);
+    }
+
+    /// See-through models go last, because what is behind them has to be there.
+    fn draw_all(&self, pass: &mut wgpu::RenderPass<'_>, stage: Stage, things: &Things<'_>) {
+        self.items.draw(pass, stage, &things.items);
+        self.sprites.draw(pass, stage, &things.sprites);
+        self.models.draw(pass, stage, &things.models);
     }
 
     /// A place to draw, that a window can show and a file can hold.
@@ -193,41 +223,4 @@ impl Painter {
             texture_binding_view_dimension: None,
         })
     }
-}
-
-fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("item.wgsl"));
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("items"),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: None,
-            compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: BYTES_PER_ITEM,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Float32x4, 2 => Float32x3, 3 => Float32x3, 4 => Float32
-                ],
-            })],
-        },
-        primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: None,
-            compilation_options: Default::default(),
-            targets: &[Some(COLOR.into())],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
 }

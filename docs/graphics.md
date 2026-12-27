@@ -34,7 +34,7 @@ Pixel art is a style of the universal level, not a third level.
 
 ## Step 1: pixel art
 
-Done, except for lights that the scene chooses: relief receives the fixed light of the models.
+Done. Of the lights of the scene there is only the sun.
 
 | Technique | Why |
 |---|---|
@@ -54,7 +54,7 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 |---|---|---|
 | Surfaces | Metal and roughness | The models already use it, and they look right under any light |
 | Order of drawing | Deferred, with 64 bits per pixel besides depth, and as few passes as possible | Light costs the same whatever the scene has. HypeHype just reaches 60 pictures per second on a 99-dollar phone [1] |
-| Sun shadows | Shadow maps in cascades, in one atlas, drawn in one pass | [1] |
+| Sun shadows (done) | Four shadow maps of 1024 pixels a side in cascades, in one atlas, drawn in one pass | [1]. Each covers a ball around its part of the view and moves by whole pixels, so that edges do not shake |
 | Other lights | Lists of lights for each tile of 32 x 32 pixels, made in the processor; shadows in a shared atlas | The plan of HypeHype before its random choice of lights, which is in step 3; it needs no compute shader, slow on common phones [1] |
 | Contact shade | GTAO at half resolution | Replaces part of the light that is not baked [1] |
 | Reflections | Surroundings drawn when the level loads, in octahedral maps | One pass instead of six [1] |
