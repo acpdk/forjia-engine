@@ -44,7 +44,7 @@ pub struct RayHit {
     pub normal: Vec3,
 }
 
-/// Largest number the rules may give, far beyond any level and small enough to be squared.
+/// Largest number an entity may have, far beyond any level and small enough to be squared.
 const MAX_NUMBER: f32 = 1e9;
 
 impl Solid<'_> {
@@ -54,7 +54,8 @@ impl Solid<'_> {
         let is_sane = numbers.iter().all(|it| it.abs().cmple(Vec3::splat(MAX_NUMBER)).all());
         assert!(
             is_sane,
-            "the rules gave `{}` a position, velocity or spin above {MAX_NUMBER} or not a number",
+            "`{}` has a position, velocity or spin above {MAX_NUMBER} or not a number: a rule gave it, \
+             or something huge and heavy starts inside something tiny",
             self.id
         );
         let length = self.rotation.length_squared();

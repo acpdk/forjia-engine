@@ -5,7 +5,7 @@ agent writes a level as text and rules as code, plays the game without a window 
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
 **State: early.** It draws flat-coloured boxes, balls and capsules, moves them with physics in
-2D or 3D, and plays two small examples, in a window or without one. It has no sound, models,
+2D or 3D, and plays two small examples, in a window or without one, with sound. It has no models,
 textures or text yet, and ForjIA cannot use it yet. What comes next is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
@@ -20,17 +20,18 @@ cargo run -p minimal -- run games/minimal/scenes/arena.json \
 cargo run -p minimal -- capture games/minimal/scenes/arena.json \
     --inputs games/minimal/inputs/win.json --tick 220 --out arena.png
 cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
-    --bindings games/minimal/bindings.json
+    --bindings games/minimal/bindings.json --sounds games/minimal/sounds.json
 ```
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input\|bindings` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
-| `check SCENE [--inputs FILE] [--bindings FILE]` | The mistakes of the first file that has any, each with its place and how to fix it |
+| `schema scene\|input\|bindings\|sounds` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
+| `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
-| `play SCENE --bindings FILE [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events without one |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
@@ -87,13 +88,37 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
   everything.
 - `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
   the way, such as the ground under the feet.
-- Nothing goes faster than 400 metres per second. Below 60 ticks per second collisions get worse.
+- Physics look for what touches before they move things, so these answers can be one tick late.
+- Nothing goes faster than 400 metres per second, and at 120 ticks per second only balls turn faster
+  than 94 radians per second. Below 60 ticks per second collisions get worse.
+- `fast` stops a small dynamic thing at a thin wall. It does not help against a wall that comes fast,
+  nor when a rule sets a speed above 100 metres per second in every tick: give the speed once, or
+  use `World::cast_ray` for a shot.
+- A value that cannot be simulated stops the game and says which entity has it.
 
 [The lift example](games/lift/src/lib.rs) plays a 2D and a 3D level with the same rules:
 
 ```sh
 cargo run --release -p lift -- play games/lift/scenes/full.json --bindings games/lift/bindings.json
 ```
+
+## Sound
+
+`sounds.json` says which files are heard when the rules report an event, and which music repeats;
+`schema sounds` explains the format and [the example](games/minimal/sounds.json) uses it. The rules
+do not change: `world.emit("coin_collected", &coin)` is enough. Report the event before removing its
+entity, and the sound comes from its side of the screen.
+
+- There is one format: FLAC at 48 kHz, mono or stereo. It loses nothing, starts at once, repeats
+  without a gap and is what most devices play without converting it. `check --sounds` says how to
+  convert any other file with FFmpeg.
+- An agent checks the sound without speakers: `listen` writes the same mix a player hears, and
+  answers with its loudest peak and with the sounds that never played.
+- `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
+  sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
+- When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
+
+The sounds of the example were made by a program for this repository and have its license.
 
 ## Fast builds and final builds
 
@@ -108,11 +133,12 @@ Both builds play the same: the tests compare the same recorded result in each.
 
 | Path | What |
 |---|---|
-| `crates/forja-schema` | Scene, input and bindings formats, limits and diagnostics |
+| `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
-| `crates/forja-platform` | The window and the input devices; the only crate that uses SDL and `unsafe` |
+| `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
+| `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |

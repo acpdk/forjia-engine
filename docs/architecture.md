@@ -12,11 +12,15 @@ rules of the game (Rust) ──► forja-core: one step per tick, events, hash �
                                    │
                              forja-cli: one JSON answer per command
 
+events of a tick + sounds.json ──► forja-audio: mix ──► speakers, or a file with `listen`
+
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← physics ← core`, `schema ← render`, `schema ← platform`, and `cli` joins them. The rules of a
-game only use `forja-core` and `forja-schema`; wgpu and SDL are linked by the commands.
+Dependencies go one way: `schema ← physics ← core`, `schema ← render`, `schema ← platform`,
+`schema ← audio`, and `cli` joins them. The rules of a
+game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
+commands.
 
 ## Decisions
 
@@ -34,6 +38,10 @@ game only use `forja-core` and `forja-schema`; wgpu and SDL are linked by the co
 | A press shorter than a tick holds its action for one tick | A quick press is not lost; two presses within one tick count as one |
 | The rules say what the player feels after each tick, as plain numbers | They stay deterministic, and an agent reads the forces without a wheel |
 | A force of a wheel lasts half a second and is renewed while the game goes on | A game that hangs lets go of the wheel |
+| Sounds follow the events of the rules, in a text file | An agent adds or changes them without touching the rules, and they can never change the game |
+| Kira mixes and SDL sends the mix to the speakers, instead of Kira's own output (cpal) | SDL asks Windows for its short shared buffers, which cpal 0.18.2 does not; it speaks to PipeWire without a library the player must have, and it is already in the game |
+| Sound has one format, FLAC at 48 kHz, and is whole in memory | An agent converts any file once and there is nothing to choose; playing one reads no file and converts nothing, and `listen` writes the same mix that `play` makes |
+| The limiter does not look ahead | Looking ahead would delay every sound |
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |

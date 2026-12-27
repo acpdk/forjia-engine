@@ -11,4 +11,5 @@ apt-get install -y --no-install-recommends \
     libxtst-dev libxkbcommon-dev \
     libwayland-dev wayland-protocols libdecor-0-dev libegl-dev \
     libudev-dev libusb-1.0-0-dev libdbus-1-dev \
+    libpipewire-0.3-dev libpulse-dev libasound2-dev \
     mesa-vulkan-drivers xvfb xauth xdotool

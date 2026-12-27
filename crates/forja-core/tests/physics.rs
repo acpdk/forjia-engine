@@ -330,7 +330,7 @@ impl Game for Shot {
 /// The shots that end behind a wall, from many distances, at many speeds and sizes.
 fn shots_that_cross(space: Space, motion: Motion, shape: Shape, fast: bool) -> Vec<String> {
     let mut crossed = Vec::new();
-    // Faster than 150 m/s something tiny can cross a thin wall that moves: see E17 in the debt.
+    // Faster than 150 m/s something tiny can cross a thin wall that moves: see E22 in the debt.
     let count = if motion == Motion::Fixed { 6 } else { 4 };
     for speed in [5.0_f32, 20.0, 60.0, 150.0, 300.0, 400.0].into_iter().take(count) {
         for (size, wall) in [(0.05, 0.02), (0.1, 0.1), (0.5, 0.1), (1.0, 0.2)] {
@@ -545,10 +545,10 @@ fn values_that_cannot_be_simulated_say_who_has_them() {
         body(world).physics.as_mut().unwrap()
     }
     let rules: [(Rule, &str); 14] = [
-        (|world| body(world).velocity.x = f32::NAN, "`box` a position, velocity or spin"),
-        (|world| body(world).velocity.y = 2e19, "`box` a position, velocity or spin"),
-        (|world| body(world).spin.z = 1e30, "`box` a position, velocity or spin"),
-        (|world| body(world).position.x = f32::INFINITY, "`box` a position, velocity or spin"),
+        (|world| body(world).velocity.x = f32::NAN, "`box` has a position, velocity or spin"),
+        (|world| body(world).velocity.y = 2e19, "`box` has a position, velocity or spin"),
+        (|world| body(world).spin.z = 1e30, "`box` has a position, velocity or spin"),
+        (|world| body(world).position.x = f32::INFINITY, "`box` has a position, velocity or spin"),
         (|world| body(world).rotation = Quat::from_xyzw(0.0, 0.0, 1e30, 1e30), "`box` a rotation"),
         (|world| body(world).rotation = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), "`box` a rotation"),
         (|world| body(world).rotation.z = f32::NAN, "`box` a rotation"),

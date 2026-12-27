@@ -72,7 +72,7 @@ pub struct EntityPhysics {
     #[serde(default)]
     #[schemars(range(min = 0, max = 1))]
     pub bounce: f32,
-    /// Whether collisions can turn it; `false` keeps a character upright.
+    /// Whether collisions can turn it; `false` keeps a character upright. Rules still can.
     #[serde(default = "yes")]
     pub turns: bool,
     /// Looks ahead so that it does not pass through something thin, such as a bullet and a wall.
@@ -197,22 +197,31 @@ impl Scene {
     }
 }
 
-/// The lowest and highest corner of the space an entity takes, and whether it is fixed.
-type Limits = ([f32; 3], [f32; 3], bool);
+/// The space an entity takes, as its lowest and highest corner, and whether it is fixed.
+struct Limits {
+    low: [f32; 3],
+    high: [f32; 3],
+    is_fixed: bool,
+}
+
+impl Limits {
+    fn shares_space_with(&self, other: &Self) -> bool {
+        let is_below = |low: &[f32; 3], high: &[f32; 3]| low.iter().zip(high).all(|(l, h)| l < h);
+        is_below(&self.low, &other.high) && is_below(&other.low, &self.high)
+    }
+}
 
 /// Counts pairs that share space, except those that never collide.
 fn has_too_many_overlaps(entities: &[Entity], space: Option<Space>) -> bool {
     let limits_of = |entity: &Entity| limits(entity, space);
     let mut limits: Vec<Limits> = entities.iter().filter_map(limits_of).collect();
-    limits.sort_by(|one, other| one.0[0].total_cmp(&other.0[0]));
+    limits.sort_by(|one, other| one.low[0].total_cmp(&other.low[0]));
     let mut overlaps = 0_usize;
-    for (index, (low, high, is_fixed)) in limits.iter().enumerate() {
+    for (index, one) in limits.iter().enumerate() {
         let next = limits.iter().skip(index.saturating_add(1));
-        let near = next.take_while(|(other_low, ..)| other_low[0] < high[0]);
-        let inside = near.filter(|(other_low, other_high, other_is_fixed)| {
-            let shares = |axis: usize| low[axis] < other_high[axis] && other_low[axis] < high[axis];
-            !(*is_fixed && *other_is_fixed) && shares(1) && shares(2)
-        });
+        let near = next.take_while(|other| other.low[0] < one.high[0]);
+        let inside =
+            near.filter(|other| !(one.is_fixed && other.is_fixed) && one.shares_space_with(other));
         overlaps = overlaps.saturating_add(inside.count());
         if overlaps > MAX_OVERLAPS {
             return true;
@@ -235,8 +244,11 @@ fn limits(entity: &Entity, space: Option<Space>) -> Option<Limits> {
     let [half_x, half_y, half_z] = half;
     // In 2d the depth keeps nothing apart.
     let (z, half_z) = if space == Some(Space::Flat) { (0.0, 1.0) } else { (z, half_z) };
-    let low = [x - half_x, y - half_y, z - half_z];
-    Some((low, [x + half_x, y + half_y, z + half_z], is_fixed))
+    Some(Limits {
+        low: [x - half_x, y - half_y, z - half_z],
+        high: [x + half_x, y + half_y, z + half_z],
+        is_fixed,
+    })
 }
 
 impl ScenePhysics {
