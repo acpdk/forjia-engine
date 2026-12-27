@@ -31,7 +31,7 @@
 | E28 | Metal reflects an even light instead of its surroundings | They need more passes over the picture | Medium | 0.3 |
 | E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |
 | E30 | A small model with millions of triangles on top of each other takes minutes with a software driver, and nothing stops it | The time depends on the graphics card; the triangles of a picture are limited | Medium | 0.3 |
-| E31 | Touch buttons and sticks work but are not drawn, a touch screen unplugged during a press leaves it held until the window loses focus, no finger can drag to turn a camera, and there is no package to install. A hidden game pauses, but nothing opens the drawing surface again if the system took it away, as Android does; CI only checks that the crates without SDL compile | Computers first | Medium | 0.3 |
+| E31 | Touch buttons and sticks work but are not drawn, a touch screen unplugged during a press leaves it held until the window loses focus, and no finger can drag to turn a camera. A hidden game pauses, but nothing opens the drawing surface again if the system took it away, as Android does; no real phone has been tried, and iOS has no package | Computers first | Medium | 0.3 |
 | E32 | On Windows, macOS and Wayland no test opens a real window, plays with the keyboard or hides the game. On Wayland a hidden game pauses only if the desktop reports it, seconds later in GNOME | The test uses `xdotool`, which only works with X11 | Medium | 0.3 |
 | E34 | A slow device cannot lower the resolution of the picture | Nothing needs it with these scenes | Medium | 0.3 |
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
@@ -51,3 +51,4 @@
 | E44 | A loop that plays faster than it was recorded may add faint high tones that are not in the file | Kira reads between samples with four of them and no filter; layers near the values of the game avoid it | Low | 0.3 |
 | E45 | Loops were only heard as numbers in tests: no recording of a real engine was tried | None in the repository | Medium | When a game needs it |
 | E46 | Between two layers of a loop the volume can drop or rise by several decibels, depending on when each started | Both have the same height there, so their waves add or cancel; the recordings are not kept in step | Medium | 0.3 |
+| E50 | An Android package copies its files each time it starts, keeps them twice, and is signed for tests, not in the format of the Play store | The engine reads files, not packages, and nothing is published yet | Medium | 0.3 |
