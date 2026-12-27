@@ -10,7 +10,8 @@ import sys
 import time
 
 GAME = "engine.forja.minimal"
-SECONDS_TO_FINISH = 180
+SECONDS_TO_FINISH = 90
+WORTH_READING = r" (SDL|System.err|AndroidRuntime|DEBUG|libc|vulkan)\b|forja|RustStd"
 SECONDS_TO_START = 300
 BOOT = "while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 1; done"
 
@@ -46,7 +47,8 @@ def main():
         time.sleep(1)
     print(json.dumps(found, indent=2))
     if not (found and found["ok"] and found["data"]["frames_shown"] > 0):
-        print(adb("logcat", "-d", "-t", "400"))
+        log = adb("logcat", "-d").splitlines()
+        print("\n".join(line for line in log if re.search(WORTH_READING, line)))
         sys.exit("the game did not play")
     if not found["data"]["events_total"]:
         sys.exit("the finger did not reach the first coin")

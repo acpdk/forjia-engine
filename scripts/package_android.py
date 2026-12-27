@@ -44,11 +44,12 @@ def build_library(game, target, is_debug):
         f"CMAKE_TOOLCHAIN_FILE_{name}": str(ndk / "build/cmake/android.toolchain.cmake"),
     }
     profile = [] if is_debug else ["--release"]
-    # Some devices have memory pages of 16 KB.
-    link = ["-C", "link-arg=-shared", "-C", "link-arg=-Wl,-z,max-page-size=16384"]
+    # SDL has some C++, whose library Android does not provide. Some devices have pages of 16 KB.
+    link = ["-shared", "-lc++_static", "-lc++abi", "-Wl,--no-undefined,-z,max-page-size=16384"]
     command = ["cargo", "rustc", "-p", game, "--bin", game, "--target", target, "--locked"]
     messages = ["--message-format=json-render-diagnostics"]
-    built = run(*command, *profile, *messages, "--", *link, env=environment, stdout=subprocess.PIPE)
+    built = run(*command, *profile, *messages, "--",
+                *(f"-Clink-arg={it}" for it in link), env=environment, stdout=subprocess.PIPE)
     programs = [json.loads(line).get("executable") for line in built.stdout.splitlines()]
     return Path([program for program in programs if program][-1])
 
