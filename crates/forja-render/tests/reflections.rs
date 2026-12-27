@@ -2,8 +2,8 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::{Material, Mesh, Model, Vertex};
-use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, Renderer};
-use forja_schema::{Camera, Lamp, Projection, Shape, Sky, Sun};
+use forja_render::{Art, Frame, Image, Item, PlacedEffect, PlacedLamp, PlacedModel, Renderer};
+use forja_schema::{Camera, Effect, Emitter, Lamp, Projection, Shape, Sky, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 100;
@@ -27,7 +27,22 @@ fn mirror() -> Renderer {
         Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() };
     let mut renderer = Renderer::new().unwrap();
     let models = [("mirror".to_string(), model)].into();
-    renderer.load(&Art { models, ..Art::default() }).unwrap();
+    // One red spot that lasts ten seconds, still.
+    let spot = Effect {
+        count: 1,
+        life: 10.0,
+        once: true,
+        direction: [0.0, 1.0, 0.0],
+        spread: 0.0,
+        speed: [0.0; 2],
+        gravity: [0.0; 3],
+        size: [2.0; 2],
+        color: [[1.0, 0.0, 0.0]; 2],
+        opacity: [1.0; 2],
+        adds_light: false,
+    };
+    let effects = [("spot".to_string(), spot)].into();
+    renderer.load(&Art { models, effects, ..Art::default() }).unwrap();
     renderer
 }
 
@@ -172,4 +187,30 @@ fn a_room_under_an_even_sky_has_its_light() {
         let found: Vec<_> = image.rgba.chunks(4).map(|it| it[0]).collect();
         assert!(found.iter().all(|it| it.abs_diff(188) <= 2), "{:?}", found.iter().min());
     }
+}
+
+#[test]
+fn a_mirror_shows_the_flames_unless_they_burn_in_the_middle_of_the_room() {
+    let renderer = mirror();
+    let mut frame = scene(Vec3::X);
+    let square = frame.items.pop().unwrap();
+    let spots = |frame: &Frame| red(&renderer.render(frame, SIDE, SIDE).unwrap());
+    let effect = |position: Vec3, start| PlacedEffect {
+        emitter: Emitter { effect: "spot".to_string(), start },
+        item: thing(position, Quat::IDENTITY, Vec3::splat(0.001), [1.0; 3]),
+        seed: 1,
+    };
+    assert_eq!(spots(&frame).len(), 0);
+    frame.effects = vec![effect(square.position.into(), 5)];
+    assert_eq!(spots(&frame).len(), 0, "it has not started");
+    frame.tick = 5;
+    let found = spots(&frame);
+    assert!(found.contains(&(SIDE / 2, SIDE / 2)), "{found:?}");
+    // Just above the middle, in a mirror that shows what is above.
+    let mut frame = Frame { tick: 5, ..scene(Vec3::Y) };
+    frame.items.clear();
+    frame.effects = vec![effect(Vec3::Y * 0.4, 5)];
+    let in_the_mirror = |(x, y): &(u32, u32)| (35..65).contains(x) && (35..65).contains(y);
+    let reflected = spots(&frame).into_iter().filter(in_the_mirror).count();
+    assert_eq!(reflected, 0, "it would hide everything");
 }

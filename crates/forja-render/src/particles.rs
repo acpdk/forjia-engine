@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash};
 
 use forja_schema::Effect;
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
-use crate::frame::to_bytes;
+use crate::frame::{item_bytes, to_bytes};
+use crate::sight::{Ball, Sight, mark_of};
 use crate::view::{Stage, Views};
 use crate::{Art, Frame, PlacedEffect, RenderError};
 
@@ -24,6 +26,8 @@ pub(crate) struct Particles {
 pub(crate) struct Prepared {
     places: wgpu::Buffer,
     count: u32,
+    /// The ball around the particles of each effect, and a number that changes with them.
+    effects: Vec<(Ball, u64)>,
 }
 
 /// One particle, in the order of the shader's vertex attributes.
@@ -54,14 +58,19 @@ impl Particles {
     /// From far to near, because each one is mixed with what is behind.
     pub(crate) fn prepare(&self, device: &wgpu::Device, frame: &Frame) -> Prepared {
         let mut particles = Vec::new();
+        let mut effects = Vec::new();
         for placed in &frame.effects {
             let Some(effect) = self.effects.get(&placed.emitter.effect) else { continue };
             let ticks = frame.tick.checked_sub(placed.emitter.start);
             let Some(ticks) = ticks else { continue };
             let seconds = ticks as f64 * f64::from(frame.tick_seconds);
-            let born =
-                (0..effect.count).filter_map(|index| particle(effect, placed, index, seconds));
-            particles.extend(born.map(|it| (frame.distance(it.centre.to_array()), it)));
+            let born: Vec<Particle> = (0..effect.count)
+                .filter_map(|index| particle(effect, placed, index, seconds))
+                .collect();
+            let bytes = item_bytes(&placed.item);
+            let mark = mark_of((&placed.emitter.effect, placed.seed, bytes, seconds.to_bits()));
+            effects.extend(ball_around(&born).map(|ball| (ball, mark)));
+            particles.extend(born.iter().map(|it| (frame.distance(it.centre.to_array()), *it)));
         }
         particles.sort_by(|(a, _), (b, _)| b.total_cmp(a));
         let numbers: Vec<f32> = particles.iter().flat_map(|(_, it)| it.fields()).collect();
@@ -70,7 +79,7 @@ impl Particles {
             contents: &to_bytes(&numbers),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, count: u32::try_from(particles.len()).unwrap_or(u32::MAX) }
+        Prepared { places, count: u32::try_from(particles.len()).unwrap_or(u32::MAX), effects }
     }
 
     /// The first group of bindings is already there. Particles cast no shadow.
@@ -81,6 +90,30 @@ impl Particles {
             pass.draw(0..VERTICES, 0..prepared.count);
         }
     }
+}
+
+impl Prepared {
+    /// Whether some may be seen.
+    pub(crate) fn are_seen(&self, sight: &Sight) -> bool {
+        self.effects.iter().any(|(ball, _)| sight.sees(*ball))
+    }
+
+    /// Adds to `hasher` those in sight.
+    pub(crate) fn mark(&self, sight: &Sight, hasher: &mut DefaultHasher) {
+        for (_, mark) in self.effects.iter().filter(|(ball, _)| sight.sees(*ball)) {
+            mark.hash(hasher);
+        }
+    }
+}
+
+/// The ball around some particles, or nothing without them.
+fn ball_around(particles: &[Particle]) -> Option<Ball> {
+    let first = particles.first()?.centre;
+    let corners = particles.iter().fold((first, first), |(low, high), it| {
+        (low.min(it.centre - it.size), high.max(it.centre + it.size))
+    });
+    let (low, high) = corners;
+    Some(Ball { middle: (low + high) / 2.0, radius: low.distance(high) / 2.0 })
 }
 
 impl Particle {

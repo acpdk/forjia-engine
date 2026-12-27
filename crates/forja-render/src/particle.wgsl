@@ -26,7 +26,9 @@ fn vertex(
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4f {
     let inside = saturate(1 - dot(in.at, in.at));
-    let alpha = in.color.a * inside * inside;
+    var alpha = in.color.a * inside * inside;
+    // When a fire burns in the middle of a room, all its reflections would be only flames.
+    if view.sky_ground.w < 0 { alpha *= smoothstep(0.5, 1.5, distance(in.world, view.place.xyz)); }
     // Fog hides light, and only what hides something takes its colour.
     let light = through_fog(in.color.rgb, in.world) - through_fog(vec3f(0), in.world) * (1 - in.hides);
     return vec4f(light * alpha, alpha * in.hides);

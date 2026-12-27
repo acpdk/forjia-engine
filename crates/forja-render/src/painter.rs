@@ -353,6 +353,9 @@ impl Painter {
         for matrix in room.matrices() {
             things.mark(matrix).hash(&mut hasher);
         }
+        for matrix in room.faces {
+            things.particles.mark(&Sight::new(matrix), &mut hasher);
+        }
         if !self.reflections.has_changed(index, hasher.finish()) {
             return;
         }
@@ -372,6 +375,15 @@ impl Painter {
         self.reflections.bounce(&self.device, encoder, (index, item, false));
         self.reflections.relight(&self.device, encoder, &relight);
         self.reflections.bounce(&self.device, encoder, (index, item, true));
+        // Flames are seen in the reflections, but the light of a fire comes from its lamp.
+        for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
+            if things.particles.are_seen(&Sight::new(matrix)) {
+                let [light, depth] = self.reflections.relit_side(&self.device, face);
+                let mut pass = begin_again(encoder, &light, &depth);
+                pass.set_bind_group(0, view, &[]);
+                self.particles.draw(&mut pass, &things.particles);
+            }
+        }
         self.reflections.join(&self.device, encoder, index);
     }
 

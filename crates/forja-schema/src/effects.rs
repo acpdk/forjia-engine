@@ -56,7 +56,7 @@ pub struct Effect {
     #[serde(default = "fade")]
     #[schemars(inner(range(min = 0, max = 1)))]
     pub opacity: [f32; 2],
-    /// Whether they add their light to what is behind, as fire, instead of hiding it, as smoke.
+    /// Whether they add their light to what is behind, as sparks, instead of hiding it, as smoke.
     #[serde(default)]
     pub adds_light: bool,
 }
