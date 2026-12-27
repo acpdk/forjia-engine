@@ -45,6 +45,37 @@ impl Renderer {
     /// # Errors
     /// [`RenderError::BadSize`], [`RenderError::TooMuch`] or [`RenderError::Gpu`].
     pub fn render(&self, frame: &Frame, width: u32, height: u32) -> Result<Image, RenderError> {
+        self.record(frame, width, height, |encoder, picture| {
+            Ok(Image { width, height, rgba: self.finish(encoder, picture)? })
+        })
+    }
+
+    /// Draws every shadow again in the next picture, as if all had changed. Otherwise those that
+    /// show the same as in the last one are kept.
+    pub fn forget_shadows(&self) {
+        self.painter.forget_shadows();
+    }
+
+    /// Draws `frame` and waits until it is done, without reading it, to measure how long it takes.
+    ///
+    /// # Errors
+    /// The same as [`Self::render`].
+    pub fn draw(&self, frame: &Frame, width: u32, height: u32) -> Result<(), RenderError> {
+        self.record(frame, width, height, |encoder, _| {
+            self.painter.queue.submit([encoder.finish()]);
+            let done = wgpu::PollType::wait_indefinitely();
+            self.painter.device.poll(done).map(|_| ()).map_err(gpu)
+        })
+    }
+
+    /// Writes down how to draw `frame`, and `finish` does it.
+    fn record<T>(
+        &self,
+        frame: &Frame,
+        width: u32,
+        height: u32,
+        finish: impl FnOnce(wgpu::CommandEncoder, &wgpu::Texture) -> Result<T, RenderError>,
+    ) -> Result<T, RenderError> {
         let sides = 1..=MAX_IMAGE_SIDE;
         if !sides.contains(&width) || !sides.contains(&height) {
             return Err(RenderError::BadSize(width, height));
@@ -60,9 +91,8 @@ impl Renderer {
             self.enlarger.copy(&self.painter.device, &mut encoder, &picture, &large);
             picture = large;
         }
-        let rgba = self.finish(encoder, &picture);
-        pollster::block_on(scope.pop()).map_or(Ok(()), |error| Err(gpu(error)))?;
-        Ok(Image { width, height, rgba: rgba? })
+        let result = finish(encoder, &picture);
+        self.painter.end(scope, result)
     }
 
     /// Runs `encoder` and gives the bytes of `picture`, which has 4 per pixel.

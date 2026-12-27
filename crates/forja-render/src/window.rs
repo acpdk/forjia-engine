@@ -101,7 +101,7 @@ impl WindowRenderer {
         }
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = self.draw(frame);
-        pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)))
+        self.painter.end(scope, result)
     }
 
     /// Opens the surface if there is none, and gives it the size of the window.

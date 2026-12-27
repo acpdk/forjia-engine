@@ -37,6 +37,8 @@ pub(crate) struct Views {
 /// The views of one picture.
 pub(crate) struct Prepared {
     pub(crate) picture: wgpu::BindGroup,
+    /// From the scene to the picture.
+    pub(crate) matrix: Mat4,
     /// The camera without contact shade, to measure it.
     pub(crate) depth: wgpu::BindGroup,
     pub(crate) shadows: Vec<wgpu::BindGroup>,
@@ -209,6 +211,7 @@ impl Views {
         let nothing = (&self.no_shadows, &self.no_contact, &self.no_shadows);
         let from = |matrix| self.bind(device, &bytes(matrix, false, &[]), nothing, &lamps);
         Prepared {
+            matrix,
             picture: self.bind(
                 device,
                 &picture,
