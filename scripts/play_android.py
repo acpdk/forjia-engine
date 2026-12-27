@@ -11,7 +11,8 @@ import sys
 import time
 
 GAME = "engine.forja.minimal"
-SECONDS_TO_FINISH = 90
+SCREEN = "540x1200"
+SECONDS_TO_FINISH = 120
 SECONDS_TO_CLOSE = 30
 # Android moves the window into its place for a moment, which also changes the screen.
 SECONDS_TO_SHOW = 3
@@ -57,6 +58,29 @@ def start():
     adb("shell", "am", "start", "-W", "-n", f"{GAME}/engine.forja.GameActivity")
 
 
+def window_in_front():
+    """Another one, such as a message of the system, would take the finger away from the game."""
+    windows = adb("shell", "dumpsys", "window")
+    return " ".join(line.strip() for line in windows.splitlines() if "mCurrentFocus" in line)
+
+
+def problem_of(found, drawn_after):
+    """What is wrong with the answer of the game, or nothing."""
+    if not (found and found["ok"] and found["data"]["frames_shown"] > 0):
+        return "the game did not play"
+    data = found["data"]
+    if not data["state"]["coins"]:
+        return "the finger did not reach the first coin"
+    if data["pauses"] != 1:
+        return "the game did not stop while another application was in front"
+    # The launcher shows for a moment before the game is gone, so one change proves nothing.
+    if drawn_after < 2:
+        return "the game did not draw again after another application was in front"
+    if not (data["sound"] and data["sound"]["slowest_mix_ms"] > 0):
+        return "the speakers never asked for sound"
+    return None
+
+
 def is_running():
     return bool(adb("shell", f"pidof {GAME} || true").strip())
 
@@ -65,16 +89,20 @@ def main():
     adb("wait-for-device", "shell", BOOT, limit=SECONDS_TO_START)
     adb("install", "-r", sys.argv[1])
     adb("logcat", "-c")
+    # A processor draws here, and with fewer pixels it has time left for the finger.
+    adb("shell", "wm", "size", SCREEN)
     start()
-    width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    width, height = map(int, SCREEN.split("x"))
     shorter = min(width, height)
     # The stick is 0.3 from the lower left corner. The first coin is two seconds to the right.
     x, y = 0.3 * shorter, height - 0.3 * shorter
     end = time.monotonic() + SECONDS_TO_FINISH
     drawn_before = drawn_after = 0
+    in_front = []
     # The game misses a finger that lands before its window is ready, so it lands again and again.
     while not (found := answer()) and time.monotonic() < end:
         is_drawn = push_and_look(x, y, 0.5 * shorter)
+        in_front.append(window_in_front())
         if drawn_before:
             drawn_after += is_drawn
         elif is_drawn:
@@ -84,21 +112,13 @@ def main():
             start()
             time.sleep(SECONDS_TO_SHOW)
     print(json.dumps(found, indent=2))
-    if not (found and found["ok"] and found["data"]["frames_shown"] > 0):
+    problem = problem_of(found, drawn_after)
+    if problem:
+        print("in front after each push:", *in_front, sep="\n")
         print(adb("shell", f"run-as {GAME} cat files/errors.txt || true"))
         log = adb("logcat", "-d").splitlines()
         print("\n".join(line for line in log if re.search(WORTH_READING, line)))
-        sys.exit("the game did not play")
-    if not found["data"]["state"]["coins"]:
-        sys.exit("the finger did not reach the first coin")
-    if found["data"]["pauses"] != 1:
-        sys.exit("the game did not stop while another application was in front")
-    # The launcher shows for a moment before the game is gone, so one change proves nothing.
-    if drawn_after < 2:
-        sys.exit("the game did not draw again after another application was in front")
-    sound = found["data"]["sound"]
-    if not (sound and sound["slowest_mix_ms"] > 0):
-        sys.exit("the speakers never asked for sound")
+        sys.exit(problem)
 
     for _ in range(SECONDS_TO_CLOSE):
         if not is_running():
