@@ -4,6 +4,7 @@ use crate::grid::Grid;
 use crate::items::Items;
 use crate::models::Models;
 use crate::palette::Palette;
+use crate::particles::{self, Particles};
 use crate::shadows::{self, MAPS};
 use crate::sprites::Sprites;
 use crate::view::{Stage, Views};
@@ -28,6 +29,7 @@ pub(crate) struct Painter {
     items: Items,
     models: Models,
     sprites: Sprites,
+    particles: Particles,
     finish: Finish,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
@@ -39,6 +41,7 @@ struct Things<'a> {
     items: items::Prepared,
     models: models::Prepared<'a>,
     sprites: sprites::Prepared<'a>,
+    particles: particles::Prepared,
 }
 
 impl Painter {
@@ -64,6 +67,7 @@ impl Painter {
         let items = Items::new(&device, &views);
         let models = Models::new(&device, &views);
         let sprites = Sprites::new(&device, &queue, &views);
+        let particles = Particles::new(&device, &views);
         let finish = Finish::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
@@ -74,6 +78,7 @@ impl Painter {
             items,
             models,
             sprites,
+            particles,
             finish,
             small_size: None,
             palette: None,
@@ -86,6 +91,7 @@ impl Painter {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
+        self.particles.load(art);
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
@@ -96,7 +102,8 @@ impl Painter {
 
     /// Refuses a picture that would take too long.
     pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
-        self.models.check_work(frame)
+        self.models.check_work(frame)?;
+        self.particles.check_work(frame)
     }
 
     /// The picture to draw for a window or file of `size`.
@@ -136,6 +143,7 @@ impl Painter {
             items: Items::prepare(&self.device, &shapes),
             models: self.models.prepare(&self.device, frame),
             sprites: self.sprites.prepare(&self.device, frame, grid.as_ref()),
+            particles: self.particles.prepare(&self.device, frame),
         };
         let aspect = width as f32 / height as f32;
         let maps = frame.sun.shadows.then(|| frame.boxes());
@@ -169,6 +177,7 @@ impl Painter {
         });
         pass.set_bind_group(0, &views.picture, &[]);
         self.draw_all(&mut pass, Stage::Picture, &things);
+        self.particles.draw(&mut pass, &things.particles);
         drop(pass);
         let look = frame.look.as_ref();
         self.finish.apply(

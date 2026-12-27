@@ -257,7 +257,7 @@ fn capture<G: Game>(
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     let image =
-        renderer.render(&frame_of(replay.world()), width, height).map_err(render_failure)?;
+        renderer.render(&frame_of::<G>(replay.world()), width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let data = json!({
         "file": out.display().to_string(), "tick": reached, "width": width, "height": height,
@@ -407,23 +407,29 @@ mod tests {
     }
 
     #[test]
-    fn capture_shows_the_fog_and_the_look_of_the_scene() {
-        let scene = |extra: &str| {
+    fn capture_shows_the_fog_the_look_and_the_effects_of_the_scene() {
+        let scene = |extra: &str, of_hero: &str| {
             format!(
                 r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], {extra},
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 2}}}},
                 "entities": [{{"id": "hero", "position": [0, 0, 0], "size": [9, 9, 1],
-                              "color": [0, 0, 0]}}]}}"#
+                              "color": [0, 0, 0]{of_hero}}}]}}"#
             )
         };
-        for (extra, expected) in [
-            (r#""fog": {"visibility": 1000}"#, 29..34),
-            (r#""fog": {"visibility": 0.5}"#, 255..256),
-            (r#""fog": {"visibility": 0.5}, "look": {"exposure": 0}"#, 0..1),
+        let effect = |start: u32| format!(r#", "emitter": {{"effect": "dark", "start": {start}}}"#);
+        let dark = r#""effects": {"dark": {"count": 1000, "life": 9, "once": true, "size": [9, 9],
+                      "color": [[0.1, 0.1, 0.1], [0.1, 0.1, 0.1]], "opacity": [1, 1]}}"#;
+        for (extra, of_hero, expected) in [
+            // The hero is not drawn: only what comes out of it, as black as it is, when it starts.
+            (dark, effect(1), 0..1),
+            (dark, effect(2), 255..256),
+            (r#""fog": {"visibility": 1000}"#, String::new(), 29..34),
+            (r#""fog": {"visibility": 0.5}"#, String::new(), 255..256),
+            (r#""fog": {"visibility": 0.5}, "look": {"exposure": 0}"#, String::new(), 0..1),
         ] {
             let options = ["capture", "--width", "8", "--height", "8", "--tick", "1"];
-            let answer = answer(&Jumper, &scene(extra), &[], &options);
+            let answer = answer(&Jumper, &scene(extra, &of_hero), &[], &options);
             assert_eq!(answer.json["ok"], true, "{}", answer.json);
             let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
             let mut reader = decoder.read_info().unwrap();

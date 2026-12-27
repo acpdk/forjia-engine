@@ -5,7 +5,7 @@ use crate::Diagnostic;
 use crate::scene::check_coordinates;
 
 /// Brightest light of each colour.
-const MAX_LIGHT: f32 = 100.0;
+pub(crate) const MAX_LIGHT: f32 = 100.0;
 
 /// The light that comes from far away, the same everywhere, and the one that comes from all sides.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]

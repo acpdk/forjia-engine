@@ -282,6 +282,7 @@ mod tests {
             look: None,
             sheets: Default::default(),
             maps: Default::default(),
+            effects: Default::default(),
             physics: None,
             entities: Vec::new(),
         }

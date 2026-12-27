@@ -3,11 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::effects::MAX_EFFECTS;
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::unique::unique_names;
 use crate::{
-    Diagnostic, EntityPhysics, Fog, Look, Pixels, ScenePhysics, Shape, Sheet, Sprite, Sun, TileMap,
+    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Look, Pixels, ScenePhysics, Shape, Sheet,
+    Sprite, Sun, TileMap,
 };
 
 /// Most entities a scene may hold.
@@ -83,6 +85,14 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MAPS))]
     pub maps: BTreeMap<String, TileMap>,
+    /// Particles, by name. An entity shows them with `emitter`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_EFFECTS))]
+    pub effects: BTreeMap<String, Effect>,
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
@@ -160,6 +170,10 @@ pub struct Entity {
     /// does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
+    /// Particles that come out of its box. Its model, sprite or map is drawn too, but not its
+    /// shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emitter: Option<Emitter>,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
@@ -232,6 +246,7 @@ impl Scene {
             }
         }
         self.check_sprites(&mut found);
+        self.check_effects(&mut found);
         self.check_physics(&mut found);
         found
     }

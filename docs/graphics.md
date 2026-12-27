@@ -60,6 +60,7 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Reflections | Surroundings drawn when the level loads, in octahedral maps | One pass instead of six [1] |
 | Animation | Bones, computed in the vertex shader | Works everywhere |
 | Final image (done, except colour) | Bloom by mipmaps, exposure, one tone curve and colour, joined in one pass | Fewer trips to memory [1]. The glow halves the light up to 6 times with 13 samples and adds it back smoothed [17]. The curve is PBR Neutral, by Khronos, which keeps the colours that the agent wrote [18] |
+| Particles (done) | The place of each one is computed from the tick, a number of its entity and its own number | Nothing to keep or save: `capture` shows any tick, and it is the same everywhere. The rules never read them |
 | Simple fog (done) | Thicker with distance, and thinner upwards, computed exactly for each pixel | It needs no more passes; the fog of step 3 is lit |
 | Edges (done) | One pass over the finished picture, as FXAA 3.11 of NVIDIA [19] | It is cheap, works with any way of drawing, and one picture alone is already smooth, so that `capture` shows what the player sees |
 | Edges in movement, and size | Temporal smoothing and enlargement, starting from Arm ASR | MIT licence, made from FSR 2 for phones [4]. It has to be translated to WGSL |

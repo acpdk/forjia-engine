@@ -150,7 +150,7 @@ fn run<G: Game>(
         }
         platform.feel(&options.limit(simulation.forces()));
         pace.played(start.elapsed());
-        screen.show(frame_of(simulation.world()), platform.window_pixels());
+        screen.show(frame_of::<G>(simulation.world()), platform.window_pixels());
     }
     pauses
 }
