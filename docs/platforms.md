@@ -1,0 +1,71 @@
+# Platforms and graphics rules
+
+A game must look the same on every platform it is made for, whoever made the processor or the graphics
+card. These rules decide what `forja-render` may use. Every change to it follows them.
+
+## What "the same" means
+
+- **The same**: geometry, lights, shadows, materials, effects and colours. The rules of the game also
+  give the same result.
+- **Different**: the resolution in pixels, the pictures per second, and how much of the level fits at
+  the sides, which depends on the shape of the screen. A slow device never turns an effect off. Lowering
+  the resolution by itself is not done yet ([debt](debt.md) E34).
+- **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
+  needs a small tolerance. No test makes it yet (E2).
+
+## Two graphics levels
+
+The game chooses its level, never the device. A device that does not reach the level gets a clear error,
+not a poorer picture.
+
+| Level | May use | For |
+|---|---|---|
+| Universal | The default limits of WebGPU and no optional feature, except compressed textures (rule 5) | Computers and phones |
+| Advanced | Also optional features of wgpu that exist in Vulkan, DirectX 12 and Metal | Computers with a capable graphics card. Phones are not promised |
+
+Only the universal level exists. The advanced one has no code, and a scene has no field to choose it.
+
+## Rules
+
+1. **One set of techniques for each level.** A game looks the same on every platform of its level. There
+   are no quality settings that change how it looks.
+2. **Nothing of one maker**, in both levels. No DLSS, no CUDA, and no shader or extension of one brand.
+   Something that only lowers the delay, such as NVIDIA Reflex, may be added as an option if the picture
+   does not change and the game works the same without it.
+3. **Shaders are WGSL.** wgpu translates them for each system. No shader is written twice.
+4. **The engine decides the colours.** Light is computed in linear RGB and the result is sRGB with 8
+   bits. The format that a window offers must not change them; today it can (E33).
+5. **One texture file for every platform.** When textures are compressed in the graphics card, the game
+   will convert them as it loads them: BC, ASTC or ETC2, whichever the device has, or none.
+6. **The simulation never depends on the processor.** No SIMD that changes a result and no sine or
+   cosine of the system: `libm` computes them.
+7. **What belongs to one system stays in its crate.** Graphics in `forja-render`, sound mixing in
+   `forja-audio`, window, input and speakers in `forja-platform`. Rules and scenes never ask which
+   system they run on.
+
+## Platforms
+
+"Tests" are those of `sh scripts/ci.sh native`: all but the real window and the simulated wheel.
+"Code checked" is `cargo check` without the window, input, commands and games: nothing is linked or run.
+
+| Platform | Graphics | Checked by CI |
+|---|---|---|
+| Linux x86-64 | Vulkan | Tests, window and wheel, with Mesa's software driver |
+| Linux ARM64 | Vulkan | Tests, with Mesa's software driver |
+| Windows x86-64 | DirectX 12 or Vulkan | Tests |
+| macOS ARM64 | Metal | Tests |
+| Windows ARM64 | DirectX 12 or Vulkan | Code checked |
+| macOS x86-64 | Metal | Code checked |
+| Android ARM64 | Vulkan with the default limits of WebGPU, which leaves out some older phones | Code checked |
+| iOS ARM64 | Metal | Code checked |
+| Consoles | One for each console | Nothing |
+
+Phones still need touch controls, pausing when the system hides the game, and a package to install
+(E31).
+
+## Consoles
+
+Building for a console needs the tools that its maker gives to licensed developers. SDL has private
+versions for Nintendo Switch and PlayStation, and its public code covers Xbox. wgpu has no console, so
+each one needs its own graphics code behind the interface of `forja-render`. Rule 7 is what keeps that
+possible without changing a game. Code under a maker's secrecy agreement never enters this repository.

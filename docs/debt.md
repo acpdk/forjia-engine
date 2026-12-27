@@ -2,8 +2,7 @@
 
 | Id | What | Why | Severity | Removed in |
 |---|---|---|---|---|
-| E1 | CI runs only on Linux x86-64, so equal results on other systems are not proven | Keep the first CI short | High | 0.2 |
-| E2 | Pictures are only tested with Mesa's software driver | No computer with a graphics card in CI | Medium | 0.2 |
+| E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and no test compares the pictures of two systems | No computer with a graphics card in CI | High | 0.2 |
 | E3 | The parsers have no fuzzing, and the logic has no mutation testing | First skeleton | Medium | 0.2 |
 | E4 | No automatic check of vulnerabilities and licences of dependencies | First skeleton | Medium | 0.2 |
 | E5 | `capture` opens the graphics device again for every picture | One picture per command is enough today | Low | 0.3 |
@@ -32,3 +31,8 @@
 | E28 | Metal reflects an even light instead of its surroundings, there are no shadows, and edges are not smoothed | They need more passes over the picture | Medium | 0.3 |
 | E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |
 | E30 | A small model with millions of triangles on top of each other takes minutes with a software driver, and nothing stops it | The time depends on the graphics card; the triangles of a picture are limited | Medium | 0.3 |
+| E31 | Phones have no touch controls, no pause when the system hides the game, and no package to install; CI only checks that the crates without SDL compile | Computers first | Medium | 0.3 |
+| E32 | On Windows and macOS no test opens a real window or plays with the keyboard | The test uses `xdotool`, which only exists for Linux | Medium | 0.3 |
+| E33 | In a window that offers no sRGB format, colours are darker than in `capture`, against rule 4 of [platforms](platforms.md) | The picture is drawn straight on the window; the fix waits for the models | High | 0.2 |
+| E34 | A slow device cannot lower the resolution of the picture | Nothing needs it with these scenes | Medium | 0.3 |
+| E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |

@@ -16,7 +16,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - What a person played, saved as an input log.
 - Done: 3D models with their textures, from GLB files.
 - Text on screen.
-- Equal results proven on Windows, macOS and Linux.
+- Done: equal results on Linux x86-64 and ARM64, Windows x86-64 and macOS ARM64.
+- The same picture on every system, within a small tolerance, by [the graphics rules](platforms.md).
 
 ## 0.3: an engine of ForjIA
 
@@ -24,4 +25,6 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Animated models.
 - More physics: joints, a character that climbs steps and slopes, layers that ignore each other, and
   collisions with the shape of a model.
+- A first game on Android: touch controls, pause and package. iOS after it.
+- The advanced graphics level of [platforms](platforms.md).
 - Web build.

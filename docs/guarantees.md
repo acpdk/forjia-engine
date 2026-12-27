@@ -3,6 +3,7 @@
 | Guarantee | Tests |
 |---|---|
 | The same scene and inputs give the same game, in development and final builds | `the_example_inputs_win_with_the_recorded_result`, `both_plays_are_identical` |
+| Development builds give the same game, physics included, on Linux x86-64, Linux ARM64, Windows x86-64 and macOS ARM64 | `the_example_inputs_win_with_the_recorded_result` of each example, run on every system by `ci-fast` and `ci-platforms` |
 | The physics give the same bits every time, in development and final builds | `a_pile_falls_the_same_way_every_time`, `the_example_inputs_win_with_the_recorded_result` |
 | The same rules play in 2D and in 3D | every test in `crates/forja-core/tests/physics.rs` |
 | An entity marked `fast` does not cross a thin fixed wall up to 400 metres per second, nor another thing up to 150 | `a_fast_thing_does_not_cross_a_thin_wall_or_another_thing` |
@@ -36,5 +37,5 @@
 | Items are drawn turned and with their shape | `turns_items_counter_clockwise`, `balls_and_capsules_are_round`, `light_follows_a_turned_box`, `boxes_and_balls_share_a_picture`, `a_ball_shows_its_front_from_above_and_below`, `turns_around_x_then_y_then_z_of_the_level` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
-Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
+Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; a real graphics card and equal pictures on two systems (E2); phones (E31); a window on Windows and macOS (E32); final builds outside Linux x86-64 (E35);
 a value read from the computer and kept while the program runs (E6).

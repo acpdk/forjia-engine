@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel|native|cross
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -20,8 +20,23 @@ wheel)
         sed -n 's/.*"executable":"\([^"]*wheel_motor[^"]*\)".*/\1/p')
     sudo python3 scripts/wheel_motor.py "$program" --ignored
     ;;
+native)
+    # Every test that needs no screen, on the system that runs it.
+    cargo test --workspace --locked
+    ;;
+cross)
+    # SDL needs the C tools of each system, so what links it is left out: two crates and the games.
+    set -- --exclude forja-platform --exclude forja-cli
+    for game in games/*/; do
+        set -- "$@" --exclude "$(basename "$game")"
+    done
+    for target in aarch64-linux-android aarch64-apple-ios aarch64-pc-windows-msvc x86_64-apple-darwin; do
+        rustup target add "$target"
+        cargo check --workspace "$@" --target "$target" --locked
+    done
+    ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|wheel" >&2
+    echo "usage: sh scripts/ci.sh fast|full|wheel|native|cross" >&2
     exit 2
     ;;
 esac
