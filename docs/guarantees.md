@@ -3,7 +3,13 @@
 | Guarantee | Tests |
 |---|---|
 | The same scene and inputs give the same game, in development and final builds | `the_example_inputs_win_with_the_recorded_result`, `both_plays_are_identical` |
-| The same scene and inputs give the same game on Linux, Windows and macOS, on x86-64 and ARM64 | `the_example_inputs_win_with_the_recorded_result`, run on each system by `ci-platforms` |
+| Development builds give the same game, physics included, on Linux x86-64, Linux ARM64, Windows x86-64 and macOS ARM64 | `the_example_inputs_win_with_the_recorded_result` of each example, run on every system by `ci-fast` and `ci-platforms` |
+| The physics give the same bits every time, in development and final builds | `a_pile_falls_the_same_way_every_time`, `the_example_inputs_win_with_the_recorded_result` |
+| The same rules play in 2D and in 3D | every test in `crates/forja-core/tests/physics.rs` |
+| An entity marked `fast` does not cross a thin fixed wall up to 400 metres per second, nor another thing up to 150 | `a_fast_thing_does_not_cross_a_thin_wall_or_another_thing` |
+| Physics given a value that cannot be simulated stop with the name of the entity | `values_that_cannot_be_simulated_say_who_has_them` |
+| The largest and heaviest entities do not break the physics, and `check` refuses a scene with too many inside each other | `the_largest_and_heaviest_things_do_not_break_the_physics`, `refuses_too_many_entities_inside_each_other` |
+| An entity that rests does not begin to touch again when the rules change it | `changing_a_resting_thing_does_not_make_it_touch_again` |
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
 | Rules that panic or overflow give an answer, the same in both builds | `rules_that_panic_or_overflow_still_give_an_answer` |
 | A mistake in a file never stops the program: it is reported with its place and its fix | `says_where_each_mistake_is`, `rejects_duplicates_unknown_fields_and_trailing_text` |
@@ -25,5 +31,5 @@
 | Items are drawn turned and with their shape | `turns_items_counter_clockwise`, `balls_and_capsules_are_round`, `light_follows_a_turned_box`, `boxes_and_balls_share_a_picture`, `a_ball_shows_its_front_from_above_and_below`, `turns_around_x_then_y_then_z_of_the_level` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
-Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; a real graphics card and equal pictures on two systems (E2); phones (E31); a window on Windows and macOS (E32);
+Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; a real graphics card and equal pictures on two systems (E2); phones (E31); a window on Windows and macOS (E32); final builds outside Linux x86-64 (E35);
 a value read from the computer and kept while the program runs (E6).

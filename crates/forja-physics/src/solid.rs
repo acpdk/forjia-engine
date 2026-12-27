@@ -1,0 +1,77 @@
+use forja_schema::{EntityPhysics, Shape};
+use glam::{Quat, Vec3};
+use serde::Serialize;
+
+/// One entity that collides, lent by the game for a step.
+pub struct Solid<'a> {
+    /// Its unique name.
+    pub id: &'a str,
+    /// How it collides.
+    pub settings: &'a EntityPhysics,
+    /// What it collides with.
+    pub shape: Shape,
+    /// Full width, height and depth, in metres.
+    pub size: Vec3,
+    /// Centre, in metres.
+    pub position: &'a mut Vec3,
+    /// How it is turned.
+    pub rotation: &'a mut Quat,
+    /// Metres per second.
+    pub velocity: &'a mut Vec3,
+    /// Radians per second around each axis.
+    pub spin: &'a mut Vec3,
+}
+
+/// A straight line to look along.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ray {
+    /// Where it starts.
+    pub from: Vec3,
+    /// Where it goes; its length does not matter.
+    pub direction: Vec3,
+    /// How far it goes, in metres.
+    pub length: f32,
+}
+
+/// What a [`Ray`] found.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RayHit {
+    /// The entity it hit.
+    pub entity: String,
+    /// Metres from the start of the ray; 0 when it starts inside the entity.
+    pub distance: f32,
+    /// Direction the surface faces where it was hit; zero when the ray starts inside.
+    pub normal: Vec3,
+}
+
+/// Largest number an entity may have, far beyond any level and small enough to be squared.
+const MAX_NUMBER: f32 = 1e9;
+
+impl Solid<'_> {
+    /// Rapier hides bodies with broken numbers; stopping here says which rule is wrong.
+    pub(crate) fn assert_moves(&self) {
+        let numbers = [*self.position, *self.velocity, *self.spin];
+        let is_sane = numbers.iter().all(|it| it.abs().cmple(Vec3::splat(MAX_NUMBER)).all());
+        assert!(
+            is_sane,
+            "`{}` has a position, velocity or spin above {MAX_NUMBER} or not a number: a rule gave it, \
+             or something huge and heavy starts inside something tiny",
+            self.id
+        );
+        let length = self.rotation.length_squared();
+        assert!(
+            (0.5..2.0).contains(&length),
+            "the rules gave `{}` a rotation that is not a unit quaternion: {}",
+            self.id,
+            self.rotation
+        );
+    }
+
+    /// The limits of a scene, for what the rules change during the game.
+    pub(crate) fn assert_collides(&self) {
+        let found = self.settings.mistakes(self.id, self.shape, self.size.to_array());
+        if let Some(first) = found.first() {
+            assert!(found.is_empty(), "the rules broke {}: {}", first.path, first.message);
+        }
+    }
+}

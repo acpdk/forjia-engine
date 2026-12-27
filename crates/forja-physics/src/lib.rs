@@ -1,0 +1,69 @@
+//! Collisions and movement in 2D and in 3D. No other crate names Rapier, so that updating it stays
+//! here.
+//!
+//! The entities of the game are the truth: before each step [`Physics`] copies what the rules
+//! changed in them, and after it writes where everything ended up. The same steps always give the
+//! same bits, on every system.
+
+#![forbid(unsafe_code)]
+
+mod flat;
+mod full;
+mod solid;
+
+use forja_schema::{ScenePhysics, Space};
+use glam::Vec3;
+
+pub use solid::{Ray, RayHit, Solid};
+
+/// Everything the physics remember between steps.
+pub struct Physics(Engine);
+
+/// 2D and 3D are two libraries with the same shape, and `engine.rs` is compiled once for each.
+enum Engine {
+    Flat(Box<flat::Engine>),
+    Full(Box<full::Engine>),
+}
+
+macro_rules! in_either_space {
+    ($physics:expr, $engine:ident => $answer:expr) => {
+        match $physics {
+            Engine::Flat($engine) => $answer,
+            Engine::Full($engine) => $answer,
+        }
+    };
+}
+
+impl Physics {
+    /// Starts with `solids` where they are, and finds which ones touch.
+    pub fn new(settings: &ScenePhysics, solids: &mut [Solid]) -> Self {
+        let gravity = Vec3::from(settings.gravity);
+        Self(match settings.space {
+            Space::Flat => Engine::Flat(Box::new(flat::Engine::new(gravity, solids))),
+            Space::Full => Engine::Full(Box::new(full::Engine::new(gravity, solids))),
+        })
+    }
+
+    /// Moves `solids`, which are all there are now, by one step of game time.
+    ///
+    /// # Panics
+    /// When a solid has a size, position, rotation or velocity that cannot be simulated.
+    pub fn step(&mut self, seconds: f32, solids: &mut [Solid]) {
+        in_either_space!(&mut self.0, engine => engine.step(seconds, solids));
+    }
+
+    /// Ids of the solids that touched `id` after the last step, in order.
+    pub fn touching(&self, id: &str) -> Vec<&str> {
+        in_either_space!(&self.0, engine => engine.touching(id))
+    }
+
+    /// Pairs of solids that began to touch during the last step, in order.
+    pub fn began_touching(&self) -> &[(String, String)] {
+        in_either_space!(&self.0, engine => engine.began_touching())
+    }
+
+    /// The first solid on the way of `ray` that is not a sensor and not `ignored`.
+    pub fn cast_ray(&self, ray: &Ray, ignored: &dyn Fn(&str) -> bool) -> Option<RayHit> {
+        in_either_space!(&self.0, engine => engine.cast_ray(ray, ignored))
+    }
+}

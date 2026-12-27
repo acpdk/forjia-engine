@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::shape::only_a_name;
-use crate::{Diagnostic, Shape};
+use crate::{Diagnostic, EntityPhysics, ScenePhysics, Shape};
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
@@ -38,6 +38,9 @@ pub struct Scene {
     pub background: [f32; 3],
     /// Point of view.
     pub camera: Camera,
+    /// How the entities with `physics` collide and fall. Without it nothing does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics: Option<ScenePhysics>,
     /// Everything in the level; each `id` is unique.
     #[schemars(length(max = MAX_ENTITIES))]
     pub entities: Vec<Entity>,
@@ -99,6 +102,9 @@ pub struct Entity {
     /// Its colour.
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: [f32; 3],
+    /// How it collides. Without it, it passes through everything and only the rules move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics: Option<EntityPhysics>,
 }
 
 impl Scene {
@@ -129,6 +135,7 @@ impl Scene {
                 ));
             }
         }
+        self.check_physics(&mut found);
         found
     }
 }

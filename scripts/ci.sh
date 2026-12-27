@@ -25,11 +25,14 @@ native)
     cargo test --workspace --locked
     ;;
 cross)
-    # SDL needs the C tools of each system, so the crates that link it are left out.
+    # SDL needs the C tools of each system, so what links it is left out: two crates and the games.
+    set -- --exclude forja-platform --exclude forja-cli
+    for game in games/*/; do
+        set -- "$@" --exclude "$(basename "$game")"
+    done
     for target in aarch64-linux-android aarch64-apple-ios aarch64-pc-windows-msvc x86_64-apple-darwin; do
         rustup target add "$target"
-        cargo check --workspace --exclude forja-platform --exclude forja-cli --exclude minimal \
-            --target "$target" --locked
+        cargo check --workspace "$@" --target "$target" --locked
     done
     ;;
 *)
