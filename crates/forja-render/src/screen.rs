@@ -1,5 +1,7 @@
 use wgpu::TextureFormat;
 
+use wgpu::util::DeviceExt;
+
 use crate::error::gpu;
 use crate::painter::{COLOR, Painter};
 use crate::{Frame, RenderError};
@@ -12,27 +14,28 @@ const FORMATS: [TextureFormat; 4] = [
     TextureFormat::Rgba8UnormSrgb,
 ];
 
-/// Draws pictures and copies them to a window without changing their colours.
-pub(crate) struct Screen {
+/// Copies a finished picture to a window, or to a larger picture, without changing its colours. Each
+/// pixel becomes a square of whole pixels, as large as fits, with black around them all.
+pub(crate) struct Enlarger {
     pipeline: wgpu::RenderPipeline,
-    /// How the shader reads a picture. A window that is not sRGB gets its bytes as they are; one
+    target_format: TextureFormat,
+    /// How the shader reads a picture. A target that is not sRGB gets its bytes as they are; one
     /// that is encodes what it gets, so the shader reads the picture decoded.
     picture_format: TextureFormat,
-    /// It has the size of the last window.
+}
+
+/// Draws pictures in a window.
+pub(crate) struct Screen {
+    enlarger: Enlarger,
+    /// The last picture. The next one uses it again if it has the same size.
     picture: wgpu::Texture,
 }
 
-impl Screen {
-    /// The format to use in a window that offers `offered`.
-    pub(crate) fn choose_format(offered: &[TextureFormat]) -> Option<TextureFormat> {
-        FORMATS.into_iter().find(|format| offered.contains(format))
-    }
-
+impl Enlarger {
     pub(crate) fn new(
-        painter: &Painter,
-        window_format: TextureFormat,
+        device: &wgpu::Device,
+        target_format: TextureFormat,
     ) -> Result<Self, RenderError> {
-        let device = &painter.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::include_wgsl!("screen.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -51,48 +54,53 @@ impl Screen {
                 module: &shader,
                 entry_point: None,
                 compilation_options: Default::default(),
-                targets: &[Some(window_format.into())],
+                targets: &[Some(target_format.into())],
             }),
             multiview_mask: None,
             cache: None,
         });
-        let picture_format = if window_format == window_format.remove_srgb_suffix() {
+        let picture_format = if target_format == target_format.remove_srgb_suffix() {
             COLOR.remove_srgb_suffix()
         } else {
             COLOR
         };
-        let picture = painter.create_picture(1, 1);
-        let screen = Self { pipeline, picture_format, picture };
-        pollster::block_on(scope.pop()).map_or(Ok(screen), |error| Err(gpu(error)))
+        let enlarger = Self { pipeline, target_format, picture_format };
+        pollster::block_on(scope.pop()).map_or(Ok(enlarger), |error| Err(gpu(error)))
     }
 
-    pub(crate) fn show(
-        &mut self,
-        painter: &Painter,
+    pub(crate) fn copy(
+        &self,
+        device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        frame: &Frame,
-        window: &wgpu::Texture,
+        picture: &wgpu::Texture,
+        target: &wgpu::Texture,
     ) {
-        if self.picture.size() != window.size() {
-            self.picture = painter.create_picture(window.width(), window.height());
-        }
-        painter.draw(encoder, frame, &self.picture);
-        let picture = self.picture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(self.picture_format),
-            ..Default::default()
+        let view = |texture: &wgpu::Texture, format| {
+            let format = Some(format);
+            texture.create_view(&wgpu::TextureViewDescriptor { format, ..Default::default() })
+        };
+        let place = place_of(picture.size(), target.size());
+        let place = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("screen"),
+            contents: &place.map(i32::to_le_bytes).concat(),
+            usage: wgpu::BufferUsages::UNIFORM,
         });
-        let bindings = painter.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let picture = view(picture, self.picture_format);
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("screen"),
             layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&picture),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&picture),
+                },
+                wgpu::BindGroupEntry { binding: 1, resource: place.as_entire_binding() },
+            ],
         });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("screen"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &window.create_view(&Default::default()),
+                view: &view(target, self.target_format),
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -105,5 +113,64 @@ impl Screen {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bindings, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+/// The shader's `Place`: where the picture starts and how much larger it is, then nothing.
+fn place_of(picture: wgpu::Extent3d, target: wgpu::Extent3d) -> [i32; 4] {
+    let fits = |target: u32, picture| target.checked_div(picture).unwrap_or_default();
+    let scale = fits(target.width, picture.width).min(fits(target.height, picture.height)).max(1);
+    let start = |target: u32, picture: u32| {
+        let left = i64::from(target).saturating_sub(picture.saturating_mul(scale).into());
+        i32::try_from(left.div_euclid(2)).unwrap_or_default()
+    };
+    let scale = i32::try_from(scale).unwrap_or(i32::MAX);
+    [start(target.width, picture.width), start(target.height, picture.height), scale, 0]
+}
+
+impl Screen {
+    /// The format to use in a window that offers `offered`.
+    pub(crate) fn choose_format(offered: &[TextureFormat]) -> Option<TextureFormat> {
+        FORMATS.into_iter().find(|format| offered.contains(format))
+    }
+
+    pub(crate) fn new(
+        painter: &Painter,
+        window_format: TextureFormat,
+    ) -> Result<Self, RenderError> {
+        let enlarger = Enlarger::new(&painter.device, window_format)?;
+        Ok(Self { enlarger, picture: painter.create_picture(1, 1) })
+    }
+
+    pub(crate) fn show(
+        &mut self,
+        painter: &Painter,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        window: &wgpu::Texture,
+    ) {
+        let (width, height) = painter.picture_size((window.width(), window.height()));
+        if (self.picture.width(), self.picture.height()) != (width, height) {
+            self.picture = painter.create_picture(width, height);
+        }
+        painter.draw(encoder, frame, &self.picture);
+        self.enlarger.copy(&painter.device, encoder, &self.picture, window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_grows_by_a_whole_number_and_stays_in_the_middle() {
+        let place = |(width, height), (to_width, to_height)| {
+            let size = |width, height| wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+            place_of(size(width, height), size(to_width, to_height))[..3].to_vec()
+        };
+        assert_eq!(place((320, 180), (1920, 1080)), [0, 0, 6]);
+        assert_eq!(place((320, 180), (1000, 700)), [20, 80, 3]);
+        assert_eq!(place((320, 180), (300, 181)), [-10, 0, 1], "it is cut by both sides");
+        assert_eq!(place((65, 33), (65, 33)), [0, 0, 1]);
     }
 }

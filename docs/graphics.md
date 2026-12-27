@@ -34,6 +34,8 @@ Pixel art is a style of the universal level, not a third level.
 
 ## Step 1: pixel art
 
+Done, except for lights that the scene chooses: relief receives the fixed light of the models.
+
 | Technique | Why |
 |---|---|
 | Draw into a small picture of fixed size, then enlarge it by a whole number with the nearest pixel, with bars around it | Any other enlargement gives pixels of different sizes |
@@ -41,9 +43,10 @@ Pixel art is a style of the universal level, not a third level.
 | Sprites, tile maps and animations by frames, from PNG sheets described in text | An agent writes and checks them |
 | Optional relief (normal map) for each sprite, lit by the lights of the scene | Dead Cells lights its scenery like this [3] |
 | 3D models drawn into the same small picture | Dead Cells turns its 3D characters into sprites before the game ships [3]; here the engine does it while playing. A model is easier for an agent to animate than hundreds of drawings |
-| Colours limited to a palette, as the last step | One small table changes the whole look |
+| Colours limited to a palette, as the last step, choosing the one that looks nearest in Oklab | One small table changes the whole look |
 
-No smoothing of edges, mipmaps or temporal effects in this style.
+No smoothing of edges or temporal effects in this style, and no mipmaps for sprites and tiles. The
+textures of 3D models keep theirs: without them, a large texture in a small picture flickers.
 
 ## Step 2: modern 3D, universal level
 

@@ -12,6 +12,7 @@ mod physics;
 mod scene;
 mod shape;
 mod sounds;
+mod sprites;
 mod touch;
 mod unique;
 
@@ -35,6 +36,10 @@ pub use shape::Shape;
 pub use sounds::{
     Fade, MAX_CUES, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB, SOUND_FIX, SOUND_RATE,
     SoundCue, Sounds,
+};
+pub use sprites::{
+    Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
+    MAX_SHEETS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
 };
 pub use touch::{Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind};
 

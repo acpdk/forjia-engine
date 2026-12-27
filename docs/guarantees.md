@@ -38,6 +38,11 @@
 | A model never changes how the game plays | `check_describes_each_model_and_says_which_file_is_wrong` |
 | Items are drawn turned and with their shape | `turns_items_counter_clockwise`, `balls_and_capsules_are_round`, `light_follows_a_turned_box`, `boxes_and_balls_share_a_picture`, `a_ball_shows_its_front_from_above_and_below`, `turns_around_x_then_y_then_z_of_the_level` |
 | A window shows the colours that `capture` saves, whatever its format | `a_window_shows_the_colours_of_the_picture_whatever_its_format`, `a_window_gets_a_format_of_8_bits_or_none` |
+| In pixel art, every pixel becomes a square of whole pixels, with bars around | `each_pixel_grows_to_a_square_with_bars_around`, `a_picture_grows_by_a_whole_number_and_stays_in_the_middle` |
+| Sprites keep their exact pixels and do not shake when the camera moves | `a_sprite_shows_its_exact_pixels_and_what_is_behind_its_holes`, `a_sprite_always_takes_whole_pixels_and_does_not_shake_when_the_camera_moves` |
+| Animations follow the tick, and maps draw each tile in its place | `an_animation_follows_the_tick`, `a_map_draws_each_tile_in_its_place`, `capture_shows_the_sprites_and_maps_that_the_rules_change` |
+| With a palette the picture has no other colour | `a_palette_leaves_its_colours_and_changes_the_rest_to_the_nearest` |
+| A mistake in a sprite, a map or their images is reported with its place | `says_where_each_mistake_of_a_sprite_or_a_map_is`, `says_which_image_is_wrong_and_why`, `warns_of_images_whose_pixels_do_not_fit_the_picture` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
 Not tested: that sound and forces stop while the game is hidden; a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; a real graphics card and equal pictures on two systems (E2); phones (E31); a window on Windows, macOS and Wayland (E32); final builds outside Linux x86-64 (E35);

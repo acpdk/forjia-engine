@@ -1,4 +1,4 @@
-use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape};
+use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape, Sprite};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
 
@@ -13,6 +13,30 @@ pub struct Frame {
     pub items: Vec<Item>,
     /// Everything to draw as a model.
     pub models: Vec<PlacedModel>,
+    /// Everything to draw as a sprite.
+    pub sprites: Vec<PlacedSprite>,
+    /// Every tile map to draw.
+    pub maps: Vec<PlacedMap>,
+    /// Tick of the game, which says the cell of each animation.
+    pub tick: u64,
+}
+
+/// A sprite to draw, as wide and high as an item.
+#[derive(Clone, Debug)]
+pub struct PlacedSprite {
+    /// Its sheet and animation. When one of them was not loaded the item is drawn.
+    pub sprite: Sprite,
+    /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
+}
+
+/// A tile map to draw, as wide and high as an item.
+#[derive(Clone, Debug)]
+pub struct PlacedMap {
+    /// Its name when it was loaded. Without a map of that name the item is drawn.
+    pub map: String,
+    /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
 }
 
 /// A model to draw, as large as fits in the size of an item without changing its proportions.
@@ -51,22 +75,17 @@ pub struct Image {
 }
 
 impl Frame {
-    /// Camera matrix, as the shader's `Camera` expects it.
-    pub(crate) fn camera_bytes(&self, width: u32, height: u32) -> Vec<u8> {
-        let matrix = view_projection(&self.camera, width as f32 / height as f32);
-        to_bytes(&[&matrix.to_cols_array()[..], &self.eye()].concat())
-    }
-
-    /// Where the camera is, then 1; or the direction towards it, then 0, when it has no place.
-    fn eye(&self) -> [f32; 4] {
-        let position = Vec3::from(self.camera.position);
-        match self.camera.projection {
-            Projection::Perspective { .. } => position.extend(1.0),
-            Projection::Orthographic { .. } => {
-                (position - Vec3::from(self.camera.target)).normalize_or_zero().extend(0.0)
-            }
+    /// A picture with nothing in it.
+    pub fn new(camera: Camera, background: [f32; 3]) -> Self {
+        Self {
+            background,
+            camera,
+            items: Vec::new(),
+            models: Vec::new(),
+            sprites: Vec::new(),
+            maps: Vec::new(),
+            tick: 0,
         }
-        .to_array()
     }
 
     /// How far in front of the camera a point is.
@@ -87,6 +106,24 @@ impl Item {
         let fields = self.position.into_iter().chain(self.rotation).chain(self.size);
         fields.chain(self.color).chain([shape])
     }
+}
+
+/// Matrix and place of `camera`, as the shader's `Camera` expects them.
+pub(crate) fn camera_bytes(camera: &Camera, width: u32, height: u32) -> Vec<u8> {
+    let matrix = view_projection(camera, width as f32 / height as f32);
+    to_bytes(&[&matrix.to_cols_array()[..], &eye_of(camera)].concat())
+}
+
+/// Where the camera is, then 1; or the direction towards it, then 0, when it has no place.
+fn eye_of(camera: &Camera) -> [f32; 4] {
+    let position = Vec3::from(camera.position);
+    match camera.projection {
+        Projection::Perspective { .. } => position.extend(1.0),
+        Projection::Orthographic { .. } => {
+            (position - Vec3::from(camera.target)).normalize_or_zero().extend(0.0)
+        }
+    }
+    .to_array()
 }
 
 /// The boxes and then the round items, as the shader's vertex attributes expect them, and how many

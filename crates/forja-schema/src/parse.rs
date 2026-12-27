@@ -72,7 +72,7 @@ mod tests {
     use super::*;
     use crate::{
         EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS,
-        MAX_TICKS, MAX_TOUCH_AREAS, Motion, Shape,
+        MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion, Shape,
     };
     use serde_json::{Value, json};
 
@@ -133,6 +133,73 @@ mod tests {
         for (pointer, value, code, path) in cases {
             assert_eq!(codes(pointer, value), [(code, path.to_string())], "{pointer}");
         }
+    }
+
+    #[test]
+    fn says_where_each_mistake_of_a_sprite_or_a_map_is() {
+        let mut good = scene();
+        good["pixels"] = json!({"width": 320, "height": 180, "palette": ["#000000", "#ffFFff"]});
+        good["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8],
+            "animations": {"still": {"cells": [0]}, "walk": {"cells": [1, 2], "ticks": 9}}}});
+        good["maps"] =
+            json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"]}});
+        good["entities"][0]["sprite"] = json!({"sheet": "a", "animation": "walk"});
+        let read = parse_scene(&good.to_string()).unwrap();
+        assert_eq!(read.sheets["a"].animations["still"].ticks, 1);
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+
+        let entity = "entities[0]";
+        let cases = [
+            ("/pixels/width", json!(8), "bad_picture_size", "pixels.width"),
+            ("/pixels/height", json!(5000), "bad_picture_size", "pixels.height"),
+            ("/pixels/palette/1", json!("red"), "bad_palette_color", "pixels.palette[1]"),
+            ("/pixels/palette", json!(vec!["#000000"; 257]), "too_many_colors", "pixels.palette"),
+            ("/sheets/a/cell", json!([0, 8]), "bad_cell", "sheets.a.cell"),
+            (
+                "/sheets/a/animations/walk/cells",
+                json!([]),
+                "bad_animation",
+                "sheets.a.animations.walk.cells",
+            ),
+            (
+                "/sheets/a/animations/walk/ticks",
+                json!(0),
+                "bad_animation",
+                "sheets.a.animations.walk.ticks",
+            ),
+            ("/maps/m/sheet", json!("b"), "unknown_sheet", "maps.m.sheet"),
+            ("/maps/m/legend/#", json!("fly"), "unknown_animation", "maps.m.legend"),
+            ("/maps/m/legend", json!({"#": "still", "ab": "still"}), "bad_legend", "maps.m.legend"),
+            ("/maps/m/legend", json!({"#": "still", ".": "still"}), "bad_legend", "maps.m.legend"),
+            ("/maps/m/rows/1", json!("#"), "uneven_rows", "maps.m.rows[1]"),
+            ("/maps/m/rows/1", json!("#?."), "unknown_tile", "maps.m.rows[1]"),
+            ("/maps/m/rows", json!([]), "bad_map_size", "maps.m.rows"),
+            ("/maps/m/rows", json!(["#".repeat(1025)]), "bad_map_size", "maps.m.rows"),
+            ("/entities/0/sprite/sheet", json!("b"), "unknown_sheet", "entities[0].sprite.sheet"),
+            (
+                "/entities/0/sprite/animation",
+                json!("fly"),
+                "unknown_animation",
+                "entities[0].sprite.animation",
+            ),
+        ];
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        for (pointer, value, code, path) in cases {
+            let mut scene = good.clone();
+            *scene.pointer_mut(pointer).unwrap() = value;
+            assert_eq!(codes(&scene), [(code, path.to_string())], "{pointer}");
+        }
+        let mut two = good.clone();
+        two["entities"][0]["map"] = json!("m");
+        assert_eq!(codes(&two), [("several_looks", entity.to_string())]);
+        two["entities"][0]["map"] = json!("n");
+        assert_eq!(codes(&two)[1], ("unknown_map", format!("{entity}.map")));
+        let sheet = good["sheets"]["a"].clone();
+        good["sheets"] = (0..=MAX_SHEETS).map(|index| (index.to_string(), sheet.clone())).collect();
+        assert_eq!(codes(&good), [("too_many_sheets_or_maps", "sheets".to_string())]);
     }
 
     #[test]

@@ -90,7 +90,7 @@ pub(crate) fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
     if file.is_empty() || !is_inside || file.contains(['\\', ':']) {
         return Err(AssetError::new(
             format!("`{shown}` is not a path inside the folder of the scene"),
-            "Put the model beside the scene, or in a folder there, and write the path with `/`.",
+            "Put the file beside the scene, or in a folder there, and write the path with `/`.",
         ));
     }
     let fail = |reason: String| {
