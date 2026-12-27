@@ -1,6 +1,7 @@
 # Dependencies
 
 Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases younger than 7 days.
+`deny.toml` lists the licences allowed and each crate with another one.
 
 | Crate | Used for |
 |---|---|
@@ -25,3 +26,9 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between
 Rust versions. It finds differences; it is not for security. Also the limiter of the mix (20 lines),
 because Kira only has a compressor, which lets peaks through.
+
+## Licences of what a game ships
+
+Every crate allows closed games. A game that ships must include the notices of its crates. The
+decoder of FLAC (symphonia) and one queue of Kira (triple_buffer) are under MPL-2.0: the game must also
+say where their source code is, which is crates.io while they are not changed.

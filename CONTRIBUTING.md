@@ -14,6 +14,7 @@ most useful contributions are the ones that test how well that works:
 
 ```sh
 sh scripts/ci.sh fast   # format, lint, documentation and tests
+sh scripts/ci.sh crates # vulnerabilities, licences and unused crates; needs cargo-deny and cargo-machete
 sh scripts/ci.sh full   # the tests in a final build, if you touch the simulation or a build profile
 ```
 
