@@ -325,7 +325,7 @@ fn pose_of(rig: &Rig, placed: &PlacedModel, frame: &Frame) -> Vec<Mat4> {
     let moments = placed.animation.as_ref().map(|it| it.moments(frame.tick)).unwrap_or_default();
     let layers = moments.iter().map(|moment| Layer {
         animation: moment.name,
-        seconds: moment.ticks / f64::from(frame.ticks_per_second.max(1)),
+        seconds: moment.ticks * f64::from(frame.tick_seconds),
         repeats: !moment.once,
         weight: moment.weight,
     });

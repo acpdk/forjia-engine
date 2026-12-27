@@ -256,9 +256,8 @@ fn capture<G: Game>(
     let reached = replay.world().tick();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let image = renderer
-        .render(&frame_of(replay.world(), G::TICKS_PER_SECOND), width, height)
-        .map_err(render_failure)?;
+    let image =
+        renderer.render(&frame_of::<G>(replay.world()), width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let data = json!({
         "file": out.display().to_string(), "tick": reached, "width": width, "height": height,
@@ -308,8 +307,9 @@ mod tests {
     /// Runs a command of `game` with `scene.json`, `inputs.json` and `files` in a folder.
     #[allow(clippy::disallowed_methods)]
     fn answer<G: Game>(game: &G, scene: &str, files: &[(&str, &[u8])], tail: &[&str]) -> Answer {
-        let game_name = std::any::type_name::<G>().rsplit(':').next().unwrap();
-        let folder = format!("forja-cli-{}-{game_name}-{}", std::process::id(), tail[0]);
+        // Tests run at the same time, each in its thread.
+        let test = std::thread::current().name().unwrap().replace("::", "-");
+        let folder = format!("forja-cli-{}-{test}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir_all(&folder).unwrap();
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
@@ -462,6 +462,39 @@ mod tests {
             reader.next_frame(&mut rgba).unwrap();
             let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
             assert_eq!([is_white(50, 30), is_white(30, 50)], [!is_bent, is_bent], "{tick}");
+        }
+    }
+
+    #[test]
+    fn capture_shows_the_fog_the_look_and_the_effects_of_the_scene() {
+        let scene = |extra: &str, of_hero: &str| {
+            format!(
+                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], {extra},
+                "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
+                           "projection": {{"kind": "orthographic", "height": 2}}}},
+                "entities": [{{"id": "hero", "position": [0, 0, 0], "size": [9, 9, 1],
+                              "color": [0, 0, 0]{of_hero}}}]}}"#
+            )
+        };
+        let effect = |start: u32| format!(r#", "emitter": {{"effect": "dark", "start": {start}}}"#);
+        let dark = r#""effects": {"dark": {"count": 1000, "life": 9, "once": true, "size": [9, 9],
+                      "color": [[0.1, 0.1, 0.1], [0.1, 0.1, 0.1]], "opacity": [1, 1]}}"#;
+        for (extra, of_hero, expected) in [
+            // The hero is not drawn: only what comes out of it, as black as it is, when it starts.
+            (dark, effect(1), 0..1),
+            (dark, effect(2), 255..256),
+            (r#""fog": {"visibility": 1000}"#, String::new(), 29..34),
+            (r#""fog": {"visibility": 0.5}"#, String::new(), 255..256),
+            (r#""fog": {"visibility": 0.5}, "look": {"exposure": 0}"#, String::new(), 0..1),
+        ] {
+            let options = ["capture", "--width", "8", "--height", "8", "--tick", "1"];
+            let answer = answer(&Jumper, &scene(extra, &of_hero), &[], &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            assert!(expected.contains(&u32::from(rgba[0])), "{extra}: {}", rgba[0]);
         }
     }
 }

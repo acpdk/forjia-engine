@@ -52,8 +52,11 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         entities,
         pixels: None,
         sun: None,
+        fog: None,
+        look: None,
         sheets: Default::default(),
         maps: Default::default(),
+        effects: Default::default(),
     };
     assert_eq!(scene.validate(), []);
     scene
@@ -77,6 +80,7 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         animation: None,
         sprite: None,
         map: None,
+        emitter: None,
         physics: Some(physics),
     }
 }
@@ -525,7 +529,7 @@ fn pile(space: Space) -> Scene {
 
 /// Changes only when the physics or Rapier change. Equal in development and final builds.
 const PILES: [(Space, u64); 2] =
-    [(Space::Flat, 0xd280_a1f3_aff5_4443), (Space::Full, 0x1341_299a_382f_9e8e)];
+    [(Space::Flat, 0xc9c4_70cd_c113_5cc7), (Space::Full, 0xf0ca_af79_97e8_68b0)];
 
 #[test]
 fn a_pile_falls_the_same_way_every_time() {

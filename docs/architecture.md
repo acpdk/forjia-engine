@@ -54,6 +54,8 @@ commands.
 | Rules never read a model | A game plays the same without its models, and `run` does not load them |
 | The sheets and tile maps of pixel art are text in the scene; only their pixels are a file, in PNG | An agent writes and corrects them, the rules can read where each tile is, and `run` opens no image |
 | Shadows are drawn with the same shaders as the picture, seen from the sun | What moves a thing in the picture moves its shadow too |
+| Everything is drawn as light, and one last step turns it into a picture | Glow and exposure need what is brighter than white, and the shaders of things do not know about them |
+| Particles have no memory: their place is a function of the tick | They cannot change the game nor differ between two runs |
 | A tile map is drawn as one image whose tiles the graphics card looks up | It costs the same with ten tiles as with a million |
 | Sprites and the camera are moved to a whole pixel only when they are drawn | The rules keep exact positions, and nothing shakes |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |

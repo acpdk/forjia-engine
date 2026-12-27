@@ -297,8 +297,11 @@ mod tests {
             models: Default::default(),
             pixels: None,
             sun: None,
+            fog: None,
+            look: None,
             sheets: Default::default(),
             maps: Default::default(),
+            effects: Default::default(),
             physics: None,
             entities: Vec::new(),
         }

@@ -40,7 +40,13 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
     }
     limit(&mut found);
     if found.is_empty() {
-        Ok(Art { models, sheets, maps: scene.maps.clone(), pixels: scene.pixels.clone() })
+        Ok(Art {
+            models,
+            sheets,
+            maps: scene.maps.clone(),
+            effects: scene.effects.clone(),
+            pixels: scene.pixels.clone(),
+        })
     } else {
         Err(Envelope::bad_file(path, &found))
     }

@@ -118,7 +118,7 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
 
     if base.a < material.alpha_cutoff { discard; }
     let alpha = select(1.0, base.a, material.is_see_through > 0);
-    if material.is_unlit > 0 { return vec4f(base.rgb, alpha); }
+    if material.is_unlit > 0 { return vec4f(through_fog(base.rgb, in.world), alpha); }
 
     var normal = select(surface_normal, bumped, material.relief != 0);
     if !is_front { normal = -normal; }
@@ -130,7 +130,8 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     let direct = base.rgb * (1 - metallic) + highlight(normal, eye, light, roughness, reflection);
     let ambient = base.rgb * view.ambient.rgb * mix(1.0, shade, material.occlusion);
     let lit = ambient + direct * sun_on(in.world, normal);
-    return vec4f(lit + glow * material.emissive.rgb * in.tint, alpha);
+    let whole = lit + glow * material.emissive.rgb * in.tint;
+    return vec4f(through_fog(whole, in.world), alpha);
 }
 
 // Leaves out the holes of the surface.

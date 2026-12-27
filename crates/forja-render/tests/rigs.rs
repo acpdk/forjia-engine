@@ -39,7 +39,7 @@ fn frame(models: Vec<PlacedModel>, tick: u64) -> Frame {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let mut frame = Frame::new(camera, [0.0, 0.0, 1.0]);
-    (frame.models, frame.tick, frame.ticks_per_second) = (models, tick, 10);
+    (frame.models, frame.tick, frame.tick_seconds) = (models, tick, 0.1);
     frame
 }
 

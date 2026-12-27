@@ -102,6 +102,43 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
 - There is nothing to adjust: the engine fits the shadows to what the camera sees.
 - Rules may move `world.sun`, for a day that passes.
 
+```json
+"fog": {"visibility": 80, "height": 6, "color": [0.5, 0.6, 0.75]},
+"look": {"exposure": 1.1, "glow": 0.05}
+```
+
+- `fog` hides what is far: at `visibility` metres almost nothing is seen. Without `color` it has the
+  one of `background`, and far things disappear in it. With `height` it stays near the ground (`y` = 0)
+  and gets thinner upwards. It does not cover the background, which has no distance.
+- `look` treats light as a camera does: `exposure` makes everything brighter or darker, `glow` spreads
+  light around bright things, and what is brighter than white keeps its shape and colour. The sun and
+  what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
+  which is what pixel art usually wants.
+- `look` also smooths the steps at the edges of things, except in pixel art. `"smooth_edges": false`
+  turns it off, for flat drawings whose pixels should stay sharp.
+- Rules may change `world.fog` and `world.look` too.
+
+## Particles
+
+Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one with `emitter`:
+
+```json
+"effects": {
+  "fire": {"count": 200, "life": 0.9, "spread": 14, "speed": [1.5, 3], "size": [0.7, 0.1],
+           "color": [[4, 1.3, 0.25], [2, 0.15, 0.02]], "opacity": [0.35, 0], "adds_light": true}
+},
+"entities": [{"id": "torch", "position": [0, 1, 0], "size": [0.6, 0.1, 0.6], "color": [1, 1, 1],
+              "emitter": {"effect": "fire"}}]
+```
+
+- The pairs are the start and the end of each particle, except `speed`: the slowest and the fastest.
+  They are born in the box of the entity, whose shape is not drawn; its model, sprite or map is.
+- `"once": true` makes all of them come out together and end, as in an explosion. Rules start it with
+  `body.emitter = Some(Emitter { effect, start: world.tick() })`.
+- Particles never change the game, and the same tick always shows the same ones. When the entity moves
+  they move with it.
+- One picture shows 200,000 particles at most.
+
 ## Pixel art
 
 A scene becomes pixel art with `pixels`, the size of a small picture. Everything is drawn there, 3D

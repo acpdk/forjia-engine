@@ -215,8 +215,8 @@ mod tests {
         for (field, value, code) in [
             ("direction", json!([0, 0, 0]), "bad_sun_direction"),
             ("direction", json!([0, 1e30, 0]), "out_of_range"),
-            ("color", json!([2, 0, 0]), "bad_color"),
-            ("ambient", json!([0, -1, 0]), "bad_color"),
+            ("color", json!([200, 0, 0]), "bad_light"),
+            ("ambient", json!([0, -1, 0]), "bad_light"),
         ] {
             let found = read(field, value).unwrap_err();
             assert_eq!((found[0].code, &found[0].path), (code, &format!("sun.{field}")));
@@ -253,6 +253,68 @@ mod tests {
         good["entities"][0].as_object_mut().unwrap().remove("model");
         let path = "entities[0].animation".to_string();
         assert_eq!(codes(&good), [("animation_without_model", path)]);
+    }
+
+    #[test]
+    fn says_where_each_mistake_of_an_effect_is() {
+        let effect =
+            json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [50, 0, 0]]});
+        let mut good = scene();
+        good["effects"] = json!({"fire": effect});
+        good["entities"][0]["emitter"] = json!({"effect": "fire"});
+        let read = parse_scene(&good.to_string()).unwrap();
+        assert_eq!(read.effects["fire"].opacity, [1.0, 0.0]);
+        for (field, value, path) in [
+            ("count", json!(0), "count"),
+            ("count", json!(10_001), "count"),
+            ("life", json!(0), "life"),
+            ("spread", json!(181), "spread"),
+            ("speed", json!([2, 1]), "speed"),
+            ("gravity", json!([0, 2000, 0]), "gravity"),
+            ("size", json!([-1, 1]), "size"),
+            ("color", json!([[0, 0, 0], [0, 0, 101]]), "color"),
+            ("opacity", json!([0, 2]), "opacity"),
+        ] {
+            let mut bad = good.clone();
+            bad["effects"]["fire"][field] = value;
+            let found = parse_scene(&bad.to_string()).unwrap_err();
+            assert_eq!(
+                (found[0].code, &*found[0].path),
+                ("bad_effect", &*format!("effects.fire.{path}"))
+            );
+        }
+        let mut bad = good.clone();
+        bad["effects"]["fire"]["speed"] = json!([1, 1]);
+        bad["effects"]["fire"]["direction"] = json!([0, 0, 0]);
+        assert_eq!(parse_scene(&bad.to_string()).unwrap_err()[0].path, "effects.fire.direction");
+        good["entities"][0]["emitter"]["effect"] = json!("smoke");
+        let found = parse_scene(&good.to_string()).unwrap_err();
+        assert_eq!(
+            (found[0].code, &*found[0].path),
+            ("unknown_effect", "entities[0].emitter.effect")
+        );
+    }
+
+    #[test]
+    fn says_where_each_mistake_of_the_fog_and_the_look_is() {
+        let read = |field: &str, value: Value| {
+            let mut scene = scene();
+            scene[field] = value;
+            parse_scene(&scene.to_string())
+        };
+        let good = read("fog", json!({"visibility": 80, "color": [0, 0, 1], "height": 3}));
+        assert_eq!(good.unwrap().fog.unwrap().height, Some(3.0));
+        assert_eq!(read("look", json!({})).unwrap().look.unwrap().exposure, 1.0);
+        for (field, value, code, path) in [
+            ("fog", json!({"visibility": 0}), "bad_fog", "fog.visibility"),
+            ("fog", json!({"visibility": 9, "height": -1}), "bad_fog", "fog.height"),
+            ("fog", json!({"visibility": 9, "color": [2, 0, 0]}), "bad_color", "fog.color"),
+            ("look", json!({"exposure": 101}), "bad_look", "look.exposure"),
+            ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
+        ] {
+            let found = read(field, value).unwrap_err();
+            assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
+        }
     }
 
     #[test]

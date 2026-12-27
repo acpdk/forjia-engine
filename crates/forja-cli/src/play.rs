@@ -167,7 +167,7 @@ fn run<G: Game>(
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
         pace.played(start.elapsed());
-        screen.show(frame_of(simulation.world(), G::TICKS_PER_SECOND), platform.window_pixels());
+        screen.show(frame_of::<G>(simulation.world()), platform.window_pixels());
     }
     pauses
 }
