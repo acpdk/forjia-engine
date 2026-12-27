@@ -15,7 +15,7 @@ use crate::{Frame, Item, PlacedModel, RenderError};
 pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
 /// Most materials of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_PARTS: u64 = 100_000;
-const BYTES_PER_VERTEX: u64 = 36;
+const BYTES_PER_VERTEX: u64 = 40;
 const BYTES_PER_PLACE: u64 = 64;
 
 /// Draws models that were loaded before.
@@ -97,7 +97,8 @@ impl Models {
         let load = |model: &Model| {
             let materials = self.materials.upload(device, queue, model);
             let parts = model.meshes.iter().zip(materials);
-            let parts = parts.map(|(mesh, material)| Part::new(device, mesh, material)).collect();
+            let parts =
+                parts.map(|(mesh, material)| Part::new((device, queue), mesh, material)).collect();
             // Frees the copies of the textures that were made on the way to the graphics card.
             device.poll(wgpu::PollType::wait_indefinitely()).map_err(gpu)?;
             Ok(Loaded { bounds: model.bounds, triangles: model.triangles() as u64, parts })
@@ -188,18 +189,28 @@ impl Models {
 }
 
 impl Part {
-    fn new(device: &wgpu::Device, mesh: &Mesh, material: wgpu::BindGroup) -> Self {
+    fn new(
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        mesh: &Mesh,
+        material: wgpu::BindGroup,
+    ) -> Self {
         let mut vertices = Vec::new();
         for vertex in &mesh.vertices {
             let numbers = vertex.position.to_array().into_iter().chain(vertex.normal.to_array());
             vertices.extend(numbers.chain(vertex.uv).flat_map(f32::to_le_bytes));
-            vertices.extend(vertex.color);
+            vertices.extend(vertex.color.iter().flat_map(|channel| channel.to_le_bytes()));
         }
         let indices: Vec<u8> = mesh.indices.iter().flat_map(|index| index.to_le_bytes()).collect();
         let buffer = |contents: &[u8], usage| {
-            let label = Some("model");
-            let descriptor = wgpu::util::BufferInitDescriptor { label, contents, usage };
-            device.create_buffer_init(&descriptor)
+            // `create_buffer_init` stops the program when there is no memory left.
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("model"),
+                size: contents.len() as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buffer, 0, contents);
+            buffer
         };
         let look = Look {
             is_see_through: mesh.material.alpha == Alpha::Blend,
@@ -242,7 +253,7 @@ fn create_pipeline(
     (format, look): (wgpu::TextureFormat, Look),
 ) -> wgpu::RenderPipeline {
     let vertex =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm8x4];
+        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm16x4];
     let place =
         wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4];
     let buffer = |array_stride, step_mode, attributes| {

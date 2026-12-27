@@ -4,18 +4,12 @@ const BYTES_PER_PIXEL: u32 = 4;
 
 /// Puts textures in the graphics card with smaller copies of each, so far surfaces do not flicker.
 pub(crate) struct Mipmaps {
-    sampler: wgpu::Sampler,
     color: wgpu::RenderPipeline,
     data: wgpu::RenderPipeline,
 }
 
 impl Mipmaps {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
         let shader = device.create_shader_module(wgpu::include_wgsl!("mipmap.wgsl"));
         let pipeline = |is_color| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -33,14 +27,17 @@ impl Mipmaps {
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: None,
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("IS_COLOR", f64::from(u8::from(is_color)))],
+                        ..Default::default()
+                    },
                     targets: &[Some(format_of(is_color).into())],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
-        Self { sampler, color: pipeline(true), data: pipeline(false) }
+        Self { color: pipeline(true), data: pipeline(false) }
     }
 
     /// Uploads `texture`. Colours are sRGB; the rest are plain numbers.
@@ -104,16 +101,10 @@ impl Mipmaps {
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mipmaps"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&larger),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&larger),
+            }],
         });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("mipmaps"),

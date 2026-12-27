@@ -9,7 +9,8 @@ const UV_MAP: u32 = 0;
 const MAX_STRENGTH: f32 = 1_000.0;
 
 impl Default for Material {
-    /// A white and rough surface, for a mesh without a material.
+    /// A white and rough surface, for a mesh without a material. The specification makes it metal,
+    /// which hardly anybody wants.
     fn default() -> Self {
         Self {
             base_color: [1.0; 4],

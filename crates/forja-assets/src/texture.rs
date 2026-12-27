@@ -6,7 +6,7 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-use crate::source::{Source, not_self_contained};
+use crate::source::{Source, refuse_uri};
 use crate::{AssetError, MAX_TEXTURE_SIDE, Texture};
 
 /// Most bytes all the textures of one model take when they are decoded.
@@ -14,6 +14,8 @@ const MAX_TOTAL_BYTES: usize = 512 * 1024 * 1024;
 /// Most textures of one model.
 const MAX_TEXTURES: usize = 256;
 const BYTES_PER_PIXEL: usize = 4;
+/// Passes over a progressive JPEG. Usual encoders make 10; each takes time even when it is empty.
+const MAX_JPEG_PASSES: usize = 12;
 const PNG_START: &[u8] = b"\x89PNG";
 const JPEG_START: &[u8] = &[0xFF, 0xD8];
 
@@ -28,8 +30,9 @@ pub(crate) fn read_all(source: &Source) -> Result<Vec<Texture>, AssetError> {
     let mut left = MAX_TOTAL_BYTES;
     let mut textures = Vec::new();
     for image in source.document.images() {
-        let gltf::image::Source::View { view, .. } = image.source() else {
-            return Err(not_self_contained());
+        let view = match image.source() {
+            gltf::image::Source::View { view, .. } => view,
+            gltf::image::Source::Uri { uri, .. } => return Err(refuse_uri(uri)),
         };
         let texture = decode(source.view(&view)?, left)?;
         left = left.saturating_sub(texture.rgba.len());
@@ -82,6 +85,7 @@ fn decode_jpeg(bytes: &[u8], left: usize) -> Result<Texture, AssetError> {
     let options = DecoderOptions::default()
         .set_max_width(side.saturating_add(1))
         .set_max_height(side.saturating_add(1))
+        .jpeg_set_max_scans(MAX_JPEG_PASSES)
         .jpeg_set_out_colorspace(ColorSpace::RGBA);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     decoder.decode_headers().map_err(broken)?;

@@ -58,7 +58,8 @@ A scene names its models and an entity uses one by its name:
 - Materials: base colour, metal and roughness, normals, occlusion, light of their own, and opaque, cut out
   or see-through surfaces. `check` lists in `ignored` what a model has and the engine does not draw, such
   as animations.
-- Limits of one model: a file of 256 MB, 2 million triangles, and 256 textures of 8192 pixels a side that
+- Limits of one model: a file of 256 MB, 2 million triangles with 2 million corners between
+  them, and 256 textures of 8192 pixels a side that
   take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
   1 GB in the graphics card. One picture shows 50 million triangles at most, counting each entity.
 - Rules may change `body.model` during the game.

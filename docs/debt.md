@@ -22,7 +22,7 @@
 | E18 | No sound that lasts and changes with the game, such as an engine, no groups of volume (music, effects) for the player, and no echo | One sound per event covers the example | Medium | 0.2 |
 | E19 | Position is only left, right and distance; headphones do not tell front from back | It needs a filter shaped like a head (HRTF) and its measurements | Medium | 0.3 |
 | E20 | Speakers connected after a game that started without any are not used | SDL only moves sound that is already playing | Low | 0.3 |
-| E21 | Models do not move by themselves: animations, bones and morph targets are left out, and `check` lists them in `ignored` | Static models first | Medium | 0.3 |
+| E21 | Models do not move by themselves: animations, bones and morph targets are left out, so a mesh with bones is drawn as it was before they were attached, and `check` lists them in `ignored` | Static models first | Medium | 0.3 |
 | E22 | Every model of the scene is loaded before the game starts, and textures are not compressed in the graphics card | The scenes are small; a 2048 x 2048 texture takes 21 MB | Medium | 0.3 |
 | E23 | Metal reflects an even light instead of its surroundings, there are no shadows, and edges are not smoothed | They need more passes over the picture | Medium | 0.3 |
 | E24 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |

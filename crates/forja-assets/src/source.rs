@@ -10,7 +10,7 @@ use crate::AssetError;
 
 /// Largest model file.
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
-/// Longest part of a path or of a reason that is repeated in a message.
+/// Longest part of a path that is repeated in a message.
 const MAX_SHOWN: usize = 200;
 const GLB_MAGIC: &[u8] = b"glTF";
 /// Largest description of a model, without its triangles and textures. Each byte of it may take
@@ -57,8 +57,8 @@ impl Source {
         let document =
             Document::from_json(document.into_json()).map_err(|error| explain(&error))?;
         for buffer in document.buffers() {
-            if matches!(buffer.source(), gltf::buffer::Source::Uri(_)) {
-                return Err(not_self_contained());
+            if let gltf::buffer::Source::Uri(uri) = buffer.source() {
+                return Err(refuse_uri(uri));
             }
         }
         Ok(Self { document, bytes: blob.unwrap_or_default() })
@@ -72,11 +72,15 @@ impl Source {
     }
 }
 
-pub(crate) fn not_self_contained() -> AssetError {
-    AssetError::new(
-        "the model needs other files",
-        "Export it as a single .glb with its data and textures inside.",
-    )
+/// A GLB keeps its data in its binary part, not in text nor in other files.
+pub(crate) fn refuse_uri(uri: &str) -> AssetError {
+    let fix = "Export it as a single .glb with its data and textures in its binary part.";
+    let message = if uri.starts_with("data:") {
+        "the model has its data written as text, inside a `data:` URI"
+    } else {
+        "the model needs other files"
+    };
+    AssetError::new(message, fix)
 }
 
 /// Reads a file inside `folder`, so that a scene from elsewhere cannot name any other.
@@ -143,13 +147,27 @@ fn check_references(root: &Root) -> Result<(), AssetError> {
     Err(AssetError::broken("a mesh or an image names data that does not exist or is wrong"))
 }
 
+/// Says what is wrong without repeating the text of the file, because an agent will read it.
 fn explain(error: &gltf::Error) -> AssetError {
-    let text: String = error.to_string().chars().take(MAX_SHOWN).collect();
-    if text.contains("extensionsRequired") {
-        return AssetError::new(
-            "the model needs a glTF extension this engine does not have, such as compressed meshes",
-            "Export it without compression (no Draco, meshopt, KTX2 or WebP).",
-        );
+    match error {
+        gltf::Error::Deserialize(error) => AssetError::broken(format!(
+            "its description has a mistake at column {}",
+            error.column()
+        )),
+        gltf::Error::Validation(found) => {
+            let Some((path, error)) = found.first() else {
+                return AssetError::broken("its description has a mistake");
+            };
+            if path.as_str().starts_with("extensionsRequired") {
+                return AssetError::new(
+                    "the model needs a glTF extension this engine does not have, such as compressed meshes",
+                    "Export it without compression (no Draco, meshopt, KTX2 or WebP).",
+                );
+            }
+            // Only names of glTF itself come before a quote.
+            let place = path.as_str().split('"').next().unwrap_or_default();
+            AssetError::broken(format!("{}: {error}", place.trim_end_matches('[')))
+        }
+        error => AssetError::broken(error),
     }
-    AssetError::broken(text)
 }

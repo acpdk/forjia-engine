@@ -13,6 +13,8 @@ use crate::{AssetError, MAX_TRIANGLES, MAX_VERTICES, Mesh, Vertex};
 /// Largest coordinate of a model, before it is scaled to its entity.
 const MAX_COORDINATE: f32 = 1e9;
 
+/// Most corners read from the file. Several parts may share a list and use a little of it each.
+const MAX_READ_VERTICES: usize = 20_000_000;
 /// Smallest longest side of a model, before it is scaled to its entity.
 const MIN_SIZE: f32 = 1e-6;
 /// Most materials of one model. Each one is drawn apart.
@@ -30,6 +32,8 @@ pub(crate) struct Geometry {
 struct Builder<'a> {
     source: &'a Source,
     meshes: BTreeMap<Option<usize>, Mesh>,
+    /// Corners read, also those that no triangle uses.
+    read: usize,
     vertices: usize,
     triangles: usize,
     has_morphs: bool,
@@ -42,6 +46,7 @@ impl Geometry {
         let mut builder = Builder {
             source,
             meshes: BTreeMap::new(),
+            read: 0,
             vertices: 0,
             triangles: 0,
             has_morphs: false,
@@ -62,6 +67,8 @@ impl Geometry {
             }
             let place = parent.mul_mat4(&Mat4::from_cols_array_2d(&node.transform().matrix()));
             waiting.extend(node.children().map(|child| (child, place)));
+            // The bones place a mesh that has them, not the node it is in.
+            let place = if node.skin().is_some() { Mat4::IDENTITY } else { place };
             for primitive in node.mesh().iter().flat_map(gltf::Mesh::primitives) {
                 builder.add(&primitive, place)?;
             }
@@ -87,7 +94,11 @@ impl Builder<'_> {
             return Ok(());
         };
         let corners = primitive.indices().map_or(positions.count(), |indices| indices.count());
-        self.count(positions.count(), corners)?;
+        self.read = self.read.saturating_add(positions.count());
+        if positions.count() > MAX_VERTICES || self.read > MAX_READ_VERTICES {
+            return Err(too_large());
+        }
+        self.count(0, corners)?;
         let material = primitive.material();
         let mesh = match self.meshes.entry(material.index()) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -107,8 +118,7 @@ impl Builder<'_> {
                 "Join the ones that look the same.",
             ));
         }
-        // Flat triangles have more corners than the file says.
-        self.count(added.saturating_sub(positions.count()), 0)
+        self.count(added, 0)
     }
 
     /// Checks the limits before any memory is used; a part can be repeated many times.
@@ -171,8 +181,26 @@ fn read_primitive(
     if primitive.get(&Semantic::Normals).is_none() {
         vertices = flatten(&vertices, &indices);
         indices = (0..).zip(&vertices).map(|(index, _)| index).collect();
+        return Ok((vertices, indices));
     }
-    Ok((vertices, indices))
+    Ok(keep_used(&vertices, &indices))
+}
+
+/// Leaves out the corners that no triangle uses.
+fn keep_used(vertices: &[Vertex], indices: &[u32]) -> (Vec<Vertex>, Vec<u32>) {
+    let mut places = vec![None; vertices.len()];
+    let mut kept = Vec::new();
+    let mut keep = |index: &u32| {
+        let at = *index as usize;
+        let (place, vertex) = (places.get_mut(at)?, vertices.get(at)?);
+        if place.is_none() {
+            *place = Some(u32::try_from(kept.len()).ok()?);
+            kept.push(*vertex);
+        }
+        *place
+    };
+    let indices = indices.iter().filter_map(&mut keep).collect();
+    (kept, indices)
 }
 
 fn read_vertices(
@@ -208,7 +236,7 @@ fn read_vertices(
             position,
             normal: turn.mul_vec3(normal.into()).try_normalize().unwrap_or(Vec3::Y),
             uv,
-            color: color.map(|it| (it.clamp(0.0, 1.0) * 255.0).round() as u8),
+            color: color.map(|it| (it.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16),
         })
     };
     positions.iter().enumerate().map(vertex).collect()

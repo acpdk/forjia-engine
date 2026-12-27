@@ -33,6 +33,7 @@ struct Corner {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
+    @location(4) tint: vec3f,
 }
 
 // The same light as the boxes.
@@ -62,6 +63,7 @@ fn vertex(
     out.normal = vec4f(normal, 0) * rows;
     out.uv = uv;
     out.color = color * tint;
+    out.tint = tint.rgb;
     return out;
 }
 
@@ -126,5 +128,5 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     let direct = base.rgb * (1 - metallic) + highlight(normal, eye, light, roughness, reflection);
     let ambient = base.rgb * AMBIENT * mix(1.0, shade, material.occlusion);
     let lit = ambient + direct * (1 - AMBIENT) * max(dot(normal, light), 0);
-    return vec4f(lit + glow * material.emissive.rgb, alpha);
+    return vec4f(lit + glow * material.emissive.rgb * in.tint, alpha);
 }

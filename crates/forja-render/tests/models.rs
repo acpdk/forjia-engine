@@ -16,7 +16,7 @@ fn sheet(material: Material, textures: Vec<Texture>) -> Model {
         position: Vec3::new(50.0 + x, y, 0.0),
         normal: Vec3::Z,
         uv: [x / 2.0, 1.0 - y / 2.0],
-        color: [255; 4],
+        color: [u16::MAX; 4],
     };
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
     let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
@@ -160,23 +160,90 @@ fn a_rough_model_has_the_light_of_a_box() {
     assert!(boxed[0].abs_diff(model[0]) < 8, "{boxed:?} {model:?}");
 }
 
+/// The colour in the centre of a lit sheet of half grey, turned by `rotation`.
+fn center(material: Material, textures: Vec<Texture>, normal: Vec3, rotation: Quat) -> [u8; 3] {
+    let mut model = sheet(material, textures);
+    model.meshes[0].vertices.iter_mut().for_each(|vertex| vertex.normal = normal);
+    let mut place = placed();
+    (place.item.color, place.item.rotation) = ([0.5; 3], rotation.to_array());
+    pixel(&draw(&model, vec![place], Vec::new()), 50, 50)
+}
+
 #[test]
-fn relief_that_leans_towards_the_light_is_brighter() {
-    let brightness = |red: u8, green: u8, rotation| {
-        let material = Material { normal_texture: first_texture(), ..Material::default() };
-        let model = sheet(material, vec![texture(1, &[[red, green, 230, 255]])]);
-        let mut place = placed();
-        place.item.color = [0.5; 3];
-        place.item.rotation = rotation;
-        pixel(&draw(&model, vec![place], Vec::new()), 50, 50)[0]
+fn relief_is_the_same_as_a_leaning_surface_on_both_sides() {
+    use std::f32::consts::PI;
+    let turns = [Quat::IDENTITY, Quat::from_rotation_z(2.0), Quat::from_rotation_y(PI + 0.3)];
+    let as_byte = |number: f32| ((number + 1.0) / 2.0 * 255.0).round() as u8;
+    for lean in [Vec3::new(0.6, 0.0, 0.8), Vec3::new(0.0, 0.6, 0.8), Vec3::new(-0.36, -0.48, 0.8)] {
+        for turn in turns {
+            let plain = Material { double_sided: true, ..Material::default() };
+            let bumped = Material { normal_texture: first_texture(), ..plain.clone() };
+            let image = texture(1, &[[as_byte(lean.x), as_byte(lean.y), as_byte(lean.z), 255]]);
+            let leaning = center(plain, Vec::new(), lean, turn);
+            let relief = center(bumped, vec![image], Vec3::Z, turn);
+            assert!(leaning[0].abs_diff(relief[0]) <= 2, "{lean} {turn}: {leaning:?} {relief:?}");
+        }
+    }
+    // Half a turn later the other side looks at the same place, so it has the same light.
+    let look = |turn| {
+        let material = Material { double_sided: true, ..Material::default() };
+        center(material, Vec::new(), Vec3::Z, Quat::from_rotation_x(turn))[0]
     };
-    // The light comes from above and from the right.
-    assert!(brightness(128, 200, NOT_TURNED) > brightness(128, 128, NOT_TURNED));
-    assert!(brightness(128, 128, NOT_TURNED) > brightness(128, 56, NOT_TURNED));
-    assert!(brightness(200, 128, NOT_TURNED) > brightness(56, 128, NOT_TURNED));
-    // Turned half a turn in its plane, what leaned up leans down.
-    let turned = Quat::from_rotation_z(std::f32::consts::PI).to_array();
-    assert!(brightness(128, 56, turned) > brightness(128, 200, turned));
+    assert!(look(-1.0).abs_diff(look(PI - 1.0)) <= 1 && look(-1.0) > look(0.8));
+}
+
+#[test]
+fn every_texture_and_number_of_a_material_counts() {
+    let image = |pixel| vec![texture(1, &[pixel])];
+    // Half way between the camera and the light, where the highlight is.
+    let shiny = (Vec3::new(0.36, 0.8, 0.48).normalize() + Vec3::Z).normalize();
+    let look = |material, textures| center(material, textures, shiny, Quat::IDENTITY)[0];
+    let rough = look(Material::default(), Vec::new());
+    let smooth = look(Material { roughness: 0.4, ..Material::default() }, Vec::new());
+    assert!(smooth > rough + 20, "highlight: {smooth} {rough}");
+
+    let mapped =
+        Material { metal_rough_texture: first_texture(), metallic: 1.0, ..Material::default() };
+    let from_green = look(mapped.clone(), image([255, 102, 0, 255]));
+    assert!(from_green.abs_diff(smooth) <= 2, "roughness is the green: {from_green} {smooth}");
+    let from_blue = look(mapped, image([0, 255, 255, 255]));
+    let metal = look(Material { metallic: 1.0, ..Material::default() }, Vec::new());
+    assert!(from_blue.abs_diff(metal) <= 2 && metal != rough, "metal is the blue");
+
+    let shaded = Material { occlusion_texture: first_texture(), ..Material::default() };
+    let half = Material { occlusion_strength: 0.5, ..shaded.clone() };
+    let (dark, half) = (look(shaded, image([0, 255, 255, 255])), look(half, image([0; 4])));
+    assert!(dark < half && half < rough, "occlusion: {dark} {half} {rough}");
+
+    let glowing =
+        Material { emissive: [1.0; 3], emissive_texture: first_texture(), ..Material::default() };
+    let black = Material { base_color: [0.0, 0.0, 0.0, 1.0], ..glowing };
+    let glow = center(black, image([255, 0, 0, 255]), Vec3::NEG_Z, Quat::IDENTITY);
+    assert!(glow[0] > 180 && glow[1] < 80, "{glow:?}");
+}
+
+#[test]
+fn the_colours_of_the_corners_multiply_the_material() {
+    let mut model = sheet(unlit([1.0, 0.5, 1.0, 1.0]), Vec::new());
+    model.meshes[0].vertices.iter_mut().for_each(|it| it.color = [100, u16::MAX, 0, u16::MAX]);
+    let [r, g, b] = pixel(&draw(&model, vec![placed()], Vec::new()), 50, 50);
+    // 100 of 65535 is too dark for a byte, but not for the eye.
+    assert!(r == 5 && g.abs_diff(188) <= 1 && b == 0, "{r} {g} {b}");
+}
+
+#[test]
+fn textures_repeat_mirror_or_stop_at_their_edges() {
+    let (red, green) = ([255, 0, 0, 255], [0, 255, 0, 255]);
+    for (wrap, expected) in [(Wrap::Repeat, red), (Wrap::Mirror, green), (Wrap::Clamp, green)] {
+        let wrapped = first_texture().map(|it| TextureUse { wrap_u: wrap, ..it });
+        let material = Material { base_texture: wrapped, ..unlit([1.0; 4]) };
+        let mut model = sheet(material, vec![texture(2, &[red, green])]);
+        model.meshes[0].vertices.iter_mut().for_each(|vertex| vertex.uv[0] *= 2.0);
+        let image = draw(&model, vec![placed()], Vec::new());
+        assert_eq!(pixel(&image, 55, 50), expected[..3], "{wrap:?}");
+        let last = if wrap == Wrap::Mirror { red } else { green };
+        assert_eq!(pixel(&image, 72, 50), last[..3], "{wrap:?}");
+    }
 }
 
 #[test]
@@ -189,18 +256,30 @@ fn a_surface_that_gives_light_does_not_need_any() {
     assert_eq!(center(glowing)[1], 255);
 }
 
+/// The colour of a texture `side` pixels wide seen from so far that it is one or two pixels.
+fn far(side: u32, alpha: Alpha, at: impl Fn(u32, u32) -> [u8; 4]) -> [u8; 3] {
+    let pixels: Vec<_> = (0..side * side).map(|it| at(it % side, it / side)).collect();
+    let material = Material { base_texture: first_texture(), alpha, ..unlit([1.0; 4]) };
+    let mut place = placed();
+    place.item.size = [0.12; 3];
+    let model = sheet(material, vec![texture(side, &pixels)]);
+    pixel(&draw(&model, vec![place], Vec::new()), 50, 50)
+}
+
 #[test]
 fn a_far_texture_shows_the_average_of_its_colours() {
-    let (black, white) = ([0, 0, 0, 255], [255; 4]);
-    let pixels: Vec<_> =
-        (0..64 * 64).map(|at| if (at + at / 64) % 2 == 0 { black } else { white }).collect();
-    let material = Material { base_texture: first_texture(), ..unlit([1.0; 4]) };
-    let model = sheet(material, vec![texture(64, &pixels)]);
-    let mut place = placed();
-    place.item.size = [0.4; 3];
-    let [r, ..] = pixel(&draw(&model, vec![place], Vec::new()), 50, 50);
+    let stripes = |x: u32, _| if x.is_multiple_of(2) { [0, 0, 0, 255] } else { [255; 4] };
     // Half the light is 188 in sRGB.
-    assert!((180..196).contains(&r), "{r}");
+    for side in [64, 63, 127, 255] {
+        let [r, ..] = far(side, Alpha::Opaque, stripes);
+        assert!((178..198).contains(&r), "{side}: {r}");
+    }
+}
+
+#[test]
+fn hidden_colours_do_not_darken_the_edges() {
+    let leaves = |x: u32, _| if x.is_multiple_of(2) { [0; 4] } else { [255; 4] };
+    assert_eq!(far(64, Alpha::Mask(0.4), leaves), [255; 3]);
 }
 
 #[test]

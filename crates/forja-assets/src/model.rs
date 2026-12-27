@@ -51,8 +51,8 @@ pub struct Vertex {
     pub normal: Vec3,
     /// Place in the textures; 0 to 1 is the whole image, from the top left.
     pub uv: [f32; 2],
-    /// Multiplies the colour of the material, linear, 0 to 255.
-    pub color: [u8; 4],
+    /// Multiplies the colour of the material, linear; 65535 leaves it as it is.
+    pub color: [u16; 4],
 }
 
 /// How a surface looks, as glTF's metallic and roughness model defines it.
@@ -206,14 +206,18 @@ impl Model {
 
 /// The first extensions that are not in this engine. A name is free text, and an agent will read it,
 /// so only those that look like one are repeated.
-fn unknown_extensions(document: &gltf::Document) -> BTreeSet<String> {
+fn unknown_extensions(document: &gltf::Document) -> Vec<String> {
     let used = document.extensions_used().filter(|name| !KNOWN_EXTENSIONS.contains(name));
-    let shown = used.take(MAX_IGNORED).map(|name| {
-        let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '_';
-        let is_name = name.len() <= MAX_IGNORED_LENGTH
-            && ["KHR_", "EXT_"].iter().any(|start| name.starts_with(start))
-            && name.chars().all(is_plain);
-        if is_name { name.to_string() } else { "an extension of another maker".to_string() }
-    });
-    shown.collect()
+    let names: BTreeSet<_> = used
+        .map(|name| {
+            let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '_';
+            let is_name = name.len() <= MAX_IGNORED_LENGTH
+                && ["KHR_", "EXT_"].iter().any(|start| name.starts_with(start))
+                && name.chars().all(is_plain);
+            if is_name { name.to_string() } else { "an extension of another maker".to_string() }
+        })
+        .collect();
+    let has_more = names.len() > MAX_IGNORED;
+    let more = has_more.then(|| "more extensions".to_string());
+    names.into_iter().take(MAX_IGNORED).chain(more).collect()
 }
