@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn the_tiles_that_collide_have_limits() {
-        let codes = |side: usize, levels: usize, size: f32, motion: &str, things: usize| {
+        let codes = |side: usize, levels: usize, size: f32, motion: &str, things: &[f32]| {
             let mut scene = scene();
             scene["physics"] = json!({"space": "2d"});
             scene["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8],
@@ -370,22 +370,26 @@ mod tests {
                 json!({"id": format!("m{i}"), "position": [0, 0, 0], "size": [size, size, 1],
                        "color": [0, 0, 0], "map": "m", "physics": {"motion": motion}})
             };
-            let thing = |i: usize| {
-                json!({"id": format!("e{i}"), "position": [i, 0, 0], "size": [1, 1, 1],
+            let thing = |(i, width): (usize, &f32)| {
+                json!({"id": format!("e{i}"), "position": [i, 0, 0], "size": [width, 1, 1],
                        "color": [0, 0, 0], "physics": {"motion": "dynamic"}})
             };
-            scene["entities"] = (0..levels).map(level).chain((0..things).map(thing)).collect();
+            scene["entities"] =
+                (0..levels).map(level).chain(things.iter().enumerate().map(thing)).collect();
             let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
             found.iter().map(|found| found.code).collect::<Vec<_>>()
         };
-        assert!(codes(1024, 1, 1_024.0, "fixed", 0).is_empty(), "the largest map fits");
-        assert_eq!(codes(1024, 2, 1_024.0, "fixed", 0), ["too_many_solid_tiles"]);
-        assert_eq!(codes(8, 1, 8.0, "dynamic", 0), ["map_is_dynamic"]);
-        assert!(codes(8, 1, 0.08, "kinematic", 0).is_empty());
-        assert_eq!(codes(8, 1, 0.079, "kinematic", 0), ["bad_solid_size"]);
-        // Maps never notice each other, and a pair of a map and a thing counts as a tenth.
-        assert!(codes(1, 1_000, 5_000.0, "kinematic", 100).is_empty());
-        assert_eq!(codes(1, 1_000, 5_000.0, "kinematic", 101), ["too_many_overlaps"]);
+        assert!(codes(1024, 1, 1_024.0, "fixed", &[]).is_empty(), "the largest map fits");
+        assert_eq!(codes(1024, 2, 1_024.0, "fixed", &[]), ["too_many_solid_tiles"]);
+        assert_eq!(codes(8, 1, 8.0, "dynamic", &[]), ["map_is_dynamic"]);
+        assert!(codes(8, 1, 0.08, "kinematic", &[]).is_empty());
+        assert_eq!(codes(8, 1, 0.079, "kinematic", &[]), ["bad_solid_size"]);
+        // Maps never notice each other.
+        assert!(codes(1, 1_000, 5_000.0, "kinematic", &[1.0; 100]).is_empty());
+        assert_eq!(codes(1, 1_000, 5_000.0, "kinematic", &[1.0; 101]), ["too_many_overlaps"]);
+        // Each metre of width covers 10,000 tiles.
+        assert!(codes(1024, 1, 10.24, "fixed", &[10.0]).is_empty());
+        assert_eq!(codes(1024, 1, 10.24, "fixed", &[10.0, 1.0]), ["too_many_overlaps"]);
     }
 
     #[test]

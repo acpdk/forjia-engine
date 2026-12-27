@@ -47,7 +47,10 @@ impl Engine {
         maps: BTreeMap<String, TileMap>,
         solids: &mut [Solid],
     ) -> Self {
-        let world = PhysicsWorld { gravity: vector(gravity), ..PhysicsWorld::default() };
+        let mut world = PhysicsWorld { gravity: vector(gravity), ..PhysicsWorld::default() };
+        // In 3D it gives the touches of several boxes of a map to one of them, and [`AllTiles`]
+        // has to know which box each one belongs to.
+        world.integration_parameters.contact_clustering = false;
         let mut engine = Self {
             world,
             maps,
@@ -300,7 +303,7 @@ impl PhysicsHooks for AllTiles {
         contacts.solver_contacts.retain(|contact| {
             let point = if is_first { contact.anchor1 } else { contact.anchor2 };
             let point = moved(Vec3::ZERO, place.inverse_transform_point(point));
-            contact.dist > tiles.far() || !tiles.hides(block as usize, point, normal)
+            !tiles.hides(block as usize, point, normal)
         });
     }
 }

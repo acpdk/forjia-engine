@@ -52,46 +52,39 @@ impl Tiles {
         Vec3::new(-self.size.x, self.size.y, 0.0) / 2.0 + from_top_left
     }
 
-    /// Whether another tile covers the place where a block is touched, so that the touch is false:
-    /// something slides over where two blocks meet and trips on the side of the second one.
-    /// `point` is measured from the centre of the map, and `normal` points out of it.
+    /// Whether other tiles cover the place where a block is touched, so that the touch is false:
+    /// something slides along the side of two blocks and trips on the top or bottom of the second
+    /// one. Nothing covers the left or right of a block, which has whole runs. `point` is measured
+    /// from the centre of the map, and `normal` points out of it.
     pub(crate) fn hides(&self, block: usize, point: Vec3, normal: Vec3) -> bool {
-        let Some(Block { columns, rows }) = self.blocks.get(block) else { return false };
+        /// The normal of a flat side is never exactly straight.
+        const STRAIGHT: f32 = 1e-3;
+        /// In tiles, because the place is not exact either. What fits exactly in a hole reaches a
+        /// little under its sides, and still touches the bottom.
+        const ABOUT: f32 = 1e-2;
+        let Some(Block { columns: (left, right), rows: (top, bottom) }) = self.blocks.get(block)
+        else {
+            return false;
+        };
         let from_left = (self.size.x / 2.0 + point.x) / self.tile.x;
         let from_top = (self.size.y / 2.0 - point.y) / self.tile.y;
-        let (column, beside) = touched(*columns, from_left, normal.x);
-        let (row, over) = touched(*rows, from_top, -normal.y);
-        beside.is_some_and(|beside| self.is_solid(beside, row))
-            || over.is_some_and(|over| self.is_solid(column, over))
-    }
-
-    /// A touch that is foreseen from further than this counts even when it is false: something so
-    /// fast could go past the tile that hides it and into the block in one step.
-    pub(crate) fn far(&self) -> f32 {
-        self.tile.x.min(self.tile.y) / 2.0
+        let over = if normal.y > STRAIGHT && from_top < *top as f32 + ABOUT {
+            top.checked_sub(1)
+        } else if normal.y < -STRAIGHT && from_top > *bottom as f32 - ABOUT {
+            Some(*bottom)
+        } else {
+            None
+        };
+        over.is_some_and(|row| {
+            // A negative number becomes column 0.
+            [from_left - ABOUT, from_left + ABOUT]
+                .iter()
+                .all(|at| self.is_solid((*at as usize).clamp(*left, right.saturating_sub(1)), row))
+        })
     }
 
     fn is_solid(&self, column: usize, row: usize) -> bool {
         self.is_solid.get(row).and_then(|row| row.get(column)).copied().unwrap_or(false)
-    }
-}
-
-/// Which tile of a run is touched, and the one outside the run that could hide it. `place` is
-/// where, counted in tiles.
-fn touched(run: Run, place: f32, normal: f32) -> (usize, Option<usize>) {
-    /// The normal of a flat side is never exactly straight.
-    const STRAIGHT: f32 = 1e-3;
-    /// In tiles, because the place is not exact either.
-    const AT_THE_END: f32 = 1e-2;
-    let (first, end) = run;
-    let last = end.saturating_sub(1);
-    if normal > STRAIGHT && place > end as f32 - AT_THE_END {
-        (last, Some(end))
-    } else if normal < -STRAIGHT && place < first as f32 + AT_THE_END {
-        (first, first.checked_sub(1))
-    } else {
-        // Becomes 0 when it is negative.
-        ((place as usize).clamp(first, last), None)
     }
 }
 
@@ -162,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn hides_the_sides_that_other_tiles_cover() {
+    fn hides_what_other_tiles_cover() {
         // Tiles of two metres. The second block is the whole floor, from x = -3 to 3.
         let tiles = Tiles::new(&map(&[".#.", "###", "#.#"]), Vec3::new(6.0, 6.0, 1.0));
         let post = |x, y| tiles.hides(0, Vec3::new(x, y + 2.0, 0.0), Vec3::new(x, y, 0.0));
@@ -174,6 +167,7 @@ mod tests {
             [-2.9, -1.1, -0.9, 0.9, 1.1, 2.9].map(top),
             [false, false, true, true, false, false]
         );
+        assert!(!top(-0.995) && !top(1.005), "it may be the side of what stands beside the post");
         assert!(!tiles.hides(1, Vec3::new(3.0, 1.0, 0.0), Vec3::X), "the map ends there");
         assert!(!tiles.hides(1, Vec3::new(0.0, 0.0, 0.5), Vec3::Z), "nothing covers the front");
     }

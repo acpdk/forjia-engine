@@ -64,15 +64,73 @@ fn things_rest_on_tiles_and_fall_through_the_empty_ones() {
     }
 }
 
-/// Slides something along the right side of a wall, pressed against it, and says how far it was
-/// from the side at most and how much its speed changed.
-fn slide(space: Space, rows: Vec<String>, shape: Shape, speed: f32) -> (f32, f32) {
-    let (side, top) = (rows[0].len() as f32 / 2.0, rows.len() as f32 / 2.0);
-    let smooth = EntityPhysics { friction: 0.0, turns: shape == Shape::Ball, ..dynamic() };
-    let things = vec![thing(shape, 0.8, [side + 0.4, top - 10.0, 0.3], smooth)];
+#[test]
+fn what_fits_exactly_in_a_hole_rests_on_its_bottom() {
+    for space in SPACES {
+        // The size of a tile, the place of the map and how much wider than the hole the box is.
+        for (tile, x, wider) in [
+            (1.0, 0.0, 1e-4),
+            (1.0, 0.0, 3e-3),
+            (0.1, 0.0, 0.0),
+            (0.3, 7.7, 0.0),
+            (1.6, 100.1, 0.0),
+        ] {
+            let pit = rows(&["#.#", "#.#", "###", "###", "###"]);
+            let (size, middle) = ([tile + wider, tile, tile], [x, tile * 0.6, 0.0]);
+            let mut pit = level(space, pit, fixed(), vec![cube("thing", middle, dynamic())]);
+            pit.entities[0].position[0] = x;
+            pit.entities[0].size = [3.0 * tile, 5.0 * tile, 4.0 * tile];
+            pit.entities[1].size = size;
+            // The bottom is half a tile over the centre of the map.
+            let end = after(&pit, 5 * SECOND, nothing, "thing").position.y;
+            assert!((end - tile).abs() < 0.01 * tile, "{space:?} {tile} {wider}: {end}");
+        }
+    }
+}
+
+#[test]
+fn things_rest_where_several_boxes_of_a_map_touch_them() {
+    let beside_a_post = Entity {
+        size: [1.6, 1.0, 1.0],
+        ..cube("thing", [0.299, 1.0, 0.0], EntityPhysics { turns: false, ..dynamic() })
+    };
+    for space in SPACES {
+        let post = rows(&[".#...", "##.##", "##.##"]);
+        let post = level(space, post, fixed(), vec![beside_a_post.clone()]);
+        let end = after(&post, 2 * SECOND, nothing, "thing").position.y;
+        assert!((end - 1.0).abs() < 0.01, "{space:?} {end}");
+    }
+    // A map that lies down as the floor of a 3D level, with rows of different lengths.
+    let floor = ["###.....", "########", "#######.", "########", "#####...", "########"];
+    let still = EntityPhysics { turns: false, ..dynamic() };
+    let crate_at = |index: usize| Entity {
+        id: format!("crate_{index}"),
+        size: [0.9; 3],
+        ..cube("", [(index % 5) as f32 - 3.3, 2.7, (index / 5) as f32 * 1.1 - 2.4], still.clone())
+    };
+    let crates = (0..25).map(crate_at).collect();
+    let mut lying = level(Space::Full, rows(&floor), fixed(), crates);
+    lying.entities[0].rotation = [-90.0, 0.0, 0.0];
+    let (mut resting, mut fallen) = (0, 0);
+    play(&lying, 5 * SECOND, nothing, |world| {
+        let heights = world.bodies.values().map(|body| body.position.y);
+        resting = heights.clone().filter(|height| (2.44..2.46).contains(height)).count();
+        fallen = heights.filter(|height| *height < -10.0).count();
+    });
+    // The others fell through the holes, and the last one is the floor.
+    assert!(resting > 15 && resting + fallen == 25, "{resting} {fallen}");
+}
+
+/// Slides something along the right side of a wall with tiles of `tile` metres, pressed against it,
+/// and says how far it was from the side at most and how much its speed changed.
+fn slide(space: Space, rows: Vec<String>, tile: f32, thing: Entity, speed: f32) -> (f32, f32) {
+    let size = [rows[0].len() as f32 * tile, rows.len() as f32 * tile, 4.0];
+    let (side, top) = (size[0] / 2.0, size[1] / 2.0);
+    let things = vec![Entity { position: [side + 0.4, top - 1.0, 0.3], ..thing }];
     let level = level(space, rows, EntityPhysics { friction: 0.0, ..fixed() }, things);
     let physics = Some(ScenePhysics { space, gravity: [-10.0, 0.0, 0.0] });
-    let level = Scene { physics, ..level };
+    let mut level = Scene { physics, ..level };
+    level.entities[0].size = size;
     let game = Push(Vec3::new(0.0, -speed, 0.0));
     let inputs = idle(2 * SECOND);
     let mut replay = Replay::new(&game, &level, &inputs);
@@ -115,10 +173,15 @@ fn nothing_trips_where_two_tiles_meet() {
         (0..230).map(|row| [".###", "..##", "####", "...#", "#.##"][row % 5].to_string()).collect();
     for space in SPACES {
         for shape in SHAPES {
-            for speed in [2.0, 8.0, 30.0, 100.0] {
-                let (furthest, change) = slide(space, wall.clone(), shape, speed);
-                let what = format!("{space:?} {shape:?} at {speed}: {furthest} {change}");
-                assert!(furthest < 0.02 && change < 0.01, "{what}");
+            for (tile, speed) in [(1.0, 2.0), (1.0, 8.0), (1.0, 30.0), (1.0, 100.0), (0.05, 5.0)] {
+                for fast in [false, true] {
+                    let turns = shape == Shape::Ball;
+                    let smooth = EntityPhysics { friction: 0.0, turns, fast, ..dynamic() };
+                    let thing = thing(shape, 0.8, [0.0; 3], smooth);
+                    let (furthest, change) = slide(space, wall.clone(), tile, thing, speed);
+                    let what = format!("{space:?} {shape:?} {tile} {speed}: {furthest} {change}");
+                    assert!(furthest < 0.02 && change < 0.01, "{what}");
+                }
             }
         }
     }
@@ -195,19 +258,31 @@ fn nothing_ends_inside_a_tile() {
 }
 
 #[test]
-fn a_fast_shot_does_not_cross_a_tile() {
+fn a_fast_shot_does_not_enter_a_tile() {
     for space in SPACES {
-        for shape in SHAPES {
-            for (speed, start) in [(60.0, 0.0), (150.0, 0.3), (400.0, 0.7)] {
-                let shot = EntityPhysics { fast: true, ..dynamic() };
-                let things = vec![thing(shape, 0.1, [-9.0 - start, 0.07, 0.0], shot)];
-                let level = level(space, vec!["#".to_string(); 40], fixed(), things);
-                let (game, inputs) = (Push(Vec3::new(speed, 0.0, 0.0)), idle(SECOND));
-                let mut replay = Replay::new(&game, &level, &inputs);
-                while replay.step() {
-                    let shot = &replay.world().bodies["thing"];
-                    assert!(shot.position.x < 0.0, "{space:?} {speed} {shot:?}");
+        for number in 0..180 {
+            let rows = cave(number);
+            let shape = SHAPES[number as usize % 3];
+            let speed = [60.0, 150.0, 400.0][number as usize / 3 % 3];
+            let (column, row) = (1..23)
+                .flat_map(|row| (1..23).map(move |column| (column, row)))
+                .filter(|(column, row)| rows[*row].as_bytes()[*column] == b'.')
+                .nth(noise(number, 1) as usize % 200)
+                .unwrap();
+            let place = [column as f32 - 11.5, 11.5 - row as f32, 0.0];
+            let shot = EntityPhysics { fast: true, bounce: 0.5, ..dynamic() };
+            let level = level(space, rows.clone(), fixed(), vec![thing(shape, 0.3, place, shot)]);
+            let side = Vec3::new(noise(number, 2) as f32, noise(number, 3) as f32, 0.0);
+            let side = (side / u32::MAX as f32 - Vec3::new(0.5, 0.5, 0.0)).normalize();
+            let (game, inputs) = (Push(side * speed), idle(40));
+            let mut replay = Replay::new(&game, &level, &inputs);
+            while replay.step() {
+                let place = replay.world().bodies["thing"].position;
+                if place.z.abs() > 1.8 {
+                    break; // It bounced out of the cave, towards the camera or away from it.
                 }
+                let (column, row) = ((place.x + 12.0) as usize, (12.0 - place.y) as usize);
+                assert_eq!(rows[row].as_bytes()[column], b'.', "{space:?} {number} {place}");
             }
         }
     }

@@ -235,7 +235,8 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
 - An entity with a `map` collides with each of its tiles that is not empty, and nothing trips where two
   tiles meet. It must be `fixed`, or `kinematic` for a level that moves. Put what only decorates in
   another map without `physics`, and spikes or water in one with `"sensor": true`. All the maps that
-  collide have 1,048,576 tiles together at most, and two maps never notice each other.
+  collide have 1,048,576 tiles together at most, also counting the empty ones, and two maps never
+  notice each other.
 - `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
   the way, such as the ground under the feet.
 - Physics look for what touches before they move things, so these answers can be one tick late.
