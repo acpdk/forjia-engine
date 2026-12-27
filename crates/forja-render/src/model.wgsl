@@ -35,27 +35,38 @@ const PLAIN_REFLECTION = 0.04;
 // A smaller one makes a highlight too small to see.
 const MIN_ROUGHNESS = 0.05;
 
-@vertex
-fn vertex(
+struct Vertex {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
-    @location(4) row_x: vec4f,
-    @location(5) row_y: vec4f,
-    @location(6) row_z: vec4f,
-    @location(7) tint: vec4f,
-) -> Corner {
-    let rows = mat3x4f(row_x, row_y, row_z);
-    let world = vec4f(position, 1) * rows;
+}
+
+fn corner_of(in: Vertex, place: Place) -> Corner {
+    let rows = rows_of(place);
+    let world = vec4f(in.position, 1) * rows;
     var out: Corner;
     out.clip = view.view_projection * vec4f(world, 1);
     out.world = world;
-    out.normal = vec4f(normal, 0) * rows;
-    out.uv = uv;
-    out.color = color * tint;
-    out.tint = tint.rgb;
+    out.normal = vec4f(in.normal, 0) * rows;
+    out.uv = in.uv;
+    out.color = in.color * place.tint;
+    out.tint = place.tint.rgb;
     return out;
+}
+
+@vertex
+fn vertex(in: Vertex, place: Place) -> Corner {
+    return corner_of(in, place);
+}
+
+@vertex
+fn vertex_with_bones(in: Vertex, place: Place, hold: Hold) -> Corner {
+    let pose = pose_of(hold, place.first_bone);
+    var posed = in;
+    posed.position = vec4f(in.position, 1) * pose;
+    posed.normal = turn_normal(in.normal, pose);
+    return corner_of(posed, place);
 }
 
 // Turns the relief of the texture to the surface, whose directions come from how the place and

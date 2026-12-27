@@ -48,6 +48,8 @@ commands.
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
 | One model format, GLB, with its textures inside | One file cannot lose its parts. Khronos defines it, and Blender and the generators of 3D models export it |
 | A model is scaled evenly to fit in the `size` of its entity | The size that the rules use is the one that is seen, whatever unit the model was made in |
+| The rules say which animation plays and since which tick; the pose is computed only to draw it | The state stays small and exact, any tick can be captured, and `run` plays without the models |
+| A model that moves takes the height of its entity, not what fits in its box | The box is also what collides, and a person with the arms held out is much wider |
 | Rules never read a model | A game plays the same without its models, and `run` does not load them |
 | The sheets and tile maps of pixel art are text in the scene; only their pixels are a file, in PNG | An agent writes and corrects them, the rules can read where each tile is, and `run` opens no image |
 | Shadows are drawn with the same shaders as the picture, seen from the sun | What moves a thing in the picture moves its shadow too |

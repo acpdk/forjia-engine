@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::unique::unique_names;
-use crate::{Diagnostic, EntityPhysics, Pixels, ScenePhysics, Shape, Sheet, Sprite, Sun, TileMap};
+use crate::{
+    Diagnostic, EntityPhysics, ModelAnimation, Pixels, ScenePhysics, Shape, Sheet, Sprite, Sun,
+    TileMap,
+};
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
@@ -139,9 +142,14 @@ pub struct Entity {
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: [f32; 3],
     /// Name of the model to draw instead of the shape, from `models`. It is centred in the box of
-    /// `size`, turned with it, and as large as fits without changing its proportions.
+    /// `size`, turned with it, and as large as fits without changing its proportions. One with bones
+    /// or animations takes the height of `size` instead, whatever its width, which changes when it
+    /// moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The animation that `model` plays. Without it the model is at rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<ModelAnimation>,
     /// Image to draw instead of the shape. It fills the width and height of `size`, looks at +z
     /// before it turns, and `color` multiplies its colours. What is nearer to the camera hides
     /// the rest, so give a different z to things that cross.
@@ -217,6 +225,7 @@ impl Scene {
             }
         }
         self.check_sprites(&mut found);
+        self.check_animations(&mut found);
         self.check_physics(&mut found);
         found
     }

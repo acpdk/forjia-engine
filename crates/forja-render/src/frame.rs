@@ -1,4 +1,6 @@
-use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape, Sprite, Sun};
+use forja_schema::{
+    Camera, FAR_METRES, ModelAnimation, NEAR_METRES, Projection, Shape, Sprite, Sun,
+};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
 
@@ -19,8 +21,10 @@ pub struct Frame {
     pub sprites: Vec<PlacedSprite>,
     /// Every tile map to draw.
     pub maps: Vec<PlacedMap>,
-    /// Tick of the game, which says the cell of each animation.
+    /// Tick of the game, which says the moment of each animation.
     pub tick: u64,
+    /// Ticks in one second of game time, for the animations of the models.
+    pub ticks_per_second: u32,
 }
 
 /// A sprite to draw, as wide and high as an item.
@@ -41,11 +45,14 @@ pub struct PlacedMap {
     pub item: Item,
 }
 
-/// A model to draw, as large as fits in the size of an item without changing its proportions.
+/// A model to draw, as large as fits in the size of an item without changing its proportions. One
+/// with bones or animations takes the height of the item instead.
 #[derive(Clone, Debug)]
 pub struct PlacedModel {
     /// Its name when it was loaded. Without a model of that name the item is drawn.
     pub model: String,
+    /// What it plays. Without it, or when the model has no animation of that name, it is at rest.
+    pub animation: Option<ModelAnimation>,
     /// Where it goes. White leaves the colours of the model as they are.
     pub item: Item,
 }
@@ -88,12 +95,12 @@ impl Frame {
             sprites: Vec::new(),
             maps: Vec::new(),
             tick: 0,
+            ticks_per_second: 1,
         }
     }
 
-    /// The box around each thing, whatever it is drawn as.
-    pub(crate) fn boxes(&self) -> Vec<Item> {
-        let models = self.models.iter().map(|it| it.item);
+    /// The box around each thing, whatever it is drawn as. `models` has those of the models.
+    pub(crate) fn boxes(&self, models: impl Iterator<Item = Item>) -> Vec<Item> {
         let sprites = self.sprites.iter().map(|it| it.item);
         let maps = self.maps.iter().map(|it| it.item);
         self.items.iter().copied().chain(models).chain(sprites).chain(maps).collect()
