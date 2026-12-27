@@ -494,7 +494,7 @@ mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 7, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 8, "{answer}");
     }
 
     #[test]

@@ -137,8 +137,11 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     let direct = base.rgb * (1 - metallic) + highlight(normal, eye, light, roughness, reflection);
     let open = min(mix(1.0, shade, material.occlusion), contact_at(in.clip));
     var ambient = base.rgb * view.ambient.rgb * open;
-    if view.ambient.w > 0 {
-        let mirrored = sky_from(reflect(-eye, normal), roughness);
+    let mirror = reflect(-eye, normal);
+    let near = reflected(in.world, mirror, roughness);
+    if view.ambient.w > 0 || near.a > 0 {
+        let far = select(view.ambient.rgb, sky_from(mirror, roughness), view.ambient.w > 0);
+        let mirrored = near.rgb + far * (1 - near.a);
         let shine = mirrored * reflected_share(max(dot(normal, eye), 0), roughness, reflection);
         ambient = (base.rgb * (1 - metallic) * light_around(normal) + shine) * open;
     }

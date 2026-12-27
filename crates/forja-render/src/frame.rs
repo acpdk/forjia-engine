@@ -30,6 +30,8 @@ pub struct Frame {
     pub maps: Vec<PlacedMap>,
     /// Every light besides the sun.
     pub lamps: Vec<PlacedLamp>,
+    /// The boxes inside which what shines reflects what is seen from their middle.
+    pub rooms: Vec<Item>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
     /// Tick of the game, which says the cell of each animation and where each particle is.
@@ -129,6 +131,7 @@ impl Frame {
             sprites: Vec::new(),
             maps: Vec::new(),
             lamps: Vec::new(),
+            rooms: Vec::new(),
             effects: Vec::new(),
             tick: 0,
             tick_seconds: 0.0,

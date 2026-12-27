@@ -1,5 +1,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use forja_schema::Camera;
 use glam::Mat4;
 
 use crate::contact::{Contact, create_shade};
@@ -11,11 +12,12 @@ use crate::kept::{Emptier, KeptMaps, Map};
 use crate::models::Models;
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
+use crate::reflections::{self, Reflections};
 use crate::shadows::{self, MAPS, ShadowMap};
 use crate::sight::Sight;
 use crate::sky::SkyPainter;
 use crate::sprites::Sprites;
-use crate::view::{Stage, Views};
+use crate::view::{RoomView, ShadowViews, Stage, Views};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -44,6 +46,7 @@ pub(crate) struct Painter {
     emptier: Emptier,
     sun_maps: KeptMaps,
     lamp_maps: KeptMaps,
+    reflections: Reflections,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     palette: Option<Palette>,
@@ -98,6 +101,7 @@ impl Painter {
         let contact = Contact::new(&device, &views);
         let finish = Finish::new(&device);
         let emptier = Emptier::new(&device);
+        let reflections = Reflections::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
             device,
@@ -114,6 +118,7 @@ impl Painter {
             emptier,
             sun_maps: KeptMaps::default(),
             lamp_maps: KeptMaps::default(),
+            reflections,
             small_size: None,
             palette: None,
         })
@@ -123,7 +128,7 @@ impl Painter {
     pub(crate) fn load(&mut self, art: &Art) -> Result<(), RenderError> {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        self.forget_shadows();
+        self.forget();
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(art);
@@ -135,14 +140,15 @@ impl Painter {
         mistake.map_or(result, |error| Err(gpu(error)))
     }
 
-    /// Draws every shadow again in the next picture, even if nothing moved.
-    pub(crate) fn forget_shadows(&self) {
+    /// Draws every shadow and reflection again in the next picture, even if nothing moved.
+    pub(crate) fn forget(&self) {
         self.sun_maps.forget();
         self.lamp_maps.forget();
+        self.reflections.forget();
     }
 
     /// The result of a picture, or the error in `scope`. After either error nobody knows what is
-    /// in the shadow maps.
+    /// in what is kept.
     pub(crate) fn end<T>(
         &self,
         scope: wgpu::ErrorScopeGuard,
@@ -150,7 +156,7 @@ impl Painter {
     ) -> Result<T, RenderError> {
         let result = pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)));
         if result.is_err() {
-            self.forget_shadows();
+            self.forget();
         }
         result
     }
@@ -201,8 +207,17 @@ impl Painter {
             particles: self.particles.prepare(&self.device, frame),
         };
         let aspect = width as f32 / height as f32;
-        let maps = frame.sun.shadows.then(|| frame.boxes(self.models.boxes(frame)));
-        let maps = maps.and_then(|boxes| shadows::maps_of(&frame.sun, &camera, aspect, &boxes));
+        let boxes = frame.sun.shadows.then(|| frame.boxes(self.models.boxes(frame)));
+        let maps_of = |camera: &Camera, aspect| {
+            boxes.as_ref().and_then(|boxes| shadows::maps_of(&frame.sun, camera, aspect, boxes))
+        };
+        let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
+        for (index, room) in (0..).zip(&rooms) {
+            let maps = maps_of(&reflections::camera_around(room), 1.0);
+            self.draw_room(encoder, frame, &things, (index, RoomView::new(room, frame, maps)));
+        }
+        let reflected = (!rooms.is_empty()).then(|| self.reflections.view(&self.device));
+        let maps = maps_of(&camera, aspect);
         let seen = (&camera, (width, height), grid.is_some());
         let has_contact =
             self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
@@ -218,44 +233,16 @@ impl Painter {
             seen,
             frame,
             maps.as_ref(),
-            contact.as_ref(),
+            (contact.as_ref(), reflected.as_ref().map(|reflected| (&rooms[..], reflected))),
         );
         if let Some(contact) = &contact {
             self.draw_contact(encoder, &things, &views, (half, contact));
         }
-        if let Some(maps) = &maps {
-            self.draw_shadows(encoder, &things, (maps, &views.shadows));
-        }
-        if !views.lamps.is_empty() {
-            self.draw_lamp_shadows(encoder, &things, &views);
-        }
-        let [r, g, b] = frame.background.map(f64::from);
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("items"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &light,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth.create_view(&Default::default()),
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Discard,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        pass.set_bind_group(0, &views.picture, &[]);
-        if frame.sky.is_some() {
-            self.sky.draw(&mut pass);
-        }
-        self.draw_all(&mut pass, Stage::Picture, &things, &Sight::new(views.matrix));
+        self.draw_shadows(encoder, &things, (maps.as_ref(), &views.shadows));
+        let depth = depth.create_view(&Default::default());
+        let sight = Sight::new(views.matrix);
+        let mut pass =
+            self.draw_lit(encoder, frame, &things, (&light, &depth), (&views.picture, &sight));
         self.particles.draw(&mut pass, &things.particles);
         drop(pass);
         let look = frame.look.as_ref();
@@ -266,6 +253,72 @@ impl Painter {
             (&light, picture),
             self.small_size.is_some(),
         );
+    }
+
+    /// Draws everything but the particles with its light, on the sky.
+    fn draw_lit<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        frame: &Frame,
+        things: &Things<'_>,
+        (light, depth): (&wgpu::TextureView, &wgpu::TextureView),
+        (view, sight): (&wgpu::BindGroup, &Sight),
+    ) -> wgpu::RenderPass<'a> {
+        let [r, g, b] = frame.background.map(f64::from);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("items"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: light,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, view, &[]);
+        if frame.sky.is_some() {
+            self.sky.draw(&mut pass);
+        }
+        self.draw_all(&mut pass, Stage::Picture, things, sight);
+        pass
+    }
+
+    /// Draws what is seen from the middle of a room, if it changed.
+    fn draw_room(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        things: &Things<'_>,
+        (index, room): (u32, RoomView),
+    ) {
+        let mut hasher = DefaultHasher::new();
+        room.mark(&mut hasher);
+        for matrix in room.matrices() {
+            things.mark(matrix).hash(&mut hasher);
+        }
+        if !self.reflections.has_changed(index, hasher.finish()) {
+            return;
+        }
+        let (matrices, maps) = (room.faces, room.maps);
+        let (faces, shadows) = self.views.prepare_room(&self.device, &self.queue, frame, room);
+        self.draw_shadows(encoder, things, (maps.as_ref(), &shadows));
+        for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
+            let (light, depth) = self.reflections.side(&self.device, face);
+            let sight = Sight::new(matrix);
+            self.draw_lit(encoder, frame, things, (&light, depth), (view, &sight));
+        }
+        self.reflections.join(&self.device, encoder, index);
     }
 
     /// Measures in `target`, of `size`, the light from all sides that reaches each place.
@@ -296,33 +349,29 @@ impl Painter {
         self.contact.shade(&self.device, encoder, &views.depth, &depth, target);
     }
 
-    /// Draws what the sun sees in each map, two by two in one texture.
+    /// Draws what the sun sees in each map, two by two in one texture, and what each lamp sees to
+    /// its six sides, all in another.
     fn draw_shadows(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
-        (maps, views): (&[ShadowMap; MAPS], &[wgpu::BindGroup]),
+        (maps, views): (Option<&[ShadowMap; MAPS]>, &ShadowViews),
     ) {
-        let side = shadows::SIDE;
-        let corners = [(0, 0), (side, 0), (0, side), (side, side)];
-        let maps = corners.into_iter().zip(maps).zip(views);
-        let maps = maps.map(|((corner, map), view)| Map { corner, matrix: map.matrix, view });
-        let target = self.views.shadows(&self.device);
-        self.draw_maps(encoder, things, (&self.sun_maps, target, side), maps.collect());
-    }
-
-    /// Draws what each lamp sees to its six sides, all in one texture.
-    fn draw_lamp_shadows(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        things: &Things<'_>,
-        views: &view::Prepared,
-    ) {
-        let maps = views.lamps.iter().flat_map(|(lamp, views)| lamp.maps.iter().zip(views));
-        let maps =
-            maps.map(|(map, view)| Map { corner: map.corner, matrix: map.matrix, view }).collect();
-        let target = self.views.lamp_shadows(&self.device);
-        self.draw_maps(encoder, things, (&self.lamp_maps, target, views.lamp_side), maps);
+        if let Some(maps) = maps {
+            let side = shadows::SIDE;
+            let corners = [(0, 0), (side, 0), (0, side), (side, side)];
+            let maps = corners.into_iter().zip(maps).zip(&views.sun);
+            let maps = maps.map(|((corner, map), view)| Map { corner, matrix: map.matrix, view });
+            let target = self.views.shadows(&self.device);
+            self.draw_maps(encoder, things, (&self.sun_maps, target, side), maps.collect());
+        }
+        if !views.lamps.is_empty() {
+            let maps = views.lamps.iter().flat_map(|(lamp, views)| lamp.maps.iter().zip(views));
+            let maps = maps.map(|(map, view)| Map { corner: map.corner, matrix: map.matrix, view });
+            let target = self.views.lamp_shadows(&self.device);
+            let kept = (&self.lamp_maps, target, views.lamp_side);
+            self.draw_maps(encoder, things, kept, maps.collect());
+        }
     }
 
     /// Draws in `target` the maps that show something else than what `kept` has.

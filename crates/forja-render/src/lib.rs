@@ -20,6 +20,7 @@ mod painter;
 mod palette;
 mod particles;
 mod picture;
+mod reflections;
 mod screen;
 mod shadows;
 mod sight;
