@@ -21,6 +21,7 @@ mod particles;
 mod picture;
 mod screen;
 mod shadows;
+mod sight;
 mod sky;
 mod sprites;
 mod view;

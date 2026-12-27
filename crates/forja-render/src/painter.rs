@@ -1,5 +1,3 @@
-use glam::Vec3;
-
 use crate::contact::{Contact, create_shade};
 use crate::error::gpu;
 use crate::finish::Finish;
@@ -8,7 +6,8 @@ use crate::items::Items;
 use crate::models::Models;
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
-use crate::shadows::{self, MAPS};
+use crate::shadows::{self, MAPS, ShadowMap};
+use crate::sight::Sight;
 use crate::sky::SkyPainter;
 use crate::sprites::Sprites;
 use crate::view::{Stage, Views};
@@ -176,10 +175,10 @@ impl Painter {
             contact.as_ref(),
         );
         if let Some(contact) = &contact {
-            self.draw_contact(encoder, &things, &views.depth, (half, contact));
+            self.draw_contact(encoder, &things, &views, (half, contact));
         }
-        if maps.is_some() {
-            self.draw_shadows(encoder, &things, &views.shadows);
+        if let Some(maps) = &maps {
+            self.draw_shadows(encoder, &things, (maps, &views.shadows));
         }
         if !views.lamps.is_empty() {
             self.draw_lamp_shadows(encoder, &things, &views);
@@ -210,7 +209,7 @@ impl Painter {
         if frame.sky.is_some() {
             self.sky.draw(&mut pass);
         }
-        self.draw_all(&mut pass, Stage::Picture, &things, None);
+        self.draw_all(&mut pass, Stage::Picture, &things, &Sight::new(views.matrix));
         self.particles.draw(&mut pass, &things.particles);
         drop(pass);
         let look = frame.look.as_ref();
@@ -228,7 +227,7 @@ impl Painter {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
-        view: &wgpu::BindGroup,
+        views: &view::Prepared,
         (size, target): (wgpu::Extent3d, &wgpu::TextureView),
     ) {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
@@ -245,10 +244,10 @@ impl Painter {
             }),
             ..Default::default()
         });
-        pass.set_bind_group(0, view, &[]);
-        self.draw_all(&mut pass, Stage::Depth, things, None);
+        pass.set_bind_group(0, &views.depth, &[]);
+        self.draw_all(&mut pass, Stage::Depth, things, &Sight::new(views.matrix));
         drop(pass);
-        self.contact.shade(&self.device, encoder, view, &depth, target);
+        self.contact.shade(&self.device, encoder, &views.depth, &depth, target);
     }
 
     /// Draws what the sun sees in each map, two by two in one texture.
@@ -256,15 +255,15 @@ impl Painter {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
-        views: &[wgpu::BindGroup],
+        (maps, views): (&[ShadowMap; MAPS], &[wgpu::BindGroup]),
     ) {
         let mut pass = shadow_pass(encoder, self.views.shadows(&self.device));
         let side = shadows::SIDE as f32;
-        for (index, view) in views.iter().enumerate().take(MAPS) {
+        for (index, (map, view)) in maps.iter().zip(views).enumerate() {
             let (column, row) = ((index % 2) as f32, (index / 2) as f32);
             pass.set_viewport(column * side, row * side, side, side, 0.0, 1.0);
             pass.set_bind_group(0, view, &[]);
-            self.draw_all(&mut pass, Stage::Shadows, things, None);
+            self.draw_all(&mut pass, Stage::Shadows, things, &Sight::new(map.matrix));
         }
     }
 
@@ -282,24 +281,23 @@ impl Painter {
                 let (left, top) = map.corner;
                 pass.set_viewport(left as f32, top as f32, side, side, 0.0, 1.0);
                 pass.set_bind_group(0, view, &[]);
-                let within = Some((lamp.position, lamp.reach));
-                self.draw_all(&mut pass, Stage::Shadows, things, within);
+                self.draw_all(&mut pass, Stage::Shadows, things, &Sight::new(map.matrix));
             }
         }
     }
 
-    /// See-through models go last, because what is behind them has to be there. With a ball, models
-    /// that do not touch it are left out, which is only faster.
+    /// See-through models go last, because what is behind them has to be there. Models out of
+    /// `sight` are left out, which is only faster.
     fn draw_all(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
         things: &Things<'_>,
-        within: Option<(Vec3, f32)>,
+        sight: &Sight,
     ) {
         self.items.draw(pass, stage, &things.items);
         self.sprites.draw(pass, stage, &things.sprites);
-        self.models.draw(pass, stage, &things.models, within);
+        self.models.draw(pass, stage, &things.models, sight);
     }
 
     /// A place to draw, that a window can show and a file can hold.
