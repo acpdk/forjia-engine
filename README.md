@@ -31,8 +31,8 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
-| `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
@@ -194,6 +194,28 @@ cargo run --release -p lift -- play games/lift/scenes/full.json --bindings games
 do not change: `world.emit("coin_collected", &coin)` is enough. Report the event before removing its
 entity, and the sound comes from its side of the screen.
 
+A sound that lasts, such as an engine, is a loop. `Game::sound_loops` says after each tick which there
+are, as `Game::forces` does with the wheel:
+
+```rust
+fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
+    let (entity, value) = ("car".to_string(), world.state.engine_turns);
+    vec![SoundLoop { sound: "engine", entity, strength: 0.5 + world.state.gas / 2.0, value }]
+}
+```
+
+```json
+"loops": {"engine": {"fade": {"from": 5, "to": 80}, "layers": [
+  {"file": "sounds/engine_slow.flac", "at": 1000}, {"file": "sounds/engine_fast.flac", "at": 5000}]}}
+```
+
+- It starts when it appears, follows its entity, strength and value without clicks, and fades out in
+  0.05 seconds when it is no longer there. The end of its file must continue at the start.
+- `at` is the value a layer was recorded at: at twice that value it sounds twice as fast and high.
+  Between two layers both are heard. One layer is enough for a wind; an engine needs several.
+- `run` shows the loops of the last tick, none once the game has ended, and `listen` for how many ticks each was heard.
+- `play --music-volume 30 --effects-volume 80` sets the two groups, in percent; events and loops are
+  effects.
 - There is one format: FLAC at 48 kHz, mono or stereo. It loses nothing, starts at once, repeats
   without a gap and is what most devices play without converting it. `check --sounds` says how to
   convert any other file with FFmpeg.

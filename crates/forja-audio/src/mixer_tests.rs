@@ -27,13 +27,14 @@ fn sound(samples: impl IntoIterator<Item = f32>) -> StaticSoundData {
 
 fn bank(variants: Vec<StaticSoundData>, volume_db: f32, fade: Option<Fade>) -> SoundBank {
     let cue = Cue { variants, volume_db, fade };
-    SoundBank { cues: [("hit".to_string(), cue)].into(), music: None }
+    SoundBank { cues: [("hit".to_string(), cue)].into(), ..SoundBank::default() }
 }
 
 #[test]
 fn a_sound_is_heard_bit_by_bit_from_the_first_frame() {
     let samples: Vec<f32> = (0..1_000).map(|i| (i as f32 * 0.7).sin() * 0.8).collect();
-    let (mut mixer, mut voices) = Mixer::new(bank(vec![sound(samples.clone())], 0.0, None));
+    let (mut mixer, mut voices) =
+        Mixer::new(bank(vec![sound(samples.clone())], 0.0, None), Volumes::default());
     let mut heard = vec![1.0; 2 * 1_200];
     voices.fill(&mut heard[..256]);
     assert!(heard[..256].iter().all(|sample| *sample == 0.0));
@@ -51,7 +52,7 @@ fn a_sound_is_heard_bit_by_bit_from_the_first_frame() {
 #[test]
 fn files_take_turns_and_come_from_their_side() {
     let variants = vec![sound([0.1; 64]), sound([0.2; 64])];
-    let (mut mixer, mut voices) = Mixer::new(bank(variants, 0.0, None));
+    let (mut mixer, mut voices) = Mixer::new(bank(variants, 0.0, None), Volumes::default());
     let mut heard = |x| {
         mixer.play("hit", Some([x, 0.0, 0.0]), &FRONT);
         let mut samples = [0.0; 256];
@@ -69,7 +70,8 @@ fn music_repeats_without_a_gap() {
     let wave: Vec<f32> =
         (0..480).map(|i| (i as f32 * std::f32::consts::TAU / 48.0).sin() * 0.8).collect();
     let music = sound(wave.clone()).volume(-6.0).loop_region(..);
-    let (_mixer, mut voices) = Mixer::new(SoundBank { cues: BTreeMap::new(), music: Some(music) });
+    let bank = SoundBank { music: Some(music), ..SoundBank::default() };
+    let (_mixer, mut voices) = Mixer::new(bank, Volumes::default());
     let mut heard = vec![0.0; 2 * 4_800];
     voices.fill(&mut heard);
     let gain = 10.0_f32.powf(-6.0 / 20.0);
@@ -80,7 +82,8 @@ fn music_repeats_without_a_gap() {
 
 #[test]
 fn too_many_loud_sounds_neither_clip_nor_ask_for_memory() {
-    let (mut mixer, mut voices) = Mixer::new(bank(vec![sound([0.9; 480])], 3.0, None));
+    let (mut mixer, mut voices) =
+        Mixer::new(bank(vec![sound([0.9; 480])], 3.0, None), Volumes::default());
     let mut samples = vec![0.0; 256];
     for _ in 0..10 {
         for _ in 0..MAX_VOICES + 10 {
@@ -102,7 +105,8 @@ fn too_many_loud_sounds_neither_clip_nor_ask_for_memory() {
 #[test]
 fn a_sound_too_far_to_be_heard_is_silent_and_takes_no_voice() {
     let fade = Some(Fade { from: 1.0, to: 5.0 });
-    let (mut mixer, mut voices) = Mixer::new(bank(vec![sound([0.5; 480])], 12.0, fade));
+    let (mut mixer, mut voices) =
+        Mixer::new(bank(vec![sound([0.5; 480])], 12.0, fade), Volumes::default());
     for _ in 0..=MAX_VOICES {
         mixer.play("hit", Some([900.0, 0.0, 0.0]), &FRONT);
     }
@@ -113,4 +117,28 @@ fn a_sound_too_far_to_be_heard_is_silent_and_takes_no_voice() {
     voices.fill(&mut samples);
     assert!(samples[0] > 0.8);
     assert_eq!(mixer.dropped(), 0);
+}
+
+#[test]
+fn the_player_sets_the_volume_of_each_group() {
+    let heard = |music, effects| {
+        let mut bank = bank(vec![sound([0.5; 64])], 0.0, None);
+        bank.music = Some(sound([0.25; 64]));
+        let (mut mixer, mut voices) = Mixer::new(bank, Volumes { music, effects });
+        mixer.play("hit", None, &FRONT);
+        let mut samples = [0.0; 64];
+        voices.fill(&mut samples);
+        samples[20]
+    };
+    let ten_decibels = 10.0_f32.powf(-0.5);
+    for (music, effects, wanted) in [
+        (1.0, 1.0, 0.75),
+        (0.0, 1.0, 0.5),
+        (1.0, 0.0, 0.25),
+        (0.0, 0.0, 0.0),
+        (0.5, 0.0, 0.25 * ten_decibels),
+        (0.0, 0.01, 0.5 * 10.0_f32.powf(-59.0 / 20.0)),
+    ] {
+        assert!((heard(music, effects) - wanted).abs() < 1e-5, "{music} {effects}");
+    }
 }

@@ -13,8 +13,10 @@
 
 mod bank;
 mod limiter;
+mod loops;
 mod mixer;
 mod place;
 
 pub use bank::{MAX_SOUND_SECONDS, SoundBank};
-pub use mixer::{CHANNELS, MAX_VOICES, Mixer, Voices};
+pub use loops::MAX_LOOP_VOICES;
+pub use mixer::{CHANNELS, MAX_VOICES, Mixer, Voices, Volumes};
