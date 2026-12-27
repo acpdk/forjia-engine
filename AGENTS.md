@@ -12,5 +12,7 @@
   from one play to the next.
 - **Only `forja-render` names wgpu, only `forja-audio` names Kira. Only `forja-platform` names SDL
   and contains `unsafe`**, each block with a `SAFETY` comment.
+- **A game looks the same everywhere**: `forja-render` follows [docs/platforms.md](docs/platforms.md).
+  Nothing of one maker, no optional feature of wgpu.
 - **Formats only grow**: a new field is optional; changing or removing one needs a new `format`.
 - New debt goes in `docs/debt.md`; a new promise goes in `docs/guarantees.md` with its test.

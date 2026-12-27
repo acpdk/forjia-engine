@@ -2,8 +2,7 @@
 
 | Id | What | Why | Severity | Removed in |
 |---|---|---|---|---|
-| E1 | CI runs only on Linux x86-64, so equal results on other systems are not proven | Keep the first CI short | High | 0.2 |
-| E2 | Pictures are only tested with Mesa's software driver | No computer with a graphics card in CI | Medium | 0.2 |
+| E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and no test compares the pictures of two systems | No computer with a graphics card in CI | High | 0.2 |
 | E3 | The parsers have no fuzzing, and the logic has no mutation testing | First skeleton | Medium | 0.2 |
 | E4 | No automatic check of vulnerabilities and licences of dependencies | First skeleton | Medium | 0.2 |
 | E5 | `capture` opens the graphics device again for every picture | One picture per command is enough today | Low | 0.3 |
@@ -22,3 +21,5 @@
 | E18 | No sound that lasts and changes with the game, such as an engine, no groups of volume (music, effects) for the player, and no echo | One sound per event covers the example | Medium | 0.2 |
 | E19 | Position is only left, right and distance; headphones do not tell front from back | It needs a filter shaped like a head (HRTF) and its measurements | Medium | 0.3 |
 | E20 | Speakers connected after a game that started without any are not used | SDL only moves sound that is already playing | Low | 0.3 |
+| E31 | Phones have no touch controls, no pause when the system hides the game, and no package to install; CI only checks that the crates without SDL compile | Computers first | Medium | 0.3 |
+| E32 | On Windows and macOS no test opens a real window or plays with the keyboard | The test uses `xdotool`, which only exists for Linux | Medium | 0.3 |

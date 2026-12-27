@@ -106,7 +106,8 @@ Both builds play the same: the tests compare the same recorded result in each.
 | `crates/forja-cli` | The commands above, for any game |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 
-How the parts fit and why: [docs/architecture.md](docs/architecture.md).
+How the parts fit and why: [docs/architecture.md](docs/architecture.md). Systems and graphics rules:
+[docs/platforms.md](docs/platforms.md).
 
 ## License
 
