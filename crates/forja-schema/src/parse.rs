@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 
 use crate::diagnostic::limit;
-use crate::{Bindings, Controls, Diagnostic, InputLog, Scene};
+use crate::{Bindings, Controls, Diagnostic, InputLog, Scene, Sounds};
 
 /// Largest file the engine reads, in bytes.
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -32,6 +32,15 @@ pub fn parse_input_log(text: &str, controls: &Controls) -> Result<InputLog, Vec<
 pub fn parse_bindings(text: &str, controls: &Controls) -> Result<Bindings, Vec<Diagnostic>> {
     let bindings: Bindings = parse(text, "bindings")?;
     fail_on_any(bindings.validate(controls)).map(|()| bindings)
+}
+
+/// Reads the sounds of a game. It does not open the audio files.
+///
+/// # Errors
+/// As [`parse_scene`].
+pub fn parse_sounds(text: &str) -> Result<Sounds, Vec<Diagnostic>> {
+    let sounds: Sounds = parse(text, "sounds")?;
+    fail_on_any(sounds.validate()).map(|()| sounds)
 }
 
 fn fail_on_any(mut found: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {

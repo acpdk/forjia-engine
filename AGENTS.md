@@ -7,9 +7,10 @@
   simulation or a build profile.
 - **The simulation is deterministic**: rules keep all state in `World`, get randomness from
   `World::random_u32` and never read time or files. Clippy rejects the listed functions in
-  `clippy.toml`; only `forja-cli/src/play.rs` reads the clock. `verify` finds state that survives
+  `clippy.toml`; only `play.rs` and `sound.rs` of
+  `forja-cli` read the clock. `verify` finds state that survives
   from one play to the next.
-- **Only `forja-render` names wgpu. Only `forja-platform` names SDL and contains `unsafe`**, each
-  block with a `SAFETY` comment.
+- **Only `forja-render` names wgpu, only `forja-audio` names Kira. Only `forja-platform` names SDL
+  and contains `unsafe`**, each block with a `SAFETY` comment.
 - **Formats only grow**: a new field is optional; changing or removing one needs a new `format`.
 - New debt goes in `docs/debt.md`; a new promise goes in `docs/guarantees.md` with its test.

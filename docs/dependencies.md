@@ -11,10 +11,14 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
 | postcard | Compact bytes of the world for its hash, with the exact bits of each number |
 | clap | Command line |
-| sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels and joysticks; SDL 3 is built from source with CMake |
+| sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels, joysticks and speakers; SDL 3 is built from source with CMake |
+| kira | Mixes the sounds; it also decodes FLAC, through symphonia. Its output to the sound card (cpal) is left out |
+| hound | Write sound files |
+| assert_no_alloc | Only in tests: stops them when the sound thread asks for memory |
 | raw-window-handle | Pass the window to wgpu |
 | png | Write pictures |
 | pollster | Wait for wgpu without an async runtime |
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between
-Rust versions. It finds differences; it is not for security.
+Rust versions. It finds differences; it is not for security. Also the limiter of the mix (20 lines),
+because Kira only has a compressor, which lets peaks through.

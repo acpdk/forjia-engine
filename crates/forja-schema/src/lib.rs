@@ -1,4 +1,4 @@
-//! Text formats of the engine: scenes, input logs, control bindings and the diagnostics
+//! Text formats of the engine: scenes, input logs, control bindings, sounds and the diagnostics
 //! that explain a mistake.
 
 #![forbid(unsafe_code)]
@@ -10,6 +10,7 @@ mod input;
 mod parse;
 mod scene;
 mod shape;
+mod sounds;
 mod unique;
 
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
@@ -18,12 +19,16 @@ pub use forces::Forces;
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
 };
-pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene};
+pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene, parse_sounds};
 pub use scene::{
     Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_NAME_LENGTH,
     MAX_TAGS, NEAR_METRES, Projection, Scene,
 };
 pub use shape::Shape;
+pub use sounds::{
+    Fade, MAX_CUES, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB, SOUND_FIX, SOUND_RATE,
+    SoundCue, Sounds,
+};
 
 /// Version of the scene and input log formats this engine reads.
 pub const FORMAT_VERSION: u32 = 1;

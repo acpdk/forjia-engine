@@ -12,13 +12,22 @@ use serde_json::Value;
 const FIND_WINDOW: [&str; 5] = ["search", "--sync", "--onlyvisible", "--name", "^minimal$"];
 const HALF_A_SECOND: Duration = Duration::from_millis(500);
 
-fn play(extra: &[&str]) -> Child {
+/// `speakers` is `dummy` for ones that only keep time, or a name that does not exist for none.
+fn play(speakers: &str, extra: &[&str]) -> Child {
     let game = Command::new(env!("CARGO_BIN_EXE_minimal"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["play", "scenes/arena.json", "--bindings", "bindings.json"])
+        .args([
+            "play",
+            "scenes/arena.json",
+            "--bindings",
+            "bindings.json",
+            "--sounds",
+            "sounds.json",
+        ])
         .args(["--width", "320", "--height", "180"])
         .args(extra)
         .env("SDL_VIDEO_DRIVER", "x11")
+        .env("SDL_AUDIO_DRIVER", speakers)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -41,20 +50,26 @@ fn answer_of(game: Child) -> Value {
 #[ignore = "needs a screen and xdotool; scripts/ci.sh runs it"]
 fn a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal() {
     // Two seconds to the right reach the first coin; without the key nothing is collected.
-    let game = play(&["--ticks", "480"]);
+    let game = play("dummy", &["--ticks", "480"]);
     xdotool(&["keydown", "d"]);
     thread::sleep(4 * HALF_A_SECOND);
     xdotool(&["keyup", "d"]);
     let answer = answer_of(game);
     assert_eq!(answer["data"]["events"][0]["kind"], "coin_collected", "{answer}");
     assert!(answer["data"]["frames_shown"].as_u64().unwrap() > 0);
+    let sound = &answer["data"]["sound"];
+    assert_eq!(sound["output"]["buffer_frames"], 128, "{answer}");
+    assert_eq!(sound["mix"]["played"]["coin_collected"], answer["data"]["events_total"]);
+    assert!(sound["slowest_mix_ms"].as_f64().unwrap() > 0.0, "the speakers asked for sound");
 
-    let game = play(&[]);
+    let game = play("none", &[]);
     thread::sleep(HALF_A_SECOND);
     xdotool(&["key", "Escape"]);
-    assert_eq!(answer_of(game)["data"]["status"], "playing");
+    let answer = answer_of(game);
+    assert_eq!(answer["data"]["status"], "playing", "a game without speakers goes on");
+    assert!(answer["warnings"][0].as_str().unwrap().contains("no sound"), "{answer}");
 
-    let game = play(&[]);
+    let game = play("dummy", &[]);
     thread::sleep(HALF_A_SECOND);
     let asked = Command::new("kill").args(["-TERM", &game.id().to_string()]).status().unwrap();
     assert!(asked.success());

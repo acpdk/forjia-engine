@@ -9,10 +9,12 @@
 mod commands;
 mod envelope;
 mod files;
+mod listen;
 mod pace;
 mod play;
 mod report;
 mod screen;
+mod sound;
 
 use std::io::{self, Write};
 use std::process::ExitCode;

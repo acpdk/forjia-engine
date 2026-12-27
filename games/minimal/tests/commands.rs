@@ -139,3 +139,36 @@ fn a_full_output_or_a_strange_path_does_not_panic() {
     assert_eq!(output.status.code(), Some(0));
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn listen_saves_what_the_player_hears() {
+    let folder = std::env::temp_dir().join(format!("forja-listen-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("win.wav");
+    let out = file.to_str().unwrap();
+    let (code, answer) =
+        run(&["listen", SCENE, "--inputs", WIN, "--sounds", "sounds.json", "--out", out]);
+    assert_eq!(code, 0, "{answer}");
+    let data = &answer["data"];
+    assert_eq!(data["mix"]["played"]["coin_collected"], 3);
+    assert_eq!(data["events_without_sound"], serde_json::json!([]));
+    assert!(answer["warnings"][0].as_str().unwrap().contains("player_caught"));
+    let peak = data["peak_db"].as_f64().unwrap();
+    assert!((-20.0..=-0.9).contains(&peak), "{peak}");
+    // Two channels of four bytes for each frame, after a short header.
+    let expected = data["seconds"].as_f64().unwrap() * 48_000.0 * 8.0;
+    let length = std::fs::metadata(&file).unwrap().len() as f64;
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!((0.0..200.0).contains(&(length - expected)), "{length} {expected}");
+
+    let arguments = ["listen", SCENE, "--inputs", WIN, "--sounds", "sounds.json", "--out", "a.png"];
+    assert_eq!(run(&arguments).0, 2, "the output must be a .wav");
+}
+
+#[test]
+fn check_opens_the_sounds() {
+    assert_eq!(run(&["check", SCENE, "--sounds", "sounds.json"]).0, 0);
+    let (code, answer) = run(&["check", SCENE, "--sounds", SCENE]);
+    assert_eq!((code, &answer["data"]["diagnostics"][0]["code"]), (2, &"bad_shape".into()));
+    assert_eq!(run(&["schema", "sounds"]).0, 0);
+}

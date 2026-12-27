@@ -157,9 +157,9 @@ fn walk(world: &mut World<Score>, id: &str, velocity: Vec3) {
 fn collect_coins(world: &mut World<Score>) {
     for coin in world.ids_with_tag(COIN) {
         if touches(world, PLAYER, &coin) {
+            world.emit("coin_collected", &coin);
             world.bodies.remove(&coin);
             world.state.coins = world.state.coins.saturating_add(1);
-            world.emit("coin_collected", &coin);
         }
     }
 }
