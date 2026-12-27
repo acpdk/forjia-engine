@@ -9,6 +9,7 @@ mod forces;
 mod input;
 mod parse;
 mod scene;
+mod shape;
 mod sounds;
 mod unique;
 
@@ -20,9 +21,10 @@ pub use input::{
 };
 pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene, parse_sounds};
 pub use scene::{
-    Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_ENTITIES, MAX_NAME_LENGTH, MAX_TAGS,
-    NEAR_METRES, Projection, Scene,
+    Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_NAME_LENGTH,
+    MAX_TAGS, NEAR_METRES, Projection, Scene,
 };
+pub use shape::Shape;
 pub use sounds::{
     Fade, MAX_CUES, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB, SOUND_FIX, SOUND_RATE,
     SoundCue, Sounds,

@@ -4,8 +4,10 @@ use crate::{Frame, RenderError};
 use wgpu::util::DeviceExt;
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const BYTES_PER_BOX: u64 = 36;
+const BYTES_PER_ITEM: u64 = 56;
 const VERTICES_PER_BOX: u32 = 36;
+/// Bands, slices and vertices of each patch in `item.wgsl`.
+const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 
 /// Draws frames on textures of one colour format, whether they end in a file or in a window.
 pub(crate) struct Painter {
@@ -57,7 +59,8 @@ impl Painter {
         };
         let camera =
             buffer("camera", &frame.camera_bytes(width, height), wgpu::BufferUsages::UNIFORM);
-        let boxes = buffer("boxes", &frame.box_bytes(), wgpu::BufferUsages::VERTEX);
+        let (item_bytes, boxes, round) = frame.item_bytes();
+        let items = buffer("items", &item_bytes, wgpu::BufferUsages::VERTEX);
         let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("camera"),
             layout: &self.pipeline.get_bind_group_layout(0),
@@ -65,7 +68,7 @@ impl Painter {
         });
         let [r, g, b] = frame.background.map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("boxes"),
+            label: Some("items"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
@@ -85,12 +88,13 @@ impl Painter {
             }),
             ..Default::default()
         });
-        let count = u32::try_from(frame.boxes.len()).unwrap_or(u32::MAX);
+        let count = boxes.saturating_add(round);
         if count > 0 {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bindings, &[]);
-            pass.set_vertex_buffer(0, boxes.slice(..));
-            pass.draw(0..VERTICES_PER_BOX, 0..count);
+            pass.set_vertex_buffer(0, items.slice(..));
+            pass.draw(0..VERTICES_PER_BOX, 0..boxes);
+            pass.draw(0..VERTICES_PER_ROUND_ITEM, boxes..count);
         }
     }
 
@@ -116,24 +120,23 @@ impl Painter {
 }
 
 fn create_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("box.wgsl"));
+    let shader = device.create_shader_module(wgpu::include_wgsl!("item.wgsl"));
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("boxes"),
+        label: Some("items"),
         layout: None,
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: None,
             compilation_options: Default::default(),
             buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: BYTES_PER_BOX,
+                array_stride: BYTES_PER_ITEM,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x3, 1 => Float32x4, 2 => Float32x3, 3 => Float32x3, 4 => Float32
+                ],
             })],
         },
-        primitive: wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Back),
-            ..Default::default()
-        },
+        primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH,
             depth_write_enabled: Some(true),

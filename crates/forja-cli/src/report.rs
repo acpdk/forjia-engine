@@ -1,5 +1,5 @@
 use forja_core::{Status, World};
-use forja_render::{Box3, Frame, RenderError};
+use forja_render::{Frame, Item, RenderError};
 use forja_schema::Forces;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -44,12 +44,14 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
 
 /// What the camera sees now.
 pub(crate) fn frame_of<S>(world: &World<S>) -> Frame {
-    let boxes = world.bodies.values().map(|body| Box3 {
+    let items = world.bodies.values().map(|body| Item {
+        shape: body.shape,
         position: body.position.into(),
+        rotation: body.rotation.to_array(),
         size: body.size.into(),
         color: body.color,
     });
-    Frame { background: world.background, camera: world.camera.clone(), boxes: boxes.collect() }
+    Frame { background: world.background, camera: world.camera.clone(), items: items.collect() }
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {
