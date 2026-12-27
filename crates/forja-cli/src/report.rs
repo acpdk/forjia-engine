@@ -1,18 +1,20 @@
 use forja_core::{Status, World};
 use forja_render::{Frame, Item, PlacedMap, PlacedModel, PlacedSprite, RenderError};
-use forja_schema::Forces;
+use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
 
 const EVENTS_SHOWN: usize = 50;
+const LOOPS_SHOWN: usize = 50;
 
-/// The game as it is now: ending, state, forces, last events and the entities asked for.
+/// The game as it is now: ending, state, forces, sounds that last, last events and the entities asked for.
 pub(crate) fn describe<S: Serialize>(
     world: &World<S>,
     status: Status,
     forces: &Forces,
+    loops: &[SoundLoop],
     shown: &[String],
 ) -> Result<Value, Envelope> {
     let hash = world.hash().map_err(|error| unwritable_state(&error))?;
@@ -26,6 +28,8 @@ pub(crate) fn describe<S: Serialize>(
         "hash": format!("{hash:016x}"),
         "state": state,
         "forces": forces,
+        "sound_loops": loops.iter().take(LOOPS_SHOWN).collect::<Vec<_>>(),
+        "sound_loops_total": loops.len(),
         "events": world.events().skip(hidden).collect::<Vec<_>>(),
         "events_total": world.events_total(),
         "entities": entities,
