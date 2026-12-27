@@ -26,8 +26,6 @@ pub(crate) const SIZE: (u32, u32) = (GRID.0 * FINE, GRID.1 * FINE);
 
 /// The maps of one lamp.
 pub(crate) struct LampShadow {
-    pub(crate) position: Vec3,
-    pub(crate) reach: f32,
     pub(crate) maps: [LampMap; FACES],
     /// Where the maps begin for each axis, and which is the first, as `light.wgsl` reads them.
     pub(crate) numbers: [f32; 4],
@@ -73,7 +71,7 @@ impl LampShadow {
             }
         });
         let [x, y, z] = start;
-        Self { position, reach: lamp.reach, maps, numbers: [x, y, z, first as f32] }
+        Self { maps, numbers: [x, y, z, first as f32] }
     }
 }
 

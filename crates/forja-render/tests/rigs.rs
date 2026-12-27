@@ -169,3 +169,24 @@ fn a_picture_with_too_many_bones_is_refused() {
     assert!(crowd(10).is_ok());
     assert!(matches!(crowd(1_000), Err(RenderError::TooMuch)));
 }
+
+#[test]
+fn a_model_is_seen_where_its_animation_takes_it() {
+    let mut glb = arm();
+    glb.document["skins"] = json!([]);
+    glb.document["nodes"] = json!([{"mesh": 0}, {}, {}]);
+    let output = glb.floats("VEC3", &[-7.0, 0.0, 0.0].repeat(2));
+    glb.document["animations"] = json!([{"name": "away",
+        "samplers": [{"input": 5, "output": output}],
+        "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]}]);
+    let renderer = renderer(&[("arm", &glb)]);
+    let look = |x: f32, animation| {
+        let mut arm = placed("arm", animation);
+        arm.item.position[0] = x;
+        pixel(&draw(&renderer, vec![arm], 5).unwrap(), 50, 50)
+    };
+    // The picture shows two metres to each side.
+    let away = || Some(ModelAnimation::new("away", 0));
+    assert_eq!([look(0.0, None), look(7.0, None)], [WHITE, BLUE]);
+    assert_eq!([look(0.0, away()), look(7.0, away())], [BLUE, WHITE]);
+}

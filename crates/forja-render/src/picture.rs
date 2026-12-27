@@ -50,6 +50,12 @@ impl Renderer {
         })
     }
 
+    /// Draws every shadow again in the next picture, as if all had changed. Otherwise those that
+    /// show the same as in the last one are kept.
+    pub fn forget_shadows(&self) {
+        self.painter.forget_shadows();
+    }
+
     /// Draws `frame` and waits until it is done, without reading it, to measure how long it takes.
     ///
     /// # Errors
@@ -86,8 +92,7 @@ impl Renderer {
             picture = large;
         }
         let result = finish(encoder, &picture);
-        pollster::block_on(scope.pop()).map_or(Ok(()), |error| Err(gpu(error)))?;
-        result
+        self.painter.end(scope, result)
     }
 
     /// Runs `encoder` and gives the bytes of `picture`, which has 4 per pixel.

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::hash::DefaultHasher;
 use std::ops::Range;
 
 use forja_assets::{Alpha, Layer, Mesh, Model, Rig};
@@ -9,6 +10,7 @@ use crate::error::gpu;
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::Materials;
+use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::view::{Stage, Views};
 use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError};
 
@@ -40,6 +42,8 @@ struct Look {
 
 struct Loaded {
     bounds: [Vec3; 2],
+    /// Middle and half the size of the box around what each bone moves, before it does.
+    held: Vec<Option<[Vec3; 2]>>,
     triangles: u64,
     parts: Vec<Part>,
     rig: Option<Rig>,
@@ -64,8 +68,8 @@ pub(crate) struct Prepared<'a> {
     solid: Vec<(&'a Loaded, Range<u32>)>,
     /// One by one from the farthest to the nearest, so that each shows what is behind.
     see_through: Vec<(&'a Loaded, Range<u32>)>,
-    /// Middle and radius of the ball around each place.
-    balls: Vec<(Vec3, f32)>,
+    /// What `places` has.
+    things: Places,
 }
 
 impl Models {
@@ -121,6 +125,7 @@ impl Models {
             device.poll(wgpu::PollType::wait_indefinitely()).map_err(gpu)?;
             Ok(Loaded {
                 bounds: model.bounds,
+                held: held_by(model.rig.as_ref().map_or(0, Rig::size), &model.meshes),
                 triangles: model.triangles() as u64,
                 parts,
                 rig: model.rig.clone(),
@@ -159,9 +164,10 @@ impl Models {
 
     /// Triangles and materials of what a lamp reaches.
     fn work_near(&self, frame: &Frame, PlacedLamp { lamp, item }: &PlacedLamp) -> (u64, u64) {
-        let ball = (item.position.into(), lamp.reach);
-        let near = frame.models.iter().filter(|it| do_touch(ball_of(it), ball));
-        near.filter_map(|it| self.loaded.get(&it.model)).fold((0, 0), |(triangles, parts), it| {
+        let ball = Ball { middle: item.position.into(), radius: lamp.reach };
+        let loaded = frame.models.iter().filter_map(|it| Some((it, self.loaded.get(&it.model)?)));
+        let near = loaded.filter(|(placed, loaded)| loaded.ball_at_rest(placed).touches(ball));
+        near.map(|(_, loaded)| loaded).fold((0, 0), |(triangles, parts), it| {
             let more = it.parts.len() as u64;
             (triangles.saturating_add(it.triangles), parts.saturating_add(more))
         })
@@ -190,8 +196,7 @@ impl Models {
         for placed in &frame.models {
             by_model.entry(&placed.model).or_default().push(placed);
         }
-        let mut bytes = Vec::new();
-        let mut balls = Vec::new();
+        let mut things = Places::default();
         // An empty buffer cannot be bound, so there is always one bone.
         let mut bones = bone_bytes(&[Mat4::IDENTITY]);
         let mut bone_count = 1_u32;
@@ -201,15 +206,20 @@ impl Models {
             let Some(loaded) = self.loaded.get(name) else { continue };
             let first = next;
             for placed in places {
-                bytes.extend(place_bytes(placed, loaded));
-                balls.push(ball_of(placed));
+                let mut bytes = place_bytes(placed, loaded);
                 bytes.extend(bone_count.to_le_bytes());
+                let mut ball = loaded.ball_at_rest(placed);
+                let mut mark = mark_of(name);
                 if let Some(rig) = &loaded.rig {
                     let pose = pose_of(rig, placed, frame);
                     let count = u32::try_from(pose.len()).unwrap_or(u32::MAX);
                     bone_count = bone_count.saturating_add(count);
-                    bones.extend(bone_bytes(&pose));
+                    let pose_bytes = bone_bytes(&pose);
+                    mark = mark_of((name, &pose_bytes));
+                    bones.extend(pose_bytes);
+                    ball = loaded.ball_of_pose(placed, &pose);
                 }
+                things.push(&bytes, ball, mark);
                 let after = next.saturating_add(1);
                 if loaded.parts.iter().any(|part| part.look.is_see_through) {
                     see_through.push((frame.distance(placed.item.position), loaded, next..after));
@@ -221,7 +231,7 @@ impl Models {
         see_through.sort_by(|a, b| b.0.total_cmp(&a.0));
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("places of the models"),
-            contents: &bytes,
+            contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
         let bones = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -235,17 +245,17 @@ impl Models {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: bones.as_entire_binding() }],
         });
         let see_through = see_through.into_iter().map(|(_, loaded, place)| (loaded, place));
-        Prepared { places, bones, solid, see_through: see_through.collect(), balls }
+        Prepared { places, bones, solid, see_through: see_through.collect(), things }
     }
 
-    /// The first group of bindings is already there. See-through parts cast no shadow. With a ball,
-    /// only the models that touch it.
+    /// The first group of bindings is already there. See-through parts cast no shadow. Only what
+    /// is in `sight`.
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
         prepared: &Prepared<'_>,
-        within: Option<(Vec3, f32)>,
+        sight: &Sight,
     ) {
         if prepared.solid.is_empty() {
             return;
@@ -257,6 +267,10 @@ impl Models {
             lists.into_iter().filter(|(_, it)| stage == Stage::Picture || !it)
         {
             for (loaded, places) in list {
+                let seen = prepared.things.seen(places.clone(), sight);
+                if seen.is_empty() {
+                    continue;
+                }
                 let parts = loaded.parts.iter();
                 for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
                     let Some(pipeline) = self.pipelines.get(&(stage, part.look)) else { continue };
@@ -267,12 +281,8 @@ impl Models {
                         pass.set_vertex_buffer(2, holds.slice(..));
                     }
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    let Some(ball) = within else {
+                    for places in &seen {
                         pass.draw_indexed(0..part.count, 0, places.clone());
-                        continue;
-                    };
-                    for place in places.clone().filter(|it| prepared.touches(*it, ball)) {
-                        pass.draw_indexed(0..part.count, 0, place..place.saturating_add(1));
                     }
                 }
             }
@@ -281,23 +291,36 @@ impl Models {
 }
 
 impl Prepared<'_> {
-    fn touches(&self, place: u32, ball: (Vec3, f32)) -> bool {
-        self.balls.get(place as usize).is_some_and(|it| do_touch(*it, ball))
+    /// Adds to `hasher` every model in sight.
+    pub(crate) fn mark(&self, sight: &Sight, hasher: &mut DefaultHasher) {
+        self.things.mark(sight, hasher);
     }
 }
 
-fn ball_of(placed: &PlacedModel) -> (Vec3, f32) {
-    let across = Vec3::from(placed.item.size).length();
-    // What moves may stretch out of its box.
-    let radius = if placed.animation.is_some() { across } else { across / 2.0 };
-    (placed.item.position.into(), radius)
-}
-
-fn do_touch(a: (Vec3, f32), b: (Vec3, f32)) -> bool {
-    a.0.distance(b.0) <= a.1 + b.1
-}
-
 impl Loaded {
+    /// The ball around the model. One that moves may leave its shape at rest, but hardly the ball
+    /// with its whole diagonal as radius.
+    fn ball_at_rest(&self, placed: &PlacedModel) -> Ball {
+        let [low, high] = self.bounds;
+        let across = low.distance(high) * self.scale_in(placed.item.size);
+        let radius = if self.rig.is_some() { across } else { across / 2.0 };
+        Ball { middle: placed.item.position.into(), radius }
+    }
+
+    /// The ball around everything that the bones move. A corner that follows several is between the
+    /// places where each one alone would put it.
+    fn ball_of_pose(&self, placed: &PlacedModel, pose: &[Mat4]) -> Ball {
+        let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        for (bone, held) in pose.iter().zip(&self.held) {
+            let Some([middle, half]) = held else { continue };
+            let middle = bone.transform_point3(*middle);
+            let half = [0, 1, 2].map(|row| bone.row(row).truncate().abs().dot(*half));
+            (low, high) = (low.min(middle - Vec3::from(half)), high.max(middle + Vec3::from(half)));
+        }
+        let radius = low.distance(high) / 2.0 * self.scale_in(placed.item.size);
+        Ball { middle: place_of(placed, self).transform_point3(low.midpoint(high)), radius }
+    }
+
     /// What the model is multiplied by to fit in `room`.
     fn scale_in(&self, room: [f32; 3]) -> f32 {
         let [low, high] = self.bounds;
@@ -358,18 +381,35 @@ impl Part {
 
 /// The three rows that move a point of the model to its place, and the colour that multiplies it.
 fn place_bytes(placed: &PlacedModel, loaded: &Loaded) -> Vec<u8> {
-    let [low, high] = loaded.bounds;
-    let scale = loaded.scale_in(placed.item.size);
-    let turn = Quat::from_array(placed.item.rotation);
-    let place = Mat4::from_scale_rotation_translation(
-        Vec3::splat(scale),
-        turn,
-        Vec3::from(placed.item.position),
-    );
-    let place = place.mul_mat4(&Mat4::from_translation(-low.midpoint(high)));
+    let place = place_of(placed, loaded);
     let [r, g, b] = placed.item.color;
     let rows = [place.row(0), place.row(1), place.row(2)].map(|row| row.to_array());
     to_bytes(&[rows.as_flattened(), &[r, g, b, 1.0]].concat())
+}
+
+/// Moves a point of the model to its place.
+fn place_of(placed: &PlacedModel, loaded: &Loaded) -> Mat4 {
+    let [low, high] = loaded.bounds;
+    let scale = Vec3::splat(loaded.scale_in(placed.item.size));
+    let turn = Quat::from_array(placed.item.rotation);
+    let place = Mat4::from_scale_rotation_translation(scale, turn, placed.item.position.into());
+    place.mul_mat4(&Mat4::from_translation(-low.midpoint(high)))
+}
+
+/// What each of the `count` bones of a model holds, as [`Loaded::held`].
+fn held_by(count: usize, meshes: &[Mesh]) -> Vec<Option<[Vec3; 2]>> {
+    let mut boxes = vec![[Vec3::INFINITY, Vec3::NEG_INFINITY]; count];
+    for vertex in meshes.iter().flat_map(|mesh| &mesh.vertices) {
+        for (bone, _) in vertex.bones.iter().zip(vertex.weights).filter(|(_, weight)| *weight > 0) {
+            if let Some([low, high]) = boxes.get_mut(usize::from(*bone)) {
+                (*low, *high) = (low.min(vertex.position), high.max(vertex.position));
+            }
+        }
+    }
+    let held = |[low, high]: [Vec3; 2]| {
+        low.cmple(high).all().then_some([low.midpoint(high), (high - low) / 2.0])
+    };
+    boxes.into_iter().map(held).collect()
 }
 
 /// The matrices of a model at the moment of `frame`.

@@ -146,3 +146,41 @@ fn a_shadow_falls_to_every_side_of_a_lamp() {
         assert_eq!(middle(vec![with_shadows(light)]), 0, "{side:?}");
     }
 }
+
+#[test]
+fn pictures_one_after_another_are_the_same_as_each_alone() {
+    // Shadows of a picture may stay for the next one. The sun lights it too.
+    let scene = |lamps: &[f32], x: f32| {
+        let lamps = lamps.iter().map(|x| with_shadows(lamp([*x, 0.0, 2.0], [2.0; 3], 9.0)));
+        let mut frame = wall(lamps.collect());
+        frame.sun = Sun { direction: [1.0, 0.0, -1.0], color: [0.2; 3], ..Sun::default() };
+        frame.items.push(thing([x, 0.0, 1.0], [0.5; 3]));
+        let ball = Item { shape: Shape::Ball, ..thing([-x, 2.0, 1.0], [0.5; 3]) };
+        frame.items.push(ball);
+        frame
+    };
+    let mut bigger = scene(&[-3.0, 3.0], 1.0);
+    bigger.items[1].size = [1.0; 3];
+    let mut without = scene(&[-3.0, 3.0], 1.0);
+    without.items.truncate(1);
+    let pictures = [
+        scene(&[-3.0, 3.0], 1.0),
+        scene(&[-3.0, 3.0], 1.0),
+        // The second lamp leaves while everything of the first one changes, and then comes back.
+        scene(&[0.0], 1.0),
+        scene(&[-3.0, 3.0], 1.0),
+        scene(&[-3.0, 3.0], 1.5),
+        bigger,
+        without,
+        // Five lamps have smaller maps.
+        scene(&[-3.0, 3.0, 0.0, 1.0, 2.0], 1.0),
+        scene(&[-3.0, 3.0], 1.0),
+        wall(Vec::new()),
+        scene(&[-3.0, 3.0], 1.0),
+    ];
+    let renderer = Renderer::new().unwrap();
+    for (place, frame) in pictures.iter().enumerate() {
+        let after_others = renderer.render(frame, SIDE, SIDE).unwrap();
+        assert!(after_others == draw(frame), "picture {place}");
+    }
+}
