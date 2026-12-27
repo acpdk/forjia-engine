@@ -4,6 +4,7 @@ use std::path::Path;
 use glam::Vec3;
 
 use crate::AssetError;
+use crate::Rig;
 use crate::geometry::Geometry;
 use crate::source::Source;
 
@@ -15,19 +16,23 @@ pub const MAX_VERTICES: usize = 2_000_000;
 pub const MAX_TEXTURE_SIDE: u32 = 8_192;
 
 const KNOWN_EXTENSIONS: [&str; 2] = ["KHR_materials_emissive_strength", "KHR_materials_unlit"];
+/// What a corner takes in the graphics card without bones and weights.
+const BYTES_PER_STILL_VERTEX: usize = size_of::<Vertex>() - 16;
 const MAX_IGNORED: usize = 5;
 const MAX_IGNORED_LENGTH: usize = 50;
 
-/// A 3D model that does not move by itself. Metres, Y up, right-handed.
+/// A 3D model. Metres, Y up, right-handed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     /// One mesh for each material in use.
     pub meshes: Vec<Mesh>,
     /// The images the materials use.
     pub textures: Vec<Texture>,
-    /// Lowest and highest corner of the box around the model.
+    /// Its bones and animations; nothing when it cannot move by itself.
+    pub rig: Option<Rig>,
+    /// Lowest and highest corner of the box around the model, at rest.
     pub bounds: [Vec3; 2],
-    /// What the file has and this engine leaves out, such as animations or glTF extensions.
+    /// What the file has and this engine leaves out, such as morph targets or glTF extensions.
     pub ignored: Vec<String>,
 }
 
@@ -45,7 +50,7 @@ pub struct Mesh {
 /// A corner of a triangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vertex {
-    /// Place in the model.
+    /// Place in the model, or before its bones move it when the model has a [`Rig`].
     pub position: Vec3,
     /// Direction away from the surface, of length 1.
     pub normal: Vec3,
@@ -53,6 +58,10 @@ pub struct Vertex {
     pub uv: [f32; 2],
     /// Multiplies the colour of the material, linear; 65535 leaves it as it is.
     pub color: [u16; 4],
+    /// The bones it follows, by their order in [`Rig::pose`].
+    pub bones: [u16; 4],
+    /// How much it follows each one; together they make 65535.
+    pub weights: [u16; 4],
 }
 
 /// How a surface looks, as glTF's metallic and roughness model defines it.
@@ -154,9 +163,11 @@ impl Model {
         let geometry = Geometry::read(&source)?;
         let textures = crate::texture::read_all(&source)?;
         let document = &source.document;
+        let rig = geometry.rig;
+        let has_animations = rig.as_ref().is_some_and(|rig| rig.animations().next().is_some());
         let ignored = [
-            ("animations", document.animations().len() > 0),
-            ("bones", document.skins().len() > 0),
+            ("animations", document.animations().len() > 0 && !has_animations),
+            ("bones after the first four of a corner", geometry.has_more_bones),
             (
                 "occlusion on a second UV map",
                 document.materials().any(|it| {
@@ -169,6 +180,7 @@ impl Model {
         Ok(Self {
             meshes: geometry.meshes,
             textures,
+            rig,
             bounds: geometry.bounds,
             ignored: ignored
                 .iter()
@@ -182,8 +194,10 @@ impl Model {
     /// Memory it takes in the graphics card. A texture used both as a colour and as numbers is there
     /// twice, and its smaller copies add a third. One that is not used counts as if it were.
     pub fn graphics_bytes(&self) -> usize {
+        let vertex = if self.rig.is_some() { size_of::<Vertex>() } else { BYTES_PER_STILL_VERTEX };
         let meshes = self.meshes.iter().map(|mesh| {
-            size_of_val(&mesh.vertices[..]).saturating_add(size_of_val(&mesh.indices[..]))
+            let vertices = mesh.vertices.len().saturating_mul(vertex);
+            vertices.saturating_add(size_of_val(&mesh.indices[..]))
         });
         let uses = self.meshes.iter().flat_map(|mesh| mesh.material.textures());
         let uses = uses.filter_map(|(texture, is_color)| Some((texture?.index, is_color)));

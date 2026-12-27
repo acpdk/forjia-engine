@@ -146,7 +146,7 @@ impl Painter {
             particles: self.particles.prepare(&self.device, frame),
         };
         let aspect = width as f32 / height as f32;
-        let maps = frame.sun.shadows.then(|| frame.boxes());
+        let maps = frame.sun.shadows.then(|| frame.boxes(self.models.boxes(frame)));
         let maps = maps.and_then(|boxes| shadows::maps_of(&frame.sun, &camera, aspect, &boxes));
         let seen = (&camera, aspect, grid.is_some());
         let views = self.views.prepare(&self.device, seen, frame, maps.as_ref());

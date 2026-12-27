@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::MAX_IMAGE_SIDE;
-use crate::models::{MAX_PICTURE_PARTS, MAX_PICTURE_TRIANGLES};
+use crate::models::{MAX_PICTURE_BONES, MAX_PICTURE_PARTS, MAX_PICTURE_TRIANGLES};
 use crate::particles::MAX_PICTURE_PARTICLES;
 
 /// Why there is no picture.
@@ -11,7 +11,7 @@ pub enum RenderError {
     NoAdapter(String),
     /// The size is 0 or above [`MAX_IMAGE_SIDE`].
     BadSize(u32, u32),
-    /// The models of the picture have more triangles or parts than can be drawn in time.
+    /// The models of the picture have more triangles, parts or bones than can be drawn in time.
     TooMuch,
     /// The effects of the picture have more particles than can be drawn in time.
     TooManyParticles,
@@ -28,8 +28,8 @@ impl fmt::Display for RenderError {
             }
             Self::TooMuch => write!(
                 f,
-                "the models of one picture have more than {MAX_PICTURE_TRIANGLES} triangles or \
-                 {MAX_PICTURE_PARTS} materials together, counting each entity"
+                "the models of one picture have more than {MAX_PICTURE_TRIANGLES} \
+                 triangles, {MAX_PICTURE_PARTS} materials or {MAX_PICTURE_BONES} bones together, counting each entity"
             ),
             Self::TooManyParticles => write!(
                 f,

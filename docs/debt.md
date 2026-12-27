@@ -26,7 +26,7 @@
 | E23 | Rules that put thousands of dynamic entities in the same place during the game exhaust the time and the memory | Every pair that touches is kept; a scene that starts like that is refused, but the rules are trusted | Medium | 0.3 |
 | E24 | Further than 10 km from the centre small entities sink into the floor and jitter | Positions are 32-bit floats | Low | When a game needs it |
 | E25 | A scene where solid metal of 1 km starts inside things of 1 cm can stop the game with an error that names the entity: 35 of 40,000 scenes made at random from the extremes | Such masses do not fit together in 32-bit floats | Low | When a game needs it |
-| E26 | Models do not move by themselves: animations, bones and morph targets are left out, so a mesh with bones is drawn as it was before they were attached, and `check` lists them in `ignored` | Static models first | Medium | 0.3 |
+| E26 | Morph targets, such as the expressions of a face, are left out, and `check` lists them in `ignored` | Bones first | Medium | 0.3 |
 | E27 | Every model of the scene is loaded before the game starts, and textures are not compressed in the graphics card | The scenes are small; a 2048 x 2048 texture takes 21 MB | Medium | 0.3 |
 | E28 | Metal reflects an even light instead of its surroundings | They need more passes over the picture | Medium | 0.3 |
 | E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |
@@ -43,6 +43,8 @@
 | E47 | Every picture asks the graphics card for its textures again, and the glow adds up to 11 small passes; not measured on a phone | The driver reuses the memory, and there is no phone to measure | Medium | 0.3 |
 | E48 | Smoothed edges still shake a little when the camera moves, and things thinner than a pixel break up | It looks at one finished picture; joining several needs how each thing moved | Medium | 0.3 |
 | E49 | Particles follow their entity instead of staying behind, go through things, are round without an image, receive no light and cast no shadow; they are drawn over every see-through model | Their place is computed from the tick alone, which needs no memory and makes each picture the same | Medium | 0.3 |
+| E51 | The rules cannot ask a model anything: when an animation ends, or where its hand is to put a sword in it | Rules never read a model, so that a game plays the same without it | Medium | 0.3 |
+| E52 | The pose of every entity is computed again for each picture, also of those that the camera does not see: 6 to 11 microseconds for 60 bones in one core of a server, so 1,000 characters take about 10 ms | It is on the drawing thread, so it does not delay the rules | Medium | 0.3 |
 | E39 | Sprites have no half transparent pixels, and in pixel art the edges of a 3D model or a shape that moves change from one picture to the next | Only flat images are moved to a whole pixel | Low | When a game needs it |
 | E40 | A palette of 256 colours compares each pixel with all of them: 58 thousand pixels at 320 x 180, a million at the largest size | It is one short pass; not measured on a phone | Low | 0.3 |
 | E43 | The volumes of music and effects are chosen when the game starts, not during it | There is no menu yet to change them in | Low | 0.3 |

@@ -3,15 +3,17 @@ use std::collections::BTreeMap;
 use glam::{Mat3, Mat4, Vec3};
 use gltf::accessor::Dimensions;
 use gltf::mesh::Mode;
-use gltf::{Accessor, Node, Primitive, Semantic};
+use gltf::{Accessor, Primitive, Semantic};
 
-use crate::accessor::{read_floats, read_indices};
+use crate::accessor::{read_bones, read_floats, read_indices};
 use crate::material;
+use crate::rig::place_corner;
 use crate::source::Source;
-use crate::{AssetError, MAX_TRIANGLES, MAX_VERTICES, Mesh, Vertex};
+use crate::tree::{RigBuilder, Tree};
+use crate::{AssetError, MAX_TRIANGLES, MAX_VERTICES, Mesh, Rig, Vertex};
 
 /// Largest coordinate of a model, before it is scaled to its entity.
-const MAX_COORDINATE: f32 = 1e9;
+pub(crate) const MAX_COORDINATE: f32 = 1e9;
 
 /// Most corners read from the file. Several parts may share a list and use a little of it each.
 const MAX_READ_VERTICES: usize = 20_000_000;
@@ -23,9 +25,22 @@ const MAX_MATERIALS: usize = 256;
 /// Every triangle of the file, in its place and by material.
 pub(crate) struct Geometry {
     pub(crate) meshes: Vec<Mesh>,
+    pub(crate) rig: Option<Rig>,
     pub(crate) bounds: [Vec3; 2],
     pub(crate) has_morphs: bool,
     pub(crate) has_lines: bool,
+    /// Whether a corner follows more than four bones.
+    pub(crate) has_more_bones: bool,
+}
+
+/// How the corners of a part get to their place.
+struct Hold {
+    /// Where they go before any bone moves them.
+    place: Mat4,
+    is_mirrored: bool,
+    /// The bones the file names by number, or the only one that moves the whole part.
+    bones: Vec<u16>,
+    has_skin: bool,
 }
 
 /// Collects the triangles of each material while the parts of the file are visited.
@@ -38,6 +53,7 @@ struct Builder<'a> {
     triangles: usize,
     has_morphs: bool,
     has_lines: bool,
+    has_more_bones: bool,
 }
 
 impl Geometry {
@@ -51,35 +67,38 @@ impl Geometry {
             triangles: 0,
             has_morphs: false,
             has_lines: false,
+            has_more_bones: false,
         };
-        let scene = document.default_scene().or_else(|| document.scenes().next());
-        let mut waiting: Vec<(Node<'_>, Mat4)> = scene
-            .iter()
-            .flat_map(|scene| scene.nodes())
-            .map(|node| (node, Mat4::IDENTITY))
-            .collect();
-        let mut is_visited = vec![false; document.nodes().len()];
-        while let Some((node, parent)) = waiting.pop() {
-            // A part belongs to one other at most, so a second visit may never end.
-            match is_visited.get_mut(node.index()) {
-                Some(is_visited) if !*is_visited => *is_visited = true,
-                _ => return Err(AssetError::broken("a part is in two places")),
-            }
-            let place = parent.mul_mat4(&Mat4::from_cols_array_2d(&node.transform().matrix()));
-            waiting.extend(node.children().map(|child| (child, place)));
-            // The bones place a mesh that has them, not the node it is in.
-            let place = if node.skin().is_some() { Mat4::IDENTITY } else { place };
-            for primitive in node.mesh().iter().flat_map(gltf::Mesh::primitives) {
-                builder.add(&primitive, place)?;
+        let tree = Tree::read(document)?;
+        let mut rig = RigBuilder::new(source, &tree);
+        for (index, part) in tree.parts.iter().enumerate() {
+            let Some(mesh) = part.node.mesh() else { continue };
+            // The bones place a mesh that has them, not the part it is in.
+            let hold = if let Some(skin) = part.node.skin() {
+                let bones = rig.bones_of_skin(&skin)?;
+                let is_mirrored = bones.first().is_some_and(|bone| rig.is_mirrored(*bone));
+                Hold { place: Mat4::IDENTITY, is_mirrored, bones, has_skin: true }
+            } else {
+                let is_mirrored = part.place.determinant() < 0.0;
+                let (place, bone) = if part.moves {
+                    (Mat4::IDENTITY, rig.bone_of_part(index)?)
+                } else {
+                    (part.place, 0)
+                };
+                Hold { place, is_mirrored, bones: vec![bone], has_skin: false }
+            };
+            for primitive in mesh.primitives() {
+                builder.add(&primitive, &hold)?;
             }
         }
-        builder.finish()
+        builder.finish(rig.finish()?)
     }
 }
 
 impl Builder<'_> {
-    fn add(&mut self, primitive: &Primitive<'_>, place: Mat4) -> Result<(), AssetError> {
+    fn add(&mut self, primitive: &Primitive<'_>, hold: &Hold) -> Result<(), AssetError> {
         self.has_morphs |= primitive.morph_targets().len() > 0;
+        self.has_more_bones |= hold.has_skin && primitive.get(&Semantic::Joints(1)).is_some();
         // Even an empty part takes time, so each one counts as a triangle.
         self.count(0, 3)?;
         if matches!(primitive.mode(), Mode::TriangleStrip | Mode::TriangleFan) {
@@ -107,7 +126,7 @@ impl Builder<'_> {
                 entry.insert(Mesh { material, ..Mesh::default() })
             }
         };
-        let (vertices, indices) = read_primitive(self.source, primitive, place)?;
+        let (vertices, indices) = read_primitive(self.source, primitive, hold)?;
         let start = u32::try_from(mesh.vertices.len()).unwrap_or(u32::MAX);
         let added = vertices.len();
         mesh.vertices.extend(vertices);
@@ -129,12 +148,19 @@ impl Builder<'_> {
         if is_small { Ok(()) } else { Err(too_large()) }
     }
 
-    fn finish(self) -> Result<Geometry, AssetError> {
+    fn finish(self, rig: Option<Rig>) -> Result<Geometry, AssetError> {
         let meshes = self.meshes.into_values();
         let meshes: Vec<Mesh> = meshes.filter(|mesh| !mesh.indices.is_empty()).collect();
-        let positions = || meshes.iter().flat_map(|mesh| &mesh.vertices).map(|it| it.position);
-        let low = positions().fold(Vec3::INFINITY, Vec3::min);
-        let high = positions().fold(Vec3::NEG_INFINITY, Vec3::max);
+        let bones = rig.as_ref().map(|rig| rig.pose(&[]));
+        let place = |vertex: &Vertex| match &bones {
+            Some(bones) => place_corner(vertex, bones),
+            None => vertex.position,
+        };
+        let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        for position in meshes.iter().flat_map(|mesh| &mesh.vertices).map(place) {
+            check_place(position)?;
+            (low, high) = (low.min(position), high.max(position));
+        }
         if meshes.is_empty() {
             return Err(AssetError::new(
                 "the model has no triangles",
@@ -144,8 +170,14 @@ impl Builder<'_> {
         if !(low.is_finite() && high.is_finite() && (high - low).max_element() > MIN_SIZE) {
             return Err(AssetError::broken("its triangles have no size"));
         }
-        let (has_morphs, has_lines) = (self.has_morphs, self.has_lines);
-        Ok(Geometry { meshes, bounds: [low, high], has_morphs, has_lines })
+        Ok(Geometry {
+            meshes,
+            rig,
+            bounds: [low, high],
+            has_morphs: self.has_morphs,
+            has_lines: self.has_lines,
+            has_more_bones: self.has_more_bones,
+        })
     }
 }
 
@@ -156,12 +188,19 @@ fn too_large() -> AssetError {
     )
 }
 
+fn check_place(position: Vec3) -> Result<(), AssetError> {
+    if position.abs().max_element() > MAX_COORDINATE || position.is_nan() {
+        return Err(AssetError::broken("a corner is too far away"));
+    }
+    Ok(())
+}
+
 fn read_primitive(
     source: &Source,
     primitive: &Primitive<'_>,
-    place: Mat4,
+    hold: &Hold,
 ) -> Result<(Vec<Vertex>, Vec<u32>), AssetError> {
-    let mut vertices = read_vertices(source, primitive, place)?;
+    let mut vertices = read_vertices(source, primitive, hold)?;
     let mut indices: Vec<u32> = match primitive.indices() {
         Some(accessor) => read_indices(source, &accessor)?,
         None => (0..).zip(&vertices).map(|(index, _)| index).collect(),
@@ -172,7 +211,7 @@ fn read_primitive(
     if indices.iter().any(|index| *index as usize >= vertices.len()) {
         return Err(AssetError::broken("a triangle uses a corner that does not exist"));
     }
-    if place.determinant() < 0.0 {
+    if hold.is_mirrored {
         // A mirrored part shows its triangles from behind.
         for triangle in indices.as_chunks_mut::<3>().0 {
             triangle.swap(1, 2);
@@ -206,7 +245,7 @@ fn keep_used(vertices: &[Vertex], indices: &[u32]) -> (Vec<Vertex>, Vec<u32>) {
 fn read_vertices(
     source: &Source,
     primitive: &Primitive<'_>,
-    place: Mat4,
+    hold: &Hold,
 ) -> Result<Vec<Vertex>, AssetError> {
     let read = |semantic| primitive.get(&semantic);
     let count = read(Semantic::Positions).map_or(0, |it| it.count());
@@ -216,6 +255,9 @@ fn read_vertices(
     let colors = read(Semantic::Colors(0)).map(|it| read_colors(source, &it, count));
     let positions = positions.transpose()?.unwrap_or_default();
     let (normals, uvs, colors) = (normals.transpose()?, uvs.transpose()?, colors.transpose()?);
+    let influences = read_influences(source, primitive, hold, count)?;
+    let only = hold.bones.first().copied().unwrap_or_default();
+    let place = hold.place;
     // Normals turn with the surface, not with its points, when the scale is uneven.
     let turn = Mat3::from_mat4(place);
     let turn = Mat3::from_cols(
@@ -226,9 +268,8 @@ fn read_vertices(
     .mul_scalar(turn.determinant().signum());
     let vertex = |(index, position): (usize, &[f32; 3])| {
         let position = place.transform_point3((*position).into());
-        if position.abs().max_element() > MAX_COORDINATE || position.is_nan() {
-            return Err(AssetError::broken("a corner is too far away"));
-        }
+        check_place(position)?;
+        let (bones, weights) = influences.get(index).copied().unwrap_or_else(|| follow(only));
         let normal = normals.as_ref().and_then(|it| it.get(index)).copied().unwrap_or_default();
         let uv = uvs.as_ref().and_then(|it| it.get(index)).copied().unwrap_or_default();
         let color = colors.as_ref().and_then(|it| it.get(index)).copied().unwrap_or([1.0; 4]);
@@ -237,9 +278,65 @@ fn read_vertices(
             normal: turn.mul_vec3(normal.into()).try_normalize().unwrap_or(Vec3::Y),
             uv,
             color: color.map(|it| (it.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16),
+            bones,
+            weights,
         })
     };
     positions.iter().enumerate().map(vertex).collect()
+}
+
+/// The four bones that move each corner and how much; nothing when one moves the whole part.
+fn read_influences(
+    source: &Source,
+    primitive: &Primitive<'_>,
+    hold: &Hold,
+    count: usize,
+) -> Result<Vec<Influences>, AssetError> {
+    if !hold.has_skin {
+        return Ok(Vec::new());
+    }
+    let read = |semantic| primitive.get(&semantic);
+    let Some((bones, weights)) = read(Semantic::Joints(0)).zip(read(Semantic::Weights(0))) else {
+        return Err(AssetError::broken("a mesh with bones does not say which ones move it"));
+    };
+    let bones = read_bones(source, &bones, count)?;
+    let weights = read_floats::<4>(source, &weights, count)?;
+    let influences = bones.into_iter().zip(weights).map(|(bones, weights)| {
+        let weights = share_out(weights);
+        let mut found = [0; 4];
+        for ((found, bone), weight) in found.iter_mut().zip(bones).zip(weights) {
+            if weight > 0 {
+                let bone = hold.bones.get(usize::from(bone)).copied();
+                *found = bone.ok_or_else(|| AssetError::broken("a corner follows no real bone"))?;
+            }
+        }
+        // Without any weight the first one is as good as another.
+        let only = hold.bones.first().copied().unwrap_or_default();
+        Ok(if weights == [0; 4] { follow(only) } else { (found, weights) })
+    });
+    influences.collect()
+}
+
+/// Bones and how much each counts, as [`Vertex`] has them.
+type Influences = ([u16; 4], [u16; 4]);
+
+fn follow(bone: u16) -> Influences {
+    ([bone, 0, 0, 0], [u16::MAX, 0, 0, 0])
+}
+
+/// Makes the weights add up to exactly 65535; all 0 when there is nothing to share.
+fn share_out(weights: [f32; 4]) -> [u16; 4] {
+    let weights = weights.map(|it| it.clamp(0.0, MAX_COORDINATE));
+    let total: f32 = weights.iter().sum();
+    if total <= 0.0 {
+        return [0; 4];
+    }
+    let mut shares = weights.map(|it| (it / total * f32::from(u16::MAX)) as u16);
+    let given = shares.iter().fold(0, |sum: u16, share| sum.saturating_add(*share));
+    if let Some(largest) = shares.iter_mut().max() {
+        *largest = largest.saturating_add(u16::MAX.saturating_sub(given));
+    }
+    shares
 }
 
 /// Reads colours with or without opacity.

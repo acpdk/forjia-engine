@@ -58,7 +58,7 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Other lights | Lists of lights for each tile of 32 x 32 pixels, made in the processor; shadows in a shared atlas | The plan of HypeHype before its random choice of lights, which is in step 3; it needs no compute shader, slow on common phones [1] |
 | Contact shade | GTAO at half resolution | Replaces part of the light that is not baked [1] |
 | Reflections | Surroundings drawn when the level loads, in octahedral maps | One pass instead of six [1] |
-| Animation | Bones, computed in the vertex shader | Works everywhere |
+| Animation (done) | Bones, computed in the vertex shader | Works everywhere |
 | Final image (done, except colour) | Bloom by mipmaps, exposure, one tone curve and colour, joined in one pass | Fewer trips to memory [1]. The glow halves the light up to 6 times with 13 samples and adds it back smoothed [17]. The curve is PBR Neutral, by Khronos, which keeps the colours that the agent wrote [18] |
 | Particles (done) | The place of each one is computed from the tick, a number of its entity and its own number | Nothing to keep or save: `capture` shows any tick, and it is the same everywhere. The rules never read them |
 | Simple fog (done) | Thicker with distance, and thinner upwards, computed exactly for each pixel | It needs no more passes; the fog of step 3 is lit |
