@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat3, Mat4, Quat, Vec3};
+use wgpu::util::DeviceExt;
 
 use crate::Item;
 use crate::frame::to_bytes;
@@ -18,6 +19,10 @@ pub(crate) const SIDE: u32 = 256;
 /// Sizes of the square, for a mirror and for each roughness, as in `reflections.wgsl`.
 const LEVELS: u32 = 6;
 pub(crate) const FACES: u32 = 6;
+/// Places along each side of a room where the light from all sides is known, as in `light.wgsl`.
+const CELLS: u32 = 8;
+/// Patches along a side of what is seen to each direction, as in `bounce.wgsl`.
+const PATCHES: u32 = 16;
 
 /// The rooms of a picture: when there are too many, the nearest to `eye`. The smallest goes first,
 /// because one may be inside another.
@@ -78,10 +83,12 @@ pub(crate) fn camera_around(room: &Item) -> Camera {
     }
 }
 
-/// Where the reflections of all the rooms are drawn and kept.
+/// Where the reflections of all the rooms, and the light that bounces in them, are drawn and kept.
 pub(crate) struct Reflections {
     finest: wgpu::RenderPipeline,
     rougher: wgpu::RenderPipeline,
+    patches: wgpu::RenderPipeline,
+    gather: wgpu::RenderPipeline,
     smoothing: wgpu::Sampler,
     /// Made when a scene first has them.
     textures: OnceCell<Textures>,
@@ -91,19 +98,25 @@ pub(crate) struct Reflections {
 
 struct Textures {
     kept: wgpu::Texture,
+    /// What a room sees to each side, and how far.
     sides: wgpu::Texture,
-    depth: wgpu::TextureView,
+    depths: wgpu::Texture,
+    /// Light that arrives at each place of each room from its six sides.
+    bounces: wgpu::Texture,
+    /// Light, place and slope of each patch of what a room sees.
+    patches: [wgpu::TextureView; 3],
 }
 
 impl Reflections {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let shader = Stage::compile(device, "reflections", include_str!("reflections.wgsl"));
-        let pipeline = |entry_point| {
+        let bounce = Stage::compile(device, "bounce", include_str!("bounce.wgsl"));
+        let pipeline = |shader: &wgpu::ShaderModule, entry_point, targets: usize| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
                 layout: None,
                 vertex: wgpu::VertexState {
-                    module: &shader,
+                    module: shader,
                     entry_point: None,
                     compilation_options: Default::default(),
                     buffers: &[],
@@ -112,18 +125,20 @@ impl Reflections {
                 depth_stencil: None,
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
-                    module: &shader,
+                    module: shader,
                     entry_point: Some(entry_point),
                     compilation_options: Default::default(),
-                    targets: &[Some(LIGHT.into())],
+                    targets: &vec![Some(LIGHT.into()); targets],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
         Self {
-            finest: pipeline("finest"),
-            rougher: pipeline("rougher"),
+            finest: pipeline(&shader, "finest", 1),
+            rougher: pipeline(&shader, "rougher", 1),
+            patches: pipeline(&bounce, "patches", 3),
+            gather: pipeline(&bounce, "gather", 1),
             smoothing: create_sampler(device),
             textures: OnceCell::new(),
             marks: RefCell::default(),
@@ -142,11 +157,15 @@ impl Reflections {
     fn textures(&self, device: &wgpu::Device) -> &Textures {
         self.textures.get_or_init(|| {
             let layers = u32::try_from(MAX_ROOMS).unwrap_or(1);
-            let depth = create_layers(device, DEPTH, (SIDE, 1, 1));
             Textures {
                 kept: create_layers(device, LIGHT, (SIDE, layers, LEVELS)),
                 sides: create_layers(device, LIGHT, (SIDE, FACES, 1)),
-                depth: depth.create_view(&Default::default()),
+                depths: create_layers(device, DEPTH, (SIDE, FACES, 1)),
+                bounces: create_texture(device, LIGHT, (CELLS * CELLS, CELLS * FACES, layers, 1)),
+                patches: std::array::from_fn(|_| {
+                    create_texture(device, LIGHT, (PATCHES * FACES, PATCHES, 1, 1))
+                        .create_view(&Default::default())
+                }),
             }
         })
     }
@@ -156,14 +175,102 @@ impl Reflections {
         view_of_all(&self.textures(device).kept)
     }
 
+    /// Those of one room alone.
+    pub(crate) fn bounces_of(&self, device: &wgpu::Device, room: u32) -> wgpu::TextureView {
+        self.textures(device).bounces.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            base_array_layer: room,
+            array_layer_count: Some(1),
+            ..Default::default()
+        })
+    }
+
+    /// The light that bounces in all of them.
+    pub(crate) fn bounces(&self, device: &wgpu::Device) -> wgpu::TextureView {
+        view_of_all(&self.textures(device).bounces)
+    }
+
+    /// Spreads through the room the light of what its middle sees.
+    pub(crate) fn bounce(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        (index, room): (u32, &Item),
+    ) {
+        let Textures { sides, depths, bounces, patches, .. } = self.textures(device);
+        let turn = Mat3::from_quat(Quat::from_array(room.rotation));
+        let axes = [turn.x_axis, turn.y_axis, turn.z_axis].into_iter().zip(room.size);
+        let numbers: Vec<f32> =
+            axes.flat_map(|(axis, side)| (axis * (side / 2.0)).extend(0.0).to_array()).collect();
+        let axes = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("room"),
+            contents: &to_bytes(&numbers),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let sources = [view_of_all(sides), view_of_all(depths)];
+        let target = view_of_one(bounces, index, 0);
+        let view = wgpu::BindingResource::TextureView;
+        let [light, places, normals] = patches;
+        let steps = [
+            (
+                &self.patches,
+                vec![(0, view(&sources[0])), (1, view(&sources[1]))],
+                vec![light, places, normals],
+            ),
+            (
+                &self.gather,
+                vec![
+                    (2, view(light)),
+                    (3, view(places)),
+                    (4, view(normals)),
+                    (5, axes.as_entire_binding()),
+                ],
+                vec![&target],
+            ),
+        ];
+        for (pipeline, resources, targets) in steps {
+            let entries: Vec<_> = resources
+                .into_iter()
+                .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+                .collect();
+            let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bounce"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries,
+            });
+            let attachments: Vec<_> = targets
+                .into_iter()
+                .map(|view| {
+                    Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })
+                })
+                .collect();
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("bounce"),
+                color_attachments: &attachments,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &bindings, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
     /// Where to draw what a room sees to a side, and its depth.
     pub(crate) fn side(
         &self,
         device: &wgpu::Device,
         face: u32,
-    ) -> (wgpu::TextureView, &wgpu::TextureView) {
+    ) -> (wgpu::TextureView, wgpu::TextureView) {
         let textures = self.textures(device);
-        (view_of_one(&textures.sides, face, 0), &textures.depth)
+        (view_of_one(&textures.sides, face, 0), view_of_one(&textures.depths, face, 0))
     }
 
     /// Joins the six sides in the texture of the room, for every roughness.
@@ -236,9 +343,17 @@ fn create_layers(
     format: wgpu::TextureFormat,
     (side, layers, levels): (u32, u32, u32),
 ) -> wgpu::Texture {
+    create_texture(device, format, (side, side, layers, levels))
+}
+
+fn create_texture(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    (width, height, layers, levels): (u32, u32, u32, u32),
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("reflections"),
-        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: layers },
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: layers },
         mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,

@@ -59,6 +59,7 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Contact shade (done) | GTAO at half resolution [21] | Replaces part of the light that is not baked [1] |
 | Sky (done) | Three colours, and the sun, computed for each direction and width of reflection. The share that reaches the eye is the fit of Brian Karis for phones [20] | No textures to prepare, and the rules can change it in each tick |
 | Reflections (done) | What is seen from the middle of each room that asks for it, in octahedral maps of 256 pixels a side with five rougher copies, drawn again only when something in it changes | Nothing to prepare, and one picture alone is already right. What is reflected is moved to the walls of the box of the room, so that it is in its place |
+| Indirect light of rooms (done) | What the middle of a room sees is cut in 1,536 patches, and each one lights 8 x 8 x 8 places of the room as its size, distance and slope say. The room is drawn again with that light, so that it bounces once more and reaches the reflections | No compute shader, no ray and nothing prepared. Tried first with the light of the middle alone, which coloured walls that are far from the fire |
 | Animation (done) | Bones, computed in the vertex shader | Works everywhere |
 | Final image (done, except colour) | Bloom by mipmaps, exposure, one tone curve and colour, joined in one pass | Fewer trips to memory [1]. The glow halves the light up to 6 times with 13 samples and adds it back smoothed [17]. The curve is PBR Neutral, by Khronos, which keeps the colours that the agent wrote [18] |
 | Particles (done) | The place of each one is computed from the tick, a number of its entity and its own number | Nothing to keep or save: `capture` shows any tick, and it is the same everywhere. The rules never read them |
@@ -85,9 +86,9 @@ In this order, each part measured on real graphics cards before the next one sta
 | Smoke that fills rooms | The rules keep a coarse grid of smoke, and the picture is drawn from it | In Counter-Strike 2 every player sees the same smoke, and it reacts to shots [14]. How Valve does it is not published. In the rules it is deterministic, and an agent can ask whether it hides something |
 | Fine sun shadows | Virtual shadow maps, as Unreal: only the pieces that the picture needs, kept while nothing moves | Only if the cascades are not enough. Each light adds its own cost [15], so other lights keep the shared atlas |
 
-If a phone needs indirect light, the candidate is voxels in bricks: about 2 ms and 30 MB on the best
-phones of 2023 [8]. That is too much for cheap ones, and the level must look the same on all, so it
-stays out for now.
+Rooms already have indirect light in step 2. This one is for what they cannot do: large open places,
+and light that something hides from the middle of the room but not from the rest. It comes only if a
+game needs it.
 
 ## Left out
 

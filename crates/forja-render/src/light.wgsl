@@ -14,7 +14,7 @@ struct View {
     // The light from all sides, and 1 when the sky takes its place.
     ambient: vec4f,
     // The last numbers of these are 1 when there are lamps, 1 when there is contact shade, and how
-    // many `rooms` there are, or -1 while what they reflect is drawn.
+    // many `rooms` there are, or -1 while what the only one reflects is drawn.
     sky_top: vec4f,
     sky_horizon: vec4f,
     sky_ground: vec4f,
@@ -94,7 +94,7 @@ fn sky_from(toward: vec3f, width: f32) -> vec3f {
     return mix(view.sky_ground.rgb, above, share);
 }
 
-// A box inside which what shines reflects what is seen from its middle.
+// A box inside which light bounces, and what shines reflects what is seen from its middle.
 struct Room {
     // From the scene to the box, whose sides are at -1 and 1.
     rows: array<vec4f, 3>,
@@ -106,8 +106,26 @@ struct Room {
 // a rough surface reflects, up to the roughest.
 @group(0) @binding(8) var reflections: texture_2d_array<f32>;
 @group(0) @binding(9) var reflection_sampler: sampler;
-// The share of a room around it in which its reflections turn into those of the sky.
+// The share of a room around it in which its light turns into that of the sky.
 const ROOM_EDGE = 0.1;
+// Places along each side of a room where the light from all sides is known, as in `reflections.rs`.
+const BOUNCES = 8.0;
+
+fn room_count() -> i32 {
+    return i32(abs(view.sky_ground.w));
+}
+
+// A place (with a 1) or a direction (with a 0) in the box of a room.
+fn in_room(index: i32, it: vec4f) -> vec3f {
+    let rows = rooms[index].rows;
+    return vec3f(dot(rows[0], it), dot(rows[1], it), dot(rows[2], it));
+}
+
+// 1 inside, and less in the edge around it.
+fn share_of_room(at: vec3f) -> f32 {
+    let furthest = max(abs(at.x), max(abs(at.y), abs(at.z)));
+    return saturate((1 + ROOM_EDGE - furthest) / ROOM_EDGE);
+}
 
 // Where a direction is in the folded square of `side` pixels. The middles of the pixels at the edge
 // are the fold, so that the smoothing needs none beyond it.
@@ -120,15 +138,15 @@ fn fold(toward: vec3f, side: f32) -> vec2f {
 
 // What a surface at `place` reflects from a direction, and how much of it the rooms know.
 fn reflected(place: vec3f, toward: vec3f, roughness: f32) -> vec4f {
+    // Until the reflections are drawn, the light that arrives from there takes their place.
+    if view.sky_ground.w < 0 { return vec4f(light_around(place, toward), 1); }
     var sum = vec4f(0);
-    for (var index = 0; index < i32(view.sky_ground.w); index++) {
-        let rows = rooms[index].rows;
-        let at = vec3f(dot(rows[0], vec4f(place, 1)), dot(rows[1], vec4f(place, 1)), dot(rows[2], vec4f(place, 1)));
-        let furthest = max(abs(at.x), max(abs(at.y), abs(at.z)));
-        let share = saturate((1 + ROOM_EDGE - furthest) / ROOM_EDGE) * (1 - sum.a);
+    for (var index = 0; index < room_count(); index++) {
+        let at = in_room(index, vec4f(place, 1));
+        let share = share_of_room(at) * (1 - sum.a);
         if share <= 0 { continue; }
         // The wall of the box that it reflects, seen from the middle.
-        let turned = vec3f(dot(rows[0].xyz, toward), dot(rows[1].xyz, toward), dot(rows[2].xyz, toward));
+        let turned = in_room(index, vec4f(toward, 0));
         let going = select(vec3f(-1), vec3f(1), turned >= vec3f(0));
         let walls = (going - clamp(at, vec3f(-1), vec3f(1))) / (going * max(abs(turned), vec3f(0.000001)));
         let wall = place + toward * min(walls.x, min(walls.y, walls.z)) - rooms[index].middle.xyz;
@@ -139,11 +157,13 @@ fn reflected(place: vec3f, toward: vec3f, roughness: f32) -> vec4f {
         let level = roughness * last;
         let fine = floor(level);
         let rough = min(fine + 1, last);
+        // A surface that is almost a mirror spreads it very little.
+        let part = select(level - fine, level * level, level < 1);
         let a = textureSampleLevel(
             reflections, reflection_sampler, fold(seen, side / exp2(fine)), index, fine);
         let b = textureSampleLevel(
             reflections, reflection_sampler, fold(seen, side / exp2(rough)), index, rough);
-        sum += vec4f(mix(a.rgb, b.rgb, level - fine), 1) * share;
+        sum += vec4f(mix(a.rgb, b.rgb, part), 1) * share;
     }
     return sum;
 }
@@ -179,10 +199,38 @@ fn contact_at(pixel: vec4f) -> f32 {
     return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
 }
 
-// Light from all sides on a surface that looks at `normal`.
-fn light_around(normal: vec3f) -> vec3f {
-    if view.ambient.w == 0 { return view.ambient.rgb; }
-    return sky_from(normal, 1);
+// The light that arrives from all sides at places spread through each room, as in `bounce.wgsl`.
+@group(0) @binding(10) var bounces: texture_2d_array<f32>;
+
+// Light on a surface that looks along an axis, 0 to 5, `at` cells from the corner of a room.
+fn bounced_along(room: i32, at: vec3f, axis: u32) -> vec3f {
+    let size = vec2f(textureDimensions(bounces));
+    let deep = floor(at.z);
+    let v = (at.y + 0.5 + f32(axis) * BOUNCES) / size.y;
+    let u = at.x + 0.5 + deep * BOUNCES;
+    let a = textureSampleLevel(bounces, reflection_sampler, vec2f(u / size.x, v), room, 0);
+    let next = u + select(BOUNCES, 0, deep >= BOUNCES - 1);
+    let b = textureSampleLevel(bounces, reflection_sampler, vec2f(next / size.x, v), room, 0);
+    return mix(a.rgb, b.rgb, at.z - deep);
+}
+
+// Light from all sides on a surface at `place` that looks at `normal`: what the things of its room
+// send back, and that of the sky.
+fn light_around(place: vec3f, normal: vec3f) -> vec3f {
+    var sum = vec4f(0);
+    for (var index = 0; index < room_count(); index++) {
+        let at = in_room(index, vec4f(place, 1));
+        let share = share_of_room(at) * (1 - sum.a);
+        if share <= 0 { continue; }
+        let cell = clamp((at * 0.5 + 0.5) * BOUNCES - 0.5, vec3f(0), vec3f(BOUNCES - 1));
+        let weight = normal * normal;
+        let light = bounced_along(index, cell, select(1u, 0u, normal.x >= 0)) * weight.x
+            + bounced_along(index, cell, select(3u, 2u, normal.y >= 0)) * weight.y
+            + bounced_along(index, cell, select(5u, 4u, normal.z >= 0)) * weight.z;
+        sum += vec4f(light, 1) * share;
+    }
+    let far = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
+    return sum.rgb + far * (1 - sum.a);
 }
 
 // Light of the sun on a surface that looks at `normal`.

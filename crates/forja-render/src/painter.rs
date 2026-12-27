@@ -214,9 +214,15 @@ impl Painter {
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         for (index, room) in (0..).zip(&rooms) {
             let maps = maps_of(&reflections::camera_around(room), 1.0);
-            self.draw_room(encoder, frame, &things, (index, RoomView::new(room, frame, maps)));
+            self.draw_room(
+                encoder,
+                frame,
+                &things,
+                (index, room, RoomView::new(room, frame, maps)),
+            );
         }
-        let reflected = (!rooms.is_empty()).then(|| self.reflections.view(&self.device));
+        let reflected = (!rooms.is_empty())
+            .then(|| [self.reflections.view(&self.device), self.reflections.bounces(&self.device)]);
         let maps = maps_of(&camera, aspect);
         let seen = (&camera, (width, height), grid.is_some());
         let has_contact =
@@ -241,8 +247,13 @@ impl Painter {
         self.draw_shadows(encoder, &things, (maps.as_ref(), &views.shadows));
         let depth = depth.create_view(&Default::default());
         let sight = Sight::new(views.matrix);
-        let mut pass =
-            self.draw_lit(encoder, frame, &things, (&light, &depth), (&views.picture, &sight));
+        let mut pass = self.draw_lit(
+            encoder,
+            frame,
+            &things,
+            (&light, &depth, wgpu::StoreOp::Discard),
+            (&views.picture, &sight),
+        );
         self.particles.draw(&mut pass, &things.particles);
         drop(pass);
         let look = frame.look.as_ref();
@@ -261,7 +272,7 @@ impl Painter {
         encoder: &'a mut wgpu::CommandEncoder,
         frame: &Frame,
         things: &Things<'_>,
-        (light, depth): (&wgpu::TextureView, &wgpu::TextureView),
+        (light, depth, store): (&wgpu::TextureView, &wgpu::TextureView, wgpu::StoreOp),
         (view, sight): (&wgpu::BindGroup, &Sight),
     ) -> wgpu::RenderPass<'a> {
         let [r, g, b] = frame.background.map(f64::from);
@@ -278,10 +289,7 @@ impl Painter {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Discard,
-                }),
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }),
                 stencil_ops: None,
             }),
             ..Default::default()
@@ -300,7 +308,7 @@ impl Painter {
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
         things: &Things<'_>,
-        (index, room): (u32, RoomView),
+        (index, item, room): (u32, &Item, RoomView),
     ) {
         let mut hasher = DefaultHasher::new();
         room.mark(&mut hasher);
@@ -311,12 +319,26 @@ impl Painter {
             return;
         }
         let (matrices, maps) = (room.faces, room.maps);
-        let (faces, shadows) = self.views.prepare_room(&self.device, &self.queue, frame, room);
+        let bounces = self.reflections.bounces_of(&self.device, index);
+        let of_room = (item, &bounces);
+        let (passes, shadows) =
+            self.views.prepare_room(&self.device, &self.queue, frame, of_room, room);
         self.draw_shadows(encoder, things, (maps.as_ref(), &shadows));
-        for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
-            let (light, depth) = self.reflections.side(&self.device, face);
-            let sight = Sight::new(matrix);
-            self.draw_lit(encoder, frame, things, (&light, depth), (view, &sight));
+        // First with the light that comes straight from the sun, the sky and the lamps, and then
+        // with what it leaves everywhere.
+        for faces in passes {
+            for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
+                let (light, depth) = self.reflections.side(&self.device, face);
+                let sight = Sight::new(matrix);
+                self.draw_lit(
+                    encoder,
+                    frame,
+                    things,
+                    (&light, &depth, wgpu::StoreOp::Store),
+                    (view, &sight),
+                );
+            }
+            self.reflections.bounce(&self.device, encoder, (index, item));
         }
         self.reflections.join(&self.device, encoder, index);
     }

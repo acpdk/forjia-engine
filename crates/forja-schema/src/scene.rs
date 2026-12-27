@@ -185,10 +185,10 @@ pub struct Entity {
     /// Light that it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp: Option<Lamp>,
-    /// Whether what shines inside its box, such as a room, reflects what is seen from its middle and
-    /// not only the sky. Its model, sprite or map is drawn too, but not its shape.
+    /// Whether its box is a room: inside, light bounces between things, and what shines reflects
+    /// them and not only the sky. Its model, sprite or map is drawn too, but not its shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reflections: bool,
+    pub room: bool,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,

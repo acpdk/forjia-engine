@@ -30,7 +30,8 @@ pub struct Frame {
     pub maps: Vec<PlacedMap>,
     /// Every light besides the sun.
     pub lamps: Vec<PlacedLamp>,
-    /// The boxes inside which what shines reflects what is seen from their middle.
+    /// The boxes inside which light bounces, and what shines reflects what is seen from their
+    /// middle.
     pub rooms: Vec<Item>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
