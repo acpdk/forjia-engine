@@ -276,6 +276,9 @@ mod tests {
             background: [0.0; 3],
             camera,
             models: Default::default(),
+            pixels: None,
+            sheets: Default::default(),
+            maps: Default::default(),
             physics: None,
             entities: Vec::new(),
         }
