@@ -7,6 +7,11 @@ use crate::scene::{check_format, check_name};
 use crate::unique::unique_names;
 use crate::{Diagnostic, MAX_COORDINATE};
 
+/// Samples per second of every sound and of the mix.
+pub const SOUND_RATE: u32 = 48_000;
+/// How to solve a file that is not in the format of the engine.
+pub const SOUND_FIX: &str =
+    "Convert it: `ffmpeg -i in.wav -ar 48000 out.flac`, with `-ac 2` for more than two channels.";
 /// Most kinds of event with a sound.
 pub const MAX_CUES: usize = 1_000;
 /// Most files of one kind of event.
@@ -18,9 +23,9 @@ pub const SILENCE_DB: f32 = -60.0;
 
 /// What a game sounds like. Sounds follow the events the rules report and never change the game.
 ///
-/// A file is WAV, FLAC, Ogg Vorbis or MP3, mono or stereo, at any sample rate. Its path is relative
-/// to this file and uses `/`. FLAC and WAV lose nothing; MP3 adds silence at the start, so it is
-/// late and does not loop well.
+/// Every file is FLAC at 48000 samples per second, mono or stereo: it loses nothing, starts at once
+/// and repeats without a gap. `ffmpeg -i in.wav -ar 48000 out.flac` converts any other. Its path is
+/// relative to this file and uses `/`.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Sounds {
@@ -136,8 +141,10 @@ fn check_file(path: &str, file: &str, found: &mut Vec<Diagnostic>) {
             "bad_path",
             path,
             "it must be relative to this file and use `/`",
-            "Write it like `../sounds/coin.flac`.",
+            "Write it like `sounds/coin.flac`.",
         ));
+    } else if !file.ends_with(".flac") {
+        found.push(Diagnostic::new("not_flac", path, "it must end in `.flac`", SOUND_FIX));
     }
 }
 
@@ -160,18 +167,19 @@ mod tests {
     #[test]
     fn says_what_is_wrong_with_each_sound() {
         let good = json!({"format": 1, "music": {"file": "m.flac", "volume_db": -12},
-            "events": {"hit": {"files": ["a.wav", "../b.ogg"], "fade": {"from": 0, "to": 9}}}});
+            "events": {"hit": {"files": ["a.flac", "../b.flac"], "fade": {"from": 0, "to": 9}}}});
         assert!(parse_sounds(&good.to_string()).is_ok());
         let cases = [
             ("/format", json!(2), "unknown_format", "format"),
             ("/events/hit/files", json!([]), "bad_file_count", "events.hit.files"),
-            ("/events/hit/files", json!(vec!["a"; 17]), "bad_file_count", "events.hit.files"),
-            ("/events/hit/files/1", json!("/a.wav"), "bad_path", "events.hit.files[1]"),
+            ("/events/hit/files", json!(vec!["a.flac"; 17]), "bad_file_count", "events.hit.files"),
+            ("/events/hit/files/1", json!("/a.flac"), "bad_path", "events.hit.files[1]"),
             ("/events/hit/files/0", json!("C:\\a"), "bad_path", "events.hit.files[0]"),
+            ("/events/hit/files/1", json!("a.wav"), "not_flac", "events.hit.files[1]"),
             ("/events/hit/fade", json!({"from": 5, "to": 5}), "bad_fade", "events.hit.fade"),
             ("/events/hit/fade", json!({"from": -1, "to": 5}), "bad_fade", "events.hit.fade"),
             ("/events/hit/fade", json!({"from": 1, "to": 1e30}), "bad_fade", "events.hit.fade"),
-            ("/events", json!({"Hit": {"files": ["a"]}}), "bad_name", "events.Hit"),
+            ("/events", json!({"Hit": {"files": ["a.flac"]}}), "bad_name", "events.Hit"),
             ("/music/file", json!(""), "bad_path", "music.file"),
             ("/music/volume_db", json!(13), "bad_volume", "music.volume_db"),
             ("/music/volume_db", json!(-61), "bad_volume", "music.volume_db"),

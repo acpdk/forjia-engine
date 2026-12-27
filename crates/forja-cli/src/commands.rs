@@ -11,7 +11,7 @@ use crate::envelope::Envelope;
 use crate::files::{
     check_output_path, read_bindings, read_inputs, read_scene, read_sounds, write_png,
 };
-use crate::listen::{OFFLINE_RATE, listen};
+use crate::listen::listen;
 use crate::play::{PlayOptions, live, watch_devices};
 use crate::report::{
     describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
@@ -194,7 +194,7 @@ fn check<G: Game>(
         read_bindings::<G>(bindings)?;
     }
     if let Some(sounds) = sounds {
-        read_sounds(sounds, OFFLINE_RATE)?;
+        read_sounds(sounds)?;
     }
     let data = json!({ "entities": entities, "ticks": ticks });
     Ok(Envelope::success("No mistakes found", data))

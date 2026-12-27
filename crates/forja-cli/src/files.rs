@@ -9,8 +9,8 @@ use forja_core::{Game, controls_of};
 use forja_platform::ControlMap;
 use forja_render::Image;
 use forja_schema::{
-    InputLog, MAX_FILE_BYTES, Scene, limit, parse_bindings, parse_input_log, parse_scene,
-    parse_sounds,
+    InputLog, MAX_FILE_BYTES, SOUND_RATE, Scene, limit, parse_bindings, parse_input_log,
+    parse_scene, parse_sounds,
 };
 use serde_json::Value;
 
@@ -34,15 +34,15 @@ pub(crate) fn read_bindings<G: Game>(path: &str) -> Result<ControlMap, Envelope>
         .map_err(|found| Envelope::bad_file(path, &found))
 }
 
-/// Reads a sounds file and every audio file it names, ready to play at `rate`.
-pub(crate) fn read_sounds(path: &str, rate: u32) -> Result<SoundBank, Envelope> {
+/// Reads a sounds file and every audio file it names.
+pub(crate) fn read_sounds(path: &str) -> Result<SoundBank, Envelope> {
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
-    parse_sounds(&read_text(path)?)
-        .and_then(|sounds| SoundBank::load(&sounds, folder, rate))
-        .map_err(|mut found| {
+    parse_sounds(&read_text(path)?).and_then(|sounds| SoundBank::load(&sounds, folder)).map_err(
+        |mut found| {
             limit(&mut found);
             Envelope::bad_file(path, &found)
-        })
+        },
+    )
 }
 
 fn read_text(path: &str) -> Result<String, Envelope> {
@@ -77,13 +77,13 @@ pub(crate) fn write_png(path: &Path, image: &Image) -> Result<(), Envelope> {
 }
 
 /// Writes stereo sound without losing anything: 32-bit samples, left and right in turns.
-pub(crate) fn write_wav(path: &Path, rate: u32, samples: &[f32]) -> Result<(), Envelope> {
+pub(crate) fn write_wav(path: &Path, samples: &[f32]) -> Result<(), Envelope> {
     replace(path, |partial| {
         let mut file = hound::WavWriter::create(
             partial,
             hound::WavSpec {
                 channels: CHANNELS as u16,
-                sample_rate: rate,
+                sample_rate: SOUND_RATE,
                 bits_per_sample: 32,
                 sample_format: hound::SampleFormat::Float,
             },

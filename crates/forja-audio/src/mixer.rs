@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use forja_schema::Camera;
+use forja_schema::{Camera, SILENCE_DB, SOUND_RATE};
 use kira::backend::{Backend, Renderer};
 use kira::track::MainTrackBuilder;
-use kira::{AudioManager, AudioManagerSettings, Capacities, PlaySoundError};
+use kira::{AudioManager, AudioManagerSettings, Capacities};
 
 use crate::SoundBank;
 use crate::limiter::{Limiter, LowestGain};
@@ -15,6 +15,9 @@ use crate::place::{Placement, place};
 pub const CHANNELS: usize = 2;
 /// Most sounds at the same time, music included; one more is not heard.
 pub const MAX_VOICES: usize = 256;
+/// Kira stops the program when all its places are taken and a sound starts just as another ends, so
+/// it gets more than are ever used.
+const KIRA_CAPACITY: usize = 2 * MAX_VOICES;
 
 /// Starts the sounds of a game.
 pub struct Mixer {
@@ -41,7 +44,7 @@ impl Mixer {
     /// Prepares the mix, with the music already started.
     pub fn new(bank: SoundBank) -> (Self, Voices) {
         let (limiter, lowest_gain) = Limiter::new();
-        let mut main_track = MainTrackBuilder::new().sound_capacity(MAX_VOICES);
+        let mut main_track = MainTrackBuilder::new().sound_capacity(KIRA_CAPACITY);
         main_track.add_built_effect(Box::new(limiter));
         let unused = Capacities {
             sub_track_capacity: 0,
@@ -53,7 +56,6 @@ impl Mixer {
         let settings = AudioManagerSettings {
             capacities: unused,
             main_track_builder: main_track,
-            backend_settings: bank.rate,
             ..AudioManagerSettings::default()
         };
         let (mut manager, voices) = match AudioManager::<Handover>::new(settings) {
@@ -81,11 +83,13 @@ impl Mixer {
         *times = times.saturating_add(1);
         let Placement { volume_db, pan } = position
             .map_or(Placement { volume_db: 0.0, pan: 0.0 }, |at| place(camera, at, cue.fade));
-        if let Some(sound) = cue.variants.get(turn) {
-            let sound = sound.volume(cue.volume_db + volume_db).panning(pan);
-            if let Err(PlaySoundError::SoundLimitReached) = self.manager.play(sound) {
-                self.dropped = self.dropped.saturating_add(1);
-            }
+        let volume_db = cue.volume_db + volume_db;
+        let Some(sound) = cue.variants.get(turn).filter(|_| volume_db > SILENCE_DB) else {
+            return;
+        };
+        let is_full = self.manager.main_track().num_sounds() >= MAX_VOICES;
+        if is_full || self.manager.play(sound.volume(volume_db).panning(pan)).is_err() {
+            self.dropped = self.dropped.saturating_add(1);
         }
     }
 
@@ -109,11 +113,11 @@ impl Mixer {
 struct Handover(Option<Renderer>);
 
 impl Backend for Handover {
-    type Settings = u32;
+    type Settings = ();
     type Error = Infallible;
 
-    fn setup(rate: u32, _: usize) -> Result<(Self, u32), Infallible> {
-        Ok((Self(None), rate))
+    fn setup((): (), _: usize) -> Result<(Self, u32), Infallible> {
+        Ok((Self(None), SOUND_RATE))
     }
 
     fn start(&mut self, renderer: Renderer) -> Result<(), Infallible> {
@@ -121,3 +125,7 @@ impl Backend for Handover {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "mixer_tests.rs"]
+mod tests;

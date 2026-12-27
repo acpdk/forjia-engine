@@ -3,23 +3,15 @@ use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use forja_schema::{Diagnostic, Fade, Sounds};
-use kira::Frame;
+use forja_schema::{Diagnostic, Fade, SOUND_FIX, SOUND_RATE, Sounds};
 use kira::sound::static_sound::StaticSoundData;
-use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Resampler};
 
-/// Longest sound, in seconds: it takes 230 MB of memory at 48 kHz.
-pub const MAX_SOUND_SECONDS: usize = 600;
+/// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
+pub const MAX_SOUND_SECONDS: usize = 1_200;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
-/// Sample rates that recordings have, in hertz.
-const FILE_RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
-const RESAMPLER_FRAMES: usize = 4_096;
-const FORMATS: &str = "Use a mono or stereo WAV, FLAC, Ogg Vorbis or MP3 file.";
 
-/// Every sound of a game in memory, ready to play at one sample rate.
+/// Every sound of a game in memory, ready to play.
 pub struct SoundBank {
-    pub(crate) rate: u32,
     pub(crate) cues: BTreeMap<String, Cue>,
     pub(crate) music: Option<StaticSoundData>,
 }
@@ -32,50 +24,59 @@ pub(crate) struct Cue {
 }
 
 impl SoundBank {
-    /// Reads every file of `sounds`, whose paths start at `folder`, and converts it to `rate`.
-    /// A file that is used twice is kept once.
+    /// Reads every file of `sounds`, whose paths start at `folder`. A file that is used twice is
+    /// kept once.
     ///
     /// # Errors
     /// Every file that cannot be played, with its place in the sounds file.
-    pub fn load(sounds: &Sounds, folder: &Path, rate: u32) -> Result<Self, Vec<Diagnostic>> {
-        let mut loader = Loader { folder, rate, loaded: BTreeMap::new(), found: Vec::new() };
+    pub fn load(sounds: &Sounds, folder: &Path) -> Result<Self, Vec<Diagnostic>> {
+        let mut loader = Loader { folder, loaded: BTreeMap::new(), frames: 0, found: Vec::new() };
         let cues = sounds.events.iter().map(|(kind, cue)| {
             let files = cue.files.iter().enumerate();
             let variants = files.filter_map(|(index, file)| {
-                loader.load(&format!("events.{kind}.files[{index}]"), file, false)
+                loader.load(&format!("events.{kind}.files[{index}]"), file)
             });
             let variants = variants.collect();
             (kind.clone(), Cue { variants, volume_db: cue.volume_db, fade: cue.fade })
         });
         let cues = cues.collect();
         let music = sounds.music.as_ref().and_then(|music| {
-            let data = loader.load("music.file", &music.file, true)?;
+            let data = loader.load("music.file", &music.file)?;
             Some(data.volume(music.volume_db).loop_region(..))
         });
-        if loader.found.is_empty() { Ok(Self { rate, cues, music }) } else { Err(loader.found) }
-    }
-
-    /// Samples per second of the sounds and of the mix.
-    pub fn rate(&self) -> u32 {
-        self.rate
+        if loader.found.is_empty() { Ok(Self { cues, music }) } else { Err(loader.found) }
     }
 }
 
 struct Loader<'a> {
     folder: &'a Path,
-    rate: u32,
-    loaded: BTreeMap<(&'a str, bool), StaticSoundData>,
+    loaded: BTreeMap<&'a str, StaticSoundData>,
+    frames: usize,
     found: Vec<Diagnostic>,
 }
 
 impl<'a> Loader<'a> {
-    fn load(&mut self, place: &str, file: &'a str, repeats: bool) -> Option<StaticSoundData> {
-        if let Some(data) = self.loaded.get(&(file, repeats)) {
+    fn load(&mut self, place: &str, file: &'a str) -> Option<StaticSoundData> {
+        const MAX_FRAMES: usize = MAX_SOUND_SECONDS * SOUND_RATE as usize;
+        if let Some(data) = self.loaded.get(file) {
             return Some(data.clone());
         }
-        match read(&self.folder.join(file), self.rate, repeats) {
+        // Nothing more is read above the limit, which would fill the memory.
+        if self.frames > MAX_FRAMES {
+            return None;
+        }
+        match read(&self.folder.join(file)) {
             Ok(data) => {
-                self.loaded.insert((file, repeats), data.clone());
+                self.frames = self.frames.saturating_add(data.frames.len());
+                if self.frames > MAX_FRAMES {
+                    self.found.push(Diagnostic::new(
+                        "too_much_sound",
+                        place,
+                        format!("with this file the game has over {MAX_SOUND_SECONDS} seconds"),
+                        "Shorten the music or remove files.",
+                    ));
+                }
+                self.loaded.insert(file, data.clone());
                 Some(data)
             }
             Err((reason, fix)) => {
@@ -87,8 +88,8 @@ impl<'a> Loader<'a> {
     }
 }
 
-/// A file as frames at `rate`, or what is wrong with it and how to solve it.
-fn read(path: &Path, rate: u32, repeats: bool) -> Result<StaticSoundData, (String, &'static str)> {
+/// The frames of a file, or what is wrong with it and how to solve it.
+fn read(path: &Path) -> Result<StaticSoundData, (String, &'static str)> {
     const PLACE: &str = "Check the path; it starts at the folder of the sounds file.";
     let unreadable = |error: std::io::Error| (error.to_string(), PLACE);
     if !path.metadata().map_err(unreadable)?.is_file() {
@@ -102,96 +103,60 @@ fn read(path: &Path, rate: u32, repeats: bool) -> Result<StaticSoundData, (Strin
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err((format!("larger than {MAX_FILE_BYTES} bytes"), "Compress it or cut it."));
+        return Err((format!("larger than {MAX_FILE_BYTES} bytes"), "Cut it."));
     }
-    let mut data = StaticSoundData::from_cursor(Cursor::new(bytes))
-        .map_err(|error| (error.to_string(), FORMATS))?;
-    if !FILE_RATES.contains(&data.sample_rate) {
-        return Err((format!("{} samples per second", data.sample_rate), "Export it at 48000 Hz."));
+    let data = StaticSoundData::from_cursor(Cursor::new(bytes))
+        .map_err(|error| (error.to_string(), SOUND_FIX))?;
+    if data.sample_rate != SOUND_RATE {
+        let reason = format!("{} samples per second instead of {SOUND_RATE}", data.sample_rate);
+        return Err((reason, SOUND_FIX));
     }
-    if data.frames.is_empty() || !data.frames.iter().all(is_finite) {
-        return Err(("it has no sound, or samples that are not numbers".to_string(), FORMATS));
-    }
-    if data.frames.len() > MAX_SOUND_SECONDS.saturating_mul(data.sample_rate as usize) {
-        return Err((format!("longer than {MAX_SOUND_SECONDS} seconds"), "Cut it."));
-    }
-    if data.sample_rate != rate {
-        data.frames = resample(&data.frames, data.sample_rate as usize, rate as usize, repeats)
-            .map_err(|error| (error.to_string(), "Export it at 48000 Hz."))?
-            .into();
-        data.sample_rate = rate;
+    if data.frames.is_empty() {
+        return Err(("it has no sound".to_string(), SOUND_FIX));
     }
     Ok(data)
-}
-
-fn is_finite(frame: &Frame) -> bool {
-    frame.left.is_finite() && frame.right.is_finite()
-}
-
-/// Converts once with a filter that is too slow to use while playing. A sound that repeats is
-/// converted with one second of itself before and after, so that its end still meets its start.
-fn resample(
-    frames: &[Frame],
-    from: usize,
-    to: usize,
-    repeats: bool,
-) -> Result<Vec<Frame>, Box<dyn std::error::Error>> {
-    let around = if repeats { from } else { 0 };
-    let first = frames.len().saturating_sub(around.checked_rem(frames.len()).unwrap_or(0));
-    let length = frames.len().saturating_add(around.saturating_mul(2));
-    let input: Vec<f32> = frames
-        .iter()
-        .cycle()
-        .skip(first)
-        .take(length)
-        .flat_map(|frame| [frame.left, frame.right])
-        .collect();
-    let input = InterleavedSlice::new(&input, 2, length)?;
-    let mut resampler = Fft::<f32>::new(from, to, RESAMPLER_FRAMES, 2, FixedSync::Both)?;
-    let output = resampler.process_all(&input, length, None)?.take_data();
-    let wanted = frames.len().saturating_mul(to).div_ceil(from);
-    let pairs = output.as_chunks::<2>().0.iter();
-    let skipped = if repeats { to } else { 0 };
-    Ok(pairs.skip(skipped).take(wanted).map(|[left, right]| Frame::new(*left, *right)).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sine(hertz: f64, rate: usize, frames: usize) -> Vec<Frame> {
-        let radians = std::f64::consts::TAU * hertz / rate as f64;
-        (0..frames).map(|i| Frame::from_mono((radians * i as f64).sin() as f32 * 0.5)).collect()
-    }
-
-    /// Strength of the difference between two sounds against the first, in decibels.
-    fn error_db(wanted: &[Frame], found: &[Frame]) -> f64 {
-        assert_eq!(wanted.len(), found.len());
-        let energy = |values: &mut dyn Iterator<Item = f32>| {
-            values.map(|value| f64::from(value).powi(2)).sum::<f64>()
-        };
-        let mut difference = wanted.iter().zip(found).map(|(a, b)| a.left - b.left);
-        let mut signal = wanted.iter().map(|frame| frame.left);
-        10.0 * (energy(&mut difference) / energy(&mut signal)).log10()
-    }
+    use forja_schema::parse_sounds;
 
     #[test]
-    fn music_at_another_rate_keeps_its_quality_and_repeats_without_a_click() {
-        for (from, to) in [(44_100, 48_000), (48_000, 44_100), (96_000, 48_000)] {
-            // 1000 whole waves, so the end continues at the start.
-            let found = resample(&sine(1_000.0, from, from), from, to, true).unwrap();
-            let error = error_db(&sine(1_000.0, to, to), &found);
-            assert!(error < -100.0, "{from} to {to}: {error} dB, edges included");
+    #[allow(clippy::disallowed_methods)]
+    fn a_file_that_cannot_be_played_is_reported_with_its_place() {
+        let good = include_bytes!("../../../games/minimal/sounds/coin_1.flac");
+        // Bits 1 to 3 of byte 20 are the channels, less one.
+        let mut six_channels = good.to_vec();
+        six_channels[20] |= 0b1010;
+        let files = [
+            ("cd.flac", include_bytes!("cd_rate.flac").to_vec(), "44100 samples per second"),
+            ("six.flac", six_channels, ""),
+            ("cut.flac", good[..good.len() / 2].to_vec(), ""),
+            ("header.flac", good[..30].to_vec(), ""),
+            ("text.flac", b"not a sound".to_vec(), ""),
+            ("nothing.flac", Vec::new(), ""),
+        ];
+        let folder = std::env::temp_dir().join(format!("forja-audio-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("good.flac"), good).unwrap();
+        for (name, bytes, _) in &files {
+            std::fs::write(folder.join(name), bytes).unwrap();
         }
-    }
-
-    #[test]
-    fn a_short_loop_and_a_single_sound_keep_their_length() {
-        assert_eq!(resample(&sine(441.0, 44_100, 100), 44_100, 48_000, true).unwrap().len(), 109);
-        assert_eq!(resample(&sine(441.0, 44_100, 1), 44_100, 48_000, false).unwrap().len(), 2);
-        let found = resample(&sine(1_000.0, 44_100, 44_100), 44_100, 48_000, false).unwrap();
-        let middle = 1_000..47_000;
-        let error = error_db(&sine(1_000.0, 48_000, 48_000)[middle.clone()], &found[middle]);
-        assert!(error < -100.0, "{error} dB");
+        let names: Vec<&str> = files.iter().map(|(name, ..)| *name).collect();
+        let sounds = format!(
+            r#"{{"format": 1, "events": {{"hit": {{"files": {:?}}}}},
+                "music": {{"file": "missing.flac"}}}}"#,
+            [&["good.flac"], &names[..]].concat(),
+        );
+        let found = SoundBank::load(&parse_sounds(&sounds).unwrap(), &folder).err().unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let places: Vec<_> = found.iter().map(|d| d.path.clone()).collect();
+        let wanted = (1..=files.len()).map(|index| format!("events.hit.files[{index}]"));
+        let wanted: Vec<_> = wanted.chain(["music.file".to_string()]).collect();
+        assert_eq!(places, wanted, "{found:?}");
+        for ((_, _, reason), found) in files.iter().zip(&found) {
+            assert!(found.message.contains(reason), "{found:?}");
+        }
     }
 }

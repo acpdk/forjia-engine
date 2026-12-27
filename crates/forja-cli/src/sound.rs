@@ -8,12 +8,12 @@ use std::time::Instant;
 use forja_audio::{CHANNELS, Mixer};
 use forja_core::World;
 use forja_platform::{Platform, PlatformError, Playback, SoundOutput};
+use forja_schema::SOUND_RATE;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
 use crate::files::read_sounds;
-use crate::listen::OFFLINE_RATE;
 
 /// The speakers, or why there is no sound. A game without sound goes on.
 pub(crate) enum LiveSound {
@@ -39,19 +39,18 @@ impl LiveSound {
         sounds: &str,
         buffer_frames: u32,
     ) -> Result<Self, Envelope> {
+        let (mixer, mut voices) = Mixer::new(read_sounds(sounds)?);
         let without = |error: PlatformError| Self::Silent { reason: Some(error.to_string()) };
         let speakers = match platform.speakers(buffer_frames) {
             Ok(speakers) => speakers,
-            Err(error) => return read_sounds(sounds, OFFLINE_RATE).map(|_| without(error)),
+            Err(error) => return Ok(without(error)),
         };
-        let rate = speakers.rate();
-        let (mixer, mut voices) = Mixer::new(read_sounds(sounds, rate)?);
         let work = Arc::new(Work::default());
         let measured = Arc::clone(&work);
-        let started = speakers.play(move |samples| {
+        let started = speakers.play(SOUND_RATE, move |samples| {
             let start = Instant::now();
             voices.fill(samples);
-            measured.note(start.elapsed().as_nanos(), samples.len(), rate);
+            measured.note(start.elapsed().as_nanos(), samples.len());
         });
         Ok(match started {
             Ok((playback, output)) => {
@@ -97,9 +96,10 @@ impl LiveSound {
 }
 
 impl Work {
-    fn note(&self, nanoseconds: u128, samples: usize, rate: u32) {
+    fn note(&self, nanoseconds: u128, samples: usize) {
         let frames = samples.checked_div(CHANNELS).unwrap_or(0) as u128;
-        let limit = frames.saturating_mul(1_000_000_000).checked_div(rate.into()).unwrap_or(0);
+        let limit =
+            frames.saturating_mul(1_000_000_000).checked_div(SOUND_RATE.into()).unwrap_or(0);
         let spent = u64::try_from(nanoseconds).unwrap_or(u64::MAX);
         self.slowest_ns.fetch_max(spent, Ordering::Relaxed);
         self.late.fetch_add(u64::from(nanoseconds > limit), Ordering::Relaxed);
@@ -138,9 +138,9 @@ mod tests {
     #[test]
     fn counts_a_mix_that_takes_longer_than_the_sound_it_makes() {
         let work = Work::default();
-        work.note(2_600_000, 256, 48_000);
+        work.note(2_600_000, 256);
         assert_eq!(work.late.load(Ordering::Relaxed), 0);
-        work.note(2_700_000, 256, 48_000);
+        work.note(2_700_000, 256);
         assert_eq!(work.late.load(Ordering::Relaxed), 1);
         assert_eq!(work.slowest_ns.load(Ordering::Relaxed), 2_700_000);
     }

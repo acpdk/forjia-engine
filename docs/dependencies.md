@@ -12,8 +12,7 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | postcard | Compact bytes of the world for its hash, with the exact bits of each number |
 | clap | Command line |
 | sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels, joysticks and speakers; SDL 3 is built from source with CMake |
-| kira | Mixes the sounds; it also decodes WAV, FLAC, Ogg Vorbis and MP3, through symphonia. Its output to the sound card (cpal) is left out |
-| rubato | Converts a sound to the rate of the device when it is loaded |
+| kira | Mixes the sounds; it also decodes FLAC, through symphonia. Its output to the sound card (cpal) is left out |
 | hound | Write sound files |
 | assert_no_alloc | Only in tests: stops them when the sound thread asks for memory |
 | raw-window-handle | Pass the window to wgpu |

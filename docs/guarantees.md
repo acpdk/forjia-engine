@@ -15,7 +15,7 @@
 | `play` works in a real window with the keyboard, and answers when Escape or the system ends it | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A sound is heard as recorded, from the first frame mixed after its event | `a_sound_is_heard_bit_by_bit_from_the_first_frame` |
 | The mix never clips, and the sound thread never asks for memory while mixing | `too_many_loud_sounds_neither_clip_nor_ask_for_memory`, `leaves_a_normal_mix_alone_and_never_passes_the_ceiling` |
-| Music repeats without a gap, and converting it to another rate adds less than -100 dB of error, the join included | `music_repeats_without_a_gap`, `music_at_another_rate_keeps_its_quality_and_repeats_without_a_click` |
+| Music repeats without a gap | `music_repeats_without_a_gap` |
 | An audio file that cannot be played is reported with its place | `a_file_that_cannot_be_played_is_reported_with_its_place`, `says_what_is_wrong_with_each_sound` |
 | `play` goes on without speakers and says so | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |
@@ -23,5 +23,5 @@
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
-Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E14); the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
+Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E14); a sound that starts at the very moment another ends with every voice busy; the close button of the window; the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
 a value read from the computer and kept while the program runs (E6).

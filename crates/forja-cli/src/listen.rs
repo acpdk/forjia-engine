@@ -3,6 +3,7 @@ use std::path::Path;
 
 use forja_audio::{CHANNELS, Mixer};
 use forja_core::{Game, Replay};
+use forja_schema::SOUND_RATE;
 use serde_json::{Value, json};
 
 use crate::commands::Files;
@@ -10,8 +11,6 @@ use crate::envelope::Envelope;
 use crate::files::{check_output_path, read_sounds, write_wav};
 use crate::sound::{describe_mix, play_new_events, warn_of_dropped};
 
-/// Samples per second without speakers; most devices use it.
-pub(crate) const OFFLINE_RATE: u32 = 48_000;
 /// `play` also goes on this long, so the last sound can end.
 const SECONDS_AFTER_THE_END: u64 = 2;
 /// Longest game that can be saved: 230 MB.
@@ -33,7 +32,7 @@ pub(crate) fn listen<G: Game>(
         return Err(Envelope::bad_input(summary, Value::Null)
             .with_next("Use a shorter input log that has the sounds to check."));
     }
-    let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds, OFFLINE_RATE)?);
+    let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds)?);
     let mut replay = Replay::new(game, &scene, &inputs);
     let mut samples = Vec::new();
     let mut silent_events = BTreeSet::new();
@@ -53,14 +52,14 @@ pub(crate) fn listen<G: Game>(
     }
     let tail = SECONDS_AFTER_THE_END.saturating_mul(G::TICKS_PER_SECOND.into());
     fill_until(&mut samples, replay.world().tick().saturating_add(tail));
-    write_wav(out, OFFLINE_RATE, &samples)?;
+    write_wav(out, &samples)?;
 
     let peak = samples.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
-    let seconds = samples.len() as f64 / CHANNELS as f64 / f64::from(OFFLINE_RATE);
+    let seconds = samples.len() as f64 / CHANNELS as f64 / f64::from(SOUND_RATE);
     let data = json!({
         "file": out.display().to_string(),
         "seconds": seconds,
-        "rate": OFFLINE_RATE,
+        "rate": SOUND_RATE,
         "peak_db": decibels(peak).max(LOWEST_PEAK_DB),
         "mix": describe_mix(&mixer),
         "events_without_sound": silent_events,
@@ -71,7 +70,7 @@ pub(crate) fn listen<G: Game>(
 
 /// Samples of both channels from the start of the game to the end of `tick`.
 fn samples_at(tick: u64, ticks_per_second: u32) -> usize {
-    let frames = tick.saturating_mul(OFFLINE_RATE.into()).checked_div(ticks_per_second.into());
+    let frames = tick.saturating_mul(SOUND_RATE.into()).checked_div(ticks_per_second.into());
     usize::try_from(frames.unwrap_or(0)).unwrap_or(usize::MAX).saturating_mul(CHANNELS)
 }
 

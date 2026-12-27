@@ -117,11 +117,11 @@ impl Platform {
         SurfaceHandle::new(window).map_err(failure)
     }
 
-    /// Finds the default speakers, which prepare `buffer_frames` of sound at a time if the system
+    /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time if the system
     /// allows it.
     ///
     /// # Errors
-    /// When the computer has none.
+    /// When the computer has no sound system.
     pub fn speakers(&self, buffer_frames: u32) -> Result<Speakers, PlatformError> {
         Speakers::find(&self.sdl, buffer_frames)
     }

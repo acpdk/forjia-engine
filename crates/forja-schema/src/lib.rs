@@ -24,7 +24,8 @@ pub use scene::{
     NEAR_METRES, Projection, Scene,
 };
 pub use sounds::{
-    Fade, MAX_CUES, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB, SoundCue, Sounds,
+    Fade, MAX_CUES, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB, SOUND_FIX, SOUND_RATE,
+    SoundCue, Sounds,
 };
 
 /// Version of the scene and input log formats this engine reads.

@@ -1,4 +1,4 @@
-use forja_schema::{Camera, Fade, Projection, SILENCE_DB};
+use forja_schema::{Camera, Fade, Projection};
 
 /// A sound at one side is still heard a little by the other ear, as in a room.
 const WIDEST_PAN: f32 = 0.8;
@@ -6,7 +6,7 @@ const WIDEST_PAN: f32 = 0.8;
 /// How a sound reaches the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Placement {
-    /// Change of volume caused by the distance, in decibels.
+    /// Change of volume caused by the distance, in decibels; minus infinity when it is not heard.
     pub volume_db: f32,
     /// -1 is left, 1 is right.
     pub pan: f32,
@@ -33,7 +33,7 @@ pub(crate) fn place(camera: &Camera, position: [f32; 3], fade: Option<Fade>) -> 
 fn faded_db(fade: Fade, distance: f32) -> f32 {
     let left = ((fade.to - distance) / (fade.to - fade.from)).clamp(0.0, 1.0);
     // A place that is not a number is heard nowhere.
-    if left > 0.0 { (40.0 * left.log10()).max(SILENCE_DB) } else { SILENCE_DB }
+    if left > 0.0 { 40.0 * left.log10() } else { f32::NEG_INFINITY }
 }
 
 /// Direction of the right side of the screen; a camera is never vertical.
@@ -85,6 +85,8 @@ mod tests {
             |x| place(&camera, [x, 0.0, 0.0], Some(Fade { from: 2.0, to: 12.0 })).volume_db;
         assert_eq!((volume(0.0), volume(2.0)), (0.0, 0.0));
         assert!((volume(7.0) + 12.04).abs() < 0.01);
-        assert_eq!((volume(12.0), volume(1e5), volume(f32::NAN)), (-60.0, -60.0, -60.0));
+        for far in [12.0, 1e5, f32::NAN] {
+            assert_eq!(volume(far), f32::NEG_INFINITY);
+        }
     }
 }

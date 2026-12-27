@@ -74,8 +74,9 @@ system's for the rest.
 do not change: `world.emit("coin_collected", &coin)` is enough. Report the event before removing its
 entity, and the sound comes from its side of the screen.
 
-- Files are WAV, FLAC, Ogg Vorbis or MP3, mono or stereo. FLAC at 48 kHz keeps everything and is what
-  most devices play without converting it.
+- There is one format: FLAC at 48 kHz, mono or stereo. It loses nothing, starts at once, repeats
+  without a gap and is what most devices play without converting it. `check --sounds` says how to
+  convert any other file with FFmpeg.
 - An agent checks the sound without speakers: `listen` writes the same mix a player hears, and
   answers with its loudest peak and with the sounds that never played.
 - `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is

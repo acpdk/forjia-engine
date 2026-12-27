@@ -40,7 +40,7 @@ commands.
 | A force of a wheel lasts half a second and is renewed while the game goes on | A game that hangs lets go of the wheel |
 | Sounds follow the events of the rules, in a text file | An agent adds or changes them without touching the rules, and they can never change the game |
 | Kira mixes and SDL sends the mix to the speakers, instead of Kira's own output (cpal) | SDL asks Windows for its short shared buffers, which cpal 0.18.2 does not; it speaks to PipeWire without a library the player must have, and it is already in the game |
-| Every sound is in memory at the rate of the device, converted once with a long filter | Playing one reads no file and converts nothing, so it starts at once and keeps its quality; Kira's own conversion while playing is a short cubic curve |
+| Sound has one format, FLAC at 48 kHz, and is whole in memory | An agent converts any file once and there is nothing to choose; playing one reads no file and converts nothing, and `listen` writes the same mix that `play` makes |
 | The limiter does not look ahead | Looking ahead would delay every sound |
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |

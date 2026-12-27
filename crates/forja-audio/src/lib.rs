@@ -1,7 +1,7 @@
 //! What a game sounds like: decodes the files, places each sound and mixes them all in stereo.
 //!
-//! [`SoundBank`] has every sound in memory at the sample rate of the output, so that playing one
-//! never reads a file nor converts anything. [`Mixer`] stays with the game and starts sounds;
+//! [`SoundBank`] has every sound in memory at the rate of the mix, so that playing one never
+//! reads a file nor converts anything. [`Mixer`] stays with the game and starts sounds;
 //! [`Voices`] goes to the thread of the output and fills its buffers without waiting or
 //! allocating. The same two parts write a file when there are no speakers.
 //!
