@@ -5,6 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
+use forja_audio::Volumes;
 use forja_core::{Game, Input, Simulation};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
 use forja_render::WindowRenderer;
@@ -56,6 +57,12 @@ pub(crate) struct PlayOptions {
     /// computer. 128 is 2.7 ms at 48 kHz
     #[arg(long, default_value_t = 128, value_parser = clap::value_parser!(u32).range(16..=8192))]
     sound_buffer: u32,
+    /// Volume of the music in percent; 50 sounds about half as loud
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(..=100))]
+    music_volume: u8,
+    /// Volume of every other sound in percent
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(..=100))]
+    effects_volume: u8,
     #[arg(long, default_value_t = 1280, value_parser = clap::value_parser!(u32).range(1..=16384))]
     width: u32,
     #[arg(long, default_value_t = 720, value_parser = clap::value_parser!(u32).range(1..=16384))]
@@ -71,6 +78,12 @@ impl PlayOptions {
         }
         forces
     }
+
+    fn volumes(&self) -> Volumes {
+        let [music, effects] =
+            [self.music_volume, self.effects_volume].map(|percent| f32::from(percent) / 100.0);
+        Volumes { music, effects }
+    }
 }
 
 /// Opens a window and plays until the game ends or the player closes it.
@@ -80,7 +93,9 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     let art = load_art(&options.scene, &scene)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let mut sound = match &options.sounds {
-        Some(sounds) => LiveSound::open(&platform, sounds, options.sound_buffer)?,
+        Some(sounds) => {
+            LiveSound::open(&platform, sounds, options.volumes(), options.sound_buffer)?
+        }
         None => LiveSound::silent(),
     };
     let window = platform
@@ -103,7 +118,8 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     let drawn = screen.finish();
 
     let status = simulation.status();
-    let mut data = describe(simulation.world(), status, &simulation.forces(), &[])?;
+    let mut data =
+        describe(simulation.world(), status, &simulation.forces(), &simulation.sound_loops(), &[])?;
     let drawn = match drawn {
         Ok(drawn) => drawn,
         Err(error) => return Err(render_failure(error).with_data(data)),
@@ -148,6 +164,7 @@ fn run<G: Game>(
         } else {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
         }
+        sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
         pace.played(start.elapsed());
         screen.show(frame_of(simulation.world()), platform.window_pixels());

@@ -10,7 +10,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
   input log, input read right before the tick that uses it.
 - Done: force feedback for wheels (push, spring, damper and friction) and rumble for gamepads.
 - Done: sound by event, music and position, with 2.7 ms buffers, and `listen` to check it without speakers.
-- Sounds that last and change with the game, such as an engine, and volume groups.
+- Done: sounds that last and change with the game, such as an engine, and volumes for music and effects.
 - Done: physics with Rapier in 2D and 3D: boxes, balls, capsules, sensors, lifts and rays.
 - The delay from input to picture, measured and reported.
 - What a person played, saved as an input log.

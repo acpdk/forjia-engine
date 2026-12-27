@@ -11,6 +11,7 @@ mod parse;
 mod physics;
 mod scene;
 mod shape;
+mod sound_loop;
 mod sounds;
 mod sprites;
 mod sun;
@@ -34,9 +35,10 @@ pub use scene::{
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,
 };
 pub use shape::Shape;
+pub use sound_loop::SoundLoop;
 pub use sounds::{
-    Fade, MAX_CUES, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB, SOUND_FIX, SOUND_RATE,
-    SoundCue, Sounds,
+    Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB,
+    SOUND_FIX, SOUND_RATE, SoundCue, Sounds,
 };
 pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
