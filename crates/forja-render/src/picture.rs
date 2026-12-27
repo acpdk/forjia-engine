@@ -88,7 +88,7 @@ impl Renderer {
         self.painter.draw(&mut encoder, frame, &picture);
         if (small_width, small_height) != (width, height) {
             let large = self.painter.create_picture(width, height);
-            self.enlarger.copy(&self.painter.device, &mut encoder, &picture, &large);
+            drop(self.enlarger.copy(&self.painter.device, &mut encoder, &picture, &large));
             picture = large;
         }
         let result = finish(encoder, &picture);
@@ -222,9 +222,9 @@ mod tests {
         let renderer = Renderer::new().unwrap();
         let projection = Projection::Orthographic { height: 4.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
-        let (width, height) = (400, 200);
+        let (width, height) = (400, 300);
         let button = TouchMark { centre: [300.0, 100.0], radius: 60.0, knob: None, is_held: false };
-        let stick = TouchMark { centre: [100.0, 100.0], knob: Some([1.0, 0.0]), ..button.clone() };
+        let stick = TouchMark { centre: [100.0, 100.0], knob: Some([0.0, 1.0]), ..button.clone() };
         let held = TouchMark { is_held: true, ..button.clone() };
         let device = &renderer.painter.device;
         let show = |background: f32, marks: &[TouchMark]| {
@@ -245,8 +245,8 @@ mod tests {
             assert!(line.into_iter().chain(edge).any(|it| it > 80), "{line:?} {edge:?}");
         }
         let shown = show(0.0, &[stick, button]);
-        let knob = at(&shown, 170, 100);
-        assert!(knob > at(&shown, 80, 100) + 80, "the knob is at the right end");
+        let knob = at(&shown, 100, 170);
+        assert!(knob > at(&shown, 100, 80) + 80, "the knob is at the lower end");
         assert!(at(&show(0.0, &[held]), 300, 100) > at(&shown, 300, 100) + 40, "held is brighter");
     }
 }

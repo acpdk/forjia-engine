@@ -70,13 +70,14 @@ impl Enlarger {
         pollster::block_on(scope.pop()).map_or(Ok(enlarger), |error| Err(gpu(error)))
     }
 
-    pub(crate) fn copy(
+    /// Returns the pass, for what goes over the picture.
+    pub(crate) fn copy<'pass>(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &'pass mut wgpu::CommandEncoder,
         picture: &wgpu::Texture,
         target: &wgpu::Texture,
-    ) {
+    ) -> wgpu::RenderPass<'pass> {
         let view = |texture: &wgpu::Texture, format| {
             let format = Some(format);
             texture.create_view(&wgpu::TextureViewDescriptor { format, ..Default::default() })
@@ -115,6 +116,7 @@ impl Enlarger {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bindings, &[]);
         pass.draw(0..3, 0..1);
+        pass
     }
 }
 
@@ -162,8 +164,8 @@ impl Screen {
             self.picture = painter.create_picture(width, height);
         }
         painter.draw(encoder, frame, &self.picture);
-        self.enlarger.copy(&painter.device, encoder, &self.picture, window);
-        self.marks.draw(&painter.device, encoder, marks, window);
+        let mut pass = self.enlarger.copy(&painter.device, encoder, &self.picture, window);
+        self.marks.draw(&painter.device, &mut pass, marks, window.size());
     }
 }
 

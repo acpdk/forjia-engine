@@ -17,7 +17,7 @@ pub(crate) struct Marks {
 }
 
 impl Marks {
-    /// An sRGB format mixes them a little lighter. Windows only use one without a better format.
+    /// An sRGB format shows them much lighter (E72).
     pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("marks.wgsl"));
         let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
@@ -53,32 +53,23 @@ impl Marks {
         Self { pipeline }
     }
 
+    /// Draws in the pass that shows the picture: a phone would copy the whole window for another.
     pub(crate) fn draw(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        pass: &mut wgpu::RenderPass<'_>,
         marks: &[TouchMark],
-        window: &wgpu::Texture,
+        window: wgpu::Extent3d,
     ) {
         if marks.is_empty() {
             return;
         }
-        let size = [window.width() as f32, window.height() as f32];
+        let size = [window.width as f32, window.height as f32];
         let numbers: Vec<_> = marks.iter().flat_map(|mark| numbers_of(mark, size)).collect();
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("marks"),
             contents: &numbers.into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>(),
             usage: wgpu::BufferUsages::VERTEX,
-        });
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("marks"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &window.create_view(&Default::default()),
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, buffer.slice(..));

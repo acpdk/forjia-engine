@@ -82,8 +82,8 @@ impl WindowRenderer {
         self.painter.load(art)
     }
 
-    /// Shows `frame` with `marks` over it. `size` is the window in pixels. Returns false when the window cannot show
-    /// anything now, such as when it is minimized.
+    /// Shows `frame` with `marks` over it. `size` is the window in pixels. Returns false when the
+    /// window cannot show anything now, such as when it is minimized.
     ///
     /// # Errors
     /// [`RenderError::TooMuch`], or [`RenderError::Gpu`] when the graphics driver fails.
