@@ -5,6 +5,7 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::error::gpu;
 use crate::painter::Painter;
+use crate::screen::Screen;
 use crate::{Frame, RenderError};
 
 /// Pictures that may wait for the screen. One is the least, so the newest picture shows soonest.
@@ -15,6 +16,7 @@ type OpenSurface = Box<dyn Fn() -> Result<wgpu::Surface<'static>, RenderError> +
 /// Draws in a window. It may move to another thread after it is opened.
 pub struct WindowRenderer {
     painter: Painter,
+    screen: Screen,
     open_surface: OpenSurface,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
@@ -40,24 +42,20 @@ impl WindowRenderer {
             source.create_surface(target).map_err(failure)
         });
         let surface = open_surface()?;
-        let format_for = |adapter: &wgpu::Adapter| {
-            let formats = surface.get_capabilities(adapter).formats;
-            let srgb = formats.iter().find(|format| format.remove_srgb_suffix() != **format);
-            let none = || RenderError::NoAdapter("it cannot draw in this window".to_string());
-            srgb.or(formats.first()).copied().ok_or_else(none)
-        };
-        let painter = pollster::block_on(Painter::new(&instance, Some(&surface), format_for))?;
-        let mut config = surface
-            .get_default_config(&painter.adapter, 1, 1)
-            .ok_or_else(|| RenderError::NoAdapter("it cannot draw in this window".to_string()))?;
-        config.format = format_for(&painter.adapter)?;
+        let painter = pollster::block_on(Painter::new(&instance, Some(&surface)))?;
+        let refused = || RenderError::NoAdapter("it cannot draw in this window".to_string());
+        let offered = surface.get_capabilities(&painter.adapter).formats;
+        let format = Screen::choose_format(&offered).ok_or_else(refused)?;
+        let screen = Screen::new(&painter, format)?;
+        let mut config = surface.get_default_config(&painter.adapter, 1, 1).ok_or_else(refused)?;
+        config.format = format;
         config.desired_maximum_frame_latency = PICTURES_WAITING;
         config.present_mode = if wait_for_screen {
             wgpu::PresentMode::AutoVsync
         } else {
             wgpu::PresentMode::AutoNoVsync
         };
-        Ok(Self { painter, open_surface, surface, config })
+        Ok(Self { painter, screen, open_surface, surface, config })
     }
 
     /// Prepares models to be drawn by name, instead of the ones there were.
@@ -107,8 +105,7 @@ impl WindowRenderer {
             Current::Validation => return Err(gpu("the window refused the picture")),
         };
         let mut encoder = self.painter.device.create_command_encoder(&Default::default());
-        let view = texture.texture.create_view(&Default::default());
-        self.painter.draw(&mut encoder, frame, &texture.texture, &view);
+        self.screen.show(&self.painter, &mut encoder, frame, &texture.texture);
         self.painter.queue.submit([encoder.finish()]);
         self.painter.queue.present(texture);
         Ok(true)

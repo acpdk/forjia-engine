@@ -10,12 +10,17 @@ use crate::{Frame, RenderError};
 use wgpu::util::DeviceExt;
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// `screen.rs` also reads the bytes of a picture as they are.
+const PICTURE_VIEWS: [wgpu::TextureFormat; 1] = [wgpu::TextureFormat::Rgba8Unorm];
 const BYTES_PER_ITEM: u64 = 56;
 const VERTICES_PER_BOX: u32 = 36;
 /// Bands, slices and vertices of each patch in `item.wgsl`.
 const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 
-/// Draws frames on textures of one colour format, whether they end in a file or in a window.
+/// Every picture has this format, whether it ends in a file or in a window: sRGB with 8 bits.
+pub(crate) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// Draws frames on textures of its own.
 pub(crate) struct Painter {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
@@ -30,7 +35,6 @@ impl Painter {
     pub(crate) async fn new(
         instance: &wgpu::Instance,
         surface: Option<&wgpu::Surface<'_>>,
-        format_for: impl FnOnce(&wgpu::Adapter) -> Result<wgpu::TextureFormat, RenderError>,
     ) -> Result<Self, RenderError> {
         let options = wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -41,12 +45,11 @@ impl Painter {
             .request_adapter(&options)
             .await
             .map_err(|error| RenderError::NoAdapter(error.to_string()))?;
-        let format = format_for(&adapter)?;
         let (device, queue) =
             adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(gpu)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pipeline = create_pipeline(&device, format);
-        let models = Models::new(&device, format);
+        let pipeline = create_pipeline(&device);
+        let models = Models::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self { device, queue, adapter, pipeline, models })
     }
@@ -73,11 +76,11 @@ impl Painter {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
-        target: &wgpu::Texture,
-        view: &wgpu::TextureView,
+        picture: &wgpu::Texture,
     ) {
-        let (width, height) = (target.width(), target.height());
-        let depth = self.create_texture(DEPTH, wgpu::TextureUsages::empty(), width, height);
+        let (width, height) = (picture.width(), picture.height());
+        let depth = self.create_texture(DEPTH, wgpu::TextureUsages::empty(), &[], width, height);
+        let view = picture.create_view(&Default::default());
         let buffer = |label, contents: &[u8], usage| {
             let descriptor =
                 wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage };
@@ -97,7 +100,7 @@ impl Painter {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("items"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
+                view: &view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -126,10 +129,17 @@ impl Painter {
         self.models.draw(&mut pass, &models);
     }
 
-    pub(crate) fn create_texture(
+    /// A place to draw, that a window can show and a file can hold.
+    pub(crate) fn create_picture(&self, width: u32, height: u32) -> wgpu::Texture {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        self.create_texture(COLOR, usage, &PICTURE_VIEWS, width, height)
+    }
+
+    fn create_texture(
         &self,
         format: wgpu::TextureFormat,
         extra_usage: wgpu::TextureUsages,
+        view_formats: &[wgpu::TextureFormat],
         width: u32,
         height: u32,
     ) -> wgpu::Texture {
@@ -141,13 +151,13 @@ impl Painter {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | extra_usage,
-            view_formats: &[],
+            view_formats,
             texture_binding_view_dimension: None,
         })
     }
 }
 
-fn create_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::include_wgsl!("item.wgsl"));
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("items"),
@@ -177,7 +187,7 @@ fn create_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::
             module: &shader,
             entry_point: None,
             compilation_options: Default::default(),
-            targets: &[Some(format.into())],
+            targets: &[Some(COLOR.into())],
         }),
         multiview_mask: None,
         cache: None,

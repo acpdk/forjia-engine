@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 use crate::error::gpu;
 use crate::frame::to_bytes;
 use crate::material::Materials;
-use crate::painter::DEPTH;
+use crate::painter::{COLOR, DEPTH};
 use crate::{Frame, Item, PlacedModel, RenderError};
 
 /// Most triangles of the models in one picture, counting each entity.
@@ -59,7 +59,7 @@ pub(crate) struct Prepared<'a> {
 }
 
 impl Models {
-    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let materials = Materials::new(device);
         let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera"),
@@ -83,7 +83,7 @@ impl Models {
         let looks = [(false, false), (false, true), (true, false), (true, true)];
         let pipelines = looks.map(|(is_see_through, is_double_sided)| {
             let look = Look { is_see_through, is_double_sided };
-            (look, create_pipeline(device, &layout, &shader, (format, look)))
+            (look, create_pipeline(device, &layout, &shader, look))
         });
         Self { materials, camera_layout, pipelines: pipelines.into(), loaded: BTreeMap::new() }
     }
@@ -250,7 +250,7 @@ fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
-    (format, look): (wgpu::TextureFormat, Look),
+    look: Look,
 ) -> wgpu::RenderPipeline {
     let vertex =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm16x4];
@@ -288,7 +288,7 @@ fn create_pipeline(
             entry_point: None,
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format,
+                format: COLOR,
                 blend: look.is_see_through.then_some(wgpu::BlendState::ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
