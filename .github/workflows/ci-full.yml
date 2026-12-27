@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Software graphics driver
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+      - name: Packages for SDL, a software graphics driver and a virtual screen
+        run: sudo sh scripts/install-linux-packages.sh
       - name: Same as `sh scripts/ci.sh full`
         run: sh scripts/ci.sh full

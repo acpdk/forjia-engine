@@ -2,11 +2,15 @@
 //!
 //! A game is a Rust program whose `main` calls [`run`] with its rules. Every command prints one
 //! JSON object with the fields `ok`, `summary`, `data`, `warnings` and `next`, and exits with 0
-//! (ok), 1 (the check failed), 2 (bad input) or 3 (a graphics driver is missing).
+//! (ok), 1 (the check failed), 2 (bad input) or 3 (a graphics driver or a screen is missing).
 
 mod commands;
 mod envelope;
 mod files;
+mod pace;
+mod play;
+mod report;
+mod screen;
 
 use std::io::{self, Write};
 use std::process::ExitCode;

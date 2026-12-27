@@ -8,7 +8,7 @@ mod world;
 
 pub use glam::Vec3;
 pub use simulation::{
-    Actions, Divergence, Game, Simulation, Status, action_names, first_divergence,
+    Divergence, Game, Input, Replay, Simulation, Status, controls_of, first_divergence,
 };
 pub use world::{Body, Event, HashError, MAX_EVENTS, World};
 

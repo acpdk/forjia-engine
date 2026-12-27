@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,8 +13,29 @@ pub const MAX_SPANS: usize = 1_000;
 /// Most entities multiplied by ticks, so that every command ends in a reasonable time.
 pub const MAX_ENTITY_TICKS: u64 = 100_000_000;
 
+/// Largest value of an axis; a stick goes from -1 to 1, a mouse counts further.
+pub const MAX_AXIS: f32 = 10_000.0;
+
+/// Names a game gives to what a player can do.
+#[derive(Clone, Debug, Default)]
+pub struct Controls {
+    /// What is held or not, such as `jump`.
+    pub actions: Vec<&'static str>,
+    /// What has a strength, such as `steer`.
+    pub axes: Vec<&'static str>,
+}
+
+/// What a player does during one tick, by the names of [`Controls`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InputFrame {
+    /// Actions held.
+    pub actions: BTreeSet<String>,
+    /// Axes away from rest; the others are 0.
+    pub axes: BTreeMap<String, f32>,
+}
+
 /// The controls of a whole game, written before it is played.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InputLog {
     /// Format version; this engine reads 1.
@@ -22,13 +43,14 @@ pub struct InputLog {
     /// How many ticks to simulate; the `schema` command says how many make one second.
     #[schemars(range(max = MAX_TICKS))]
     pub ticks: u64,
-    /// Which actions are held and when; spans may overlap.
+    /// What is held and when. Spans may overlap: actions add up, and the last span in the file
+    /// that names an axis decides it.
     #[schemars(length(max = MAX_SPANS))]
     pub spans: Vec<InputSpan>,
 }
 
-/// Actions held during a range of ticks.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+/// What is held during a range of ticks.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InputSpan {
     /// First tick the actions are held; the first tick of a game is 0.
@@ -36,12 +58,17 @@ pub struct InputSpan {
     /// First tick they are no longer held.
     pub to: u64,
     /// Names of the actions, from the game's own list.
+    #[serde(default)]
     pub actions: BTreeSet<String>,
+    /// Values of the axes, from the game's own list: -1 to 1 for sticks and wheels, 0 to 1 for
+    /// pedals and triggers, counts per tick for a mouse.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub axes: BTreeMap<String, f32>,
 }
 
 impl InputLog {
-    /// Every rule this log breaks, given the actions the game understands.
-    pub fn validate(&self, known_actions: &[&str]) -> Vec<Diagnostic> {
+    /// Every rule this log breaks, given the controls the game understands.
+    pub fn validate(&self, controls: &Controls) -> Vec<Diagnostic> {
         let mut found = Vec::new();
         check_format(self.format, &mut found);
         if self.ticks > MAX_TICKS {
@@ -62,7 +89,7 @@ impl InputLog {
             return found;
         }
         for (index, span) in self.spans.iter().enumerate() {
-            span.validate(&format!("spans[{index}]"), self.ticks, known_actions, &mut found);
+            span.validate(&format!("spans[{index}]"), self.ticks, controls, &mut found);
         }
         found
     }
@@ -92,18 +119,19 @@ impl InputLog {
         edges.filter(|edge| *edge > tick).min().unwrap_or(u64::MAX)
     }
 
-    /// The actions held at `tick`.
-    pub fn actions_at(&self, tick: u64) -> BTreeSet<&str> {
-        self.spans
-            .iter()
-            .filter(|span| (span.from..span.to).contains(&tick))
-            .flat_map(|span| span.actions.iter().map(String::as_str))
-            .collect()
+    /// What is held at `tick`.
+    pub fn at(&self, tick: u64) -> InputFrame {
+        let mut frame = InputFrame::default();
+        for span in self.spans.iter().filter(|span| (span.from..span.to).contains(&tick)) {
+            frame.actions.extend(span.actions.iter().cloned());
+            frame.axes.extend(span.axes.iter().map(|(name, value)| (name.clone(), *value)));
+        }
+        frame
     }
 }
 
 impl InputSpan {
-    fn validate(&self, path: &str, ticks: u64, known: &[&str], found: &mut Vec<Diagnostic>) {
+    fn validate(&self, path: &str, ticks: u64, controls: &Controls, found: &mut Vec<Diagnostic>) {
         if self.from >= self.to || self.to > ticks {
             found.push(Diagnostic::new(
                 "bad_span",
@@ -112,13 +140,38 @@ impl InputSpan {
                 "Make `from` smaller than `to`, and `to` at most `ticks`.",
             ));
         }
-        if let Some(action) = self.actions.iter().find(|name| !known.contains(&name.as_str())) {
+        check_names("action", path, self.actions.iter(), &controls.actions, found);
+        check_names("axis", path, self.axes.keys(), &controls.axes, found);
+        if !self.axes.values().all(|value| value.abs() <= MAX_AXIS) {
             found.push(Diagnostic::new(
-                "unknown_action",
-                format!("{path}.actions"),
-                format!("the game has no action `{action}`"),
-                format!("Use one of: {}.", known.join(", ")),
+                "bad_axis_value",
+                format!("{path}.axes"),
+                format!("every value must be between -{MAX_AXIS} and {MAX_AXIS}"),
+                "Use -1 to 1 for a stick or a wheel.",
             ));
         }
+    }
+}
+
+/// Reports the first name the game does not have.
+pub(crate) fn check_names<'a>(
+    what: &'static str,
+    path: &str,
+    mut names: impl Iterator<Item = &'a String>,
+    known: &[&str],
+    found: &mut Vec<Diagnostic>,
+) {
+    if let Some(name) = names.find(|name| !known.contains(&name.as_str())) {
+        let fix = if known.is_empty() {
+            "Remove it: this game has none.".to_string()
+        } else {
+            format!("Use one of: {}.", known.join(", "))
+        };
+        found.push(Diagnostic::new(
+            if what == "action" { "unknown_action" } else { "unknown_axis" },
+            path,
+            format!("the game has no {what} `{name}`"),
+            fix,
+        ));
     }
 }

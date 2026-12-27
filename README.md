@@ -4,32 +4,50 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: first skeleton.** It draws flat-coloured boxes and plays one small example. It has no
-window, sound, models, textures, text or physics yet, and ForjIA cannot use it yet. What comes next
+**State: early.** It draws flat-coloured boxes and plays one small example, in a window or without
+one. It has no sound, models, textures, text, physics or force feedback yet, and ForjIA cannot use it
+yet. What comes next
 is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
 
-You need [rustup](https://rustup.rs). Pictures need a graphics driver; on Linux without a graphics
-card, install `mesa-vulkan-drivers`.
+You need [rustup](https://rustup.rs), CMake and a C compiler, which build SDL the first time. On
+Ubuntu or Debian, `sudo sh scripts/install-linux-packages.sh` installs every package, a software
+graphics driver included.
 
 ```sh
 cargo run -p minimal -- run games/minimal/scenes/arena.json \
     --inputs games/minimal/inputs/win.json --expect won
 cargo run -p minimal -- capture games/minimal/scenes/arena.json \
     --inputs games/minimal/inputs/win.json --tick 220 --out arena.png
+cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
+    --bindings games/minimal/bindings.json
 ```
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input` | JSON Schema of the format, the actions of the game and its ticks per second |
-| `check SCENE [--inputs FILE]` | The mistakes of the first file that has any, each with its place and how to fix it |
+| `schema scene\|input\|bindings` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
+| `check SCENE [--inputs FILE] [--bindings FILE]` | The mistakes of the first file that has any, each with its place and how to fix it |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
+| `play SCENE --bindings FILE [--ticks N] [--vsync] [--fullscreen]` | Opens a window for a person to play; how the game was when it closed |
+| `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, and which ones move while it watches |
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
-0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver).
+0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver or no screen).
+
+## Controls
+
+A game names what a player does: actions, such as `jump`, and axes, such as `steer`. `bindings.json`
+says which keys, mouse, gamepad, wheel, pedals or joystick do it; `schema bindings` explains the
+format and [the example](games/minimal/bindings.json) uses it. Gamepad buttons have the same names on
+every brand. The controls of wheels and joysticks have numbers that depend on the model:
+`devices --watch 10` shows them while somebody moves each one.
+
+SDL knows most wheels by their maker and model. When yours appears as `joystick`, use `joystick:` in
+the bindings, or set `SDL_JOYSTICK_WHEEL_DEVICES=0xVVVV/0xPPPP` with its USB numbers. No wheel or other
+real device has been tried yet; the tests use SDL's virtual ones.
 
 ## Fast builds and final builds
 
@@ -44,9 +62,10 @@ Both builds play the same: the tests compare the same recorded result in each.
 
 | Path | What |
 |---|---|
-| `crates/forja-schema` | Scene and input formats, limits and diagnostics |
+| `crates/forja-schema` | Scene, input and bindings formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
-| `crates/forja-render` | Pictures without a window; the only crate that uses wgpu |
+| `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
+| `crates/forja-platform` | The window and the input devices; the only crate that uses SDL and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 

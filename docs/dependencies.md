@@ -11,6 +11,8 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
 | postcard | Compact bytes of the world for its hash, with the exact bits of each number |
 | clap | Command line |
+| sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels and joysticks; SDL 3 is built from source with CMake |
+| raw-window-handle | Pass the window to wgpu |
 | png | Write pictures |
 | pollster | Wait for wgpu without an async runtime |
 

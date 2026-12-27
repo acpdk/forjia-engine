@@ -1,8 +1,8 @@
 //! The example files play the same on every computer and in both build profiles.
 #![allow(clippy::unwrap_used)]
 
-use forja_core::{Game, Simulation, Status, action_names, first_divergence};
-use forja_schema::{InputLog, Scene, parse_input_log, parse_scene};
+use forja_core::{Game, Replay, Status, controls_of, first_divergence};
+use forja_schema::{InputLog, InputSpan, Scene, parse_bindings, parse_input_log, parse_scene};
 use minimal::Collector;
 
 const ARENA: &str = include_str!("../scenes/arena.json");
@@ -21,8 +21,8 @@ fn idle(ticks: u64) -> InputLog {
 
 #[test]
 fn the_example_inputs_win_with_the_recorded_result() {
-    let inputs = parse_input_log(WIN, &action_names::<Collector>()).unwrap();
-    let mut simulation = Simulation::new(&Collector, &arena(), &inputs);
+    let inputs = parse_input_log(WIN, &controls_of::<Collector>()).unwrap();
+    let mut simulation = Replay::new(&Collector, &arena(), &inputs);
     simulation.run_until(u64::MAX);
     assert_eq!(simulation.status(), Status::Won);
     assert_eq!(simulation.world().tick(), WIN_TICKS);
@@ -31,7 +31,7 @@ fn the_example_inputs_win_with_the_recorded_result() {
 
 #[test]
 fn both_plays_are_identical() {
-    let inputs = parse_input_log(WIN, &action_names::<Collector>()).unwrap();
+    let inputs = parse_input_log(WIN, &controls_of::<Collector>()).unwrap();
     assert_eq!(first_divergence(&Collector, &arena(), &inputs).unwrap(), None);
 }
 
@@ -41,7 +41,7 @@ fn touching_the_guard_loses() {
     let guard = scene.entities.iter().find(|entity| entity.id == "guard").unwrap().position;
     scene.entities.iter_mut().find(|entity| entity.id == "player").unwrap().position = guard;
     let inputs = idle(10);
-    let mut simulation = Simulation::new(&Collector, &scene, &inputs);
+    let mut simulation = Replay::new(&Collector, &scene, &inputs);
     simulation.run_until(u64::MAX);
     assert_eq!(simulation.status(), Status::Lost);
     assert_eq!(simulation.world().tick(), 1);
@@ -50,7 +50,7 @@ fn touching_the_guard_loses() {
 #[test]
 fn nobody_leaves_the_arena() {
     let inputs = idle(20_000);
-    let mut simulation = Simulation::new(&Collector, &arena(), &inputs);
+    let mut simulation = Replay::new(&Collector, &arena(), &inputs);
     while simulation.step() {
         let position = simulation.world().bodies["guard"].position;
         assert!(position.x.abs() <= 5.0 && position.z.abs() <= 5.0, "{position}");
@@ -68,4 +68,28 @@ fn asks_for_what_the_scene_is_missing() {
     let mut scene = arena();
     scene.entities.iter_mut().for_each(|entity| entity.tags = ["coin".to_string()].into());
     assert_eq!(codes(&scene), ["not_a_coin", "not_a_coin"]);
+}
+
+#[test]
+fn a_stick_walks_as_fast_as_the_keys_and_half_a_stick_half_as_fast() {
+    let walked = |actions: &[&str], x: f32| {
+        let mut inputs = idle(60);
+        let actions = actions.iter().map(ToString::to_string).collect();
+        inputs.spans = vec![InputSpan { from: 0, to: 60, actions, axes: [("x".into(), x)].into() }];
+        let mut replay = Replay::new(&Collector, &arena(), &inputs);
+        let start = replay.world().bodies["player"].position.x;
+        replay.run_until(u64::MAX);
+        replay.world().bodies["player"].position.x - start
+    };
+    let keys = walked(&["right"], 0.0);
+    assert!(keys > 0.0);
+    assert_eq!(keys, walked(&[], 1.0));
+    assert_eq!(keys, walked(&["right"], 1.0));
+    assert!((walked(&[], 0.5) * 2.0 - keys).abs() < 0.01);
+}
+
+#[test]
+fn the_example_bindings_are_valid() {
+    let text = include_str!("../bindings.json");
+    assert_eq!(parse_bindings(text, &controls_of::<Collector>()).err(), None);
 }

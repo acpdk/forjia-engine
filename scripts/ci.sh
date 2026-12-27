@@ -9,6 +9,7 @@ fast)
     cargo clippy --workspace --all-targets --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
     cargo test --workspace --locked
+    xvfb-run -a cargo test -p minimal --test window --locked -- --ignored
     ;;
 full)
     cargo test --workspace --release --locked

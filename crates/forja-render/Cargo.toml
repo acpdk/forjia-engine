@@ -1,6 +1,6 @@
 [package]
 name = "forja-render"
-description = "Draws a frame without a window; the only crate that uses wgpu"
+description = "Draws a frame in a window or without one; the only crate that uses wgpu"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,4 +14,5 @@ workspace = true
 forja-schema.workspace = true
 glam.workspace = true
 pollster.workspace = true
+raw-window-handle.workspace = true
 wgpu.workspace = true

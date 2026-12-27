@@ -6,8 +6,12 @@
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
 | Rules that panic or overflow give an answer, the same in both builds | `rules_that_panic_or_overflow_still_give_an_answer` |
 | A mistake in a file never stops the program: it is reported with its place and its fix | `says_where_each_mistake_is`, `rejects_duplicates_unknown_fields_and_trailing_text` |
+| No press is lost, and a device that is unplugged leaves nothing held | `a_press_shorter_than_a_tick_counts_for_exactly_one_tick`, `virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held` |
+| A binding to a control that does not exist is reported with its place | `says_which_controls_do_not_exist`, `checks_bindings` |
+| `play` works in a real window with the keyboard, and answers when it closes | `a_person_plays_with_the_keyboard_and_closes_the_window` |
+| A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
 | Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
-Not tested: the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
+Not tested: a real wheel, gamepad or joystick (E8); the same game on Windows, macOS and ARM (E1); a real graphics card (E2);
 a value read from the computer and kept while the program runs (E6).

@@ -1,0 +1,64 @@
+use forja_core::{Status, World};
+use forja_render::{Box3, Frame, RenderError};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::envelope::Envelope;
+
+pub(crate) const EVENTS_SHOWN: usize = 50;
+
+/// The game as it is now: ending, state, last events and the entities asked for.
+pub(crate) fn describe<S: Serialize>(
+    world: &World<S>,
+    status: Status,
+    shown: &[String],
+) -> Result<Value, Envelope> {
+    let hash = world.hash().map_err(|error| unwritable_state(&error))?;
+    let state = serde_json::to_value(&world.state).map_err(|error| unwritable_state(&error))?;
+    let hidden = world.events().len().saturating_sub(EVENTS_SHOWN);
+    let entities: serde_json::Map<String, Value> =
+        shown.iter().map(|id| (id.clone(), json!(world.bodies.get(id)))).collect();
+    Ok(json!({
+        "status": status,
+        "tick": world.tick(),
+        "hash": format!("{hash:016x}"),
+        "state": state,
+        "events": world.events().skip(hidden).collect::<Vec<_>>(),
+        "events_total": world.events_total(),
+        "entities": entities,
+    }))
+}
+
+/// What the camera sees now.
+pub(crate) fn frame_of<S>(world: &World<S>) -> Frame {
+    let boxes = world.bodies.values().map(|body| Box3 {
+        position: body.position.into(),
+        size: body.size.into(),
+        color: body.color,
+    });
+    Frame { background: world.background, camera: world.camera.clone(), boxes: boxes.collect() }
+}
+
+pub(crate) fn status_name(status: Status) -> &'static str {
+    match status {
+        Status::Playing => "Still playing",
+        Status::Won => "Won",
+        Status::Lost => "Lost",
+    }
+}
+
+pub(crate) fn unwritable_state(error: &dyn std::error::Error) -> Envelope {
+    Envelope::check_failed(format!("the game's own state cannot be shown: {error}"), Value::Null)
+}
+
+pub(crate) fn render_failure(error: RenderError) -> Envelope {
+    let summary = error.to_string();
+    match error {
+        RenderError::NoAdapter(_) => Envelope::tool_missing(
+            summary,
+            "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers.",
+        ),
+        RenderError::BadSize(..) => Envelope::bad_input(summary, Value::Null),
+        RenderError::Gpu(_) => Envelope::check_failed(summary, Value::Null),
+    }
+}
