@@ -10,6 +10,7 @@ mod mipmaps;
 mod models;
 mod painter;
 mod picture;
+mod screen;
 mod window;
 
 pub use error::RenderError;

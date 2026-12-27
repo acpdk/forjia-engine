@@ -35,6 +35,7 @@
 | A mistake in a model is reported with its name in the scene, and what the engine leaves out is listed | `check_describes_each_model_and_says_which_file_is_wrong`, `says_what_it_leaves_out` |
 | A model never changes how the game plays | `check_describes_each_model_and_says_which_file_is_wrong` |
 | Items are drawn turned and with their shape | `turns_items_counter_clockwise`, `balls_and_capsules_are_round`, `light_follows_a_turned_box`, `boxes_and_balls_share_a_picture`, `a_ball_shows_its_front_from_above_and_below`, `turns_around_x_then_y_then_z_of_the_level` |
+| A window shows the colours that `capture` saves, whatever its format | `a_window_shows_the_colours_of_the_picture_whatever_its_format`, `a_window_gets_a_format_of_8_bits_or_none` |
 | The same frame gives the same picture on the same graphics device | `the_same_frame_gives_the_same_picture` |
 
 Not tested: a real wheel, gamepad or joystick (E8), so the side a real wheel turns to; real speakers (E16); a sound that starts at the very moment another ends with every voice busy; the close button of the window; a real graphics card and equal pictures on two systems (E2); phones (E31); a window on Windows and macOS (E32); final builds outside Linux x86-64 (E35);

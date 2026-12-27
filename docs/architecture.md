@@ -34,6 +34,7 @@ commands.
 | SDL is built from source and linked into the game | The game does not depend on the version the player has |
 | `play` reads the devices right before each tick, and draws on another thread | A slow picture never delays the input or the rules. An older picture that was not drawn in time is dropped |
 | The screen is not waited for unless `--vsync` | It shows each picture sooner; the picture may tear |
+| A picture is finished in a texture of the engine and then copied to the window | Colours do not depend on the format the window offers |
 | Pictures show the last tick, without smoothing between two | Smoothing would show the past |
 | A press shorter than a tick holds its action for one tick | A quick press is not lost; two presses within one tick count as one |
 | The rules say what the player feels after each tick, as plain numbers | They stay deterministic, and an agent reads the forces without a wheel |
