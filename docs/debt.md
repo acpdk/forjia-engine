@@ -40,7 +40,7 @@
 | E38 | The only light of a scene is the sun: there are no lamps, and more than one light is not possible | The sun covers the levels there are | Medium | 0.3 |
 | E41 | The shadow of something much closer to the sun than what receives it is as sharp as a near one, and its edge has steps when the camera is very close | The maps have 1024 pixels a side, which fits in phones | Low | 0.3 |
 | E42 | The rules cannot ask a model anything: when an animation ends, or where its hand is to put a sword in it | Rules never read a model, so that a game plays the same without it | Medium | 0.3 |
-| E43 | The pose of every entity is computed again for each picture, also of those that the camera does not see: 6 to 11 microseconds for 60 bones in one core of a server, so 1,000 characters take about 10 ms | It is on the drawing thread, so it does not delay the rules | Medium | 0.3 |
+| E50 | The pose of every entity is computed again for each picture, also of those that the camera does not see: 6 to 11 microseconds for 60 bones in one core of a server, so 1,000 characters take about 10 ms | It is on the drawing thread, so it does not delay the rules | Medium | 0.3 |
 | E39 | Sprites have no half transparent pixels, and in pixel art the edges of a 3D model or a shape that moves change from one picture to the next | Only flat images are moved to a whole pixel | Low | When a game needs it |
 | E40 | A palette of 256 colours compares each pixel with all of them: 58 thousand pixels at 320 x 180, a million at the largest size | It is one short pass; not measured on a phone | Low | 0.3 |
 | E43 | The volumes of music and effects are chosen when the game starts, not during it | There is no menu yet to change them in | Low | 0.3 |
