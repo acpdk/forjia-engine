@@ -11,7 +11,7 @@ use crate::view::{Stage, Views};
 use crate::{Art, Frame, PlacedEffect, RenderError};
 
 const VERTICES: u32 = 4;
-const BYTES_PER_PARTICLE: u64 = 36;
+const BYTES_PER_PARTICLE: u64 = 64;
 /// Most particles of one picture.
 pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 
@@ -19,6 +19,7 @@ pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 /// each particle is depends only on the tick.
 pub(crate) struct Particles {
     pipeline: wgpu::RenderPipeline,
+    depths: wgpu::BindGroupLayout,
     effects: BTreeMap<String, Effect>,
 }
 
@@ -37,11 +38,29 @@ struct Particle {
     size: f32,
     color: [f32; 4],
     hides: f32,
+    /// Where its noise is, the part of its life that has passed, how ragged it is and 1 when light
+    /// falls on it.
+    look: [f32; 4],
+    /// Its way, as long as the times that it is longer than wide, less 1.
+    stretch: Vec3,
 }
 
 impl Particles {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
-        Self { pipeline: create_pipeline(device, views), effects: BTreeMap::new() }
+        let depths = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("particles"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        Self { pipeline: create_pipeline(device, views, &depths), depths, effects: BTreeMap::new() }
     }
 
     pub(crate) fn load(&mut self, art: &Art) {
@@ -82,10 +101,26 @@ impl Particles {
         Prepared { places, count: u32::try_from(particles.len()).unwrap_or(u32::MAX), effects }
     }
 
-    /// The first group of bindings is already there. Particles cast no shadow.
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &Prepared) {
-        if prepared.count > 0 {
+    /// The first group of bindings is already there. `depth` is that of the pass, which does not
+    /// write it. Particles cast no shadow.
+    pub(crate) fn draw(
+        &self,
+        device: &wgpu::Device,
+        pass: &mut wgpu::RenderPass<'_>,
+        prepared: &Prepared,
+        depth: &wgpu::TextureView,
+    ) {
+        if !prepared.is_empty() {
+            let depth = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("particles"),
+                layout: &self.depths,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                }],
+            });
             pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(1, &depth, &[]);
             pass.set_vertex_buffer(0, prepared.places.slice(..));
             pass.draw(0..VERTICES, 0..prepared.count);
         }
@@ -93,6 +128,10 @@ impl Particles {
 }
 
 impl Prepared {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
     /// Whether some may be seen.
     pub(crate) fn are_seen(&self, sight: &Sight) -> bool {
         self.effects.iter().any(|(ball, _)| sight.sees(*ball))
@@ -110,7 +149,8 @@ impl Prepared {
 fn ball_around(particles: &[Particle]) -> Option<Ball> {
     let first = particles.first()?.centre;
     let corners = particles.iter().fold((first, first), |(low, high), it| {
-        (low.min(it.centre - it.size), high.max(it.centre + it.size))
+        let reach = it.size * (1.0 + it.stretch.length());
+        (low.min(it.centre - reach), high.max(it.centre + reach))
     });
     let (low, high) = corners;
     Some(Ball { middle: (low + high) / 2.0, radius: low.distance(high) / 2.0 })
@@ -119,7 +159,12 @@ fn ball_around(particles: &[Particle]) -> Option<Ball> {
 impl Particle {
     fn fields(&self) -> impl Iterator<Item = f32> {
         let place = self.centre.extend(self.size).to_array();
-        place.into_iter().chain(self.color).chain([self.hides])
+        place
+            .into_iter()
+            .chain(self.color)
+            .chain([self.hides])
+            .chain(self.look)
+            .chain(self.stretch.to_array())
     }
 }
 
@@ -146,8 +191,10 @@ fn particle(effect: &Effect, placed: &PlacedEffect, index: u32, seconds: f64) ->
     let aside = (1.0 - up * up).max(0.0).sqrt();
     let way = Quat::from_rotation_arc(Vec3::Y, straight) * Vec3::new(cos * aside, up, sin * aside);
     let [slowest, fastest] = effect.speed;
-    let moved = turn * way * mix(slowest, fastest, random.next()) * age;
-    let fallen = Vec3::from(effect.gravity) * age * age / 2.0;
+    let start = turn * way * mix(slowest, fastest, random.next());
+    let gravity = Vec3::from(effect.gravity);
+    let (moved, fallen) = (start * age, gravity * age * age / 2.0);
+    let going = (start + gravity * age).normalize_or_zero();
 
     let between = |[first, last]: [f32; 2]| mix(first, last, part);
     let [first, last] = effect.color.map(Vec3::from);
@@ -157,6 +204,8 @@ fn particle(effect: &Effect, placed: &PlacedEffect, index: u32, seconds: f64) ->
         size: between(effect.size),
         color: color.extend(between(effect.opacity)).to_array(),
         hides: if effect.adds_light { 0.0 } else { 1.0 },
+        stretch: going * (effect.stretch - 1.0),
+        look: [random.next(), part, effect.ragged, if effect.lit { 1.0 } else { 0.0 }],
     })
 }
 
@@ -188,11 +237,15 @@ impl Random {
     }
 }
 
-fn create_pipeline(device: &wgpu::Device, views: &Views) -> wgpu::RenderPipeline {
+fn create_pipeline(
+    device: &wgpu::Device,
+    views: &Views,
+    depths: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
     let shader = Stage::compile(device, "particles", include_str!("particle.wgsl"));
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("particles"),
-        bind_group_layouts: &[Some(&views.layout)],
+        bind_group_layouts: &[Some(&views.layout), Some(depths)],
         immediate_size: 0,
     });
     let stage = Stage::Picture;
@@ -207,7 +260,7 @@ fn create_pipeline(device: &wgpu::Device, views: &Views) -> wgpu::RenderPipeline
                 array_stride: BYTES_PER_PARTICLE,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32
+                    0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32, 4 => Float32x4, 5 => Float32x3
                 ],
             })],
         },
@@ -248,6 +301,9 @@ mod tests {
             color: [[1.0; 3], [0.0; 3]],
             opacity: [1.0, 0.0],
             adds_light: false,
+            ragged: 0.0,
+            stretch: 1.0,
+            lit: false,
         }
     }
 

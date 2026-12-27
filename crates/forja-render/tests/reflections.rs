@@ -40,6 +40,9 @@ fn mirror() -> Renderer {
         color: [[1.0, 0.0, 0.0]; 2],
         opacity: [1.0; 2],
         adds_light: false,
+        ragged: 0.0,
+        stretch: 1.0,
+        lit: false,
     };
     let effects = [("spot".to_string(), spot)].into();
     renderer.load(&Art { models, effects, ..Art::default() }).unwrap();
