@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod air;
 mod bindings;
 mod diagnostic;
 mod forces;
@@ -17,6 +18,7 @@ mod sun;
 mod touch;
 mod unique;
 
+pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use forces::Forces;

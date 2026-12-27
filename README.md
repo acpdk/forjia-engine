@@ -78,6 +78,20 @@ A scene names its models and an entity uses one by its name:
 - There is nothing to adjust: the engine fits the shadows to what the camera sees.
 - Rules may move `world.sun`, for a day that passes.
 
+```json
+"fog": {"visibility": 80, "height": 6, "color": [0.5, 0.6, 0.75]},
+"look": {"exposure": 1.1, "glow": 0.05}
+```
+
+- `fog` hides what is far: at `visibility` metres almost nothing is seen. Without `color` it has the
+  one of `background`, and far things disappear in it. With `height` it stays near the ground (`y` = 0)
+  and gets thinner upwards. It does not cover the background, which has no distance.
+- `look` treats light as a camera does: `exposure` makes everything brighter or darker, `glow` spreads
+  light around bright things, and what is brighter than white keeps its shape and colour. The sun and
+  what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
+  which is what pixel art usually wants.
+- Rules may change `world.fog` and `world.look` too.
+
 ## Pixel art
 
 A scene becomes pixel art with `pixels`, the size of a small picture. Everything is drawn there, 3D

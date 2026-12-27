@@ -5,6 +5,7 @@
 
 mod art;
 mod error;
+mod finish;
 mod frame;
 mod grid;
 mod items;

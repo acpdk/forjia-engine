@@ -1,4 +1,4 @@
-use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection, Shape, Sprite, Sun};
+use forja_schema::{Camera, FAR_METRES, Fog, Look, NEAR_METRES, Projection, Shape, Sprite, Sun};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
 
@@ -11,6 +11,10 @@ pub struct Frame {
     pub camera: Camera,
     /// The light.
     pub sun: Sun,
+    /// The air.
+    pub fog: Option<Fog>,
+    /// How the light becomes a picture.
+    pub look: Option<Look>,
     /// Everything to draw as a shape.
     pub items: Vec<Item>,
     /// Everything to draw as a model.
@@ -83,6 +87,8 @@ impl Frame {
             background,
             camera,
             sun: Sun::default(),
+            fog: None,
+            look: None,
             items: Vec::new(),
             models: Vec::new(),
             sprites: Vec::new(),

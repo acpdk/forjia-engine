@@ -307,7 +307,9 @@ mod tests {
     /// Runs a command of `game` with `scene.json`, `inputs.json` and `files` in a folder.
     #[allow(clippy::disallowed_methods)]
     fn answer<G: Game>(game: &G, scene: &str, files: &[(&str, &[u8])], tail: &[&str]) -> Answer {
-        let folder = format!("forja-cli-{}-{}", std::process::id(), tail[0]);
+        // Tests run at the same time, each in its thread.
+        let test = std::thread::current().name().unwrap().replace("::", "-");
+        let folder = format!("forja-cli-{}-{test}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir_all(&folder).unwrap();
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
@@ -401,6 +403,33 @@ mod tests {
             let pixel = |x: usize, y: usize| rgba[(y * 32 + x) * 4..][..3].to_vec();
             let found = [pixel(16, 14), pixel(14, 14), pixel(15, 17), pixel(17, 17)];
             assert_eq!(found, [hero, blue, blue, black], "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn capture_shows_the_fog_and_the_look_of_the_scene() {
+        let scene = |extra: &str| {
+            format!(
+                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], {extra},
+                "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
+                           "projection": {{"kind": "orthographic", "height": 2}}}},
+                "entities": [{{"id": "hero", "position": [0, 0, 0], "size": [9, 9, 1],
+                              "color": [0, 0, 0]}}]}}"#
+            )
+        };
+        for (extra, expected) in [
+            (r#""fog": {"visibility": 1000}"#, 29..34),
+            (r#""fog": {"visibility": 0.5}"#, 255..256),
+            (r#""fog": {"visibility": 0.5}, "look": {"exposure": 0}"#, 0..1),
+        ] {
+            let options = ["capture", "--width", "8", "--height", "8", "--tick", "1"];
+            let answer = answer(&Jumper, &scene(extra), &[], &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            assert!(expected.contains(&u32::from(rgba[0])), "{extra}: {}", rgba[0]);
         }
     }
 }

@@ -278,6 +278,8 @@ mod tests {
             models: Default::default(),
             pixels: None,
             sun: None,
+            fog: None,
+            look: None,
             sheets: Default::default(),
             maps: Default::default(),
             physics: None,

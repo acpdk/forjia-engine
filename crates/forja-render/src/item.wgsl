@@ -41,7 +41,8 @@ fn vertex(
 
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4f {
-    return vec4f(in.color * (view.ambient.rgb + sun_on(in.world, normalize(in.normal))), 1);
+    let light = view.ambient.rgb + sun_on(in.world, normalize(in.normal));
+    return vec4f(through_fog(in.color * light, in.world), 1);
 }
 
 fn cuboid(index: u32, size: vec3f) -> Surface {

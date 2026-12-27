@@ -1,11 +1,12 @@
 use std::cell::OnceCell;
 
-use forja_schema::{Camera, Sun};
+use forja_schema::Camera;
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::Frame;
 use crate::frame::{eye_of, to_bytes, view_projection};
-use crate::painter::{COLOR, DEPTH};
+use crate::painter::{DEPTH, LIGHT};
 use crate::shadows::{MAPS, SIDE, ShadowMap};
 
 /// What is drawn: the picture, or what the sun sees.
@@ -58,7 +59,7 @@ impl Stage {
         let write_mask = wgpu::ColorWrites::ALL;
         match self {
             Self::Picture => {
-                vec![Some(wgpu::ColorTargetState { format: COLOR, blend, write_mask })]
+                vec![Some(wgpu::ColorTargetState { format: LIGHT, blend, write_mask })]
             }
             Self::Shadows => Vec::new(),
         }
@@ -125,16 +126,17 @@ impl Views {
         self.shadows.get_or_init(|| create_map(device, SIDE.saturating_mul(2)))
     }
 
-    /// With `has_grid`, images are moved to a whole pixel.
+    /// `camera` is the one of `frame`, maybe moved. With `has_grid`, images are moved to a whole
+    /// pixel.
     pub(crate) fn prepare(
         &self,
         device: &wgpu::Device,
         (camera, aspect, has_grid): (&Camera, f32, bool),
-        sun: &Sun,
+        frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
     ) -> Prepared {
         let bytes = |matrix: Mat4, has_grid, maps: &[ShadowMap]| {
-            view_bytes(matrix, eye_of(camera), has_grid, sun, maps)
+            view_bytes(matrix, camera, has_grid, frame, maps)
         };
         let shadows = maps.map_or(&self.no_shadows, |_| self.shadows(device));
         let maps = maps.map_or(&[][..], |maps| &maps[..]);
@@ -172,18 +174,26 @@ impl Views {
     }
 }
 
+/// Fog that leaves 5 % of what is behind it, as the exponent of e.
+const NEARLY_HIDDEN: f32 = 3.0;
+
 /// The shader's `View`.
 fn view_bytes(
     matrix: Mat4,
-    eye: [f32; 4],
+    camera: &Camera,
     has_grid: bool,
-    sun: &Sun,
+    Frame { sun, fog, background, .. }: &Frame,
     maps: &[ShadowMap],
 ) -> Vec<u8> {
     let direction = Vec3::from(sun.direction).normalize_or_zero();
     let (color, ambient) = (Vec3::from(sun.color), Vec3::from(sun.ambient));
     let mut numbers = matrix.to_cols_array().to_vec();
-    numbers.extend(eye);
+    numbers.extend(eye_of(camera));
+    let thickness = fog.as_ref().map_or(0.0, |fog| NEARLY_HIDDEN / fog.visibility);
+    let thinning = fog.as_ref().and_then(|fog| fog.height).map_or(0.0, f32::recip);
+    let fog_color = fog.as_ref().and_then(|fog| fog.color).unwrap_or(*background);
+    numbers.extend(Vec3::from(camera.position).extend(thickness).to_array());
+    numbers.extend(Vec3::from(fog_color).extend(thinning).to_array());
     numbers.extend(direction.extend(f32::from(u8::from(has_grid))).to_array());
     numbers.extend(color.extend(maps.len() as f32).to_array());
     numbers.extend(ambient.extend(0.0).to_array());

@@ -52,6 +52,8 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         entities,
         pixels: None,
         sun: None,
+        fog: None,
+        look: None,
         sheets: Default::default(),
         maps: Default::default(),
     };
@@ -524,7 +526,7 @@ fn pile(space: Space) -> Scene {
 
 /// Changes only when the physics or Rapier change. Equal in development and final builds.
 const PILES: [(Space, u64); 2] =
-    [(Space::Flat, 0x9018_0f4d_3e76_4b9f), (Space::Full, 0x4782_c488_7415_28d8)];
+    [(Space::Flat, 0x848b_de41_4fdd_3d37), (Space::Full, 0xc2f0_f592_5cce_3ba8)];
 
 #[test]
 fn a_pile_falls_the_same_way_every_time() {

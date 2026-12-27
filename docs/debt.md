@@ -39,5 +39,7 @@
 | E37 | The tiles of a map do not collide: the physics see its entity as one box | The physics have boxes, balls and capsules only; rules can read the tiles | Medium | 0.3 |
 | E38 | The only light of a scene is the sun: there are no lamps, and more than one light is not possible | The sun covers the levels there are | Medium | 0.3 |
 | E41 | The shadow of something much closer to the sun than what receives it is as sharp as a near one, and its edge has steps when the camera is very close | The maps have 1024 pixels a side, which fits in phones | Low | 0.3 |
+| E42 | The fog has one colour: the sun does not light it, it makes no rays of light, and the background is not covered. Smooth changes of colour show faint bands | One exact sum for each pixel, with no more passes; the grid of cells is in the advanced level | Low | 0.3 |
+| E47 | Every picture asks the graphics card for its textures again, and the glow adds up to 11 small passes; not measured on a phone | The driver reuses the memory, and there is no phone to measure | Medium | 0.3 |
 | E39 | Sprites have no half transparent pixels, and in pixel art the edges of a 3D model or a shape that moves change from one picture to the next | Only flat images are moved to a whole pixel | Low | When a game needs it |
 | E40 | A palette of 256 colours compares each pixel with all of them: 58 thousand pixels at 320 x 180, a million at the largest size | It is one short pass; not measured on a phone | Low | 0.3 |
