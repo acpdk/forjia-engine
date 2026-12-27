@@ -79,6 +79,8 @@ impl Control {
             }
             "wheel" | "joystick" => numbered_shape(part)?,
             // Which areas exist is checked with the bindings that define them.
+            // `touch:-move.x` is a side of a stick, for `Hold` to read.
+            "touch" if part.starts_with(['-', '+']) => return None,
             "touch" if part.ends_with(".x") || part.ends_with(".y") => Shape::Analog,
             "touch" if !part.is_empty() => Shape::Switch,
             _ => return None,
@@ -180,6 +182,7 @@ mod tests {
             "wheel:hat_0_north",
             "wheel:axis_0_up",
             "touch:",
+            "touch:-move.x",
         ] {
             assert_eq!(Control::parse(name), None, "{name}");
         }

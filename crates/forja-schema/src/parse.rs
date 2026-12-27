@@ -445,12 +445,16 @@ mod tests {
         );
         let unused = json!({"move": stick, "fire": jump});
         assert_eq!(read("key:a", unused), one("unused_touch_area", "touch.fire"));
+        let only_x = json!({"format": 1, "actions": {"jump": ["touch:-move.x"]}, "axes": {"steer": [{"source": "touch:move.x"}]}, "touch": {"move": stick}});
+        assert!(parse_bindings(&only_x.to_string(), &controls()).is_ok());
         for (offset, radius) in [(0.1, 0.2), (0.9, 0.2), (0.3, 0.01), (0.3, -1.0), (0.3, 0.6)] {
             let touch = json!({"move": area("stick", offset, radius)});
             assert_eq!(read("key:a", touch), one("bad_touch_area", "touch.move"));
         }
         let named = json!({"move": stick, "a.x": jump});
         assert_eq!(read("touch:a.x", named), one("bad_touch_name", "touch.a.x"));
+        let unnamed = json!({"move": stick, "": jump});
+        assert_eq!(read("touch:", unnamed), one("bad_touch_name", "touch."));
         let many: serde_json::Map<_, _> =
             (0..=MAX_TOUCH_AREAS).map(|it| (it.to_string(), jump.clone())).collect();
         assert_eq!(read("key:a", many.into()), one("too_many_touch_areas", "touch"));

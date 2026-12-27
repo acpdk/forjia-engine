@@ -18,11 +18,9 @@ use crate::{Control, ControlState, Speakers, SurfaceHandle, TouchPad};
 
 /// Set before SDL starts. The user can still change any of SDL's settings with an environment
 /// variable of the same name, such as `SDL_JOYSTICK_WHEEL_DEVICES`.
-const SETTINGS: [(&str, &str); 2] = [
+const SETTINGS: [(&str, &str); 1] = [
     // Windows gives keys straight from the keyboard instead of through its message queue.
     ("SDL_WINDOWS_RAW_KEYBOARD", "1"),
-    // A finger is only a finger, so that moving a stick does not also press `mouse:left`.
-    ("SDL_TOUCH_MOUSE_EVENTS", "0"),
 ];
 
 /// SDL refused to start or to open something.
@@ -138,6 +136,9 @@ impl Platform {
 
     /// Puts these buttons and sticks on the touch screens. Until then a finger does nothing.
     pub fn use_touch(&mut self, touch: TouchPad) {
+        // SDL also makes a finger move the mouse. A game with its own areas would then press
+        // `mouse:left` with every stick; one without them can still be tapped.
+        sdl3::hint::set("SDL_TOUCH_MOUSE_EVENTS", if touch.is_empty() { "1" } else { "0" });
         self.touch.lift_all(&mut self.controls);
         self.touch = touch;
     }

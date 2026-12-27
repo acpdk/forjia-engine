@@ -18,7 +18,7 @@ pub struct TouchPad {
     fingers: BTreeMap<FingerId, usize>,
 }
 
-/// The part of the window free of notches and rounded corners, in shares of the window.
+/// The window and its part free of notches and rounded corners, in the same unit.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Screen {
     pub(crate) size: [f32; 2],
@@ -33,6 +33,10 @@ impl TouchPad {
             (area.clone(), controls)
         });
         Self { areas: areas.collect(), fingers: BTreeMap::new() }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.areas.is_empty()
     }
 
     /// A finger lands at `at`, in shares of the window.
@@ -51,16 +55,22 @@ impl TouchPad {
             .areas
             .iter()
             .enumerate()
-            .map(|(index, (area, _))| (index, area, distance(area)))
-            .filter(|(index, area, distance)| {
+            .map(|(index, (area, controls))| (index, area, controls, distance(area)))
+            .filter(|(index, area, _, distance)| {
                 // A second finger on a stick would fight with the first.
                 let is_taken = self.fingers.values().any(|it| it == index);
                 *distance <= 1.0 && !(is_taken && area.kind == TouchKind::Stick)
             })
-            .min_by(|a, b| a.2.total_cmp(&b.2));
-        if let Some((index, ..)) = nearest {
-            self.fingers.insert(finger, index);
-            self.slide(finger, at, screen, state);
+            .min_by(|a, b| a.3.total_cmp(&b.3));
+        let Some((index, area, controls, _)) = nearest else { return };
+        self.fingers.insert(finger, index);
+        match area.kind {
+            TouchKind::Button => {
+                for control in controls {
+                    state.press(TOUCH, control.clone(), true);
+                }
+            }
+            TouchKind::Stick => self.slide(finger, at, screen, state),
         }
     }
 
@@ -76,18 +86,12 @@ impl TouchPad {
         else {
             return;
         };
-        match area.kind {
-            TouchKind::Button => {
-                for control in controls {
-                    state.press(TOUCH, control.clone(), true);
-                }
-            }
-            TouchKind::Stick => {
-                let [x, y] = screen.radii_to(area, at);
-                let beyond = length(x, y).max(1.0);
-                for (control, value) in controls.iter().zip([x / beyond, y / beyond]) {
-                    state.place(TOUCH, control.clone(), value);
-                }
+        // Only landing presses a button: pressing again would hold it one tick after it is let go.
+        if area.kind == TouchKind::Stick {
+            let [x, y] = screen.radii_to(area, at);
+            let beyond = length(x, y).max(1.0);
+            for (control, value) in controls.iter().zip([x / beyond, y / beyond]) {
+                state.place(TOUCH, control.clone(), value);
             }
         }
     }
@@ -122,7 +126,7 @@ impl Screen {
     /// How far a point is from the centre of an area, in radii: to the right and down.
     fn radii_to(self, area: &TouchArea, at: [f32; 2]) -> [f32; 2] {
         let [safe_width, safe_height] = self.safe_size;
-        let shorter = safe_width.min(safe_height).max(f32::MIN_POSITIVE);
+        let shorter = safe_width.min(safe_height).max(1.0);
         let is_right = matches!(area.corner, Corner::TopRight | Corner::BottomRight);
         let is_bottom = matches!(area.corner, Corner::BottomLeft | Corner::BottomRight);
         let along = |at: f32, size: f32, from: f32, safe: f32, is_far: bool, offset: f32| {

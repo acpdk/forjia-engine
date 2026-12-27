@@ -139,6 +139,10 @@ fn virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held() 
     assert_eq!(pushed(&mut platform), None);
     touch(SDL_EVENT_FINGER_DOWN, 0.5, 0.7);
     assert!(pushed(&mut platform).is_some());
+    touch(SDL_EVENT_FINGER_CANCELED, 0.5, 0.7);
+    assert_eq!(pushed(&mut platform), None);
+    touch(SDL_EVENT_FINGER_DOWN, 0.5, 0.7);
+    assert!(pushed(&mut platform).is_some());
     events.push_event(focus_lost()).unwrap();
     assert_eq!(pushed(&mut platform), None, "it stays held when another window is in use");
 

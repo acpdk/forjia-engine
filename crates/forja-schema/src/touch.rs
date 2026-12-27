@@ -13,7 +13,9 @@ pub const MIN_TOUCH_RADIUS: f32 = 0.06;
 /// A round area of a touch screen that works as a button or a stick. It keeps its size and its
 /// distance to a corner whatever the shape of the screen, and avoids notches and rounded corners.
 ///
-/// Distances are shares of the shorter side of the screen, so 0.5 is half of it.
+/// Distances are shares of the shorter side of the screen, so 0.5 is half of it. On an upright
+/// phone the left and right corners are 1 apart. Where areas overlap, a finger takes the one whose
+/// centre is nearest, counted in radii.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TouchArea {
@@ -24,6 +26,7 @@ pub struct TouchArea {
     /// Distance from the corner to its centre: across, then up or down. At least `radius`.
     pub offset: [f32; 2],
     /// Its radius, from 0.06. A stick reaches its end there.
+    #[schemars(range(min = MIN_TOUCH_RADIUS, max = 0.5))]
     pub radius: f32,
 }
 
@@ -63,7 +66,7 @@ impl TouchArea {
     fn validate(&self, path: &str, found: &mut Vec<Diagnostic>) {
         // The far edge fits too: the screen is at least as long as its shorter side.
         let fits = |offset: &f32| (self.radius..=1.0 - self.radius).contains(offset);
-        if self.radius.is_nan() || self.radius < MIN_TOUCH_RADIUS || !self.offset.iter().all(fits) {
+        if self.radius < MIN_TOUCH_RADIUS || !self.offset.iter().all(fits) {
             found.push(Diagnostic::new(
                 "bad_touch_area",
                 path,
@@ -103,17 +106,16 @@ pub(crate) fn check_touch(
             ));
         }
         area.validate(&path, found);
-        for control in area.kind.controls(name) {
-            // `touch:-move.x` holds an action with one side of the stick.
-            let is_used = used.iter().any(|(_, it)| touch_part(it) == Some(&control));
-            if !is_used {
-                found.push(Diagnostic::new(
-                    "unused_touch_area",
-                    &path,
-                    format!("nothing is bound to `touch:{control}`"),
-                    "Bind it to an action or an axis, or remove the area.",
-                ));
-            }
+        // A stick may use only one of its two axes, such as to steer.
+        let controls = area.kind.controls(name);
+        let is_used = |control| used.iter().any(|(_, it)| touch_part(it) == Some(control));
+        if !controls.iter().any(|it| is_used(it.as_str())) {
+            found.push(Diagnostic::new(
+                "unused_touch_area",
+                &path,
+                format!("nothing is bound to `touch:{}`", controls.join("` or `touch:")),
+                "Bind it to an action or an axis, or remove the area.",
+            ));
         }
     }
     let known: Vec<_> = areas.iter().flat_map(|(name, area)| area.kind.controls(name)).collect();
