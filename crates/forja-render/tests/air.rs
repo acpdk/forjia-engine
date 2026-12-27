@@ -201,7 +201,9 @@ fn a_look_smooths_edges_and_keeps_the_rest() {
         let image = draw_with(art, &frame, SIDE);
         let inside = pixel(&image, SIDE / 2, SIDE / 2);
         let outside = pixel(&image, 2, 2);
-        let between = image.rgba.chunks(4).filter(|it| it[0] != inside[0] && it[0] != 0).count();
+        // One byte more or less is how a colour between two bytes is shown.
+        let is_between = |it: &&[u8]| it[0].abs_diff(inside[0]) > 1 && it[0] != 0;
+        let between = image.rgba.chunks(4).filter(is_between).count();
         (inside, outside, between)
     };
     let (inside, outside, between) = shades(false, &Art::default());
@@ -236,4 +238,26 @@ fn a_smooth_edge_covers_as_much_as_the_real_one() {
     };
     let (rough, smooth) = (error(column_sums(false)), error(column_sums(true)));
     assert!(rough > 0.4 && smooth < 0.25, "{rough} {smooth}");
+}
+
+#[test]
+fn a_look_shows_smooth_changes_of_colour_without_bands() {
+    // A wall that goes away to one side, a little more covered by the fog in each column.
+    let mut wall = wall([0.0, 0.0, -20.0], 9.0);
+    wall.rotation = Quat::from_rotation_y(0.6).to_array();
+    let mut frame = ahead(vec![wall], [0.3; 3]);
+    frame.fog = Some(Fog { visibility: 100.0, color: Some([0.0; 3]), height: None });
+    // The largest step between the mean colours of a column and of the next.
+    let largest_step = |frame: &Frame| {
+        let image = draw_with(&Art::default(), frame, SIDE);
+        let mean = |x| {
+            let sum: u32 = (0..SIDE).map(|y| u32::from(pixel(&image, x, y)[1])).sum();
+            sum as f32 / SIDE as f32
+        };
+        (1..SIDE).map(|x| (mean(x) - mean(x - 1)).abs()).fold(0.0, f32::max)
+    };
+    assert_eq!(largest_step(&frame), 1.0);
+    frame.look = Some(Look { exposure: 1.0, glow: 0.0, smooth_edges: false, contact_shade: false });
+    let step = largest_step(&frame);
+    assert!(step < 0.5, "{step}");
 }
