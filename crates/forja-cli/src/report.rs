@@ -74,7 +74,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.effects.push(PlacedEffect { emitter, item, seed });
         }
         if let Some(model) = body.model.clone() {
-            frame.models.push(PlacedModel { model, item });
+            frame.models.push(PlacedModel { model, animation: body.animation.clone(), item });
         } else if let Some(sprite) = body.sprite.clone() {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {

@@ -406,6 +406,65 @@ mod tests {
         }
     }
 
+    /// Makes the model of `hero` bend from the second tick, 1 tick a second.
+    struct Bender;
+
+    impl Game for Bender {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+        const TICKS_PER_SECOND: u32 = 1;
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            let tick = world.tick();
+            let animation = world.bodies.get_mut("hero").and_then(|body| body.animation.as_mut());
+            if let Some(animation) = animation.filter(|_| tick >= 2) {
+                animation.play_once("arm_bend", tick);
+            }
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    fn check_lists_the_animations_and_capture_shows_the_one_the_rules_play() {
+        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 4}},
+            "models": {"arm": "arm.glb"},
+            "entities": [{"id": "hero", "position": [0, 0, 0], "size": [2, 2, 1],
+                          "color": [1, 1, 1], "model": "arm",
+                          "animation": {"name": "arm_slide", "speed": 0, "fade": 0}}]}"#;
+        let model = crate::common::arm().finish();
+        let files = [("arm.glb", &model[..])];
+        let found = answer(&Bender, scene, &files, &["check"]).json;
+        assert_eq!(
+            found["data"]["models"]["arm"]["animations"],
+            serde_json::json!({"arm_bend": 1.0, "arm_slide": 1.0}),
+            "{found}"
+        );
+        let wrong = scene.replace("arm_slide", "fly");
+        let found = answer(&Bender, &wrong, &files, &["check"]).json;
+        let found = &found["data"]["diagnostics"][0];
+        assert_eq!(found["path"], "entities[0].animation.name");
+        assert!(found["message"].as_str().unwrap().contains("arm_bend, arm_slide"), "{found}");
+        for (tick, is_bent) in [("1", false), ("2", false), ("3", true)] {
+            let options = ["capture", "--width", "100", "--height", "100", "--tick", tick];
+            let picture = answer(&Bender, scene, &files, &options).picture;
+            let mut reader = png::Decoder::new(std::io::Cursor::new(picture)).read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
+            assert_eq!([is_white(50, 30), is_white(30, 50)], [!is_bent, is_bent], "{tick}");
+        }
+    }
+
     #[test]
     fn capture_shows_what_is_around_the_things_of_the_scene() {
         let scene = |extra: &str, of_hero: &str| {

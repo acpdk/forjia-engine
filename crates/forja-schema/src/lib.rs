@@ -10,6 +10,7 @@ mod effects;
 mod forces;
 mod input;
 mod lamp;
+mod movement;
 mod parse;
 mod physics;
 mod scene;
@@ -32,6 +33,7 @@ pub use input::{
     PHYSICS_WORK,
 };
 pub use lamp::Lamp;
+pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene, parse_sounds};
 pub use physics::{
     EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY, MAX_OVERLAPS,

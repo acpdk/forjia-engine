@@ -63,6 +63,23 @@ pub(crate) fn read_indices(
     elements(source, accessor)?.map(read).collect()
 }
 
+/// Reads the four bones that each of the `count` corners follows.
+pub(crate) fn read_bones(
+    source: &Source,
+    accessor: &Accessor<'_>,
+    count: usize,
+) -> Result<Vec<[u16; 4]>, AssetError> {
+    let is_right = accessor.count() == count && accessor.dimensions() == Dimensions::Vec4;
+    let read = |bytes: &[u8]| match (accessor.data_type(), bytes) {
+        (DataType::U8, &[a, b, c, d]) if is_right => Ok([a, b, c, d].map(u16::from)),
+        (DataType::U16, &[a, b, c, d, e, f, g, h]) if is_right => {
+            Ok([[a, b], [c, d], [e, f], [g, h]].map(u16::from_le_bytes))
+        }
+        _ => Err(AssetError::broken("the bones of its corners have the wrong type")),
+    };
+    elements(source, accessor)?.map(read).collect()
+}
+
 /// The bytes of each element, checked to be inside the file.
 fn elements<'a>(
     source: &'a Source,

@@ -3,7 +3,8 @@ use std::io;
 
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
-    Camera, Emitter, Entity, EntityPhysics, Fog, Lamp, Look, Scene, Shape, Sky, Sprite, Sun,
+    Camera, Emitter, Entity, EntityPhysics, Fog, Lamp, Look, ModelAnimation, Scene, Shape, Sky,
+    Sprite, Sun,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -61,6 +62,9 @@ pub struct Body {
     pub color: [f32; 3],
     /// Name of the model to draw instead of the shape, from the scene. The rules may change it.
     pub model: Option<String>,
+    /// The animation that the model plays; without it the model is at rest.
+    /// [`ModelAnimation::play`] changes it.
+    pub animation: Option<ModelAnimation>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
     /// Name of the tile map to draw instead of the shape, from the scene.
@@ -247,6 +251,7 @@ impl Default for Body {
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             model: None,
+            animation: None,
             sprite: None,
             map: None,
             emitter: None,
@@ -267,6 +272,7 @@ impl From<&Entity> for Body {
             size: entity.size.into(),
             color: entity.color,
             model: entity.model.clone(),
+            animation: entity.animation.clone(),
             sprite: entity.sprite.clone(),
             map: entity.map.clone(),
             emitter: entity.emitter.clone(),
@@ -340,6 +346,7 @@ mod tests {
                 size: [1.0; 3],
                 color: [0.0; 3],
                 model: None,
+                animation: None,
                 sprite: None,
                 map: None,
                 emitter: None,

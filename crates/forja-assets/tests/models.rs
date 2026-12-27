@@ -7,6 +7,9 @@
     clippy::unwrap_used
 )]
 
+mod common;
+
+use common::{Dice, absurd, glb, pointers};
 use forja_assets::{Alpha, MAX_TEXTURE_SIDE, MAX_TRIANGLES, Model, Wrap};
 use glam::Vec3;
 use serde_json::{Value, json};
@@ -81,27 +84,6 @@ fn with_image(image: &[u8]) -> (Value, Vec<u8>) {
     document["bufferViews"][3]["byteLength"] = json!(image.len());
     document["buffers"][0]["byteLength"] = json!(data.len());
     (document, data)
-}
-
-fn glb(document: &Value, data: &[u8]) -> Vec<u8> {
-    let mut text = document.to_string().into_bytes();
-    text.resize(text.len().next_multiple_of(4), b' ');
-    let mut data = data.to_vec();
-    data.resize(data.len().next_multiple_of(4), 0);
-    let size = |bytes: usize| (bytes as u32).to_le_bytes();
-    let total = size(28 + text.len() + data.len());
-    let parts: [&[u8]; 9] = [
-        b"glTF",
-        &size(2),
-        &total,
-        &size(text.len()),
-        b"JSON",
-        &text,
-        &size(data.len()),
-        b"BIN\0",
-        &data,
-    ];
-    parts.concat()
 }
 
 fn load(document: &Value, data: &[u8]) -> Result<Model, String> {
@@ -415,18 +397,6 @@ fn numbers_beyond_their_range_are_limited() {
     assert!(material.emissive.iter().all(|it| it.is_finite()));
 }
 
-/// Numbers that always come out the same, so that a failure can be repeated.
-struct Dice(u64);
-
-impl Dice {
-    fn below(&mut self, limit: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % limit as u64) as usize
-    }
-}
-
 #[test]
 fn random_damage_never_panics() {
     let (document, data) = triangle();
@@ -443,45 +413,13 @@ fn random_damage_never_panics() {
     }
 }
 
-/// Every value of the description, one by one, becomes each of these.
 #[test]
 fn absurd_values_never_panic() {
-    fn pointers(value: &Value, at: &str, found: &mut Vec<String>) {
-        found.push(at.to_string());
-        let children: Vec<(String, &Value)> = match value {
-            Value::Object(fields) => fields.iter().map(|(k, v)| (k.clone(), v)).collect(),
-            Value::Array(items) => {
-                items.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect()
-            }
-            _ => Vec::new(),
-        };
-        for (key, child) in children {
-            pointers(child, &format!("{at}/{key}"), found);
-        }
-    }
     let (document, data) = triangle();
     let mut found = Vec::new();
     pointers(&document, "", &mut found);
-    let absurd = [
-        json!(0),
-        json!(-1),
-        json!(1),
-        json!(7),
-        json!(5121),
-        json!(5125),
-        json!(u32::MAX),
-        json!(u64::MAX),
-        json!(1e38),
-        json!(null),
-        json!([]),
-        json!({}),
-        json!(""),
-        json!("MAT4"),
-        json!("VEC4"),
-        json!("BLEND"),
-    ];
     for pointer in &found {
-        for value in &absurd {
+        for value in &absurd() {
             let mut document = document.clone();
             *document.pointer_mut(pointer).unwrap() = value.clone();
             drop(load(&document, &data));
@@ -515,14 +453,4 @@ fn corners_that_no_triangle_uses_do_not_count() {
     let primitive = document["meshes"][0]["primitives"][0].clone();
     document["meshes"][0]["primitives"] = vec![primitive; 2_000].into();
     assert_eq!(load(&document, &data).unwrap().triangles(), 2_000);
-}
-
-#[test]
-fn a_mesh_with_bones_is_not_moved_by_its_node() {
-    let (mut document, data) = triangle();
-    document["skins"] = json!([{"joints": [1]}]);
-    document["nodes"] = json!([{"mesh": 0, "skin": 0, "translation": [50, 0, 0]}, {}]);
-    let model = load(&document, &data).unwrap();
-    assert_eq!(model.bounds, [Vec3::ZERO, Vec3::new(2.0, 1.0, 0.0)]);
-    assert_eq!(model.ignored, ["bones"]);
 }

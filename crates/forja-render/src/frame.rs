@@ -1,5 +1,6 @@
 use forja_schema::{
-    Camera, Emitter, FAR_METRES, Fog, Lamp, Look, NEAR_METRES, Projection, Shape, Sky, Sprite, Sun,
+    Camera, Emitter, FAR_METRES, Fog, Lamp, Look, ModelAnimation, NEAR_METRES, Projection, Shape,
+    Sky, Sprite, Sun,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -75,11 +76,14 @@ pub struct PlacedEffect {
     pub seed: u64,
 }
 
-/// A model to draw, as large as fits in the size of an item without changing its proportions.
+/// A model to draw, as large as fits in the size of an item without changing its proportions. One
+/// with bones or animations takes the height of the item instead.
 #[derive(Clone, Debug)]
 pub struct PlacedModel {
     /// Its name when it was loaded. Without a model of that name the item is drawn.
     pub model: String,
+    /// What it plays. Without it, or when the model has no animation of that name, it is at rest.
+    pub animation: Option<ModelAnimation>,
     /// Where it goes. White leaves the colours of the model as they are.
     pub item: Item,
 }
@@ -131,9 +135,8 @@ impl Frame {
         }
     }
 
-    /// The box around each thing, whatever it is drawn as.
-    pub(crate) fn boxes(&self) -> Vec<Item> {
-        let models = self.models.iter().map(|it| it.item);
+    /// The box around each thing, whatever it is drawn as. `models` has those of the models.
+    pub(crate) fn boxes(&self, models: impl Iterator<Item = Item>) -> Vec<Item> {
         let sprites = self.sprites.iter().map(|it| it.item);
         let maps = self.maps.iter().map(|it| it.item);
         self.items.iter().copied().chain(models).chain(sprites).chain(maps).collect()

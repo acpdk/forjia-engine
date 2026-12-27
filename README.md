@@ -4,9 +4,9 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws boxes, balls, capsules, 3D models with textures and pixel art, moves
+**State: early.** It draws boxes, balls, capsules, 3D models with textures and animations, and pixel art, moves
 things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
-Its 3D models are not animated and it has no text yet, and ForjIA cannot use it yet. What comes next is in
+It has no text yet, and ForjIA cannot use it yet. What comes next is in
 [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
@@ -27,7 +27,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | Command | What it answers |
 |---|---|
 | `schema scene\|input\|bindings\|sounds` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
-| `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles and textures of each model, and a warning for each image whose pixels do not fit |
+| `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
@@ -58,12 +58,36 @@ A scene names its models and an entity uses one by its name:
 - `color` multiplies the colours of the model; `[1, 1, 1]` leaves them as they are.
 - Materials: base colour, metal and roughness, normals, occlusion, light of their own, and opaque, cut out
   or see-through surfaces. `check` lists in `ignored` what a model has and the engine does not draw, such
-  as animations.
+  as morph targets.
 - Limits of one model: a file of 256 MB, 2 million triangles with 2 million corners between
   them, and 256 textures of 8192 pixels a side that
   take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
   1 GB in the graphics card. One picture shows 50 million triangles at most, counting each entity.
 - Rules may change `body.model` during the game.
+
+### Animations
+
+A model plays the animations of its file, with bones or by moving whole parts such as a door or a
+propeller. `check` lists their names and seconds; a name such as `Armature|Walk` becomes
+`armature_walk`.
+
+```json
+{"id": "hero", "position": [0, 0.9, 0], "size": [0.6, 1.8, 0.6], "color": [1, 1, 1],
+ "model": "hero", "animation": {"name": "idle", "fade": 15}}
+```
+
+- `body.animation` holds it in the rules. `animation.play("walk", world.tick())` changes to another one,
+  `play_once` stays at its end, such as a fall, and `set_speed` changes how fast it goes without a jump.
+  Rules may call them in every tick. To play the same one again, write its `start`.
+- The old animation gives way to the new one little by little, in `fade` ticks: 15 unless it says
+  otherwise. 0 changes at once.
+- A model with bones or animations takes the **height** of the `size` of its entity, whatever its width:
+  with its arms held out a person is much wider than the body that collides.
+- Without `animation` the model is at rest, usually with its arms held out.
+- An animation only changes the picture. The physics do not see it, and one that walks away inside its
+  file leaves its entity behind: export it in place and let the rules move the entity.
+- Limits: 1024 bones or moving parts in a model, 4 bones for each corner, 4 million values in its
+  animations, and a million bones in one picture, counting each entity.
 
 ## Light and shadows
 

@@ -26,11 +26,14 @@ fn draw(material: Material, frame: &Frame) -> Image {
         normal: Vec3::Z,
         uv: [0.0; 2],
         color: [u16::MAX; 4],
+        bones: [0; 4],
+        weights: [0; 4],
     };
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
     let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
     let bounds = [Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0)];
-    let model = Model { meshes: vec![mesh], textures: Vec::new(), bounds, ignored: Vec::new() };
+    let model =
+        Model { meshes: vec![mesh], textures: Vec::new(), bounds, rig: None, ignored: Vec::new() };
     let mut renderer = Renderer::new().unwrap();
     let models = [("sheet".to_string(), model)].into();
     renderer.load(&Art { models, ..Art::default() }).unwrap();
@@ -53,7 +56,7 @@ fn sheet(material: Material, degrees: f32) -> [u8; 3] {
         size: [2.0; 3],
         color: [1.0; 3],
     };
-    frame.models = vec![PlacedModel { model: "sheet".to_string(), item }];
+    frame.models = vec![PlacedModel { model: "sheet".to_string(), item, animation: None }];
     pixel(&draw(material, &frame), SIDE / 2, SIDE / 2)
 }
 

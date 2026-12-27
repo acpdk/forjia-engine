@@ -242,6 +242,38 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_an_animation_is() {
+        let mut good = scene();
+        good["models"] = json!({"hero": "hero.glb"});
+        good["entities"][0]["model"] = json!("hero");
+        good["entities"][0]["animation"] = json!({"name": "walk"});
+        let read = parse_scene(&good.to_string()).unwrap();
+        assert_eq!(read.entities[0].animation.as_ref().unwrap().speed, 1.0);
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        for (field, value, code) in [
+            ("name", json!("Walk 1"), "bad_name"),
+            ("speed", json!(-1), "bad_animation"),
+            ("speed", json!(101), "bad_animation"),
+            ("offset", json!(-1), "bad_animation"),
+            ("fade", json!(2_000_000), "bad_animation"),
+        ] {
+            let mut scene = good.clone();
+            scene["entities"][0]["animation"][field] = value;
+            assert_eq!(codes(&scene), [(code, format!("entities[0].animation.{field}"))]);
+        }
+        let mut scene = good.clone();
+        scene["entities"][0]["animation"]["replaced"] = json!([]);
+        assert!(parse_scene(&scene.to_string()).is_err(), "only the game writes it");
+        good["entities"][0].as_object_mut().unwrap().remove("model");
+        let path = "entities[0].animation".to_string();
+        assert_eq!(codes(&good), [("animation_without_model", path)]);
+    }
+
+    #[test]
     fn says_where_each_mistake_of_an_effect_is() {
         let effect =
             json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [50, 0, 0]]});

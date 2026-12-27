@@ -59,7 +59,7 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Contact shade (done) | GTAO at half resolution [21] | Replaces part of the light that is not baked [1] |
 | Sky (done) | Three colours, and the sun, computed for each direction and width of reflection. The share that reaches the eye is the fit of Brian Karis for phones [20] | No textures to prepare, and the rules can change it in each tick |
 | Reflections | Surroundings drawn when the level loads, in octahedral maps | One pass instead of six [1] |
-| Animation | Bones, computed in the vertex shader | Works everywhere |
+| Animation (done) | Bones, computed in the vertex shader | Works everywhere |
 | Final image (done, except colour) | Bloom by mipmaps, exposure, one tone curve and colour, joined in one pass | Fewer trips to memory [1]. The glow halves the light up to 6 times with 13 samples and adds it back smoothed [17]. The curve is PBR Neutral, by Khronos, which keeps the colours that the agent wrote [18] |
 | Particles (done) | The place of each one is computed from the tick, a number of its entity and its own number | Nothing to keep or save: `capture` shows any tick, and it is the same everywhere. The rules never read them |
 | Simple fog (done) | Thicker with distance, and thinner upwards, computed exactly for each pixel | It needs no more passes; the fog of step 3 is lit |

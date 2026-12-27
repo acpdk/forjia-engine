@@ -112,12 +112,15 @@ fn fog_covers_models_and_sprites_too() {
         normal: Vec3::Z,
         uv: [0.0; 2],
         color: [u16::MAX; 4],
+        bones: [0; 4],
+        weights: [0; 4],
     };
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
     let material = Material { unlit: true, ..Material::default() };
     let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
     let bounds = [Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0)];
-    let model = Model { meshes: vec![mesh], textures: Vec::new(), bounds, ignored: Vec::new() };
+    let model =
+        Model { meshes: vec![mesh], textures: Vec::new(), bounds, rig: None, ignored: Vec::new() };
 
     let animation = Animation { cells: vec![0], ticks: 1, once: false };
     let sheet = Sheet {
@@ -135,7 +138,7 @@ fn fog_covers_models_and_sprites_too() {
     let sprite =
         Sprite { sheet: "a".to_string(), animation: "still".to_string(), start: 0, flipped: false };
 
-    frame.models = vec![PlacedModel { model: "a".to_string(), item }];
+    frame.models = vec![PlacedModel { model: "a".to_string(), animation: None, item }];
     let middle = SIDE / 2;
     assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "model");
     frame.models.clear();
