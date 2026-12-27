@@ -1,10 +1,12 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel|native|cross
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel|native|cross|crates
 set -eu
 cd "$(dirname "$0")/.."
 
 case "${1:-}" in
 fast)
+    python3 scripts/test_checks.py
+    python3 scripts/check_repository.py
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
@@ -35,8 +37,13 @@ cross)
         cargo check --workspace "$@" --target "$target" --locked
     done
     ;;
+crates)
+    # Needs cargo-deny and cargo-machete, and the network for the list of vulnerabilities.
+    cargo deny --locked check
+    cargo machete
+    ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|wheel|native|cross" >&2
+    echo "usage: sh scripts/ci.sh fast|full|wheel|native|cross|crates" >&2
     exit 2
     ;;
 esac

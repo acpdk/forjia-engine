@@ -35,13 +35,21 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | Check | Where | Covers |
 |---|---|---|
 | Sign-off | `ci-fast` | A person answers for each pull request |
+| `scripts/check_repository.py` | `ci-fast` | Every guarantee names tests that exist, every debt row that is named exists, no code file over 1,500 lines, no hidden character or conflict marker, every text file in UTF-8 |
+| `cargo deny`, `cargo machete` | `ci-fast` | Known vulnerabilities, withdrawn versions, licences, two versions of one crate, unused crates |
+| `scripts/check_crates.py` | `ci-fast`, and `dependencies` every week | No new crate version younger than 7 days; no direct one more than 30 days behind its latest stable release |
 | `rustfmt`, `clippy` and `rustdoc`, with warnings as errors | `ci-fast` | Format, unchecked arithmetic and indexing, ignored errors, functions that make a game differ between computers, documentation |
 | Tests in a development build, and a window played with the keyboard | `ci-fast` | Behaviour on Linux x86-64 |
 | Tests in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
 | Tests on Windows, macOS and Linux ARM64, and `cargo check` for phones and other processors | `ci-platforms` | The same game on every system |
 
-`sh scripts/ci.sh` runs the same steps locally, except the sign-off and the tests of
-`.github/scripts`.
+`sh scripts/ci.sh` runs the same steps locally, except the sign-off, the age of
+the crates and the tests of `.github/scripts`.
+
+## Code size
+
+Functions stay short and do one thing; a file holds one responsibility: aim for under 300 lines and
+split above 500. CI refuses a code file over 1,500 lines.
 
 ## Repository
 

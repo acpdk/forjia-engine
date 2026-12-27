@@ -35,6 +35,16 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-deny,cargo-machete
+      - name: Same as `sh scripts/ci.sh crates`
+        run: sh scripts/ci.sh crates
+      - name: New crate versions are at least 7 days old
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_crates.py age --since "$SINCE"
+        env:
+          SINCE: ${{ github.event.pull_request.base.sha }}
       - name: Packages for SDL, a software graphics driver and a virtual screen
         run: sudo sh scripts/install-linux-packages.sh
       - name: Same as `sh scripts/ci.sh fast`

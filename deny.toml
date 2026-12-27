@@ -1,0 +1,45 @@
+# cargo deny policy, checked by `sh scripts/ci.sh crates`.
+
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Widen only when a new dependency needs it. All of these allow a closed game,
+# with their notices.
+allow = ["MIT", "Apache-2.0", "Zlib"]
+confidence-threshold = 0.9
+exceptions = [
+    { crate = "libloading", allow = ["ISC"] },
+    # Also inside naga, so a game ships it.
+    { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    # Kira's decoder and one of its queues. The licence covers their own files
+    # only: a game that ships them says where their source code is.
+    { crate = "symphonia", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-flac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-common", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
+    { crate = "triple_buffer", allow = ["MPL-2.0"] },
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+skip = [
+    { crate = "windows-link@0.101.0", reason = "windows-sys 0.101 needs it, the other Windows crates 0.2" },
+    { crate = "syn@2.0.119", reason = "macros only, while compiling: half of them moved to syn 3" },
+    { crate = "miniz_oxide@0.8.9", reason = "png needs 0.8, flate2 0.9" },
+    { crate = "hashbrown@0.16.1", reason = "gpu-allocator and spade need 0.16, the rest 0.17" },
+    { crate = "glam@0.33.12", reason = "nalgebra, inside Rapier, needs 0.33, Kira and the engine 0.34" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
