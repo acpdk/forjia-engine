@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::unique::unique_names;
-use crate::{Diagnostic, EntityPhysics, Pixels, ScenePhysics, Shape, Sheet, Sprite, TileMap};
+use crate::{Diagnostic, EntityPhysics, Pixels, ScenePhysics, Shape, Sheet, Sprite, Sun, TileMap};
 
 /// Most entities a scene may hold.
 pub const MAX_ENTITIES: usize = 10_000;
@@ -42,6 +42,9 @@ pub struct Scene {
     pub background: [f32; 3],
     /// Point of view.
     pub camera: Camera,
+    /// The light. Without it, white light comes from above and there are no shadows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun: Option<Sun>,
     /// The 3D models of the level: a name for each `.glb` file. Paths are relative to the
     /// scene and use `/`. The `check` command shows the proportions of each model.
     #[serde(
@@ -160,6 +163,9 @@ impl Scene {
         check_format(self.format, &mut found);
         check_color("background", self.background, &mut found);
         self.camera.validate(&mut found);
+        if let Some(sun) = &self.sun {
+            sun.validate(&mut found);
+        }
         if self.models.len() > MAX_MODELS {
             found.push(Diagnostic::new(
                 "too_many_models",
@@ -331,7 +337,7 @@ pub(crate) fn check_name(path: &str, name: &str, found: &mut Vec<Diagnostic>) {
     }
 }
 
-fn check_coordinates(path: &str, values: &[f32; 3], found: &mut Vec<Diagnostic>) {
+pub(crate) fn check_coordinates(path: &str, values: &[f32; 3], found: &mut Vec<Diagnostic>) {
     if !values.iter().all(|value| value.abs() <= MAX_COORDINATE) {
         found.push(Diagnostic::new(
             "out_of_range",
@@ -342,7 +348,7 @@ fn check_coordinates(path: &str, values: &[f32; 3], found: &mut Vec<Diagnostic>)
     }
 }
 
-fn check_color(path: &str, color: [f32; 3], found: &mut Vec<Diagnostic>) {
+pub(crate) fn check_color(path: &str, color: [f32; 3], found: &mut Vec<Diagnostic>) {
     if !color.iter().all(|channel| (0.0..=1.0).contains(channel)) {
         found.push(Diagnostic::new(
             "bad_color",

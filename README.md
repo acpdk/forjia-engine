@@ -65,6 +65,19 @@ A scene names its models and an entity uses one by its name:
   1 GB in the graphics card. One picture shows 50 million triangles at most, counting each entity.
 - Rules may change `body.model` during the game.
 
+## Light and shadows
+
+```json
+"sun": {"direction": [0.6, 0.7, 0.35], "color": [0.8, 0.75, 0.65], "ambient": [0.14, 0.17, 0.22]}
+```
+
+- `direction` points towards the sun. `color` is its light and `ambient` the light that also reaches the
+  shadows. Without `sun`, white light comes from above and nothing casts a shadow.
+- Everything casts and receives shadows, in 2D too, except see-through surfaces, which cast none, and
+  sprites without `relief`, which keep their own colours. `"shadows": false` turns them off.
+- There is nothing to adjust: the engine fits the shadows to what the camera sees.
+- Rules may move `world.sun`, for a day that passes.
+
 ## Pixel art
 
 A scene becomes pixel art with `pixels`, the size of a small picture. Everything is drawn there, 3D
@@ -94,7 +107,7 @@ shows its middle.
 - **The only format is PNG.** A pixel less than half opaque is not drawn; the others hide what is
   behind. Give a different z to things that cross: the nearest to the camera wins.
 - `palette` limits the whole picture to those colours. Without it any colour is possible.
-- `relief` is a normal map: with it the sheet receives light.
+- `relief` is a normal map: with it the sheet receives the light of the `sun`.
 - Positions stay exact in the rules. With an orthographic camera, the camera, sprites and maps are only
   moved to a whole pixel when they are drawn, so nothing shakes.
 - Rules change what is seen with `body.sprite`: `sprite.play("walk", world.tick())` starts an animation

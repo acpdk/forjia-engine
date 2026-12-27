@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
 use forja_physics::{Physics, Ray, RayHit, Solid};
-use forja_schema::{Camera, Entity, EntityPhysics, Scene, Shape, Sprite};
+use forja_schema::{Camera, Entity, EntityPhysics, Scene, Shape, Sprite, Sun};
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
@@ -23,6 +23,8 @@ pub struct World<S> {
     pub camera: Camera,
     /// Colour behind everything.
     pub background: [f32; 3],
+    /// The light.
+    pub sun: Sun,
     random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
@@ -88,6 +90,7 @@ impl<S: Serialize> World<S> {
             state,
             camera: scene.camera.clone(),
             background: scene.background,
+            sun: scene.sun.clone().unwrap_or_default(),
             random: Pcg32::seed_from_u64(scene.seed),
             physics,
             events: VecDeque::new(),

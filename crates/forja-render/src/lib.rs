@@ -7,6 +7,7 @@ mod art;
 mod error;
 mod frame;
 mod grid;
+mod items;
 mod material;
 mod mipmaps;
 mod models;
@@ -14,7 +15,9 @@ mod painter;
 mod palette;
 mod picture;
 mod screen;
+mod shadows;
 mod sprites;
+mod view;
 mod window;
 
 pub use art::{Art, SheetArt};

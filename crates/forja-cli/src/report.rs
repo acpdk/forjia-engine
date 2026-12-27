@@ -49,6 +49,7 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
 /// What the camera sees now.
 pub(crate) fn frame_of<S: Serialize>(world: &World<S>) -> Frame {
     let mut frame = Frame::new(world.camera.clone(), world.background);
+    frame.sun = world.sun.clone();
     frame.tick = world.tick();
     for body in world.bodies.values() {
         let item = Item {

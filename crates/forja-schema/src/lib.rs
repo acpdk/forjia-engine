@@ -14,6 +14,7 @@ mod shape;
 mod sound_loop;
 mod sounds;
 mod sprites;
+mod sun;
 mod touch;
 mod unique;
 
@@ -43,6 +44,7 @@ pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
     MAX_SHEETS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
 };
+pub use sun::Sun;
 pub use touch::{Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind};
 
 /// Version of the scene and input log formats this engine reads.

@@ -1,13 +1,8 @@
-struct Camera {
-    view_projection: mat4x4f,
-    eye: vec4f,
-}
 struct Sheet {
     cell: vec2u,
     columns: u32,
     has_relief: u32,
 }
-@group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var<uniform> sheet: Sheet;
 @group(1) @binding(1) var image: texture_2d<f32>;
 @group(1) @binding(2) var relief: texture_2d<f32>;
@@ -24,11 +19,8 @@ struct Corner {
     @location(3) @interpolate(flat) across: vec3f,
     @location(4) @interpolate(flat) up: vec3f,
     @location(5) @interpolate(flat) front: vec3f,
+    @location(6) world: vec3f,
 }
-
-// The same light as the boxes and the models.
-const LIGHT = vec3f(0.36, 0.80, 0.48);
-const AMBIENT = 0.35;
 
 @vertex
 fn vertex(
@@ -45,10 +37,11 @@ fn vertex(
     let corner = vec2f(f32(index >> 1), f32(index & 1));
     let world = centre + across * (corner.x - 0.5) + up * (0.5 - corner.y);
     var out: Corner;
-    out.clip = camera.view_projection * vec4f(world, 1);
-    out.clip += vec4f(offset * out.clip.w, 0, 0);
+    out.clip = view.view_projection * vec4f(world, 1);
+    out.clip += vec4f(offset * view.sun.w * out.clip.w, 0, 0);
     let column = select(corner.x, 1 - corner.x, flip > 0);
     out.tile = vec2f(column, corner.y) * vec2f(textureDimensions(tiles));
+    out.world = world;
     out.tint = tint;
     out.cell = cell;
     out.across = select(1.0, -1.0, flip > 0) * normalize(across);
@@ -57,8 +50,8 @@ fn vertex(
     return out;
 }
 
-@fragment
-fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+// The pixel of the image to show. An empty tile shows none.
+fn pixel_of(in: Corner) -> vec2u {
     let place = vec2u(clamp(in.tile, vec2f(0), vec2f(textureDimensions(tiles) - 1)));
     var cell = u32(max(in.cell, 0));
     if in.cell < 0 {
@@ -67,7 +60,12 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
         cell = cells[(tile - 1) / 4][(tile - 1) % 4];
     }
     let within = clamp((in.tile - vec2f(place)) * vec2f(sheet.cell), vec2f(0), vec2f(sheet.cell - 1));
-    let pixel = vec2u(cell % sheet.columns, cell / sheet.columns) * sheet.cell + vec2u(within);
+    return vec2u(cell % sheet.columns, cell / sheet.columns) * sheet.cell + vec2u(within);
+}
+
+@fragment
+fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+    let pixel = pixel_of(in);
     let color = textureLoad(image, pixel, 0);
     if color.a < 0.5 { discard; }
     let base = color.rgb * in.tint;
@@ -76,6 +74,10 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
     let bump = textureLoad(relief, pixel, 0).xyz * 2 - 1;
     let front = select(-in.front, in.front, is_front);
     let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
-    let light = max(dot(normal, normalize(LIGHT)), 0);
-    return vec4f(base * (AMBIENT + (1 - AMBIENT) * light), 1);
+    return vec4f(base * (view.ambient.rgb + sun_on(in.world, normal)), 1);
+}
+
+@fragment
+fn shadow(in: Corner) {
+    if textureLoad(image, pixel_of(in), 0).a < 0.5 { discard; }
 }
