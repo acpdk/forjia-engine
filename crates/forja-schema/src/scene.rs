@@ -1,0 +1,250 @@
+use std::collections::BTreeSet;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::Diagnostic;
+
+/// Most entities a scene may hold.
+pub const MAX_ENTITIES: usize = 10_000;
+/// Longest entity id or tag, in bytes.
+pub const MAX_NAME_LENGTH: usize = 64;
+/// Most tags of one entity.
+pub const MAX_TAGS: usize = 16;
+/// Largest coordinate and size, in metres; beyond it 32-bit floats lose the centimetres.
+pub const MAX_COORDINATE: f32 = 100_000.0;
+/// Nothing closer to the camera is drawn.
+pub const NEAR_METRES: f32 = 0.1;
+/// Nothing further from the camera is drawn.
+pub const FAR_METRES: f32 = 1_000.0;
+/// Smallest visible height of an orthographic camera, in metres.
+const MIN_VIEW_HEIGHT: f32 = 0.01;
+/// How far from vertical a camera must look, as a share of its distance to the target.
+const MIN_TILT: f32 = 0.001;
+
+/// The start of a level. Metres, Y up, right-handed; colours are linear RGB from 0 to 1.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Scene {
+    /// Format version; this engine reads 1.
+    pub format: u32,
+    /// Start of the random sequence; the same seed and inputs give the same game.
+    pub seed: u64,
+    /// Colour behind everything.
+    #[schemars(inner(range(min = 0, max = 1)))]
+    pub background: [f32; 3],
+    /// Point of view.
+    pub camera: Camera,
+    /// Everything in the level; each `id` is unique.
+    #[schemars(length(max = MAX_ENTITIES))]
+    pub entities: Vec<Entity>,
+}
+
+/// Point of view of a scene.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Camera {
+    /// Where the camera is.
+    pub position: [f32; 3],
+    /// The point it looks at, 0.1 to 1000 metres away and not straight above or below `position`.
+    /// Nothing closer or further than that is drawn.
+    pub target: [f32; 3],
+    /// How depth is drawn.
+    pub projection: Projection,
+}
+
+/// How depth is drawn.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Projection {
+    /// Far things look smaller.
+    Perspective {
+        /// Vertical angle of view, between 1 and 170 degrees.
+        #[schemars(range(min = 1, max = 170))]
+        fov_degrees: f32,
+    },
+    /// Size does not change with distance; for 2D and isometric games.
+    Orthographic {
+        /// Height of the visible area, in metres.
+        height: f32,
+    },
+}
+
+/// One thing in the level, drawn as a box.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Entity {
+    /// Unique name: lowercase letters, digits, `_` and `-`.
+    #[schemars(regex(pattern = r"^[a-z0-9_-]{1,64}$"))]
+    pub id: String,
+    /// Roles the game rules look for, such as `coin`; written like an id.
+    #[serde(default)]
+    #[schemars(length(max = MAX_TAGS), inner(regex(pattern = r"^[a-z0-9_-]{1,64}$")))]
+    pub tags: BTreeSet<String>,
+    /// Centre of the box.
+    pub position: [f32; 3],
+    /// Full width, height and depth; each above 0.
+    pub size: [f32; 3],
+    /// Colour of the box.
+    #[schemars(inner(range(min = 0, max = 1)))]
+    pub color: [f32; 3],
+}
+
+impl Scene {
+    /// Every rule the types cannot express that this scene breaks.
+    pub fn validate(&self) -> Vec<Diagnostic> {
+        let mut found = Vec::new();
+        check_format(self.format, &mut found);
+        check_color("background", self.background, &mut found);
+        self.camera.validate(&mut found);
+        if self.entities.len() > MAX_ENTITIES {
+            found.push(Diagnostic::new(
+                "too_many_entities",
+                "entities",
+                format!("{} entities, the limit is {MAX_ENTITIES}", self.entities.len()),
+                "Remove entities or split the level into several scenes.",
+            ));
+            return found;
+        }
+        let mut ids = BTreeSet::new();
+        for (index, entity) in self.entities.iter().enumerate() {
+            entity.validate(&format!("entities[{index}]"), &mut found);
+            if !ids.insert(&entity.id) {
+                found.push(Diagnostic::new(
+                    "duplicate_id",
+                    format!("entities[{index}].id"),
+                    format!("`{}` is already used by another entity", entity.id),
+                    "Give each entity its own id.",
+                ));
+            }
+        }
+        found
+    }
+}
+
+impl Camera {
+    fn validate(&self, found: &mut Vec<Diagnostic>) {
+        check_coordinates("camera.position", &self.position, found);
+        check_coordinates("camera.target", &self.target, found);
+        self.check_direction(found);
+        match self.projection {
+            Projection::Perspective { fov_degrees } if !(1.0..=170.0).contains(&fov_degrees) => {
+                found.push(Diagnostic::new(
+                    "bad_fov",
+                    "camera.projection.fov_degrees",
+                    format!("{fov_degrees} is outside 1 to 170"),
+                    "Use a value from 1 to 170, such as 60.",
+                ));
+            }
+            Projection::Orthographic { height }
+                if !(MIN_VIEW_HEIGHT..=MAX_COORDINATE).contains(&height) =>
+            {
+                found.push(Diagnostic::new(
+                    "bad_height",
+                    "camera.projection.height",
+                    format!("{height} is outside {MIN_VIEW_HEIGHT} to {MAX_COORDINATE}"),
+                    "Use the visible height in metres, such as 10.",
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    fn check_direction(&self, found: &mut Vec<Diagnostic>) {
+        let [from_x, from_y, from_z] = self.position.map(f64::from);
+        let [to_x, to_y, to_z] = self.target.map(f64::from);
+        let (x, y, z) = (to_x - from_x, to_y - from_y, to_z - from_z);
+        let horizontal = (x * x + z * z).sqrt();
+        let distance = (x * x + y * y + z * z).sqrt();
+        if !(f64::from(NEAR_METRES)..=f64::from(FAR_METRES)).contains(&distance) {
+            found.push(Diagnostic::new(
+                "bad_camera_distance",
+                "camera.target",
+                format!(
+                    "it is {distance} metres from `position`, outside {NEAR_METRES} to {FAR_METRES}"
+                ),
+                "Move `target` along the same line until it is, for example, 10 metres away.",
+            ));
+        } else if horizontal < distance * f64::from(MIN_TILT) {
+            found.push(Diagnostic::new(
+                "vertical_camera",
+                "camera.target",
+                "the camera looks straight up or down, so `up` is undefined",
+                "Move `target` or `position` in x or z by at least 0.1 % of their distance.",
+            ));
+        }
+    }
+}
+
+impl Entity {
+    fn validate(&self, path: &str, found: &mut Vec<Diagnostic>) {
+        check_name(&format!("{path}.id"), &self.id, found);
+        if self.tags.len() > MAX_TAGS {
+            found.push(Diagnostic::new(
+                "too_many_tags",
+                format!("{path}.tags"),
+                format!("{} tags, the limit is {MAX_TAGS}", self.tags.len()),
+                "Keep only the tags the rules look for.",
+            ));
+        } else {
+            for tag in &self.tags {
+                check_name(&format!("{path}.tags"), tag, found);
+            }
+        }
+        check_coordinates(&format!("{path}.position"), &self.position, found);
+        check_color(&format!("{path}.color"), self.color, found);
+        if !self.size.iter().all(|side| *side > 0.0 && *side <= MAX_COORDINATE) {
+            found.push(Diagnostic::new(
+                "bad_size",
+                format!("{path}.size"),
+                format!("every side must be above 0 and at most {MAX_COORDINATE}"),
+                "Use metres, such as [1, 1, 1].",
+            ));
+        }
+    }
+}
+
+pub(crate) fn check_format(format: u32, found: &mut Vec<Diagnostic>) {
+    if format != crate::FORMAT_VERSION {
+        found.push(Diagnostic::new(
+            "unknown_format",
+            "format",
+            format!("format {format} is not supported"),
+            format!("Write {}.", crate::FORMAT_VERSION),
+        ));
+    }
+}
+
+fn check_name(path: &str, name: &str, found: &mut Vec<Diagnostic>) {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c);
+    if name.is_empty() || name.len() > MAX_NAME_LENGTH || !name.chars().all(allowed) {
+        found.push(Diagnostic::new(
+            "bad_name",
+            path,
+            format!("a name has 1 to {MAX_NAME_LENGTH} characters: a-z, 0-9, `_` and `-`"),
+            "Rename it, for example `coin_1`.",
+        ));
+    }
+}
+
+fn check_coordinates(path: &str, values: &[f32; 3], found: &mut Vec<Diagnostic>) {
+    if !values.iter().all(|value| value.abs() <= MAX_COORDINATE) {
+        found.push(Diagnostic::new(
+            "out_of_range",
+            path,
+            format!("every number must be between -{MAX_COORDINATE} and {MAX_COORDINATE}"),
+            "Use metres and keep the level near the origin.",
+        ));
+    }
+}
+
+fn check_color(path: &str, color: [f32; 3], found: &mut Vec<Diagnostic>) {
+    if !color.iter().all(|channel| (0.0..=1.0).contains(channel)) {
+        found.push(Diagnostic::new(
+            "bad_color",
+            path,
+            "each channel must be between 0 and 1",
+            "Divide 0-255 values by 255.",
+        ));
+    }
+}

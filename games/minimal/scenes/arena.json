@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "seed": 7,
+  "background": [0.02, 0.03, 0.06],
+  "camera": {"position": [0, 11, 9], "target": [0, 0, 0.5], "projection": {"kind": "perspective", "fov_degrees": 50}},
+  "entities": [
+    {"id": "floor", "tags": [], "position": [0, -0.6, 0], "size": [11, 0.2, 11], "color": [0.12, 0.2, 0.16]},
+    {"id": "player", "tags": [], "position": [-4, 0, 4], "size": [0.8, 0.8, 0.8], "color": [0.1, 0.45, 1]},
+    {"id": "guard", "tags": [], "position": [4, 0, -4], "size": [1, 1.4, 1], "color": [0.9, 0.08, 0.05]},
+    {"id": "coin_1", "tags": ["coin"], "position": [0, 0, 4], "size": [0.4, 0.4, 0.4], "color": [1, 0.7, 0.05]},
+    {"id": "coin_2", "tags": ["coin"], "position": [4, 0, 4], "size": [0.4, 0.4, 0.4], "color": [1, 0.7, 0.05]},
+    {"id": "coin_3", "tags": ["coin"], "position": [4, 0, 0], "size": [0.4, 0.4, 0.4], "color": [1, 0.7, 0.05]}
+  ]
+}

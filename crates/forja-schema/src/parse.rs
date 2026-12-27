@@ -1,0 +1,187 @@
+use serde::de::DeserializeOwned;
+
+use crate::diagnostic::limit;
+use crate::{Diagnostic, InputLog, Scene};
+
+/// Largest file the engine reads, in bytes.
+pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Reads and validates a scene.
+///
+/// # Errors
+/// The first [`MAX_DIAGNOSTICS`](crate::MAX_DIAGNOSTICS) mistakes, or only the first one when the
+/// text does not have the shape of a scene.
+pub fn parse_scene(text: &str) -> Result<Scene, Vec<Diagnostic>> {
+    let scene: Scene = parse(text, "scene")?;
+    fail_on_any(scene.validate()).map(|()| scene)
+}
+
+/// Reads an input log and validates it against the actions the game understands.
+///
+/// # Errors
+/// As [`parse_scene`].
+pub fn parse_input_log(text: &str, known_actions: &[&str]) -> Result<InputLog, Vec<Diagnostic>> {
+    let log: InputLog = parse(text, "input")?;
+    fail_on_any(log.validate(known_actions)).map(|()| log)
+}
+
+fn fail_on_any(mut found: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {
+    limit(&mut found);
+    if found.is_empty() { Ok(()) } else { Err(found) }
+}
+
+fn parse<T: DeserializeOwned>(text: &str, schema: &str) -> Result<T, Vec<Diagnostic>> {
+    let mut json = serde_json::Deserializer::from_str(text);
+    let value = serde_path_to_error::deserialize(&mut json).map_err(|error| {
+        let path = error.path().to_string();
+        vec![bad_shape(path, error.inner(), schema)]
+    })?;
+    json.end().map_err(|error| vec![bad_shape(".".into(), &error, schema)])?;
+    Ok(value)
+}
+
+fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnostic {
+    Diagnostic::new(
+        "bad_shape",
+        path,
+        error.to_string(),
+        format!("Compare it with the output of the `schema {schema}` command."),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{InputSpan, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_TICKS};
+    use serde_json::{Value, json};
+
+    fn scene() -> Value {
+        json!({
+            "format": 1, "seed": 7, "background": [0, 0, 0],
+            "camera": {"position": [0, 5, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "perspective", "fov_degrees": 60}},
+            "entities": [{"id": "a", "tags": [], "position": [0, 0, 0], "size": [1, 1, 1], "color": [1, 0, 0]}]
+        })
+    }
+
+    fn codes(pointer: &str, value: Value) -> Vec<(&'static str, String)> {
+        let mut scene = scene();
+        *scene.pointer_mut(pointer).unwrap() = value;
+        let found = parse_scene(&scene.to_string()).unwrap_err();
+        found.into_iter().map(|d| (d.code, d.path)).collect()
+    }
+
+    #[test]
+    fn reads_a_valid_scene() {
+        assert_eq!(parse_scene(&scene().to_string()).unwrap().entities.len(), 1);
+    }
+
+    #[test]
+    fn says_where_each_mistake_is() {
+        let cases = [
+            ("/format", json!(2), "unknown_format", "format"),
+            ("/seed", json!("x"), "bad_shape", "seed"),
+            ("/background", json!([0, 0, 255]), "bad_color", "background"),
+            ("/camera/position", json!([0, 9, 0]), "vertical_camera", "camera.target"),
+            ("/camera/position", json!([0, 2000, 1]), "bad_camera_distance", "camera.target"),
+            (
+                "/camera/projection/fov_degrees",
+                json!(171),
+                "bad_fov",
+                "camera.projection.fov_degrees",
+            ),
+            (
+                "/camera/projection",
+                json!({"kind": "orthographic", "height": 0}),
+                "bad_height",
+                "camera.projection.height",
+            ),
+            ("/camera/target", json!([0, 5, 5]), "bad_camera_distance", "camera.target"),
+            ("/entities/0/tags", json!(["Big"]), "bad_name", "entities[0].tags"),
+            ("/entities/0/size", json!([1, 1, 1e6]), "bad_size", "entities[0].size"),
+            ("/entities/0/id", json!("Big Coin"), "bad_name", "entities[0].id"),
+            ("/entities/0/id", json!("a".repeat(65)), "bad_name", "entities[0].id"),
+            ("/entities/0/position", json!([1e300, 0, 0]), "out_of_range", "entities[0].position"),
+            ("/entities/0/size", json!([1, 0, 1]), "bad_size", "entities[0].size"),
+            ("/entities/0/size", json!([1, 1]), "bad_shape", "entities[0].size"),
+        ];
+        for (pointer, value, code, path) in cases {
+            assert_eq!(codes(pointer, value), [(code, path.to_string())], "{pointer}");
+        }
+    }
+
+    #[test]
+    fn rejects_duplicates_unknown_fields_and_trailing_text() {
+        let entity = scene()["entities"][0].clone();
+        let duplicated = codes("/entities", json!([entity, entity]));
+        assert_eq!(duplicated, [("duplicate_id", "entities[1].id".to_string())]);
+
+        let mut unknown = scene();
+        unknown["gravity"] = json!(9.8);
+        assert_eq!(parse_scene(&unknown.to_string()).unwrap_err()[0].code, "bad_shape");
+        assert_eq!(parse_scene(&format!("{} x", scene())).unwrap_err()[0].code, "bad_shape");
+    }
+
+    #[test]
+    fn stops_above_the_entity_limit() {
+        let many = |count: usize| -> Value {
+            (0..count)
+                .map(|i| json!({"id": format!("e{i}"), "position": [0, 0, 0], "size": [1, 1, 1], "color": [0, 0, 0]}))
+                .collect()
+        };
+        let mut full = scene();
+        full["entities"] = many(MAX_ENTITIES);
+        assert!(parse_scene(&full.to_string()).is_ok());
+        assert_eq!(codes("/entities", many(MAX_ENTITIES + 1))[0].0, "too_many_entities");
+    }
+
+    #[test]
+    fn limits_how_much_it_reports_and_quotes() {
+        let bad = json!({"id": "A", "position": [0, 0, 0], "size": [1, 1, 1], "color": [0, 0, 0]});
+        let found = codes("/entities", vec![bad; 60].into());
+        assert_eq!(found.len(), MAX_DIAGNOSTICS + 1);
+        assert_eq!(found.last().unwrap().0, "more_mistakes");
+
+        let mut unknown = scene();
+        unknown["x".repeat(100_000)] = json!(1);
+        assert!(parse_scene(&unknown.to_string()).unwrap_err()[0].message.len() < 400);
+        let tags: Vec<String> = (0..17).map(|i| format!("t{i}")).collect();
+        assert_eq!(codes("/entities/0/tags", json!(tags))[0].0, "too_many_tags");
+    }
+
+    #[test]
+    fn refuses_a_log_that_would_take_too_long() {
+        let mut scene = parse_scene(&scene().to_string()).unwrap();
+        let log = |ticks| InputLog { format: 1, ticks, spans: Vec::new() };
+        assert_eq!(log(MAX_TICKS).check_work(&scene), None);
+        scene.entities = vec![scene.entities[0].clone(); MAX_ENTITIES];
+        assert_eq!(log(10_000).check_work(&scene), None);
+        assert_eq!(log(10_001).check_work(&scene).unwrap().code, "too_much_work");
+    }
+
+    #[test]
+    fn checks_input_logs() {
+        let span =
+            |from, to, action: &str| InputSpan { from, to, actions: [action.to_string()].into() };
+        let log = |ticks, spans| InputLog { format: 1, ticks, spans };
+        let codes =
+            |log: InputLog| -> Vec<_> { log.validate(&["jump"]).iter().map(|d| d.code).collect() };
+        assert!(codes(log(MAX_TICKS, vec![span(0, MAX_TICKS, "jump")])).is_empty());
+        assert_eq!(codes(log(MAX_TICKS + 1, vec![])), ["too_many_ticks"]);
+        assert_eq!(codes(log(5, vec![span(3, 3, "jump")])), ["bad_span"]);
+        assert_eq!(codes(log(5, vec![span(0, 6, "jump")])), ["bad_span"]);
+        assert_eq!(codes(log(5, vec![span(0, 5, "fly")])), ["unknown_action"]);
+        assert_eq!(codes(log(5, vec![span(0, 1, "jump"); 1_001])), ["too_many_spans"]);
+    }
+
+    #[test]
+    fn holds_actions_from_the_first_tick_until_before_the_last() {
+        let log = InputLog {
+            format: 1,
+            ticks: 9,
+            spans: vec![InputSpan { from: 2, to: 4, actions: ["jump".to_string()].into() }],
+        };
+        let held: Vec<u64> = (0..9).filter(|tick| !log.actions_at(*tick).is_empty()).collect();
+        assert_eq!(held, [2, 3]);
+    }
+}

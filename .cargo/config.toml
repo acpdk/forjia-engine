@@ -1,0 +1,3 @@
+# A release younger than a week may be withdrawn or malicious.
+[registry]
+global-min-publish-age = "7 days"

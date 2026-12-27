@@ -1,0 +1,13 @@
+# Working on ForjIA Engine
+
+- **No personal data**: no names, emails, user names, machine names, home paths or keys in code,
+  docs, tests or commits.
+- **English only**, written for an AI agent to read: explicit, literal, one meaning per sentence.
+- **Before a PR**: `sh scripts/ci.sh fast` passes; `sh scripts/ci.sh full` when you touch the
+  simulation or a build profile.
+- **The simulation is deterministic**: rules keep all state in `World`, get randomness from
+  `World::random_u32` and never read time or files. Clippy rejects the listed
+  functions in `clippy.toml`; `verify` finds state that survives from one play to the next.
+- **Only `forja-render` names wgpu.**
+- **Formats only grow**: a new field is optional; changing or removing one needs a new `format`.
+- New debt goes in `docs/debt.md`; a new promise goes in `docs/guarantees.md` with its test.

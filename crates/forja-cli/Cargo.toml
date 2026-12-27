@@ -1,0 +1,21 @@
+[package]
+name = "forja-cli"
+description = "The commands every game offers to an AI agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+forja-core.workspace = true
+forja-render.workspace = true
+forja-schema.workspace = true
+png.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true

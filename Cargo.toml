@@ -1,0 +1,60 @@
+[workspace]
+members = ["crates/*", "games/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/acpdk/forjia-engine"
+publish = false
+
+[workspace.dependencies]
+forja-schema = { path = "crates/forja-schema" }
+forja-core = { path = "crates/forja-core" }
+forja-render = { path = "crates/forja-render" }
+forja-cli = { path = "crates/forja-cli" }
+clap = { version = "4", features = ["derive"] }
+glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "serde"] }
+png = "0.18"
+pollster = "0.4"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+rand_core = "0.10"
+rand_pcg = { version = "0.10", features = ["serde"] }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "dx12", "wgsl"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+arithmetic_side_effects = "warn"
+disallowed_methods = "warn"
+disallowed_types = "warn"
+expect_used = "warn"
+indexing_slicing = "warn"
+let_underscore_must_use = "warn"
+unwrap_used = "warn"
+
+# Development: the crates being edited compile fast; libraries are optimized once and then cached.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.dev.build-override]
+opt-level = 0
+
+# Final game: slow to compile, as fast and small as possible.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+# An overflow stops the game in both builds, so they never play differently.
+overflow-checks = true
