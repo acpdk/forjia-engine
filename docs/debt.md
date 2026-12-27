@@ -28,7 +28,7 @@
 | E25 | A scene where solid metal of 1 km starts inside things of 1 cm can stop the game with an error that names the entity: 35 of 40,000 scenes made at random from the extremes | Such masses do not fit together in 32-bit floats | Low | When a game needs it |
 | E26 | Models do not move by themselves: animations, bones and morph targets are left out, so a mesh with bones is drawn as it was before they were attached, and `check` lists them in `ignored` | Static models first | Medium | 0.3 |
 | E27 | Every model of the scene is loaded before the game starts, and textures are not compressed in the graphics card | The scenes are small; a 2048 x 2048 texture takes 21 MB | Medium | 0.3 |
-| E28 | Metal reflects an even light instead of its surroundings, there are no shadows, and edges are not smoothed | They need more passes over the picture | Medium | 0.3 |
+| E28 | Metal reflects an even light instead of its surroundings, and edges are not smoothed | They need more passes over the picture | Medium | 0.3 |
 | E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |
 | E30 | A small model with millions of triangles on top of each other takes minutes with a software driver, and nothing stops it | The time depends on the graphics card; the triangles of a picture are limited | Medium | 0.3 |
 | E31 | Touch buttons and sticks work but are not drawn, a touch screen unplugged during a press leaves it held until the window loses focus, and no finger can drag to turn a camera. A hidden game pauses, but nothing opens the drawing surface again if the system took it away, as Android does; no real phone has been tried, and iOS has no package | Computers first | Medium | 0.3 |
@@ -37,7 +37,8 @@
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
 | E36 | A sound list can name a `.flac` file outside its folder, with `../` or a link | Models already refuse it; the shared check is missing. The file is only decoded and played | Low | 0.2 |
 | E37 | The tiles of a map do not collide: the physics see its entity as one box | The physics have boxes, balls and capsules only; rules can read the tiles | Medium | 0.3 |
-| E38 | The relief of a sheet receives one fixed light, the same as the models | Scenes have no lights yet | Medium | 0.3 |
+| E38 | The only light of a scene is the sun: there are no lamps, and more than one light is not possible | The sun covers the levels there are | Medium | 0.3 |
+| E41 | The shadow of something much closer to the sun than what receives it is as sharp as a near one, and its edge has steps when the camera is very close | The maps have 1024 pixels a side, which fits in phones | Low | 0.3 |
 | E39 | Sprites have no half transparent pixels, and in pixel art the edges of a 3D model or a shape that moves change from one picture to the next | Only flat images are moved to a whole pixel | Low | When a game needs it |
 | E40 | A palette of 256 colours compares each pixel with all of them: 58 thousand pixels at 320 x 180, a million at the largest size | It is one short pass; not measured on a phone | Low | 0.3 |
 | E50 | An Android package copies its files each time it starts, keeps them twice, and is signed for tests, not in the format of the Play store | The engine reads files, not packages, and nothing is published yet | Medium | 0.3 |

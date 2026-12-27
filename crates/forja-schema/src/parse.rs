@@ -203,6 +203,27 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_the_sun_is() {
+        let sun = json!({"direction": [0, 2, 0], "color": [1, 1, 1], "ambient": [0, 0, 0]});
+        let read = |field: &str, value: Value| {
+            let mut scene = scene();
+            scene["sun"] = sun.clone();
+            scene["sun"][field] = value;
+            parse_scene(&scene.to_string())
+        };
+        assert!(read("shadows", json!(true)).unwrap().sun.unwrap().shadows);
+        for (field, value, code) in [
+            ("direction", json!([0, 0, 0]), "bad_sun_direction"),
+            ("direction", json!([0, 1e30, 0]), "out_of_range"),
+            ("color", json!([2, 0, 0]), "bad_color"),
+            ("ambient", json!([0, -1, 0]), "bad_color"),
+        ] {
+            let found = read(field, value).unwrap_err();
+            assert_eq!((found[0].code, &found[0].path), (code, &format!("sun.{field}")));
+        }
+    }
+
+    #[test]
     fn fixed_things_may_be_larger_and_only_dynamic_ones_are_fast() {
         let codes = |motion, fast, side| {
             let physics = EntityPhysics { fast, ..EntityPhysics::new(motion) };
