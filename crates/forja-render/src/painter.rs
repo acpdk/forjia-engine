@@ -7,6 +7,7 @@ use crate::contact::{Contact, create_shade};
 use crate::error::gpu;
 use crate::finish::Finish;
 use crate::grid::Grid;
+use crate::ink::Ink;
 use crate::items::Items;
 use crate::kept::{Emptier, KeptMaps, Map};
 use crate::models::Models;
@@ -43,6 +44,7 @@ pub(crate) struct Painter {
     sprites: Sprites,
     particles: Particles,
     contact: Contact,
+    ink: Ink,
     finish: Finish,
     texts: Texts,
     emptier: Emptier,
@@ -101,6 +103,7 @@ impl Painter {
         let sprites = Sprites::new(&device, &queue, &views);
         let particles = Particles::new(&device, &views);
         let contact = Contact::new(&device, &views);
+        let ink = Ink::new(&device, &views);
         let finish = Finish::new(&device);
         let texts = Texts::new(&device);
         let emptier = Emptier::new(&device);
@@ -117,6 +120,7 @@ impl Painter {
             sprites,
             particles,
             contact,
+            ink,
             finish,
             texts,
             emptier,
@@ -211,8 +215,8 @@ impl Painter {
         picture: &wgpu::Texture,
     ) {
         let (width, height) = (picture.width(), picture.height());
-        let depth = self.create_texture(DEPTH, wgpu::TextureUsages::empty(), &[], width, height);
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth = self.create_texture(DEPTH, usage, &[], width, height);
         let light = self.create_texture(LIGHT, usage, &[], width, height);
         let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
@@ -267,16 +271,20 @@ impl Painter {
         );
         let depth = depth.create_view(&Default::default());
         let sight = Sight::new(views.matrix);
-        let mut pass = self.draw_lit(
-            encoder,
-            frame,
-            &things,
-            (&light, None, &depth),
-            (&views.picture, &sight),
-        );
+        let look = frame.look.as_ref();
+        let is_drawn = look.is_some_and(|look| look.drawn);
+        let targets = (&light, None, &depth);
+        let lit = (&views.picture, &sight);
+        let mut pass = self.draw_lit(encoder, frame, &things, targets, lit, is_drawn);
+        if is_drawn {
+            // Smoke hides the lines, so it goes after them.
+            drop(pass);
+            self.ink.draw(&self.device, encoder, &views.picture, (&depth, &light));
+            pass = begin_again(encoder, &light, &depth);
+            pass.set_bind_group(0, &views.picture, &[]);
+        }
         self.particles.draw(&mut pass, &things.particles);
         drop(pass);
-        let look = frame.look.as_ref();
         self.finish.apply(
             &self.device,
             encoder,
@@ -287,7 +295,7 @@ impl Painter {
     }
 
     /// Draws everything but the particles with its light, on the sky. With a second target, as the
-    /// middle of a room sees it.
+    /// middle of a room sees it. With `keeps_depth` the depth can be read later.
     fn draw_lit<'a>(
         &self,
         encoder: &'a mut wgpu::CommandEncoder,
@@ -295,6 +303,7 @@ impl Painter {
         things: &Things<'_>,
         (light, share, depth): (&wgpu::TextureView, Option<&wgpu::TextureView>, &wgpu::TextureView),
         (view, sight): (&wgpu::BindGroup, &Sight),
+        keeps_depth: bool,
     ) -> wgpu::RenderPass<'a> {
         let [r, g, b] = frame.background.map(f64::from);
         let target = |view, color| {
@@ -311,7 +320,7 @@ impl Painter {
         let mut targets = vec![target(light, wgpu::Color { r, g, b, a: 1.0 })];
         targets.extend(share.map(|share| target(share, wgpu::Color::BLACK)));
         let is_room = share.is_some();
-        let store = if is_room { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
+        let store = if keeps_depth { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("items"),
             color_attachments: &targets,
@@ -356,7 +365,8 @@ impl Painter {
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
             let [light, share, depth] = self.reflections.side(&self.device, face);
             let sight = Sight::new(matrix);
-            self.draw_lit(encoder, frame, things, (&light, Some(&share), &depth), (view, &sight));
+            let targets = (&light, Some(&share), &depth);
+            self.draw_lit(encoder, frame, things, targets, (view, &sight), true);
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
         self.reflections.bounce(&self.device, encoder, (index, item, false));
@@ -491,4 +501,30 @@ impl Painter {
             texture_binding_view_dimension: None,
         })
     }
+}
+
+/// Goes on drawing over what `light` has, behind the things that are nearer in `depth`.
+fn begin_again<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    light: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("particles"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: light,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
 }

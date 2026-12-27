@@ -22,6 +22,8 @@ struct View {
     shadow_maps: array<mat4x4f, 4>,
     // Metres that a pixel of each shadow map measures.
     shadow_pixels: vec4f,
+    // The first number is 1 when things look drawn.
+    style: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.
@@ -253,11 +255,23 @@ fn seen_in_room(light: vec4f, share: vec3f, place: vec3f) -> Seen {
     return Seen(light, vec4f(clear, light.a));
 }
 
+// The light on a surface that faces it so much, from 0 to 1. In a drawing it falls in two steps.
+fn faced(facing: f32) -> f32 {
+    if view.style.x == 0 { return facing; }
+    return 0.35 * smoothstep(0.02, 0.08, facing) + 0.45 * smoothstep(0.45, 0.51, facing);
+}
+
+// The share of a light that is not in the shadow. In a drawing its edge is a line.
+fn unshaded(light: f32) -> f32 {
+    if view.style.x == 0 { return light; }
+    return smoothstep(0.35, 0.65, light);
+}
+
 // Light of the sun on a surface that looks at `normal`.
 fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
     let facing = dot(normal, view.sun.xyz);
     if facing <= 0 { return vec3f(0); }
-    return view.sun_color.rgb * facing * sun_at(place, normal);
+    return view.sun_color.rgb * faced(facing) * unshaded(sun_at(place, normal));
 }
 
 // Light that arrives at a surface that looks at a direction, and where it comes from.
@@ -310,8 +324,8 @@ fn lamp_at(index: u32, place: vec3f, normal: vec3f) -> Ray {
     let toward = away / max(distance, 0.0001);
     let facing = dot(normal, toward);
     if facing <= 0 || end <= 0 { return Ray(vec3f(0), toward); }
-    let light = lamp.color.rgb * end * end * facing / max(distance * distance, 0.01);
-    return Ray(light * lamp_shadow(lamp, -away, normal), toward);
+    let light = lamp.color.rgb * end * end * faced(facing) / max(distance * distance, 0.01);
+    return Ray(light * unshaded(lamp_shadow(lamp, -away, normal)), toward);
 }
 
 // Takes the next lamp out of the ones of a tile, or says 128 when there are no more. Each part is

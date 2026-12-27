@@ -454,7 +454,7 @@ fn view_bytes(
     matrix: Mat4,
     camera: &Camera,
     (has_grid, has_contact, rooms): (bool, bool, f32),
-    Frame { sun, sky, fog, background, lamps, .. }: &Frame,
+    Frame { sun, sky, fog, background, lamps, look, .. }: &Frame,
     maps: &[ShadowMap],
 ) -> Vec<u8> {
     let direction = Vec3::from(sun.direction).normalize_or_zero();
@@ -480,6 +480,7 @@ fn view_bytes(
         (0..MAPS).flat_map(|it| map(it).map_or(Mat4::IDENTITY, |map| map.matrix).to_cols_array()),
     );
     numbers.extend((0..MAPS).map(|it| map(it).map_or(0.0, |map| map.pixel)));
+    numbers.extend([is(look.as_ref().is_some_and(|look| look.drawn)), 0.0, 0.0, 0.0]);
     to_bytes(&numbers)
 }
 
