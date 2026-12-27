@@ -27,7 +27,6 @@ const LAYOUT: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
 /// Draws the letters over a finished picture.
 pub(crate) struct Texts {
     pipeline: wgpu::RenderPipeline,
-    sampler: wgpu::Sampler,
     fonts: BTreeMap<String, Font>,
     kept: RefCell<Kept>,
 }
@@ -74,13 +73,7 @@ impl Texts {
             multiview_mask: None,
             cache: None,
         });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("letters"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        Self { pipeline, sampler, fonts: BTreeMap::new(), kept: RefCell::default() }
+        Self { pipeline, fonts: BTreeMap::new(), kept: RefCell::default() }
     }
 
     pub(crate) fn load(&mut self, fonts: &BTreeMap<String, Font>) {
@@ -132,16 +125,10 @@ impl Texts {
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("texts"),
             layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
         });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("texts"),

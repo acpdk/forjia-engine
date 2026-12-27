@@ -129,17 +129,19 @@ fn in_pixel_art_no_pixel_of_a_letter_is_half_covered() {
 fn letters_that_come_later_do_not_change_the_others() {
     let mut renderer = Renderer::new().unwrap();
     renderer.load(&art()).unwrap();
-    let render = |letters: &str| {
-        let text = text(letters, TextPlace::Left, 0.2);
+    let render = |letters: &str, size: f32| {
+        let text = text(letters, TextPlace::Left, size);
         renderer.render(&frame(vec![text]), 300, 100).unwrap()
     };
-    let first = render("o+");
+    let sizes = [0.13, 0.2, 0.37, 0.61, 0.83];
+    let first = sizes.map(|size| render("o+", size));
     // More than fit in the texture, a part in each picture.
     for start in [0x4e00_u32, 0x5000, 0x5200] {
         let many: String = (start..start + 500).filter_map(char::from_u32).collect();
-        render(&many);
+        render(&many, 0.2);
     }
-    assert_eq!(render("o+"), first);
+    // Not even by the rounding of the card: the letters are now at another place of the texture.
+    assert!(sizes.map(|size| render("o+", size)) == first);
 }
 
 #[test]
