@@ -1,0 +1,85 @@
+# Contributing
+
+ForjIA Engine is a personal project built with LLMs. Most of the code is written by models, so the
+most useful contributions are the ones that test how well that works:
+
+- **Bug reports**, above all crashes, plays that do not repeat, and files that stop the engine
+  (report security issues privately, see [SECURITY.md](SECURITY.md)).
+- **Tests on real devices**: graphics cards, wheels, gamepads and speakers, which CI does not have.
+- **Review and criticism** of existing code and design.
+- **Small, focused pull requests.** Discuss larger changes in an issue first, since they must fit
+  [the design](docs/architecture.md) and [the roadmap](docs/roadmap.md).
+
+## Before opening a pull request
+
+```sh
+sh scripts/ci.sh fast   # format, lint, documentation and tests
+sh scripts/ci.sh full   # the tests in a final build, if you touch the simulation or a build profile
+```
+
+They need Linux; `sudo sh scripts/install-linux-packages.sh` installs the packages on Ubuntu or Debian.
+
+Follow the rules in [AGENTS.md](AGENTS.md) and [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md):
+
+- One goal per pull request, kept small, with its own documentation updated.
+- Code a person can follow: clear names, short functions, a simple structure and no needless
+  tricks. Comments only for documentation (`///`, `//!`), a reason that is not evident, and
+  `// SAFETY:`.
+- `unsafe` only in `forja-platform`, and always with a `// SAFETY:` comment.
+- Tests for every change and its limits.
+- No new fixed limit, shortcut or temporary code without its row in [Known debt](docs/debt.md).
+- Propose a new external crate in an issue first: say what it does, why no crate already used does
+  it, and link its repository. The project checks that it is the real crate and not a look-alike
+  name, how long it has been published, who maintains it and its licence, and adds it itself.
+- No private details of any machine or person: local paths, host or device names, IP addresses,
+  user names, email addresses, tokens or keys.
+
+Pull requests are squash-merged: the title becomes the commit's title, and every commit message,
+sign-offs included, its body. Titles follow [Conventional Commits](https://www.conventionalcommits.org).
+
+## A person signs off
+
+Using an LLM is expected here, not a problem. Say in the description which parts it wrote. But a
+person always answers for the code: you have read it, you understand it, and you may submit it under
+the project's licence.
+
+You state this with the [Developer Certificate of Origin](https://developercertificate.org/): every
+commit ends with a `Signed-off-by` line with your real name and the same address as the commit's
+author.
+
+```sh
+git commit -s                     # adds: Signed-off-by: Your Name <you@example.org>
+git rebase --signoff origin/main  # signs off commits you already made
+```
+
+A sign-off from the address of a bot or a coding assistant does not count. In a pull request from
+outside the project every commit needs it, merges included, so bring your branch up to date with
+`git rebase --signoff` rather than GitHub's "Update branch" button. In the project's own pull
+requests, `ci-fast` checks that at least one commit carries a person's sign-off; the project signs
+them off as its maintainer.
+
+## How contributions are triaged
+
+The project is run by one person, so contributions are filtered before anyone reads them in full.
+A pull request from outside the project is closed automatically, usually within 15 minutes and with a
+comment that says why, when:
+
+- its "What and why" section is missing or shorter than 40 characters;
+- it changes more than 500 lines or 50 files, or has more than 250 commits;
+- a commit is not signed off by its author;
+- it changes what decides how the code is checked, built or which crates it trusts: `.github/`,
+  `scripts/`, any `.cargo/` directory, `Cargo.toml`, `Cargo.lock` or build script, the
+  `rust-toolchain`, `deny`, `clippy` or `rustfmt` settings, `.gitattributes`,
+  `docs/FOUNDATIONS.md` or `docs/guarantees.md`;
+- it changes what agents that work here are told or run: `AGENTS.md`, `CLAUDE.md`, `.claude/`,
+  `.mcp.json` or this guide.
+
+For the last two, open an issue instead and the project makes that part of the change.
+
+Drafts are checked once they are marked ready. Pull requests and issues that add nothing to the code
+or the design, such as cosmetic churn, untested changes or reports without a way to reproduce them,
+are closed with a short note. A pull request whose checks still fail a week after it was opened is
+closed.
+
+By contributing you agree that your work is released under the
+[Apache License, Version 2.0](LICENSE).
