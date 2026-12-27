@@ -35,7 +35,7 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 3. **Shaders are WGSL.** wgpu translates them for each system. No shader is written twice.
 4. **The engine decides the colours.** Light is computed in linear RGB and the result is sRGB with 8
    bits. A picture is always drawn in a texture of the engine and then copied, so the format that a window
-   offers does not change them.
+   offers does not change them. A window without a format of 8 bits per colour is refused with an error.
 5. **One texture file for every platform.** When textures are compressed in the graphics card, the game
    will convert them as it loads them: BC, ASTC or ETC2, whichever the device has, or none.
 6. **The simulation never depends on the processor.** No SIMD that changes a result and no sine or
