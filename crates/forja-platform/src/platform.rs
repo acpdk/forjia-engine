@@ -7,7 +7,7 @@ use sdl3::event::{Event, WindowEvent};
 use sdl3::joystick::{HatState, JoystickId};
 use sdl3::keyboard::Scancode;
 use sdl3::mouse::MouseWheelDirection;
-use sdl3::video::Window;
+use sdl3::video::{Window, WindowFlags};
 use sdl3::{EventPump, Sdl};
 
 use crate::device::{Device, OpenDevice, Subsystems};
@@ -149,6 +149,19 @@ impl Platform {
         self.is_closing
     }
 
+    /// Whether the player cannot see the game: its window is minimized, or a phone shows another
+    /// application. A window behind another one only counts where Wayland says so.
+    pub fn is_hidden(&self) -> bool {
+        // SDL's own record, because which event ends it depends on the system.
+        let mut hidden = WindowFlags::MINIMIZED | WindowFlags::HIDDEN;
+        // Wayland never says that a window is minimized, only that nobody sees it. macOS also says
+        // it of a window behind another one.
+        if !cfg!(target_os = "macos") {
+            hidden |= WindowFlags::OCCLUDED;
+        }
+        self.window.is_some_and(|it| WindowFlags::from(it.window_flags()).intersects(hidden))
+    }
+
     /// Every device that is connected, apart from the keyboard and the mouse.
     pub fn devices(&self) -> Vec<Device> {
         self.devices.values().map(OpenDevice::describe).collect()
@@ -186,7 +199,11 @@ impl Platform {
 
     fn handle(&mut self, event: Event) {
         match event {
-            Event::Window { win_event: WindowEvent::FocusLost, .. } => self.has_focus = false,
+            Event::Window { win_event: WindowEvent::FocusLost, .. } => {
+                self.has_focus = false;
+                // SDL releases the keys, but not the mouse buttons let go over another window.
+                self.controls.remove_device(KEYBOARD_AND_MOUSE);
+            }
             Event::Window { win_event: WindowEvent::FocusGained, .. } => self.has_focus = true,
             Event::Quit { .. } => self.is_closing = true,
             Event::JoyDeviceAdded { which, .. } => self.add_device(which),

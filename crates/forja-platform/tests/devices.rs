@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use forja_platform::{ControlMap, DeviceKind, Platform};
 use forja_schema::{AxisBinding, Bindings};
+use sdl3::event::{Event, WindowEvent};
 use sdl3::gamepad::{Axis, Button};
 use sdl3::joystick::{HatState, JoystickType, VirtualJoystickDescription};
+use sdl3::mouse::MouseButton;
 
 fn action(control: &str) -> (String, Vec<String>) {
     (control.to_string(), vec![control.to_string()])
@@ -47,9 +49,15 @@ fn virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held() 
 
     let bindings = Bindings {
         format: 1,
-        actions: ["wheel:button_1", "wheel:hat_0_up", "wheel:hat_0_left", "gamepad:a"]
-            .map(action)
-            .into(),
+        actions: [
+            "wheel:button_1",
+            "wheel:hat_0_up",
+            "wheel:hat_0_left",
+            "gamepad:a",
+            "mouse:left",
+        ]
+        .map(action)
+        .into(),
         axes: [
             axis("wheel:axis_0", false),
             axis("wheel:axis_2", true),
@@ -70,6 +78,11 @@ fn virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held() 
     opened[1].set_virtual_axis(0, i16::MAX).unwrap();
     opened[1].set_virtual_button(0, true).unwrap();
     opened[2].set_virtual_axis(0, i16::MAX / 2).unwrap();
+    let events = sdl.event().unwrap();
+    let (timestamp, window_id) = (0, 0);
+    let (which, mouse_btn, clicks, x, y) = (0, MouseButton::Left, 1, 0.0, 0.0);
+    let press = Event::MouseButtonDown { timestamp, window_id, which, mouse_btn, clicks, x, y };
+    events.push_event(press).unwrap();
     platform.poll();
     let frame = map.read(platform.controls());
     let names: BTreeSet<_> = bindings.actions.keys().cloned().collect();
@@ -82,6 +95,14 @@ fn virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held() 
     ];
     let expected: BTreeMap<_, _> = expected.map(|(name, value)| (name.to_string(), value)).into();
     assert_eq!(frame.axes, expected);
+
+    // The mouse button is let go over another window, which SDL does not say.
+    let win_event = WindowEvent::FocusLost;
+    events.push_event(Event::Window { timestamp, window_id, win_event }).unwrap();
+    platform.poll();
+    let frame = map.read(platform.controls());
+    assert_eq!(frame.actions.len(), names.len() - 1, "{frame:?}");
+    assert!(!frame.actions.contains("mouse:left"));
 
     drop(opened);
     drop((wheel, pad, stick));

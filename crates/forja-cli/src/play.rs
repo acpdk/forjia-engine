@@ -23,6 +23,8 @@ use crate::sound::LiveSound;
 const SECONDS_AFTER_THE_END: u32 = 2;
 /// The system may wake the program up to this much late, so the last stretch is slept in steps.
 const WAKE_UP_ERROR: Duration = Duration::from_millis(2);
+/// A hidden game looks this often whether it is visible again, if no event wakes it up before.
+const HIDDEN_WAIT: Duration = Duration::from_millis(250);
 /// SDL waits whole milliseconds and does not wait at all for less.
 const SHORTEST_WAIT: Duration = Duration::from_millis(1);
 const SHORT_STEP: Duration = Duration::from_micros(200);
@@ -95,7 +97,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     drop(models);
     let screen = Screen::start(renderer);
     let mut simulation = Simulation::new(game, &scene);
-    run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options);
+    let pauses = run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options);
     platform.feel(&Forces::default());
     let drawn = screen.finish();
 
@@ -107,6 +109,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     };
     if let Value::Object(fields) = &mut data {
         fields.insert("frames_shown".to_string(), json!(drawn));
+        fields.insert("pauses".to_string(), json!(pauses));
         fields.insert("sound".to_string(), sound.describe());
     }
     let ticks = simulation.world().tick();
@@ -115,6 +118,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     Ok(sound.warnings().into_iter().fold(envelope, Envelope::with_warning))
 }
 
+/// Plays until the end and returns how many times the game was hidden, which pauses it.
 fn run<G: Game>(
     simulation: &mut Simulation<G>,
     platform: &mut Platform,
@@ -122,15 +126,20 @@ fn run<G: Game>(
     screen: &Screen,
     sound: &mut LiveSound,
     options: &PlayOptions,
-) {
+) -> u64 {
+    let mut pauses = 0_u64;
     let ticks = options.ticks.unwrap_or(u64::MAX);
     let start = Instant::now();
     let mut pace = Pace::new(G::TICKS_PER_SECOND);
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
     while simulation.world().tick() < ticks && ticks_after_the_end > 0 {
         wait_for_tick(platform, || pace.left(start.elapsed()));
+        if platform.is_hidden() {
+            pauses = pauses.saturating_add(1);
+            pause(platform, sound);
+        }
         if platform.is_closing() || screen.has_failed() {
-            return;
+            break;
         }
         let input = Input::from(&controls.read(platform.controls()));
         if simulation.step(&input) {
@@ -142,6 +151,18 @@ fn run<G: Game>(
         pace.played(start.elapsed());
         screen.show(frame_of(simulation.world()), platform.window_pixels());
     }
+    pauses
+}
+
+/// Waits until the player can see the game again. What they did meanwhile does not count.
+fn pause(platform: &mut Platform, sound: &LiveSound) {
+    platform.feel(&Forces::default());
+    sound.set_paused(true);
+    while platform.is_hidden() && !platform.is_closing() {
+        platform.wait(HIDDEN_WAIT);
+    }
+    platform.controls().begin_tick();
+    sound.set_paused(false);
 }
 
 /// Sleeps until the tick is due and reads the devices last, so the tick sees the newest input.
