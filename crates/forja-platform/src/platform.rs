@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use forja_schema::Forces;
+use forja_schema::{Forces, TouchMark};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::joystick::{HatState, JoystickId};
 use sdl3::keyboard::Scancode;
@@ -61,6 +61,8 @@ pub struct Platform {
     subsystems: Subsystems,
     controls: ControlState,
     touch: TouchPad,
+    /// Whether the player seems to use a touch screen.
+    has_touch: bool,
     window: Option<&'static Window>,
     close_on_escape: bool,
     is_closing: bool,
@@ -102,6 +104,7 @@ impl Platform {
             devices: BTreeMap::new(),
             controls: ControlState::default(),
             touch: TouchPad::default(),
+            has_touch: cfg!(any(target_os = "android", target_os = "ios")),
             window: None,
             close_on_escape: false,
             is_closing: false,
@@ -167,6 +170,17 @@ impl Platform {
     /// Width and height of the window in pixels, or 0 without one.
     pub fn window_pixels(&self) -> (u32, u32) {
         self.window.map_or((0, 0), Window::size_in_pixels)
+    }
+
+    /// The touch buttons and sticks to draw in the window. A phone always shows them; a computer,
+    /// since the first finger.
+    pub fn touch_marks(&self) -> Vec<TouchMark> {
+        match self.window {
+            Some(window) if self.has_touch => {
+                self.touch.marks(touch_screen(window), window.pixel_density(), &self.controls)
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Whether the player asked to close the window.
@@ -265,6 +279,7 @@ impl Platform {
         let screen = self.window.map_or(Screen::WHOLE, touch_screen);
         match *event {
             Event::FingerDown { touch_id, finger_id, x, y, .. } => {
+                self.has_touch = true;
                 self.touch.land((touch_id, finger_id), [x, y], screen, &mut self.controls);
             }
             Event::FingerMotion { touch_id, finger_id, x, y, .. } => {

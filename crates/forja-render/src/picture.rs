@@ -88,7 +88,7 @@ impl Renderer {
         self.painter.draw(&mut encoder, frame, &picture);
         if (small_width, small_height) != (width, height) {
             let large = self.painter.create_picture(width, height);
-            self.enlarger.copy(&self.painter.device, &mut encoder, &picture, &large);
+            drop(self.enlarger.copy(&self.painter.device, &mut encoder, &picture, &large));
             picture = large;
         }
         let result = finish(encoder, &picture);
@@ -144,10 +144,29 @@ mod tests {
 
     use super::*;
     use crate::screen::Screen;
-    use forja_schema::{Camera, Pixels, Projection};
+    use forja_schema::{Camera, Pixels, Projection, TouchMark};
     use wgpu::TextureFormat::{
         Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8UnormSrgb, Rgba16Float,
     };
+
+    fn window_texture(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
 
     #[test]
     fn a_window_shows_the_colours_of_the_picture_whatever_its_format() {
@@ -175,19 +194,9 @@ mod tests {
                 let middle = ((height / 2 * width + width / 2) * BYTES_PER_PIXEL) as usize;
                 assert_ne!(expected[..4], expected[middle..][..4], "the ball is in the middle");
 
-                let window = device.create_texture(&wgpu::TextureDescriptor {
-                    label: None,
-                    size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                });
+                let window = window_texture(device, format, width, height);
                 let mut encoder = device.create_command_encoder(&Default::default());
-                screen.show(&renderer.painter, &mut encoder, &frame, &window);
+                screen.show(&renderer.painter, &mut encoder, &frame, &[], &window);
                 let mut shown = renderer.finish(encoder, &window).unwrap();
                 if [Bgra8Unorm, Bgra8UnormSrgb].contains(&format) {
                     shown.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
@@ -206,5 +215,38 @@ mod tests {
         assert_eq!(choose(&[Rgba16Float, Rgba8UnormSrgb, Rgba8Unorm]), Some(Rgba8Unorm));
         assert_eq!(choose(&[Rgb10a2Unorm, Bgra8UnormSrgb]), Some(Bgra8UnormSrgb));
         assert_eq!(choose(&[Rgba16Float, Rgb10a2Unorm]), None);
+    }
+
+    #[test]
+    fn touch_marks_are_drawn_over_the_picture_in_their_place() {
+        let renderer = Renderer::new().unwrap();
+        let projection = Projection::Orthographic { height: 4.0 };
+        let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+        let (width, height) = (400, 300);
+        let button = TouchMark { centre: [300.0, 100.0], radius: 60.0, knob: None, is_held: false };
+        let stick = TouchMark { centre: [100.0, 100.0], knob: Some([0.0, 1.0]), ..button.clone() };
+        let held = TouchMark { is_held: true, ..button.clone() };
+        let device = &renderer.painter.device;
+        let show = |background: f32, marks: &[TouchMark]| {
+            let mut screen = Screen::new(&renderer.painter, Rgba8Unorm).unwrap();
+            let window = window_texture(device, Rgba8Unorm, width, height);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let frame = Frame::new(camera.clone(), [background; 3]);
+            screen.show(&renderer.painter, &mut encoder, &frame, marks, &window);
+            renderer.finish(encoder, &window).unwrap()
+        };
+        let at = |rgba: &[u8], x: u32, y: u32| rgba[((y * width + x) * BYTES_PER_PIXEL) as usize];
+        for background in [0.0, 1.0] {
+            let plain = at(&show(background, &[]), 0, 0);
+            let shown = show(background, &[stick.clone(), button.clone()]);
+            assert_eq!(at(&shown, 200, 20), plain, "outside");
+            let line = [241, 242, 243, 244].map(|x| at(&shown, x, 100).abs_diff(plain));
+            let edge = [237, 238, 239].map(|x| at(&shown, x, 100).abs_diff(plain));
+            assert!(line.into_iter().chain(edge).any(|it| it > 80), "{line:?} {edge:?}");
+        }
+        let shown = show(0.0, &[stick, button]);
+        let knob = at(&shown, 100, 170);
+        assert!(knob > at(&shown, 100, 80) + 80, "the knob is at the lower end");
+        assert!(at(&show(0.0, &[held]), 300, 100) > at(&shown, 300, 100) + 40, "held is brighter");
     }
 }
