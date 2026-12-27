@@ -10,13 +10,16 @@ use crate::frame::{eye_of, to_bytes, view_projection};
 use crate::lamp_shadows::{self, LampShadow};
 use crate::lamps::LampTiles;
 use crate::painter::{DEPTH, LIGHT};
+use crate::reflections::SHARE;
 use crate::shadows::{MAPS, SIDE, ShadowMap};
 use crate::{Frame, Item, reflections};
 
-/// What is drawn: the picture, only how far each thing is, or what the sun sees.
+/// What is drawn: the picture, what the middle of a room sees, only how far each thing is, or what
+/// the sun sees.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Stage {
     Picture,
+    Room,
     Depth,
     Shadows,
 }
@@ -61,29 +64,29 @@ pub(crate) struct ShadowViews {
 pub(crate) struct RoomView {
     pub(crate) faces: [Mat4; reflections::FACES as usize],
     /// The shader's `View` for each side.
-    numbers: Vec<Vec<u8>>,
+    numbers: [Vec<u8>; reflections::FACES as usize],
     lamps: LampTiles,
-    pub(crate) maps: Option<[ShadowMap; MAPS]>,
+    pub(crate) sun_map: Option<ShadowMap>,
 }
 
 impl RoomView {
-    pub(crate) fn new(room: &Item, frame: &Frame, maps: Option<[ShadowMap; MAPS]>) -> Self {
+    pub(crate) fn new(room: &Item, frame: &Frame, sun_map: Option<ShadowMap>) -> Self {
         let camera = Camera {
             position: room.position,
             target: (Vec3::from(room.position) + Vec3::X).into(),
             projection: Projection::Perspective { fov_degrees: 90.0 },
         };
         let faces = reflections::faces_of(room);
-        let of_sun = maps.as_ref().map_or(&[][..], |maps| &maps[..]);
-        let numbers = faces.map(|it| view_bytes(it, &camera, (false, false, -1.0), frame, of_sun));
+        let numbers = faces
+            .map(|it| view_bytes(it, &camera, (false, false, -1.0), frame, sun_map.as_slice()));
         let size = (reflections::SIDE, reflections::SIDE);
         let lamps = LampTiles::new(&frame.lamps, None, room.position.into(), size);
-        Self { faces, numbers: numbers.into(), lamps, maps }
+        Self { faces, numbers, lamps, sun_map }
     }
 
     /// From the scene to every picture that it needs, those of the shadows too.
     pub(crate) fn matrices(&self) -> impl Iterator<Item = Mat4> {
-        let of_sun = self.maps.iter().flatten().map(|map| map.matrix);
+        let of_sun = self.sun_map.iter().map(|map| map.matrix);
         let of_lamps = self.lamps.shadows.iter().flat_map(|it| &it.maps).map(|map| map.matrix);
         self.faces.into_iter().chain(of_sun).chain(of_lamps)
     }
@@ -121,6 +124,7 @@ impl Stage {
     pub(crate) fn entry_point(self) -> &'static str {
         match self {
             Self::Picture => "fragment",
+            Self::Room => "fragment_in_room",
             Self::Depth | Self::Shadows => "shadow",
         }
     }
@@ -130,17 +134,22 @@ impl Stage {
         blend: Option<wgpu::BlendState>,
     ) -> Vec<Option<wgpu::ColorTargetState>> {
         let write_mask = wgpu::ColorWrites::ALL;
+        let target = |format| Some(wgpu::ColorTargetState { format, blend, write_mask });
         match self {
-            Self::Picture => {
-                vec![Some(wgpu::ColorTargetState { format: LIGHT, blend, write_mask })]
-            }
+            Self::Picture => vec![target(LIGHT)],
+            Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
         }
     }
 
+    /// Whether it needs the colour of things.
+    pub(crate) fn is_lit(self) -> bool {
+        matches!(self, Self::Picture | Self::Room)
+    }
+
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {
         let bias = match self {
-            Self::Picture | Self::Depth => Default::default(),
+            Self::Picture | Self::Room | Self::Depth => Default::default(),
             // Pushes the shadow into the thing, more where the light grazes it.
             Self::Shadows => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
         };
@@ -295,7 +304,7 @@ impl Views {
             contact: contact.unwrap_or(&self.no_contact),
             reflections,
             bounces,
-            ..self.shadows_of(device, maps, &found)
+            ..self.shadows_of(device, maps.is_some(), &found)
         };
         Prepared {
             matrix,
@@ -305,7 +314,7 @@ impl Views {
         }
     }
 
-    /// The view to each side of a room, without the light that `bounces` in it and with it, and those
+    /// The view to each side of a room, without the light that `bounces` in it, one with it, and those
     /// of the shadows in it.
     pub(crate) fn prepare_room(
         &self,
@@ -313,17 +322,16 @@ impl Views {
         queue: &wgpu::Queue,
         frame: &Frame,
         (room, bounces): (&Item, &wgpu::TextureView),
-        RoomView { numbers, lamps, maps, .. }: RoomView,
-    ) -> ([Vec<wgpu::BindGroup>; 2], ShadowViews) {
+        RoomView { numbers, lamps, sun_map, .. }: RoomView,
+    ) -> (Vec<wgpu::BindGroup>, wgpu::BindGroup, ShadowViews) {
         let lights = Lights::new(device, queue, &lamps, &[*room]);
-        let textures = self.shadows_of(device, maps.as_ref(), &lamps);
-        let views = |textures: &Textures<'_>| {
-            numbers.iter().map(|it| self.bind(device, it, textures, &lights)).collect()
-        };
-        let faces = [views(&textures), views(&Textures { bounces, ..textures })];
-        let maps = maps.as_ref().map_or(&[][..], |maps| &maps[..]);
+        let textures = self.shadows_of(device, sun_map.is_some(), &lamps);
+        let faces = numbers.iter().map(|it| self.bind(device, it, &textures, &lights)).collect();
+        let [any, ..] = &numbers;
+        let relight = self.bind(device, any, &Textures { bounces, ..self.nothing() }, &lights);
+        let maps = sun_map.as_slice();
         let from = (&frame.camera, frame);
-        (faces, self.prepare_shadows(device, from, maps, (lamps, &lights)))
+        (faces, relight, self.prepare_shadows(device, from, maps, (lamps, &lights)))
     }
 
     fn prepare_shadows(
@@ -358,15 +366,10 @@ impl Views {
         }
     }
 
-    fn shadows_of(
-        &self,
-        device: &wgpu::Device,
-        maps: Option<&[ShadowMap; MAPS]>,
-        lamps: &LampTiles,
-    ) -> Textures<'_> {
+    fn shadows_of(&self, device: &wgpu::Device, has_sun: bool, lamps: &LampTiles) -> Textures<'_> {
         let nothing = self.nothing();
         Textures {
-            shadows: maps.map_or(nothing.shadows, |_| self.shadows(device)),
+            shadows: if has_sun { self.shadows(device) } else { nothing.shadows },
             lamp_shadows: if lamps.shadows.is_empty() {
                 nothing.lamp_shadows
             } else {

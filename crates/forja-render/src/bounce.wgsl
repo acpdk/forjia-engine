@@ -11,32 +11,13 @@ struct Box {
 }
 @group(0) @binding(5) var<uniform> box: Box;
 
-// Patches along a side of what is seen to each direction, and pixels of each, as in `reflections.rs`.
+// Patches along a side of what is seen to each direction, as in `reflections.rs`.
 const PATCHES = 16;
-const PIXELS = 16;
+const PIXELS = SEEN / PATCHES;
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
     return vec4f(vec2f(f32(index & 1), f32(index >> 1)) * 4 - 1, 0, 1);
-}
-
-// Where a pixel of a side looks at, one metre in front, as in `reflections.rs`.
-fn look(face: i32, pixel: vec2f) -> vec3f {
-    let at = pixel / f32(PATCHES * PIXELS) * 2 - 1;
-    switch face {
-        case 0: { return vec3f(-1, -at.y, -at.x); }
-        case 1: { return vec3f(1, -at.y, at.x); }
-        case 2: { return vec3f(-at.x, 1, at.y); }
-        case 3: { return vec3f(-at.x, -1, -at.y); }
-        case 4: { return vec3f(-at.x, -at.y, 1); }
-        default: { return vec3f(at.x, -at.y, -1); }
-    }
-}
-
-fn place_of(face: i32, pixel: vec2i) -> vec3f {
-    let inside = clamp(pixel, vec2i(0), vec2i(PATCHES * PIXELS - 1));
-    let away = NEAR * FAR / (FAR - textureLoad(depths, inside, face, 0) * (FAR - NEAR));
-    return look(face, vec2f(inside) + 0.5) * away;
 }
 
 struct Patch {
@@ -60,15 +41,7 @@ fn patches(@builtin(position) position: vec4f) -> Patch {
     }
     let middle = corner + PIXELS / 2;
     let place = place_of(face, middle);
-    // The neighbours that are nearer in depth, so that an edge does not tilt it.
-    let left = place - place_of(face, middle - vec2i(1, 0));
-    let right = place_of(face, middle + vec2i(1, 0)) - place;
-    let above = place - place_of(face, middle - vec2i(0, 1));
-    let below = place_of(face, middle + vec2i(0, 1)) - place;
-    let across = select(right, left, dot(left, left) < dot(right, right));
-    let down = select(below, above, dot(above, above) < dot(below, below));
-    var normal = normalize(cross(across, down));
-    if dot(normal, place) > 0 { normal = -normal; }
+    let normal = normal_of(face, middle);
     let toward = look(face, vec2f(middle));
     let away = dot(toward, toward);
     let angle = 4 / (f32(PATCHES * PATCHES) * away * sqrt(away));

@@ -214,9 +214,9 @@ fn bounced_along(room: i32, at: vec3f, axis: u32) -> vec3f {
     return mix(a.rgb, b.rgb, at.z - deep);
 }
 
-// Light from all sides on a surface at `place` that looks at `normal`: what the things of its room
-// send back, and that of the sky.
-fn light_around(place: vec3f, normal: vec3f) -> vec3f {
+// Light that the things of its room send to a surface at `place` that looks at `normal`, and how much
+// of all that arrives there the rooms know.
+fn bounced(place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
     for (var index = 0; index < room_count(); index++) {
         let at = in_room(index, vec4f(place, 1));
@@ -229,8 +229,28 @@ fn light_around(place: vec3f, normal: vec3f) -> vec3f {
             + bounced_along(index, cell, select(5u, 4u, normal.z >= 0)) * weight.z;
         sum += vec4f(light, 1) * share;
     }
+    return sum;
+}
+
+// Light from all sides on a surface at `place` that looks at `normal`: that of its room, and that of
+// the sky.
+fn light_around(place: vec3f, normal: vec3f) -> vec3f {
+    let near = bounced(place, normal);
     let far = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
-    return sum.rgb + far * (1 - sum.a);
+    return near.rgb + far * (1 - near.a);
+}
+
+// What the middle of a room sees of a surface.
+struct Seen {
+    @location(0) light: vec4f,
+    // The share that it would send of the light that things leave around it, which is added later.
+    @location(1) share: vec4f,
+}
+
+fn seen_in_room(light: vec4f, share: vec3f, place: vec3f) -> Seen {
+    // The fog hides it too.
+    let clear = through_fog(share, place) - through_fog(vec3f(0), place);
+    return Seen(light, vec4f(clear, light.a));
 }
 
 // Light of the sun on a surface that looks at `normal`.

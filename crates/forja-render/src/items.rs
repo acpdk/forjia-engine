@@ -14,6 +14,7 @@ const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 /// Draws boxes, balls and capsules.
 pub(crate) struct Items {
     picture: wgpu::RenderPipeline,
+    room: wgpu::RenderPipeline,
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
 }
@@ -37,6 +38,7 @@ impl Items {
         let pipeline = |stage| create_pipeline(device, &layout, &shader, stage);
         Self {
             picture: pipeline(Stage::Picture),
+            room: pipeline(Stage::Room),
             depth: pipeline(Stage::Depth),
             shadows: pipeline(Stage::Shadows),
         }
@@ -72,6 +74,7 @@ impl Items {
         }
         pass.set_pipeline(match stage {
             Stage::Picture => &self.picture,
+            Stage::Room => &self.room,
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
         });
@@ -110,7 +113,7 @@ fn create_pipeline(
         primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
         depth_stencil: stage.depth(true),
         multisample: Default::default(),
-        fragment: (stage == Stage::Picture).then_some(wgpu::FragmentState {
+        fragment: stage.is_lit().then_some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),
             compilation_options: Default::default(),

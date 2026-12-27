@@ -63,20 +63,29 @@ fn pixel_of(in: Corner) -> vec2u {
     return vec2u(cell % sheet.columns, cell / sheet.columns) * sheet.cell + vec2u(within);
 }
 
-@fragment
-fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+fn seen(in: Corner, is_front: bool) -> Seen {
     let pixel = pixel_of(in);
     let color = textureLoad(image, pixel, 0);
     if color.a < 0.5 { discard; }
     let base = color.rgb * in.tint;
-    if sheet.has_relief == 0 { return vec4f(through_fog(base, in.world), 1); }
+    if sheet.has_relief == 0 { return Seen(vec4f(through_fog(base, in.world), 1), vec4f(0)); }
 
     let bump = textureLoad(relief, pixel, 0).xyz * 2 - 1;
     let front = select(-in.front, in.front, is_front);
     let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
     let light = light_around(in.world, normal) * contact_at(in.clip) + sun_on(in.world, normal)
         + lamps_on(in.clip, in.world, normal);
-    return vec4f(through_fog(base * light, in.world), 1);
+    return seen_in_room(vec4f(through_fog(base * light, in.world), 1), base, in.world);
+}
+
+@fragment
+fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+    return seen(in, is_front).light;
+}
+
+@fragment
+fn fragment_in_room(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
+    return seen(in, is_front);
 }
 
 @fragment

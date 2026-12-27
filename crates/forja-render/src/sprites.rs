@@ -21,6 +21,7 @@ const CELLS: usize = forja_schema::MAX_ANIMATIONS;
 /// Draws the sprites and tile maps that were loaded before.
 pub(crate) struct Sprites {
     picture: wgpu::RenderPipeline,
+    room: wgpu::RenderPipeline,
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
     layouts: Layouts,
@@ -65,12 +66,14 @@ struct Batch<'a> {
 impl Sprites {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
         let layouts = Layouts::new(device);
-        let [picture, depth, shadows] = [Stage::Picture, Stage::Depth, Stage::Shadows]
-            .map(|stage| create_pipeline(device, views, &layouts, stage));
+        let [picture, room, depth, shadows] =
+            [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows]
+                .map(|stage| create_pipeline(device, views, &layouts, stage));
         let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
         let one_tile = bind_tiles(device, &layouts, &tile, &[]);
         Self {
             picture,
+            room,
             depth,
             shadows,
             layouts,
@@ -202,6 +205,7 @@ impl Sprites {
         }
         pass.set_pipeline(match stage {
             Stage::Picture => &self.picture,
+            Stage::Room => &self.room,
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
         });

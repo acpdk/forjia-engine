@@ -1,7 +1,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
-use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection};
+use forja_schema::{FAR_METRES, NEAR_METRES};
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat3, Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
@@ -9,8 +9,10 @@ use wgpu::util::DeviceExt;
 use crate::Item;
 use crate::frame::to_bytes;
 use crate::painter::{DEPTH, LIGHT};
-use crate::view::Stage;
+use crate::view::{Stage, Views};
 
+/// How much of the light around it each thing sends back.
+pub(crate) const SHARE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Most rooms with reflections in one picture, as in `light.wgsl`.
 pub(crate) const MAX_ROOMS: usize = 8;
 /// Pixels of a side of what a room sees to each side, and of the square that joins them, as in
@@ -72,23 +74,13 @@ pub(crate) fn faces_of(room: &Item) -> [Mat4; FACES as usize] {
     })
 }
 
-/// A camera that sees the whole room, for the shadows of the sun in it.
-pub(crate) fn camera_around(room: &Item) -> Camera {
-    let across = Vec3::from(room.size).length();
-    let middle = Vec3::from(room.position);
-    Camera {
-        position: (middle + Vec3::Z * (across / 2.0 + NEAR_METRES)).into(),
-        target: room.position,
-        projection: Projection::Orthographic { height: across },
-    }
-}
-
 /// Where the reflections of all the rooms, and the light that bounces in them, are drawn and kept.
 pub(crate) struct Reflections {
     finest: wgpu::RenderPipeline,
     rougher: wgpu::RenderPipeline,
     patches: wgpu::RenderPipeline,
     gather: wgpu::RenderPipeline,
+    relight: Relight,
     smoothing: wgpu::Sampler,
     /// Made when a scene first has them.
     textures: OnceCell<Textures>,
@@ -96,21 +88,87 @@ pub(crate) struct Reflections {
     marks: RefCell<BTreeMap<u32, u64>>,
 }
 
+struct Relight {
+    pipeline: wgpu::RenderPipeline,
+    sources: wgpu::BindGroupLayout,
+}
+
 struct Textures {
     kept: wgpu::Texture,
-    /// What a room sees to each side, and how far.
+    /// What a room sees to each side with the light that comes straight from the sun, the sky and
+    /// the lamps, how much of the rest it sends back, and how far it is.
     sides: wgpu::Texture,
+    shares: wgpu::Texture,
     depths: wgpu::Texture,
+    /// `sides` with all the light.
+    relit: wgpu::Texture,
     /// Light that arrives at each place of each room from its six sides.
     bounces: wgpu::Texture,
     /// Light, place and slope of each patch of what a room sees.
     patches: [wgpu::TextureView; 3],
 }
 
+impl Relight {
+    fn new(device: &wgpu::Device, views: &Views) -> Self {
+        let source = concat!(include_str!("seen.wgsl"), include_str!("relight.wgsl"));
+        let shader = Stage::compile(device, "relight", source);
+        let color = wgpu::TextureSampleType::Float { filterable: false };
+        let kinds = [color, color, wgpu::TextureSampleType::Depth];
+        let entries: Vec<_> = (0..)
+            .zip(kinds)
+            .map(|(binding, sample_type)| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            })
+            .collect();
+        let sources = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("relight"),
+            entries: &entries,
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("relight"),
+            bind_group_layouts: &[Some(&views.layout), Some(&sources)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("relight"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: None,
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: None,
+                compilation_options: Default::default(),
+                targets: &[Some(LIGHT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { pipeline, sources }
+    }
+}
+
 impl Reflections {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "reflections", include_str!("reflections.wgsl"));
-        let bounce = Stage::compile(device, "bounce", include_str!("bounce.wgsl"));
+        let bounce = Stage::compile(
+            device,
+            "bounce",
+            concat!(include_str!("seen.wgsl"), include_str!("bounce.wgsl")),
+        );
         let pipeline = |shader: &wgpu::ShaderModule, entry_point, targets: usize| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
@@ -139,6 +197,7 @@ impl Reflections {
             rougher: pipeline(&shader, "rougher", 1),
             patches: pipeline(&bounce, "patches", 3),
             gather: pipeline(&bounce, "gather", 1),
+            relight: Relight::new(device, views),
             smoothing: create_sampler(device),
             textures: OnceCell::new(),
             marks: RefCell::default(),
@@ -160,6 +219,8 @@ impl Reflections {
             Textures {
                 kept: create_layers(device, LIGHT, (SIDE, layers, LEVELS)),
                 sides: create_layers(device, LIGHT, (SIDE, FACES, 1)),
+                shares: create_layers(device, SHARE, (SIDE, FACES, 1)),
+                relit: create_layers(device, LIGHT, (SIDE, FACES, 1)),
                 depths: create_layers(device, DEPTH, (SIDE, FACES, 1)),
                 bounces: create_texture(device, LIGHT, (CELLS * CELLS, CELLS * FACES, layers, 1)),
                 patches: std::array::from_fn(|_| {
@@ -190,14 +251,16 @@ impl Reflections {
         view_of_all(&self.textures(device).bounces)
     }
 
-    /// Spreads through the room the light of what its middle sees.
+    /// Spreads through the room the light of what its middle sees, the one that comes straight or
+    /// all.
     pub(crate) fn bounce(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        (index, room): (u32, &Item),
+        (index, room, is_relit): (u32, &Item, bool),
     ) {
-        let Textures { sides, depths, bounces, patches, .. } = self.textures(device);
+        let Textures { sides, relit, depths, bounces, patches, .. } = self.textures(device);
+        let sides = if is_relit { relit } else { sides };
         let turn = Mat3::from_quat(Quat::from_array(room.rotation));
         let axes = [turn.x_axis, turn.y_axis, turn.z_axis].into_iter().zip(room.size);
         let numbers: Vec<f32> =
@@ -263,14 +326,50 @@ impl Reflections {
         }
     }
 
-    /// Where to draw what a room sees to a side, and its depth.
-    pub(crate) fn side(
+    /// Adds the light that bounces in the room of `view` to what its middle sees.
+    pub(crate) fn relight(
         &self,
         device: &wgpu::Device,
-        face: u32,
-    ) -> (wgpu::TextureView, wgpu::TextureView) {
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::BindGroup,
+    ) {
         let textures = self.textures(device);
-        (view_of_one(&textures.sides, face, 0), view_of_one(&textures.depths, face, 0))
+        let sources = [&textures.sides, &textures.shares, &textures.depths].map(view_of_all);
+        let resources = sources.each_ref().map(wgpu::BindingResource::TextureView);
+        let entries: Vec<_> = (0..)
+            .zip(resources)
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
+        let sources = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("relight"),
+            layout: &self.relight.sources,
+            entries: &entries,
+        });
+        for face in 0..FACES {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("relight"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view_of_one(&textures.relit, face, 0),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.relight.pipeline);
+            pass.set_bind_group(0, view, &[]);
+            pass.set_bind_group(1, &sources, &[]);
+            pass.draw(0..3, face..face.saturating_add(1));
+        }
+    }
+
+    /// Where to draw what a room sees to a side: its light, its share and its depth.
+    pub(crate) fn side(&self, device: &wgpu::Device, face: u32) -> [wgpu::TextureView; 3] {
+        let textures = self.textures(device);
+        [&textures.sides, &textures.shares, &textures.depths].map(|it| view_of_one(it, face, 0))
     }
 
     /// Joins the six sides in the texture of the room, for every roughness.
@@ -280,8 +379,8 @@ impl Reflections {
         encoder: &mut wgpu::CommandEncoder,
         room: u32,
     ) {
-        let Textures { kept, sides, .. } = self.textures(device);
-        let sides = sides.create_view(&wgpu::TextureViewDescriptor {
+        let Textures { kept, relit, .. } = self.textures(device);
+        let sides = relit.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::Cube),
             ..Default::default()
         });

@@ -3,7 +3,8 @@ use crate::view::{Stage, Views};
 
 /// Draws the sky behind everything.
 pub(crate) struct SkyPainter {
-    pipeline: wgpu::RenderPipeline,
+    picture: wgpu::RenderPipeline,
+    room: wgpu::RenderPipeline,
 }
 
 impl SkyPainter {
@@ -14,39 +15,46 @@ impl SkyPainter {
             bind_group_layouts: &[Some(&views.layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sky"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: None,
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: None,
-                compilation_options: Default::default(),
-                targets: &Stage::Picture.targets(None),
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        Self { pipeline }
+        let pipeline = |targets: &[_]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("sky"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        // In a room the sky sends nothing back, so the shader leaves the second target alone.
+        let mut in_room = Stage::Room.targets(None);
+        if let Some(Some(share)) = in_room.last_mut() {
+            share.write_mask = wgpu::ColorWrites::empty();
+        }
+        Self { picture: pipeline(&Stage::Picture.targets(None)), room: pipeline(&in_room) }
     }
 
     /// It goes before everything else. The first group of bindings is already there.
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(&self.pipeline);
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, is_room: bool) {
+        pass.set_pipeline(if is_room { &self.room } else { &self.picture });
         pass.draw(0..3, 0..1);
     }
 }
