@@ -12,11 +12,12 @@ import time
 
 GAME = "engine.forja.minimal"
 SCREEN = "540x1200"
+DOTS_PER_INCH = "210"
 SECONDS_TO_FINISH = 120
 SECONDS_TO_CLOSE = 30
 # Android moves the window into its place for a moment, which also changes the screen.
 SECONDS_TO_SHOW = 3
-WORTH_READING = r" (SDL|System.err|AndroidRuntime|DEBUG|libc|vulkan)\b|forja|RustStd"
+WORTH_READING = r" (SDL|System.err|InputDispatcher|AndroidRuntime|DEBUG|libc|vulkan)\b|forja|RustStd"
 SECONDS_TO_START = 300
 BOOT = "while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 1; done"
 
@@ -91,6 +92,8 @@ def main():
     adb("logcat", "-c")
     # A processor draws here, and with fewer pixels it has time left for the finger.
     adb("shell", "wm", "size", SCREEN)
+    # The bars of the system keep their share of the screen, because they push the stick away.
+    adb("shell", "wm", "density", DOTS_PER_INCH)
     start()
     width, height = map(int, SCREEN.split("x"))
     shorter = min(width, height)
