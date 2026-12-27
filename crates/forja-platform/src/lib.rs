@@ -8,6 +8,8 @@ mod control;
 mod device;
 mod haptics;
 mod map;
+#[cfg(target_os = "android")]
+mod native_window;
 mod platform;
 mod pulse;
 mod speakers;
