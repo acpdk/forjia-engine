@@ -1,10 +1,7 @@
-use std::collections::BTreeMap;
-
-use forja_assets::Model;
-
 use crate::error::gpu;
-use crate::painter::Painter;
-use crate::{Frame, Image, RenderError};
+use crate::painter::{COLOR, Painter};
+use crate::screen::Enlarger;
+use crate::{Art, Frame, Image, RenderError};
 
 /// Largest width or height of a picture, in pixels.
 pub const MAX_IMAGE_SIDE: u32 = 4096;
@@ -14,6 +11,7 @@ const BYTES_PER_PIXEL: u32 = 4;
 /// Draws pictures without a window.
 pub struct Renderer {
     painter: Painter,
+    enlarger: Enlarger,
     adapter_name: String,
 }
 
@@ -25,7 +23,8 @@ impl Renderer {
     pub fn new() -> Result<Self, RenderError> {
         let instance = wgpu::Instance::default();
         let painter = pollster::block_on(Painter::new(&instance, None))?;
-        Ok(Self { adapter_name: painter.adapter.get_info().name, painter })
+        let enlarger = Enlarger::new(&painter.device, COLOR.remove_srgb_suffix())?;
+        Ok(Self { adapter_name: painter.adapter.get_info().name, painter, enlarger })
     }
 
     /// Name of the graphics device, which decides the exact pixels.
@@ -33,15 +32,15 @@ impl Renderer {
         &self.adapter_name
     }
 
-    /// Prepares models to be drawn by name, instead of the ones there were.
+    /// Prepares what the next frames name, instead of what there was.
     ///
     /// # Errors
     /// [`RenderError::Gpu`] when they do not fit in the graphics card.
-    pub fn load_models(&mut self, models: &BTreeMap<String, Model>) -> Result<(), RenderError> {
-        self.painter.load_models(models)
+    pub fn load(&mut self, art: &Art) -> Result<(), RenderError> {
+        self.painter.load(art)
     }
 
-    /// Draws `frame`.
+    /// Draws `frame`. The small picture of a pixel art level is enlarged as in a window.
     ///
     /// # Errors
     /// [`RenderError::BadSize`], [`RenderError::TooMuch`] or [`RenderError::Gpu`].
@@ -52,9 +51,15 @@ impl Renderer {
         }
         self.painter.check_work(frame)?;
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let picture = self.painter.create_picture(width, height);
         let mut encoder = self.painter.device.create_command_encoder(&Default::default());
+        let (small_width, small_height) = self.painter.picture_size((width, height));
+        let mut picture = self.painter.create_picture(small_width, small_height);
         self.painter.draw(&mut encoder, frame, &picture);
+        if (small_width, small_height) != (width, height) {
+            let large = self.painter.create_picture(width, height);
+            self.enlarger.copy(&self.painter.device, &mut encoder, &picture, &large);
+            picture = large;
+        }
         let rgba = self.finish(encoder, &picture);
         pollster::block_on(scope.pop()).map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Image { width, height, rgba: rgba? })
@@ -109,14 +114,14 @@ mod tests {
 
     use super::*;
     use crate::screen::Screen;
-    use forja_schema::{Camera, Projection};
+    use forja_schema::{Camera, Pixels, Projection};
     use wgpu::TextureFormat::{
         Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8UnormSrgb, Rgba16Float,
     };
 
     #[test]
     fn a_window_shows_the_colours_of_the_picture_whatever_its_format() {
-        let renderer = Renderer::new().unwrap();
+        let mut renderer = Renderer::new().unwrap();
         let projection = Projection::Orthographic { height: 4.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let item = crate::Item {
@@ -127,9 +132,13 @@ mod tests {
             color: [0.8, 0.2, 0.01],
         };
         let background = [0.02, 0.1, 0.5];
-        let frame = Frame { background, camera, items: vec![item], models: Vec::new() };
-        let device = &renderer.painter.device;
-        for format in [Bgra8Unorm, Rgba8Unorm, Bgra8UnormSrgb, Rgba8UnormSrgb] {
+        let frame = Frame { items: vec![item], ..Frame::new(camera, background) };
+        let pixels = Pixels { width: 16, height: 16, palette: Vec::new() };
+        let formats = [Bgra8Unorm, Rgba8Unorm, Bgra8UnormSrgb, Rgba8UnormSrgb];
+        let levels = [None, Some(pixels)].into_iter();
+        for (pixels, format) in levels.flat_map(|it| formats.map(|format| (it.clone(), format))) {
+            renderer.load(&Art { pixels, ..Art::default() }).unwrap();
+            let device = &renderer.painter.device;
             let mut screen = Screen::new(&renderer.painter, format).unwrap();
             for (width, height) in [(65, 33), (40, 70)] {
                 let expected = renderer.render(&frame, width, height).unwrap().rgba;

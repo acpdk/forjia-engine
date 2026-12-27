@@ -4,9 +4,9 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws boxes, balls, capsules and 3D models with textures, moves things with
-physics in 2D or 3D, and plays two small examples, in a window or without one, with sound. It has no
-animations or text yet, and ForjIA cannot use it yet. What comes next is in
+**State: early.** It draws boxes, balls, capsules, 3D models with textures and pixel art, moves
+things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
+Its 3D models are not animated and it has no text yet, and ForjIA cannot use it yet. What comes next is in
 [docs/roadmap.md](docs/roadmap.md).
 
 ## Try it
@@ -27,7 +27,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | Command | What it answers |
 |---|---|
 | `schema scene\|input\|bindings\|sounds` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
-| `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles and textures of each model |
+| `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles and textures of each model, and a warning for each image whose pixels do not fit |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
@@ -64,6 +64,47 @@ A scene names its models and an entity uses one by its name:
   take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
   1 GB in the graphics card. One picture shows 50 million triangles at most, counting each entity.
 - Rules may change `body.model` during the game.
+
+## Pixel art
+
+A scene becomes pixel art with `pixels`, the size of a small picture. Everything is drawn there, 3D
+models too, and each of its pixels is then shown as a square of whole pixels with black bars around. A window smaller than the small picture
+shows its middle.
+
+```json
+"camera": {"position": [0, 0, 20], "target": [0, 0, 0],
+           "projection": {"kind": "orthographic", "height": 11.25}},
+"pixels": {"width": 320, "height": 180, "palette": ["#1a1c2c", "#b13e53", "#f4f4f4"]},
+"sheets": {
+  "hero": {"image": "art/hero.png", "cell": [16, 16],
+           "animations": {"stand": {"cells": [0]}, "walk": {"cells": [1, 2], "ticks": 12}}},
+  "rock": {"image": "art/rock.png", "relief": "art/rock_relief.png", "cell": [16, 16],
+           "animations": {"wall": {"cells": [0]}}}
+},
+"maps": {"level": {"sheet": "rock", "legend": {"#": "wall"}, "rows": ["#..#", "####"]}},
+"entities": [
+  {"id": "level", "position": [0, 0, -1], "size": [4, 2, 1], "color": [1, 1, 1], "map": "level"},
+  {"id": "hero", "position": [0, 0.5, 0], "size": [1, 1, 1], "color": [1, 1, 1],
+   "sprite": {"sheet": "hero", "animation": "stand"}}
+]
+```
+
+- Here a metre is `180 / 11.25` = 16 pixels, so a cell of 16 x 16 measures 1 x 1 metre. `check` warns
+  when the pixels of an image would not all be the same size, and says the right `size`.
+- **The only format is PNG.** A pixel less than half opaque is not drawn; the others hide what is
+  behind. Give a different z to things that cross: the nearest to the camera wins.
+- `palette` limits the whole picture to those colours. Without it any colour is possible.
+- `relief` is a normal map: with it the sheet receives light.
+- Positions stay exact in the rules. With an orthographic camera, the camera, sprites and maps are only
+  moved to a whole pixel when they are drawn, so nothing shakes.
+- Rules change what is seen with `body.sprite`: `sprite.play("walk", world.tick())` starts an animation
+  unless it is already playing, and `sprite.flipped` turns it to the other side. An animation with
+  `"once": true` stops at its last cell.
+- `scene.maps` says the rules where each tile is, with `TileMap::tiles`. The physics do not know the
+  tiles ([debt](docs/debt.md) E37).
+- Sprites and maps also work without `pixels`, with square pixels.
+- Limits: a small picture of 1024 pixels a side, 256 colours, 64 sheets that take 256 MB together, and
+  64 maps of 1024 x 1024 tiles in a scene file of 16 MB.
 
 ## Controls
 
@@ -188,7 +229,7 @@ Both builds play the same: the tests compare the same recorded result in each.
 |---|---|
 | `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
-| `crates/forja-assets` | Reads 3D models and their textures |
+| `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |

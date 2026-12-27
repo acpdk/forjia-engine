@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+mod art;
 mod commands;
 mod envelope;
 mod files;

@@ -1,0 +1,243 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use forja_assets::Texture;
+use forja_render::{Art, SheetArt};
+use forja_schema::{Diagnostic, Entity, Projection, Scene, Sheet, limit};
+
+use crate::envelope::Envelope;
+use crate::models::load_models;
+
+/// Most memory all the images of a scene take in the graphics card.
+const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
+/// Images with uneven pixels described at once.
+const MAX_UNEVEN: usize = 5;
+/// How far from a whole number of pixels an image may be, as a part of a pixel.
+const NEARLY_WHOLE: f32 = 0.001;
+
+/// Reads everything that the scene at `path` draws.
+pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
+    let models = load_models(path, scene)?;
+    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+    let mut found = Vec::new();
+    let mut sheets = BTreeMap::new();
+    let mut bytes = 0_usize;
+    for (name, sheet) in &scene.sheets {
+        let at = format!("sheets.{name}");
+        let Some(art) = load_sheet(folder, &at, sheet, &mut found) else { continue };
+        let sizes = [Some(&art.image), art.relief.as_ref()].into_iter().flatten();
+        bytes = sizes.map(|it| it.rgba.len()).fold(bytes, usize::saturating_add);
+        if bytes > MAX_IMAGE_BYTES {
+            found.push(Diagnostic::new(
+                "images_too_large",
+                at,
+                format!("up to this one, the images take more than {MAX_IMAGE_BYTES} bytes"),
+                "Use fewer or smaller images; each pixel takes 4 bytes.",
+            ));
+            break;
+        }
+        sheets.insert(name.clone(), art);
+    }
+    limit(&mut found);
+    if found.is_empty() {
+        Ok(Art { models, sheets, maps: scene.maps.clone(), pixels: scene.pixels.clone() })
+    } else {
+        Err(Envelope::bad_file(path, &found))
+    }
+}
+
+/// Reads the images of a sheet and checks that its cells are there. Nothing after a mistake.
+fn load_sheet(
+    folder: &Path,
+    at: &str,
+    sheet: &Sheet,
+    found: &mut Vec<Diagnostic>,
+) -> Option<SheetArt> {
+    let before = found.len();
+    let mut load = |field: &str, file: &str| {
+        let image = Texture::load(folder, file);
+        let refuse = |error: forja_assets::AssetError| {
+            Diagnostic::new("bad_image", format!("{at}.{field}"), error.message, error.fix)
+        };
+        image.map_err(|error| found.push(refuse(error))).ok()
+    };
+    let image = load("image", &sheet.image)?;
+    let relief = match &sheet.relief {
+        Some(file) => Some(load("relief", file)?),
+        None => None,
+    };
+    if relief.as_ref().is_some_and(|it| (it.width, it.height) != (image.width, image.height)) {
+        found.push(Diagnostic::new(
+            "relief_of_another_size",
+            format!("{at}.relief"),
+            format!("`image` measures {} x {} pixels", image.width, image.height),
+            "Give both images the same size.",
+        ));
+    }
+    check_cells(at, sheet, &image, found);
+    (found.len() == before).then(|| SheetArt { sheet: sheet.clone(), image, relief })
+}
+
+fn check_cells(at: &str, sheet: &Sheet, image: &Texture, found: &mut Vec<Diagnostic>) {
+    let [width, height] = sheet.cell;
+    let count = |side: u32, cell| side.checked_div(cell).filter(|_| side.is_multiple_of(cell));
+    let Some((columns, rows)) = count(image.width, width).zip(count(image.height, height)) else {
+        found.push(Diagnostic::new(
+            "uneven_cells",
+            format!("{at}.cell"),
+            format!(
+                "cells of {width} x {height} do not fill an image of {} x {} pixels",
+                image.width, image.height
+            ),
+            "Correct `cell`, or fill the image with whole cells.",
+        ));
+        return;
+    };
+    let cells = columns.saturating_mul(rows);
+    for (name, animation) in &sheet.animations {
+        if let Some(cell) = animation.cells.iter().find(|cell| **cell >= cells) {
+            found.push(Diagnostic::new(
+                "unknown_cell",
+                format!("{at}.animations.{name}.cells"),
+                format!("there is no cell {cell}: the image has {cells}, from 0"),
+                "Use the number of a cell, left to right and then top to bottom.",
+            ));
+        }
+    }
+}
+
+/// Which images of a pixel art scene start with a size that makes some of their pixels larger than
+/// others, and the size that solves it.
+pub(crate) fn uneven_images(scene: &Scene) -> Vec<String> {
+    let Some(pixels) = &scene.pixels else { return Vec::new() };
+    let Projection::Orthographic { height } = scene.camera.projection else { return Vec::new() };
+    let pixels_per_metre = pixels.height as f32 / height;
+    let uneven = scene.entities.iter().filter_map(|entity| {
+        let image = image_size(scene, entity)?;
+        let [width, height, _] = entity.size;
+        let sides = [(width, image[0]), (height, image[1])];
+        let scales = sides.map(|(metres, image)| metres * pixels_per_metre / image);
+        let is_whole = |scale: f32| scale >= 0.5 && (scale - scale.round()).abs() < NEARLY_WHOLE;
+        if scales.into_iter().all(is_whole) {
+            return None;
+        }
+        let good = image.map(|side| side * scales[0].round().max(1.0) / pixels_per_metre);
+        Some(format!(
+            "`{}`: a pixel of its image takes {:.2} x {:.2} pixels of the picture, so some look \
+             larger than others; a width and height of {} x {} in `size` solve it",
+            entity.id, scales[0], scales[1], good[0], good[1]
+        ))
+    });
+    uneven.take(MAX_UNEVEN).collect()
+}
+
+/// Width and height in pixels of what an entity shows of a sheet.
+fn image_size(scene: &Scene, entity: &Entity) -> Option<[f32; 2]> {
+    let (sheet, columns, rows) = match (&entity.sprite, &entity.map) {
+        (Some(sprite), _) => (&sprite.sheet, 1, 1),
+        (None, Some(map)) => {
+            let map = scene.maps.get(map)?;
+            let (columns, rows) = map.size();
+            (&map.sheet, columns, rows)
+        }
+        (None, None) => return None,
+    };
+    let [width, height] = scene.sheets.get(sheet)?.cell;
+    Some([width as f32 * columns as f32, height as f32 * rows as f32])
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// A black PNG.
+    fn image(width: u8, height: u8) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width.into(), height.into());
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        let row = [0, 0, 0].repeat(width.into());
+        writer.write_image_data(&row.repeat(height.into())).unwrap();
+        writer.finish().unwrap();
+        bytes
+    }
+
+    fn scene() -> Value {
+        json!({
+            "format": 1, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 4}},
+            "pixels": {"width": 64, "height": 32},
+            "sheets": {"a": {"image": "a.png", "cell": [4, 4],
+                             "animations": {"still": {"cells": [0, 1]}}}},
+            "maps": {"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#.", ".#", "##"]}},
+            "entities": [
+                {"id": "hero", "position": [0, 0, 0], "size": [0.5, 0.5, 1], "color": [1, 1, 1],
+                 "sprite": {"sheet": "a", "animation": "still"}},
+                {"id": "level", "position": [0, 0, -1], "size": [2, 3, 1], "color": [1, 1, 1],
+                 "map": "m"}]
+        })
+    }
+
+    fn with(pointer: &str, value: Value) -> Scene {
+        let mut scene = scene();
+        *scene.pointer_mut(pointer).unwrap() = value;
+        forja_schema::parse_scene(&scene.to_string()).unwrap()
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn says_which_image_is_wrong_and_why() {
+        let folder = std::env::temp_dir().join(format!("forja-art-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (file, width) in [("a.png", 8), ("odd.png", 9)] {
+            std::fs::write(folder.join(file), image(width, 4)).unwrap();
+        }
+        std::fs::write(folder.join("a.jpg"), [0xFF, 0xD8, 0xFF]).unwrap();
+        std::fs::write(folder.join("cut.png"), &image(8, 4)[..40]).unwrap();
+        let path = folder.join("scene.json");
+        let load = |scene: &Scene| load_art(path.to_str().unwrap(), scene);
+
+        let sheet = |field: &str, value: Value| {
+            let mut sheet = scene()["sheets"]["a"].clone();
+            sheet[field] = value;
+            with("/sheets/a", sheet)
+        };
+        let good = load(&sheet("relief", json!("a.png")));
+        let cases = [
+            ("image", json!("none.png"), "bad_image", "sheets.a.image"),
+            ("image", json!("../a.png"), "bad_image", "sheets.a.image"),
+            ("image", json!("a.jpg"), "bad_image", "sheets.a.image"),
+            ("image", json!("cut.png"), "bad_image", "sheets.a.image"),
+            ("image", json!("odd.png"), "uneven_cells", "sheets.a.cell"),
+            ("relief", json!("none.png"), "bad_image", "sheets.a.relief"),
+            ("relief", json!("odd.png"), "relief_of_another_size", "sheets.a.relief"),
+            ("cell", json!([8, 4]), "unknown_cell", "sheets.a.animations.still.cells"),
+        ];
+        let answers = cases.map(|(field, value, code, at)| {
+            let answer = load(&sheet(field, value)).unwrap_err().to_json();
+            (serde_json::from_str::<Value>(&answer).unwrap(), code, at)
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(good.ok().unwrap().sheets["a"].relief.is_some());
+        for (answer, code, at) in answers {
+            let found = &answer["data"]["diagnostics"];
+            assert_eq!((&found[0]["code"], &found[0]["path"]), (&json!(code), &json!(at)));
+            assert_eq!(found.as_array().unwrap().len(), 1, "{answer}");
+        }
+    }
+
+    #[test]
+    fn warns_of_images_whose_pixels_do_not_fit_the_picture() {
+        assert_eq!(uneven_images(&with("/seed", json!(2))), [""; 0]);
+        assert_eq!(uneven_images(&with("/entities/0/size", json!([1, 1, 1]))), [""; 0], "doubled");
+        for size in [json!([0.6, 0.5, 1]), json!([0.5, 0.7, 1]), json!([0.1, 0.1, 1])] {
+            let warnings = uneven_images(&with("/entities/0/size", size));
+            assert!(warnings[0].starts_with("`hero`") && warnings[0].contains("0.5 x 0.5"));
+        }
+        let warnings = uneven_images(&with("/entities/1/size", json!([2, 2, 1])));
+        assert!(warnings[0].starts_with("`level`") && warnings[0].contains("2 x 3"));
+    }
+}

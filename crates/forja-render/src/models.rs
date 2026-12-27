@@ -119,10 +119,10 @@ impl Models {
         if is_too_much { Err(RenderError::TooMuch) } else { Ok(()) }
     }
 
-    /// Everything drawn as a shape: also the models that are not loaded, to make the mistake visible.
-    pub(crate) fn items_of(&self, frame: &Frame) -> Vec<Item> {
+    /// The models that are not loaded.
+    pub(crate) fn missing<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = Item> + 'a {
         let missing = frame.models.iter().filter(|it| !self.loaded.contains_key(&it.model));
-        frame.items.iter().copied().chain(missing.map(|it| it.item)).collect()
+        missing.map(|it| it.item)
     }
 
     pub(crate) fn prepare(

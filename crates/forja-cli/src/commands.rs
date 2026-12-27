@@ -7,12 +7,13 @@ use forja_render::Renderer;
 use forja_schema::{Bindings, InputLog, Scene, Sounds};
 use serde_json::{Value, json};
 
+use crate::art::{load_art, uneven_images};
 use crate::envelope::Envelope;
 use crate::files::{
     check_output_path, read_bindings, read_inputs, read_scene, read_sounds, write_png,
 };
 use crate::listen::listen;
-use crate::models::{describe_models, load_models};
+use crate::models::describe_models;
 use crate::play::{PlayOptions, live, watch_devices};
 use crate::report::{
     describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
@@ -29,7 +30,7 @@ pub(crate) struct Cli {
 enum Command {
     /// Print the JSON Schema of a file format and the controls of this game
     Schema { format: Format },
-    /// Check a scene with its models and, when given, an input log, control bindings and sounds
+    /// Check a scene with its models and images and, when given, an input log, control bindings and sounds
     Check {
         scene: String,
         #[arg(long)]
@@ -197,9 +198,10 @@ fn check<G: Game>(
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;
     }
-    let models = describe_models(&load_models(scene, &found)?);
+    let models = describe_models(&load_art(scene, &found)?.models);
     let data = json!({ "entities": found.entities.len(), "ticks": ticks, "models": models });
-    Ok(Envelope::success("No mistakes found", data))
+    let envelope = Envelope::success("No mistakes found", data);
+    Ok(uneven_images(&found).into_iter().fold(envelope, Envelope::with_warning))
 }
 
 fn play<G: Game>(
@@ -248,12 +250,12 @@ fn capture<G: Game>(
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "png")?;
     let (scene, inputs) = files.read(game)?;
-    let models = load_models(&files.scene, &scene)?;
+    let art = load_art(&files.scene, &scene)?;
     let mut replay = Replay::new(game, &scene, &inputs);
     replay.run_until(tick);
     let reached = replay.world().tick();
     let mut renderer = Renderer::new().map_err(render_failure)?;
-    renderer.load_models(&models).map_err(render_failure)?;
+    renderer.load(&art).map_err(render_failure)?;
     let image =
         renderer.render(&frame_of(replay.world()), width, height).map_err(render_failure)?;
     write_png(out, &image)?;
@@ -302,19 +304,103 @@ mod tests {
         }
     }
 
-    #[test]
+    /// Runs a command of `game` with `scene.json`, `inputs.json` and `files` in a folder.
     #[allow(clippy::disallowed_methods)]
-    fn rules_that_panic_or_overflow_still_give_an_answer() {
-        let folder = std::env::temp_dir().join(format!("forja-cli-{}", std::process::id()));
+    fn answer<G: Game>(game: &G, scene: &str, files: &[(&str, &[u8])], tail: &[&str]) -> Answer {
+        let folder = format!("forja-cli-{}-{}", std::process::id(), tail[0]);
+        let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir_all(&folder).unwrap();
-        let (scene, inputs) = (folder.join("scene.json"), folder.join("inputs.json"));
-        std::fs::write(&scene, EMPTY_SCENE).unwrap();
-        std::fs::write(&inputs, r#"{"format": 1, "ticks": 5, "spans": []}"#).unwrap();
-        let (scene, inputs) = (scene.to_str().unwrap(), inputs.to_str().unwrap());
-        let cli = Cli::try_parse_from(["game", "run", scene, "--inputs", inputs]).unwrap();
-        let answer: Value = serde_json::from_str(&cli.execute(&Overflowing).to_json()).unwrap();
+        let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
+        std::fs::write(path("scene.json"), scene).unwrap();
+        std::fs::write(path("inputs.json"), r#"{"format": 1, "ticks": 5, "spans": []}"#).unwrap();
+        for (file, bytes) in files {
+            std::fs::write(path(file), bytes).unwrap();
+        }
+        let (scene, inputs, out) = (path("scene.json"), path("inputs.json"), path("out.png"));
+        let start = ["game", tail[0], &scene, "--inputs", &inputs];
+        let mut arguments = start.map(str::to_string).to_vec();
+        arguments.extend(tail[1..].iter().map(ToString::to_string));
+        if tail[0] == "capture" {
+            arguments.extend(["--out".to_string(), out.clone()]);
+        }
+        let cli = Cli::try_parse_from(arguments).unwrap();
+        let json = serde_json::from_str(&cli.execute(game).to_json()).unwrap();
+        let picture = std::fs::read(&out).unwrap_or_default();
         std::fs::remove_dir_all(&folder).unwrap();
+        Answer { json, picture }
+    }
+
+    struct Answer {
+        json: Value,
+        picture: Vec<u8>,
+    }
+
+    #[test]
+    fn rules_that_panic_or_overflow_still_give_an_answer() {
+        let answer = answer(&Overflowing, EMPTY_SCENE, &[], &["run"]).json;
         assert_eq!(answer["ok"], false);
         assert!(answer["summary"].as_str().unwrap().contains("overflow"), "{answer}");
+    }
+
+    /// Turns the sprite of `hero` at the second tick.
+    struct Jumper;
+
+    impl Game for Jumper {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            let tick = world.tick();
+            let sprite = world.bodies.get_mut("hero").and_then(|body| body.sprite.as_mut());
+            if let Some(sprite) = sprite.filter(|_| tick >= 2) {
+                sprite.play("jump", tick);
+            }
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    fn capture_shows_the_sprites_and_maps_that_the_rules_change() {
+        let mut image = Vec::new();
+        let mut encoder = png::Encoder::new(&mut image, 3, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[250, 0, 0, 0, 250, 0, 0, 0, 250]).unwrap();
+        writer.finish().unwrap();
+        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 16}},
+            "pixels": {"width": 16, "height": 16},
+            "sheets": {"a": {"image": "a.png", "cell": [1, 1], "animations": {
+                "stand": {"cells": [0]}, "jump": {"cells": [1, 0]}, "sky": {"cells": [2]}}}},
+            "maps": {"back": {"sheet": "a", "legend": {"s": "sky"}, "rows": ["ss", "s."]}},
+            "entities": [
+                {"id": "hero", "position": [0.5, 0.5, 1], "size": [1, 1, 1], "color": [1, 1, 1],
+                 "sprite": {"sheet": "a", "animation": "stand"}},
+                {"id": "back", "position": [0, 0, 0], "size": [2, 2, 1], "color": [1, 1, 1],
+                 "map": "back"}]}"#;
+        let files = [("a.png", &image[..])];
+        let (red, green, blue, black) = ([250, 0, 0], [0, 250, 0], [0, 0, 250], [0; 3]);
+        // The jump starts at tick 2 with green, and one tick later it shows red.
+        for (tick, hero) in [("1", red), ("2", red), ("3", red), ("4", green)] {
+            let options = ["capture", "--width", "32", "--height", "32", "--tick", tick];
+            let answer = answer(&Jumper, scene, &files, &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            let pixel = |x: usize, y: usize| rgba[(y * 32 + x) * 4..][..3].to_vec();
+            let found = [pixel(16, 14), pixel(14, 14), pixel(15, 17), pixel(17, 17)];
+            assert_eq!(found, [hero, blue, blue, black], "tick {tick}");
+        }
     }
 }

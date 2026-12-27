@@ -1,12 +1,9 @@
-use std::collections::BTreeMap;
-
-use forja_assets::Model;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::error::gpu;
 use crate::painter::Painter;
 use crate::screen::Screen;
-use crate::{Frame, RenderError};
+use crate::{Art, Frame, RenderError};
 
 /// Pictures that may wait for the screen. One is the least, so the newest picture shows soonest.
 const PICTURES_WAITING: u32 = 1;
@@ -58,12 +55,12 @@ impl WindowRenderer {
         Ok(Self { painter, screen, open_surface, surface, config })
     }
 
-    /// Prepares models to be drawn by name, instead of the ones there were.
+    /// Prepares what the next frames name, instead of what there was.
     ///
     /// # Errors
     /// [`RenderError::Gpu`] when they do not fit in the graphics card.
-    pub fn load_models(&mut self, models: &BTreeMap<String, Model>) -> Result<(), RenderError> {
-        self.painter.load_models(models)
+    pub fn load(&mut self, art: &Art) -> Result<(), RenderError> {
+        self.painter.load(art)
     }
 
     /// Shows `frame`. `size` is the window in pixels. Returns false when the window cannot show

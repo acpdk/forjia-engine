@@ -3,17 +3,22 @@
 
 #![forbid(unsafe_code)]
 
+mod art;
 mod error;
 mod frame;
+mod grid;
 mod material;
 mod mipmaps;
 mod models;
 mod painter;
+mod palette;
 mod picture;
 mod screen;
+mod sprites;
 mod window;
 
+pub use art::{Art, SheetArt};
 pub use error::RenderError;
-pub use frame::{Frame, Image, Item, PlacedModel};
+pub use frame::{Frame, Image, Item, PlacedMap, PlacedModel, PlacedSprite};
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

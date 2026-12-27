@@ -1,0 +1,318 @@
+use std::collections::BTreeMap;
+
+use forja_assets::Texture;
+use forja_schema::{Sheet, TileMap};
+use glam::{Quat, Vec3};
+use wgpu::util::DeviceExt;
+
+use crate::frame::to_bytes;
+use crate::grid::Grid;
+use crate::painter::{COLOR, DEPTH};
+use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
+
+const VERTICES: u32 = 4;
+const BYTES_PER_PLACE: u64 = 64;
+/// The cell of a map, whose tiles say their own.
+const EACH_TILE: f32 = -1.0;
+/// Places of `cells` in the shader, one for each animation of a sheet.
+const CELLS: usize = forja_schema::MAX_ANIMATIONS;
+
+/// Draws the sprites and tile maps that were loaded before.
+pub(crate) struct Sprites {
+    pipeline: wgpu::RenderPipeline,
+    sheets: BTreeMap<String, LoadedSheet>,
+    maps: BTreeMap<String, LoadedMap>,
+    /// What a sprite binds where a map has its tiles.
+    one_tile: wgpu::BindGroup,
+}
+
+struct LoadedSheet {
+    sheet: Sheet,
+    bindings: wgpu::BindGroup,
+}
+
+struct LoadedMap {
+    sheet: String,
+    tiles: wgpu::TextureView,
+}
+
+/// The sprites and maps of one picture, ready to draw.
+pub(crate) struct Prepared<'a> {
+    camera: wgpu::BindGroup,
+    places: wgpu::Buffer,
+    batches: Vec<Batch<'a>>,
+}
+
+/// Images of the same sheet, drawn together.
+struct Batch<'a> {
+    sheet: &'a wgpu::BindGroup,
+    /// Nothing for sprites.
+    tiles: Option<wgpu::BindGroup>,
+    places: std::ops::Range<u32>,
+}
+
+impl Sprites {
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let pipeline = create_pipeline(device);
+        let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
+        let one_tile = bind_tiles(device, &pipeline, &tile, &[]);
+        Self { pipeline, sheets: BTreeMap::new(), maps: BTreeMap::new(), one_tile }
+    }
+
+    pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
+        let sheets = art.sheets.iter().map(|(name, sheet)| {
+            let bindings = self.bind_sheet(device, queue, sheet);
+            (name.clone(), LoadedSheet { sheet: sheet.sheet.clone(), bindings })
+        });
+        self.sheets = sheets.collect();
+        let maps = art.maps.iter().filter_map(|(name, map)| {
+            let sheet = &self.sheets.get(&map.sheet)?.sheet;
+            let (size, bytes) = tile_bytes(map, sheet);
+            let tiles = upload(device, queue, wgpu::TextureFormat::R16Uint, size, &bytes);
+            Some((name.clone(), LoadedMap { sheet: map.sheet.clone(), tiles }))
+        });
+        self.maps = maps.collect();
+    }
+
+    fn bind_sheet(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        SheetArt { sheet, image, relief }: &SheetArt,
+    ) -> wgpu::BindGroup {
+        let [width, height] = sheet.cell;
+        let columns = image.width.checked_div(width).unwrap_or_default().max(1);
+        let numbers = [width, height, columns, u32::from(relief.is_some())];
+        let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sheet"),
+            contents: &numbers.map(u32::to_le_bytes).concat(),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let load = |format, texture: &Texture| {
+            upload(device, queue, format, (texture.width, texture.height), &texture.rgba)
+        };
+        let data = wgpu::TextureFormat::Rgba8Unorm;
+        let color = load(wgpu::TextureFormat::Rgba8UnormSrgb, image);
+        let relief = match relief {
+            Some(relief) => load(data, relief),
+            None => upload(device, queue, data, (1, 1), &[0; 4]),
+        };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sheet"),
+            layout: &self.pipeline.get_bind_group_layout(1),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: numbers.as_entire_binding() },
+                texture_entry(1, &color),
+                texture_entry(2, &relief),
+            ],
+        })
+    }
+
+    /// What names a sheet, an animation or a map that is not there, to draw it as a shape and make
+    /// the mistake visible.
+    pub(crate) fn missing<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = Item> + 'a {
+        let sprites = frame.sprites.iter().filter(|it| self.cell_of(it, frame.tick).is_none());
+        let maps = frame.maps.iter().filter(|it| !self.maps.contains_key(&it.map));
+        sprites.map(|it| it.item).chain(maps.map(|it| it.item))
+    }
+
+    fn cell_of(&self, placed: &PlacedSprite, tick: u64) -> Option<u32> {
+        let sprite = &placed.sprite;
+        let animation = self.sheets.get(&sprite.sheet)?.sheet.animations.get(&sprite.animation)?;
+        animation.cell_after(tick.saturating_sub(sprite.start))
+    }
+
+    /// With a grid, each image starts at a whole pixel.
+    pub(crate) fn prepare(
+        &self,
+        device: &wgpu::Device,
+        frame: &Frame,
+        camera: &wgpu::Buffer,
+        grid: Option<&Grid>,
+    ) -> Prepared<'_> {
+        let mut by_sheet: BTreeMap<&str, Vec<Place>> = BTreeMap::new();
+        for placed in &frame.sprites {
+            let Some(cell) = self.cell_of(placed, frame.tick) else { continue };
+            let place = Place::new(&placed.item, grid, cell as f32, placed.sprite.flipped);
+            by_sheet.entry(&placed.sprite.sheet).or_default().push(place);
+        }
+        let mut places = Vec::new();
+        let mut batches = Vec::new();
+        let mut add = |sheet, tiles, added: Vec<Place>| {
+            let first = as_count(places.len());
+            places.extend(added);
+            batches.push(Batch { sheet, tiles, places: first..as_count(places.len()) });
+        };
+        for (name, added) in by_sheet {
+            let Some(sheet) = self.sheets.get(name) else { continue };
+            add(&sheet.bindings, None, added);
+        }
+        for PlacedMap { map, item } in &frame.maps {
+            let Some(map) = self.maps.get(map) else { continue };
+            let Some(sheet) = self.sheets.get(&map.sheet) else { continue };
+            let animations = sheet.sheet.animations.values();
+            let cells: Vec<u32> =
+                animations.map(|it| it.cell_after(frame.tick).unwrap_or_default()).collect();
+            let tiles = bind_tiles(device, &self.pipeline, &map.tiles, &cells);
+            add(&sheet.bindings, Some(tiles), vec![Place::new(item, grid, EACH_TILE, false)]);
+        }
+        let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("places of the sprites"),
+            contents: &to_bytes(&places.iter().flat_map(|place| place.0).collect::<Vec<_>>()),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let camera = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
+        });
+        Prepared { camera, places, batches }
+    }
+
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &Prepared<'_>) {
+        if prepared.batches.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &prepared.camera, &[]);
+        pass.set_vertex_buffer(0, prepared.places.slice(..));
+        for batch in &prepared.batches {
+            pass.set_bind_group(1, batch.sheet, &[]);
+            pass.set_bind_group(2, batch.tiles.as_ref().unwrap_or(&self.one_tile), &[]);
+            pass.draw(0..VERTICES, batch.places.clone());
+        }
+    }
+}
+
+/// Where an image goes, as the shader's vertex attributes expect it.
+struct Place([f32; 16]);
+
+impl Place {
+    fn new(item: &Item, grid: Option<&Grid>, cell: f32, is_flipped: bool) -> Self {
+        let turn = Quat::from_array(item.rotation);
+        let [width, height, _] = item.size;
+        let [x, y, z] = item.position;
+        let [right_x, right_y, right_z] = (turn * Vec3::X * width).to_array();
+        let [up_x, up_y, up_z] = (turn * Vec3::Y * height).to_array();
+        let [red, green, blue] = item.color;
+        let offset = grid.map_or(Vec3::ZERO, |grid| grid.offset_of(item));
+        let flip = f32::from(u8::from(is_flipped));
+        Self([
+            x, y, z, right_x, right_y, right_z, up_x, up_y, up_z, red, green, blue, cell, offset.x,
+            offset.y, flip,
+        ])
+    }
+}
+
+/// Columns and rows of `map`, and for each tile 0 or 1 plus the place of its animation in `sheet`.
+fn tile_bytes(map: &TileMap, sheet: &Sheet) -> ((u32, u32), Vec<u8>) {
+    let numbers: BTreeMap<&str, u16> =
+        sheet.animations.keys().map(String::as_str).zip(1..).collect();
+    let (columns, rows) = map.size();
+    let mut tiles = vec![0_u16; columns.saturating_mul(rows)];
+    for (column, row, animation) in map.tiles() {
+        let place = row.saturating_mul(columns).saturating_add(column);
+        if let (Some(tile), Some(number)) = (tiles.get_mut(place), numbers.get(animation)) {
+            *tile = *number;
+        }
+    }
+    let bytes = tiles.into_iter().flat_map(u16::to_le_bytes).collect();
+    ((as_count(columns), as_count(rows)), bytes)
+}
+
+fn as_count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+fn texture_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) }
+}
+
+fn bind_tiles(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    tiles: &wgpu::TextureView,
+    cells: &[u32],
+) -> wgpu::BindGroup {
+    let cells = cells.iter().copied().chain(std::iter::repeat(0)).take(CELLS);
+    let cells = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("cells"),
+        contents: &cells.flat_map(u32::to_le_bytes).collect::<Vec<_>>(),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tiles"),
+        layout: &pipeline.get_bind_group_layout(2),
+        entries: &[
+            texture_entry(0, tiles),
+            wgpu::BindGroupEntry { binding: 1, resource: cells.as_entire_binding() },
+        ],
+    })
+}
+
+/// Puts an image in the graphics card without smaller copies, which would mix its pixels.
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    format: wgpu::TextureFormat,
+    (width, height): (u32, u32),
+    bytes: &[u8],
+) -> wgpu::TextureView {
+    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("sheet"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let bytes_per_row = as_count(bytes.len()).checked_div(height);
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row, rows_per_image: None };
+    queue.write_texture(texture.as_image_copy(), bytes, layout, size);
+    texture.create_view(&Default::default())
+}
+
+fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("sprite.wgsl"));
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sprites"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: None,
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: BYTES_PER_PLACE,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
+                    5 => Float32x2, 6 => Float32
+                ],
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: None,
+            compilation_options: Default::default(),
+            targets: &[Some(COLOR.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}

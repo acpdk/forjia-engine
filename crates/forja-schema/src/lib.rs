@@ -13,6 +13,7 @@ mod scene;
 mod shape;
 mod sound_loop;
 mod sounds;
+mod sprites;
 mod touch;
 mod unique;
 
@@ -37,6 +38,10 @@ pub use sound_loop::SoundLoop;
 pub use sounds::{
     Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB,
     SOUND_FIX, SOUND_RATE, SoundCue, Sounds,
+};
+pub use sprites::{
+    Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
+    MAX_SHEETS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
 };
 pub use touch::{Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind};
 

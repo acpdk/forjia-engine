@@ -8,7 +8,7 @@ scene.json + inputs.json ──► forja-schema: parse, validate, explain mistak
                                    │
 rules of the game (Rust) ──► forja-core: one step per tick, events, hash ◄──► forja-physics
                                    │ read only
-models (.glb) ──► forja-assets ──► forja-render: picture of a tick
+models (.glb), images (.png) ──► forja-assets ──► forja-render: picture of a tick
                                    │
                              forja-cli: one JSON answer per command
 
@@ -50,6 +50,9 @@ commands.
 | One model format, GLB, with its textures inside | One file cannot lose its parts. Khronos defines it, and Blender and the generators of 3D models export it |
 | A model is scaled evenly to fit in the `size` of its entity | The size that the rules use is the one that is seen, whatever unit the model was made in |
 | Rules never read a model | A game plays the same without its models, and `run` does not load them |
+| The sheets and tile maps of pixel art are text in the scene; only their pixels are a file, in PNG | An agent writes and corrects them, the rules can read where each tile is, and `run` opens no image |
+| A tile map is drawn as one image whose tiles the graphics card looks up | It costs the same with ten tiles as with a million |
+| Sprites and the camera are moved to a whole pixel only when they are drawn | The rules keep exact positions, and nothing shakes |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
 | Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
 | The physics move after the rules of the tick | What the player does moves the entity in the same tick |
