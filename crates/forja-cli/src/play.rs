@@ -17,7 +17,7 @@ use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_scene};
 use crate::pace::Pace;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
-use crate::screen::Screen;
+use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
 
 /// How long the last picture stays after the game ends.
@@ -170,7 +170,12 @@ fn run<G: Game>(
         pace.played(start.elapsed());
         // A phone has no place to draw since a moment before it says that the game is hidden.
         if let Ok(window) = platform.surface() {
-            screen.show(frame_of::<G>(simulation.world()), window, platform.window_pixels());
+            screen.show(Picture {
+                frame: frame_of::<G>(simulation.world()),
+                marks: platform.touch_marks(),
+                window,
+                size: platform.window_pixels(),
+            });
         }
     }
     pauses

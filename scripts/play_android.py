@@ -13,6 +13,9 @@ import time
 GAME = "engine.forja.minimal"
 SCREEN = "540x1200"
 DOTS_PER_INCH = "210"
+# Where the engine draws the knob of the stick at its right end. Nothing else is this light there.
+KNOB = (267, 1000)
+LIGHT = 150
 SECONDS_TO_FINISH = 120
 SECONDS_TO_CLOSE = 30
 # Android moves the window into its place for a moment, which also changes the screen.
@@ -31,22 +34,35 @@ def touch(action, x, y):
     adb("shell", "input", "touchscreen", "motionevent", action, str(round(x)), str(round(y)))
 
 
-def middle_of_screen():
-    """The pixels of the middle rows, away from the clock and the buttons of the system."""
+def screen():
+    """Four bytes for each pixel, by rows."""
     command = ["adb", "exec-out", "screencap"]
-    pixels = subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=120).stdout
+    picture = subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=120).stdout
+    width, height = map(int, SCREEN.split("x"))
+    return picture[-width * height * 4 :]
+
+
+def middle_of(pixels):
+    """The middle rows, away from the clock and the buttons of the system."""
     return pixels[len(pixels) // 4 : len(pixels) // 4 * 3]
 
 
+def shows_knob(pixels):
+    x, y = KNOB
+    start = (y * int(SCREEN.split("x")[0]) + x) * 4
+    return min(pixels[start : start + 3]) > LIGHT
+
+
 def push_and_look(x, y, side):
-    """Pushes the stick for two seconds. Whether the screen changed while the game ran."""
-    before = middle_of_screen()
+    """Pushes the stick for two seconds. Whether the picture changed while the game ran, and
+    whether the stick showed it."""
+    before = screen()
     touch("DOWN", x, y)
     touch("MOVE", x + side, y)
     time.sleep(2)
-    after = middle_of_screen()
+    after = screen()
     touch("UP", x, y)
-    return after != before and is_running()
+    return middle_of(after) != middle_of(before) and is_running(), shows_knob(after)
 
 
 def answer():
@@ -65,7 +81,7 @@ def window_in_front():
     return " ".join(line.strip() for line in windows.splitlines() if "mCurrentFocus" in line)
 
 
-def problem_of(found, drawn_after):
+def problem_of(found, drawn_after, knobs_drawn):
     """What is wrong with the answer of the game, or nothing."""
     if not (found and found["ok"] and found["data"]["frames_shown"] > 0):
         return "the game did not play"
@@ -77,6 +93,8 @@ def problem_of(found, drawn_after):
     # The launcher shows for a moment before the game is gone, so one change proves nothing.
     if drawn_after < 2:
         return "the game did not draw again after another application was in front"
+    if not knobs_drawn:
+        return "the stick was not drawn under the finger"
     if not (data["sound"] and data["sound"]["slowest_mix_ms"] > 0):
         return "the speakers never asked for sound"
     return None
@@ -100,11 +118,12 @@ def main():
     # The stick is 0.3 from the lower left corner. The first coin is two seconds to the right.
     x, y = 0.3 * shorter, height - 0.3 * shorter
     end = time.monotonic() + SECONDS_TO_FINISH
-    drawn_before = drawn_after = 0
+    drawn_before = drawn_after = knobs_drawn = 0
     in_front = []
     # The game misses a finger that lands before its window is ready, so it lands again and again.
     while not (found := answer()) and time.monotonic() < end:
-        is_drawn = push_and_look(x, y, 0.5 * shorter)
+        is_drawn, is_knob_drawn = push_and_look(x, y, 0.5 * shorter)
+        knobs_drawn += is_knob_drawn
         in_front.append(window_in_front())
         if drawn_before:
             drawn_after += is_drawn
@@ -115,7 +134,7 @@ def main():
             start()
             time.sleep(SECONDS_TO_SHOW)
     print(json.dumps(found, indent=2))
-    problem = problem_of(found, drawn_after)
+    problem = problem_of(found, drawn_after, knobs_drawn)
     if problem:
         print("in front after each push:", *in_front, sep="\n")
         print(adb("shell", f"run-as {GAME} cat files/errors.txt || true"))

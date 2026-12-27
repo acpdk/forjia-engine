@@ -130,3 +130,24 @@ fn a_tap_shorter_than_a_tick_counts_and_a_window_without_size_does_not_break() {
         assert!(value(&state, "move.x").is_finite() && value(&state, "move.y").is_finite());
     }
 }
+
+#[test]
+fn marks_are_where_fingers_work_and_show_what_they_do() {
+    let (mut pad, mut state) = pad();
+    pad.land(FIRST, at(500.0, 700.0), PHONE, &mut state);
+    let marks = pad.marks(PHONE, 2.0, &state);
+    let [jump, stick] = &marks[..] else { panic!("{marks:?}") };
+    let near = |found: [f32; 2], expected: [f32; 2]| {
+        assert!(length(found[0] - expected[0], found[1] - expected[1]) < 1e-2, "{found:?}");
+    };
+    near(jump.centre, [3_400.0, 1_400.0]);
+    assert_eq!((jump.knob, jump.is_held), (None, false));
+    near(stick.centre, [800.0, 1_400.0]);
+    near([stick.radius, 0.0], [400.0, 0.0]);
+    near(stick.knob.unwrap(), [0.5, 0.0]);
+    assert!(stick.is_held);
+
+    pad.lift(FIRST, &mut state);
+    let marks = pad.marks(PHONE, 2.0, &state);
+    assert_eq!((marks[1].knob, marks[1].is_held), (Some([0.0; 2]), false));
+}

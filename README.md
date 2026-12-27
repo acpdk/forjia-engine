@@ -213,7 +213,7 @@ the bindings, or set `SDL_JOYSTICK_WHEEL_DEVICES=0xVVVV/0xPPPP` with its USB num
 real device has been tried yet; the tests use simulated ones.
 
 `touch` in the bindings puts round buttons and sticks on a touch screen, measured from its corners.
-They work but are not drawn yet, and no real touch screen has been tried.
+`play` draws them as light circles, and no real touch screen has been tried.
 
 ### Force feedback
 

@@ -3,6 +3,7 @@ use std::thread::{self, JoinHandle};
 
 use forja_platform::SurfaceHandle;
 use forja_render::{Frame, RenderError, WindowRenderer};
+use forja_schema::TouchMark;
 
 /// Draws on its own thread, so that a slow graphics card never delays the input or the rules.
 pub(crate) struct Screen {
@@ -17,10 +18,13 @@ struct Next {
     changed: Condvar,
 }
 
-struct Picture {
-    frame: Frame,
-    window: SurfaceHandle,
-    size: (u32, u32),
+pub(crate) struct Picture {
+    pub(crate) frame: Frame,
+    /// Drawn over the frame.
+    pub(crate) marks: Vec<TouchMark>,
+    pub(crate) window: SurfaceHandle,
+    /// Of the window, in pixels.
+    pub(crate) size: (u32, u32),
 }
 
 #[derive(Default)]
@@ -41,7 +45,7 @@ impl Screen {
                     window = picture.window;
                     renderer.move_to(window.clone());
                 }
-                let is_shown = renderer.show(&picture.frame, picture.size)?;
+                let is_shown = renderer.show(&picture.frame, &picture.marks, picture.size)?;
                 drawn = drawn.saturating_add(u64::from(is_shown));
             }
             Ok(drawn)
@@ -49,9 +53,9 @@ impl Screen {
         Self { next, thread }
     }
 
-    /// Shows `frame` as soon as possible in `window`, of `size` pixels.
-    pub(crate) fn show(&self, frame: Frame, window: SurfaceHandle, size: (u32, u32)) {
-        self.next.lock().picture = Some(Picture { frame, window, size });
+    /// Shows `picture` as soon as possible.
+    pub(crate) fn show(&self, picture: Picture) {
+        self.next.lock().picture = Some(picture);
         self.next.changed.notify_one();
     }
 

@@ -1,3 +1,4 @@
+use forja_schema::TouchMark;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::error::gpu;
@@ -81,12 +82,17 @@ impl WindowRenderer {
         self.painter.load(art)
     }
 
-    /// Shows `frame`. `size` is the window in pixels. Returns false when the window cannot show
-    /// anything now, such as when it is minimized.
+    /// Shows `frame` with `marks` over it. `size` is the window in pixels. Returns false when the
+    /// window cannot show anything now, such as when it is minimized.
     ///
     /// # Errors
     /// [`RenderError::TooMuch`], or [`RenderError::Gpu`] when the graphics driver fails.
-    pub fn show(&mut self, frame: &Frame, size: (u32, u32)) -> Result<bool, RenderError> {
+    pub fn show(
+        &mut self,
+        frame: &Frame,
+        marks: &[TouchMark],
+        size: (u32, u32),
+    ) -> Result<bool, RenderError> {
         let largest = self.painter.device.limits().max_texture_dimension_2d;
         let (width, height) = (size.0.min(largest), size.1.min(largest));
         if width == 0 || height == 0 {
@@ -100,7 +106,7 @@ impl WindowRenderer {
             }
         }
         let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let result = self.draw(frame);
+        let result = self.draw(frame, marks);
         self.painter.end(scope, result)
     }
 
@@ -124,7 +130,7 @@ impl WindowRenderer {
         if self.lost_pictures > MOST_LOST_PICTURES { Err(error) } else { Ok(false) }
     }
 
-    fn draw(&mut self, frame: &Frame) -> Result<bool, RenderError> {
+    fn draw(&mut self, frame: &Frame, marks: &[TouchMark]) -> Result<bool, RenderError> {
         use wgpu::CurrentSurfaceTexture as Current;
 
         let Some(surface) = &self.surface else {
@@ -143,7 +149,7 @@ impl WindowRenderer {
             Current::Validation => return Err(gpu("the window refused the picture")),
         };
         let mut encoder = self.painter.device.create_command_encoder(&Default::default());
-        self.screen.show(&self.painter, &mut encoder, frame, &texture.texture);
+        self.screen.show(&self.painter, &mut encoder, frame, marks, &texture.texture);
         self.painter.queue.submit([encoder.finish()]);
         self.painter.queue.present(texture);
         self.lost_pictures = 0;

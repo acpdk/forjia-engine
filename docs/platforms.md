@@ -63,7 +63,8 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 
 A game puts buttons and sticks on a touch screen in its bindings file, measured from the corners so
 that they are in the same place on every screen.
-They are not drawn yet (E31).
+`play` draws them over the picture as light circles: always on a phone, and on a computer since the
+first finger. A stick has a knob that follows the finger. `capture` never shows them.
 
 ## Consoles
 

@@ -1,8 +1,9 @@
+use forja_schema::TouchMark;
 use wgpu::TextureFormat;
-
 use wgpu::util::DeviceExt;
 
 use crate::error::gpu;
+use crate::marks::Marks;
 use crate::painter::{COLOR, Painter};
 use crate::{Frame, RenderError};
 
@@ -27,6 +28,7 @@ pub(crate) struct Enlarger {
 /// Draws pictures in a window.
 pub(crate) struct Screen {
     enlarger: Enlarger,
+    marks: Marks,
     /// The last picture. The next one uses it again if it has the same size.
     picture: wgpu::Texture,
 }
@@ -68,13 +70,14 @@ impl Enlarger {
         pollster::block_on(scope.pop()).map_or(Ok(enlarger), |error| Err(gpu(error)))
     }
 
-    pub(crate) fn copy(
+    /// Returns the pass, for what goes over the picture.
+    pub(crate) fn copy<'pass>(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &'pass mut wgpu::CommandEncoder,
         picture: &wgpu::Texture,
         target: &wgpu::Texture,
-    ) {
+    ) -> wgpu::RenderPass<'pass> {
         let view = |texture: &wgpu::Texture, format| {
             let format = Some(format);
             texture.create_view(&wgpu::TextureViewDescriptor { format, ..Default::default() })
@@ -113,6 +116,7 @@ impl Enlarger {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bindings, &[]);
         pass.draw(0..3, 0..1);
+        pass
     }
 }
 
@@ -139,7 +143,12 @@ impl Screen {
         window_format: TextureFormat,
     ) -> Result<Self, RenderError> {
         let enlarger = Enlarger::new(&painter.device, window_format)?;
-        Ok(Self { enlarger, picture: painter.create_picture(1, 1) })
+        let scope = painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let marks = Marks::new(&painter.device, window_format);
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(gpu(error));
+        }
+        Ok(Self { enlarger, marks, picture: painter.create_picture(1, 1) })
     }
 
     pub(crate) fn show(
@@ -147,6 +156,7 @@ impl Screen {
         painter: &Painter,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
+        marks: &[TouchMark],
         window: &wgpu::Texture,
     ) {
         let (width, height) = painter.picture_size((window.width(), window.height()));
@@ -154,7 +164,8 @@ impl Screen {
             self.picture = painter.create_picture(width, height);
         }
         painter.draw(encoder, frame, &self.picture);
-        self.enlarger.copy(&painter.device, encoder, &self.picture, window);
+        let mut pass = self.enlarger.copy(&painter.device, encoder, &self.picture, window);
+        self.marks.draw(&painter.device, &mut pass, marks, window.size());
     }
 }
 

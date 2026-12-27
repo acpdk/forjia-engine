@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use forja_schema::{Corner, TouchArea, TouchKind};
+use forja_schema::{Corner, TouchArea, TouchKind, TouchMark};
 
 use crate::{Control, ControlState};
 
@@ -111,6 +111,26 @@ impl TouchPad {
         }
     }
 
+    /// How every area looks on a window with `density` pixels in each unit of `screen`.
+    pub(crate) fn marks(
+        &self,
+        screen: Screen,
+        density: f32,
+        state: &ControlState,
+    ) -> Vec<TouchMark> {
+        let value = |control| state.values(control).next().unwrap_or_default();
+        let marks = self.areas.iter().enumerate().map(|(index, (area, controls))| TouchMark {
+            centre: screen.centre_of(area).map(|it| it * density),
+            radius: area.radius * screen.shorter_side() * density,
+            knob: match &controls[..] {
+                [x, y] => Some([value(x), value(y)]),
+                _ => None,
+            },
+            is_held: self.fingers.values().any(|it| *it == index),
+        });
+        marks.collect()
+    }
+
     /// Forgets every finger, so that nothing stays held.
     pub(crate) fn lift_all(&mut self, state: &mut ControlState) {
         self.fingers.clear();
@@ -123,23 +143,30 @@ impl Screen {
     pub(crate) const WHOLE: Self =
         Self { size: [1.0; 2], safe_from: [0.0; 2], safe_size: [1.0; 2] };
 
-    /// How far a point is from the centre of an area, in radii: to the right and down.
-    fn radii_to(self, area: &TouchArea, at: [f32; 2]) -> [f32; 2] {
-        let [safe_width, safe_height] = self.safe_size;
-        let shorter = safe_width.min(safe_height).max(1.0);
+    /// Areas are measured in shares of it.
+    fn shorter_side(self) -> f32 {
+        let [width, height] = self.safe_size;
+        width.min(height).max(1.0)
+    }
+
+    fn centre_of(self, area: &TouchArea) -> [f32; 2] {
         let is_right = matches!(area.corner, Corner::TopRight | Corner::BottomRight);
         let is_bottom = matches!(area.corner, Corner::BottomLeft | Corner::BottomRight);
-        let along = |at: f32, size: f32, from: f32, safe: f32, is_far: bool, offset: f32| {
-            let distance = offset * shorter;
-            let centre = if is_far { from + safe - distance } else { from + distance };
-            (at * size - centre) / (area.radius * shorter)
+        let along = |from: f32, safe: f32, is_far: bool, offset: f32| {
+            let distance = offset * self.shorter_side();
+            if is_far { from + safe - distance } else { from + distance }
         };
-        let ([x, y], [width, height], [left, top]) = (at, self.size, self.safe_from);
+        let ([left, top], [width, height]) = (self.safe_from, self.safe_size);
         let [across, down] = area.offset;
-        [
-            along(x, width, left, safe_width, is_right, across),
-            along(y, height, top, safe_height, is_bottom, down),
-        ]
+        [along(left, width, is_right, across), along(top, height, is_bottom, down)]
+    }
+
+    /// How far a point is from the centre of an area, in radii: to the right and down.
+    fn radii_to(self, area: &TouchArea, at: [f32; 2]) -> [f32; 2] {
+        let ([x, y], [width, height]) = (at, self.size);
+        let [centre_x, centre_y] = self.centre_of(area);
+        let radius = area.radius * self.shorter_side();
+        [(x * width - centre_x) / radius, (y * height - centre_y) / radius]
     }
 }
 
