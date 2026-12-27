@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::scene::{check_color, check_name};
+use crate::scene::{MAX_COORDINATE, check_color, check_name};
 use crate::{Diagnostic, Scene};
 
 /// Most fonts of one scene.
@@ -45,6 +45,43 @@ pub struct Text {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(inner(inner(range(min = 0, max = 1))))]
     pub outline: Option<[f32; 3]>,
+}
+
+/// Letters on an entity or above it. What is in front hides them.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Label {
+    /// What it says. `\n` starts another line.
+    #[schemars(length(max = MAX_LETTERS))]
+    pub text: String,
+    /// Its font, from `fonts`.
+    pub font: String,
+    /// Where it is.
+    #[serde(default)]
+    pub place: LabelPlace,
+    /// Height of a line in metres, from the top of the tallest letters to the bottom of the lowest.
+    #[schemars(range(min = 0, max = MAX_COORDINATE))]
+    pub size: f32,
+    /// Its colour. The one of the entity does not change it.
+    #[serde(default = "white")]
+    #[schemars(inner(range(min = 0, max = 1)))]
+    pub color: [f32; 3],
+    /// Colour of a line around each letter, so that it is read over anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(inner(inner(range(min = 0, max = 1))))]
+    pub outline: Option<[f32; 3]>,
+}
+
+/// Where the letters of an entity are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelPlace {
+    /// In the middle of the side of its box that looks at +z before it turns, as painted there: they
+    /// turn with it and the light of the scene falls on them.
+    #[default]
+    Front,
+    /// Over its box, always towards the camera and without light or shadow, as a name.
+    Above,
 }
 
 /// A place of the picture.
@@ -104,30 +141,59 @@ impl Scene {
             check_name("texts", name, found);
             text.validate(&format!("texts.{name}"), &self.fonts, found);
         }
+        for (index, entity) in self.entities.iter().enumerate() {
+            if let Some(label) = &entity.label {
+                label.validate(&format!("entities[{index}].label"), &self.fonts, found);
+            }
+        }
+    }
+}
+
+/// Checks what every text has.
+fn check_letters(
+    path: &str,
+    (text, font, fonts): (&str, &str, &BTreeMap<String, String>),
+    (color, outline): ([f32; 3], Option<[f32; 3]>),
+    found: &mut Vec<Diagnostic>,
+) {
+    check_color(&format!("{path}.color"), color, found);
+    check_color(&format!("{path}.outline"), outline.unwrap_or_default(), found);
+    if !fonts.contains_key(font) {
+        found.push(Diagnostic::new(
+            "unknown_font",
+            format!("{path}.font"),
+            format!("`fonts` has no `{font}`"),
+            "Add it to `fonts` with its file, or use a name from there.",
+        ));
+    }
+    let letters = text.chars().count();
+    if letters > MAX_LETTERS {
+        found.push(Diagnostic::new(
+            "text_too_long",
+            format!("{path}.text"),
+            format!("{letters} letters, the limit is {MAX_LETTERS}"),
+            "Show less at once.",
+        ));
+    }
+}
+
+impl Label {
+    fn validate(&self, path: &str, fonts: &BTreeMap<String, String>, found: &mut Vec<Diagnostic>) {
+        check_letters(path, (&self.text, &self.font, fonts), (self.color, self.outline), found);
+        if !(self.size > 0.0 && self.size <= MAX_COORDINATE) {
+            found.push(Diagnostic::new(
+                "bad_text",
+                format!("{path}.size"),
+                format!("`size` goes above 0 and up to {MAX_COORDINATE}"),
+                "Use the height of a line in metres, such as 0.2.",
+            ));
+        }
     }
 }
 
 impl Text {
     fn validate(&self, path: &str, fonts: &BTreeMap<String, String>, found: &mut Vec<Diagnostic>) {
-        check_color(&format!("{path}.color"), self.color, found);
-        check_color(&format!("{path}.outline"), self.outline.unwrap_or_default(), found);
-        if !fonts.contains_key(&self.font) {
-            found.push(Diagnostic::new(
-                "unknown_font",
-                format!("{path}.font"),
-                format!("`fonts` has no `{}`", self.font),
-                "Add it to `fonts` with its file, or use a name from there.",
-            ));
-        }
-        let letters = self.text.chars().count();
-        if letters > MAX_LETTERS {
-            found.push(Diagnostic::new(
-                "text_too_long",
-                format!("{path}.text"),
-                format!("{letters} letters, the limit is {MAX_LETTERS}"),
-                "Show less at once.",
-            ));
-        }
+        check_letters(path, (&self.text, &self.font, fonts), (self.color, self.outline), found);
         let is_good = self.size > 0.0 && self.size <= MAX_SHARE;
         if !is_good || !self.offset.iter().all(|it| it.abs() <= MAX_SHARE) {
             let field = if is_good { "offset" } else { "size" };

@@ -12,8 +12,10 @@ mod grid;
 mod ink;
 mod items;
 mod kept;
+mod labels;
 mod lamp_shadows;
 mod lamps;
+mod letters;
 mod marks;
 mod material;
 mod mipmaps;
@@ -35,7 +37,7 @@ mod window;
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
-    Frame, Image, Item, PlacedEffect, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
+    Frame, Image, Item, PlacedEffect, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

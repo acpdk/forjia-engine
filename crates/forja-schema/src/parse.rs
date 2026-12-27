@@ -369,6 +369,28 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_a_label_is() {
+        let read = |change: Value| {
+            let mut scene = scene();
+            scene["fonts"] = json!({"a": "a.ttf"});
+            let mut label = json!({"text": "Hi", "font": "a", "size": 0.1});
+            label.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            scene["entities"][0]["label"] = label;
+            parse_scene(&scene.to_string())
+        };
+        assert!(read(json!({"place": "above"})).is_ok());
+        for (change, code, field) in [
+            (json!({"font": "b"}), "unknown_font", "font"),
+            (json!({"size": 0}), "bad_text", "size"),
+            (json!({"color": [2, 0, 0]}), "bad_color", "color"),
+        ] {
+            let found = read(change).unwrap_err();
+            assert_eq!(found[0].code, code);
+            assert_eq!(found[0].path, format!("entities[0].label.{field}"));
+        }
+    }
+
+    #[test]
     fn fixed_things_may_be_larger_and_only_dynamic_ones_are_fast() {
         let codes = |motion, fast, side| {
             let physics = EntityPhysics { fast, ..EntityPhysics::new(motion) };

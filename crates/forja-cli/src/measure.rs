@@ -29,7 +29,10 @@ const PARTS: [Part; 9] = [
         }
     }),
     ("look", |frame| frame.look = None),
-    ("texts", |frame| frame.texts.clear()),
+    ("texts", |frame| {
+        frame.texts.clear();
+        frame.labels.clear();
+    }),
     ("effects", |frame| frame.effects.clear()),
     ("models", |frame| frame.models.clear()),
 ];

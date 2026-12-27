@@ -3,8 +3,8 @@ use std::io;
 
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
-    Camera, Emitter, Entity, EntityPhysics, Fog, Lamp, Look, ModelAnimation, Scene, Shape, Sky,
-    Sprite, Sun, Text,
+    Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
+    Sky, Sprite, Sun, Text,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -73,6 +73,8 @@ pub struct Body {
     pub map: Option<String>,
     /// The particles that come out of it. To start them, give them the tick of the world.
     pub emitter: Option<Emitter>,
+    /// Letters on it or above it.
+    pub label: Option<Label>,
     /// The light that it gives.
     pub lamp: Option<Lamp>,
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
@@ -262,6 +264,7 @@ impl Default for Body {
             sprite: None,
             map: None,
             emitter: None,
+            label: None,
             lamp: None,
             room: false,
             physics: None,
@@ -284,6 +287,7 @@ impl From<&Entity> for Body {
             sprite: entity.sprite.clone(),
             map: entity.map.clone(),
             emitter: entity.emitter.clone(),
+            label: entity.label.clone(),
             lamp: entity.lamp.clone(),
             room: entity.room,
             velocity: Vec3::ZERO,
@@ -359,6 +363,7 @@ mod tests {
                 sprite: None,
                 map: None,
                 emitter: None,
+                label: None,
                 lamp: None,
                 room: false,
                 physics: None,

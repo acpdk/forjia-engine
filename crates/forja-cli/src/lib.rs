@@ -13,6 +13,9 @@ mod commands;
 mod common;
 mod envelope;
 mod files;
+#[cfg(test)]
+#[path = "../../forja-assets/tests/letters/mod.rs"]
+mod letters;
 mod listen;
 mod measure;
 mod models;
