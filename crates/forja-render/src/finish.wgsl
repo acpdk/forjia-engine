@@ -96,7 +96,8 @@ fn without_bands(light: vec3f, pixel: vec2f) -> vec3f {
     let color = clamp(light, vec3f(0), vec3f(1));
     let bytes = select(1.055 * pow(color, vec3f(1 / 2.4)) - 0.055, color * 12.92, color < vec3f(0.0031308));
     let place = fract(52.9829189 * fract(dot(floor(pixel), vec2f(0.06711056, 0.00583715))));
-    let moved = clamp(bytes + (place - 0.5) * 0.98 / 255, vec3f(0), vec3f(1));
+    // Rounded here, because Direct3D does it less exactly and would show black as the next byte.
+    let moved = saturate(round(bytes * 255 + (place - 0.5) * 0.98) / 255);
     return select(pow((moved + 0.055) / 1.055, vec3f(2.4)), moved / 12.92, moved < vec3f(0.04045));
 }
 
