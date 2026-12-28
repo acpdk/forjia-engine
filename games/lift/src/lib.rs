@@ -5,7 +5,7 @@
 
 use forja_core::{Game, Input, Ray, Status, Vec3, World};
 use forja_schema::{Diagnostic, Scene};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const PLAYER: &str = "player";
 const GOAL: &str = "goal";
@@ -40,7 +40,7 @@ pub enum Walk {
 }
 
 /// What the rules remember between ticks.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Climb {
     /// Jumps so far.
     pub jumps: u32,

@@ -4,7 +4,7 @@
 
 use forja_core::{Game, Input, Status, Vec3, World};
 use forja_schema::{Diagnostic, Forces, Scene};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const PLAYER: &str = "player";
 const GUARD: &str = "guard";
@@ -44,7 +44,7 @@ pub enum Stick {
 }
 
 /// What the rules remember between ticks.
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Score {
     /// Coins collected so far.
     pub coins: u32,

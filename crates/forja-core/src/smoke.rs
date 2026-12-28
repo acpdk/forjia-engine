@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use forja_physics::{Physics, Ray};
 use forja_schema::{EntityPhysics, Motion, Shape, Smoke};
 use glam::Vec3;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use self::cloud::{Cloud, GRID_METRES};
 use crate::Body;
@@ -30,7 +30,8 @@ const CLEAR: f32 = 0.6;
 
 /// A hole that opens in the smoke at once and closes little by little, such as the way of a bullet or
 /// the place of an explosion.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct SmokeHole {
     /// Where it starts.
     pub from: Vec3,
@@ -62,13 +63,15 @@ pub struct SmokeCloud {
 }
 
 /// All the smoke of the world.
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Smokes {
     clouds: BTreeMap<String, Cloud>,
     holes: Vec<OpenHole>,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct OpenHole {
     hole: SmokeHole,
     /// Seconds since it opened.
