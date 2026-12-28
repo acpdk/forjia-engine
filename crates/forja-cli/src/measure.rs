@@ -7,7 +7,6 @@ use forja_core::Game;
 use forja_render::{Frame, RenderError, Renderer};
 use serde_json::{Map, Value, json};
 
-use crate::art::load_art;
 use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::report::{frame_of, render_failure};
@@ -18,7 +17,7 @@ const WARM_UP: u32 = 5;
 /// A thing that a scene may do without, its name, and how to leave it out.
 type Part = (&'static str, fn(&mut Frame));
 
-const PARTS: [Part; 14] = [
+const PARTS: [Part; 17] = [
     ("sun shadows", |frame| frame.sun.shadows = false),
     ("lamp shadows", |frame| frame.lamps.iter_mut().for_each(|it| it.lamp.shadows = false)),
     ("lamps", |frame| frame.lamps.clear()),
@@ -55,7 +54,10 @@ const PARTS: [Part; 14] = [
     }),
     ("effects", |frame| frame.effects.clear()),
     ("smoke", |frame| frame.smokes.clear()),
+    ("water", |frame| frame.waters.clear()),
     ("models", |frame| frame.models.clear()),
+    ("cloth", |frame| frame.cloths.clear()),
+    ("hair", |frame| frame.hairs.clear()),
 ];
 
 /// Draws the same picture `pictures` times, whole and without each of its parts.
@@ -66,9 +68,9 @@ pub(crate) fn measure<G: Game>(
     size: (u32, u32),
     pictures: u32,
 ) -> Result<Envelope, Envelope> {
-    let (scene, inputs) = files.read(game)?;
-    let art = load_art(&files.scene, &scene)?;
-    let replay = files.from.replay_until(game, &scene, &inputs, tick)?;
+    let (levels, inputs) = files.read(game)?;
+    let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
+    let art = levels.load_art(replay.world().level())?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     let frame = frame_of::<G>(replay.world());

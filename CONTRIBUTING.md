@@ -15,7 +15,7 @@ most useful contributions are the ones that test how well that works:
 ```sh
 sh scripts/ci.sh fast   # format, lint, documentation and tests
 sh scripts/ci.sh crates # vulnerabilities, licences and unused crates; needs cargo-deny and cargo-machete
-sh scripts/ci.sh full   # the tests in a final build, if you touch the simulation or a build profile
+sh scripts/ci.sh full   # the tests in an optimized build and the games in a final one, if you touch the simulation or a build profile
 ```
 
 They need Linux; `sudo sh scripts/install-linux-packages.sh` installs the packages on Ubuntu or Debian.
@@ -28,12 +28,18 @@ Follow the rules in [AGENTS.md](AGENTS.md) and [docs/FOUNDATIONS.md](docs/FOUNDA
   `// SAFETY:`.
 - `unsafe` only in `forja-platform`, and always with a `// SAFETY:` comment.
 - Tests for every change and its limits.
-- No new fixed limit, shortcut or temporary code without its row in [Known debt](docs/debt.md).
+- No new fixed limit, shortcut or temporary code without its own file in `docs/debt/`
+  ([Known debt](docs/debt.md)).
 - Propose a new external crate in an issue first: say what it does, why no crate already used does
   it, and link its repository. The project checks that it is the real crate and not a look-alike
   name, how long it has been published, who maintains it and its licence, and adds it itself.
 - No private details of any machine or person: local paths, host or device names, IP addresses,
   user names, email addresses, tokens or keys.
+
+Windows and macOS only run after a merge. If a change can behave differently there, such as one in
+`forja-render` or `forja-platform`, whoever has write access runs `ci-platforms` by hand on its
+branch before merging; a change from a fork is first reviewed and pushed to a branch here. If `main`
+fails after a merge, revert that change first and fix it later.
 
 Pull requests are squash-merged: the title becomes the commit's title, and every commit message,
 sign-offs included, its body. Titles follow [Conventional Commits](https://www.conventionalcommits.org).
@@ -71,7 +77,7 @@ comment that says why, when:
 - it changes what decides how the code is checked, built or which crates it trusts: `.github/`,
   `scripts/`, any `.cargo/` directory, `Cargo.toml`, `Cargo.lock` or build script, the
   `rust-toolchain`, `deny`, `clippy` or `rustfmt` settings, `.gitattributes`,
-  `docs/FOUNDATIONS.md` or `docs/guarantees.md`;
+  `docs/FOUNDATIONS.md`, `docs/guarantees.md` or `docs/guarantees/`;
 - it changes what agents that work here are told or run: `AGENTS.md`, `CLAUDE.md`, `.claude/`,
   `.mcp.json` or this guide.
 

@@ -14,6 +14,7 @@ models (.glb), images (.png) ──► forja-assets ──► forja-render: pict
 
 events and loops of a tick + sounds.json ──► forja-audio: mix ──► speakers, or a file with `listen`
 
+bot: a program that holds controls ◄──► the same step, one JSON line each way
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 

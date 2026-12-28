@@ -4,12 +4,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use forja_schema::Camera;
 use glam::Mat4;
 
+use crate::cloths::{self, Cloths};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
 use crate::finish::{self, Finish, create_step};
 use crate::frame::view_projection;
 use crate::grid::Grid;
+use crate::hairs::{self, Hairs};
 use crate::ink::Ink;
 use crate::items::Items;
 use crate::kept::{Emptier, KeptMaps, Map};
@@ -33,6 +35,7 @@ use crate::texts::Texts;
 use crate::things::Thing;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views};
 use crate::volume::Volume;
+use crate::water::WaterPainter;
 use crate::world::{Around, World};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
@@ -58,10 +61,14 @@ pub(crate) struct Painter {
     sky: SkyPainter,
     /// Made when a scene first has a lit fog, because it takes a while.
     volume: OnceCell<Volume>,
+    /// The same for water.
+    water: OnceCell<WaterPainter>,
     /// Made when a scene first asks for its light.
     world: OnceCell<World>,
     items: Items,
     models: Models,
+    cloths: Cloths,
+    hairs: Hairs,
     /// Made when a scene first asks for it, because it takes a while.
     pub(crate) cull: OnceCell<Cull>,
     sprites: Sprites,
@@ -92,6 +99,8 @@ pub(crate) struct Painter {
 struct Things<'a> {
     items: items::Prepared,
     models: models::Prepared<'a>,
+    cloths: cloths::Prepared,
+    hairs: hairs::Prepared,
     sprites: sprites::Prepared<'a>,
     labels: labels::Prepared,
     particles: particles::Prepared,
@@ -101,7 +110,11 @@ struct Things<'a> {
 impl Things<'_> {
     /// Whether something is not where it was in the last picture.
     fn have_moved(&self) -> bool {
-        self.items.moves.is_some() || self.models.moves.is_some() || self.sprites.moves.is_some()
+        self.items.moves.is_some()
+            || self.models.moves.is_some()
+            || self.sprites.moves.is_some()
+            || self.cloths.have_moved()
+            || self.hairs.have_moved()
     }
 
     /// A number that changes with what a map that sees with `matrix` shows.
@@ -113,6 +126,8 @@ impl Things<'_> {
         self.items.things.mark(&sight, &mut hasher);
         self.sprites.things.mark(&sight, &mut hasher);
         self.models.mark(&sight, &mut hasher);
+        self.cloths.things.mark(&sight, &mut hasher);
+        self.hairs.things.mark(&sight, &mut hasher);
         hasher.finish()
     }
 }
@@ -152,6 +167,8 @@ impl Painter {
         let sky = SkyPainter::new(&device, &views);
         let items = Items::new(&device, &views);
         let models = Models::new(&device, &views);
+        let cloths = Cloths::new(&device, &views);
+        let hairs = Hairs::new(&device, &views);
         let sprites = Sprites::new(&device, &queue, &views);
         let particles = Particles::new(&device, &views);
         let contact = Contact::new(&device, &views);
@@ -169,9 +186,12 @@ impl Painter {
             views,
             sky,
             volume: OnceCell::new(),
+            water: OnceCell::new(),
             world: OnceCell::new(),
             items,
             models,
+            cloths,
+            hairs,
             cull: OnceCell::new(),
             sprites,
             particles,
@@ -199,6 +219,7 @@ impl Painter {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         self.forget_all();
+        self.steady.forget();
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(&self.device, &self.queue, art);
@@ -300,7 +321,7 @@ impl Painter {
             finish::share_of(picture.width(), resolution),
             finish::share_of(picture.height(), resolution),
         );
-        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let light = self.create_texture(LIGHT, usage, &[], width, height);
         let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
@@ -318,9 +339,21 @@ impl Painter {
         let new_cull = || Cull::new(&self.device, &self.views, self.models.materials());
         let skips_hidden = frame.look.as_ref().is_some_and(|look| look.skip_hidden);
         let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
+        let aspect = width as f32 / height as f32;
+        let matrix = view_projection(&camera, aspect);
         let things = Things {
             items: Items::prepare(&self.device, &shapes, past),
             models: self.models.prepare(&self.device, frame, past, cull),
+            cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
+                self.models.carry(frame, cloth.on.as_ref())
+            }),
+            hairs: self.hairs.prepare(
+                &self.device,
+                &frame.hairs,
+                past,
+                (&Sight::new(matrix, height), is_steady),
+                |hair| self.models.carry(frame, hair.on.as_ref()),
+            ),
             sprites: self.sprites.prepare(&self.device, frame, grid.as_ref(), past),
             labels: self.labels.prepare(
                 &self.device,
@@ -331,7 +364,6 @@ impl Painter {
             particles: self.particles.prepare(&self.device, frame),
             smoke: self.smoke.prepare(&self.device, &self.queue, frame),
         };
-        let aspect = width as f32 / height as f32;
         let boxes = frame.sun.shadows.then(|| frame.boxes(self.models.boxes(frame)));
         let maps_of = |camera: &Camera, aspect| {
             boxes.as_ref().and_then(|boxes| shadows::maps_of(&frame.sun, camera, aspect, boxes))
@@ -364,7 +396,6 @@ impl Painter {
         let size = (width, height);
         let full = (picture.width(), picture.height());
         let mut joined = None;
-        let matrix = view_projection(&camera, aspect);
         let last = past.map_or(matrix, |past| past.matrix);
         for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
@@ -386,7 +417,8 @@ impl Painter {
             });
         }
         if is_steady {
-            self.steady.remember(Past::new(frame, things.models.poses, matrix));
+            let soft = things.cloths.points.into_iter().chain(things.hairs.points);
+            self.steady.remember(Past::new(frame, things.models.poses, soft, matrix));
         }
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
         self.finish.apply(
@@ -429,8 +461,9 @@ impl Painter {
         light: &wgpu::TextureView,
     ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
         let eye_size = eye.size;
+        let camera = eye.camera.position.into();
         let (width, height) = eye_size;
-        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let depth = self.create_texture(DEPTH, usage, &[], width, height);
         let has_contact =
             self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
@@ -454,7 +487,7 @@ impl Painter {
         }
         let lit_smoke = (&self.views, &views.picture);
         self.smoke.light(&self.device, &self.queue, encoder, lit_smoke, &things.smoke);
-        let depth = depth.create_view(&Default::default());
+        let mut depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
         let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
@@ -468,8 +501,12 @@ impl Painter {
             matrix: views.matrix,
             size: eye_size,
         };
-        let goes_on =
-            is_drawn || has_mirrors || !things.particles.is_empty() || !things.smoke.is_empty();
+        let has_water = !frame.waters.is_empty();
+        let goes_on = is_drawn
+            || has_mirrors
+            || has_water
+            || !things.particles.is_empty()
+            || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
         let mut pass =
             self.draw_lit(encoder, frame, things, targets, lit, (keeps_depth, Some(from)));
@@ -481,6 +518,11 @@ impl Painter {
                 let view = (&views.picture, views.matrix);
                 let sources = (first, &depth, &surfaces);
                 mirrors.draw(&self.device, encoder, view, sources, light);
+            }
+            if has_water {
+                let water = self.water.get_or_init(|| WaterPainter::new(&self.device, &self.views));
+                let view = (&views.picture, views.matrix, camera);
+                depth = water.draw(&self.device, encoder, view, frame, (light, &depth));
             }
             // Letters and smoke are not crossed by the lines, so they go after them.
             if is_drawn {
@@ -894,6 +936,8 @@ impl Painter {
         self.items.draw(pass, stage, &things.items, sight);
         self.sprites.draw(pass, stage, &things.sprites);
         self.models.draw(pass, stage, &things.models, sight, false);
+        self.cloths.draw(pass, stage, &things.cloths, sight);
+        self.hairs.draw(pass, stage, &things.hairs, sight);
     }
 
     /// A place to draw, that a window can show and a file can hold.

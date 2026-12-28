@@ -18,7 +18,7 @@ use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError, cull};
+use crate::{Frame, Item, OnBone, PlacedLamp, PlacedModel, RenderError, cull};
 
 /// Most triangles of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
@@ -400,6 +400,20 @@ impl Models {
         }
     }
 
+    /// What a bone does to what it carries, from where that is with the model at rest. Nothing
+    /// without a bone.
+    pub(crate) fn carry(&self, frame: &Frame, on: Option<&OnBone>) -> Mat4 {
+        on.and_then(|on| self.step_of(frame, on)).unwrap_or(Mat4::IDENTITY)
+    }
+
+    fn step_of(&self, frame: &Frame, on: &OnBone) -> Option<Mat4> {
+        let placed = frame.models.iter().find(|it| it.item.id == on.model)?;
+        let loaded = self.loaded.get(&placed.model)?;
+        let step = loaded.rig.as_ref()?.carry(&on.bone, &layers_of(placed, frame))?;
+        let place = place_of(placed, loaded);
+        Some(place.mul_mat4(&step).mul_mat4(&place.inverse()))
+    }
+
     pub(crate) fn materials(&self) -> &wgpu::BindGroupLayout {
         self.materials.layout()
     }
@@ -684,6 +698,12 @@ fn join([[a, b], [c, d]]: [[u8; 2]; 2]) -> [u8; 4] {
 
 /// The matrices of a model at the moment of `frame`, and how much of each shape is seen.
 fn pose_of(rig: &Rig, placed: &PlacedModel, frame: &Frame) -> (Vec<Mat4>, Vec<f32>) {
+    let layers = layers_of(placed, frame);
+    (rig.pose(&layers), rig.weights(&layers, &placed.expression))
+}
+
+/// The animations of a model at the moment of `frame`.
+fn layers_of<'a>(placed: &'a PlacedModel, frame: &Frame) -> Vec<Layer<'a>> {
     let moments = placed.animation.as_ref().map(|it| it.moments(frame.tick)).unwrap_or_default();
     let layers = moments.iter().map(|moment| Layer {
         animation: moment.name,
@@ -691,8 +711,7 @@ fn pose_of(rig: &Rig, placed: &PlacedModel, frame: &Frame) -> (Vec<Mat4>, Vec<f3
         repeats: !moment.once,
         weight: moment.weight,
     });
-    let layers: Vec<_> = layers.collect();
-    (rig.pose(&layers), rig.weights(&layers, &placed.expression))
+    layers.collect()
 }
 
 /// The three rows of each bone and then the weights of the shapes, in as many rows as they need.

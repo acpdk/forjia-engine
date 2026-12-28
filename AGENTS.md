@@ -4,7 +4,8 @@
   docs, tests or commits, except the `Signed-off-by` line.
 - **English only**, written for an AI agent to read: explicit, literal, one meaning per sentence.
 - **Before a PR**: `sh scripts/ci.sh fast` passes; `sh scripts/ci.sh full` when you touch the
-  simulation or a build profile.
+  simulation or a build profile. Windows and macOS run after the merge: if `ci-platforms` fails on
+  `main`, revert first.
 - **The simulation is deterministic**: rules keep all state in `World`, get randomness from
   `World::random_u32` and never read time or files. Clippy rejects the listed functions in
   `clippy.toml`; only `play.rs` and `sound.rs` of
@@ -18,4 +19,6 @@
 - **Formats only grow**: a new field is optional; changing or removing one needs a new `format`.
 - **A pull request** has one goal, fills in the template, and at least one of its commits carries the
   `Signed-off-by` line of the maintainer ([CONTRIBUTING.md](CONTRIBUTING.md)); `ci-fast` checks it.
-- New debt goes in `docs/debt.md`; a new promise goes in `docs/guarantees.md` with its test.
+- **At most two open pull requests for each agent**, of about 400 changed lines or fewer without tests
+  and data: finish one before opening another.
+- New debt goes in its own file in `docs/debt/`; a new promise goes in `docs/guarantees/` with its test.
