@@ -32,8 +32,10 @@ GROUND = (0.3, 0.3 + 0.27)
 BOTTOM_MARGIN = 34 / 393
 LIGHT = 150
 ENOUGH_PICTURES = 2
-# The file that tells the finger to leave the game.
-SEEN = "seen"
+# A guard this high never catches the player, so a slow Mac has time to take its pictures, and a last
+# coin there waits for a finger that pushes up. Winning ends the game.
+SAFE_HEIGHT = 2
+LAST_COIN = [5, 0, 0]
 SECONDS_TO_PLAY = 600
 
 
@@ -69,6 +71,17 @@ def simulated_iphone():
     found = next(phone for phone in phones if phone[0] == newest)
     print("playing on", found[2], "with iOS", ".".join(map(str, found[0])))
     return found[1]
+
+
+def make_harmless(package):
+    """Changes the scene so that the game lasts until the finger wins it."""
+    path = package / "scenes/arena.json"
+    scene = json.loads(path.read_text())
+    entities = {entity["id"]: entity for entity in scene["entities"]}
+    entities["guard"]["position"][1] = SAFE_HEIGHT
+    entities["coin_3"]["position"] = LAST_COIN
+    path.write_text(json.dumps(scene))
+    run("codesign", "--force", "--sign", "-", package)
 
 
 def make_fingers(package, folder):
@@ -110,7 +123,7 @@ def make_fingers(package, folder):
         "ProductModuleName": "Fingers",
         "SystemAttachmentLifetime": "deleteOnSuccess",
         "TestingEnvironmentVariables": {
-            "SEEN": str(folder / SEEN),
+            "SEEN": str(folder),
             "DYLD_FRAMEWORK_PATH": f"{places}/Library/Frameworks:{places}/Library/PrivateFrameworks",
             "DYLD_LIBRARY_PATH": f"{places}/usr/lib",
         },
@@ -180,15 +193,16 @@ def watch(fingers, phone, folder):
     """How many different pictures of the game, with the stick under the finger, each step had."""
     drawn = {"ready": set(), "returned": set()}
     end = time.monotonic() + SECONDS_TO_PLAY
-    while fingers.is_moving() and time.monotonic() < end:
+    while fingers.is_moving() and fingers.step != "finished" and time.monotonic() < end:
         step = fingers.step
         screen = Screen(phone, folder)
         print("SHOT", step, time.strftime("%H:%M:%S"), screen.shows_stick(), flush=True)  # TRY
         shoot(screen, step, folder)  # TRY
         if step in drawn and screen.shows_stick():
             drawn[step].add(hash(screen.middle()))
-        if len(drawn["ready"]) >= ENOUGH_PICTURES:
-            (folder / SEEN).touch()
+            if len(drawn[step]) >= ENOUGH_PICTURES:
+                # The finger looks for this file.
+                (folder / step).touch()
     return {step: len(pictures) for step, pictures in drawn.items()}
 
 
@@ -236,6 +250,7 @@ def main():
     package = Path(sys.argv[1]).resolve()
     phone = simulated_iphone()
     simctl("bootstatus", phone, "-b")
+    make_harmless(package)
     simctl("install", phone, package)
     with tempfile.TemporaryDirectory() as folder:
         problem = play(phone, package, Path(folder).resolve())
