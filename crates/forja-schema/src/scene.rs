@@ -8,9 +8,10 @@ use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
+use crate::values::{MAX_VALUES, check_values};
 use crate::{
     Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Pixels,
-    ScenePhysics, Shape, Sheet, Sky, Sprite, Sun, Text, TileMap,
+    ScenePhysics, Shape, Sheet, Sky, Sprite, Sun, Text, TileMap, Value,
 };
 
 /// Most entities a scene may hold.
@@ -166,6 +167,15 @@ pub struct Entity {
     #[serde(default)]
     #[schemars(length(max = MAX_TAGS), inner(regex(pattern = r"^[a-z0-9_-]{1,64}$")))]
     pub tags: BTreeSet<String>,
+    /// What the rules of the game know about it, such as `{"health": 3, "key": "gold"}`: numbers,
+    /// `true` or `false`, and texts. The rules may change them; the engine does not use them.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_VALUES))]
+    pub values: BTreeMap<String, Value>,
     /// Its centre.
     pub position: [f32; 3],
     /// Degrees it is turned around the x, y and z axes of the level, in that order. Seen from the
@@ -374,6 +384,7 @@ impl Entity {
                 check_name(&format!("{path}.tags"), tag, found);
             }
         }
+        check_values(&format!("{path}.values"), &self.values, found);
         check_coordinates(&format!("{path}.position"), &self.position, found);
         check_color(&format!("{path}.color"), self.color, found);
         if let Some(lamp) = &self.lamp {

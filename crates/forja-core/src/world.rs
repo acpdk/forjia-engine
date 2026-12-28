@@ -4,7 +4,7 @@ use std::io;
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
-    Sky, Sprite, Sun, Text,
+    Sky, Sprite, Sun, Text, Value,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -52,6 +52,10 @@ pub struct World<S> {
 pub struct Body {
     /// Roles the game rules look for.
     pub tags: BTreeSet<String>,
+    /// What only the rules use, such as the health. [`Body::number`], [`Body::flag`] and
+    /// [`Body::text`] read them and [`Body::set`] changes them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, Value>,
     /// Centre, in metres.
     pub position: Vec3,
     /// How it is turned; it must be a unit quaternion. Written as `[x, y, z, w]`, not in degrees.
@@ -256,6 +260,7 @@ impl Default for Body {
     fn default() -> Self {
         Self {
             tags: BTreeSet::new(),
+            values: BTreeMap::new(),
             position: Vec3::ZERO,
             rotation: Quat::IDENTITY,
             shape: Shape::Box,
@@ -282,6 +287,7 @@ impl From<&Entity> for Body {
         let [x, y, z] = entity.rotation.map(f32::to_radians);
         Self {
             tags: entity.tags.clone(),
+            values: entity.values.clone(),
             position: entity.position.into(),
             rotation: Quat::from_euler(EulerRot::XYZEx, x, y, z),
             shape: entity.shape,
@@ -304,6 +310,32 @@ impl From<&Entity> for Body {
 }
 
 impl Body {
+    /// The number called `name`; nothing when there is none or it is not a number.
+    pub fn number(&self, name: &str) -> Option<f64> {
+        match self.values.get(name)? {
+            Value::Number(number) => Some(*number),
+            Value::Flag(_) | Value::Text(_) => None,
+        }
+    }
+
+    /// Whether the value called `name` is `true`; one that is missing or of another kind is not.
+    pub fn flag(&self, name: &str) -> bool {
+        self.values.get(name) == Some(&Value::Flag(true))
+    }
+
+    /// The text called `name`; nothing when there is none or it is not a text.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        match self.values.get(name)? {
+            Value::Text(text) => Some(text),
+            Value::Flag(_) | Value::Number(_) => None,
+        }
+    }
+
+    /// Gives the value called `name` a number, a flag or a text.
+    pub fn set(&mut self, name: &str, value: impl Into<Value>) {
+        self.values.insert(name.to_string(), value.into());
+    }
+
     /// Whether the boxes given by `size` share space, as if neither was turned; touching sides do
     /// not count.
     pub fn overlaps(&self, other: &Self) -> bool {
@@ -347,10 +379,45 @@ mod tests {
         Body { position: Vec3::new(x, 0.0, 0.0), ..Body::default() }
     }
 
+    fn world_with_a_coin() -> World<()> {
+        let scene = forja_schema::parse_scene(
+            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
+            "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
+            [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0],
+            "values": {"worth": 5}}]}"#,
+        );
+        World::new(&scene.unwrap(), ())
+    }
+
+    #[test]
+    fn the_values_of_an_entity_reach_the_rules_and_the_replay_check() {
+        let mut world = world_with_a_coin();
+        let before = world.hash().unwrap();
+        assert_eq!(world.bodies["coin"].number("worth"), Some(5.0));
+        world.bodies.get_mut("coin").unwrap().set("worth", 6.0);
+        assert_ne!(world.hash().unwrap(), before, "a value is part of the game");
+    }
+
     #[test]
     fn touching_boxes_do_not_overlap() {
         assert!(body(0.0).overlaps(&body(0.99)));
         assert!(!body(0.0).overlaps(&body(1.0)));
+    }
+
+    #[test]
+    fn rules_read_and_change_the_values_of_a_body() {
+        let mut door = body(0.0);
+        door.set("health", 3.0);
+        door.set("locked", true);
+        door.set("key", "gold");
+        assert_eq!((door.number("health"), door.text("key")), (Some(3.0), Some("gold")));
+        assert_eq!(
+            (door.number("key"), door.number("missing"), door.text("health")),
+            (None, None, None)
+        );
+        assert!(door.flag("locked") && !door.flag("missing") && !door.flag("health"));
+        door.set("locked", false);
+        assert!(!door.flag("locked"));
     }
 
     #[test]
@@ -359,6 +426,7 @@ mod tests {
             let entity = Entity {
                 id: "a".to_string(),
                 tags: BTreeSet::new(),
+                values: BTreeMap::new(),
                 position: [0.0; 3],
                 rotation,
                 shape: Shape::Box,
@@ -402,12 +470,7 @@ mod tests {
 
     #[test]
     fn an_event_keeps_the_place_of_its_entity_and_is_new_for_one_tick() {
-        let scene = forja_schema::parse_scene(
-            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
-            "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
-            [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0]}]}"#,
-        );
-        let mut world = World::new(&scene.unwrap(), ());
+        let mut world = world_with_a_coin();
         world.emit("found", "coin");
         world.bodies.remove("coin");
         world.emit("gone", "coin");
