@@ -168,6 +168,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
   pixel art. `"contact_shade": false` turns it off.
+- `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
+  or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
+  blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
+  camera or hidden, comes from the `room` or the sky, so a scene with both looks best. It costs the
+  most when a large part of the picture shines.
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.

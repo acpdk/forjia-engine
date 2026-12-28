@@ -213,6 +213,7 @@ impl Sprites {
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
             Stage::Moved => &self.moved,
+            Stage::Shiny => return,
         });
         pass.set_vertex_buffer(0, prepared.places.slice(..));
         if let Some(moves) = moves {
