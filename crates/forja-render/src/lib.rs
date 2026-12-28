@@ -33,12 +33,14 @@ mod marks;
 mod material;
 mod mipmaps;
 mod mirrors;
+mod mistakes;
 mod models;
 mod painter;
 mod palette;
 mod panels;
 mod particles;
 mod past;
+#[cfg(not(target_arch = "wasm32"))]
 mod picture;
 mod pyramid;
 mod reflections;
@@ -61,12 +63,13 @@ mod window;
 mod world;
 
 pub use art::{Art, SheetArt};
-pub use error::RenderError;
+pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, Panel, PastPlace, PlacedCloth, PlacedEffect,
     PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedMenu, PlacedModel,
     PlacedSmoke, PlacedSprite, PlacedWater,
 };
-pub use picture::{MAX_IMAGE_SIDE, Renderer};
+#[cfg(not(target_arch = "wasm32"))]
+pub use picture::Renderer;
 pub use screen::place_in_window;
 pub use window::WindowRenderer;

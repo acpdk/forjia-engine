@@ -2,8 +2,6 @@ use forja_schema::{
     AxisBinding, Bindings, Diagnostic, InputFrame, MAX_AXIS, limit, unknown_control,
 };
 
-use sdl3::keyboard::Scancode;
-
 use crate::control::Shape;
 use crate::{Control, ControlState, TouchPad};
 
@@ -78,7 +76,7 @@ impl ControlMap {
 
     /// Whether the game uses the Escape key, which otherwise closes the window.
     pub fn uses_escape(&self) -> bool {
-        self.controls().any(|control| *control == Control::key(Scancode::Escape))
+        self.controls().any(|control| *control == Control::key("escape"))
     }
 
     fn controls(&self) -> impl Iterator<Item = &Control> {

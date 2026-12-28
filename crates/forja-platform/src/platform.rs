@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::Display;
 use std::time::Duration;
 
 use forja_schema::{Forces, TouchMark};
@@ -15,7 +15,9 @@ use crate::choices::{Choices, Pointed, WindowBox};
 use crate::device::{Device, OpenDevice, Subsystems};
 use crate::state::KEYBOARD_AND_MOUSE;
 use crate::touch::Screen;
-use crate::{Control, ControlState, Speakers, SurfaceHandle, TouchPad};
+use crate::{
+    Control, ControlState, PlatformError, Speakers, SurfaceHandle, TouchPad, WindowOptions,
+};
 
 /// Set before SDL starts. The user can still change any of SDL's settings with an environment
 /// variable of the same name, such as `SDL_JOYSTICK_WHEEL_DEVICES`.
@@ -26,33 +28,6 @@ const SETTINGS: [(&str, &str); 2] = [
     // never learns that it was hidden.
     ("SDL_ANDROID_BLOCK_ON_PAUSE", "0"),
 ];
-
-/// SDL refused to start or to open something.
-#[derive(Debug)]
-pub struct PlatformError(String);
-
-impl fmt::Display for PlatformError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for PlatformError {}
-
-/// How to open the window.
-#[derive(Clone, Debug)]
-pub struct WindowOptions {
-    /// Text of the title bar.
-    pub title: String,
-    /// Width and height, in the units of the desktop.
-    pub size: (u32, u32),
-    /// Cover the whole screen, which also skips the desktop's own delay on most systems.
-    pub fullscreen: bool,
-    /// Hide the pointer and report how far the mouse travels instead of where it is.
-    pub capture_mouse: bool,
-    /// Close the window with the Escape key.
-    pub close_on_escape: bool,
-}
 
 /// SDL with every device open. It must stay on the thread that starts the program.
 pub struct Platform {
@@ -271,8 +246,9 @@ impl Platform {
         }
     }
 
-    /// Sleeps until a device says something or `limit` passes, and reads it.
-    pub fn wait(&mut self, limit: Duration) {
+    /// Sleeps until a device says something or `limit` passes, and reads it. It holds the thread; it
+    /// is only `async` because a browser cannot.
+    pub async fn wait(&mut self, limit: Duration) {
         if let Some(event) = self.events.wait_event_timeout(limit) {
             self.handle(event);
         }
@@ -297,19 +273,19 @@ impl Platform {
             }
             Event::KeyDown { scancode: Some(key), repeat: false, .. } => {
                 self.is_closing |= self.close_on_escape && key == Scancode::Escape;
-                self.controls.press(KEYBOARD_AND_MOUSE, Control::key(key), true);
+                self.controls.press(KEYBOARD_AND_MOUSE, Control::key(&key_name(key)), true);
             }
             Event::KeyUp { scancode: Some(key), .. } => {
-                self.controls.press(KEYBOARD_AND_MOUSE, Control::key(key), false);
+                self.controls.press(KEYBOARD_AND_MOUSE, Control::key(&key_name(key)), false);
             }
             Event::GamepadButtonDown { which, button, .. } => {
-                self.controls.press(which.raw(), Control::gamepad_button(button), true);
+                self.controls.press(which.raw(), Control::gamepad(&button.string()), true);
             }
             Event::GamepadButtonUp { which, button, .. } => {
-                self.controls.press(which.raw(), Control::gamepad_button(button), false);
+                self.controls.press(which.raw(), Control::gamepad(&button.string()), false);
             }
             Event::GamepadAxisMotion { which, axis, value, .. } => {
-                self.controls.place(which.raw(), Control::gamepad_axis(axis), unit(value));
+                self.controls.place(which.raw(), Control::gamepad(&axis.string()), unit(value));
             }
             Event::FingerDown { .. }
             | Event::FingerMotion { .. }
@@ -460,6 +436,11 @@ fn sides(state: HatState) -> [bool; 4] {
     [1, 2, 4, 8].map(|side| bits & side != 0)
 }
 
-pub(crate) fn failure(error: impl fmt::Display) -> PlatformError {
+/// The name of a key, as [`KEYS`](crate::names::KEYS) has it.
+pub(crate) fn key_name(scancode: Scancode) -> String {
+    scancode.name().to_lowercase().replace(' ', "_")
+}
+
+pub(crate) fn failure(error: impl Display) -> PlatformError {
     PlatformError(error.to_string())
 }
