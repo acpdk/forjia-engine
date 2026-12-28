@@ -397,7 +397,10 @@ An entity may carry what only the rules understand, such as its health. The engi
 ```sh
 cargo run -p minimal -- save games/minimal/scenes/arena.json \
     --inputs games/minimal/inputs/win.json --tick 200 --out middle.json
-cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json --inputs rest.json
+echo '{"format": 1, "ticks": 1000, "spans": [
+    {"from": 0, "to": 40, "actions": ["right"]}, {"from": 40, "to": 280, "actions": ["up"]}]}' > rest.json
+cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json --inputs rest.json \
+    --expect won
 ```
 
 - A saved game holds everything that `World` does: entities, state, camera, texts, tick and random sequence.
