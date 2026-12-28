@@ -9,22 +9,22 @@ use super::{
 
 /// The gap that a character leaves, with a little for rounding.
 const GAP: f32 = 0.012;
-const SHAPES: [Shape; 2] = [Shape::Capsule, Shape::Box];
+pub(super) const SHAPES: [Shape; 2] = [Shape::Capsule, Shape::Box];
 
 /// A person of 1.8 metres with the feet at `[x, y]`.
-fn person(shape: Shape, x: f32, y: f32) -> Entity {
+pub(super) fn person(shape: Shape, x: f32, y: f32) -> Entity {
     let physics = EntityPhysics::new(Motion::Character);
     Entity { shape, size: [0.6, 1.8, 0.6], ..cube("person", [x, y + 0.9, 0.0], physics) }
 }
 
 /// A fixed box between two corners.
-fn block(id: &str, [left, bottom]: [f32; 2], [right, top]: [f32; 2]) -> Entity {
+pub(super) fn block(id: &str, [left, bottom]: [f32; 2], [right, top]: [f32; 2]) -> Entity {
     let centre = [(left + right) / 2.0, (bottom + top) / 2.0, 0.0];
     Entity { size: [right - left, top - bottom, 9.0], ..cube(id, centre, fixed()) }
 }
 
 /// A slab whose top goes up from the origin at an angle.
-fn ramp(degrees: f32) -> Entity {
+pub(super) fn ramp(degrees: f32) -> Entity {
     let (length, thickness) = (20.0, 1.0);
     let turn = Quat::from_rotation_z(degrees.to_radians());
     let centre = turn * Vec3::new(length / 2.0, -thickness / 2.0, 0.0);
@@ -33,7 +33,7 @@ fn ramp(degrees: f32) -> Entity {
 }
 
 /// Metres up for each metre ahead.
-fn rise(degrees: f32) -> f32 {
+pub(super) fn rise(degrees: f32) -> f32 {
     let ahead = Quat::from_rotation_z(degrees.to_radians()) * Vec3::X;
     ahead.y / ahead.x
 }
@@ -48,11 +48,11 @@ fn stairs(count: u8, height: f32, depth: f32) -> Vec<Entity> {
     std::iter::once(floor()).chain(steps).collect()
 }
 
-fn body(world: &mut World<()>) -> &mut Body {
+pub(super) fn body(world: &mut World<()>) -> &mut Body {
     world.bodies.get_mut("person").unwrap()
 }
 
-fn walk_right(world: &mut World<()>) {
+pub(super) fn walk_right(world: &mut World<()>) {
     body(world).velocity.x = 3.0;
 }
 
@@ -61,7 +61,7 @@ fn feet(body: &Body) -> f32 {
 }
 
 /// The person after some seconds, and the ground under it.
-fn end(scene: &forja_schema::Scene, seconds: u64, rule: Rule) -> (Body, Option<Ground>) {
+pub(super) fn end(scene: &forja_schema::Scene, seconds: u64, rule: Rule) -> (Body, Option<Ground>) {
     let mut found = None;
     play(scene, seconds * SECOND, rule, |world| {
         found = Some((world.bodies["person"].clone(), world.ground_under("person")));
@@ -199,7 +199,11 @@ fn a_character_walks_on_slopes_up_to_its_limit_and_slides_down_steeper_ones() {
                 for rule in [stop, walk_right] {
                     let (slid, ground) = end(&above, 6, rule);
                     assert!((0.0..GAP).contains(&feet(&slid)), "{context}: {slid:?}");
-                    assert_eq!(ground.unwrap().entity, "floor", "{context}");
+                    assert_eq!(
+                        ground.expect(&format!("{context} {slid:?}")).entity,
+                        "floor",
+                        "{context}"
+                    );
                 }
             }
         }

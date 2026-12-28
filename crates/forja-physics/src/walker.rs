@@ -8,27 +8,20 @@
 use forja_schema::Character;
 use glam::{Quat, Vec3};
 
-use super::parry::bounding_volume::BoundingVolume;
-use super::parry::query::{DefaultQueryDispatcher, PersistentQueryDispatcher};
-use super::rapier::{
-    Collider, ColliderHandle, ContactManifold, Pose, QueryPipeline, Real, Rotation, Shape,
-};
+use super::rapier::{Collider, ColliderHandle, Pose, QueryPipeline, Real};
+use super::surroundings::{PARALLEL, SKIN, Surface, Surroundings};
 use super::{crease, moved, rapier, vector};
 
-/// The gap that a character leaves to everything, in metres, so that rounding never puts it inside.
-pub(crate) const SKIN: Real = 0.005;
-/// A movement that comes nearer to a surface than this share of its length is not along it.
-const PARALLEL: Real = 1e-4;
 /// Most surfaces that turn a character in one step.
 const MAX_TURNS: usize = 5;
+/// Degrees over its limit that a slope may have, because no normal is exact.
+const TOLERANCE: Real = 0.05;
 /// Least part of the movement that a step must win over staying below it.
 const BETTER: Real = 1.01;
 
 /// One character among the solids.
 pub(crate) struct Walker<'a> {
-    query: QueryPipeline<'a>,
-    shape: &'a dyn Shape,
-    rotation: Rotation,
+    around: Surroundings<'a>,
     /// Against gravity; nothing without gravity, and then there is no ground.
     up: Option<Vec3>,
     /// From its centre to its feet.
@@ -56,19 +49,6 @@ pub(crate) struct Bump {
     pub(crate) velocity: Vec3,
 }
 
-/// What a cast found.
-pub(crate) struct Surface {
-    pub(crate) collider: ColliderHandle,
-    /// The way it faces, towards the character. Of the ground, the one of its face even when the
-    /// character is on its edge.
-    pub(crate) normal: Vec3,
-    /// How far the character goes until the gap.
-    free: Real,
-    /// From the character, less than 0 when it is inside.
-    distance: Real,
-    point: Vec3,
-}
-
 /// A movement that follows the surfaces it meets.
 struct Slide {
     to: Vec3,
@@ -89,46 +69,96 @@ impl<'a> Walker<'a> {
         let up = (-gravity).try_normalize();
         let rotation = own.rotation();
         let place = Pose::from_parts(vector(Vec3::ZERO), rotation);
-        let half = moved(Vec3::ZERO, own.shape().compute_aabb(&place).half_extents());
+        let feet = |up: Vec3| {
+            let shape = own.shape().as_support_map()?;
+            let lowest = moved(Vec3::ZERO, shape.support_point(&place, vector(-up)));
+            Some(-lowest.dot(up))
+        };
         // Cosines of `glam` are the same on every system.
-        let slope = Quat::from_rotation_z(climbs.slope.to_radians()) * Vec3::Y;
+        let slope = Quat::from_rotation_z((climbs.slope + TOLERANCE).to_radians()) * Vec3::Y;
         Self {
-            query,
-            shape: own.shape(),
-            rotation,
+            around: Surroundings { query, shape: own.shape(), rotation },
             up,
-            half_height: up.map_or(0.0, |up| half.dot(up.abs())),
+            half_height: up.and_then(feet).unwrap_or_default(),
             step: climbs.step,
             flattest: slope.y,
         }
     }
 
-    /// Moves from `from` with `velocity`, gravity included, during `seconds`.
-    pub(crate) fn walk(&self, from: Vec3, velocity: Vec3, seconds: Real) -> Walked {
-        let start = self.pushed_out(from);
-        let up = self.up.filter(|up| velocity.dot(*up) <= 0.0);
+    /// Moves from `from` during `seconds`, with `velocity` and what gravity adds to it.
+    pub(crate) fn walk(&self, from: Vec3, velocity: Vec3, fall: Vec3, seconds: Real) -> Walked {
+        let start = self.around.pushed_out(from);
+        let up = self.up.filter(|up| (velocity + fall).dot(*up) <= 0.0);
         match up.zip(self.ground(start)) {
             Some((up, ground)) => self.walk_on(&ground, up, start, velocity, seconds),
-            None => self.fly(start, velocity, seconds),
+            None => self.fly(start, self.down_the_slope(start, velocity) + fall, seconds),
         }
     }
 
-    /// What is under the feet and can be walked on.
+    /// What is under the feet and can be walked on, or the bottom between two steep slopes.
     pub(crate) fn ground(&self, at: Vec3) -> Option<Surface> {
-        self.ground_within(at, SKIN * 2.0, at)
+        let up = self.up?;
+        let touched = self.touched(at);
+        let under = touched.iter().filter(|it| it.normal.dot(up) > PARALLEL);
+        let grounds = under.filter_map(|it| self.walkable(it, at, up));
+        let nearest = grounds.min_by(|one, other| one.distance.total_cmp(&other.distance));
+        nearest.or_else(|| self.wedge(&touched, up))
     }
 
-    /// Like [`ground`](Self::ground), up to `reach` lower, and no higher than one step over the
+    fn wedge(&self, touched: &[Surface], up: Vec3) -> Option<Surface> {
+        let slopes: Vec<_> = touched.iter().filter(|it| self.is_steep(it.normal, up)).collect();
+        let holds = |one: &Surface, other: &Surface| {
+            let way = crease(one.normal, other.normal);
+            flat(one.normal, up).dot(flat(other.normal, up)) < 0.0
+                // The way out between them is not a slope that it would slide down.
+                && way.dot(up) * way.dot(up) <= 1.0 - self.flattest * self.flattest
+        };
+        let is_held = |(index, one): (usize, &&Surface)| {
+            slopes.iter().skip(index).any(|other| holds(one, other))
+        };
+        let is_held = slopes.iter().enumerate().any(is_held);
+        slopes.first().filter(|_| is_held).map(|slope| Surface { normal: up, ..**slope })
+    }
+
+    fn touched(&self, at: Vec3) -> Vec<Surface> {
+        self.around.surfaces(at, &self.around.near(at, Vec3::ZERO), SKIN * 2.0)
+    }
+
+    fn is_steep(&self, normal: Vec3, up: Vec3) -> bool {
+        (PARALLEL..self.flattest).contains(&normal.dot(up))
+    }
+
+    /// The velocity of something that slides down a slope, when the rules give it another one
+    /// against the slope in every tick: it goes on as fast down as it was.
+    fn down_the_slope(&self, at: Vec3, velocity: Vec3) -> Vec3 {
+        let Some(up) = self.up.filter(|up| velocity.dot(*up) < 0.0) else { return velocity };
+        let touched = self.touched(at);
+        let slopes = touched.iter().filter(|it| self.is_steep(it.normal, up));
+        let mut against = slopes.filter(|it| velocity.dot(it.normal) < 0.0);
+        match (against.next(), against.next()) {
+            (Some(slope), None) => {
+                let away = flat(slope.normal, up).normalize_or_zero();
+                velocity - away * (velocity.dot(slope.normal) / away.dot(slope.normal))
+            }
+            _ => velocity,
+        }
+    }
+
+    /// What it finds first up to `reach` lower, if it can be walked on, and no higher than one step over the
     /// feet that a character has at `standing`.
     fn ground_within(&self, at: Vec3, reach: Real, standing: Vec3) -> Option<Surface> {
         let up = self.up?;
-        let found = self.cast(at, -up, reach)?;
+        let found = self.around.cast(at, -up, reach)?;
+        self.walkable(&found, standing, up)
+    }
+
+    /// The surface with the normal of its face, if it can be walked on.
+    fn walkable(&self, found: &Surface, standing: Vec3, up: Vec3) -> Option<Surface> {
         let height = (found.point - standing).dot(up) + self.half_height;
-        let face = if height <= self.step + SKIN * 2.0 { self.face_over(&found, up) } else { None };
-        match face {
-            Some(normal) => Some(Surface { normal, ..found }),
-            None => Some(found).filter(|found| self.is_ground(found.normal)),
-        }
+        let is_low = height <= self.step + SKIN * 2.0;
+        let face = if is_low { self.face_over(found, up) } else { None };
+        let normal = face.or_else(|| Some(found.normal).filter(|it| self.is_ground(*it)))?;
+        Some(Surface { normal, ..*found })
     }
 
     /// The normal of the top of what is under the feet, if it can be walked on. The one of the cast
@@ -138,7 +168,7 @@ impl<'a> Walker<'a> {
         let away = flat(edge.normal, up).try_normalize().unwrap_or_default();
         let from = edge.point + (up - away) * INWARDS;
         let ray = rapier::Ray::new(vector(from), vector(-up));
-        let (_, hit) = self.query.cast_ray_and_get_normal(&ray, INWARDS * 2.0, true)?;
+        let (_, hit) = self.around.query.cast_ray_and_get_normal(&ray, INWARDS * 2.0, true)?;
         let normal = moved(Vec3::ZERO, hit.normal);
         (hit.time_of_impact > 0.0 && self.is_ground(normal)).then_some(normal)
     }
@@ -153,87 +183,119 @@ impl<'a> Walker<'a> {
     ) -> Walked {
         let own = flat(velocity, up);
         let wanted = own * seconds;
-        let along = |normal: Vec3| wanted - up * (wanted.dot(normal) / normal.dot(up));
-        let level = self.slide(start, along(ground.normal), own, true);
+        let level = self.slide(start, tilted(wanted, ground.normal, up), own, Some(ground.normal));
         let climbed = if level.is_blocked { self.climb(start, wanted, up, &level) } else { None };
         let is_blocked = level.is_blocked && climbed.is_none();
         let mut to = climbed.unwrap_or(level.to);
-        let under = self.ground_within(to, self.step.max(SKIN * 2.0), to);
+        // As low as the steepest slope goes in this step.
+        let steepest = (1.0 - self.flattest * self.flattest).sqrt() / self.flattest;
+        let lower = (wanted.length() * steepest).min(self.half_height) + SKIN * 2.0;
+        let under = self.ground_within(to, self.step.max(lower), to);
         if let Some(under) = under.as_ref().filter(|it| it.free > SKIN) {
             to -= up * under.free;
         }
         // What it stands on moves after it does.
-        let carried = self.speed_of(ground) * seconds;
-        let velocity = if is_blocked { flat(level.velocity, up) } else { own };
+        let carried = self.movement_of(ground, seconds);
+        let velocity = if is_blocked { flat(level.to - start, up) / seconds } else { own };
         Walked { to: self.carry(to, carried, ground), velocity, bumps: level.bumps }
     }
 
     /// Up, ahead and down again; nothing when it does not end further than `level` on some ground.
     fn climb(&self, start: Vec3, wanted: Vec3, up: Vec3, level: &Slide) -> Option<Vec3> {
-        let raised = self.cast(start, up, self.step).map_or(self.step, |hit| hit.free);
-        let over = self.slide(start + up * raised, wanted, Vec3::ZERO, true);
+        let raised = self.around.cast(start, up, self.step).map_or(self.step, |hit| hit.free);
+        let over = self.slide(start + up * raised, wanted, Vec3::ZERO, Some(up));
         let far = |to: Vec3| (to - start).dot(wanted);
-        if far(over.to) <= far(level.to).max(0.0) * BETTER {
+        let nearer = far(level.to).max(0.0) * BETTER;
+        if far(over.to) <= nearer {
             return None;
         }
         let ground = self.ground_within(over.to, raised + SKIN, start)?;
         // It may have lost the gap to what comes after the step, which was under it.
-        let to = self.pushed_out(over.to - up * ground.free);
-        ((to - start).dot(up) > 0.0).then_some(to)
+        let to = self.around.pushed_out(over.to - up * ground.free);
+        ((to - start).dot(up) > 0.0 && far(to) > nearer).then_some(to)
     }
 
     /// Moves with what it stands on, which is not in the way: it moves too.
     fn carry(&self, from: Vec3, carried: Vec3, ground: &Surface) -> Vec3 {
         let Some(direction) = carried.try_normalize() else { return from };
         let length = carried.length();
-        let body = self.query.colliders.get(ground.collider).and_then(Collider::parent);
-        let filter = body.map_or(self.query.filter, |it| self.query.filter.exclude_rigid_body(it));
-        let others = Walker { query: self.query.with_filter(filter), ..*self };
+        let body = self.around.query.colliders.get(ground.collider).and_then(Collider::parent);
+        let filter = self.around.query.filter;
+        let others = self.around.only(body.map_or(filter, |it| filter.exclude_rigid_body(it)));
         from + direction * others.cast(from, direction, length).map_or(length, |hit| hit.free)
     }
 
-    fn speed_of(&self, ground: &Surface) -> Vec3 {
-        let body = self.query.colliders.get(ground.collider).and_then(Collider::parent);
-        let body = body.and_then(|body| self.query.bodies.get(body));
-        body.map_or(Vec3::ZERO, |body| {
-            moved(Vec3::ZERO, body.velocity_at_point(vector(ground.point)))
+    /// How far the place that it stands on goes in this step.
+    fn movement_of(&self, ground: &Surface, seconds: Real) -> Vec3 {
+        let body = self.around.query.colliders.get(ground.collider).and_then(Collider::parent);
+        let body = body.and_then(|body| self.around.query.bodies.get(body));
+        body.filter(|body| body.is_moving()).map_or(Vec3::ZERO, |body| {
+            let next = body.predict_position_using_velocity(seconds);
+            let point = body.position().inverse_transform_point(vector(ground.point));
+            moved(Vec3::ZERO, next.transform_point(point)) - ground.point
         })
     }
 
     /// Through the air, or anywhere without gravity.
     fn fly(&self, start: Vec3, velocity: Vec3, seconds: Real) -> Walked {
-        let slide = self.slide(start, velocity * seconds, velocity, false);
+        let slide = self.slide(start, velocity * seconds, velocity, None);
         let mut left = slide.velocity;
-        if let Some(up) = self.up.filter(|up| velocity.dot(*up) <= 0.0)
-            && self.ground(slide.to).is_some()
-        {
-            left = flat(if slide.is_blocked { left } else { velocity }, up);
+        if let Some(up) = self.up.filter(|up| velocity.dot(*up) <= 0.0) {
+            left = if self.ground(slide.to).is_some() {
+                flat(if slide.is_blocked { left } else { velocity }, up)
+            } else {
+                self.landed(slide.to, left, up)
+            };
         }
         Walked { to: slide.to, velocity: left, bumps: slide.bumps }
     }
 
-    /// Goes from `from` as far as `movement` says, turned by each surface on the way. One that
-    /// `walks` is not lifted by what is steep nor lowered by a ceiling.
-    fn slide(&self, from: Vec3, movement: Vec3, velocity: Vec3, walks: bool) -> Slide {
+    /// The velocity along the steep slopes that it reaches, even when it still has room to its gap:
+    /// in the next step `down_the_slope` takes what falls on a slope as what slides down it.
+    fn landed(&self, at: Vec3, velocity: Vec3, up: Vec3) -> Vec3 {
+        let mut left = velocity;
+        let mut met = Vec::new();
+        // More than `touched`, because of rounding.
+        let reached = self.around.surfaces(at, &self.around.near(at, Vec3::ZERO), SKIN * 2.5);
+        for slope in reached.iter().filter(|it| self.is_steep(it.normal, up)) {
+            let upright = self.wall(slope, left, false);
+            for normal in upright.into_iter().chain([slope.normal]) {
+                left = self.turned(left, normal, &met);
+                met.push(normal);
+            }
+        }
+        left
+    }
+
+    /// Goes from `from` as far as `movement` says, turned by each surface on the way. On
+    /// some `floor`, given by its normal, it is not lifted by what is steep nor lowered by a ceiling.
+    fn slide(&self, from: Vec3, movement: Vec3, velocity: Vec3, mut floor: Option<Vec3>) -> Slide {
         let mut slide = Slide { to: from, velocity, is_blocked: false, bumps: Vec::new() };
         let mut left = movement;
         let mut met: Vec<Vec3> = Vec::new();
         for _ in 0..MAX_TURNS {
             let Some(direction) = left.try_normalize() else { break };
-            let Some(hit) = self.cast(slide.to, direction, left.length()) else {
+            let Some(hit) = self.around.cast(slide.to, direction, left.length()) else {
                 slide.to += left;
                 break;
             };
             slide.to += direction * hit.free;
             left -= direction * hit.free;
-            slide.is_blocked |= !self.is_ground(hit.normal);
-            let normal = self.wall(&hit, left, walks).unwrap_or(hit.normal);
+            let is_ground = self.is_ground(hit.normal);
+            slide.is_blocked |= !is_ground;
+            let normal = self.wall(&hit, left, floor.is_some()).unwrap_or(hit.normal);
             slide.bumps.push(Bump { collider: hit.collider, direction: -normal, velocity });
             left = self.turned(left, normal, &met);
             slide.velocity = self.turned(slide.velocity, normal, &met);
-            if walks && left.dot(movement) <= 0.0 {
-                slide.velocity = Vec3::ZERO;
-                break;
+            if let Some((up, normal)) = self.up.zip(floor) {
+                let normal = if is_ground { hit.normal } else { normal };
+                let is_under_a_ceiling = hit.normal.dot(up) <= -1.0 + PARALLEL;
+                let ahead = flat(left, up);
+                if is_under_a_ceiling || ahead.dot(movement) <= 0.0 {
+                    break;
+                }
+                left = tilted(ahead, normal, up);
+                floor = Some(normal);
             }
             met.push(normal);
         }
@@ -248,11 +310,7 @@ impl<'a> Walker<'a> {
     /// `met`. Ground only changes its height, so that slopes do not change the speed.
     fn turned(&self, left: Vec3, normal: Vec3, met: &[Vec3]) -> Vec3 {
         if let Some(up) = self.up.filter(|up| self.is_ground(normal) && left.dot(*up) <= 0.0) {
-            let ahead = flat(left, up);
-            return ahead - up * (ahead.dot(normal) / normal.dot(up));
-        }
-        if let Some(away) = self.up.and_then(|up| self.slope_down(left, normal, up)) {
-            return left - away * (left.dot(normal) / away.dot(normal));
+            return tilted(flat(left, up), normal, up);
         }
         let slid = left - normal * left.dot(normal).min(0.0);
         let enters = |other: &&Vec3| slid.dot(**other) < -PARALLEL * slid.length();
@@ -261,119 +319,21 @@ impl<'a> Walker<'a> {
         way * left.dot(way)
     }
 
-    /// The way out of a steep slope for what falls on it. It keeps its speed down, so that it slides
-    /// also when the rules give it a velocity against the slope in every tick.
-    fn slope_down(&self, left: Vec3, normal: Vec3, up: Vec3) -> Option<Vec3> {
-        let falls = left.dot(up) < 0.0 && left.dot(normal) < 0.0 && normal.dot(up) > PARALLEL;
-        falls.then(|| flat(normal, up).try_normalize()).flatten()
-    }
-
     /// A steep surface stops like a vertical wall when it would lift the character, and so does a
     /// ceiling that would push down one that walks.
     fn wall(&self, hit: &Surface, left: Vec3, walks: bool) -> Option<Vec3> {
         let up = self.up?;
-        let slant = hit.normal.dot(up);
-        let is_steep = slant > 0.0 && slant < self.flattest;
+        let is_steep = self.is_steep(hit.normal, up);
         let slid = left - hit.normal * left.dot(hit.normal);
         let lifts = is_steep && slid.dot(up) > left.dot(up).max(0.0);
-        let lowers = walks && slant < 0.0;
+        let lowers = walks && hit.normal.dot(up) < 0.0;
         if lifts || lowers { flat(hit.normal, up).try_normalize() } else { None }
     }
+}
 
-    /// The first surface on the way, and how far the character goes until the gap. Each surface is a
-    /// plane that keeps the two things apart, so going as far as the nearest one allows, again and
-    /// again, never enters anything.
-    fn cast(&self, from: Vec3, direction: Vec3, length: Real) -> Option<Surface> {
-        const TRIES: usize = 16;
-        const EXACT: Real = SKIN / 50.0;
-        let near = self.near(from, direction * length);
-        let mut free = 0.0;
-        let mut first = None;
-        for _ in 0..TRIES {
-            let reach = length - free + SKIN;
-            let surfaces = self.surfaces(from + direction * free, &near, reach);
-            let ahead = surfaces.into_iter().filter_map(|surface| {
-                let slant = -surface.normal.dot(direction);
-                (slant > PARALLEL).then(|| ((surface.distance - SKIN).max(0.0) / slant, surface))
-            });
-            let (room, surface) = ahead.min_by(|one, other| one.0.total_cmp(&other.0))?;
-            if free + room >= length {
-                return None;
-            }
-            free += room;
-            first = Some(Surface { free, ..surface });
-            if room <= EXACT {
-                break;
-            }
-        }
-        first
-    }
-
-    /// What a movement from `from` may touch.
-    fn near(&self, from: Vec3, movement: Vec3) -> Vec<ColliderHandle> {
-        let around = |at| self.shape.compute_aabb(&Pose::from_parts(vector(at), self.rotation));
-        let space = around(from).merged(&around(from + movement)).loosened(SKIN);
-        let mut found: Vec<_> =
-            self.query.intersect_aabb_conservative(space).map(|(handle, _)| handle).collect();
-        // The order of the tree depends on what moved before.
-        found.sort_unstable_by_key(|handle| handle.into_raw_parts());
-        found
-    }
-
-    /// The planes between the character and what is `near`, up to `reach` away. The contacts of
-    /// Parry 0.31 are exact here; its shape casts, distances and closest points are sometimes
-    /// millimetres wrong, more than the gap.
-    fn surfaces(&self, at: Vec3, near: &[ColliderHandle], reach: Real) -> Vec<Surface> {
-        let place = Pose::from_parts(vector(at), self.rotation);
-        let mut found = Vec::new();
-        let mut manifolds: Vec<ContactManifold> = Vec::new();
-        for collider in near {
-            let Some(other) = self.query.colliders.get(*collider) else { continue };
-            manifolds.clear();
-            let between = place.inv_mul(other.position());
-            let known = DefaultQueryDispatcher.contact_manifolds(
-                &between,
-                self.shape,
-                other.shape(),
-                reach,
-                &mut manifolds,
-                &mut None,
-            );
-            // Every shape of the engine is known.
-            if known.is_err() {
-                continue;
-            }
-            for manifold in &manifolds {
-                let normal = -moved(Vec3::ZERO, place.transform_vector(manifold.local_n1));
-                let nearest =
-                    manifold.points.iter().min_by(|one, other| one.dist.total_cmp(&other.dist));
-                found.extend(nearest.map(|nearest| Surface {
-                    collider: *collider,
-                    normal,
-                    free: 0.0,
-                    distance: nearest.dist,
-                    point: moved(Vec3::ZERO, place.transform_point(nearest.local_p1))
-                        - normal * nearest.dist,
-                }));
-            }
-        }
-        found
-    }
-
-    /// Where it has its gap again, after something moved into it or a rule put it there.
-    fn pushed_out(&self, from: Vec3) -> Vec3 {
-        const PASSES: usize = 8;
-        let near = self.near(from, Vec3::ZERO);
-        let mut at = from;
-        for _ in 0..PASSES {
-            let surfaces = self.surfaces(at, &near, SKIN);
-            let deepest =
-                surfaces.iter().min_by(|one, other| one.distance.total_cmp(&other.distance));
-            let Some(deepest) = deepest.filter(|it| it.distance < SKIN / 2.0) else { break };
-            at += deepest.normal * (SKIN - deepest.distance);
-        }
-        at
-    }
+/// A movement `ahead` over ground that faces `normal`, as long seen from above.
+fn tilted(ahead: Vec3, normal: Vec3, up: Vec3) -> Vec3 {
+    ahead - up * (ahead.dot(normal) / normal.dot(up))
 }
 
 /// The part of `vector` that is not along `up`.

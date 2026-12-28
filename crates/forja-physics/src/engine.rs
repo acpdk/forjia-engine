@@ -14,7 +14,8 @@ use super::rapier::{
     PhysicsWorld, Pose, QueryFilter, Real, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
     SoftBodySet, SoftBodyTearEvent, Vector,
 };
-use super::walker::{Bump, SKIN, Walker};
+use super::surroundings::SKIN;
+use super::walker::{Bump, Walker};
 use super::{collider, moved, rapier, rotation, spin, spun, turned, vector};
 use crate::tiles::Tiles;
 use crate::{Ground, Ray, RayHit, Solid};
@@ -85,7 +86,11 @@ impl Engine {
         self.world.integration_parameters.dt = seconds;
         if seconds > 0.0 {
             let is_character = |it: &&Solid| it.settings.motion == Motion::Character;
-            solids.iter().filter(is_character).for_each(|solid| self.walk(solid, seconds));
+            let mut characters: Vec<_> = solids.iter().filter(is_character).collect();
+            // One that carries another walks before it, whatever their names.
+            let depth = |solid: &Solid| solid.position.dot(self.gravity);
+            characters.sort_by(|one, other| depth(other).total_cmp(&depth(one)));
+            characters.into_iter().for_each(|solid| self.walk(solid, seconds));
         }
         let began = Began::default();
         self.world.step_with_events(&self.tiles, &began);
@@ -163,9 +168,13 @@ impl Engine {
         let Some(walker) = self.walker(own, solid.settings) else { return };
         // In 2D nothing moves along z.
         let velocity = moved(Vec3::ZERO, vector(*solid.velocity));
-        let falls = velocity + self.gravity * seconds;
         let from = *solid.position;
-        let walked = walker.walk(from, falls.clamp_length_max(MAX_SPEED), seconds);
+        let walked = walker.walk(
+            from,
+            velocity.clamp_length_max(MAX_SPEED),
+            self.gravity * seconds,
+            seconds,
+        );
         if let Some(body) = self.world.bodies.get_mut(body) {
             body.set_linvel(vector((walked.to - from) / seconds), true);
         }

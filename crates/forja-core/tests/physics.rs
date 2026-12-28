@@ -1,6 +1,8 @@
 //! What the rules see of the physics, in 2D and in 3D.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "physics/character_limits.rs"]
+mod character_limits;
 #[path = "physics/characters.rs"]
 mod characters;
 #[path = "physics/tiles.rs"]

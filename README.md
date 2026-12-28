@@ -450,7 +450,8 @@ A person or an animal, moved by a player or by the rules, has `"motion": "charac
 - After a tick, `velocity` is what the character walked, without what a wall stopped nor what a lift under
   it added. A character that is stopped has less than the rules gave it.
 - It pushes `dynamic` things with the strength of its own weight, its `density` times its volume. Nothing
-  pushes it but what a `kinematic` one or another character moves into it.
+  pushes it but what a `kinematic` one or another character moves into it, and never through something
+  `fixed`.
 - A `capsule` turns round corners softly; a `box` suits levels made of square tiles. Something round also
   goes over an edge lower than its curve, whatever `step` says.
 - It leaves a gap of 5 millimetres to everything.
