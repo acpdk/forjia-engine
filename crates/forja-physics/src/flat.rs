@@ -3,6 +3,12 @@
 #[path = "engine.rs"]
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod engine;
+#[path = "paths.rs"]
+#[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
+mod paths;
+#[path = "strides.rs"]
+#[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
+mod strides;
 #[path = "surroundings.rs"]
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod surroundings;
@@ -55,6 +61,23 @@ fn spun(spin: AngVector) -> Vec3 {
 /// The way along two walls at once: in 2D there is none.
 fn crease(_: Vec3, _: Vec3) -> Vec3 {
     Vec3::ZERO
+}
+
+/// The directions in which something can go: the ones of the plane, or only along the ground.
+fn axes(up: Option<Vec3>) -> Vec<Vec3> {
+    match up {
+        Some(up) => vec![Vec3::new(up.y, -up.x, 0.0)],
+        None => vec![Vec3::X, Vec3::Y],
+    }
+}
+
+/// The least width of something, seen from above when there is gravity.
+fn width(size: Vec3, up: Option<Vec3>) -> f32 {
+    [Vec3::X, Vec3::Y]
+        .into_iter()
+        .filter(|side| up.is_none_or(|up| up.dot(*side).abs() < 0.9))
+        .map(|side| size.dot(side))
+        .fold(f32::MAX, f32::min)
 }
 
 fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {

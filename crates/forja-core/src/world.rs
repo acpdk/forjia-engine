@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
-use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
+use forja_physics::{Ground, Path, Physics, Ray, RayHit, Solid, Trip};
 use forja_schema::{
     Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, ModelAnimation,
     Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn, unique_names,
@@ -290,6 +290,19 @@ impl<S: Serialize> World<S> {
     pub fn ground_under(&self, id: &str) -> Option<Ground> {
         let ground = self.physics.as_ref()?.ground_under(id)?;
         (self.bodies.contains_key(id) && self.bodies.contains_key(&ground.entity)).then_some(ground)
+    }
+
+    /// The way of the character `id` to a place, up the steps and slopes that it can climb. It goes
+    /// round what is `fixed` or `kinematic`, where it is now, and forgets the rest, which moves.
+    /// It does not jump. Nothing when `id` is not a character, or there is no such ground under it
+    /// within its own height or its [`Trip::drop`].
+    ///
+    /// It takes about 5 milliseconds for 10 metres round walls, and a tenth of a second at worst: ask
+    /// again a few times each second, not in every tick.
+    pub fn find_path(&self, id: &str, trip: Trip) -> Option<Path> {
+        let ignored = |id: &str| !self.bodies.contains_key(id);
+        let from = self.bodies.get(id)?.position;
+        self.physics.as_ref()?.find_path((id, from), trip, &ignored)
     }
 
     /// The share of what is at `to` that is seen from `from` through the smoke, from 0 to 1. It knows

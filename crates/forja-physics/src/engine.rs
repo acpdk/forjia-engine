@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
+use forja_schema::{Character, EntityPhysics, Motion, Shape, TileMap};
 use glam::{Quat, Vec3};
 
+use super::paths::Search;
 use super::rapier::{
     ActiveCollisionTypes, ActiveEvents, ActiveHooks, CoefficientCombineRule, Collider,
     ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, ContactModificationContext,
@@ -16,9 +17,9 @@ use super::rapier::{
 };
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
-use super::{collider, moved, rapier, rotation, spin, spun, turned, vector};
+use super::{collider, moved, rapier, rotation, spin, spun, turned, vector, width};
 use crate::tiles::Tiles;
-use crate::{Ground, Ray, RayHit, Solid};
+use crate::{Ground, Path, Ray, RayHit, Solid, Trip};
 
 pub(crate) struct Engine {
     world: PhysicsWorld,
@@ -236,15 +237,24 @@ impl Engine {
     }
 
     fn walker(&self, own: ColliderHandle, settings: &EntityPhysics) -> Option<Walker<'_>> {
+        let climbs = settings.character.clone().unwrap_or_default();
+        self.walker_among(own, &climbs, QueryFilter::new())
+    }
+
+    fn walker_among<'a>(
+        &'a self,
+        own: ColliderHandle,
+        climbs: &Character,
+        others: QueryFilter<'a>,
+    ) -> Option<Walker<'a>> {
         let world = &self.world;
         let query = world.broad_phase.as_query_pipeline(
             world.narrow_phase.query_dispatcher(),
             &world.bodies,
             &world.colliders,
-            QueryFilter::new().exclude_sensors().exclude_collider(own),
+            others.exclude_sensors().exclude_collider(own),
         );
-        let climbs = settings.character.clone().unwrap_or_default();
-        Some(Walker::new(query, world.colliders.get(own)?, self.gravity, &climbs))
+        Some(Walker::new(query, world.colliders.get(own)?, self.gravity, climbs))
     }
 
     pub(crate) fn ground_under(&self, id: &str) -> Option<Ground> {
@@ -252,6 +262,32 @@ impl Engine {
         let place = moved(Vec3::ZERO, self.world.bodies.get(member.body)?.translation());
         let surface = self.walker(member.collider, &member.settings)?.ground(place)?;
         Some(Ground { entity: self.name_of(surface.collider)?.to_string(), normal: surface.normal })
+    }
+
+    /// Among what is `fixed` or `kinematic`: the rest will not be there when it arrives.
+    pub(crate) fn find_path(
+        &self,
+        (id, from): (&str, Vec3),
+        trip: Trip,
+        ignored: &dyn Fn(&str) -> bool,
+    ) -> Option<Path> {
+        let is_character = |member: &&Member| member.settings.motion == Motion::Character;
+        let member = self.members.get(id).filter(is_character)?;
+        let leaves =
+            |name: &str| ignored(name) || self.members.get(name).as_ref().is_some_and(is_character);
+        let gone = self.names.iter().filter(|(_, name)| leaves(name));
+        let gone: BTreeSet<u32> = gone.map(|(number, _)| *number).collect();
+        let stays =
+            |handle: ColliderHandle, _: &Collider| !gone.contains(&handle.into_raw_parts().0);
+        let others = QueryFilter::exclude_dynamic().predicate(&stays);
+        let climbs = member.settings.character.clone().unwrap_or_default();
+        let walker = self.walker_among(member.collider, &climbs, others)?;
+        // In 2D everything is as deep as the character.
+        let body = self.world.bodies.get(member.body)?;
+        let from = moved(from, body.translation());
+        let trip = Trip { to: moved(from, vector(trip.to)), ..trip }.sane()?;
+        let up = walker.up().map(|up| turned(*body.rotation()).inverse() * up);
+        Some(Search::new(&walker, from, width(member.size, up), trip)?.find())
     }
 
     fn name_of(&self, collider: ColliderHandle) -> Option<&str> {

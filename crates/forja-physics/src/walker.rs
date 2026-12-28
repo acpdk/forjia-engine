@@ -8,6 +8,7 @@
 use forja_schema::Character;
 use glam::{Quat, Vec3};
 
+use super::parry::query::ShapeCastOptions;
 use super::rapier::{Collider, ColliderHandle, Pose, QueryPipeline, Real};
 use super::surroundings::{PARALLEL, SKIN, Surface, Surroundings};
 use super::{crease, moved, rapier, vector};
@@ -57,6 +58,15 @@ struct Slide {
     /// Whether something that cannot be walked on was in the way.
     is_blocked: bool,
     bumps: Vec<Bump>,
+}
+
+/// How a movement over the ground ends.
+struct Ahead {
+    to: Vec3,
+    /// How far it came without climbing a step.
+    level: Slide,
+    is_blocked: bool,
+    climbs: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -182,22 +192,103 @@ impl<'a> Walker<'a> {
         seconds: Real,
     ) -> Walked {
         let own = flat(velocity, up);
-        let wanted = own * seconds;
-        let level = self.slide(start, tilted(wanted, ground.normal, up), own, Some(ground.normal));
-        let climbed = if level.is_blocked { self.climb(start, wanted, up, &level) } else { None };
-        let is_blocked = level.is_blocked && climbed.is_none();
-        let mut to = climbed.unwrap_or(level.to);
-        // As low as the steepest slope goes in this step.
-        let steepest = (1.0 - self.flattest * self.flattest).sqrt() / self.flattest;
-        let lower = (wanted.length() * steepest).min(self.half_height) + SKIN * 2.0;
-        let under = self.ground_within(to, self.step.max(lower), to);
-        if let Some(under) = under.as_ref().filter(|it| it.free > SKIN) {
-            to -= up * under.free;
-        }
+        let Ahead { to, level, is_blocked, .. } = self.ahead(ground, up, start, own * seconds, own);
         // What it stands on moves after it does.
         let carried = self.movement_of(ground, seconds);
         let velocity = if is_blocked { flat(level.to - start, up) / seconds } else { own };
         Walked { to: self.carry(to, carried, ground), velocity, bumps: level.bumps }
+    }
+
+    /// `wanted` metres over the ground.
+    fn ahead(&self, ground: &Surface, up: Vec3, start: Vec3, wanted: Vec3, own: Vec3) -> Ahead {
+        let level = self.slide(start, tilted(wanted, ground.normal, up), own, Some(ground.normal));
+        let climbed = if level.is_blocked { self.climb(start, wanted, up, &level) } else { None };
+        let is_blocked = level.is_blocked && climbed.is_none();
+        let mut to = climbed.unwrap_or(level.to);
+        let lower = self.lowest(wanted) + SKIN * 2.0;
+        let under = self.ground_within(to, self.step.max(lower), to);
+        if let Some(under) = under.as_ref().filter(|it| it.free > SKIN) {
+            to -= up * under.free;
+        }
+        Ahead { to, level, is_blocked, climbs: climbed.is_some() }
+    }
+
+    /// Where it ends after `wanted` metres over the ground, or through the air when there is none.
+    /// What moves stays where it is now. It also says if it climbed a step.
+    pub(crate) fn stepped(&self, from: Vec3, wanted: Vec3) -> (Vec3, bool) {
+        match self.up.zip(self.ground(from)) {
+            Some((up, ground)) => {
+                let ahead = self.ahead(&ground, up, from, wanted, Vec3::ZERO);
+                (ahead.to, ahead.climbs)
+            }
+            None => (self.slide(from, wanted, Vec3::ZERO, None).to, false),
+        }
+    }
+
+    /// Where it stands when it falls from `from`, `reach` metres at most, on something that it can
+    /// walk on.
+    pub(crate) fn lowered(&self, from: Vec3, reach: Real) -> Option<Vec3> {
+        let start = self.around.pushed_out(from);
+        if self.ground(start).is_some() {
+            return Some(start);
+        }
+        let to = start - self.up? * self.around.cast(start, -self.up?, reach)?.free;
+        self.ground(to).map(|_| to)
+    }
+
+    /// Whether nothing is nearer than `reach`, except flat ground under the feet.
+    pub(crate) fn is_open(&self, at: Vec3, reach: Real) -> bool {
+        let surfaces = self.around.surfaces(
+            at,
+            &self.around.near(at - Vec3::ONE * reach, Vec3::ONE * (reach * 2.0)),
+            reach,
+        );
+        let mut others = surfaces.iter().filter(|it| {
+            let is_flat = self.up.is_some_and(|up| it.normal.dot(up) >= 1.0 - PARALLEL);
+            !is_flat || it.distance < SKIN / 2.0 || it.distance > SKIN * 2.0
+        });
+        others.next().is_none()
+    }
+
+    /// Whether there is ground under `to` at the height of the feet, or no gravity.
+    pub(crate) fn is_level_at(&self, to: Vec3) -> bool {
+        let Some(up) = self.up else { return true };
+        let ray = rapier::Ray::new(vector(to), vector(-up));
+        let hit = self.around.query.cast_ray(&ray, self.half_height + SKIN * 2.0, true);
+        hit.is_some_and(|(_, distance)| distance >= self.half_height)
+    }
+
+    /// Whether there is ground under the middle of its feet, and not only under a side of them.
+    /// `foot` is half of its width.
+    pub(crate) fn is_safe_at(&self, at: Vec3, foot: Real) -> bool {
+        let Some(up) = self.up else { return true };
+        // On the steepest slope the middle of a round foot is this much over the ground.
+        let over = foot * (self.flattest.recip() - 1.0) + SKIN * 4.0;
+        let ball = rapier::Ball::new(foot.min(self.half_height) / 2.0);
+        let options = ShapeCastOptions {
+            max_time_of_impact: self.half_height + self.step + over,
+            ..Default::default()
+        };
+        let from = Pose::from_parts(vector(at), self.around.rotation);
+        self.around.query.cast_shape(&from, vector(-up), &ball, options).is_some()
+    }
+
+    pub(crate) fn step(&self) -> Real {
+        self.step
+    }
+
+    pub(crate) fn up(&self) -> Option<Vec3> {
+        self.up
+    }
+
+    pub(crate) fn half_height(&self) -> Real {
+        self.half_height
+    }
+
+    /// How much lower the steepest slope is after `wanted` metres.
+    fn lowest(&self, wanted: Vec3) -> Real {
+        let steepest = (1.0 - self.flattest * self.flattest).sqrt() / self.flattest;
+        (wanted.length() * steepest).min(self.half_height)
     }
 
     /// Up, ahead and down again; nothing when it does not end further than `level` on some ground.
@@ -212,7 +303,8 @@ impl<'a> Walker<'a> {
         let ground = self.ground_within(over.to, raised + SKIN, start)?;
         // It may have lost the gap to what comes after the step, which was under it.
         let to = self.around.pushed_out(over.to - up * ground.free);
-        ((to - start).dot(up) > 0.0 && far(to) > nearer).then_some(to)
+        // It may end lower, over the edge of a slope that goes down.
+        ((to - start).dot(up) > -self.lowest(wanted) && far(to) > nearer).then_some(to)
     }
 
     /// Moves with what it stands on, which is not in the way: it moves too.
@@ -337,6 +429,6 @@ fn tilted(ahead: Vec3, normal: Vec3, up: Vec3) -> Vec3 {
 }
 
 /// The part of `vector` that is not along `up`.
-fn flat(vector: Vec3, up: Vec3) -> Vec3 {
+pub(crate) fn flat(vector: Vec3, up: Vec3) -> Vec3 {
     vector - up * vector.dot(up)
 }

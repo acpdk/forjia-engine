@@ -597,6 +597,19 @@ A person or an animal, moved by a player or by the rules, has `"motion": "charac
 - A `capsule` turns round corners softly; a `box` suits levels made of square tiles. Something round also
   goes over an edge lower than its curve, whatever `step` says.
 - It leaves a gap of 5 millimetres to everything.
+- `World::find_path(id, trip)` finds the way of a character to a place, round walls and up what it can
+  climb. It counts what is `fixed` or `kinematic`, where it is now, and not what is `dynamic` nor other
+  characters. It does not jump, and it only falls as far as `drop` says. A search takes 5 milliseconds
+  or more, and up to a tenth of a second: ask a few times each second, not in every tick.
+
+```rust
+let trip = Trip { near: 1.0, farthest: 15.0, ..Trip::to(world.bodies["chest"].position) };
+let path = world.find_path("guard", trip); // Keep it in the state of the game.
+```
+
+To follow it, go to `points[0]`, then to the next one. In every tick, take `point - position`, set its
+`y` to 0, and give the character that direction at its speed, without changing its `velocity.y`. When
+what is left is less than one tick of walking, go on to the next point.
 
 [The lift example](games/lift/src/lib.rs) plays a 2D and a 3D level with the same rules:
 
