@@ -63,8 +63,8 @@ fn light_on(centre: vec3f, aside: vec3f, size: f32) -> vec3f {
     let tiles = vec2f(textureDimensions(lamp_tiles)) * f32(LAMP_TILE);
     let across = middle.xy / max(middle.w, 0.0001) * vec2f(0.5, -0.5) + 0.5;
     let pixel = vec4f(clamp(across * tiles, vec2f(0), tiles - 1), 0, 1);
-    let front = sun_on(place, normal) + lamps_on(pixel, place, normal);
-    let back = sun_on(place, -normal) + lamps_on(pixel, place, -normal);
+    let front = sun_on(place, normal) + near_lamps_on(pixel, place, normal);
+    let back = sun_on(place, -normal) + near_lamps_on(pixel, place, -normal);
     return light_around(place, normal) + mix(front, back, GOES_THROUGH);
 }
 

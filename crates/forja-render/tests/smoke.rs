@@ -130,6 +130,25 @@ fn smoke_takes_the_light_of_the_sun_and_the_lamps() {
 }
 
 #[test]
+fn a_lamp_lights_the_smoke_alike_when_lamps_are_many() {
+    let mut frame = frame(DEEP, vec![smoke()]);
+    frame.sun.ambient = [0.05; 3];
+    let lamp = Lamp { color: [0.0, 30.0, 0.0], reach: 12.0, shadows: true };
+    frame.lamps = vec![PlacedLamp { lamp, item: cuboid([4.0, 0.0, 3.0], [0.0; 3], BLACK) }];
+    // Between the lamp and the lower half of the smoke.
+    frame.items.push(cuboid([3.0, -2.0, 1.5], [0.2, 4.0, 8.0], BLACK));
+    let [few, many] = [false, true].map(|many_lamps| {
+        let look = Look { steady: true, many_lamps, contact_shade: false, ..Look::default() };
+        let image = draw(&Frame { look: Some(look), ..frame.clone() });
+        [0.4, 0.6].map(|down| at(&image, 0.5, down)[1])
+    });
+    assert!(few[0] > few[1] + 20, "the shadow is seen in it: {few:?}");
+    for (few, many) in few.into_iter().zip(many) {
+        assert!(few.abs_diff(many) < 8, "{few} {many}");
+    }
+}
+
+#[test]
 fn smoke_that_fades_or_whose_numbers_are_wrong_leaves_the_picture_as_it_was() {
     let clear = draw(&frame(DEEP, Vec::new()));
     let wrong = [

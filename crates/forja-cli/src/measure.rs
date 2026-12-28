@@ -22,6 +22,11 @@ const PARTS: [Part; 11] = [
     ("sun shadows", |frame| frame.sun.shadows = false),
     ("lamp shadows", |frame| frame.lamps.iter_mut().for_each(|it| it.lamp.shadows = false)),
     ("lamps", |frame| frame.lamps.clear()),
+    ("many lamps", |frame| {
+        if let Some(look) = &mut frame.look {
+            look.many_lamps = false;
+        }
+    }),
     ("rooms", |frame| frame.rooms.clear()),
     ("contact shade", |frame| {
         if let Some(look) = &mut frame.look {
