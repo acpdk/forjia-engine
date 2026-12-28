@@ -348,7 +348,7 @@ fn a_model_with_many_triangles_looks_the_same_however_large_it_is_seen() {
         let away = 1.0 + index as f32 * 1e-7;
         triangle.iter_mut().for_each(|corner| corner.position *= away);
     }
-    assert!(apart.simpler()[0].is_empty() && whole.simpler()[0].len() > 4);
+    assert!(apart.patches()[0].steps.is_empty() && whole.patches()[0].steps.len() > 4);
     for size in [2.0, 0.5, 0.2] {
         let mut place = placed();
         place.item.size = [size; 3];

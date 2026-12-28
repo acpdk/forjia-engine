@@ -64,10 +64,10 @@ A scene names its models and an entity uses one by its name:
   them, and 256 textures of 8192 pixels a side that
   take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
   1 GB in the graphics card. One picture shows 50 million triangles at most, counting each entity.
-- Export models with all their detail. When a scene is loaded, the engine makes copies of each model
-  with half the triangles, a quarter and so on, and draws the simplest one that looks the same from
-  where it is seen. There is nothing to prepare or adjust, and loading takes about 3 seconds more for
-  each million triangles on a computer with 4 processors.
+- Export models with all their detail. When a scene is loaded, the engine makes simpler
+  versions of each part of a model, and draws the simplest ones that look the same from where they are
+  seen. A whole castle may be one model. There is nothing to prepare or adjust, and loading takes about
+  3 seconds more for each million triangles on a computer with 4 processors.
 - Rules may change `body.model` during the game.
 
 ### Animations
