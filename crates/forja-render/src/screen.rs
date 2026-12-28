@@ -149,29 +149,19 @@ impl Screen {
         Ok(Self { enlarger, marks, picture: painter.create_picture(1, 1) })
     }
 
-    /// Draws `frame` for a window of `size`, but not in it.
-    pub(crate) fn draw(
+    pub(crate) fn show(
         &mut self,
         painter: &Painter,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
-        size: (u32, u32),
+        marks: &[TouchMark],
+        window: &wgpu::Texture,
     ) {
-        let (width, height) = painter.picture_size(size);
+        let (width, height) = painter.picture_size((window.width(), window.height()));
         if (self.picture.width(), self.picture.height()) != (width, height) {
             self.picture = painter.create_picture(width, height);
         }
         painter.draw(encoder, frame, &self.picture, false);
-    }
-
-    /// Copies the last picture to `window`, with `marks` over it.
-    pub(crate) fn copy(
-        &self,
-        painter: &Painter,
-        encoder: &mut wgpu::CommandEncoder,
-        marks: &[TouchMark],
-        window: &wgpu::Texture,
-    ) {
         let mut pass = self.enlarger.copy(&painter.device, encoder, &self.picture, window);
         self.marks.draw(painter, &mut pass, marks, window.size());
     }

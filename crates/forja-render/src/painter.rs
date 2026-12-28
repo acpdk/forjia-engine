@@ -92,8 +92,6 @@ pub(crate) struct Painter {
     mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
-    /// Most of the width and height at which things are drawn, whatever the scene asks for.
-    pub(crate) most_resolution: f32,
     palette: Option<Palette>,
 }
 
@@ -224,7 +222,6 @@ impl Painter {
             steady,
             mirrors: OnceCell::new(),
             small_size: None,
-            most_resolution: 1.0,
             palette: None,
         })
     }
@@ -288,11 +285,6 @@ impl Painter {
         self.letters.check_work(frame)
     }
 
-    /// The share of the width and height that `frame` asks for; nothing if its pixels are never enlarged.
-    pub(crate) fn resolution(&self, frame: &Frame) -> Option<f32> {
-        self.small_size.is_none().then(|| frame.look.as_ref().map_or(1.0, |look| look.resolution))
-    }
-
     /// The picture to draw for a window or file of `size`.
     pub(crate) fn picture_size(&self, size: (u32, u32)) -> (u32, u32) {
         self.small_size.unwrap_or(size)
@@ -334,7 +326,10 @@ impl Painter {
         picture: &wgpu::Texture,
         is_alone: bool,
     ) {
-        let resolution = self.resolution(frame).map_or(1.0, |it| it.min(self.most_resolution));
+        let resolution = match (&frame.look, self.small_size) {
+            (Some(look), None) => look.resolution,
+            _ => 1.0,
+        };
         let (width, height) = (
             finish::share_of(picture.width(), resolution),
             finish::share_of(picture.height(), resolution),

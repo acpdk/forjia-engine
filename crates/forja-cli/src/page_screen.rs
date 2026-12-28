@@ -32,7 +32,7 @@ pub(crate) struct Picture {
 }
 
 impl Screen {
-    pub(crate) fn start(renderer: WindowRenderer, _: SurfaceHandle, clock: Clock, _: bool) -> Self {
+    pub(crate) fn start(renderer: WindowRenderer, _: SurfaceHandle, clock: Clock) -> Self {
         let times = PictureTimes::default();
         Self(RefCell::new(Drawing { renderer, next: None, times, clock, failure: None }))
     }
@@ -70,14 +70,7 @@ impl Screen {
         match drawing.renderer.show(&picture.frame, &picture.marks, picture.size) {
             Ok(true) => {
                 let (tick, at) = (picture.frame.tick, drawing.clock.now());
-                drawing.times.note(&Shown {
-                    tick,
-                    input_at: picture.input_at,
-                    drawn: None,
-                    resolution: None,
-                    given_at: at,
-                    at,
-                });
+                drawing.times.note(&Shown { tick, input_at: picture.input_at, drawn: None, at });
             }
             Ok(false) => {}
             Err(error) => drawing.failure = Some(error),

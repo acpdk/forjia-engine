@@ -9,8 +9,7 @@ card. These rules decide what `forja-render` may use. Every change to it follows
   give the same result.
 - **Different**: the resolution in pixels, the pictures per second, and how much of the level fits at
   the sides, which depends on the shape of the screen. A slow device never turns an effect off. Rules
-  can lower the resolution (`look.resolution`), and `play` lowers it by itself down to half the width and
-  height when the device does not reach 60 pictures per second, but not in a browser ([debt](debt.md) E34).
+  can lower the resolution (`look.resolution`); lowering it by itself is not done yet ([debt](debt.md) E34).
 - **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
   needs a small tolerance. Only `scripts/check_web.py` makes one, between Linux and Chrome (E2).
 

@@ -17,8 +17,6 @@ use crate::envelope::Envelope;
 use crate::files::read_bindings;
 use crate::levels::LevelFiles;
 use crate::pace::Pace;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::pace::fits_ticks;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
 use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
@@ -49,15 +47,9 @@ pub(crate) struct PlayOptions {
     /// Stop after this many ticks
     #[arg(long)]
     ticks: Option<u64>,
-    /// Give each picture to the screen at once: sooner by up to one refresh, but it may be cut in two
-    #[arg(long, conflicts_with = "vsync")]
-    tear: bool,
-    /// Never cut a picture, which is what happens without it too
-    #[arg(long, hide = true)]
-    vsync: bool,
-    /// Always draw every pixel, also when the computer cannot show 60 pictures per second with them
+    /// Never tear the picture; it shows up to one screen refresh later
     #[arg(long)]
-    keep_resolution: bool,
+    vsync: bool,
     #[arg(long)]
     fullscreen: bool,
     /// Most force of the wheel, and rumble of a gamepad, in percent; start low with a strong wheel
@@ -125,12 +117,12 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
         })
         .map_err(platform_failure)?;
     platform.use_touch(controls.touch_pad());
-    let renderer = WindowRenderer::open(window.clone(), !options.tear).await;
+    let renderer = WindowRenderer::open(window.clone(), options.vsync).await;
     let mut renderer = renderer.map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let clock = Clock::start();
-    let screen = Screen::start(renderer, window, clock, options.keep_resolution);
+    let screen = Screen::start(renderer, window, clock);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) = picture_of(&platform, &simulation, clock.now()) {
         screen.warm_up(&picture).await;
@@ -186,10 +178,12 @@ async fn run<G: Game>(
 ) -> Result<(u64, Spread), Envelope> {
     let (mut pauses, mut rules) = (0_u64, Spread::default());
     let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(simulation.world().ticks_played());
-    let mut pace = Pace::new(G::TICKS_PER_SECOND, clock.now());
+    let start = clock.now();
+    let since_start = || clock.now().saturating_sub(start);
+    let mut pace = Pace::new(G::TICKS_PER_SECOND);
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
     while simulation.world().ticks_played() < ticks && ticks_after_the_end > 0 {
-        wait_for_tick(platform, screen, || pace.left(clock.now())).await;
+        wait_for_tick(platform, screen, || pace.left(since_start())).await;
         if platform.is_hidden() {
             pauses = pauses.saturating_add(1);
             pause(platform, sound).await;
@@ -214,15 +208,9 @@ async fn run<G: Game>(
         }
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
+        pace.played(since_start());
         if let Some(picture) = picture_of(platform, simulation, input_at) {
             screen.show(picture);
-        }
-        pace.played(clock.now());
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(begun) = screen.last_begun()
-            && fits_ticks(platform.screen_rate(), G::TICKS_PER_SECOND)
-        {
-            pace.follow(begun);
         }
     }
     Ok((pauses, rules))
@@ -241,8 +229,6 @@ fn picture_of<G: Game>(
         window: platform.surface().ok()?,
         size: platform.window_pixels(),
         input_at,
-        #[cfg(not(target_arch = "wasm32"))]
-        screen_rate: platform.screen_rate(),
     })
 }
 

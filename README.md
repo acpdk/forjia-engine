@@ -35,7 +35,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each of the 60 pictures of every second of the log takes on this computer, without a window |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, and without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--tear] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -48,21 +48,12 @@ Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next
 
 ### How regular a play is
 
-`play` shows 60 pictures in each second, or on a faster screen the whole share of its rate nearest above it:
-60 of 120 and 72 of 144. No picture is cut in two, unless `--tear` asks for it to show each one a little sooner.
-
 `play` gives these times in milliseconds, each with its `middle` one, `percentile_99`, which 1 of 100 passes,
 and the `longest`. A game that feels smooth has them all near the middle one:
 
 - `pictures.between_ms`: from one picture to the next. `per_second` is how many there were.
 - `pictures.late`: stutters, which are pictures that came more than 25 ms after the one before. `worst` has
   the tick of the longest 5: use `capture` there to see what was in the picture.
-- `pictures.ticks_between`: how many pictures were each number of ticks after the one before. With 120
-  ticks per second all but a few are 2; other numbers make what moves shake.
-- `pictures.resolution`: the share of the width and height that was drawn before enlarging it: the `least`
-  of the play, the `last` and how many `changes` there were. `play` lowers it down to 0.5 when pictures take
-  too long, and raises it when there is time. `--keep-resolution` turns this off. Null in pixel art and with
-  `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
 - `rules_ms`: the rules and the physics of a tick.
