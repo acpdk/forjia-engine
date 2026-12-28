@@ -2,6 +2,7 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 #[cfg(target_arch = "wasm32")]
@@ -10,9 +11,6 @@ use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
-/// Pictures that a game should show in a second.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const PICTURES_PER_SECOND: u32 = 60;
 /// A picture that comes later than this after the one before it is a stutter: at 60 per second, the
 /// place of one was left empty.
 const LATE: Duration = Duration::from_millis(25);
@@ -49,7 +47,10 @@ pub(crate) struct PictureTimes {
     late: u64,
     /// The longest waits, the longest first, each with the tick that was shown after it.
     worst: Vec<(Duration, u64)>,
-    last: Option<Duration>,
+    /// When the last picture was shown, and its tick.
+    last: Option<(Duration, u64)>,
+    /// How many pictures were each number of ticks after the one before.
+    ticks_between: BTreeMap<u64, u64>,
     shown: u64,
 }
 
@@ -60,6 +61,9 @@ pub(crate) struct Shown {
     pub(crate) input_at: Duration,
     /// When its drawing began and ended. A browser does not say when it ended.
     pub(crate) drawn: Option<(Duration, Duration)>,
+    /// When it was given to the screen.
+    pub(crate) given_at: Duration,
+    /// When the screen could take the next one, which is as regular as what is seen.
     pub(crate) at: Duration,
 }
 
@@ -130,11 +134,13 @@ impl Spread {
 impl PictureTimes {
     pub(crate) fn note(&mut self, picture: &Shown) {
         self.shown = self.shown.saturating_add(1);
-        self.input.note(picture.at.saturating_sub(picture.input_at));
+        self.input.note(picture.given_at.saturating_sub(picture.input_at));
         if let Some((start, end)) = picture.drawn {
             self.draw.note(end.saturating_sub(start));
         }
-        let Some(last) = self.last.replace(picture.at) else { return };
+        let Some((last, tick)) = self.last.replace((picture.at, picture.tick)) else { return };
+        let ticks = self.ticks_between.entry(picture.tick.saturating_sub(tick)).or_default();
+        *ticks = ticks.saturating_add(1);
         let wait = picture.at.saturating_sub(last);
         self.between.note(wait);
         self.watched = self.watched.saturating_add(wait);
@@ -162,6 +168,7 @@ impl PictureTimes {
         json!({
             "per_second": (rate * 100.0).round() / 100.0,
             "between_ms": self.between.describe(),
+            "ticks_between": self.ticks_between,
             "draw_ms": self.draw.describe(),
             "input_to_picture_ms": self.input.describe(),
             "late": self.late,
@@ -186,7 +193,7 @@ mod tests {
 
     fn show(times: &mut PictureTimes, tick: u64, at: Duration) {
         let drawn = Some((at - 3 * MS, at - MS));
-        times.note(&Shown { tick, input_at: at - 5 * MS, drawn, at });
+        times.note(&Shown { tick, input_at: at - 5 * MS, drawn, given_at: at, at });
     }
 
     #[test]
@@ -209,6 +216,7 @@ mod tests {
         assert_eq!(told["worst"], worst);
         let between = json!({"middle": 16.0, "percentile_99": 40.0, "longest": 700.0});
         assert_eq!(told["between_ms"], between);
+        assert_eq!(told["ticks_between"], json!({"1": 199}));
         assert_eq!(told["draw_ms"]["longest"], 2.0);
         assert_eq!(told["input_to_picture_ms"]["longest"], 5.0);
         assert_eq!(told["per_second"], 51.13, "{told}");
