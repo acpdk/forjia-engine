@@ -54,6 +54,10 @@ ios)
         --target aarch64-apple-ios-sim \
         -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 4200
     python3 scripts/play_ios.py "$package"
+    # Nothing plays the one for real phones.
+    rustup target add aarch64-apple-ios
+    python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$package" \
+        -- play scenes/arena.json --bindings bindings.json
     ;;
 crates)
     # Needs cargo-deny and cargo-machete, and the network for the list of vulnerabilities.

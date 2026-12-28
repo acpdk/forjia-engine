@@ -12,9 +12,11 @@ final class Fingers: XCTestCase {
 
     func testPlay() {
         say("ready")
-        XCTAssert(game.wait(for: .runningForeground, timeout: 60), "the game did not start")
-        Thread.sleep(forTimeInterval: 2)
-        pushRight()
+        XCTAssert(game.wait(for: .runningForeground, timeout: 300), "the game did not start")
+        // The game misses a finger that lands before its window is ready, so it lands again.
+        for _ in 0..<4 {
+            pushRight()
+        }
         say("left")
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 3)

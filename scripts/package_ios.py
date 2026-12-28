@@ -16,7 +16,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from packaging_common import ROOT, built_program, copy_game, run
+from phones import ROOT, built_program, copy_game, run
 
 SDKS = {"aarch64-apple-ios": "iphoneos", "aarch64-apple-ios-sim": "iphonesimulator"}
 CLANG_LIBRARIES = {

@@ -18,13 +18,16 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from phones import ROOT, problem_of
+
 GAME = "engine.forja.minimal"
 FINGERS = "engine.forja.fingers"
 OLDEST_IOS = "15.0"
-# Where the engine draws the knob of the stick at its right end, in shares of the width of the screen
-# from its lower left corner. Nothing else is this light there.
+# Where the engine draws the knob of the stick at its right end, and the ground above the stick, in
+# shares of the width of the screen from its lower left corner. The home screen and the one that iOS
+# shows while a game starts are not light in one and dark in the other.
 KNOB = (0.3 + 0.19, 0.3)
+GROUND = (0.3, 0.3 + 0.27)
 # The line at the bottom of an iPhone, in shares of the width.
 BOTTOM_MARGIN = 34 / 393
 LIGHT = 150
@@ -115,22 +118,23 @@ class Screen:
 
     def __init__(self, phone, folder):
         path = folder / "screen.bmp"
-        simctl("io", phone, "screenshot", "--type=bmp", path, stderr=subprocess.DEVNULL)
+        simctl("io", phone, "screenshot", "--type=bmp", path)
         data = path.read_bytes()
         start, = struct.unpack_from("<I", data, 10)
         self.width, height, _, self.bits = struct.unpack_from("<iiHH", data, 18)
         self.height, self.is_upward = abs(height), height > 0
         self.pixels = data[start:]
 
-    def pixel(self, x, from_bottom):
+    def light(self, place):
+        """Of the darkest colour of a pixel."""
+        x, from_bottom = round(place[0] * self.width), round((place[1] + BOTTOM_MARGIN) * self.width)
         row = from_bottom if self.is_upward else self.height - 1 - from_bottom
         size = self.bits // 8
         start = row * ((self.width * size + 3) // 4 * 4) + x * size
-        return self.pixels[start : start + 3]
+        return min(self.pixels[start : start + 3])
 
-    def shows_knob(self):
-        x, y = KNOB
-        return min(self.pixel(round(x * self.width), round((y + BOTTOM_MARGIN) * self.width))) > LIGHT
+    def shows_stick(self):
+        return self.light(KNOB) > LIGHT > self.light(GROUND)
 
     def middle(self):
         """The middle rows, away from the clock of the system."""
@@ -165,53 +169,47 @@ class Fingers:
         return self.step == step
 
 
+def watch(fingers, phone, folder):
+    """How many different pictures of the game, with the stick under the finger, each step had."""
+    drawn = {"ready": set(), "returned": set()}
+    end = time.monotonic() + SECONDS_TO_PLAY
+    while fingers.is_moving() and time.monotonic() < end:
+        step = fingers.step
+        screen = Screen(phone, folder)
+        shoot(screen, step, folder)  # TRY
+        if step in drawn and screen.shows_stick():
+            drawn[step].add(hash(screen.middle()))
+    return {step: len(pictures) for step, pictures in drawn.items()}
+
+
 def play(phone, package, folder):
-    """The answer of the game, and in how many pictures of each step it drew with the finger down."""
-    fingers = Fingers(phone, make_fingers(package, folder))
+    """What went wrong, or nothing."""
     answer, errors = folder / "answer.json", folder / "errors.txt"
-    drawn = {"ready": 0, "returned": 0}
-    pictures = 0
-    if fingers.wait_for("ready", SECONDS_TO_PLAY):
+    fingers = Fingers(phone, make_fingers(package, folder))
+    problem = "the game was not tried until the end"
+    try:
+        if not fingers.wait_for("ready", SECONDS_TO_PLAY):
+            return "the test that moves the finger did not start"
         simctl("launch", f"--stdout={answer}", f"--stderr={errors}", phone, GAME)
-        before = None
-        end = time.monotonic() + SECONDS_TO_PLAY
-        while fingers.is_moving() and time.monotonic() < end:
-            step = fingers.step
-            now = Screen(phone, folder)
-            pictures += 1
-            if keep := __import__("os").environ.get("FORJA_KEEP"):  # TRY
-                Path(keep).mkdir(exist_ok=True)  # TRY
-                run("sips", "-Z", "900", "-s", "format", "jpeg", folder / "screen.bmp", "--out", f"{keep}/{pictures:03}-{step}.jpg")  # TRY
-            if step in drawn and before and now.shows_knob() and now.middle() != before.middle():
-                drawn[step] += 1
-            before = now
-    fingers.process.kill()
-    text = answer.read_text() if answer.exists() else ""
-    found = json.loads(text) if text.strip() else None
-    print(json.dumps(found, indent=2), drawn, "in", pictures, "pictures")
-    problem = problem_of(found, drawn)
-    if problem:
-        print("".join(fingers.lines[-150:]))
-        print(errors.read_text() if errors.exists() else "the game wrote no errors")
-    return problem
+        drawn = watch(fingers, phone, folder)
+        text = answer.read_text()
+        print(text, drawn)
+        problem = problem_of(json.loads(text) if text else None)
+        if not problem and min(drawn.values()) < 2:
+            problem = "the game and its stick were not seen under the finger"
+        return problem
+    finally:
+        fingers.process.kill()
+        if problem:
+            print("".join(fingers.lines[-150:]))
+            print(errors.read_text() if errors.exists() else "the game wrote no errors")
 
 
-def problem_of(found, drawn):
-    """What is wrong with the answer of the game, or nothing."""
-    if not (found and found["ok"] and found["data"]["frames_shown"] > 0):
-        return "the game did not play"
-    data = found["data"]
-    if not data["state"]["coins"]:
-        return "the finger did not reach the first coin"
-    if data["pauses"] != 1:
-        return "the game did not stop while the home screen was in front"
-    if not drawn["ready"]:
-        return "the game and its stick were not seen under the finger"
-    if not drawn["returned"]:
-        return "the game did not draw again after the home screen was in front"
-    if not (data["sound"] and data["sound"]["slowest_mix_ms"] > 0):
-        return "the speakers never asked for sound"
-    return None
+N = iter(range(999))  # TRY
+def shoot(screen, step, folder):  # TRY
+    if keep := __import__("os").environ.get("FORJA_KEEP"):  # TRY
+        Path(keep).mkdir(exist_ok=True)  # TRY
+        run("sips", "-Z", "900", "-s", "format", "jpeg", folder / "screen.bmp", "--out", f"{keep}/{next(N):03}-{step}-{screen.shows_stick()}.jpg")  # TRY
 
 
 def main():

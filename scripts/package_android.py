@@ -19,7 +19,7 @@ import tempfile
 import xml.sax.saxutils
 from pathlib import Path
 
-from packaging_common import ROOT, built_program, copy_game, run
+from phones import ROOT, built_program, copy_game, run
 
 ABIS = {"aarch64-linux-android": "arm64-v8a", "x86_64-linux-android": "x86_64"}
 # Android 9, the first with Vulkan 1.1. The manifest leaves out the devices without it.

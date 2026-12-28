@@ -1,4 +1,4 @@
-"""What the packages for every phone have in common."""
+"""What the packages and the tests of every phone have in common."""
 
 import json
 import shutil
@@ -26,3 +26,17 @@ def copy_game(game, arguments, folder):
     """The files of the game without its code, and its command line, one argument by line."""
     shutil.copytree(ROOT / "games" / game, folder, ignore=CODE)
     (folder / "arguments.txt").write_text("".join(f"{it}\n" for it in arguments))
+
+
+def problem_of(answer):
+    """What is wrong with what the minimal game answered, or nothing. It was hidden once."""
+    if not (answer and answer["ok"] and answer["data"]["frames_shown"] > 0):
+        return "the game did not play"
+    data = answer["data"]
+    if not data["state"]["coins"]:
+        return "the finger did not reach the first coin"
+    if data["pauses"] != 1:
+        return "the game did not stop while something else was in front"
+    if not (data["sound"] and data["sound"]["slowest_mix_ms"] > 0):
+        return "the speakers never asked for sound"
+    return None
