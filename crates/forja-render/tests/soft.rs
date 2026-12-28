@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 use common::arm;
 use forja_assets::Model;
 use forja_render::{
-    Art, Frame, Image, Item, OnBone, PlacedCloth, PlacedHair, PlacedModel, Renderer,
+    Art, Frame, Image, Item, OnBone, PlacedCloth, PlacedHair, PlacedLamp, PlacedModel, Renderer,
 };
 use forja_schema::{
-    Camera, Cloth, Cover, HAIR_LOCKS, Hair, Look, ModelAnimation, Projection, Shape, Sun,
+    Camera, Cloth, Cover, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape, Sun,
 };
 use glam::Vec3;
 use serde_json::json;
@@ -144,12 +144,8 @@ fn hair_covers_what_is_under_it_from_near_and_from_far() {
 fn cloth_and_hair_cast_a_shadow() {
     let renderer = renderer();
     // The light falls to the right and backwards, on a wall a metre behind.
-    let sun = Sun {
-        direction: [-1.0, 0.0, 1.0],
-        color: [1.0; 3],
-        ambient: [0.0; 3],
-        shadows: true,
-    };
+    let sun =
+        Sun { direction: [-1.0, 0.0, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
     let wall = || item(0, Vec3::new(0.0, 0.0, -1.5), [4.0, 4.0, 0.1]);
     let empty = Frame { sun, items: vec![wall()], ..frame() };
     let at = Vec3::new(-0.7, 0.0, 0.0);
@@ -227,4 +223,28 @@ fn cloth_and_hair_that_move_are_as_sharp_as_when_they_are_still() {
     let [cloth, unknown_cloth, hair, unknown_hair] = [cloth(1), cloth(0), hair(1), hair(0)];
     assert!(cloth < unknown_cloth * 0.5, "{cloth} {unknown_cloth}");
     assert!(hair < unknown_hair * 0.6, "{hair} {unknown_hair}");
+}
+
+#[test]
+fn cloth_and_hair_are_seen_with_any_look_and_in_rooms() {
+    let renderer = renderer();
+    let looks = [
+        Look { bounced_light: true, ..Look::default() },
+        Look { many_lamps: true, steady: true, ..Look::default() },
+        Look { mirrors: true, contact_shade: true, ..Look::default() },
+    ];
+    for look in looks {
+        let lamp = Lamp { color: [9.0; 3], reach: 9.0, shadows: true };
+        let frame = Frame {
+            look: Some(look.clone()),
+            lamps: vec![PlacedLamp { lamp, item: item(3, Vec3::Z * 3.0, [0.1; 3]) }],
+            rooms: vec![item(4, Vec3::ZERO, [8.0; 3])],
+            cloths: vec![sheet(Vec3::X)],
+            hairs: vec![fur(-Vec3::X, 20_000)],
+            ..frame()
+        };
+        let image = draw(&renderer, &frame);
+        let [cloth, hair, nothing] = [1.0, -1.0, 0.0].map(|x| mean(&image, [x, 0.0], 0.1));
+        assert!(cloth > 60.0 && hair > 40.0 && nothing < 5.0, "{cloth} {hair} {nothing} {look:?}");
+    }
 }

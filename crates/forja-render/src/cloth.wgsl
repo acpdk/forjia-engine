@@ -99,7 +99,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     if shine > 0 {
         let mirror = reflect(-eye, normal);
         let near = reflected(in.world, mirror, roughness);
-        let far = select(view.ambient.rgb, sky_from(mirror, roughness), view.ambient.w > 0);
+        let far = mirrored_sky(in.world, mirror, roughness);
         let bright = (reflection + (1 - reflection) * edge * 0.3) * shine;
         ambient += (near.rgb + far * (1 - near.a)) * bright;
         share += bright;

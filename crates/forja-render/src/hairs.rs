@@ -9,7 +9,7 @@ use crate::PlacedHair;
 use crate::frame::to_bytes;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
-use crate::view::{Stage, Views};
+use crate::view::{LatePipeline, Stage, Views};
 
 /// How many hairs, one over another, cover what is under them.
 const LAYERS: f32 = 5.0;
@@ -38,7 +38,7 @@ pub(crate) struct Hairs {
     layout: wgpu::PipelineLayout,
     of_hair: wgpu::BindGroupLayout,
     /// Made when a scene first has hair.
-    pipelines: OnceCell<BTreeMap<Stage, wgpu::RenderPipeline>>,
+    pipelines: OnceCell<BTreeMap<Stage, LatePipeline>>,
     /// Where the hairs grow and what they follow, by whether it is on a head and how many there are.
     /// Any number of the first ones are spread evenly.
     roots: RefCell<BTreeMap<(bool, u32), Roots>>,
@@ -212,7 +212,7 @@ impl Hairs {
         sight: &Sight,
     ) {
         let Some(pipeline) = self.pipelines.get().and_then(|it| it.get(&stage)) else { return };
-        let is_fine = matches!(stage, Stage::Picture | Stage::Moved);
+        let is_fine = matches!(stage, Stage::Picture | Stage::Around | Stage::Moved);
         for place in prepared.things.seen(0..prepared.things.count(), sight).into_iter().flatten() {
             let Some(hair) = prepared.hairs.get(place as usize) else { continue };
             if stage == Stage::Moved && !hair.has_moved {
@@ -226,55 +226,59 @@ impl Hairs {
         }
     }
 
-    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, wgpu::RenderPipeline> {
+    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, LatePipeline> {
         let shader = Stage::compile(
             device,
             "hairs",
             concat!(include_str!("moved.wgsl"), include_str!("hair.wgsl")),
         );
         // The shade of contact has too few pixels for something so thin.
-        let stages = [Stage::Picture, Stage::Room, Stage::Shadows, Stage::Moved];
-        stages.map(|stage| (stage, self.create_pipeline(device, &shader, stage))).into()
+        let stages = [Stage::Picture, Stage::Around, Stage::Room, Stage::Shadows, Stage::Moved];
+        let late = |stage| {
+            let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+        };
+        stages.map(|stage| (stage, late(stage))).into()
     }
+}
 
-    fn create_pipeline(
-        &self,
-        device: &wgpu::Device,
-        shader: &wgpu::ShaderModule,
-        stage: Stage,
-    ) -> wgpu::RenderPipeline {
-        let targets = stage.targets(None);
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("hairs"),
-            layout: Some(&self.layout),
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some(stage.vertex_entry_point()),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: BYTES_PER_HAIR,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x4, 1 => Float32x3, 2 => Uint8x4
-                    ],
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: stage.depth(true),
-            multisample: Default::default(),
-            fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some(stage.entry_point()),
-                compilation_options: Default::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    }
+fn create_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    stage: Stage,
+) -> wgpu::RenderPipeline {
+    let targets = stage.targets(None);
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("hairs"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(stage.vertex_entry_point()),
+            compilation_options: stage.options(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: BYTES_PER_HAIR,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x4, 1 => Float32x3, 2 => Uint8x4
+                ],
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: stage.depth(true),
+        multisample: Default::default(),
+        fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(stage.entry_point()),
+            compilation_options: stage.options(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 impl Roots {

@@ -9,7 +9,7 @@ use crate::PlacedCloth;
 use crate::frame::to_bytes;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
-use crate::view::{Stage, Views};
+use crate::view::{LatePipeline, Stage, Views};
 
 /// Squares drawn along each side of a square of the cloth, so that its folds are round.
 const FINER: usize = 3;
@@ -20,7 +20,7 @@ const BYTES_PER_CLOTH: u64 = 24;
 pub(crate) struct Cloths {
     layout: wgpu::PipelineLayout,
     /// Made when a scene first has cloth.
-    pipelines: OnceCell<BTreeMap<Stage, wgpu::RenderPipeline>>,
+    pipelines: OnceCell<BTreeMap<Stage, LatePipeline>>,
 }
 
 /// The cloth of one picture, ready to draw.
@@ -122,59 +122,70 @@ impl Cloths {
         }
     }
 
-    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, wgpu::RenderPipeline> {
+    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, LatePipeline> {
         let shader = Stage::compile(
             device,
             "cloths",
             concat!(include_str!("moved.wgsl"), include_str!("cloth.wgsl")),
         );
-        let stages = [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved];
-        stages.map(|stage| (stage, self.create_pipeline(device, &shader, stage))).into()
+        let stages = [
+            Stage::Picture,
+            Stage::Around,
+            Stage::Room,
+            Stage::Depth,
+            Stage::Shadows,
+            Stage::Moved,
+        ];
+        let late = |stage| {
+            let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+        };
+        stages.map(|stage| (stage, late(stage))).into()
     }
+}
 
-    fn create_pipeline(
-        &self,
-        device: &wgpu::Device,
-        shader: &wgpu::ShaderModule,
-        stage: Stage,
-    ) -> wgpu::RenderPipeline {
-        let targets = stage.targets(None);
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cloths"),
-            layout: Some(&self.layout),
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some(stage.vertex_entry_point()),
-                compilation_options: Default::default(),
-                buffers: &[
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: BYTES_PER_VERTEX,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![
-                            0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2
-                        ],
-                    }),
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: BYTES_PER_CLOTH,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x2],
-                    }),
-                ],
-            },
-            // Both sides are seen.
-            primitive: Default::default(),
-            depth_stencil: stage.depth(true),
-            multisample: Default::default(),
-            fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some(stage.entry_point()),
-                compilation_options: Default::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    }
+fn create_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    stage: Stage,
+) -> wgpu::RenderPipeline {
+    let targets = stage.targets(None);
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("cloths"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(stage.vertex_entry_point()),
+            compilation_options: stage.options(),
+            buffers: &[
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: BYTES_PER_VERTEX,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2
+                    ],
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: BYTES_PER_CLOTH,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x2],
+                }),
+            ],
+        },
+        // Both sides are seen.
+        primitive: Default::default(),
+        depth_stencil: stage.depth(true),
+        multisample: Default::default(),
+        fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(stage.entry_point()),
+            compilation_options: stage.options(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// The corners of what is drawn of a cloth, in rows.
