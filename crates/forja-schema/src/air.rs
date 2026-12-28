@@ -98,6 +98,11 @@ pub struct Look {
     #[serde(default = "one")]
     #[schemars(range(min = MIN_RESOLUTION, max = 1))]
     pub resolution: f32,
+    /// Lets the graphics card choose which triangles of the models to draw, and leaves out what
+    /// something hides. The picture is the same. It is a test: nobody has measured yet when it is
+    /// faster. Models with bones, expressions or see-through parts are drawn as always.
+    #[serde(default)]
+    pub skip_hidden: bool,
 }
 
 impl Default for Look {
@@ -115,6 +120,7 @@ impl Default for Look {
             contrast: one(),
             drawn: false,
             resolution: one(),
+            skip_hidden: false,
         }
     }
 }

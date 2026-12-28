@@ -63,7 +63,7 @@ impl Steps {
             buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("moves"),
                 contents: &to_bytes(&self.rows),
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
             }),
             moved: self.moved,
         })

@@ -5,6 +5,7 @@ use forja_schema::Camera;
 use glam::Mat4;
 
 use crate::contact::{Contact, create_shade};
+use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
 use crate::finish::{self, Finish, create_step};
 use crate::frame::view_projection;
@@ -57,6 +58,8 @@ pub(crate) struct Painter {
     volume: OnceCell<Volume>,
     items: Items,
     models: Models,
+    /// Made when a scene first asks for it, because it takes a while.
+    pub(crate) cull: OnceCell<Cull>,
     sprites: Sprites,
     particles: Particles,
     smoke: SmokePainter,
@@ -164,6 +167,7 @@ impl Painter {
             volume: OnceCell::new(),
             items,
             models,
+            cull: OnceCell::new(),
             sprites,
             particles,
             smoke: SmokePainter::default(),
@@ -302,9 +306,12 @@ impl Painter {
         // What was not loaded is drawn as a shape, to make the mistake visible.
         let shapes = frame.items.iter().copied().chain(self.models.missing(frame));
         let shapes: Vec<Item> = shapes.chain(self.sprites.missing(frame)).collect();
+        let new_cull = || Cull::new(&self.device, &self.views, self.models.materials());
+        let skips_hidden = frame.look.as_ref().is_some_and(|look| look.skip_hidden);
+        let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
         let things = Things {
             items: Items::prepare(&self.device, &shapes, past),
-            models: self.models.prepare(&self.device, frame, past),
+            models: self.models.prepare(&self.device, frame, past, cull),
             sprites: self.sprites.prepare(&self.device, frame, grid.as_ref(), past),
             labels: self.labels.prepare(
                 &self.device,
@@ -418,10 +425,17 @@ impl Painter {
         let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
         let targets = (first.as_ref().unwrap_or(light), None, &depth);
         let lit = (&views.picture, &sight);
+        let from = cull::Eye {
+            target: Target::Picture,
+            sight: &sight,
+            matrix: views.matrix,
+            size: eye_size,
+        };
         let goes_on =
             is_drawn || has_mirrors || !things.particles.is_empty() || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
-        let mut pass = self.draw_lit(encoder, frame, things, targets, lit, keeps_depth);
+        let mut pass =
+            self.draw_lit(encoder, frame, things, targets, lit, (keeps_depth, Some(from)));
         if goes_on {
             drop(pass);
             if let Some(first) = &first {
@@ -485,7 +499,8 @@ impl Painter {
             ..Default::default()
         });
         pass.set_bind_group(0, view, &[]);
-        self.models.draw(&mut pass, Stage::Shiny, &things.models, sight);
+        self.models.draw(&mut pass, Stage::Shiny, &things.models, sight, false);
+        self.draw_chosen(&mut pass, Stage::Shiny, things, sight);
         drop(pass);
         surfaces
     }
@@ -519,22 +534,26 @@ impl Painter {
             ..Default::default()
         });
         pass.set_bind_group(0, view, &[]);
-        self.draw_all(&mut pass, Stage::Moved, things, sight);
+        self.draw_solid(&mut pass, Stage::Moved, things, sight);
+        if things.models.moves.is_some() {
+            self.draw_chosen(&mut pass, Stage::Moved, things, sight);
+        }
         drop(pass);
         target
     }
 
     /// Draws everything but letters and particles with its light, on the sky. With a second target, as the
-    /// middle of a room sees it. With `keeps_depth` the depth can be read later.
-    fn draw_lit<'a>(
+    /// middle of a room sees it. With `keeps_depth` the depth can be read later. With an `eye` the
+    /// graphics card may choose what to draw.
+    fn draw_lit(
         &self,
-        encoder: &'a mut wgpu::CommandEncoder,
+        encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
         things: &Things<'_>,
         (light, share, depth): (&wgpu::TextureView, Option<&wgpu::TextureView>, &wgpu::TextureView),
         (view, sight): (&wgpu::BindGroup, &Sight),
-        keeps_depth: bool,
-    ) -> wgpu::RenderPass<'a> {
+        (keeps_depth, eye): (bool, Option<cull::Eye<'_>>),
+    ) -> wgpu::RenderPass<'static> {
         let [r, g, b] = frame.background.map(f64::from);
         let target = |view, color| {
             Some(wgpu::RenderPassColorAttachment {
@@ -547,27 +566,84 @@ impl Painter {
                 },
             })
         };
+        let chosen = self.choose(encoder, things, eye);
         let mut targets = vec![target(light, wgpu::Color { r, g, b, a: 1.0 })];
         targets.extend(share.map(|share| target(share, wgpu::Color::BLACK)));
         let is_room = share.is_some();
-        let store = if keeps_depth { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("items"),
-            color_attachments: &targets,
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
+        let store = if keeps_depth || chosen.is_some() {
+            wgpu::StoreOp::Store
+        } else {
+            wgpu::StoreOp::Discard
+        };
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("items"),
+                color_attachments: &targets,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            })
+            .forget_lifetime();
         pass.set_bind_group(0, view, &[]);
         let is_covered = !is_room && frame.fog.as_ref().is_some_and(|fog| fog.lit);
         if frame.sky.is_some() || is_covered {
             self.sky.draw(&mut pass, is_room);
         }
         let stage = if is_room { Stage::Room } else { Stage::Picture };
-        self.draw_all(&mut pass, stage, things, sight);
+        self.draw_solid(&mut pass, stage, things, sight);
+        if let Some(chosen) = &chosen {
+            chosen.cull.draw(&self.device, &mut pass, stage, &chosen.seen, false);
+            drop(pass);
+            pass = self.draw_rest(encoder, chosen, stage, (Some(light), depth, view));
+        }
+        self.models.draw(&mut pass, stage, &things.models, sight, true);
+        pass
+    }
+
+    /// Chooses what `eye` sees first of what the graphics card may choose from.
+    fn choose<'a>(
+        &'a self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &'a Things<'_>,
+        eye: Option<cull::Eye<'a>>,
+    ) -> Option<Chosen<'a>> {
+        let eye = eye?;
+        let cull = self.cull.get()?;
+        let seen = things.models.choices(eye.sight)?;
+        cull.choose(&self.device, encoder, &seen, eye);
+        Some(Chosen { cull, seen, eye })
+    }
+
+    /// Draws again everything that the graphics card chose for the picture.
+    fn draw_chosen(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        things: &Things<'_>,
+        sight: &Sight,
+    ) {
+        let Some((cull, seen)) = self.cull.get().zip(things.models.choices(sight)) else { return };
+        for is_rest in [false, true] {
+            cull.draw(&self.device, pass, stage, &seen, is_rest);
+        }
+    }
+
+    /// Draws in `light` and `depth`, which have everything else that is solid, what was missing in what
+    /// was chosen first.
+    fn draw_rest(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        Chosen { cull, seen, eye }: &Chosen<'_>,
+        stage: Stage,
+        (light, depth, view): (Option<&wgpu::TextureView>, &wgpu::TextureView, &wgpu::BindGroup),
+    ) -> wgpu::RenderPass<'static> {
+        cull.choose_rest(&self.device, encoder, seen, *eye, depth);
+        let mut pass = go_on(encoder, light, depth);
+        pass.set_bind_group(0, view, &[]);
+        cull.draw(&self.device, &mut pass, stage, seen, true);
         pass
     }
 
@@ -605,7 +681,8 @@ impl Painter {
             let [light, share, depth] = self.reflections.side(&self.device, face);
             let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
-            let mut pass = self.draw_lit(encoder, frame, things, targets, (view, &sight), true);
+            let mut pass =
+                self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None));
             self.labels.draw(&mut pass, Stage::Room, (&things.labels, things.labels.all()));
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
@@ -635,10 +712,18 @@ impl Painter {
     ) {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
         let depth = self.create_texture(DEPTH, usage, &[], size.width, size.height);
+        let depth_view = depth.create_view(&Default::default());
+        let eye = cull::Eye {
+            target: Target::Contact,
+            sight,
+            matrix: views.matrix,
+            size: (size.width, size.height),
+        };
+        let chosen = self.choose(encoder, things, Some(eye));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("depth"),
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth.create_view(&Default::default()),
+                view: &depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -648,8 +733,15 @@ impl Painter {
             ..Default::default()
         });
         pass.set_bind_group(0, &views.depth, &[]);
-        self.draw_all(&mut pass, Stage::Depth, things, sight);
+        self.draw_solid(&mut pass, Stage::Depth, things, sight);
+        if let Some(chosen) = &chosen {
+            chosen.cull.draw(&self.device, &mut pass, Stage::Depth, &chosen.seen, false);
+        }
         drop(pass);
+        if let Some(chosen) = &chosen {
+            let targets = (None, &depth_view, &views.depth);
+            drop(self.draw_rest(encoder, chosen, Stage::Depth, targets));
+        }
         self.contact.shade(&self.device, encoder, &views.depth, &depth, target);
     }
 
@@ -744,13 +836,13 @@ impl Painter {
                 self.emptier.draw(&mut pass);
             }
             pass.set_bind_group(0, view, &[]);
-            self.draw_all(&mut pass, Stage::Shadows, things, &sight);
+            self.draw_solid(&mut pass, Stage::Shadows, things, &sight);
         }
     }
 
-    /// See-through models go last, because what is behind them has to be there. What is out of
-    /// `sight` is left out, which is only faster.
-    fn draw_all(
+    /// Draws all but see-through models and what the graphics card chooses. What is out of `sight` is
+    /// left out, which is only faster.
+    fn draw_solid(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
@@ -759,7 +851,7 @@ impl Painter {
     ) {
         self.items.draw(pass, stage, &things.items, sight);
         self.sprites.draw(pass, stage, &things.sprites);
-        self.models.draw(pass, stage, &things.models, sight);
+        self.models.draw(pass, stage, &things.models, sight, false);
     }
 
     /// A place to draw, that a window can show and a file can hold.
@@ -788,6 +880,43 @@ impl Painter {
             texture_binding_view_dimension: None,
         })
     }
+}
+
+/// What the graphics card chose of what `eye` sees.
+struct Chosen<'a> {
+    cull: &'a Cull,
+    seen: cull::Seen<'a>,
+    eye: cull::Eye<'a>,
+}
+
+/// Goes on drawing over what `light` and `depth` have. The pass has to end before anything else is
+/// written down in `encoder`.
+fn go_on(
+    encoder: &mut wgpu::CommandEncoder,
+    light: Option<&wgpu::TextureView>,
+    depth: &wgpu::TextureView,
+) -> wgpu::RenderPass<'static> {
+    let light = light.map(|view| wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+    });
+    encoder
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("clusters"),
+            color_attachments: if light.is_some() { std::slice::from_ref(&light) } else { &[] },
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        })
+        .forget_lifetime()
 }
 
 fn maps_of_lamp(lamp: &LampShadow) -> impl Iterator<Item = Map> {
