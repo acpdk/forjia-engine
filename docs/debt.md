@@ -62,3 +62,4 @@
 | E71 | Rules can add entities with a map, and more things inside maps, beyond the limits that `check` gives a scene | Counting them in every tick costs time | Low | 0.3 |
 | E72 | In a window that only offers sRGB formats, touch buttons and sticks are drawn much lighter | The graphics card mixes them with other numbers there; no system tried offers only those | Low | 0.3 |
 | E73 | `look.mirrors` only knows what the picture shows. Where something in front hides what should be reflected, a gap in its shape shows the room or the sky; boxes, balls and sprites do not reflect; under glass, the reflections of what is behind it are drawn over it | Only rays against the whole scene would know the rest | Medium | When a game needs it |
+| E90 | A package for a computer has no icon, signature or installer, and on Windows a console opens beside the game | The program is also the command line that an agent reads | Medium | 0.3 |

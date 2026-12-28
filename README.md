@@ -428,6 +428,20 @@ The sounds of the example were made by a program for this repository and have it
 
 Both builds play the same: the tests compare the same recorded result in each.
 
+### Computers
+
+A player opens a game without writing a command. When its program starts without arguments, it reads
+them from `arguments.txt` in its own folder, one in each line, and finds its files from there:
+
+```text
+play
+scenes/arena.json
+--bindings
+bindings.json
+```
+
+So a package is a folder with the final program, that file, and the scenes, models and sounds.
+
 ### Android
 
 `python3 scripts/package_android.py GAME --id com.example.game --out game.apk -- play SCENE --bindings FILE`
@@ -448,6 +462,7 @@ phone has been tried (E31).
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
+| `games/starter` | A project without a game, which ForjIA copies to start a new one |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |
 
