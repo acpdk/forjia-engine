@@ -136,6 +136,67 @@ mod tests {
         }
     }
 
+    /// Rings a bell and goes to a level that is seen from far away, in the same tick.
+    struct Leaver;
+
+    impl Game for Leaver {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            if world.level().is_none() {
+                world.emit("bell", "door");
+                world.enter("far");
+            }
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn a_sound_of_the_level_left_is_still_heard() {
+        let folder = std::env::temp_dir().join(format!("forja-leave-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            std::fs::write(folder.join(name), bytes).unwrap();
+            folder.join(name).display().to_string()
+        };
+        let scene = |x: f32| {
+            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "levels": ["far"],
+                "camera": {"position": [x, 1, 1], "target": [x, 0, 0],
+                    "projection": {"kind": "orthographic", "height": 1}},
+                "entities": [{"id": "door", "position": [x, 0, 0], "size": [1, 1, 1],
+                    "color": [1, 1, 1]}]});
+            scene.to_string()
+        };
+        write("tone.flac", include_bytes!("../../../games/minimal/sounds/caught.flac"));
+        write("far.json", scene(1000.0).as_bytes());
+        let files = Files {
+            scene: write("scene.json", scene(0.0).as_bytes()),
+            inputs: write("inputs.json", br#"{"format": 1, "ticks": 60, "spans": []}"#),
+            from: Default::default(),
+        };
+        let sounds = write(
+            "sounds.json",
+            br#"{"format": 1, "events": {"bell": {"files": ["tone.flac"],
+                "fade": {"from": 5, "to": 20}}}}"#,
+        );
+        let answer = listen(&Leaver, &files, &sounds, &folder.join("out.wav"));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let answer: Value =
+            serde_json::from_str(&answer.unwrap_or_else(|failure| failure).to_json()).unwrap();
+        assert_eq!(answer["data"]["mix"]["played"]["bell"], 1, "{answer}");
+        assert_eq!(answer["warnings"], json!([]), "{answer}");
+    }
+
     #[test]
     #[allow(clippy::disallowed_methods)]
     fn a_loop_is_heard_until_the_game_ends() {
