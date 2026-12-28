@@ -75,7 +75,7 @@ pub(crate) fn listen<G: Game>(
 }
 
 /// Samples of both channels from the start of the game to the end of `tick`.
-fn samples_at(tick: u64, ticks_per_second: u32) -> usize {
+pub(crate) fn samples_at(tick: u64, ticks_per_second: u32) -> usize {
     let frames = tick.saturating_mul(SOUND_RATE.into()).checked_div(ticks_per_second.into());
     usize::try_from(frames.unwrap_or(0)).unwrap_or(usize::MAX).saturating_mul(CHANNELS)
 }

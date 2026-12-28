@@ -103,6 +103,10 @@ pub(crate) fn write_png(path: &Path, image: &Image) -> Result<(), Envelope> {
     replace(path, |partial| encode_png(partial, image))
 }
 
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), Envelope> {
+    replace(path, |partial| fs::write(partial, text))
+}
+
 /// Writes stereo sound without losing anything: 32-bit samples, left and right in turns.
 pub(crate) fn write_wav(path: &Path, samples: &[f32]) -> Result<(), Envelope> {
     replace(path, |partial| {

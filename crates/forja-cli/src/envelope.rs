@@ -78,6 +78,10 @@ impl Envelope {
         Self { ok, summary: summary.into(), data, warnings: Vec::new(), next: None, outcome }
     }
 
+    pub(crate) fn summary(&self) -> &str {
+        &self.summary
+    }
+
     pub(crate) fn to_json(&self) -> String {
         json!(self).to_string()
     }
