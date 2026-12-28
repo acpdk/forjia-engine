@@ -253,7 +253,7 @@ fn on_lines(parts: &[&[Triangle]], place_of: &[u32], places: usize) -> Vec<bool>
 }
 
 /// Does `work` for each part, in as many threads as there are processors.
-fn in_threads<T: Sync, R: Send>(
+pub(crate) fn in_threads<T: Sync, R: Send>(
     parts: &[T],
     work: impl Fn(&T) -> Option<R> + Sync,
 ) -> Vec<Option<R>> {

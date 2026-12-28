@@ -160,6 +160,56 @@ fn a_layer_never_goes_through_the_one_under_it() {
     assert!(near > far, "it is only kept where it matters: {near} {far}");
 }
 
+/// How far from the axis Y a straight line from it, at the height of `point` and towards it, last
+/// leaves the triangles.
+fn radius_at(mesh: &Mesh, copy: &Drawn, point: Vec3) -> f32 {
+    let start = Vec3::Y * point.y;
+    let toward = (point - start).normalize();
+    let hits = triangles(mesh, copy).filter_map(|triangle| {
+        let across = across(triangle);
+        let far = across.dot(triangle[0].position - start) / across.dot(toward);
+        let hit = start + toward * far;
+        let sides = [(0, 1), (1, 2), (2, 0)].map(|(from, to)| {
+            let (from, to) = (triangle[from].position, triangle[to].position);
+            (to - from).cross(hit - from).dot(across)
+        });
+        (far > 0.0 && sides.iter().all(|it| *it >= 0.0)).then_some(far)
+    });
+    hits.fold(0.0, f32::max)
+}
+
+#[test]
+fn a_cap_stays_over_the_lip_of_its_bottle() {
+    // The neck of a bottle with a round lip, much more bent than what is between both is wide.
+    let neck = |gap: f32| {
+        sheet(|x, y| {
+            let turn = Quat::from_rotation_y((x % 1.0) * std::f32::consts::TAU);
+            let near = ((y - 0.5) * 4.0).clamp(-1.0, 1.0);
+            let round = 1.0 - near * near;
+            let slope = if near.abs() < 1.0 { -4.0 * near * round * 0.8 } else { 0.0 };
+            let normal = turn * Vec3::new(1.0, -slope, 0.0).normalize();
+            let place = turn * Vec3::X * (0.05 + 0.02 * round * round) + Vec3::Y * y * 0.1;
+            corner(place + normal * gap, normal, [x, y])
+        })
+    };
+    let bottle = model(vec![neck(0.0), neck(0.0015)]);
+    let copies: Vec<_> = bottle.patches().iter().map(copies).collect();
+    let [glass, cap] = &bottle.meshes[..] else { panic!("two meshes") };
+    let simplest = |copies: &[Drawn]| copies.last().unwrap().indices.len();
+    assert!(simplest(&copies[1]) < cap.indices.len(), "it is left with fewer");
+    let whole = |mesh: &Mesh| Drawn { indices: mesh.indices.clone(), mistake: 0.0 };
+    let deepest = |under: &Drawn, over: &Drawn| {
+        let middles =
+            triangles(cap, over).map(|[a, b, c]| (a.position + b.position + c.position) / 3.0);
+        let away = |it: Vec3| (it - Vec3::Y * it.y).length() - radius_at(glass, under, it);
+        middles.map(away).fold(f32::INFINITY, f32::min)
+    };
+    let (under, over) = (copies[0].last().unwrap(), copies[1].last().unwrap());
+    let before = deepest(&whole(glass), &whole(cap));
+    let after = [deepest(under, over), deepest(&whole(glass), over), deepest(under, &whole(cap))];
+    assert!(before > 0.0 && after.iter().all(|it| *it > 0.0), "{before} {after:?}");
+}
+
 #[test]
 fn a_corner_with_too_many_triangles_does_not_take_forever() {
     // A fan of a hundred thousand, which would need ten thousand million steps.
