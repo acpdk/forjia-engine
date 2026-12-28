@@ -211,5 +211,5 @@ fn smoke_is_the_same_in_every_play_and_is_part_of_the_hash() {
     };
     assert_ne!(hash(shoots), hash(|_| {}));
     // The same on every system, in development and in final builds.
-    assert_eq!(hash(shoots), 0xb4e7_681d_5c2c_1ace, "{:#018x}", hash(shoots));
+    assert_eq!(hash(shoots), 0x3d85_761f_f49f_4bac, "{:#018x}", hash(shoots));
 }

@@ -38,14 +38,15 @@ pub struct ModelAnimation {
     #[serde(default = "fade")]
     #[schemars(range(min = 0, max = MAX_TICKS))]
     pub fade: u32,
-    /// The ones it replaces, from the oldest. Only the game writes them.
-    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    /// The ones it replaces, from the oldest. Only the game writes them: a scene cannot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(skip)]
     pub replaced: Vec<ReplacedAnimation>,
 }
 
 /// An animation that another one replaces.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplacedAnimation {
     /// How it was playing.
     pub animation: ModelAnimation,
@@ -184,6 +185,14 @@ impl Scene {
             let Some(animation) = &entity.animation else { continue };
             let path = format!("entities[{index}].animation");
             animation.validate(&path, found);
+            if !animation.replaced.is_empty() {
+                found.push(Diagnostic::new(
+                    "bad_animation",
+                    format!("{path}.replaced"),
+                    "only the game writes the animations that are being replaced",
+                    "Remove `replaced`.",
+                ));
+            }
             if entity.model.is_none() {
                 found.push(Diagnostic::new(
                     "animation_without_model",

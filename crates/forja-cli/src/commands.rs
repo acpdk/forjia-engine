@@ -2,7 +2,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use forja_core::{Game, Replay, Status, controls_of, first_divergence};
+use forja_core::{Game, Status, controls_of, first_difference};
 use forja_render::Renderer;
 use forja_schema::{Bindings, InputLog, Scene, Sounds};
 use serde_json::{Value, json};
@@ -16,9 +16,8 @@ use crate::listen::listen;
 use crate::measure::measure;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live, watch_devices};
-use crate::report::{
-    describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
-};
+use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
+use crate::save::{SaveOptions, SavedGame, save};
 
 #[derive(Parser)]
 #[command(about = "Play and check this game. Every answer is one JSON object.")]
@@ -75,6 +74,8 @@ enum Command {
         #[arg(long)]
         bindings: Option<String>,
     },
+    /// Play until a tick and save the game, to go on from there with `--from`
+    Save(SaveOptions),
     /// Measure how long the picture of a tick takes on this computer, whole and without each part
     Measure {
         #[command(flatten)]
@@ -115,6 +116,8 @@ pub(crate) struct Files {
     pub(crate) scene: String,
     #[arg(long)]
     pub(crate) inputs: String,
+    #[command(flatten)]
+    pub(crate) from: SavedGame,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -150,6 +153,7 @@ impl Cli {
             Command::Capture { files, tick, out, width, height, bindings } => {
                 capture(game, &files, tick, &out, (width, height), bindings.as_deref())
             }
+            Command::Save(options) => save(game, &options),
             Command::Measure { files, tick, width, height, pictures } => {
                 measure(game, &files, tick, (width, height), pictures)
             }
@@ -207,7 +211,11 @@ fn check<G: Game>(
 ) -> Result<Envelope, Envelope> {
     let (found, ticks) = match inputs {
         Some(inputs) => {
-            let files = Files { scene: scene.to_string(), inputs: inputs.to_string() };
+            let files = Files {
+                scene: scene.to_string(),
+                inputs: inputs.to_string(),
+                from: SavedGame::default(),
+            };
             let (scene, inputs) = files.read(game)?;
             (scene, Some(inputs.ticks))
         }
@@ -233,10 +241,13 @@ fn play<G: Game>(
     shown: &[String],
 ) -> Result<Envelope, Envelope> {
     let (scene, inputs) = files.read(game)?;
-    if let Some(id) = shown.iter().find(|id| !scene.entities.iter().any(|e| e.id == **id)) {
+    let mut replay = files.from.replay(game, &scene, &inputs)?;
+    let is_known = |id: &String| {
+        replay.world().bodies.contains_key(id) || scene.entities.iter().any(|it| it.id == *id)
+    };
+    if let Some(id) = shown.iter().find(|id| !is_known(id)) {
         return Err(Envelope::bad_input(format!("the scene has no entity `{id}`"), Value::Null));
     }
-    let mut replay = Replay::new(game, &scene, &inputs);
     replay.run_until(u64::MAX);
     let status = replay.status();
     let data = describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
@@ -253,7 +264,7 @@ fn play<G: Game>(
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
     let (scene, inputs) = files.read(game)?;
-    match first_divergence(game, &scene, &inputs).map_err(|error| unwritable_state(&error))? {
+    match first_difference(|| files.from.replay(game, &scene, &inputs))? {
         None => Ok(Envelope::success("Both plays were identical", Value::Null)),
         Some(divergence) => Err(Envelope::check_failed(
             format!("The two plays differ after {} ticks", divergence.tick),
@@ -280,8 +291,7 @@ fn capture<G: Game>(
         }
         None => Vec::new(),
     };
-    let mut replay = Replay::new(game, &scene, &inputs);
-    replay.run_until(tick);
+    let replay = files.from.replay_until(game, &scene, &inputs, tick)?;
     let reached = replay.world().tick();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;

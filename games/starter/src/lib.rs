@@ -10,13 +10,13 @@ mod scripts;
 pub use controls::{Action, Axis};
 use forja_core::{Game, Input, Status, World};
 use forja_schema::{Diagnostic, Scene};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The rules of the game.
 pub struct Rules;
 
 /// What the rules remember between ticks. Everything that changes goes here or in `World`.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct State {
     /// Whether the game goes on. A script writes `Status::Won` or `Status::Lost` to end it.
     pub status: Status,
