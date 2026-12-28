@@ -52,13 +52,14 @@ mod steady;
 mod texts;
 mod view;
 mod volume;
+mod water;
 mod window;
 
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, PastPlace, PlacedEffect, PlacedHole, PlacedLabel,
-    PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
+    PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite, PlacedWater,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

@@ -4,7 +4,7 @@ use std::io;
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
-    Sky, Smoke, Sprite, Sun, Text, Value,
+    Sky, Smoke, Sprite, Sun, Text, Value, Water,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -94,6 +94,9 @@ pub struct Body {
     pub label: Option<Label>,
     /// The light that it gives.
     pub lamp: Option<Lamp>,
+    /// Water that fills its box up to the top, instead of its shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub water: Option<Water>,
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
     /// The smoke that comes out of it. To start it, give it the tick of the world.
@@ -328,6 +331,7 @@ impl Default for Body {
             emitter: None,
             label: None,
             lamp: None,
+            water: None,
             room: false,
             smoke: None,
             physics: None,
@@ -354,6 +358,7 @@ impl From<&Entity> for Body {
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
+            water: entity.water.clone(),
             room: entity.room,
             smoke: entity.smoke.clone(),
             velocity: Vec3::ZERO,
@@ -499,6 +504,7 @@ mod tests {
                 emitter: None,
                 label: None,
                 lamp: None,
+                water: None,
                 room: false,
                 smoke: None,
                 physics: None,

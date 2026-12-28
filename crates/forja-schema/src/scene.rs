@@ -11,7 +11,7 @@ use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
     Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Pixels,
-    ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
+    ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value, Water,
 };
 
 /// Most entities a scene may hold.
@@ -230,6 +230,9 @@ pub struct Entity {
     /// Light that it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp: Option<Lamp>,
+    /// Water that fills its box, drawn instead of its shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<Water>,
     /// Whether its box is a room: inside, light bounces between things, and what shines reflects
     /// them and not only the sky. Its model, sprite or map is drawn too, but not its shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -397,6 +400,9 @@ impl Entity {
         check_color(&format!("{path}.color"), self.color, found);
         if let Some(lamp) = &self.lamp {
             lamp.validate(&format!("{path}.lamp"), found);
+        }
+        if let Some(water) = &self.water {
+            water.validate(&format!("{path}.water"), found);
         }
         if !self.rotation.iter().all(|degrees| degrees.abs() <= MAX_DEGREES) {
             found.push(Diagnostic::new(

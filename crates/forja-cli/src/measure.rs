@@ -18,7 +18,7 @@ const WARM_UP: u32 = 5;
 /// A thing that a scene may do without, its name, and how to leave it out.
 type Part = (&'static str, fn(&mut Frame));
 
-const PARTS: [Part; 13] = [
+const PARTS: [Part; 14] = [
     ("sun shadows", |frame| frame.sun.shadows = false),
     ("lamp shadows", |frame| frame.lamps.iter_mut().for_each(|it| it.lamp.shadows = false)),
     ("lamps", |frame| frame.lamps.clear()),
@@ -50,6 +50,7 @@ const PARTS: [Part; 13] = [
     }),
     ("effects", |frame| frame.effects.clear()),
     ("smoke", |frame| frame.smokes.clear()),
+    ("water", |frame| frame.waters.clear()),
     ("models", |frame| frame.models.clear()),
 ];
 
