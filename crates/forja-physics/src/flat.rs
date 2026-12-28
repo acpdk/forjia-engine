@@ -67,7 +67,14 @@ fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {
     }
 }
 
-/// How much space a piece takes, seen along z.
-fn space_of(cell: &Cell) -> f32 {
-    cell.bounds().map_or(0.0, |[low, high]| cell.volume() / (high.z - low.z))
+/// The shape of a piece, seen along z.
+fn hull(cell: &Cell, place: impl Fn(&[Vec3]) -> Vec<Vector>) -> Option<ColliderBuilder> {
+    let hull = ColliderBuilder::convex_hull(&place(&cell.points()))?;
+    let [low, high] = cell.bounds()?;
+    let space = cell.volume() / (high.z - low.z);
+    (hull.shape.mass_properties(1.0).mass() * 2.0 > space).then_some(hull)
+}
+
+fn weighed(hull: ColliderBuilder, _: &Cell, _: Vec3, density: f32) -> ColliderBuilder {
+    hull.density(density)
 }

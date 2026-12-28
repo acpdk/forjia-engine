@@ -17,7 +17,7 @@ use super::rapier::{
 };
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
-use super::{collider, moved, rapier, rotation, space_of, spin, spun, turned, vector};
+use super::{collider, hull, moved, rapier, rotation, spin, spun, turned, vector, weighed};
 use crate::tiles::Tiles;
 use crate::{Ground, Hit, Ray, RayHit, Solid};
 
@@ -390,17 +390,16 @@ impl Engine {
         let tiles = map.map(|map| Tiles::new(map, solid.size));
         let collider = match &tiles {
             Some(tiles) => tiles_collider(tiles, solid.size),
-            None => solid
-                .piece
-                .and_then(|piece| piece_collider(self.cell_of(piece)?))
-                .unwrap_or_else(|| collider(solid.shape, solid.size)),
+            None => collider(solid.shape, solid.size),
         };
+        let collider = collider.density(settings.density);
+        let piece = solid.piece.and_then(|it| piece_collider(self.cell_of(it)?, settings.density));
+        let collider = piece.unwrap_or(collider);
         let is_character = settings.motion == Motion::Character;
         let collider = collider
             // It touches what it leaves a gap with.
             .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
             .sensor(settings.sensor)
-            .density(settings.density)
             .friction(settings.friction)
             .restitution(settings.bounce)
             .restitution_combine_rule(CoefficientCombineRule::Max)
@@ -514,20 +513,21 @@ impl Member {
     }
 }
 
-/// Around the corners of a piece, measured from its centre. Nothing when Rapier cannot follow its
-/// shape, such as a sheet thousands of times wider than thick.
-fn piece_collider(cell: &Cell) -> Option<ColliderBuilder> {
+/// The shape of a piece, measured from its centre. Nothing when Rapier cannot follow it, such as a
+/// sheet thousands of times wider than thick.
+fn piece_collider(cell: &Cell, density: f32) -> Option<ColliderBuilder> {
     /// Rapier pushes apart what touches exactly, as the pieces do before they move.
     const LOOSE: f32 = 0.999;
     let middle = cell.middle()?;
-    let points = cell.points().into_iter().map(|it| vector((it - middle) * LOOSE));
-    let points: Vec<Vector> = points.collect();
-    let first = points.first()?;
-    if points.iter().all(|it| it == first) {
+    let place = |points: &[Vec3]| -> Vec<Vector> {
+        points.iter().map(|it| vector((it - middle) * LOOSE)).collect()
+    };
+    let places = place(&cell.points());
+    let first = places.first()?;
+    if places.iter().all(|it| it == first) {
         return None;
     }
-    let hull = ColliderBuilder::convex_hull(&points)?;
-    (hull.shape.mass_properties(1.0).mass() * 2.0 > space_of(cell)).then_some(hull)
+    Some(weighed(hull(cell, place)?, cell, middle, density))
 }
 
 /// What decides the shape of a piece.

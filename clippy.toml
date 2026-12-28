@@ -61,6 +61,7 @@ disallowed-methods = [
     { path = "f64::log10", reason = "the result differs between platforms" },
     { path = "f64::cbrt", reason = "the result differs between platforms" },
     { path = "f64::hypot", reason = "the result differs between platforms" },
+    { path = "rapier3d::geometry::ColliderBuilder::convex_hull", reason = "it asks the system for sines, which differ between platforms; use convex_mesh" },
     { path = "std::env::var", reason = "the game must not depend on the computer" },
     { path = "std::env::var_os", reason = "the game must not depend on the computer" },
     { path = "std::env::vars", reason = "the game must not depend on the computer" },

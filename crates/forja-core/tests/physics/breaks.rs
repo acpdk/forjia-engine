@@ -146,8 +146,8 @@ fn everything_breaks_the_same_way_every_time() {
             pieces(world).iter().map(|it| it.position).sum::<Vec3>().to_array().map(f32::to_bits)
         });
         let expected = match space {
-            Space::Flat => [0x4303_92c9, 0x41dd_1048, 0xb34a_54fc],
-            Space::Full => [0x4309_e44f, 0x41c7_be35, 0x41c9_4658],
+            Space::Flat => [0x4321_cf49, 0x4202_48c8, 0x336e_d3eb],
+            Space::Full => [0x4313_e994, 0x41c7_c4f4, 0x419b_c6aa],
         };
         assert_eq!(bits, expected, "the same on every system: {space:?} {bits:x?}");
     }

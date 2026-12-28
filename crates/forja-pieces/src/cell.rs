@@ -99,6 +99,15 @@ impl Cell {
         let whole = low.distance(high);
         // Both sides of a thin sheet stay apart.
         let same = (whole * 1e-3).min((high - low).min_element() * 0.1).max(whole * 1e-6);
+        self.points_apart(same)
+    }
+
+    /// Its corners, each one once.
+    pub fn exact_points(&self) -> Vec<Vec3> {
+        self.points_apart(0.0)
+    }
+
+    fn points_apart(&self, same: f32) -> Vec<Vec3> {
         let mut points: Vec<Vec3> = Vec::new();
         for corner in self.corners() {
             if points.iter().all(|it| it.distance(corner) > same) {
@@ -115,27 +124,66 @@ impl Cell {
         (!self.faces.is_empty()).then_some(bounds)
     }
 
+    /// The triangles that close it, counter-clockwise seen from outside, by the numbers of
+    /// `points`, which are its [`points`](Self::points) or its
+    /// [`exact_points`](Self::exact_points).
+    pub fn mesh(&self, points: &[Vec3]) -> Vec<[u32; 3]> {
+        let nearest = |corner: &Vec3| {
+            let far = |point: &Vec3| point.distance_squared(*corner);
+            let all = (0_u32..).zip(points.iter().map(far));
+            all.min_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |(number, _)| number)
+        };
+        let mut triangles = Vec::new();
+        for face in &self.faces {
+            let mut corners: Vec<u32> = face.corners.iter().map(nearest).collect();
+            corners.dedup();
+            if corners.last() == corners.first() {
+                corners.pop();
+            }
+            let Some((first, rest)) = corners.split_first() else { continue };
+            let sides = rest.iter().zip(rest.iter().skip(1));
+            triangles.extend(sides.map(|(a, b)| [*first, *a, *b]));
+        }
+        triangles
+    }
+
     /// Cubic metres.
     pub fn volume(&self) -> f32 {
-        self.tetrahedra().map(|(_, volume)| volume).sum()
+        self.tetrahedra().map(|it| volume_of(&it)).sum()
     }
 
     /// Its centre of mass; nothing when it is empty.
     pub fn middle(&self) -> Option<Vec3> {
-        let (sum, volume) = self
-            .tetrahedra()
-            .fold((Vec3::ZERO, 0.0), |(sum, whole), (at, it)| (sum + at * it, whole + it));
+        let (sum, volume) = self.tetrahedra().fold((Vec3::ZERO, 0.0), |(sum, whole), it| {
+            let [tip, a, b, c] = it;
+            let volume = volume_of(&it);
+            (sum + (a + b + c + tip) / 4.0 * volume, whole + volume)
+        });
         (volume > 0.0).then(|| sum / volume)
     }
 
-    /// The middle and the volume of the solids with three sides that fill it, all with the same tip.
-    fn tetrahedra(&self) -> impl Iterator<Item = (Vec3, f32)> {
-        let tip = self.corners().next().unwrap_or_default();
-        self.faces.iter().flat_map(|face| face.triangles()).map(move |[a, b, c]| {
-            let volume = (a - tip).dot((b - tip).cross(c - tip)) / 6.0;
-            ((a + b + c + tip) / 4.0, volume)
-        })
+    /// How far from `middle` its mass is along each axis: the mean of the squares, in square metres.
+    pub fn spread(&self, middle: Vec3) -> Vec3 {
+        let (sum, volume) = self.tetrahedra().fold((Vec3::ZERO, 0.0), |(sum, whole), it| {
+            let corners = it.map(|corner| corner - middle);
+            let squares: Vec3 = corners.iter().map(|it| it * it).sum();
+            let together: Vec3 = corners.iter().sum();
+            let volume = volume_of(&it);
+            (sum + (squares + together * together) / 20.0 * volume, whole + volume)
+        });
+        if volume > 0.0 { sum / volume } else { Vec3::ZERO }
     }
+
+    /// The solids with four corners that fill it, all with the same tip.
+    fn tetrahedra(&self) -> impl Iterator<Item = [Vec3; 4]> {
+        let tip = self.corners().next().unwrap_or_default();
+        let triangles = self.faces.iter().flat_map(|face| face.triangles());
+        triangles.map(move |[a, b, c]| [tip, a, b, c])
+    }
+}
+
+fn volume_of([tip, a, b, c]: &[Vec3; 4]) -> f32 {
+    (a - tip).dot((b - tip).cross(c - tip)) / 6.0
 }
 
 impl Face {

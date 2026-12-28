@@ -33,9 +33,8 @@ pollster = "1"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 rand_core = "0.10"
 rand_pcg = { version = "0.10", features = ["serde"] }
-# Without `std`: with it, some of their sines and cosines are those of each system.
-rapier2d = { version = "0.36", default-features = false, features = ["dim2", "f32", "alloc", "enhanced-determinism"] }
-rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f32", "alloc", "enhanced-determinism"] }
+rapier2d = { version = "0.36", features = ["enhanced-determinism"] }
+rapier3d = { version = "0.36", features = ["enhanced-determinism"] }
 raw-window-handle = "0.6"
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
