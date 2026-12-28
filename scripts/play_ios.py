@@ -55,7 +55,7 @@ def simulated_iphone():
     return found[1]
 
 
-def make_fingers(folder):
+def make_fingers(package, folder):
     """The test of `ios/Fingers.swift` in a program that Xcode can start, and how to start it."""
     sdk = run("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path", text=True).strip()
     platform = run("xcrun", "--sdk", "iphonesimulator", "--show-sdk-platform-path", text=True).strip()
@@ -87,6 +87,7 @@ def make_fingers(folder):
     target = {
         "TestBundlePath": "__TESTHOST__/PlugIns/Fingers.xctest",
         "TestHostPath": str(runner),
+        "UITargetAppPath": str(package),
         "TestHostBundleIdentifier": FINGERS,
         "IsUITestBundle": True,
         "IsXCTRunnerHostedTestBundle": True,
@@ -159,7 +160,7 @@ class Fingers:
 
 def play(phone, package, folder):
     """The answer of the game, and in how many pictures of each step it drew with the finger down."""
-    fingers = Fingers(phone, make_fingers(folder))
+    fingers = Fingers(phone, make_fingers(package, folder))
     answer, errors = folder / "answer.json", folder / "errors.txt"
     drawn = {"ready": 0, "returned": 0}
     pictures = 0
