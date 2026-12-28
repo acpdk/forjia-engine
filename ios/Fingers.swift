@@ -34,7 +34,7 @@ final class Fingers: XCTestCase {
     /// misses a finger that lands before.
     private func pushRightUntilSeen(in step: String) {
         let file = seen + "/" + step
-        for _ in 0..<60 where game.state != .notRunning && !FileManager.default.fileExists(atPath: file) {
+        for _ in 0..<120 where game.state != .notRunning && !FileManager.default.fileExists(atPath: file) {
             push(x: 1, y: 0)
         }
         XCTAssert(game.state != .notRunning, "the game ended before it was seen")

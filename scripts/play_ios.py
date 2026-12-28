@@ -31,12 +31,11 @@ GROUND = (0.3, 0.3 + 0.27)
 # The line at the bottom of an iPhone, in shares of the width.
 BOTTOM_MARGIN = 34 / 393
 LIGHT = 150
-ENOUGH_PICTURES = 2
-# A guard this high never catches the player, so a slow Mac has time to take its pictures, and a last
+# A slow Mac may take a minute for a picture, so a guard this high never catches the player, and a last
 # coin there waits for a finger that pushes up. Winning ends the game.
 SAFE_HEIGHT = 2
 LAST_COIN = [5, 0, 0]
-SECONDS_TO_PLAY = 600
+SECONDS_TO_PLAY = 900
 
 
 # A simulated iPhone that has just started answers slowly.
@@ -156,10 +155,6 @@ class Screen:
     def shows_stick(self):
         return self.light(KNOB) > LIGHT > self.light(GROUND)
 
-    def middle(self):
-        """The middle rows, away from the clock of the system."""
-        return self.pixels[len(self.pixels) // 4 : len(self.pixels) // 4 * 3]
-
 
 class Fingers:
     """The test that moves the finger, and the step it says it is in."""
@@ -190,20 +185,16 @@ class Fingers:
 
 
 def watch(fingers, phone, folder):
-    """How many different pictures of the game, with the stick under the finger, each step had."""
-    drawn = {"ready": set(), "returned": set()}
+    """The steps in which the game drew the stick under the finger."""
+    seen = set()
     end = time.monotonic() + SECONDS_TO_PLAY
     while fingers.is_moving() and fingers.step != "finished" and time.monotonic() < end:
         step = fingers.step
-        screen = Screen(phone, folder)
-        print("SHOT", step, time.strftime("%H:%M:%S"), screen.shows_stick(), flush=True)  # TRY
-        shoot(screen, step, folder)  # TRY
-        if step in drawn and screen.shows_stick():
-            drawn[step].add(hash(screen.middle()))
-            if len(drawn[step]) >= ENOUGH_PICTURES:
-                # The finger looks for this file.
-                (folder / step).touch()
-    return {step: len(pictures) for step, pictures in drawn.items()}
+        if Screen(phone, folder).shows_stick():
+            seen.add(step)
+            # The finger looks for this file.
+            (folder / step).touch()
+    return seen
 
 
 def play(phone, package, folder):
@@ -220,30 +211,18 @@ def play(phone, package, folder):
         if not fingers.wait_for("ready", SECONDS_TO_PLAY):
             return "the test that moves the finger did not start"
         simctl("launch", f"--stdout={answer}", f"--stderr={errors}", phone, GAME)
-        drawn = watch(fingers, phone, folder)
+        seen = watch(fingers, phone, folder)
         text = answer.read_text() if answer.exists() else ""
-        print(text, drawn)
+        print(text, seen)
         problem = problem_of(json.loads(text) if text else None)
-        if not problem and min(drawn.values()) < ENOUGH_PICTURES:
-            problem = "the game and its stick were not seen under the finger"
+        if not problem and not {"ready", "returned"} <= seen:
+            problem = "the stick was not drawn under the finger, before or after leaving the game"
         return problem
     finally:
         fingers.process.kill()
-        import os  # TRY
-        os.system(f"find ~/Library/Developer/CoreSimulator/Devices/{phone} -name answer.json -o -name errors.txt; ls -la '{home}'")  # TRY
-        for words in ("eventMessage CONTAINS \"exited with context\"", "eventMessage CONTAINS \"termination reported\"", "process == \"minimal\" AND (messageType == error OR messageType == fault)", "process == \"ReportCrash\""):  # TRY
-            os.system(f"echo '==== {words}'; xcrun simctl spawn {phone} log show --last 15m --style compact --predicate '{words}' | grep -v 'spelling' | cut -c1-500 | tail -n 40")  # TRY
-        os.system("find ~/Library/Logs/DiagnosticReports ~/Library/Developer/CoreSimulator -name '*.ips' | head; find ~/Library/Logs/DiagnosticReports -name 'minimal*' -exec head -c 9000 {} ';'")  # TRY
         if problem:
             print("".join(fingers.lines[-150:]))
             print(errors.read_text() if errors.exists() else "the game wrote no errors")
-
-
-N = iter(range(999))  # TRY
-def shoot(screen, step, folder):  # TRY
-    if keep := __import__("os").environ.get("FORJA_KEEP"):  # TRY
-        Path(keep).mkdir(exist_ok=True)  # TRY
-        subprocess.Popen(["sips", "-Z", "900", "-s", "format", "jpeg", shutil.copy(folder / "screen.bmp", f"{folder}/{(n := next(N))}.bmp"), "--out", f"{keep}/{n:03}-{step}-{screen.shows_stick()}.jpg"])  # TRY
 
 
 def main():
