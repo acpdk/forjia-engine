@@ -34,4 +34,4 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
   collisions with the shape of a model.
 - A package for iOS.
 - The advanced graphics level of [platforms](platforms.md).
-- Web build.
+- Done: games in a browser with WebGPU.

@@ -18,7 +18,7 @@ play: devices ──► forja-platform + bindings.json ──► the same step �
 ```
 
 Dependencies go one way: `schema ← physics ← core`, `schema ← render`, `schema ← platform`,
-`schema ← audio`, `assets ← render`, and `cli` joins them. The rules of a
+`schema ← audio`, `files ← assets ← render`, `files ← audio`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
 commands.
 
@@ -64,6 +64,9 @@ commands.
 | The tiles of a map that collide are joined in large boxes, and touches on a side that another tile covers are ignored | Things trip where two tiles meet otherwise, also with the voxels of Rapier. In 3D this needs the touches of each box apart, so Rapier does not join them; a map of a million tiles is ready in 0.1 s, or 0.5 s when no two tiles touch |
 | The physics move after the rules of the tick | What the player does moves the entity in the same tick |
 | Rapier runs on one thread, in its deterministic mode | The same game on every computer matters more than larger piles |
+| In a browser the engine runs without SDL, on `wasm32-unknown-unknown` and the one thread of the page | SDL needs Emscripten, whose graphics in wgpu are WebGL, without the compute shaders that the engine uses; threads need headers that many web servers do not let a page set |
+| `play` is one `async` function for every system | A computer waits inside it and a page gives its thread back, and the game loop is written once |
+| A page brings every file before the game starts | The rest of the engine reads files as on a disk, and nothing arrives late during the game |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 

@@ -2,7 +2,7 @@
 
 | Id | What | Why | Severity | Removed in |
 |---|---|---|---|---|
-| E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and no test compares the pictures of two systems | No computer with a graphics card in CI | High | 0.2 |
+| E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and only those of Linux and Chrome are compared, with one small scene | No computer with a graphics card in CI | High | 0.2 |
 | E3 | The parsers have no fuzzing, and the logic has no mutation testing | First skeleton | Medium | 0.2 |
 | E4 | No record of who audited each dependency (`cargo vet`) | There are about 230 crates to audit; vulnerabilities, licences and age are checked | Medium | 0.3 |
 | E5 | `capture` opens the graphics device again for every picture | One picture per command is enough today | Low | 0.3 |
@@ -67,3 +67,7 @@
 | E83 | The smoke that fills rooms casts no shadow on other things, and it is not in reflections. What gives light in it does not light the rooms around. Where two smokes cross, the nearest is drawn over the other. Particles, letters and glass between two smokes, or inside one, are drawn as if they were behind it, and it does not take the colour of glass before it | Shadows and reflections would need the smoke in every pass that draws the scene | Medium | 0.3 |
 | E84 | The smoke that fills rooms does not enter gaps narrower than half a metre, or may cross them, and goes 16 metres away at most. Things that move through it do not push it, and there is no wind. The hole of an explosion goes through walls. Only the 64 newest holes stay open, and each smoke costs about 0.1 ms of each tick, and up to 2 ms to prepare each picture, in one core of a server | Its cells are coarse, so that the rules stay fast | Low | 0.3 |
 | E90 | A package for a computer has no icon, signature or installer, and on Windows a console opens beside the game | The program is also the command line that an agent reads | Medium | 0.3 |
+| E130 | In a browser the rules, the sound and the orders to the graphics card share one thread. A slow picture delays the input, sound is prepared at least 32 ms ahead (more after each cut), and simplifying models takes as many times longer as the computer has processors | Threads need two headers that many web servers do not let a page set | Medium | When a game needs it |
+| E131 | No real graphics card, phone, gamepad or speakers were tried in a browser, nor Safari or Firefox: only Chrome with a software driver. How many pictures per second a real card gives is not measured | No computer with one in CI | High | 0.3 |
+| E132 | The first time that a scene shows an effect, the browser may stop a moment to prepare its shaders; only those of the first picture are ready before the game starts | A browser prepares them when they are first used | Low | 0.3 |
+| E133 | A web package brings all its files whole before it starts, and keeps their bytes in memory beside what it made of them; nothing is compressed but by the server | The examples are small | Medium | 0.3 |

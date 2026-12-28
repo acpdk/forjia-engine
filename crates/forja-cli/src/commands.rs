@@ -1,23 +1,27 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use forja_core::{Game, Replay, Status, controls_of, first_divergence};
-use forja_render::Renderer;
 use forja_schema::{Bindings, InputLog, Scene, Sounds};
 use serde_json::{Value, json};
 
 use crate::art::{load_art, uneven_images};
 use crate::envelope::Envelope;
-use crate::files::{
-    check_output_path, read_bindings, read_inputs, read_scene, read_sounds, write_png,
-};
-use crate::listen::listen;
-use crate::measure::measure;
+use crate::files::{read_bindings, read_inputs, read_scene, read_sounds};
 use crate::models::describe_models;
-use crate::play::{PlayOptions, live, watch_devices};
-use crate::report::{
-    describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
+use crate::play::{PlayOptions, live};
+use crate::report::{describe, status_name, unwritable_state, warn_of_hidden_events};
+
+/// What only a computer does.
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    crate::files::{check_output_path, write_png},
+    crate::listen::listen,
+    crate::measure::measure,
+    crate::play::watch_devices,
+    crate::report::{frame_of, render_failure},
+    forja_render::Renderer,
+    std::panic::{AssertUnwindSafe, catch_unwind},
 };
 
 #[derive(Parser)]
@@ -134,12 +138,14 @@ enum Ending {
 
 impl Cli {
     /// Runs the command. A panic in the rules becomes an answer too; `game` is not used after it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn execute<G: Game>(self, game: &G) -> Envelope {
-        catch_unwind(AssertUnwindSafe(|| self.answer(game)))
+        // Only a browser makes a command wait for something else than this thread.
+        catch_unwind(AssertUnwindSafe(|| pollster::block_on(self.answer(game))))
             .unwrap_or_else(|panic| Envelope::panicked(panic.as_ref()))
     }
 
-    fn answer<G: Game>(self, game: &G) -> Envelope {
+    pub(crate) async fn answer<G: Game>(self, game: &G) -> Envelope {
         let answer = match self.command {
             Command::Schema { format } => Ok(schema::<G>(format)),
             Command::Check { scene, inputs, bindings, sounds } => {
@@ -147,15 +153,24 @@ impl Cli {
             }
             Command::Run { files, expect, entity } => play(game, &files, expect, &entity),
             Command::Verify { files } => verify(game, &files),
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Capture { files, tick, out, width, height, bindings } => {
                 capture(game, &files, tick, &out, (width, height), bindings.as_deref())
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures } => {
                 measure(game, &files, tick, (width, height), pictures)
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
-            Command::Play(options) => live(game, &options),
-            Command::Devices { watch } => watch_devices(watch),
+            Command::Play(options) => live(game, &options).await,
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Devices { watch } => watch_devices(watch).await,
+            #[cfg(target_arch = "wasm32")]
+            _ => Err(Envelope::tool_missing(
+                "a browser only does `schema`, `check`, `run`, `verify` and `play`",
+                "Run this command with the program of the game on a computer.",
+            )),
         };
         answer.unwrap_or_else(|failure| failure)
     }
@@ -263,6 +278,7 @@ fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn capture<G: Game>(
     game: &G,
     files: &Files,

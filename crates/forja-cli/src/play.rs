@@ -1,12 +1,15 @@
 //! A person plays: the only commands that read the clock and the devices.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{thread, time::Instant};
 
 use clap::Args;
 use forja_audio::Volumes;
 use forja_core::{Game, Input, Simulation};
+#[cfg(target_arch = "wasm32")]
+use forja_platform::Instant;
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
 use forja_render::WindowRenderer;
 use forja_schema::Forces;
@@ -23,11 +26,14 @@ use crate::sound::LiveSound;
 /// How long the last picture stays after the game ends.
 const SECONDS_AFTER_THE_END: u32 = 2;
 /// The system may wake the program up to this much late, so the last stretch is slept in steps.
+#[cfg(not(target_arch = "wasm32"))]
 const WAKE_UP_ERROR: Duration = Duration::from_millis(2);
 /// A hidden game looks this often whether it is visible again, if no event wakes it up before.
 const HIDDEN_WAIT: Duration = Duration::from_millis(250);
 /// SDL waits whole milliseconds and does not wait at all for less.
+#[cfg(not(target_arch = "wasm32"))]
 const SHORTEST_WAIT: Duration = Duration::from_millis(1);
+#[cfg(not(target_arch = "wasm32"))]
 const SHORT_STEP: Duration = Duration::from_micros(200);
 
 #[derive(Args)]
@@ -87,7 +93,7 @@ impl PlayOptions {
 }
 
 /// Opens a window and plays until the game ends or the player closes it.
-pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
+pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
     let scene = read_scene(game, &options.scene)?;
     let art = load_art(&options.scene, &scene)?;
     let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
@@ -108,14 +114,18 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
         })
         .map_err(platform_failure)?;
     platform.use_touch(controls.touch_pad());
-    let mut renderer =
-        WindowRenderer::new(window.clone(), options.vsync).map_err(render_failure)?;
+    let renderer = WindowRenderer::open(window.clone(), options.vsync).await;
+    let mut renderer = renderer.map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let screen = Screen::start(renderer, window);
     let mut simulation = Simulation::new(game, &scene);
+    #[cfg(target_arch = "wasm32")]
+    if let Some(picture) = picture_of(&platform, &simulation) {
+        screen.warm_up(&picture).await;
+    }
     platform.show_window().map_err(platform_failure)?;
-    let pauses = run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options);
+    let pauses = run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options).await;
     platform.feel(&Forces::default());
     let drawn = screen.finish();
 
@@ -138,8 +148,8 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
 }
 
 /// Plays until the end and returns how many times the game was hidden, which pauses it.
-fn run<G: Game>(
-    simulation: &mut Simulation<G>,
+async fn run<G: Game>(
+    simulation: &mut Simulation<'_, G>,
     platform: &mut Platform,
     controls: &ControlMap,
     screen: &Screen,
@@ -152,10 +162,10 @@ fn run<G: Game>(
     let mut pace = Pace::new(G::TICKS_PER_SECOND);
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
     while simulation.world().tick() < ticks && ticks_after_the_end > 0 {
-        wait_for_tick(platform, || pace.left(start.elapsed()));
+        wait_for_tick(platform, screen, || pace.left(start.elapsed())).await;
         if platform.is_hidden() {
             pauses = pauses.saturating_add(1);
-            pause(platform, sound);
+            pause(platform, sound).await;
         }
         if platform.is_closing() || screen.has_failed() {
             break;
@@ -169,38 +179,44 @@ fn run<G: Game>(
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
         pace.played(start.elapsed());
-        // A phone has no place to draw since a moment before it says that the game is hidden.
-        if let Ok(window) = platform.surface() {
-            screen.show(Picture {
-                frame: frame_of::<G>(simulation.world()),
-                marks: platform.touch_marks(),
-                window,
-                size: platform.window_pixels(),
-            });
+        if let Some(picture) = picture_of(platform, simulation) {
+            screen.show(picture);
         }
     }
     pauses
 }
 
+/// The game as it is now. A phone has no place to draw since a moment before it says that the game is
+/// hidden.
+fn picture_of<G: Game>(platform: &Platform, simulation: &Simulation<'_, G>) -> Option<Picture> {
+    Some(Picture {
+        frame: frame_of::<G>(simulation.world()),
+        marks: platform.touch_marks(),
+        window: platform.surface().ok()?,
+        size: platform.window_pixels(),
+    })
+}
+
 /// Waits until the player can see the game again. What they did meanwhile does not count.
-fn pause(platform: &mut Platform, sound: &LiveSound) {
+async fn pause(platform: &mut Platform, sound: &LiveSound) {
     platform.feel(&Forces::default());
     sound.set_paused(true);
     while platform.is_hidden() && !platform.is_closing() {
-        platform.wait(HIDDEN_WAIT);
+        platform.wait(HIDDEN_WAIT).await;
     }
     platform.controls().begin_tick();
     sound.set_paused(false);
 }
 
 /// Sleeps until the tick is due and reads the devices last, so the tick sees the newest input.
-fn wait_for_tick(platform: &mut Platform, left: impl Fn() -> Duration) {
+#[cfg(not(target_arch = "wasm32"))]
+async fn wait_for_tick(platform: &mut Platform, _: &Screen, left: impl Fn() -> Duration) {
     while !platform.is_closing() {
         let left = left();
         if left.is_zero() {
             break;
         } else if left >= WAKE_UP_ERROR.saturating_add(SHORTEST_WAIT) {
-            platform.wait(left.saturating_sub(WAKE_UP_ERROR));
+            platform.wait(left.saturating_sub(WAKE_UP_ERROR)).await;
         } else {
             thread::sleep(left.min(SHORT_STEP));
         }
@@ -208,12 +224,27 @@ fn wait_for_tick(platform: &mut Platform, left: impl Fn() -> Duration) {
     platform.poll();
 }
 
+/// Shows the newest picture when no tick is due, and gives the thread back to the page until its next
+/// picture. The ticks that are due by then are played together, each with what was pressed until it.
+#[cfg(target_arch = "wasm32")]
+async fn wait_for_tick(platform: &mut Platform, screen: &Screen, left: impl Fn() -> Duration) {
+    platform.poll();
+    while !left().is_zero() {
+        screen.draw();
+        platform.wait(left()).await;
+        if platform.is_hidden() {
+            break;
+        }
+    }
+}
+
 /// Lists the devices and, for `seconds`, the lowest and highest value of each control that moves.
-pub(crate) fn watch_devices(seconds: u32) -> Result<Envelope, Envelope> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn watch_devices(seconds: u32) -> Result<Envelope, Envelope> {
     let mut platform = Platform::new().map_err(platform_failure)?;
     let (start, length) = (Instant::now(), Duration::from_secs(seconds.into()));
     while start.elapsed() < length && !platform.is_closing() {
-        platform.wait(length.saturating_sub(start.elapsed()).max(SHORTEST_WAIT));
+        platform.wait(length.saturating_sub(start.elapsed()).max(SHORTEST_WAIT)).await;
     }
     let devices = platform.devices();
     let summary = format!("{} device(s) connected", devices.len());
@@ -221,7 +252,10 @@ pub(crate) fn watch_devices(seconds: u32) -> Result<Envelope, Envelope> {
     Ok(Envelope::success(summary, data))
 }
 
-fn program_name() -> String {
+pub(crate) fn program_name() -> String {
+    if cfg!(target_arch = "wasm32") {
+        return "game".to_string();
+    }
     let path = std::env::current_exe().unwrap_or_default();
     path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }

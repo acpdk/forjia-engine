@@ -10,10 +10,10 @@ use wgpu::util::DeviceExt;
 use crate::clusters::Clusters;
 use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed};
-use crate::error::gpu;
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::Materials;
+use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::view::{Stage, Views};
@@ -193,7 +193,7 @@ impl Models {
             };
             let parts = parts.map(part).collect();
             // Frees the copies of the textures that were made on the way to the graphics card.
-            device.poll(wgpu::PollType::wait_indefinitely()).map_err(gpu)?;
+            wait_for(device, None)?;
             Ok(Loaded {
                 bounds: model.bounds,
                 reaches: reaches(&model.meshes),

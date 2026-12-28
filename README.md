@@ -507,19 +507,42 @@ packs a game of `games/` with its files, for Android 9 or later. It needs Linux 
 the Android SDK and NDK, and a JDK. The package is signed for tests, not for a store (E50), and no real
 phone has been tried (E31).
 
+### Browsers
+
+`python3 scripts/package_web.py games/GAME --out FOLDER -- play SCENE --bindings FILE [--sounds FILE]`
+makes a folder with the page of the game, for any web server that gives it with `https` or from
+`localhost`. The first argument may also be the folder of a project outside this repository. `--debug`
+builds sooner a larger and slower game. The script says what is missing to run it.
+
+`python3 scripts/play_web.py FOLDER --hold KeyD:0:2 --picture last.png -- play SCENE --bindings FILE --ticks 300`
+plays it in a Chrome without a window, with keys and fingers, saves the last picture and prints the
+answer of the game. After the last `--` go the same commands as on a computer: `schema`, `check`, `run`,
+`verify` and `play`. The others only work on a computer.
+
+- The browser needs WebGPU. Without it the page says so. There is no second way to draw, because it
+  would look different.
+- `run` gives the same answer, with the same hash, as on a computer.
+- The game fills the page, so `--width` and `--height` do nothing, and it never closes by itself: Escape
+  is one more key. `--fullscreen`, a captured mouse and, in most browsers, the sound start when the player
+  first presses something.
+- It stops while its tab is hidden. Gamepads shake; no browser gives force feedback for wheels.
+- All the files of the folder of the game arrive before it starts, so leave out what it does not use.
+
 ## Where things are
 
 | Path | What |
 |---|---|
 | `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
+| `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
-| `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL and `unsafe` |
+| `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
+| `web` | The page of a game in a browser, and its thread for the speakers |
 | `games/starter` | A project without a game, which ForjIA copies to start a new one |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |

@@ -3,10 +3,13 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use forja_audio::{CHANNELS, MAX_LOOP_VOICES, Mixer, Volumes};
 use forja_core::World;
+#[cfg(target_arch = "wasm32")]
+use forja_platform::Instant;
 use forja_platform::{Platform, PlatformError, Playback, SoundOutput};
 use forja_schema::{SOUND_RATE, SoundLoop};
 use serde::Serialize;
