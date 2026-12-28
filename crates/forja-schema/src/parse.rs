@@ -338,6 +338,20 @@ mod tests {
         good["entities"][0]["emitter"] = json!({"effect": "fire"});
         let read = parse_scene(&good.to_string()).unwrap();
         assert_eq!(read.effects["fire"].opacity, [1.0, 0.0]);
+        for (image, code, at) in [
+            (json!({"sheet": "b", "animation": "burn"}), "unknown_sheet", "sheet"),
+            (json!({"sheet": "a", "animation": "melt"}), "unknown_animation", "animation"),
+        ] {
+            let mut bad = good.clone();
+            let burn = json!({"burn": {"cells": [0]}});
+            bad["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8], "animations": burn}});
+            bad["effects"]["fire"]["image"] = json!({"sheet": "a", "animation": "burn"});
+            assert!(parse_scene(&bad.to_string()).is_ok());
+            bad["effects"]["fire"]["image"] = image;
+            let found = parse_scene(&bad.to_string()).unwrap_err();
+            let path = format!("effects.fire.image.{at}");
+            assert_eq!((found[0].code, &*found[0].path), (code, &*path));
+        }
         for (field, value, path) in [
             ("count", json!(0), "count"),
             ("count", json!(10_001), "count"),
@@ -350,6 +364,9 @@ mod tests {
             ("opacity", json!([0, 2]), "opacity"),
             ("ragged", json!(1.5), "ragged"),
             ("stretch", json!(0.5), "stretch"),
+            ("drag", json!(-1), "drag"),
+            ("swirl", json!(1001), "swirl"),
+            ("spin", json!([20, 10]), "spin"),
         ] {
             let mut bad = good.clone();
             bad["effects"]["fire"][field] = value;
@@ -894,5 +911,27 @@ mod tests {
         let many: serde_json::Map<_, _> =
             (0..=MAX_TOUCH_AREAS).map(|it| (it.to_string(), jump.clone())).collect();
         assert_eq!(read("key:a", many.into()), one("too_many_touch_areas", "touch"));
+    }
+
+    #[test]
+    fn says_where_each_mistake_of_the_water_is() {
+        let with = |water: Value| {
+            let mut scene = scene();
+            scene["entities"][0]["water"] = water;
+            scene
+        };
+        let read = parse_scene(&with(json!({})).to_string()).unwrap();
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+        for (field, value) in [
+            ("waves", json!(31)),
+            ("direction", json!([0, 0])),
+            ("flow", json!([0, 101])),
+            ("clarity", json!(0)),
+            ("foam", json!(1.5)),
+        ] {
+            let found = parse_scene(&with(json!({field: value})).to_string()).unwrap_err();
+            let found: Vec<_> = found.iter().map(|it| (it.code, it.path.as_str())).collect();
+            assert_eq!(found, [("bad_water", format!("entities[0].water.{field}").as_str())]);
+        }
     }
 }

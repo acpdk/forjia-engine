@@ -11,6 +11,8 @@ mod regions;
 mod save;
 mod simulation;
 mod smoke;
+mod soft;
+mod trails;
 mod world;
 
 pub use forja_physics::{Ray, RayHit};
@@ -23,6 +25,8 @@ pub use simulation::{
     first_difference, first_divergence,
 };
 pub use smoke::{MAX_SMOKE_HOLES, SmokeCloud, SmokeHole};
+pub use soft::{SoftReport, SoftThing};
+pub use trails::Past;
 pub use world::{Body, Event, HashError, MAX_EVENTS, World};
 
 /// Fastest simulation a game may ask for.

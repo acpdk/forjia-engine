@@ -259,3 +259,19 @@ fn a_damaged_rig_never_panics() {
         }
     }
 }
+
+#[test]
+fn a_bone_carries_what_is_beside_it() {
+    let mut glb = arm();
+    glb.document["nodes"][1]["name"] = json!("Upper Arm");
+    let model = load(&glb).unwrap();
+    let rig = model.rig.as_ref().unwrap();
+    assert_eq!(rig.bone_names().into_iter().collect::<Vec<_>>(), ["upper_arm"]);
+    let carried = |name, layers: &[Layer<'_>]| {
+        rig.carry(name, layers).map(|step| step.transform_point3(Vec3::new(-0.5, 0.0, 0.0)))
+    };
+    assert!(is_near(carried("upper_arm", &[]).unwrap(), [-0.5, 0.0, 0.0]));
+    let slid = carried("upper_arm", &[at("arm_slide", 0.5)]).unwrap();
+    assert!(is_near(slid, [1.5, 0.0, 0.0]), "{slid}");
+    assert!(carried("tail", &[]).is_none());
+}

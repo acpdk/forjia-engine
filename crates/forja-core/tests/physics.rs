@@ -57,6 +57,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         sun: None,
         sky: None,
         fog: None,
+        wind: None,
         look: None,
         sheets: Default::default(),
         maps: Default::default(),
@@ -94,8 +95,12 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         emitter: None,
         label: None,
         lamp: None,
+        water: None,
         room: false,
         smoke: None,
+        cloth: None,
+        hair: None,
+        worn: None,
         physics: Some(physics),
     }
 }

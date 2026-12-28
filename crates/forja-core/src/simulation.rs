@@ -237,7 +237,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         // The rules may have put the player in another place.
         self.world.follow_regions(scene, true);
         self.world.start_physics(scene);
-        self.world.end_tick();
+        self.world.end_tick(G::TICK_SECONDS);
     }
 }
 
@@ -413,6 +413,7 @@ mod tests {
             sun: None,
             sky: None,
             fog: None,
+            wind: None,
             look: None,
             sheets: Default::default(),
             maps: Default::default(),

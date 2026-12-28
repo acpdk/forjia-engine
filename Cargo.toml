@@ -20,7 +20,7 @@ forja-render = { path = "crates/forja-render" }
 forja-cli = { path = "crates/forja-cli" }
 assert_no_alloc = { version = "1.1.2", default-features = false }
 clap = { version = "4", features = ["derive"] }
-glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "libm", "serde", "f64"] }
+glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "libm", "serde", "f64", "u32"] }
 gltf = { version = "1.4", default-features = false, features = ["KHR_materials_emissive_strength", "KHR_materials_unlit", "extras", "names"] }
 half = "2.7"
 hound = "3.5"
@@ -72,6 +72,10 @@ opt-level = 3
 [profile.dev.build-override]
 opt-level = 0
 
+# Moving cloth and hair is work on every point, many times in each tick.
+[profile.dev.package.forja-core]
+opt-level = 3
+
 # Final game: slow to compile, as fast and small as possible.
 [profile.release]
 lto = "fat"
@@ -79,3 +83,9 @@ codegen-units = 1
 strip = "symbols"
 # An overflow stops the game in both builds, so they never play differently.
 overflow-checks = true
+
+# The tests of the engine: the speed and checks of a final game, without its slow link.
+[profile.optimized]
+inherits = "release"
+lto = "off"
+codegen-units = 16

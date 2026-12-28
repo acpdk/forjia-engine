@@ -41,8 +41,12 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | `scripts/check_crates.py` | `ci-fast`, and `dependencies` every week | No new crate version younger than 7 days; no direct one more than 30 days behind its latest stable release |
 | `rustfmt`, `clippy` and `rustdoc`, with warnings as errors | `ci-fast` | Format, unchecked arithmetic and indexing, ignored errors, functions that make a game differ between computers, documentation |
 | Tests in a development build, and a window played with the keyboard | `ci-fast` | Behaviour on Linux x86-64 |
-| Tests in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
+| Tests in an optimized build, those of the games in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
+| Every test in a final build | `ci-full`, every night | What only the slow link of a final build changes in the engine |
 | Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, and the example played on an emulated Android | `ci-platforms` | The same game on every system |
+
+On a pull request `ci-platforms` leaves out Windows and macOS, which run on `main` after each merge.
+Compiled libraries are cached: only runs outside pull requests save them.
 
 `sh scripts/ci.sh` runs the same steps locally, except the sign-off, the age of
 the crates and the tests of `.github/scripts`.

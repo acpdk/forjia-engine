@@ -5,7 +5,7 @@ use crate::Item;
 use crate::frame::item_bytes;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
-use crate::view::{Stage, Views};
+use crate::view::{LatePipeline, Stage, Views};
 
 const BYTES_PER_ITEM: u64 = 56;
 const VERTICES_PER_BOX: u32 = 36;
@@ -15,7 +15,8 @@ const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 /// Draws boxes, balls and capsules.
 pub(crate) struct Items {
     picture: wgpu::RenderPipeline,
-    room: wgpu::RenderPipeline,
+    around: LatePipeline,
+    room: LatePipeline,
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
     moved: wgpu::RenderPipeline,
@@ -43,9 +44,14 @@ impl Items {
             immediate_size: 0,
         });
         let pipeline = |stage| create_pipeline(device, &layout, &shader, stage);
+        let late = |stage| {
+            let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+        };
         Self {
             picture: pipeline(Stage::Picture),
-            room: pipeline(Stage::Room),
+            around: late(Stage::Around),
+            room: late(Stage::Room),
             depth: pipeline(Stage::Depth),
             shadows: pipeline(Stage::Shadows),
             moved: pipeline(Stage::Moved),
@@ -83,6 +89,7 @@ impl Items {
         }
         pass.set_pipeline(match stage {
             Stage::Picture => &self.picture,
+            Stage::Around => &self.around,
             Stage::Room => &self.room,
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
@@ -119,7 +126,7 @@ fn create_pipeline(
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some(stage.vertex_entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             buffers: &[
                 Some(wgpu::VertexBufferLayout {
                     array_stride: BYTES_PER_ITEM,
@@ -137,7 +144,7 @@ fn create_pipeline(
         fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             targets: &targets,
         }),
         multiview_mask: None,

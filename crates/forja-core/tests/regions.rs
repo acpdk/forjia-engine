@@ -333,3 +333,34 @@ fn a_save_made_where_no_region_is_keeps_when_the_level_started() {
     assert_eq!(whole.world().bodies["0_0.puff"].smoke.as_ref().unwrap().start, 50);
     assert_eq!(after.world().hash().unwrap(), whole.world().hash().unwrap());
 }
+
+#[test]
+fn who_wears_a_cloth_is_in_the_same_region() {
+    let mut scene = scene(false);
+    let thing = |id: &str, more: serde_json::Value| {
+        let mut thing =
+            json!({"id": id, "position": [0, 1, 0], "size": [1, 1, 1], "color": [1, 1, 1]});
+        thing.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        thing
+    };
+    let region = json!({"format": 1, "entities": [
+        thing("guard", json!({})), thing("cape", json!({"cloth": {}, "worn": {"by": "guard"}}))]});
+    parse_region(&region.to_string(), "road", &mut scene).unwrap();
+    let game = Walk(|world| {
+        if world.tick() < 9
+            && let Some(guard) = world.bodies.get_mut("1_0.guard")
+        {
+            guard.position.x += 0.1;
+        }
+        hero(world).position.x = if (10..20).contains(&world.tick()) { 305.0 } else { 5.0 };
+    });
+    let mut simulation = Simulation::new(&game, &scene);
+    for ticks in [9, 21] {
+        step(&mut simulation, ticks);
+        let world = simulation.world();
+        let [guard, cape] = ["1_0.guard", "1_0.cape"].map(|id| world.bodies[id].position);
+        assert!((guard.x - 15.9).abs() < 0.01 && guard.distance(cape) < 0.01, "{guard} {cape}");
+        let low = world.soft_thing("1_0.cape").unwrap().report().low.x;
+        assert!(low > 14.0, "it only hangs a little behind: {low}");
+    }
+}

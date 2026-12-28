@@ -395,7 +395,7 @@ impl Scene {
     }
 }
 
-fn check_sheet(
+pub(crate) fn check_sheet(
     path: &str,
     sheets: &BTreeMap<String, Sheet>,
     name: &str,
@@ -412,7 +412,7 @@ fn check_sheet(
 }
 
 /// Checks an animation of a sheet that exists.
-fn check_animation(
+pub(crate) fn check_animation(
     path: &str,
     sheets: &BTreeMap<String, Sheet>,
     sheet: &str,

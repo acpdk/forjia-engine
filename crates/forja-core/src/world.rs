@@ -3,8 +3,9 @@ use std::io;
 
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
-    Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, Menu, ModelAnimation, Scene,
-    Shape, Sky, Smoke, Sprite, Sun, Text, Value, unique_names,
+    Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
+    ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
+    unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -14,9 +15,13 @@ use serde::{Deserialize, Serialize};
 use crate::menu::{MenuChoice, MenuState};
 use crate::regions::RegionState;
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
+use crate::soft::{SoftThing, SoftThings};
+use crate::trails::{Past, Trails};
 
 /// Most events a game keeps; the oldest are forgotten first.
 pub const MAX_EVENTS: usize = 10_000;
+/// Gravity of what hangs in a scene without physics.
+const EARTH: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 
 /// Everything that exists at one tick. `S` is the game's own state, such as the score.
 #[derive(Deserialize, Serialize)]
@@ -38,6 +43,9 @@ pub struct World<S> {
     pub sky: Option<Sky>,
     /// The air.
     pub fog: Option<Fog>,
+    /// The air that moves cloth and hair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<Wind>,
     /// How the light becomes a picture.
     pub look: Option<Look>,
     /// The letters over the picture, by name.
@@ -48,6 +56,9 @@ pub struct World<S> {
     /// difference in it moves them.
     #[serde(skip)]
     pub(crate) physics: Option<Physics>,
+    /// Left out of the hash for the same reason.
+    #[serde(skip)]
+    pub(crate) trails: Trails,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -73,6 +84,9 @@ pub struct World<S> {
     /// Which regions of the map are there, and how the others were left.
     #[serde(default, skip_serializing_if = "RegionState::is_empty")]
     regions: RegionState,
+    /// The cloth and the hair.
+    #[serde(default, skip_serializing_if = "SoftThings::is_empty")]
+    pub(crate) soft: SoftThings,
 }
 
 /// One entity during the game.
@@ -116,11 +130,26 @@ pub struct Body {
     pub label: Option<Label>,
     /// The light that it gives.
     pub lamp: Option<Lamp>,
+    /// Water that fills its box up to the top, instead of its shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<Water>,
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
     /// The smoke that comes out of it. To start it, give it the tick of the world.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smoke: Option<Smoke>,
+    /// Cloth to draw instead of the shape. The rules may change it; another size, `held` or
+    /// `fullness` hangs it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloth: Option<Cloth>,
+    /// Hair that grows from it. The rules may change it; another size, `length` or `cover` combs it
+    /// again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair: Option<Hair>,
+    /// Who wears its cloth or hair. While it is worn, the engine writes its `position` and
+    /// `rotation` in every tick; without this the rules may move it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worn: Option<Worn>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
     /// Radians per second around each axis; like `velocity`, only for physics.
@@ -147,20 +176,23 @@ impl<S: Serialize> World<S> {
         let mut world = Self::without_physics(scene, state);
         world.follow_regions(scene, true);
         world.start_physics(scene);
+        world.trails.record(0, 0.0, &world.bodies);
         world
     }
 
-    /// Finds what touches where the bodies are now.
+    /// Finds what touches where the bodies are now, and hangs the cloth and the hair there.
     pub(crate) fn start_physics(&mut self, scene: &Scene) {
         self.physics = scene.physics.as_ref().map(|settings| {
             Physics::new(settings, scene.maps.clone(), &mut solids_of(&mut self.bodies))
         });
+        self.soft.start(&self.bodies);
     }
 
     fn without_physics(scene: &Scene, state: S) -> Self {
         let bodies = scene.entities.iter().map(|entity| (entity.id.clone(), Body::from(entity)));
         Self {
             tick: 0,
+            trails: Trails::from(scene),
             bodies: bodies.collect(),
             state,
             camera: scene.camera.clone(),
@@ -168,6 +200,7 @@ impl<S: Serialize> World<S> {
             sun: scene.sun.clone().unwrap_or_default(),
             sky: scene.sky.clone(),
             fog: scene.fog.clone(),
+            wind: scene.wind.clone(),
             look: scene.look.clone(),
             texts: scene.texts.clone(),
             random: Pcg32::seed_from_u64(scene.seed),
@@ -181,6 +214,7 @@ impl<S: Serialize> World<S> {
             entering: None,
             smokes: Smokes::default(),
             regions: RegionState::default(),
+            soft: SoftThings::new(gravity_of(scene)),
         }
     }
 
@@ -208,6 +242,7 @@ impl<S: Serialize> World<S> {
             sun,
             sky,
             fog,
+            wind,
             look,
             texts,
             menus,
@@ -215,6 +250,8 @@ impl<S: Serialize> World<S> {
             physics,
             smokes,
             regions: _,
+            soft,
+            trails,
             state: (),
             tick: _,
             random: _,
@@ -225,11 +262,12 @@ impl<S: Serialize> World<S> {
             entering: _,
         } = World::without_physics(scene, ());
         (self.camera, self.background, self.sun) = (camera, background, sun);
-        (self.sky, self.fog, self.look, self.texts) = (sky, fog, look, texts);
+        (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
+        (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
         self.menus = menus;
         // It was of the level left.
         self.menu.open = None;
-        (self.physics, self.smokes, self.level) = (physics, smokes, Some(level));
+        self.level = Some(level);
         let before = std::mem::replace(&mut self.bodies, bodies);
         let start = self.tick.saturating_add(1);
         self.bodies.values_mut().for_each(|body| body.start_at(start));
@@ -352,17 +390,32 @@ impl<S: Serialize> World<S> {
         }
     }
 
-    /// Ends the tick: the physics move everything, and then the smoke.
+    /// How the cloth or the hair of an entity is now.
+    pub fn soft_thing(&self, id: &str) -> Option<SoftThing<'_>> {
+        self.soft.get(id)
+    }
+
+    /// Ends the tick: the physics move everything, and then the smoke, the cloth and the hair.
     pub(crate) fn advance(&mut self, seconds: f32) {
+        self.soft.start(&self.bodies);
         if let Some(physics) = &mut self.physics {
             physics.step(seconds, &mut solids_of(&mut self.bodies));
         }
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
-        self.end_tick();
+        self.soft.advance((self.tick, seconds), &mut self.bodies, self.wind.as_ref());
+        self.end_tick(seconds);
     }
 
-    pub(crate) fn end_tick(&mut self) {
+    pub(crate) fn end_tick(&mut self, seconds: f32) {
         self.tick = self.tick.saturating_add(1);
+        self.trails.record(self.tick, seconds, &self.bodies);
+    }
+
+    /// Where the entity `id` was, oldest first, while particles that it left behind may last.
+    /// It went straight from each place to the next, and since the last it has not moved. Nothing
+    /// for an entity whose particles go with it.
+    pub fn trail(&self, id: &str) -> impl Iterator<Item = &Past> {
+        self.trails.of.get(id).into_iter().flatten()
     }
 
     /// Reports that something happened to `entity`. Report it before removing the entity, so that
@@ -412,6 +465,11 @@ impl<S: Serialize> World<S> {
     pub fn hash(&self) -> Result<u64, HashError> {
         postcard::to_io(self, Fnv1a::default()).map(|hash| hash.0).map_err(HashError)
     }
+}
+
+/// What pulls the cloth and the hair of `scene` down.
+pub(crate) fn gravity_of(scene: &Scene) -> Vec3 {
+    scene.physics.as_ref().map_or(EARTH, |physics| physics.gravity.into())
 }
 
 pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
@@ -464,8 +522,12 @@ impl Default for Body {
             emitter: None,
             label: None,
             lamp: None,
+            water: None,
             room: false,
             smoke: None,
+            cloth: None,
+            hair: None,
+            worn: None,
             physics: None,
         }
     }
@@ -505,8 +567,12 @@ impl From<&Entity> for Body {
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
+            water: entity.water.clone(),
             room: entity.room,
             smoke: entity.smoke.clone(),
+            cloth: entity.cloth.clone(),
+            hair: entity.hair.clone(),
+            worn: entity.worn.clone(),
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
@@ -650,8 +716,12 @@ mod tests {
                 emitter: None,
                 label: None,
                 lamp: None,
+                water: None,
                 room: false,
                 smoke: None,
+                cloth: None,
+                hair: None,
+                worn: None,
                 physics: None,
             };
             Body::from(&entity).rotation * point

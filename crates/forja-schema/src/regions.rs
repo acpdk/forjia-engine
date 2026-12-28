@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::physics::MAX_SOLID_TILES;
 use crate::scene::{MAX_COORDINATE, MAX_ENTITIES, check_format, check_name};
+use crate::soft::MAX_SOFT;
 use crate::sprites::{MAX_MAP_SIDE, check_legend, check_rows};
 use crate::unique::unique_names;
 use crate::{Diagnostic, Entity, Scene};
@@ -375,11 +376,12 @@ impl Scene {
         if found.is_empty() { Ok(()) } else { Err(found) }
     }
 
-    /// Whether too many entities, or tiles that collide, may be there at once, now that every region
-    /// is read.
+    /// Whether too many entities, tiles that collide, or cloths and hairs may be there at once, now
+    /// that every region is read.
     pub fn check_crowds(&self) -> Option<Diagnostic> {
-        self.check_crowd("too_many_entities", "entities", MAX_ENTITIES, <[Entity]>::len).or_else(
-            || {
+        let soft = |entities: &[Entity]| entities.iter().filter(|it| it.is_soft()).count();
+        self.check_crowd("too_many_entities", "entities", MAX_ENTITIES, <[Entity]>::len)
+            .or_else(|| {
                 let tiles = |entities: &[Entity]| self.solid_tiles(entities);
                 self.check_crowd(
                     "too_many_solid_tiles",
@@ -387,8 +389,8 @@ impl Scene {
                     MAX_SOLID_TILES,
                     tiles,
                 )
-            },
-        )
+            })
+            .or_else(|| self.check_crowd("too_much_cloth", "cloths and hairs", MAX_SOFT, soft))
     }
 
     fn check_crowd(
@@ -551,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_the_tiles_that_collide_in_all_the_regions_that_are_there_at_once() {
+    fn counts_the_tiles_that_collide_and_the_cloths_that_are_there_at_once() {
         let mut scene = scene(|_| ()).unwrap();
         let whole = json!({"image": "a.png", "cell": [8, 8], "animations": {"a": {"cells": [0]}}});
         scene.sheets = serde_json::from_value(json!({"s": whole})).unwrap();
@@ -570,6 +572,16 @@ mod tests {
         assert!(found.1.starts_with("1200000 tiles that collide"), "{}", found.1);
         parse_region(&ground(json!(null)), "village", &mut scene).unwrap();
         assert_eq!(scene.check_crowds(), None);
+
+        let flag = |index| {
+            json!({"id": format!("f{index}"), "position": [0, 0, 0], "size": [1, 1, 1],
+                "color": [1, 1, 1], "cloth": {}})
+        };
+        let flags = json!({"format": 1, "entities": (0..6).map(flag).collect::<Vec<_>>()});
+        parse_region(&flags.to_string(), "village", &mut scene).unwrap();
+        let found = scene.check_crowds().map(|it| (it.code, it.message)).unwrap();
+        assert_eq!(found.0, "too_much_cloth");
+        assert!(found.1.starts_with("18 cloths and hairs"), "{}", found.1);
     }
 
     #[test]

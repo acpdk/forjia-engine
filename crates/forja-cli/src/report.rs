@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, Vec3, World};
 use forja_render::{
-    Frame, Item, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
-    PlacedSmoke, PlacedSprite, RenderError,
+    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedEffect, PlacedHair, PlacedHole, PlacedLabel,
+    PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite, PlacedWater, RenderError,
 };
 use forja_schema::{Fog, Forces, Regions, SoundLoop};
 use serde::Serialize;
@@ -28,10 +28,8 @@ pub(crate) fn describe<S: Serialize>(
     let hash = world.hash().map_err(|error| unwritable_state(&error))?;
     let state = serde_json::to_value(&world.state).map_err(|error| unwritable_state(&error))?;
     let hidden = world.events().len().saturating_sub(EVENTS_SHOWN);
-    let entities: serde_json::Map<String, Value> = shown
-        .iter()
-        .map(|id| (id.clone(), json!(world.bodies.get(id).or_else(|| world.body_away(id)))))
-        .collect();
+    let entities: serde_json::Map<String, Value> =
+        shown.iter().map(|id| (id.clone(), entity(world, id))).collect();
     Ok(json!({
         "status": status,
         "tick": world.ticks_played(),
@@ -50,10 +48,19 @@ pub(crate) fn describe<S: Serialize>(
 }
 
 /// The menu that is open, to choose in it without a picture.
-fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Value {
+pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Value {
     let entries = world.menus.get(name).map(|menu| &menu.entries);
     let names: Vec<_> = entries.into_iter().flatten().map(|entry| &entry.name).collect();
     json!({ "name": name, "chosen": names.get(entry), "entries": names })
+}
+
+/// An entity as the rules see it. One of cloth or hair also says how that is.
+fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
+    let mut entity = json!(world.bodies.get(id).or_else(|| world.body_away(id)));
+    if let (Some(fields), Some(soft)) = (entity.as_object_mut(), world.soft_thing(id)) {
+        fields.insert("soft".into(), json!(soft.report()));
+    }
+    entity
 }
 
 pub(crate) fn warn_of_hidden_events<S: Serialize>(
@@ -130,11 +137,8 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         ((from - origin).into(), (to - origin).into(), radius)
     });
     frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
-    for (id, body) in &world.bodies {
-        // FNV-1a of the name.
-        let id = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
+    for (name, body) in &world.bodies {
+        let id = number_of(name);
         let item = Item {
             id,
             shape: body.shape,
@@ -149,11 +153,35 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         if let Some(label) = body.label.clone() {
             frame.labels.push(PlacedLabel { label, item });
         }
+        if let Some(water) = body.water.clone() {
+            frame.waters.push(PlacedWater { water, item });
+        }
         if body.room {
             frame.rooms.push(item);
         }
         if let Some(emitter) = body.emitter.clone() {
-            frame.effects.push(PlacedEffect { emitter, item, seed: id });
+            let trail = world.trail(name).map(|past| PastPlace {
+                tick: past.tick,
+                position: (past.position - origin).into(),
+                rotation: past.rotation.to_array(),
+            });
+            frame.effects.push(PlacedEffect { emitter, item, seed: id, trail: trail.collect() });
+        }
+        let soft = world.soft_thing(name).map(|soft| {
+            let worn = body.worn.as_ref();
+            let bone = worn.and_then(|worn| Some((number_of(&worn.by), worn.bone.clone()?)));
+            let on = bone.map(|(model, bone)| OnBone { model, bone });
+            let points: Vec<[f32; 3]> =
+                soft.points.iter().map(|it| (*it - origin).into()).collect();
+            (points, soft.row, on)
+        });
+        if let Some(((points, row, on), cloth)) = soft.clone().zip(body.cloth.clone()) {
+            frame.cloths.push(PlacedCloth { cloth, item, points, row, on });
+            continue;
+        }
+        let has_hair = body.hair.is_some();
+        if let Some(((points, row, on), hair)) = soft.zip(body.hair.clone()) {
+            frame.hairs.push(PlacedHair { hair, item, points, row, on });
         }
         if let Some(model) = body.model.clone() {
             let (animation, expression) = (body.animation.clone(), body.expression.clone());
@@ -165,12 +193,21 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         } else if body.emitter.is_none()
             && body.lamp.is_none()
             && body.smoke.is_none()
+            && body.water.is_none()
             && !body.room
+            && !has_hair
         {
             frame.items.push(item);
         }
     }
     frame
+}
+
+/// The number of an entity by its name: FNV-1a.
+fn number_of(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 fn placed_smoke(cloud: SmokeCloud, origin: Vec3) -> PlacedSmoke {

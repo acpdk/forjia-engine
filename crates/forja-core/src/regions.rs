@@ -132,6 +132,9 @@ impl RegionState {
             let mut body = Body::from(entity);
             body.position += middle;
             body.start_at(start);
+            if let Some(worn) = &mut body.worn {
+                worn.by = format!("{cell}{SEPARATOR}{}", worn.by);
+            }
             (format!("{cell}{SEPARATOR}{}", entity.id), body)
         })
     }

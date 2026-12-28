@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use forja_schema::{
-    Camera, Emitter, FAR_METRES, Fog, Label, Lamp, Look, ModelAnimation, NEAR_METRES, Projection,
-    Shape, Sky, Sprite, Sun, Text,
+    Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
+    Projection, Shape, Sky, Sprite, Sun, Text, Water,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -35,12 +35,18 @@ pub struct Frame {
     /// The boxes inside which light bounces, and what shines reflects what is seen from their
     /// middle.
     pub rooms: Vec<Item>,
+    /// All the water to draw.
+    pub waters: Vec<PlacedWater>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
     /// The smoke that fills rooms.
     pub smokes: Vec<PlacedSmoke>,
     /// The holes in it. Only the last [`MAX_PICTURE_HOLES`] are seen.
     pub smoke_holes: Vec<PlacedHole>,
+    /// The cloth.
+    pub cloths: Vec<PlacedCloth>,
+    /// The hair.
+    pub hairs: Vec<PlacedHair>,
     /// The letters on things or above them.
     pub labels: Vec<PlacedLabel>,
     /// The letters over the picture, from the lowest to the one on top.
@@ -66,6 +72,15 @@ pub struct PlacedMap {
     /// Its name when it was loaded. Without a map of that name the item is drawn.
     pub map: String,
     /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
+}
+
+/// Water that fills an item up to its top.
+#[derive(Clone, Debug)]
+pub struct PlacedWater {
+    /// Its waves and what is seen through it.
+    pub water: Water,
+    /// Its box, and its colour where it is deep.
     pub item: Item,
 }
 
@@ -96,6 +111,20 @@ pub struct PlacedEffect {
     pub item: Item,
     /// Makes the same effect look different in each place.
     pub seed: u64,
+    /// Where the item was, oldest first, for particles that stay behind. It went straight from
+    /// each place to the next. Without any, it was always where it is.
+    pub trail: Vec<PastPlace>,
+}
+
+/// Where an item was after a tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PastPlace {
+    /// The tick that left it there.
+    pub tick: u64,
+    /// Its centre, in metres.
+    pub position: [f32; 3],
+    /// How it was turned: a unit quaternion.
+    pub rotation: [f32; 4],
 }
 
 /// Most holes in the smoke that one picture shows.
@@ -130,6 +159,49 @@ pub struct PlacedHole {
     pub to: [f32; 3],
     /// Metres from the line to its edge.
     pub radius: f32,
+}
+
+/// Cloth to draw.
+#[derive(Clone, Debug)]
+pub struct PlacedCloth {
+    /// What it is made of.
+    pub cloth: Cloth,
+    /// Which thing it is, and its colour. Its place says nothing here.
+    pub item: Item,
+    /// Its points in metres, row by row from the upper left corner seen from the front. Nothing is
+    /// drawn with fewer than two rows of two.
+    pub points: Vec<[f32; 3]>,
+    /// Points in each row.
+    pub row: usize,
+    /// What carries it.
+    pub on: Option<OnBone>,
+}
+
+/// Hair to draw.
+#[derive(Clone, Debug)]
+pub struct PlacedHair {
+    /// How it is.
+    pub hair: Hair,
+    /// The box around the ball where it grows, and its colour.
+    pub item: Item,
+    /// The points in metres of the locks that it follows, each one from the root to the end. They
+    /// grow where [`Cover::roots`](forja_schema::Cover::roots) says for
+    /// [`HAIR_LOCKS`](forja_schema::HAIR_LOCKS). Nothing is drawn if there are more or less.
+    pub points: Vec<[f32; 3]>,
+    /// Points in each lock.
+    pub row: usize,
+    /// What carries it.
+    pub on: Option<OnBone>,
+}
+
+/// A bone of a model that moves something else with it. Its points are where they would be with the
+/// model at rest.
+#[derive(Clone, Debug)]
+pub struct OnBone {
+    /// The `id` of the item of the model. Without that model nothing moves it.
+    pub model: u64,
+    /// The name of the bone.
+    pub bone: String,
 }
 
 /// A model to draw, as large as fits in the size of an item without changing its proportions. One
@@ -190,9 +262,12 @@ impl Frame {
             maps: Vec::new(),
             lamps: Vec::new(),
             rooms: Vec::new(),
+            waters: Vec::new(),
             effects: Vec::new(),
             smokes: Vec::new(),
             smoke_holes: Vec::new(),
+            cloths: Vec::new(),
+            hairs: Vec::new(),
             labels: Vec::new(),
             texts: Vec::new(),
             tick: 0,
@@ -204,7 +279,10 @@ impl Frame {
     pub(crate) fn boxes(&self, models: impl Iterator<Item = Item>) -> Vec<Item> {
         let sprites = self.sprites.iter().map(|it| it.item);
         let maps = self.maps.iter().map(|it| it.item);
-        self.items.iter().copied().chain(models).chain(sprites).chain(maps).collect()
+        let cloths = self.cloths.iter().map(|it| box_around(&it.points, it.on.is_some()));
+        let hairs = self.hairs.iter().map(|it| box_around(&it.points, it.on.is_some()));
+        let things = self.items.iter().copied().chain(models).chain(sprites).chain(maps);
+        things.chain(cloths).chain(hairs).collect()
     }
 
     /// How far in front of the camera a point is.
@@ -224,6 +302,22 @@ impl Item {
         };
         let fields = self.position.into_iter().chain(self.rotation).chain(self.size);
         fields.chain(self.color).chain([shape])
+    }
+}
+
+/// The box around some points. What a bone carries may be farther, but hardly more than a metre.
+fn box_around(points: &[[f32; 3]], is_carried: bool) -> Item {
+    let points = || points.iter().copied().map(Vec3::from);
+    let first = points().next().unwrap_or_default();
+    let (low, high) = (points().fold(first, Vec3::min), points().fold(first, Vec3::max));
+    let more = if is_carried { 2.0 } else { 0.0 };
+    Item {
+        id: 0,
+        shape: Shape::Box,
+        position: low.midpoint(high).into(),
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        size: (high - low + more).into(),
+        color: [1.0; 3],
     }
 }
 

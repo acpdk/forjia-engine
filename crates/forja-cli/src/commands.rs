@@ -9,6 +9,7 @@ use forja_schema::{Bindings, InputLog, Region, Scene, Sounds};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
+use crate::bot::{BotOptions, bot};
 use crate::envelope::Envelope;
 use crate::files::{check_output_path, read_bindings, read_inputs, read_sounds, write_png};
 use crate::levels::LevelFiles;
@@ -106,6 +107,8 @@ enum Command {
     },
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
+    /// Let the bot of ForjIA play, step by step and without a window: `forjia play run` starts it
+    Bot(BotOptions),
     /// List the controllers, wheels and joysticks connected, with the names of their controls
     Devices {
         /// Also report which controls move during this many seconds, to find out their names
@@ -163,6 +166,7 @@ impl Cli {
             }
             Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
             Command::Play(options) => live(game, &options),
+            Command::Bot(options) => bot(game, &options),
             Command::Devices { watch } => watch_devices(watch),
         };
         answer.unwrap_or_else(|failure| failure)
@@ -330,7 +334,7 @@ fn capture<G: Game>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use forja_core::{Input, MenuControls, World};
     use forja_schema::Diagnostic;
@@ -435,12 +439,29 @@ mod tests {
                 "entities": [
                     {"id": "floor", "position": [x, y - 1.0, z], "size": [20, 1, 20], "color": [1, 1, 1]},
                     {"id": "ball", "position": [x, y + 0.5, z], "size": [2, 2, 2], "color": [1, 0, 0],
-                     "shape": "ball"}]});
+                     "shape": "ball"},
+                    {"id": "pond", "position": [x - 5.0, y - 0.5, z], "size": [6, 0.75, 8],
+                     "color": [0, 0.2, 0.3], "water": {}}]});
             let options = ["capture", "--width", "64", "--height", "64", "--tick", "1"];
             answer(&Overflowing, &scene.to_string(), &[], &options).picture
         };
         let near = picture(0.0, 0.0, 0.0);
         assert!(!near.is_empty());
+        let has_flag = |x: f32| {
+            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0],
+                "camera": {"position": [x, 0, 5], "target": [x, 0, 0],
+                           "projection": {"kind": "perspective", "fov_degrees": 50}},
+                "entities": [{"id": "flag", "position": [x, 0, 0], "size": [3, 3, 1],
+                              "color": [1, 1, 1], "cloth": {}}]});
+            let options = ["capture", "--width", "16", "--height", "16", "--tick", "1"];
+            let picture = answer(&Overflowing, &scene.to_string(), &[], &options).picture;
+            let decoder = png::Decoder::new(std::io::Cursor::new(picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            rgba[(8 * 16 + 8) * 4] > 50
+        };
+        assert!(has_flag(0.0) && has_flag(90_112.0));
         for (x, y, z) in [(90_112.0, -61_440.0, 0.0), (-40_960.0, 90_112.0, 81_920.0)] {
             assert!(picture(x, y, z) == near, "{x} {y} {z}");
         }
@@ -649,6 +670,53 @@ mod tests {
     }
 
     #[test]
+    fn capture_shows_cloth_and_hair_and_check_knows_their_bones() {
+        // Both are white and cover the middle; without them the hero is out of the picture.
+        let scene = |soft: &str| {
+            format!(
+                r#"{{"format": 1, "seed": 1, "background": [0, 0, 0],
+                "sun": {{"direction": [0, 0, 1], "color": [2, 2, 2], "ambient": [1, 1, 1]}},
+                "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
+                           "projection": {{"kind": "orthographic", "height": 4}}}},
+                "models": {{"arm": "arm.glb"}},
+                "entities": [{{"id": "hero", "position": [50, 0, 0], "size": [2, 2, 1],
+                              "color": [1, 1, 1], "model": "arm"}},
+                             {{"id": "soft", "position": [0, 0, 0], "size": [1, 1, 1],
+                              "color": [1, 1, 1]{soft}}}]}}"#
+            )
+        };
+        let mut glb = crate::common::arm();
+        glb.document["nodes"][1]["name"] = serde_json::json!("Shoulder");
+        let model = glb.finish();
+        let files = [("arm.glb", &model[..])];
+        for soft in [r#", "cloth": {}"#, r#", "hair": {"length": 0.2, "cover": "all"}"#] {
+            let options = ["capture", "--width", "41", "--height", "41", "--tick", "1"];
+            let answer = answer(&Jumper, &scene(soft), &files, &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            let middle = rgba[(20 * 41 + 20) * 4];
+            assert!(middle > 100 && rgba[0] == 0, "{soft}: {middle}");
+        }
+        let cape = scene(r#", "cloth": {}, "worn": {"by": "hero", "bone": "shoulder"}"#);
+        let found = answer(&Jumper, &cape, &files, &["check"]).json;
+        assert_eq!(found["data"]["models"]["arm"]["bones"], serde_json::json!(["shoulder"]));
+        let run = answer(&Jumper, &cape, &files, &["run", "--entity", "soft"]).json;
+        let soft = &run["data"]["entities"]["soft"]["soft"];
+        assert!(soft["stretch"].as_f64().unwrap() < 0.1, "{run}");
+        let wrong = cape.replace(r#""shoulder""#, r#""tail""#);
+        let found = answer(&Jumper, &wrong, &files, &["check"]).json;
+        let found = &found["data"]["diagnostics"][0];
+        assert_eq!(
+            (&found["code"], &found["path"]),
+            (&"unknown_bone".into(), &"entities[1].worn.bone".into())
+        );
+        assert!(found["message"].as_str().unwrap().contains("shoulder"), "{found}");
+    }
+
+    #[test]
     fn check_lists_the_shapes_and_capture_shows_the_expression_of_the_rules() {
         let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
@@ -689,7 +757,7 @@ mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 13, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 17, "{answer}");
     }
 
     /// Moves with one axis.
@@ -751,7 +819,7 @@ mod tests {
     }
 
     /// Opens the menu `start` in its first tick.
-    struct Opener;
+    pub(crate) struct Opener;
 
     impl Game for Opener {
         type State = ();
@@ -864,6 +932,34 @@ mod tests {
             // The hero is not drawn: only its smoke, which is black without light.
             let middle = rgba[(40 * 81 + 40) * 4];
             assert_eq!((middle < 128, rgba[0]), (is_seen, 255), "{start}: {middle}");
+        }
+    }
+
+    #[test]
+    fn capture_shows_the_trail_of_what_falls() {
+        // The hero falls a metre in five ticks, and its smoke stays still.
+        let scene = |trail: bool| {
+            format!(
+                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
+                "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
+                           "projection": {{"kind": "orthographic", "height": 1}}}},
+                "physics": {{"space": "2d", "gravity": [0, -1000, 0]}},
+                "effects": {{"dark": {{"count": 1000, "life": 0.05, "size": [0.3, 0.3], "trail": {trail},
+                            "color": [[0, 0, 0], [0, 0, 0]], "opacity": [1, 1]}}}},
+                "entities": [{{"id": "hero", "position": [0, 0, 0], "size": [0.1, 0.1, 0.1],
+                              "color": [1, 1, 1], "physics": {{"motion": "dynamic"}},
+                              "emitter": {{"effect": "dark"}}}}]}}"#
+            )
+        };
+        for (trail, expected) in [(true, 0..10), (false, 255..256)] {
+            let options = ["capture", "--width", "9", "--height", "9", "--tick", "5"];
+            let answer = answer(&Jumper, &scene(trail), &[], &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            assert!(expected.contains(&u32::from(rgba[40 * 4])), "{trail}: {}", rgba[40 * 4]);
         }
     }
 
