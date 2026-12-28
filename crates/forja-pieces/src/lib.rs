@@ -22,9 +22,8 @@ pub use cell::{Cell, Face};
 const TRIES: usize = 6;
 /// How much larger pieces are across the whole than where it was hit, about.
 const FINER: f32 = 10.0;
-/// Flat sides along each side of the cube that a round shape is made from. Odd, so that one looks
-/// along each axis.
-const ROUND_SIDES: i32 = 7;
+/// Where the flat sides of a round shape are along each side of the cube that it is made from.
+const ROUND_SIDES: [f32; 7] = [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0];
 /// How far out those sides are, as a share of the radius: some of the round shape is outside them and
 /// some of them is outside it.
 const ROUND_REACH: f32 = 0.985;
@@ -191,11 +190,11 @@ fn share(random: &mut Pcg32) -> f32 {
 /// Directions to every side, about as far from each other. They come from a cube because the sines
 /// of the usual ball are not the same on every system.
 fn round_directions() -> impl Iterator<Item = Vec3> {
-    let last = ROUND_SIDES / 2;
-    let steps = move || -last..=last;
-    let all = steps().flat_map(move |x| steps().flat_map(move |y| steps().map(move |z| [x, y, z])));
-    let outer = all.filter(move |it| it.iter().any(|side| side.abs() == last));
-    outer.map(|side| Vec3::from(side.map(|it| it as f32)).normalize())
+    let all = ROUND_SIDES.into_iter().flat_map(|x| {
+        ROUND_SIDES.into_iter().flat_map(move |y| ROUND_SIDES.map(|z| Vec3::new(x, y, z)))
+    });
+    let [first, ..] = ROUND_SIDES;
+    all.filter(move |it| it.abs().max_element() == first.abs()).map(Vec3::normalize)
 }
 
 #[cfg(test)]

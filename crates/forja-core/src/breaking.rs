@@ -26,7 +26,10 @@ impl<S: Serialize> World<S> {
         let Some(physics) = &self.physics else { return };
         let hits = self.bodies.iter().filter_map(|(id, body)| {
             let speed = body.breaks.as_ref()?.hit_speed?;
-            let hit = physics.hit(id)?;
+            let mut hit = physics.hit(id)?;
+            if physics.is_flat() {
+                hit.point.z = body.position.z;
+            }
             (hit.push.length() >= speed).then(|| (id.clone(), hit))
         });
         for (id, hit) in hits.collect::<Vec<_>>() {

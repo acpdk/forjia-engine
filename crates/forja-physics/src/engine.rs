@@ -131,17 +131,18 @@ impl Engine {
         let by = self.name_of(other)?.to_string();
         let (own, other) = (self.world.colliders.get(own)?, self.world.colliders.get(other)?);
         let contacts = pair.manifolds().iter().flat_map(|manifold| &manifold.points);
-        let (mut sum, mut whole) = (Vector::ZERO, 0.0);
+        let zero = Vec3::ZERO;
+        let (mut sum, mut whole) = (zero, 0.0);
         for contact in contacts {
             let point = if is_first { contact.local_p1 } else { contact.local_p2 };
-            sum += point * contact.data.impulse;
+            sum += moved(zero, point) * contact.data.impulse;
             whole += contact.data.impulse;
         }
         if whole <= 0.0 {
             return None;
         }
         // The impulse pushes the second one.
-        let impulse = pair.total_impulse() * if is_first { -1.0 } else { 1.0 };
+        let impulse = moved(zero, pair.total_impulse()) * if is_first { -1.0 } else { 1.0 };
         let is_held = |it: &Collider| {
             let body = it.parent().and_then(|body| self.world.bodies.get(body));
             !body.is_some_and(RigidBody::is_dynamic)
@@ -149,9 +150,8 @@ impl Engine {
         // What nothing moves gives back the whole hit, and two free solids would share it.
         let shared = if is_held(own) { other.mass() } else { 0.0 };
         let push = impulse / (own.mass() + shared);
-        let point = own.position().transform_point(sum / whole);
-        let zero = Vec3::ZERO;
-        Some(Hit { by, point: moved(zero, point), push: moved(zero, push) })
+        let point = own.position().transform_point(vector(sum / whole));
+        Some(Hit { by, point: moved(zero, point), push })
     }
 
     pub(crate) fn began_touching(&self) -> &[(String, String)] {

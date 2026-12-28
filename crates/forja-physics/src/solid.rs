@@ -54,7 +54,7 @@ pub struct RayHit {
 pub struct Hit {
     /// The solid that hit it.
     pub by: String,
-    /// Where, in metres.
+    /// Where, in metres; z is 0 in 2D.
     pub point: Vec3,
     /// How much it changed the velocity of the solid, or would have if nothing held it, in metres
     /// per second.

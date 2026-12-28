@@ -29,7 +29,9 @@ fn what_falls_breaks_when_it_hits_as_fast_as_it_says() {
         for shape in [Shape::Box, Shape::Ball, Shape::Capsule] {
             for (height, breaks) in [(1.0, false), (1.5, true)] {
                 // It gets to the floor at 4.5 or 5.5 metres per second.
-                let thing = cube("jar", [0.0, height + 0.5, 0.0], dynamic());
+                // In 2D the depth is only for the picture.
+                let depth = if space == Space::Flat { 3.0 } else { 0.0 };
+                let thing = cube("jar", [0.0, height + 0.5, depth], dynamic());
                 let thing = breakable(Entity { shape, ..thing }, Some(5.0));
                 let scene = scene(space, vec![floor(), thing]);
                 let events = at_the_end(&scene, 3 * SECOND, nothing, |world| {
