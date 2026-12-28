@@ -9,7 +9,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ios:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-15, macos-26]
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,13 +24,13 @@ jobs:
           path: |
             target
             ~/.cargo/registry
-          key: ios-try-${{ github.sha }}
-          restore-keys: ios-try-
+          key: ios-try-${{ matrix.system }}-${{ github.sha }}
+          restore-keys: ios-try-${{ matrix.system }}-
       - run: FORJA_KEEP="$PWD/seen" sh scripts/ci.sh ios
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: seen
+          name: seen-${{ matrix.system }}
           path: seen
       - if: always()
         uses: actions/cache/save@v4
@@ -34,4 +38,4 @@ jobs:
           path: |
             target
             ~/.cargo/registry
-          key: ios-try-${{ github.sha }}
+          key: ios-try-${{ matrix.system }}-${{ github.sha }}
