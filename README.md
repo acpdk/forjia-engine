@@ -68,6 +68,9 @@ A scene names its models and an entity uses one by its name:
   versions of each part of a model, and draws the simplest ones that look the same from where they are
   seen. A whole castle may be one model. There is nothing to prepare or adjust, and loading takes about
   3 seconds more for each million triangles on a computer with 4 processors.
+- A graphics card of a computer compresses the textures as it loads them, to a quarter of the memory.
+  It does so with those of 512 pixels or more a side, if both sides are a multiple of 4. Those that ask
+  for square pixels, as pixel art does, keep their exact colours.
 - Rules may change `body.model` during the game.
 
 ### Animations

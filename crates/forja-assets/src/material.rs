@@ -1,7 +1,7 @@
 use gltf::material::AlphaMode;
 use gltf::texture::{MagFilter, WrappingMode};
 
-use crate::{Alpha, AssetError, Material, TextureUse, Wrap};
+use crate::{Alpha, AssetError, Content, Material, TextureUse, Wrap};
 
 /// The only UV map this engine reads.
 const UV_MAP: u32 = 0;
@@ -32,15 +32,15 @@ impl Default for Material {
 }
 
 impl Material {
-    /// Every texture it may use, and whether its numbers are sRGB colours: base, metal and
-    /// roughness, normals, occlusion and light of its own.
-    pub fn textures(&self) -> [(Option<TextureUse>, bool); 5] {
+    /// Every texture it may use, and what is in it: base, metal and roughness, normals, occlusion
+    /// and light of its own.
+    pub fn textures(&self) -> [(Option<TextureUse>, Content); 5] {
         [
-            (self.base_texture, true),
-            (self.metal_rough_texture, false),
-            (self.normal_texture, false),
-            (self.occlusion_texture, false),
-            (self.emissive_texture, true),
+            (self.base_texture, Content::Color),
+            (self.metal_rough_texture, Content::Numbers),
+            (self.normal_texture, Content::Relief),
+            (self.occlusion_texture, Content::Numbers),
+            (self.emissive_texture, Content::Color),
         ]
     }
 }

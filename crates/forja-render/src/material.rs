@@ -1,10 +1,12 @@
-use std::collections::BTreeMap;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 
-use forja_assets::{Alpha, Material, Model, Texture, TextureUse, Wrap};
+use forja_assets::{Alpha, Content, Material, Model, Texture, TextureUse, Wrap};
 use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
 use crate::mipmaps::Mipmaps;
+use crate::squeeze::Squeezer;
 
 const TEXTURES_PER_MATERIAL: usize = 5;
 /// Sharpness of a floor seen from the side: samples along the direction it is squeezed in.
@@ -14,10 +16,12 @@ const ANISOTROPY: u16 = 8;
 pub(crate) struct Materials {
     layout: wgpu::BindGroupLayout,
     mipmaps: Mipmaps,
+    /// It waits for the first texture, so that a game without any opens sooner.
+    squeezer: OnceCell<Option<Squeezer>>,
 }
 
-/// The textures of one model already in the graphics card, by place and by whether they are colours.
-type Uploaded = BTreeMap<(usize, bool), wgpu::TextureView>;
+/// The textures of one model already in the graphics card, by place and by what they are.
+type Uploaded = BTreeMap<(usize, Content), wgpu::TextureView>;
 
 impl Materials {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
@@ -43,7 +47,11 @@ impl Materials {
             (0..).zip([numbers].into_iter().chain(kinds)).map(|(at, ty)| entry(at, ty)).collect();
         let descriptor =
             wgpu::BindGroupLayoutDescriptor { label: Some("material"), entries: &entries };
-        Self { layout: device.create_bind_group_layout(&descriptor), mipmaps: Mipmaps::new(device) }
+        Self {
+            layout: device.create_bind_group_layout(&descriptor),
+            mipmaps: Mipmaps::new(device),
+            squeezer: OnceCell::new(),
+        }
     }
 
     pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
@@ -59,13 +67,27 @@ impl Materials {
     ) -> Vec<wgpu::BindGroup> {
         let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
         let white = self.mipmaps.upload(device, queue, &white, false);
+        let white = white.create_view(&Default::default());
+        let textures = || model.meshes.iter().flat_map(|mesh| mesh.material.textures());
+        // Pixel art keeps its exact colours.
+        let pixelated = textures().filter_map(|(texture, _)| texture.filter(|it| it.is_pixelated));
+        let pixelated: BTreeSet<_> = pixelated.map(|it| it.index).collect();
         let mut uploaded = Uploaded::new();
-        for (texture, is_color) in model.meshes.iter().flat_map(|mesh| mesh.material.textures()) {
+        for (texture, content) in textures() {
             let Some(index) = texture.map(|it| it.index) else { continue };
             if let Some(image) = model.textures.get(index) {
-                uploaded
-                    .entry((index, is_color))
-                    .or_insert_with(|| self.mipmaps.upload(device, queue, image, is_color));
+                uploaded.entry((index, content)).or_insert_with(|| {
+                    let is_color = content == Content::Color;
+                    let whole = self.mipmaps.upload(device, queue, image, is_color);
+                    let squeezer = self
+                        .squeezer
+                        .get_or_init(|| Squeezer::new(device))
+                        .as_ref()
+                        .filter(|_| !pixelated.contains(&index));
+                    let squeezed =
+                        squeezer.and_then(|it| it.squeeze(device, queue, &whole, content));
+                    squeezed.unwrap_or(whole).create_view(&Default::default())
+                });
             }
         }
         let materials = model.meshes.iter().map(|mesh| &mesh.material);
@@ -84,8 +106,8 @@ impl Materials {
             contents: &numbers_of(material),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let bound = material.textures().map(|(texture, is_color)| {
-            let view = texture.and_then(|it| uploaded.get(&(it.index, is_color)));
+        let bound = material.textures().map(|(texture, content)| {
+            let view = texture.and_then(|it| uploaded.get(&(it.index, content)));
             (view.unwrap_or(white), create_sampler(device, texture))
         });
         let images = bound.iter().flat_map(|(view, sampler)| {
