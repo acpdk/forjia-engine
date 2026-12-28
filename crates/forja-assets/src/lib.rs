@@ -8,9 +8,11 @@
 
 mod accessor;
 mod curve;
+mod detail;
 mod error;
 mod font;
 mod geometry;
+mod layers;
 mod material;
 mod model;
 mod rig;
@@ -18,6 +20,7 @@ mod source;
 mod texture;
 mod tree;
 
+pub use detail::Simpler;
 pub use error::AssetError;
 pub use font::{Font, LETTER_SIDE, Letter, LetterPicture};
 pub use model::{

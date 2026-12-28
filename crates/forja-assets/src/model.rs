@@ -197,7 +197,8 @@ impl Model {
         let vertex = if self.rig.is_some() { size_of::<Vertex>() } else { BYTES_PER_STILL_VERTEX };
         let meshes = self.meshes.iter().map(|mesh| {
             let vertices = mesh.vertices.len().saturating_mul(vertex);
-            vertices.saturating_add(size_of_val(&mesh.indices[..]))
+            // Its copies with fewer triangles take as much as the whole one, together.
+            vertices.saturating_add(size_of_val(&mesh.indices[..]).saturating_mul(2))
         });
         let uses = self.meshes.iter().flat_map(|mesh| mesh.material.textures());
         let uses = uses.filter_map(|(texture, is_color)| Some((texture?.index, is_color)));

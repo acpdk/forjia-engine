@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::hash::DefaultHasher;
 use std::ops::Range;
 
-use forja_assets::{Alpha, Layer, Mesh, Model, Rig};
+use forja_assets::{Alpha, Layer, Mesh, Model, Rig, Simpler};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -20,6 +20,8 @@ pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
 pub(crate) const MAX_PICTURE_PARTS: u64 = 100_000;
 /// Most bones of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_BONES: u64 = 1_000_000;
+/// How far from its place a surface may be drawn, in pixels, to draw fewer triangles.
+const UNSEEN: f32 = 0.5;
 const BYTES_PER_VERTEX: u64 = 40;
 const BYTES_PER_PLACE: u64 = 68;
 const BYTES_PER_HOLD: u64 = 16;
@@ -57,8 +59,12 @@ struct Part {
     /// The bones that each corner follows, in a model that has them.
     holds: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
-    count: u32,
+    /// From the whole one to the simplest.
+    copies: Vec<Copy>,
 }
+
+/// Where the indices of a mesh with fewer triangles are, and its [`Simpler::mistake`].
+type Copy = (Range<u32>, f32);
 
 /// The models of one picture, ready to draw.
 pub(crate) struct Prepared<'a> {
@@ -70,6 +76,8 @@ pub(crate) struct Prepared<'a> {
     see_through: Vec<(&'a Loaded, Range<u32>)>,
     /// What `places` has.
     things: Places,
+    /// What each one is multiplied by.
+    scales: Vec<f32>,
 }
 
 impl Models {
@@ -117,9 +125,11 @@ impl Models {
     ) -> Result<(), RenderError> {
         let load = |model: &Model| {
             let materials = self.materials.upload(device, queue, model);
-            let parts = model.meshes.iter().zip(materials);
+            let parts = model.meshes.iter().zip(model.simpler()).zip(materials);
             let has_bones = model.rig.is_some();
-            let part = |(mesh, material)| Part::new((device, queue), mesh, material, has_bones);
+            let part = |((mesh, simpler), material): ((&Mesh, Vec<Simpler>), _)| {
+                Part::new((device, queue), (mesh, &simpler), material, has_bones)
+            };
             let parts = parts.map(part).collect();
             // Frees the copies of the textures that were made on the way to the graphics card.
             device.poll(wgpu::PollType::wait_indefinitely()).map_err(gpu)?;
@@ -197,6 +207,7 @@ impl Models {
             by_model.entry(&placed.model).or_default().push(placed);
         }
         let mut things = Places::default();
+        let mut scales = Vec::new();
         // An empty buffer cannot be bound, so there is always one bone.
         let mut bones = bone_bytes(&[Mat4::IDENTITY]);
         let mut bone_count = 1_u32;
@@ -220,6 +231,7 @@ impl Models {
                     ball = loaded.ball_of_pose(placed, &pose);
                 }
                 things.push(&bytes, ball, mark);
+                scales.push(loaded.scale_in(placed.item.size));
                 let after = next.saturating_add(1);
                 if loaded.parts.iter().any(|part| part.look.is_see_through) {
                     see_through.push((frame.distance(placed.item.position), loaded, next..after));
@@ -245,7 +257,7 @@ impl Models {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: bones.as_entire_binding() }],
         });
         let see_through = see_through.into_iter().map(|(_, loaded, place)| (loaded, place));
-        Prepared { places, bones, solid, see_through: see_through.collect(), things }
+        Prepared { places, bones, solid, see_through: see_through.collect(), things, scales }
     }
 
     /// The first group of bindings is already there. See-through parts cast no shadow. Only what
@@ -269,6 +281,11 @@ impl Models {
                 if seen.is_empty() {
                     continue;
                 }
+                let seen: Vec<_> = seen
+                    .into_iter()
+                    .flatten()
+                    .map(|place| (place, prepared.unseen(place, sight)))
+                    .collect();
                 let parts = loaded.parts.iter();
                 for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
                     let Some(pipeline) = self.pipelines.get(&(stage, part.look)) else { continue };
@@ -279,8 +296,8 @@ impl Models {
                         pass.set_vertex_buffer(2, holds.slice(..));
                     }
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    for places in &seen {
-                        pass.draw_indexed(0..part.count, 0, places.clone());
+                    for (copy, places) in copies_for(&part.copies, &seen) {
+                        pass.draw_indexed(copy, 0, places);
                     }
                 }
             }
@@ -289,6 +306,13 @@ impl Models {
 }
 
 impl Prepared<'_> {
+    /// The largest mistake, in metres of its model, that is not seen in one of them.
+    fn unseen(&self, place: u32, sight: &Sight) -> f32 {
+        let ball = self.things.ball(place);
+        let scale = self.scales.get(place as usize).copied();
+        ball.zip(scale).map_or(0.0, |(ball, scale)| UNSEEN / (sight.pixels_of_metre(ball) * scale))
+    }
+
     /// Adds to `hasher` every model in sight.
     pub(crate) fn mark(&self, sight: &Sight, hasher: &mut DefaultHasher) {
         self.things.mark(sight, hasher);
@@ -337,17 +361,27 @@ impl Loaded {
 impl Part {
     fn new(
         (device, queue): (&wgpu::Device, &wgpu::Queue),
-        mesh: &Mesh,
+        (mesh, simpler): (&Mesh, &[Simpler]),
         material: wgpu::BindGroup,
         has_bones: bool,
     ) -> Self {
+        let mut copies: Vec<Copy> = Vec::new();
+        let mut indices = Vec::new();
+        let whole = (&mesh.indices, 0.0);
+        for (copy, mistake) in
+            std::iter::once(whole).chain(simpler.iter().map(|it| (&it.indices, it.mistake)))
+        {
+            let start = copies.last().map_or(0, |(range, _)| range.end);
+            let count = u32::try_from(copy.len()).unwrap_or(u32::MAX);
+            copies.push((start..start.saturating_add(count), mistake));
+            indices.extend(copy.iter().flat_map(|index| index.to_le_bytes()));
+        }
         let mut vertices = Vec::new();
         for vertex in &mesh.vertices {
             let numbers = vertex.position.to_array().into_iter().chain(vertex.normal.to_array());
             vertices.extend(numbers.chain(vertex.uv).flat_map(f32::to_le_bytes));
             vertices.extend(vertex.color.iter().flat_map(|channel| channel.to_le_bytes()));
         }
-        let indices: Vec<u8> = mesh.indices.iter().flat_map(|index| index.to_le_bytes()).collect();
         let buffer = |contents: &[u8], usage| {
             // `create_buffer_init` stops the program when there is no memory left.
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -372,9 +406,27 @@ impl Part {
             vertices: buffer(&vertices, wgpu::BufferUsages::VERTEX),
             holds: holds.map(|holds| buffer(&holds, wgpu::BufferUsages::VERTEX)),
             indices: buffer(&indices, wgpu::BufferUsages::INDEX),
-            count: u32::try_from(mesh.indices.len()).unwrap_or(u32::MAX),
+            copies,
         }
     }
+}
+
+/// The simplest copy whose mistake is not seen for each place, which goes with the largest one
+/// that is not. Places that follow each other with the same copy are together.
+fn copies_for(copies: &[Copy], places: &[(u32, f32)]) -> Vec<(Range<u32>, Range<u32>)> {
+    let mut found: Vec<(Range<u32>, Range<u32>)> = Vec::new();
+    for (place, unseen) in places {
+        let fine = copies.iter().take_while(|(_, mistake)| mistake <= unseen);
+        // The whole one has no mistake, but a size that is not a number has no answer.
+        let copy = fine.last().or(copies.first());
+        let Some((copy, _)) = copy else { continue };
+        let after = place.saturating_add(1);
+        match found.last_mut() {
+            Some((last, places)) if last == copy && places.end == *place => places.end = after,
+            _ => found.push((copy.clone(), *place..after)),
+        }
+    }
+    found
 }
 
 /// The three rows that move a point of the model to its place, and the colour that multiplies it.
@@ -474,4 +526,19 @@ fn create_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_place_has_the_simplest_copy_whose_mistake_is_not_seen() {
+        let copies = [(0..300, 0.0), (300..450, 0.1), (450..500, 0.5)];
+        let places = [(0, 0.0), (1, 0.09), (2, 0.1), (3, 0.4), (5, 0.4), (6, 9.0), (7, f32::NAN)];
+        let found = copies_for(&copies, &places);
+        let expected =
+            [(0..300, 0..2), (300..450, 2..4), (300..450, 5..6), (450..500, 6..7), (0..300, 7..8)];
+        assert_eq!(found, expected);
+    }
 }

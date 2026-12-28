@@ -316,6 +316,54 @@ fn hidden_colours_do_not_darken_the_edges() {
     assert_eq!(far(64, Alpha::Mask(0.4), leaves), [255; 3]);
 }
 
+/// A ball of `side` x `side` x 2 triangles.
+fn ball(side: u32) -> Model {
+    let row = side + 1;
+    let corners = (0..=side).flat_map(|y| (0..=side).map(move |x| (x, y)));
+    let vertices = corners.map(|(x, y)| {
+        let (turn, up) = (x as f32 / side as f32, y as f32 / side as f32);
+        let around = Quat::from_rotation_y((turn % 1.0) * std::f32::consts::TAU);
+        let normal = around * Quat::from_rotation_x(up * std::f32::consts::PI) * Vec3::Y;
+        let (bones, weights) = ([0; 4], [u16::MAX, 0, 0, 0]);
+        Vertex { position: normal, normal, uv: [turn, up], color: [u16::MAX; 4], bones, weights }
+    });
+    let squares = (0..side).flat_map(|y| (0..side).map(move |x| y * row + x));
+    let indices = squares.flat_map(|a| [a, a + row, a + row + 1, a, a + row + 1, a + 1]).collect();
+    let mesh = Mesh { vertices: vertices.collect(), indices, material: Material::default() };
+    let bounds = [Vec3::NEG_ONE, Vec3::ONE];
+    Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() }
+}
+
+#[test]
+fn a_model_with_many_triangles_looks_the_same_however_large_it_is_seen() {
+    let whole = ball(160);
+    // One corner more than it needs keeps each part apart, so that nothing can be joined.
+    let mut apart = whole.clone();
+    let mesh = &mut apart.meshes[0];
+    let corners = mesh.indices.iter().map(|index| mesh.vertices[*index as usize]);
+    mesh.vertices = corners.collect();
+    mesh.indices = (0..mesh.vertices.len() as u32).collect();
+    for (index, triangle) in mesh.vertices.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        // Too little to be seen, and enough for no other one to be in the same place.
+        let away = 1.0 + index as f32 * 1e-7;
+        triangle.iter_mut().for_each(|corner| corner.position *= away);
+    }
+    assert!(apart.simpler()[0].is_empty() && whole.simpler()[0].len() > 4);
+    for size in [2.0, 0.5, 0.2] {
+        let mut place = placed();
+        place.item.size = [size; 3];
+        let [whole, apart] =
+            [&whole, &apart].map(|model| draw(model, vec![place.clone()], Vec::new()));
+        for (index, (a, b)) in whole.rgba.iter().zip(&apart.rgba).enumerate() {
+            // At its edge a pixel may be of the ball or not.
+            let (x, y) = ((index / 4) as u32 % SIDE, (index / 4) as u32 / SIDE);
+            let far = Vec3::new(x as f32 - 49.5, y as f32 - 49.5, 0.0).length() / 25.0;
+            let is_edge = (far - size / 2.0).abs() < 0.05;
+            assert!(is_edge || a.abs_diff(*b) <= 6, "{size} {x} {y}: {a} {b}");
+        }
+    }
+}
+
 #[test]
 fn a_picture_with_too_many_triangles_is_refused() {
     let mut model = sheet(unlit([1.0; 4]), Vec::new());

@@ -72,7 +72,8 @@ struct Things<'a> {
 impl Things<'_> {
     /// A number that changes with what a map that sees with `matrix` shows.
     fn mark(&self, matrix: Mat4) -> u64 {
-        let sight = Sight::new(matrix);
+        // Only what is in sight matters here, not how large it is seen.
+        let sight = Sight::new(matrix, 1);
         let mut hasher = DefaultHasher::new();
         matrix.to_cols_array().map(f32::to_bits).hash(&mut hasher);
         self.items.things.mark(&sight, &mut hasher);
@@ -278,8 +279,10 @@ impl Painter {
             maps.as_ref(),
             (contact.as_ref(), reflected.as_ref().map(|reflected| (&rooms[..], reflected))),
         );
+        // The same one for the shade of contact, though smaller, so that its surfaces are the same.
+        let sight = Sight::new(views.matrix, height);
         if let Some(contact) = &contact {
-            self.draw_contact(encoder, &things, &views, (half, contact));
+            self.draw_contact(encoder, &things, (&views, &sight), (half, contact));
         }
         self.draw_shadows(
             encoder,
@@ -287,7 +290,6 @@ impl Painter {
             (maps.as_ref().map_or(&[], |maps| &maps[..]), &views.shadows),
         );
         let depth = depth.create_view(&Default::default());
-        let sight = Sight::new(views.matrix);
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
         let targets = (&light, None, &depth);
@@ -375,7 +377,7 @@ impl Painter {
             things.mark(matrix).hash(&mut hasher);
         }
         for matrix in room.faces {
-            let sight = Sight::new(matrix);
+            let sight = Sight::new(matrix, reflections::SIDE);
             things.labels.mark(&sight, &mut hasher);
             things.particles.mark(&sight, &mut hasher);
         }
@@ -390,7 +392,7 @@ impl Painter {
         self.draw_shadows(encoder, things, (sun_map.as_slice(), &shadows));
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
             let [light, share, depth] = self.reflections.side(&self.device, face);
-            let sight = Sight::new(matrix);
+            let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
             let mut pass = self.draw_lit(encoder, frame, things, targets, (view, &sight), true);
             self.labels.draw(&mut pass, Stage::Room, &things.labels);
@@ -401,7 +403,7 @@ impl Painter {
         self.reflections.bounce(&self.device, encoder, (index, item, true));
         // Flames are seen in the reflections, but the light of a fire comes from its lamp.
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
-            if things.particles.are_seen(&Sight::new(matrix)) {
+            if things.particles.are_seen(&Sight::new(matrix, reflections::SIDE)) {
                 let [light, depth] = self.reflections.relit_side(&self.device, face);
                 let mut pass = begin_again(encoder, &light, &depth);
                 pass.set_bind_group(0, view, &[]);
@@ -416,7 +418,7 @@ impl Painter {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
-        views: &view::Prepared,
+        (views, sight): (&view::Prepared, &Sight),
         (size, target): (wgpu::Extent3d, &wgpu::TextureView),
     ) {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
@@ -434,7 +436,7 @@ impl Painter {
             ..Default::default()
         });
         pass.set_bind_group(0, &views.depth, &[]);
-        self.draw_all(&mut pass, Stage::Depth, things, &Sight::new(views.matrix));
+        self.draw_all(&mut pass, Stage::Depth, things, sight);
         drop(pass);
         self.contact.shade(&self.device, encoder, &views.depth, &depth, target);
     }
@@ -487,13 +489,14 @@ impl Painter {
             ..Default::default()
         });
         for Map { corner: (left, top), matrix, view } in changed {
+            let sight = Sight::new(matrix, side);
             let side = side as f32;
             pass.set_viewport(left as f32, top as f32, side, side, 0.0, 1.0);
             if !are_all {
                 self.emptier.draw(&mut pass);
             }
             pass.set_bind_group(0, view, &[]);
-            self.draw_all(&mut pass, Stage::Shadows, things, &Sight::new(matrix));
+            self.draw_all(&mut pass, Stage::Shadows, things, &sight);
         }
     }
 
