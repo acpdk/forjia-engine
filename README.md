@@ -302,6 +302,40 @@ them through their doors, hides players and lets a shot through. An entity gives
 - All the smoke of a scene fills 4,000 cubic metres at most.
 - How long it takes on a graphics card has not been measured yet; `measure` tells the time without it.
 
+## Cloth and hair
+
+Flags, curtains, capes and hair are described with a few numbers, and need no model or texture:
+
+```json
+"wind": {"direction": [1, 0, 0.2], "speed": 4},
+"entities": [
+  {"id": "flag", "position": [0.8, 3, 0], "size": [1.5, 1, 0.01], "color": [0.7, 0.05, 0.05],
+   "cloth": {"held": "left"}},
+  {"id": "cape", "position": [0, 0.95, -0.15], "rotation": [0, 180, 0], "size": [0.5, 1.1, 0.01],
+   "color": [0.3, 0.02, 0.03], "cloth": {"fullness": 1.8}, "worn": {"by": "hero", "bone": "chest"}},
+  {"id": "hair", "position": [0, 1.7, 0], "size": [0.19, 0.23, 0.21], "color": [0.06, 0.03, 0.01],
+   "hair": {"length": 0.35, "curl": 0.3}, "worn": {"by": "hero", "bone": "head"}}
+]
+```
+
+- A cloth is a sheet as wide and as tall as `size`, held by its `top`, its `top_corners`, its `left`,
+  its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness`, `shine`, `fuzz` and
+  `thinness` go from 0 to 1 and make silk, canvas, satin, velvet or a thin curtain that lets light
+  through.
+- `hair` grows from the ball that fits in `size`, which is not drawn: put it around the head of a
+  model. `"cover": "all"` makes fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
+  choose the rest, and `strands` how many hairs there are.
+- `worn` keeps it in the place that it has at the start beside another entity. With `bone` it also
+  follows that bone in the picture; `check` lists the `bones` of each model.
+- Both rest on what has [physics](#physics) and push nothing. `wind` moves them, and nothing stops it.
+- To check them without a window, `capture` shows any tick, and `run --entity flag` adds `soft`: the
+  corners `low` and `high` of the box around it, the speed of its `fastest` point, near 0 at rest, and
+  how much its most pulled thread is `stretch`ed. Rules read the same with `world.soft_thing(id)`,
+  change `body.cloth` and `body.hair`, and change `world.wind`.
+- Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
+- A cloth has one colour and goes through itself, and hair falls to both sides of a line in the middle.
+- Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
+
 ## Pixel art
 
 A scene becomes pixel art with `pixels`, the size of a small picture. Everything is drawn there, 3D

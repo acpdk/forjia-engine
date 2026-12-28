@@ -7,6 +7,7 @@ mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
 mod ball_for_tests;
+mod cloths;
 mod clusters;
 mod contact;
 mod cull;
@@ -15,6 +16,7 @@ mod error;
 mod finish;
 mod frame;
 mod grid;
+mod hairs;
 mod images;
 mod ink;
 mod items;
@@ -57,8 +59,9 @@ mod window;
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
-    Frame, Image, Item, MAX_PICTURE_HOLES, PastPlace, PlacedEffect, PlacedHole, PlacedLabel,
-    PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
+    Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
+    PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke,
+    PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

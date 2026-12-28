@@ -1,0 +1,383 @@
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
+
+use forja_schema::{Cover, HAIR_LOCKS};
+use glam::{Mat4, Quat, Vec3};
+use wgpu::util::DeviceExt;
+
+use crate::PlacedHair;
+use crate::frame::to_bytes;
+use crate::past::Past;
+use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::view::{Stage, Views};
+
+/// How many hairs, one over another, cover what is under them.
+const LAYERS: f32 = 5.0;
+/// Metres around long hair: around a neck.
+const AROUND: f32 = 0.5;
+/// The narrowest hair in pixels. Thinner ones would be broken lines, unless several pictures, each a
+/// little moved, are joined.
+const NARROWEST: f32 = 1.0;
+const NARROWEST_JOINED: f32 = 0.7;
+/// Fewest and most hairs drawn of an entity in shadows and reflections, which are coarser.
+const FEW: u32 = 500;
+const COARSE: u32 = 4_000;
+/// Pieces of a hair, and of one with curls. A turn needs some to be round.
+const PIECES: u32 = 16;
+const MOST_PIECES: u32 = 64;
+const TURN_PIECES: f32 = 7.0;
+/// Turns in each metre of the loosest and the tightest curls, and metres from one side to the other.
+const TURNS: [f32; 2] = [6.0, 45.0];
+const CURLS: [f32; 2] = [0.024, 0.011];
+/// Locks that a hair follows.
+const FOLLOWED: usize = 3;
+const BYTES_PER_HAIR: u64 = 32;
+
+/// Draws hair.
+pub(crate) struct Hairs {
+    layout: wgpu::PipelineLayout,
+    of_hair: wgpu::BindGroupLayout,
+    /// Made when a scene first has hair.
+    pipelines: OnceCell<BTreeMap<Stage, wgpu::RenderPipeline>>,
+    /// Where the hairs grow and what they follow, by whether it is on a head and how many there are.
+    /// Any number of the first ones are spread evenly.
+    roots: RefCell<BTreeMap<(bool, u32), Roots>>,
+}
+
+#[derive(Clone)]
+struct Roots {
+    buffer: wgpu::Buffer,
+    count: u32,
+}
+
+/// The hair of one picture, ready to draw.
+#[derive(Default)]
+pub(crate) struct Prepared {
+    pub(crate) things: Places,
+    hairs: Vec<Ready>,
+    /// The points of each one, to know in the next picture how they moved.
+    pub(crate) points: Vec<(u64, Vec<Vec3>)>,
+}
+
+/// One entity with hair.
+struct Ready {
+    roots: Roots,
+    fine: Detail,
+    /// For shadows and reflections.
+    coarse: Detail,
+    has_moved: bool,
+}
+
+/// How many hairs are drawn, and how.
+struct Detail {
+    count: u32,
+    corners: u32,
+    bindings: wgpu::BindGroup,
+}
+
+impl Prepared {
+    pub(crate) fn have_moved(&self) -> bool {
+        self.hairs.iter().any(|it| it.has_moved)
+    }
+}
+
+impl Hairs {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+        let entry = |binding, ty, visibility| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let points = wgpu::BufferBindingType::Storage { read_only: true };
+        let vertex = wgpu::ShaderStages::VERTEX;
+        let of_hair = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hair"),
+            entries: &[
+                entry(0, wgpu::BufferBindingType::Uniform, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                entry(1, points, vertex),
+                entry(2, points, vertex),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hairs"),
+            bind_group_layouts: &[Some(&views.layout), Some(&of_hair)],
+            immediate_size: 0,
+        });
+        Self { layout, of_hair, pipelines: OnceCell::new(), roots: RefCell::default() }
+    }
+
+    /// `sight` is that of the camera, and `carry` says what takes each hair from its points to where
+    /// it is drawn. With `is_joined` the picture is joined with those before.
+    pub(crate) fn prepare(
+        &self,
+        device: &wgpu::Device,
+        hairs: &[PlacedHair],
+        past: Option<&Past>,
+        (sight, is_joined): (&Sight, bool),
+        carry: impl Fn(&PlacedHair) -> Mat4,
+    ) -> Prepared {
+        let mut prepared = Prepared::default();
+        let mut used = BTreeMap::new();
+        for hair in hairs {
+            let Some(points) = points_of(hair, &carry(hair)) else { continue };
+            let key = (hair.hair.cover == Cover::Head, hair.hair.strands);
+            let roots = self.roots.borrow().get(&key).cloned();
+            let roots = roots.unwrap_or_else(|| Roots::new(device, hair.hair.cover, key.1));
+            used.insert(key, roots.clone());
+
+            let ball = Ball::of(&points);
+            let last = past.and_then(|past| past.points(hair.item.id, &points));
+            let has_moved = last.is_some_and(|last| last != points);
+            let buffers = [&points[..], last.unwrap_or(&points)].map(|points| {
+                let rows: Vec<f32> =
+                    points.iter().flat_map(|it| it.extend(1.0).to_array()).collect();
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("hair"),
+                    contents: &to_bytes(&rows),
+                    usage: wgpu::BufferUsages::STORAGE,
+                })
+            });
+
+            let width = width_of(hair, roots.count);
+            let narrowest = if is_joined { NARROWEST_JOINED } else { NARROWEST };
+            let narrowest = narrowest / sight.pixels_of_metre(ball);
+            let count = share_of(roots.count, width / narrowest);
+            let of_coarse = roots.count.min(COARSE);
+            let detail = |count: u32| {
+                let wider = roots.count as f32 / count.max(1) as f32;
+                self.detail(device, hair, (count, width * wider), &buffers)
+            };
+            let ((fine, _), (coarse, bytes)) = (detail(count), detail(of_coarse));
+            let bits: Vec<[u32; 3]> =
+                points.iter().map(|it| it.to_array().map(f32::to_bits)).collect();
+            prepared.things.push(&bytes, ball, mark_of((key, bits)));
+            prepared.hairs.push(Ready { roots, fine, coarse, has_moved });
+            prepared.points.push((hair.item.id, points));
+        }
+        if !prepared.hairs.is_empty() {
+            self.pipelines.get_or_init(|| self.create_pipelines(device));
+        }
+        *self.roots.borrow_mut() = used;
+        prepared
+    }
+
+    /// `count` hairs of a `width`, and the numbers that say how they are.
+    fn detail(
+        &self,
+        device: &wgpu::Device,
+        placed: &PlacedHair,
+        (count, width): (u32, f32),
+        [now, last]: &[wgpu::Buffer; 2],
+    ) -> (Detail, Vec<u8>) {
+        let hair = &placed.hair;
+        let tight = |[loose, tight]: [f32; 2]| loose + (tight - loose) * hair.curl;
+        let pieces = TURN_PIECES * tight(TURNS) * hair.length;
+        let pieces =
+            if hair.curl > 0.0 { (pieces as u32).clamp(PIECES, MOST_PIECES) } else { PIECES };
+        // No more turns than the pieces can show.
+        let turns = (tight(TURNS) * hair.length).min(pieces as f32 / TURN_PIECES);
+        // Curls begin slowly: what is almost straight has almost none.
+        let curls = tight(CURLS) / 2.0 * (hair.curl * 4.0).min(1.0);
+        let [r, g, b] = placed.item.color;
+        let [tip_r, tip_g, tip_b] = hair.tip_color.unwrap_or(placed.item.color);
+        let numbers = [
+            [r, g, b, width],
+            [tip_r, tip_g, tip_b, hair.length],
+            [curls, turns, pieces as f32, placed.row as f32],
+        ];
+        let bytes = to_bytes(&numbers.concat());
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hair"),
+            contents: &bytes,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hair"),
+            layout: &self.of_hair,
+            entries: &[(0, &uniform), (1, now), (2, last)].map(|(binding, buffer)| {
+                wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
+            }),
+        });
+        let corners = pieces.saturating_add(1).saturating_mul(2);
+        (Detail { count, corners, bindings }, bytes)
+    }
+
+    /// The first group of bindings is already there. Only what is in `sight`.
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        prepared: &Prepared,
+        sight: &Sight,
+    ) {
+        let Some(pipeline) = self.pipelines.get().and_then(|it| it.get(&stage)) else { return };
+        let is_fine = matches!(stage, Stage::Picture | Stage::Moved);
+        for place in prepared.things.seen(0..prepared.things.count(), sight).into_iter().flatten() {
+            let Some(hair) = prepared.hairs.get(place as usize) else { continue };
+            if stage == Stage::Moved && !hair.has_moved {
+                continue;
+            }
+            let detail = if is_fine { &hair.fine } else { &hair.coarse };
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(1, &detail.bindings, &[]);
+            pass.set_vertex_buffer(0, hair.roots.buffer.slice(..));
+            pass.draw(0..detail.corners, 0..detail.count);
+        }
+    }
+
+    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, wgpu::RenderPipeline> {
+        let shader = Stage::compile(
+            device,
+            "hairs",
+            concat!(include_str!("moved.wgsl"), include_str!("hair.wgsl")),
+        );
+        // The shade of contact has too few pixels for something so thin.
+        let stages = [Stage::Picture, Stage::Room, Stage::Shadows, Stage::Moved];
+        stages.map(|stage| (stage, self.create_pipeline(device, &shader, stage))).into()
+    }
+
+    fn create_pipeline(
+        &self,
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        stage: Stage,
+    ) -> wgpu::RenderPipeline {
+        let targets = stage.targets(None);
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hairs"),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some(stage.vertex_entry_point()),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: BYTES_PER_HAIR,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x4, 1 => Float32x3, 2 => Uint8x4
+                    ],
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: stage.depth(true),
+            multisample: Default::default(),
+            fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(stage.entry_point()),
+                compilation_options: Default::default(),
+                targets: &targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+}
+
+impl Roots {
+    fn new(device: &wgpu::Device, cover: Cover, count: u32) -> Self {
+        let locks: Vec<Vec3> = cover.roots(HAIR_LOCKS).into_iter().map(Vec3::from).collect();
+        let mut roots: Vec<(u64, [f32; 3])> = (0..).map(mix).zip(cover.roots(count)).collect();
+        roots.sort_unstable_by_key(|(order, _)| *order);
+        let bytes = roots.iter().flat_map(|(order, root)| {
+            let near = nearest(&locks, (*root).into(), cover);
+            // Another part of the same number, which has nothing to do with the order.
+            let chance = (order & 0xffff) as f32 / 65_536.0;
+            let numbers = near.map(|(_, weight)| weight);
+            let [a, b, c] = near.map(|(lock, _)| lock);
+            let mut bytes = to_bytes(&[&root[..], &[chance], &numbers].concat());
+            bytes.extend([a, b, c, 0]);
+            bytes
+        });
+        let contents: Vec<u8> = bytes.collect();
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("roots of hair"),
+            contents: &contents,
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Self { buffer, count: u32::try_from(roots.len()).unwrap_or(u32::MAX) }
+    }
+}
+
+/// The locks nearest to `root`, and how much a hair that grows there follows each one. On a head
+/// they fall to both sides of a line in the middle, and no hair follows some of each side.
+fn nearest(locks: &[Vec3], root: Vec3, cover: Cover) -> [(u8, f32); FOLLOWED] {
+    let mut near = [(0, f32::INFINITY); FOLLOWED];
+    for (index, lock) in (0..=u8::MAX).zip(locks) {
+        let is_across = cover == Cover::Head && lock.x * root.x < 0.0;
+        let away = lock.distance_squared(root) + if is_across { 4.0 } else { 0.0 };
+        let found = (index, away);
+        let place = near.iter().position(|(_, away)| found.1 < *away);
+        if let Some(later) = place.and_then(|place| near.get_mut(place..)) {
+            later.rotate_right(1);
+            if let Some(first) = later.first_mut() {
+                *first = found;
+            }
+        }
+    }
+    let weights = near.map(|(index, away)| (index, 1.0 / away.max(1e-6)));
+    let all: f32 = weights.iter().map(|(_, weight)| weight).sum();
+    weights.map(|(index, weight)| (index, weight / all))
+}
+
+/// The points of the locks once `carry` moves them, and then the ball where they grow: its middle
+/// and its three radii. Nothing if they are not as many as the hairs follow.
+fn points_of(hair: &PlacedHair, carry: &Mat4) -> Option<Vec<Vec3>> {
+    let locks = hair.hair.cover.roots(HAIR_LOCKS).len();
+    if hair.row < 2 || hair.points.len() != locks.saturating_mul(hair.row) {
+        return None;
+    }
+    let (turn, size) = (Quat::from_array(hair.item.rotation), Vec3::from(hair.item.size) / 2.0);
+    let middle = carry.transform_point3(hair.item.position.into());
+    let radii =
+        [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| carry.transform_vector3(turn.mul_vec3(axis * size)));
+    let points = hair.points.iter().map(|it| carry.transform_point3(Vec3::from(*it)));
+    Some(points.chain([middle]).chain(radii).collect())
+}
+
+/// Metres that each hair of `count` measures across for all of them to cover what is under them.
+fn width_of(hair: &PlacedHair, count: u32) -> f32 {
+    let [width, height, depth] = hair.item.size;
+    let ball = std::f32::consts::PI * (width * height + height * depth + depth * width) / 3.0;
+    let (ball, around) = match hair.hair.cover {
+        Cover::Head => (ball / 2.0, AROUND.min(width.max(depth) * 3.0)),
+        Cover::All => (ball, 0.0),
+    };
+    let length = hair.hair.length;
+    LAYERS * (ball + around * length) / (count.max(1) as f32 * length)
+}
+
+/// This share of `count`, but not almost nothing.
+fn share_of(count: u32, share: f32) -> u32 {
+    ((count as f32 * share.min(1.0)) as u32).max(FEW).min(count)
+}
+
+/// Numbers without any order, always the same: `SplitMix64`.
+fn mix(index: u64) -> u64 {
+    let mut it = index.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    it = (it ^ (it >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    it = (it ^ (it >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    it ^ (it >> 31)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hair_follows_most_the_nearest_lock() {
+        let locks: Vec<Vec3> = Cover::All.roots(HAIR_LOCKS).into_iter().map(Vec3::from).collect();
+        let near = nearest(&locks, locks[40], Cover::All);
+        assert_eq!(near[0].0, 40);
+        assert!(near[0].1 > 0.99);
+        let root = Vec3::new(0.6, 0.0, 0.8);
+        let near = nearest(&locks, root, Cover::All);
+        let away = near.map(|(lock, _)| locks[lock as usize].distance(root));
+        assert!(away[0] <= away[1] && away[1] <= away[2], "{away:?}");
+        assert!(locks.iter().filter(|it| it.distance(root) < away[2]).count() == 2);
+        assert!((near.iter().map(|it| it.1).sum::<f32>() - 1.0).abs() < 1e-5);
+    }
+}
