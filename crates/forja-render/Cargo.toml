@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 forja-assets.workspace = true
+forja-pieces.workspace = true
 forja-schema.workspace = true
 glam.workspace = true
 half.workspace = true

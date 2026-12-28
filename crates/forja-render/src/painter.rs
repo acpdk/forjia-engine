@@ -226,7 +226,7 @@ impl Painter {
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
         self.steady.forget();
-        let result = self.models.load(&self.device, &self.queue, &art.models);
+        let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(&self.device, &self.queue, art);
         self.letters.load(&art.fonts);
@@ -348,9 +348,10 @@ impl Painter {
         let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
         let aspect = width as f32 / height as f32;
         let matrix = view_projection(&camera, aspect);
+        let broken = self.models.broken_in(&self.device, &self.queue, frame);
         let things = Things {
             items: Items::prepare(&self.device, &shapes, past),
-            models: self.models.prepare(&self.device, frame, past, cull),
+            models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
                 self.models.carry(frame, cloth.on.as_ref())
             }),
@@ -427,6 +428,7 @@ impl Painter {
             let soft = things.cloths.points.into_iter().chain(things.hairs.points);
             self.steady.remember(Past::new(frame, things.models.poses, soft, matrix));
         }
+        self.models.keep_broken(broken);
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
         self.finish.apply(
             &self.device,
@@ -448,7 +450,9 @@ impl Painter {
             return None;
         }
         let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
-        let things = shapes.iter().map(Thing::of_shape).chain(self.models.things(frame)).collect();
+        let shapes = shapes.iter().copied().chain(frame.boxes_of_pieces());
+        let shapes = shapes.map(|item| Thing::of_shape(&item));
+        let things = shapes.chain(self.models.things(frame)).collect();
         let things = (things, self.models.fields(&self.device));
         Some(world.light((&self.device, &self.queue), encoder, &self.views, frame, things))
     }

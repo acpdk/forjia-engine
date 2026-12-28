@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
+use forja_pieces::Piece;
 use forja_schema::{
-    Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
+    Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
     ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
     unique_names,
 };
@@ -50,7 +51,7 @@ pub struct World<S> {
     /// The letters over the picture, by name.
     #[serde(deserialize_with = "unique_names")]
     pub texts: BTreeMap<String, Text>,
-    random: Pcg32,
+    pub(crate) random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
     #[serde(skip)]
@@ -152,6 +153,13 @@ pub struct Body {
     pub spin: Vec3,
     /// How it collides, if it does.
     pub physics: Option<EntityPhysics>,
+    /// How it breaks. [`World::break_apart`] breaks it, and so does a hit when `hit_speed` says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breaks: Option<Breaks>,
+    /// Which piece it is of something that broke. It is drawn and collides with the shape of the
+    /// piece, and `size` is the box around it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<Piece>,
 }
 
 /// Something the rules report, so that a reader knows why the state changed.
@@ -319,7 +327,8 @@ impl<S: Serialize> World<S> {
         found
     }
 
-    /// Pairs of entities that began to touch in the last tick, each pair in alphabetical order.
+    /// Pairs of entities that began to touch in the last tick, each pair in alphabetical order. One
+    /// that broke in that tick is here, but no longer in [`bodies`](Self::bodies).
     pub fn began_touching(&self) -> &[(String, String)] {
         self.physics.as_ref().map(Physics::began_touching).unwrap_or_default()
     }
@@ -370,12 +379,15 @@ impl<S: Serialize> World<S> {
         self.soft.get(id)
     }
 
-    /// Ends the tick: the physics move everything, and then the smoke, the cloth and the hair.
+    /// Ends the tick: the physics move everything, what was hit breaks, and then the smoke, the
+    /// cloth and the hair move.
     pub(crate) fn advance(&mut self, seconds: f32) {
         self.soft.start(&self.bodies);
         if let Some(physics) = &mut self.physics {
             physics.step(seconds, &mut solids_of(&mut self.bodies));
         }
+        self.remove_old_pieces(seconds);
+        self.break_what_was_hit();
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
         self.soft.advance((self.tick, seconds), &mut self.bodies, self.wind.as_ref());
         self.end_tick(seconds);
@@ -453,6 +465,7 @@ pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
             id,
             settings: body.physics.as_ref()?,
             shape: body.shape,
+            piece: body.piece.as_ref(),
             map: body.map.as_deref(),
             size: body.size,
             position: &mut body.position,
@@ -504,6 +517,8 @@ impl Default for Body {
             hair: None,
             worn: None,
             physics: None,
+            breaks: None,
+            piece: None,
         }
     }
 }
@@ -551,6 +566,8 @@ impl From<&Entity> for Body {
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
+            breaks: entity.breaks.clone(),
+            piece: None,
         }
     }
 }
@@ -698,6 +715,7 @@ mod tests {
                 hair: None,
                 worn: None,
                 physics: None,
+                breaks: None,
             };
             Body::from(&entity).rotation * point
         };

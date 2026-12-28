@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use forja_pieces::Piece;
 use forja_schema::{
     Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
     Projection, Shape, Sky, Sprite, Sun, Text, Water,
@@ -26,6 +27,8 @@ pub struct Frame {
     pub items: Vec<Item>,
     /// Everything to draw as a model.
     pub models: Vec<PlacedModel>,
+    /// Everything to draw as a piece of something that broke.
+    pub pieces: Vec<PlacedPiece>,
     /// Everything to draw as a sprite.
     pub sprites: Vec<PlacedSprite>,
     /// Every tile map to draw.
@@ -218,6 +221,16 @@ pub struct PlacedModel {
     pub item: Item,
 }
 
+/// A piece of something that broke.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacedPiece {
+    /// Its shape.
+    pub piece: Piece,
+    /// Where the centre of the piece goes. Its size is the box around the piece, and its shape says
+    /// nothing here.
+    pub item: Item,
+}
+
 /// One thing to draw.
 #[derive(Clone, Copy, Debug)]
 pub struct Item {
@@ -258,6 +271,7 @@ impl Frame {
             look: None,
             items: Vec::new(),
             models: Vec::new(),
+            pieces: Vec::new(),
             sprites: Vec::new(),
             maps: Vec::new(),
             lamps: Vec::new(),
@@ -281,7 +295,14 @@ impl Frame {
         let maps = self.maps.iter().map(|it| it.item);
         let cloths = self.cloths.iter().map(|it| box_around(&it.points, it.on.is_some()));
         let hairs = self.hairs.iter().map(|it| box_around(&it.points, it.on.is_some()));
-        let things = self.items.iter().copied().chain(models).chain(sprites).chain(maps);
+        let things = self
+            .items
+            .iter()
+            .copied()
+            .chain(self.boxes_of_pieces())
+            .chain(models)
+            .chain(sprites)
+            .chain(maps);
         things.chain(cloths).chain(hairs).collect()
     }
 

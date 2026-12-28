@@ -1,0 +1,18 @@
+[package]
+name = "forja-pieces"
+description = "Cuts a shape into pieces, the same ones every time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forja-schema.workspace = true
+glam.workspace = true
+rand_core.workspace = true
+rand_pcg.workspace = true
+serde.workspace = true

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
+use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
 use glam::{Quat, Vec3};
 
@@ -11,14 +12,14 @@ use super::rapier::{
     ActiveCollisionTypes, ActiveEvents, ActiveHooks, CoefficientCombineRule, Collider,
     ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, ContactModificationContext,
     ContactPair, EventHandler, Group, InteractionGroups, InteractionTestMode, PhysicsHooks,
-    PhysicsWorld, Pose, QueryFilter, Real, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
-    SoftBodySet, SoftBodyTearEvent, Vector,
+    PhysicsWorld, Pose, QueryFilter, Real, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+    RigidBodySet, SoftBodySet, SoftBodyTearEvent, Vector,
 };
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
-use super::{collider, moved, rapier, rotation, spin, spun, turned, vector};
+use super::{collider, hull, moved, rapier, rotation, spin, spun, turned, vector, weighed};
 use crate::tiles::Tiles;
-use crate::{Ground, Ray, RayHit, Solid};
+use crate::{Ground, Hit, Ray, RayHit, Solid};
 
 pub(crate) struct Engine {
     world: PhysicsWorld,
@@ -29,6 +30,8 @@ pub(crate) struct Engine {
     names: BTreeMap<u32, String>,
     tiles: AllTiles,
     began_touching: Vec<(String, String)>,
+    /// The pieces of what broke last, which come one after another.
+    cells: Option<(Cut, Vec<Option<Cell>>)>,
     /// What touched in the game that this one goes on from, until its first step.
     touched_before: Option<BTreeSet<(String, String)>>,
 }
@@ -41,9 +44,12 @@ struct Member {
     body: RigidBodyHandle,
     collider: ColliderHandle,
     shape: Shape,
+    piece: Option<(Cut, u32)>,
     map: Option<String>,
     size: Vec3,
     settings: EntityPhysics,
+    /// Before the last step.
+    velocity: Vec3,
     /// The velocity that the rules see of a character, which is not the one that climbs a step or
     /// follows a lift.
     walked: Vec3,
@@ -67,6 +73,7 @@ impl Engine {
             names: BTreeMap::new(),
             tiles: AllTiles::default(),
             began_touching: Vec::new(),
+            cells: None,
             touched_before: None,
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
@@ -82,6 +89,9 @@ impl Engine {
                 remade.extend(self.touching(solid.id).into_iter().map(|it| pair(it, solid.id)));
             }
             self.follow(solid);
+            if let Some(member) = self.members.get_mut(solid.id) {
+                member.velocity = *solid.velocity;
+            }
         }
         if self.members.len() > solids.len() {
             self.forget_all_but(solids);
@@ -139,6 +149,57 @@ impl Engine {
         let others = contacts.chain(overlaps).map(|(one, two)| if one == own { two } else { one });
         let names: BTreeSet<&str> = others.filter_map(|other| self.name_of(other)).collect();
         names.into_iter().collect()
+    }
+
+    pub(crate) fn hit(&self, id: &str) -> Option<Hit> {
+        let member = self.members.get(id)?;
+        let body = self.world.bodies.get(member.body)?;
+        // Rapier still has the last push of what sleeps, but nothing hits it now.
+        if body.is_dynamic() && body.is_sleeping() {
+            return None;
+        }
+        let own = member.collider;
+        let hits = self.world.narrow_phase.contact_pairs_with(own);
+        let hits = hits.filter_map(|pair| self.hit_of(pair, own, member.velocity));
+        let mut hit = hits.max_by(|a, b| a.push.length().total_cmp(&b.push.length()))?;
+        if body.is_dynamic() {
+            // What rests is held up by a push in every step.
+            let weight = self.world.gravity.length() * self.world.integration_parameters.dt;
+            hit.strength = (hit.strength - weight).max(0.0);
+        }
+        Some(hit)
+    }
+
+    /// What `pair` did to one of its two solids.
+    fn hit_of(&self, pair: &ContactPair, own: ColliderHandle, velocity: Vec3) -> Option<Hit> {
+        let is_first = pair.collider1 == own;
+        let other = if is_first { pair.collider2 } else { pair.collider1 };
+        let by = self.name_of(other)?;
+        let speed = velocity.distance(self.members.get(by)?.velocity);
+        let (own, other) = (self.world.colliders.get(own)?, self.world.colliders.get(other)?);
+        let contacts = pair.manifolds().iter().flat_map(|manifold| &manifold.points);
+        let zero = Vec3::ZERO;
+        let (mut sum, mut whole) = (zero, 0.0);
+        for contact in contacts {
+            let point = if is_first { contact.local_p1 } else { contact.local_p2 };
+            sum += moved(zero, point) * contact.data.impulse;
+            whole += contact.data.impulse;
+        }
+        if whole <= 0.0 {
+            return None;
+        }
+        // The impulse pushes the second one.
+        let impulse = moved(zero, pair.total_impulse()) * if is_first { -1.0 } else { 1.0 };
+        let is_held = |it: &Collider| {
+            let body = it.parent().and_then(|body| self.world.bodies.get(body));
+            !body.is_some_and(RigidBody::is_dynamic)
+        };
+        // What nothing moves gives back the whole hit, and two free solids would share it.
+        let shared = if is_held(own) { other.mass() } else { 0.0 };
+        let push = impulse / (own.mass() + shared);
+        let point = own.position().transform_point(vector(sum / whole));
+        let (by, point, strength) = (by.to_string(), moved(zero, point), push.length());
+        Some(Hit { by, point, push, strength, speed })
     }
 
     pub(crate) fn began_touching(&self) -> &[(String, String)] {
@@ -331,12 +392,14 @@ impl Engine {
             Some(tiles) => tiles_collider(tiles, solid.size),
             None => collider(solid.shape, solid.size),
         };
+        let collider = collider.density(settings.density);
+        let piece = solid.piece.and_then(|it| piece_collider(self.cell_of(it)?, settings.density));
+        let collider = piece.unwrap_or(collider);
         let is_character = settings.motion == Motion::Character;
         let collider = collider
             // It touches what it leaves a gap with.
             .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
             .sensor(settings.sensor)
-            .density(settings.density)
             .friction(settings.friction)
             .restitution(settings.bounce)
             .restitution_combine_rule(CoefficientCombineRule::Max)
@@ -355,12 +418,22 @@ impl Engine {
             body,
             collider,
             shape: solid.shape,
+            piece: solid.piece.map(name_of_piece),
             map: solid.map.map(str::to_string),
             size: solid.size,
             settings: settings.clone(),
+            velocity: *solid.velocity,
             walked: *solid.velocity,
         };
         self.members.insert(solid.id.to_string(), member);
+    }
+
+    fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
+        if self.cells.as_ref().is_none_or(|(cut, _)| *cut != piece.cut) {
+            self.cells = Some((piece.cut, piece.cut.cells()));
+        }
+        let (_, cells) = self.cells.as_ref()?;
+        cells.get(piece.number as usize)?.as_ref()
     }
 
     fn report(&self, solid: &mut Solid) {
@@ -433,10 +506,33 @@ fn look_ahead(settings: &EntityPhysics) -> Real {
 impl Member {
     fn is_like(&self, solid: &Solid) -> bool {
         self.shape == solid.shape
+            && self.piece == solid.piece.map(name_of_piece)
             && self.map.as_deref() == solid.map
             && self.size == solid.size
             && self.settings == *solid.settings
     }
+}
+
+/// The shape of a piece, measured from its centre. Nothing when Rapier cannot follow it, such as a
+/// sheet thousands of times wider than thick.
+fn piece_collider(cell: &Cell, density: f32) -> Option<ColliderBuilder> {
+    /// Rapier pushes apart what touches exactly, as the pieces do before they move.
+    const LOOSE: f32 = 0.999;
+    let middle = cell.middle()?;
+    let place = |points: &[Vec3]| -> Vec<Vector> {
+        points.iter().map(|it| vector((it - middle) * LOOSE)).collect()
+    };
+    let places = place(&cell.points());
+    let first = places.first()?;
+    if places.iter().all(|it| it == first) {
+        return None;
+    }
+    Some(weighed(hull(cell, place)?, cell, middle, density))
+}
+
+/// What decides the shape of a piece.
+fn name_of_piece(piece: &Piece) -> (Cut, u32) {
+    (piece.cut, piece.number)
 }
 
 /// Both names in alphabetical order.

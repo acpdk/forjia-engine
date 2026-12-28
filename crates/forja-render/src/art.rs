@@ -8,6 +8,8 @@ use forja_schema::{Effect, Pixels, Sheet, TileMap};
 pub struct Art {
     /// The 3D models.
     pub models: BTreeMap<String, Model>,
+    /// Whether things may break into pieces, to be ready before the first one does.
+    pub breaks: bool,
     /// The images of sprites and tiles.
     pub sheets: BTreeMap<String, SheetArt>,
     /// The tile maps.

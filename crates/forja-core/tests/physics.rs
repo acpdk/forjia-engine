@@ -1,6 +1,8 @@
 //! What the rules see of the physics, in 2D and in 3D.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "physics/breaks.rs"]
+mod breaks;
 #[path = "physics/character_limits.rs"]
 mod character_limits;
 #[path = "physics/characters.rs"]
@@ -105,6 +107,7 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         hair: None,
         worn: None,
         physics: Some(physics),
+        breaks: None,
     }
 }
 

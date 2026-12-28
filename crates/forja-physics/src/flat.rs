@@ -10,6 +10,7 @@ mod surroundings;
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod walker;
 
+use forja_pieces::Cell;
 use forja_schema::Shape;
 use glam::{Quat, Vec3};
 use rapier::{AngVector, ColliderBuilder, Rotation, Vector};
@@ -64,4 +65,16 @@ fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {
         Shape::Ball => ColliderBuilder::ball(half.x),
         Shape::Capsule => ColliderBuilder::capsule_y((half.y - half.x).max(0.0), half.x),
     }
+}
+
+/// The shape of a piece, seen along z.
+fn hull(cell: &Cell, place: impl Fn(&[Vec3]) -> Vec<Vector>) -> Option<ColliderBuilder> {
+    let hull = ColliderBuilder::convex_hull(&place(&cell.points()))?;
+    let [low, high] = cell.bounds()?;
+    let space = cell.volume() / (high.z - low.z);
+    (hull.shape.mass_properties(1.0).mass() * 2.0 > space).then_some(hull)
+}
+
+fn weighed(hull: ColliderBuilder, _: &Cell, _: Vec3, density: f32) -> ColliderBuilder {
+    hull.density(density)
 }

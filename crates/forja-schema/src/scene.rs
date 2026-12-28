@@ -12,7 +12,7 @@ use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
+    Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
     ModelAnimation, Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap,
     Value, Water, Wind, Worn,
 };
@@ -272,6 +272,10 @@ pub struct Entity {
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
+    /// How it breaks into pieces, when something hits it or when the rules say so. It needs
+    /// `physics`, and only a `shape` breaks: not a model, a sprite or a map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breaks: Option<Breaks>,
 }
 
 impl Scene {
@@ -351,6 +355,7 @@ impl Scene {
         self.check_menus(&mut found);
         self.check_physics(&mut found);
         self.check_smoke(&mut found);
+        self.check_breaks(&mut found);
         self.check_soft(&mut found);
         self.check_levels(&mut found);
         found

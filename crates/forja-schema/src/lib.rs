@@ -5,6 +5,7 @@
 
 mod air;
 mod bindings;
+mod breaks;
 mod cloth;
 mod diagnostic;
 mod effects;
@@ -34,6 +35,9 @@ mod water;
 
 pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
+pub use breaks::{
+    Breaks, MAX_HIT_SPEED, MAX_PIECE_SECONDS, MAX_PIECES, MAX_SCENE_PIECES, MIN_HIT_SPEED,
+};
 pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES};

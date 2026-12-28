@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod breaking;
 mod levels;
 mod menu;
 mod save;
@@ -15,6 +16,7 @@ mod trails;
 mod world;
 
 pub use forja_physics::{Ground, Ray, RayHit};
+pub use forja_pieces::{Cut, Piece};
 pub use glam::{EulerRot, Quat, Vec3};
 pub use levels::Levels;
 pub use menu::{MenuChoice, MenuControls};
