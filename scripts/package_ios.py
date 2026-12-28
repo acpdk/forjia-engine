@@ -56,6 +56,8 @@ def description(options):
         "CFBundleVersion": options.version,
         "LSRequiresIPhoneOS": True,
         "MinimumOSVersion": OLDEST_IOS,
+        # For the mouse of an iPad.
+        "UIApplicationSupportsIndirectInputEvents": True,
         "UIDeviceFamily": [IPHONE, IPAD],
         # Without it iOS shows the game small, as if it were made for an old iPhone.
         "UILaunchScreen": {},

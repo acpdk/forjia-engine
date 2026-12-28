@@ -20,7 +20,7 @@ not a poorer picture.
 
 | Level | May use | For |
 |---|---|---|
-| Universal | The default limits of WebGPU and no optional feature, except compressed textures (rule 5) | Computers and phones |
+| Universal | The default limits of WebGPU, with 15 values between shaders instead of 16, and no optional feature, except compressed textures (rule 5) | Computers and phones |
 | Advanced | Also optional features of wgpu that exist in Vulkan, DirectX 12 and Metal | Computers with a capable graphics card. Phones are not promised |
 
 Only the universal level exists. The advanced one has no code, and a scene has no field to choose it.

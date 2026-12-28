@@ -95,6 +95,11 @@ impl Things<'_> {
     }
 }
 
+/// Those of WebGPU, except what passes from one vertex shader to its fragment shader: an iPhone with
+/// an A10 or older, and a simulated one, take one value less.
+const LIMITS: wgpu::Limits =
+    wgpu::Limits { max_inter_stage_shader_variables: 15, ..wgpu::Limits::defaults() };
+
 impl Painter {
     /// Finds the best graphics device, or a software one when there is no other. With a surface,
     /// one that can show pictures on it.
@@ -113,8 +118,9 @@ impl Painter {
 
     /// Opens the device and prepares everything it draws with, which may take seconds.
     pub(crate) async fn new(adapter: wgpu::Adapter) -> Result<Self, RenderError> {
-        let (device, queue) =
-            adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(gpu)?;
+        let device = wgpu::DeviceDescriptor { required_limits: LIMITS, ..Default::default() };
+        LIMITS.check_limits_with_fail_fn(&adapter.limits(), false, |name, a, b| eprintln!("LIMIT {name} {a} {b}")); // TRY
+        let (device, queue) = adapter.request_device(&device).await.map_err(gpu)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let views = Views::new(&device);
         let sky = SkyPainter::new(&device, &views);
