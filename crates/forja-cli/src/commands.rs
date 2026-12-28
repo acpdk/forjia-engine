@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn capture_shows_the_pieces_of_what_broke_and_run_says_it() {
-        // The hero touches the floor in the first tick.
+        // The hero falls five centimetres in four ticks.
         let scene = |lasts: f32| {
             format!(
                 r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
@@ -696,13 +696,13 @@ mod tests {
                 "physics": {{"space": "3d", "gravity": [0, -120, 0]}},
                 "entities": [{{"id": "floor", "position": [0, -1, 0], "size": [9, 1, 9],
                               "color": [1, 1, 1], "physics": {{"motion": "fixed"}}}},
-                             {{"id": "hero", "position": [0, 0, 0], "size": [1, 1, 1],
+                             {{"id": "hero", "position": [0, 0.05, 0], "size": [1, 1, 1],
                               "color": [0, 0, 0], "physics": {{"motion": "dynamic"}},
                               "breaks": {{"hit_speed": 0.5, "lasts": {lasts}}}}}]}}"#
             )
         };
         for (lasts, expected) in [(60.0, 0..60), (0.01, 255..256)] {
-            let options = ["capture", "--width", "9", "--height", "9", "--tick", "4"];
+            let options = ["capture", "--width", "9", "--height", "9", "--tick", "8"];
             let answer = answer(&Jumper, &scene(lasts), &[], &options);
             assert_eq!(answer.json["ok"], true, "{}", answer.json);
             assert!(answer.json.to_string().contains("broke"), "{}", answer.json);
