@@ -4,7 +4,7 @@ use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene, So
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{HashError, MAX_TICKS_PER_SECOND, World};
+use crate::{Body, HashError, Levels, MAX_TICKS_PER_SECOND, World};
 
 /// The rules of one game.
 pub trait Game {
@@ -32,6 +32,17 @@ pub trait Game {
     /// Advances the game by one tick with what the player does in it. Then the physics of the
     /// scene, if it has any, move the entities with the velocity the rules left them.
     fn step(&self, world: &mut World<Self::State>, input: &Input<Self>);
+    /// Prepares a level that the rules entered with [`World::enter`], before anything moves in it.
+    /// `world` already is the new one, with the state that the game had. `before` are the entities
+    /// of the one left, such as a player whose health goes on. What touches is found afterwards, so
+    /// until then nothing does and no ray hits. It cannot enter another level.
+    fn enter(
+        &self,
+        _world: &mut World<Self::State>,
+        _scene: &Scene,
+        _before: &BTreeMap<String, Body>,
+    ) {
+    }
     /// What the player should feel in the hands now. Nothing unless the game says otherwise.
     /// A force lasts half a second, so below 5 ticks per second it comes and goes.
     fn forces(&self, _world: &World<Self::State>) -> Forces {
@@ -94,29 +105,40 @@ pub enum Status {
     Lost,
 }
 
+/// The event of each change of level. Its entity is the name of the new one.
+pub const LEVEL_ENTERED: &str = "level_entered";
+
 /// A game being played, one tick at a time.
 pub struct Simulation<'a, G: Game> {
     game: &'a G,
+    levels: Levels<'a>,
     world: World<G::State>,
 }
 
 impl<'a, G: Game> Simulation<'a, G> {
-    /// Starts a game. The scene must be valid: `parse_scene` checks it.
-    pub fn new(game: &'a G, scene: &Scene) -> Self {
+    /// Starts a game in the first of its levels, or in its only scene. They must be valid:
+    /// `parse_scene` checks them.
+    pub fn new(game: &'a G, levels: impl Into<Levels<'a>>) -> Self {
+        let levels = levels.into();
         const {
             assert!(G::TICKS_PER_SECOND >= 1 && G::TICKS_PER_SECOND <= MAX_TICKS_PER_SECOND);
         }
-        Self { game, world: World::new(scene, game.start(scene)) }
+        Self { game, levels, world: World::new(levels.first, game.start(levels.first)) }
     }
 
-    /// Goes on from the game that [`World::save`] wrote in the same scene. Without physics it goes on
+    /// Goes on from the game that [`World::save`] wrote in the same levels. Without physics it goes on
     /// exactly as if it had never stopped. With them it always goes on in the same way, but what
     /// rests or slides may end a hair away from where it would have.
     ///
     /// # Errors
     /// The first mistake of `save`.
-    pub fn resume(game: &'a G, scene: &Scene, save: &str) -> Result<Self, Vec<Diagnostic>> {
-        Ok(Self { game, world: World::resume(save, scene)? })
+    pub fn resume(
+        game: &'a G,
+        levels: impl Into<Levels<'a>>,
+        save: &str,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let levels = levels.into();
+        Ok(Self { game, levels, world: World::resume(save, &levels)? })
     }
 
     /// The current world.
@@ -150,9 +172,23 @@ impl<'a, G: Game> Simulation<'a, G> {
         let goes_on = self.status() == Status::Playing;
         if goes_on {
             self.game.step(&mut self.world, input);
-            self.world.advance(G::TICK_SECONDS);
+            match self.world.entering.take() {
+                None => self.world.advance(G::TICK_SECONDS),
+                Some(level) => self.enter(level),
+            }
         }
         goes_on
+    }
+
+    fn enter(&mut self, level: String) {
+        let scene = self.levels.next(self.world.level(), &level);
+        let before = self.world.change_level(level.clone(), scene);
+        // An entity may have the name of the level.
+        self.world.emit_at(LEVEL_ENTERED, &level, None);
+        self.game.enter(&mut self.world, scene, &before);
+        assert!(self.world.entering.is_none(), "`Game::enter` cannot enter another level");
+        self.world.start_physics(scene);
+        self.world.end_tick(G::TICK_SECONDS);
     }
 }
 
@@ -167,9 +203,9 @@ pub struct Replay<'a, G: Game> {
 }
 
 impl<'a, G: Game> Replay<'a, G> {
-    /// Starts a game. Both files must be valid: `parse_scene` and `parse_input_log` check them.
-    pub fn new(game: &'a G, scene: &Scene, inputs: &'a InputLog) -> Self {
-        Self::of(Simulation::new(game, scene), inputs)
+    /// Starts a game. All files must be valid: `parse_scene` and `parse_input_log` check them.
+    pub fn new(game: &'a G, levels: impl Into<Levels<'a>>, inputs: &'a InputLog) -> Self {
+        Self::of(Simulation::new(game, levels), inputs)
     }
 
     /// Goes on with `simulation`; tick 0 of `inputs` is its next tick.
@@ -236,12 +272,13 @@ pub struct Divergence {
 ///
 /// # Errors
 /// When the game's own state cannot be serialized.
-pub fn first_divergence<G: Game>(
-    game: &G,
-    scene: &Scene,
-    inputs: &InputLog,
+pub fn first_divergence<'a, G: Game>(
+    game: &'a G,
+    levels: impl Into<Levels<'a>>,
+    inputs: &'a InputLog,
 ) -> Result<Option<Divergence>, HashError> {
-    first_difference(|| Ok(Replay::new(game, scene, inputs)))
+    let levels = levels.into();
+    first_difference(|| Ok(Replay::new(game, levels, inputs)))
 }
 
 /// As [`first_divergence`], for plays that `start` gives from the same place.
@@ -326,6 +363,7 @@ mod tests {
             sun: None,
             sky: None,
             fog: None,
+            wind: None,
             look: None,
             sheets: Default::default(),
             maps: Default::default(),
@@ -333,6 +371,7 @@ mod tests {
             fonts: Default::default(),
             texts: Default::default(),
             physics: None,
+            levels: Default::default(),
             entities: Vec::new(),
         }
     }
@@ -378,7 +417,8 @@ mod tests {
         let game = Leaky::with_rule(|_, world| world.state = world.random_u32() as f32);
         let log = log(3);
         let play = |seed| {
-            let mut simulation = Replay::new(&game, &scene(seed), &log);
+            let scene = scene(seed);
+            let mut simulation = Replay::new(&game, &scene, &log);
             simulation.run_until(u64::MAX);
             assert_eq!(simulation.world().tick(), 3);
             simulation.world().hash().unwrap()
@@ -419,7 +459,8 @@ mod tests {
         };
         let mut log = log(20);
         log.spans = vec![span(0, 2, 0.5), span(5, 7, -1.0), span(6, 8, 0.0), span(19, 20, 1.0)];
-        let mut simulation = Replay::new(&Recorder, &scene(1), &log);
+        let scene = scene(1);
+        let mut simulation = Replay::new(&Recorder, &scene, &log);
         simulation.run_until(u64::MAX);
         assert_eq!(
             simulation.world().state,
@@ -431,7 +472,8 @@ mod tests {
     fn keeps_the_last_events() {
         let game = Leaky::with_rule(|_, world| world.emit("ticked", "clock"));
         let log = log(MAX_EVENTS as u64 + 5);
-        let mut simulation = Replay::new(&game, &scene(1), &log);
+        let scene = scene(1);
+        let mut simulation = Replay::new(&game, &scene, &log);
         simulation.run_until(u64::MAX);
         let world = simulation.world();
         assert_eq!((world.events().len(), world.events_total()), (MAX_EVENTS, log.ticks));

@@ -1,7 +1,8 @@
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, PastPlace, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap,
-    PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite, RenderError,
+    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedEffect, PlacedHair, PlacedHole, PlacedLabel,
+    PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite, PlacedWater,
+    RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -24,10 +25,11 @@ pub(crate) fn describe<S: Serialize>(
     let state = serde_json::to_value(&world.state).map_err(|error| unwritable_state(&error))?;
     let hidden = world.events().len().saturating_sub(EVENTS_SHOWN);
     let entities: serde_json::Map<String, Value> =
-        shown.iter().map(|id| (id.clone(), json!(world.bodies.get(id)))).collect();
+        shown.iter().map(|id| (id.clone(), entity(world, id))).collect();
     Ok(json!({
         "status": status,
         "tick": world.tick(),
+        "level": world.level(),
         "hash": format!("{hash:016x}"),
         "state": state,
         "forces": forces,
@@ -37,6 +39,15 @@ pub(crate) fn describe<S: Serialize>(
         "events_total": world.events_total(),
         "entities": entities,
     }))
+}
+
+/// An entity as the rules see it. One of cloth or hair also says how that is.
+fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
+    let mut entity = json!(world.bodies.get(id));
+    if let (Some(fields), Some(soft)) = (entity.as_object_mut(), world.soft_thing(id)) {
+        fields.insert("soft".into(), json!(soft.report()));
+    }
+    entity
 }
 
 pub(crate) fn warn_of_hidden_events<S: Serialize>(
@@ -62,10 +73,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
     frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
     for (name, body) in &world.bodies {
-        // FNV-1a of the name.
-        let id = name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
+        let id = number_of(name);
         let item = Item {
             id,
             shape: body.shape,
@@ -80,6 +88,9 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         if let Some(label) = body.label.clone() {
             frame.labels.push(PlacedLabel { label, item });
         }
+        if let Some(water) = body.water.clone() {
+            frame.waters.push(PlacedWater { water, item });
+        }
         if body.room {
             frame.rooms.push(item);
         }
@@ -90,6 +101,21 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
                 rotation: past.rotation.to_array(),
             });
             frame.effects.push(PlacedEffect { emitter, item, seed: id, trail: trail.collect() });
+        }
+        let soft = world.soft_thing(name).map(|soft| {
+            let worn = body.worn.as_ref();
+            let bone = worn.and_then(|worn| Some((number_of(&worn.by), worn.bone.clone()?)));
+            let on = bone.map(|(model, bone)| OnBone { model, bone });
+            let points: Vec<[f32; 3]> = soft.points.iter().map(|it| it.to_array()).collect();
+            (points, soft.row, on)
+        });
+        if let Some(((points, row, on), cloth)) = soft.clone().zip(body.cloth.clone()) {
+            frame.cloths.push(PlacedCloth { cloth, item, points, row, on });
+            continue;
+        }
+        let has_hair = body.hair.is_some();
+        if let Some(((points, row, on), hair)) = soft.zip(body.hair.clone()) {
+            frame.hairs.push(PlacedHair { hair, item, points, row, on });
         }
         if let Some(model) = body.model.clone() {
             let (animation, expression) = (body.animation.clone(), body.expression.clone());
@@ -103,12 +129,21 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         } else if body.emitter.is_none()
             && body.lamp.is_none()
             && body.smoke.is_none()
+            && body.water.is_none()
             && !body.room
+            && !has_hair
         {
             frame.items.push(item);
         }
     }
     frame
+}
+
+/// The number of an entity by its name: FNV-1a.
+fn number_of(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 fn placed_smoke(cloud: SmokeCloud) -> PlacedSmoke {

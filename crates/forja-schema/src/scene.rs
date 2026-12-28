@@ -4,14 +4,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::effects::MAX_EFFECTS;
+use crate::levels::MAX_LEVELS;
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Breaks, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation,
-    Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
+    Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look,
+    ModelAnimation, Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap,
+    Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -59,6 +61,9 @@ pub struct Scene {
     /// Air that hides what is far. Without it everything is clear.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog: Option<Fog>,
+    /// Air that moves cloth and hair. Without it the air is still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<Wind>,
     /// How bright the picture is and how light spreads in it. Without it, light is shown as it is
     /// and what is brighter than white is cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,6 +126,11 @@ pub struct Scene {
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
+    /// The levels that the rules can go to from this one: names of `.json` scenes beside it, such as
+    /// `cave` for `cave.json`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[schemars(extend("maxItems" = MAX_LEVELS))]
+    pub levels: BTreeSet<String>,
     /// Everything in the level; each `id` is unique.
     #[schemars(length(max = MAX_ENTITIES))]
     pub entities: Vec<Entity>,
@@ -230,6 +240,9 @@ pub struct Entity {
     /// Light that it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp: Option<Lamp>,
+    /// Water that fills its box, drawn instead of its shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<Water>,
     /// Whether its box is a room: inside, light bounces between things, and what shines reflects
     /// them and not only the sky. Its model, sprite or map is drawn too, but not its shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -238,6 +251,15 @@ pub struct Entity {
     /// but not its shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smoke: Option<Smoke>,
+    /// Cloth to draw instead of the shape, which hangs and moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloth: Option<Cloth>,
+    /// Hair that grows from it. Its model, sprite or map is drawn too, but not its shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair: Option<Hair>,
+    /// Who wears its cloth or its hair, as a cape or on the head: it goes where they go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worn: Option<Worn>,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
@@ -324,6 +346,8 @@ impl Scene {
         self.check_physics(&mut found);
         self.check_smoke(&mut found);
         self.check_breaks(&mut found);
+        self.check_soft(&mut found);
+        self.check_levels(&mut found);
         found
     }
 }
@@ -402,6 +426,9 @@ impl Entity {
         check_color(&format!("{path}.color"), self.color, found);
         if let Some(lamp) = &self.lamp {
             lamp.validate(&format!("{path}.lamp"), found);
+        }
+        if let Some(water) = &self.water {
+            water.validate(&format!("{path}.water"), found);
         }
         if !self.rotation.iter().all(|degrees| degrees.abs() <= MAX_DEGREES) {
             found.push(Diagnostic::new(

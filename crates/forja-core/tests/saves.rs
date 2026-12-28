@@ -89,6 +89,8 @@ fn scene(physics: bool) -> Scene {
     hero["smoke"] = json!({"volume": 20, "life": 60});
     hero["values"] = json!({"locked": true, "key": "gold"});
     let floor = thing("floor", 0.0, "fixed");
+    let lake = json!({"id": "lake", "position": [9, 0, 0], "size": [5, 1, 5], "color": [0, 1, 1],
+        "water": {}});
     let scene = json!({"format": 1, "seed": 7, "physics": {"space": "3d"}, "background": [0, 0, 0],
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
@@ -97,7 +99,7 @@ fn scene(physics: bool) -> Scene {
             "color": [[1, 1, 1], [0, 0, 0]]}},
         "texts": {"score": {"text": "0", "font": "sans", "size": 0.1, "place": "top"}},
         "fog": {"color": [0.1, 0.1, 0.1], "visibility": 90}, "look": {"exposure": 1.3},
-        "entities": [floor, hero, thing("crate", 1.0, "dynamic")]});
+        "entities": [floor, lake, hero, thing("crate", 1.0, "dynamic")]});
     let mut scene = parse_scene(&scene.to_string()).unwrap_or_else(|found| panic!("{found:?}"));
     if !physics {
         scene.physics = None;
@@ -294,4 +296,40 @@ fn the_pieces_of_what_broke_are_saved() {
     assert!(read.world().bodies.values().filter(|it| it.piece.is_some()).count() > 5);
     assert_eq!(read.world().hash().unwrap(), hash);
     never_panics_when_damaged(&save, |text| Simulation::resume(&game, &scene, text).map(|_| ()));
+}
+
+#[test]
+fn cloth_and_hair_go_on_as_they_were_and_damaged_ones_hang_again() {
+    let entity = |id: &str, extra: serde_json::Value| {
+        let mut entity = json!({"id": id, "position": [0, 5, 0], "size": [0.2, 0.2, 0.2],
+            "color": [1, 1, 1]});
+        entity.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        entity
+    };
+    let scene = json!({"format": 1, "seed": 7, "background": [0, 0, 0],
+        "wind": {"direction": [1, 0, 0], "speed": 6},
+        "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
+            "projection": {"kind": "perspective", "fov_degrees": 60}},
+        "entities": [entity("hero", json!({})),
+            entity("cape", json!({"cloth": {}, "worn": {"by": "hero"}})),
+            entity("wig", json!({"hair": {"length": 0.3}, "worn": {"by": "hero"}}))]});
+    let scene = parse_scene(&scene.to_string()).unwrap();
+    let game = OneRule(|world| world.bodies.get_mut("hero").unwrap().position.x += 0.02);
+    let (save, _) = saved(&game, &scene, 20);
+    let (_, whole) = saved(&game, &scene, 40);
+    let rest = idle(20);
+    let mut replay = Replay::of(Simulation::resume(&game, &scene, &save).unwrap(), &rest);
+    replay.run_until(u64::MAX);
+    assert_eq!(replay.world().hash().unwrap(), whole);
+
+    let mut damaged: serde_json::Value = serde_json::from_str(&save).unwrap();
+    for id in ["cape", "wig"] {
+        let threads = &mut damaged["world"]["soft"]["things"][id]["threads"];
+        threads["points"].as_array_mut().unwrap().truncate(3);
+    }
+    let read = Simulation::resume(&game, &scene, &damaged.to_string()).unwrap();
+    assert!(read.world().soft_thing("cape").is_none());
+    let mut replay = Replay::of(read, &rest);
+    replay.step();
+    assert!(["cape", "wig"].iter().all(|id| replay.world().soft_thing(id).is_some()));
 }

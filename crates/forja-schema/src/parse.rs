@@ -487,6 +487,7 @@ mod tests {
         let smoke = json!({"volume": 9, "life": 9});
         assert_eq!(codes("smoke", smoke), at("only_shapes_break", "breaks"));
         assert_eq!(codes("room", json!(true)), at("only_shapes_break", "breaks"));
+        assert_eq!(codes("cloth", json!({})), at("only_shapes_break", "breaks"));
         assert_eq!(codes("size", json!([2000, 1, 1])), at("too_large_to_break", "size"));
 
         let count = (MAX_SCENE_PIECES / MAX_PIECES) as usize;
@@ -931,5 +932,27 @@ mod tests {
         let many: serde_json::Map<_, _> =
             (0..=MAX_TOUCH_AREAS).map(|it| (it.to_string(), jump.clone())).collect();
         assert_eq!(read("key:a", many.into()), one("too_many_touch_areas", "touch"));
+    }
+
+    #[test]
+    fn says_where_each_mistake_of_the_water_is() {
+        let with = |water: Value| {
+            let mut scene = scene();
+            scene["entities"][0]["water"] = water;
+            scene
+        };
+        let read = parse_scene(&with(json!({})).to_string()).unwrap();
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+        for (field, value) in [
+            ("waves", json!(31)),
+            ("direction", json!([0, 0])),
+            ("flow", json!([0, 101])),
+            ("clarity", json!(0)),
+            ("foam", json!(1.5)),
+        ] {
+            let found = parse_scene(&with(json!({field: value})).to_string()).unwrap_err();
+            let found: Vec<_> = found.iter().map(|it| (it.code, it.path.as_str())).collect();
+            assert_eq!(found, [("bad_water", format!("entities[0].water.{field}").as_str())]);
+        }
     }
 }

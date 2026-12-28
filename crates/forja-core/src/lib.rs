@@ -6,21 +6,25 @@
 #![forbid(unsafe_code)]
 
 mod breaking;
+mod levels;
 mod save;
 mod simulation;
 mod smoke;
+mod soft;
 mod trails;
 mod world;
 
 pub use forja_physics::{Ray, RayHit};
 pub use forja_pieces::{Cut, Piece};
 pub use glam::{EulerRot, Quat, Vec3};
+pub use levels::Levels;
 pub use save::SaveError;
 pub use simulation::{
-    Divergence, Game, Input, Replay, Simulation, Status, controls_of, first_difference,
-    first_divergence,
+    Divergence, Game, Input, LEVEL_ENTERED, Replay, Simulation, Status, controls_of,
+    first_difference, first_divergence,
 };
 pub use smoke::{MAX_SMOKE_HOLES, SmokeCloud, SmokeHole};
+pub use soft::{SoftReport, SoftThing};
 pub use trails::Past;
 pub use world::{Body, Event, HashError, MAX_EVENTS, World};
 

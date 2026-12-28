@@ -130,6 +130,14 @@ impl Ball {
         Self { middle: item.position.into(), radius: Vec3::from(item.size).length() / 2.0 }
     }
 
+    /// The one around some points.
+    pub(crate) fn of(points: &[Vec3]) -> Self {
+        let first = points.first().copied().unwrap_or_default();
+        let low = points.iter().copied().fold(first, Vec3::min);
+        let high = points.iter().copied().fold(first, Vec3::max);
+        Self { middle: low.midpoint(high), radius: low.distance(high) / 2.0 }
+    }
+
     pub(crate) fn touches(self, other: Self) -> bool {
         self.middle.distance(other.middle) <= self.radius + other.radius
     }

@@ -73,6 +73,10 @@ opt-level = 3
 [profile.dev.build-override]
 opt-level = 0
 
+# Moving cloth and hair is work on every point, many times in each tick.
+[profile.dev.package.forja-core]
+opt-level = 3
+
 # Final game: slow to compile, as fast and small as possible.
 [profile.release]
 lto = "fat"
@@ -80,3 +84,9 @@ codegen-units = 1
 strip = "symbols"
 # An overflow stops the game in both builds, so they never play differently.
 overflow-checks = true
+
+# The tests of the engine: the speed and checks of a final game, without its slow link.
+[profile.optimized]
+inherits = "release"
+lto = "off"
+codegen-units = 16

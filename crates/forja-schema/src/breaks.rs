@@ -76,6 +76,9 @@ impl Entity {
             ("lamp", self.lamp.is_some()),
             ("smoke", self.smoke.is_some()),
             ("room", self.room),
+            ("water", self.water.is_some()),
+            ("cloth", self.cloth.is_some()),
+            ("hair", self.hair.is_some()),
         ];
         fields.into_iter().find(|(_, is_there)| *is_there).map(|(name, _)| name)
     }
