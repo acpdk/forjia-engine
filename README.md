@@ -189,6 +189,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   do not shake or break up when something moves. It also gives back most of the detail that a low
   `resolution` loses. Something of what moved fast may be seen for a moment behind it. `capture` joins
   16 pictures of the same moment, so it takes longer, and shows what is seen when nothing moves.
+- `look` with `"skip_hidden": true` lets the graphics card choose which triangles of the models it
+  draws, without those that something hides. The picture is the same. It is for scenes with many
+  detailed models behind walls or other things, and it is still a test: compare `middle` with
+  `skip hidden` in `milliseconds_without`, which `measure` gives, before leaving it on.
 - `look` with `"many_lamps": true`, which needs `"steady": true`, is for scenes with dozens or hundreds
   of lamps. Up to 512 light one picture and the 128 nearest to the camera may have shadows, less fine
   the farther they are. Each pixel looks at the shadow of 4 lamps chosen by chance, and joining

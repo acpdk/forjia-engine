@@ -357,4 +357,71 @@ mod tests {
         screen.show(&renderer.painter, &mut encoder, &frame, &[stick, button], &window);
         assert!(renderer.finish(encoder, &window).unwrap() == with.rgba);
     }
+
+    /// The clusters that the last picture drew first, and those that it missed at first.
+    fn clusters_drawn(renderer: &Renderer) -> [u32; 2] {
+        let draws = renderer.painter.cull.get().unwrap().last_draws.borrow().clone().unwrap();
+        let device = &renderer.painter.device;
+        let copy = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: draws.size(),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&draws, 0, &copy, 0, None);
+        renderer.painter.queue.submit([encoder.finish()]);
+        let bytes = renderer.read(&copy).unwrap();
+        let numbers: Vec<_> =
+            bytes.as_chunks::<4>().0.iter().map(|it| u32::from_le_bytes(*it)).collect();
+        [1, 5].map(|at| numbers.chunks(8).map(|draws| draws[at]).sum())
+    }
+
+    #[test]
+    fn what_something_hides_is_not_drawn_and_what_appears_is() {
+        let mut renderer = Renderer::new().unwrap();
+        let models = [("ball".to_string(), crate::ball_for_tests::ball(64))].into();
+        renderer.load(&Art { models, ..Art::default() }).unwrap();
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+        let item = |position, side| crate::Item {
+            id: 0,
+            shape: forja_schema::Shape::Box,
+            position,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            size: [side; 3],
+            color: [0.5; 3],
+        };
+        let ball = crate::PlacedModel {
+            model: "ball".to_string(),
+            animation: None,
+            expression: Default::default(),
+            item: item([0.0; 3], 2.0),
+        };
+        let frame = |has_wall: bool, contact_shade, skip_hidden| {
+            let look = forja_schema::Look { contact_shade, skip_hidden, ..Default::default() };
+            let items = if has_wall { vec![item([0.0, 0.0, 2.5], 3.0)] } else { Vec::new() };
+            let models = vec![ball.clone()];
+            Frame { items, models, look: Some(look), ..Frame::new(camera.clone(), [0.0; 3]) }
+        };
+        let next = |has_wall, contact_shade| {
+            let draw = |skip_hidden| {
+                let frame = frame(has_wall, contact_shade, skip_hidden);
+                renderer.render_next(&frame, 160, 120).unwrap()
+            };
+            assert!(draw(true) == draw(false), "{has_wall} {contact_shade}");
+            clusters_drawn(&renderer)
+        };
+        // Nobody knows yet what is hidden.
+        let [all, missed] = next(true, false);
+        assert!(all > 8 && missed == 0, "{all} {missed}");
+        assert_eq!(next(true, false), [0, 0]);
+        // The wall goes away.
+        let [first, appeared] = next(false, false);
+        assert_eq!([first, appeared], [0, all]);
+        let [first, appeared] = next(false, false);
+        assert!(first > all / 3 && appeared == 0, "{first} {appeared} {all}");
+        // The depth of the contact shade is enough to know it in the same picture.
+        assert_eq!(next(true, true), [0, 0]);
+    }
 }
