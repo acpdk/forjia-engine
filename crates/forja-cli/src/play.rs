@@ -282,7 +282,7 @@ pub(crate) fn program_name() -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-fn platform_failure(error: PlatformError) -> Envelope {
+pub(crate) fn platform_failure(error: PlatformError) -> Envelope {
     Envelope::tool_missing(
         format!("the window or the devices are not available: {error}"),
         "Run it on a computer with a screen. Without one, use `run` and `capture`.",
