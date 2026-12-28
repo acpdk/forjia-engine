@@ -42,7 +42,7 @@ jobs:
   try1:
     runs-on: macos-26
     needs: [try0]
-    if: always() && needs.try0.outputs.started != 'yes'
+    if: ${{ !cancelled() && needs.try0.outputs.started != 'yes' }}
     timeout-minutes: 45
     outputs:
       started: ${{ steps.go.outputs.started }}
@@ -75,7 +75,7 @@ jobs:
   try2:
     runs-on: macos-26
     needs: [try0, try1]
-    if: always() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes'
+    if: ${{ !cancelled() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' }}
     timeout-minutes: 45
     outputs:
       started: ${{ steps.go.outputs.started }}
@@ -108,7 +108,7 @@ jobs:
   try3:
     runs-on: macos-26
     needs: [try0, try1, try2]
-    if: always() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes'
+    if: ${{ !cancelled() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes' }}
     timeout-minutes: 45
     outputs:
       started: ${{ steps.go.outputs.started }}
@@ -141,7 +141,7 @@ jobs:
   try4:
     runs-on: macos-26
     needs: [try0, try1, try2, try3]
-    if: always() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes' && needs.try3.outputs.started != 'yes'
+    if: ${{ !cancelled() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes' && needs.try3.outputs.started != 'yes' }}
     timeout-minutes: 45
     outputs:
       started: ${{ steps.go.outputs.started }}
@@ -174,7 +174,7 @@ jobs:
   try5:
     runs-on: macos-26
     needs: [try0, try1, try2, try3, try4]
-    if: always() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes' && needs.try3.outputs.started != 'yes' && needs.try4.outputs.started != 'yes'
+    if: ${{ !cancelled() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes' && needs.try3.outputs.started != 'yes' && needs.try4.outputs.started != 'yes' }}
     timeout-minutes: 45
     outputs:
       started: ${{ steps.go.outputs.started }}

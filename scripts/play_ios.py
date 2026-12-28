@@ -186,11 +186,14 @@ def play(phone, package, folder):
     """What went wrong, or nothing."""
     answer, errors = folder / "answer.json", folder / "errors.txt"
     fingers = Fingers(phone, make_fingers(package, folder))
+    game = None
     problem = "the game was not tried until the end"
     try:
         if not fingers.wait_for("ready", SECONDS_TO_PLAY):
             return "the test that moves the finger did not start"
-        simctl("launch", f"--stdout={answer}", f"--stderr={errors}", phone, GAME)
+        with answer.open("w") as output, errors.open("w") as error_output:
+            command = ["xcrun", "simctl", "launch", "--console", phone, GAME]
+            game = subprocess.Popen(command, stdout=output, stderr=error_output)
         drawn = watch(fingers, phone, folder)
         text = answer.read_text()
         print(text, drawn)
@@ -200,6 +203,10 @@ def play(phone, package, folder):
         return problem
     finally:
         fingers.process.kill()
+        if game:
+            game.kill()
+        import os  # TRY
+        os.system(f"xcrun simctl spawn {phone} log show --last 6m --style compact --predicate 'process == \"minimal\" OR eventMessage CONTAINS \"engine.forja.minimal\"' | tail -n 150 | cut -c1-300; ls -t ~/Library/Logs/DiagnosticReports | head; head -c 6000 ~/Library/Logs/DiagnosticReports/minimal*")  # TRY
         if problem:
             print("".join(fingers.lines[-150:]))
             print(errors.read_text() if errors.exists() else "the game wrote no errors")
