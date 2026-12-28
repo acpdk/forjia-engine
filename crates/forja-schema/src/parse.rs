@@ -573,6 +573,26 @@ mod tests {
     }
 
     #[test]
+    fn what_breaks_counts_once_for_each_piece_inside_another() {
+        let codes = |count: u16, gap: f32| {
+            let mut scene = scene();
+            scene["physics"] = json!({"space": "3d"});
+            let entity = |i: u16| {
+                json!({"id": format!("e{i}"), "position": [0, 0, f32::from(i) * gap],
+                       "size": [1, 1, 1], "color": [0, 0, 0], "breaks": {"pieces": 64},
+                       "physics": {"motion": "fixed"}})
+            };
+            scene["entities"] = (0..count).map(entity).collect();
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.iter().map(|found| found.code).collect::<Vec<_>>()
+        };
+        // 14 things make 91 pairs, each with 127 of its pieces.
+        assert_eq!(codes(14, 0.0), ["too_many_overlaps"]);
+        assert!(codes(12, 0.0).is_empty());
+        assert!(codes(150, 1.0).is_empty(), "they only touch");
+    }
+
+    #[test]
     fn the_tiles_that_collide_have_limits() {
         let codes = |side: usize, levels: usize, size: f32, motion: &str, things: &[f32]| {
             let mut scene = scene();

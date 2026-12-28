@@ -146,8 +146,8 @@ fn everything_breaks_the_same_way_every_time() {
             pieces(world).iter().map(|it| it.position).sum::<Vec3>().to_array().map(f32::to_bits)
         });
         let expected = match space {
-            Space::Flat => [0x42a1_ced6, 0x4222_5d92, 0x3298_becb],
-            Space::Full => [0x42e6_a1b5, 0x41b9_fcb6, 0x4125_7ddc],
+            Space::Flat => [0x4321_cf49, 0x4202_48c8, 0x336e_d3eb],
+            Space::Full => [0x4309_e44f, 0x41c7_be35, 0x41c9_4658],
         };
         assert_eq!(bits, expected, "the same on every system: {space:?} {bits:x?}");
     }
@@ -222,4 +222,73 @@ fn a_bounce_counts_twice_and_what_the_rules_move_does_not_break_what_is_fixed() 
     let door = cube("door", [-2.0, 0.0, 0.0], EntityPhysics::new(Motion::Kinematic));
     let scene = weightless(Space::Full, vec![window, door]);
     assert_eq!(at_the_end(&scene, SECOND, rule, |world| pieces(world).len()), 0);
+}
+
+#[test]
+fn in_2d_the_depth_only_changes_the_picture() {
+    let play = |depth: f32| {
+        let thing = cube("jar", [0.0, 2.0, 0.0], dynamic());
+        let thing = breakable(Entity { size: [0.05, 0.06, depth], ..thing }, Some(3.0));
+        at_the_end(&scene(Space::Flat, vec![floor(), thing]), SECOND, nothing, |world| {
+            let found = pieces(world);
+            assert!(found.len() > 5 && found.iter().all(|it| it.size.z == depth), "{depth}");
+            found.iter().map(|it| it.position).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(play(0.05), play(10.0));
+    assert_eq!(play(0.05), play(MAX_DYNAMIC_SIZE));
+}
+
+#[test]
+fn pieces_that_nothing_hits_stay_where_they_are() {
+    let rule = |world: &mut World<()>| {
+        world.break_apart("thing", None);
+    };
+    for space in SPACES {
+        for (shape, size) in [
+            (Shape::Box, [1.0; 3]),
+            (Shape::Box, [2.0, 2.0, 0.05]),
+            (Shape::Box, [12.0, 12.0, 0.01]),
+            (Shape::Ball, [1.0; 3]),
+        ] {
+            let thing = Entity { shape, size, ..cube("thing", [0.0; 3], fixed()) };
+            for seed in 0..10 {
+                let things = vec![breakable(thing.clone(), None)];
+                let scene = Scene { seed, ..weightless(space, things) };
+                let speeds = at_the_end(&scene, SECOND / 4, rule, |world| {
+                    pieces(world).iter().map(|it| it.velocity.length()).fold(0.0, f32::max)
+                });
+                assert!(speeds < 0.1, "{space:?} {shape:?} {size:?} {seed}: {speeds}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_jar_under_an_anvil_does_not_explode() {
+    let light = EntityPhysics { density: 100.0, ..dynamic() };
+    let jar = Entity { size: [0.3; 3], ..cube("jar", [0.0, 0.65, 0.0], light) };
+    let heavy = EntityPhysics { density: 7_800.0, ..dynamic() };
+    let anvil = cube("anvil", [0.0, 2.3, 0.0], heavy);
+    let scene = scene(Space::Full, vec![floor(), breakable(jar, Some(3.0)), anvil]);
+    let mut last = 0.0;
+    let mut thrown = None;
+    play(&scene, 2 * SECOND, nothing, |world| {
+        let speeds = pieces(world).iter().map(|it| it.velocity.length()).fold(0.0, f32::max);
+        if speeds > 0.0 && thrown.is_none() {
+            thrown = Some((last, speeds));
+        }
+        last = world.bodies["anvil"].velocity.length();
+    });
+    let (came, went) = thrown.unwrap();
+    assert!(came > 3.0 && went < came * 1.5, "the anvil came at {came} and a piece left at {went}");
+}
+
+#[test]
+fn what_rests_does_not_break_by_its_own_weight() {
+    let vase = breakable(cube("vase", [0.0, 0.5, 0.0], dynamic()), Some(0.2));
+    let scene = scene(Space::Full, vec![floor(), vase]);
+    let strong = ScenePhysics { gravity: [0.0, -60.0, 0.0], ..scene.physics.clone().unwrap() };
+    let scene = Scene { physics: Some(strong), ..scene };
+    assert_eq!(at_the_end(&scene, SECOND, nothing, |world| pieces(world).len()), 0);
 }

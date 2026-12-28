@@ -45,11 +45,7 @@ fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {
     }
 }
 
-/// Around the corners of a piece, measured from its centre.
-fn piece_collider(cell: &Cell) -> Option<ColliderBuilder> {
-    let middle = cell.middle()?;
-    let points: Vec<Vector> = cell.points().iter().map(|it| vector(*it - middle)).collect();
-    let hull = ColliderBuilder::convex_hull(&points)?;
-    // Rapier may flatten what is thousands of times wider than thick, and that weighs nothing.
-    (hull.shape.mass_properties(1.0).mass() * 2.0 > cell.volume()).then_some(hull)
+/// How much space a piece takes.
+fn space_of(cell: &Cell) -> f32 {
+    cell.volume()
 }

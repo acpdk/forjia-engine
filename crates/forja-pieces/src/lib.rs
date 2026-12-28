@@ -34,7 +34,8 @@ const ROUND_REACH: f32 = 0.985;
 pub struct Cut {
     /// The shape before it broke.
     pub shape: Shape,
-    /// Its full width, height and depth, in metres.
+    /// Its full width, height and depth, in metres. The depth of a flat box is any: see
+    /// [`Piece::scale`].
     pub size: Vec3,
     /// Whether every cut goes along z, for what only moves in x and y.
     pub is_flat: bool,
@@ -60,11 +61,14 @@ pub struct Piece {
 }
 
 impl Piece {
-    /// How large it is drawn, from 0 to 1: it shrinks before it is removed.
-    pub fn scale(&self) -> f32 {
+    /// How much larger or smaller than its cell it is drawn. It shrinks before it is removed, and a
+    /// piece of a flat box is as deep as `depth`.
+    pub fn scale(&self, depth: f32) -> Vec3 {
         /// Seconds that it takes.
         const SHRINKS: f32 = 0.5;
-        self.seconds_left.map_or(1.0, |left| (left / SHRINKS).clamp(0.0, 1.0))
+        let scale = self.seconds_left.map_or(1.0, |left| (left / SHRINKS).clamp(0.0, 1.0));
+        let is_flat_box = self.cut.is_flat && self.cut.shape == Shape::Box;
+        Vec3::new(1.0, 1.0, if is_flat_box { depth / self.cut.size.z } else { 1.0 }) * scale
     }
 }
 
@@ -95,7 +99,8 @@ impl Cut {
             }
         }
         let [low, high] = cell.bounds()?;
-        ((high - low).max_element() >= MIN_SOLID_SIZE && cell.middle().is_some()).then_some(cell)
+        let sides = if self.is_flat { (high - low).with_z(0.0) } else { high - low };
+        (sides.max_element() >= MIN_SOLID_SIZE && cell.middle().is_some()).then_some(cell)
     }
 
     /// The direction out of the whole at a corner of a piece, so that round shapes look round. At a
@@ -305,7 +310,7 @@ mod tests {
     #[test]
     fn a_piece_shrinks_only_at_its_end() {
         let piece = |seconds_left| {
-            Piece { cut: cut(Shape::Box, [1.0; 3], 2, 0), number: 0, seconds_left }.scale()
+            Piece { cut: cut(Shape::Box, [1.0; 3], 2, 0), number: 0, seconds_left }.scale(9.0).z
         };
         assert_eq!([None, Some(9.0), Some(0.25), Some(-1.0)].map(piece), [1.0, 1.0, 0.5, 0.0]);
     }

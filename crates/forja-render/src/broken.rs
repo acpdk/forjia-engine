@@ -96,7 +96,7 @@ impl Group<'_> {
             let Some(PlacedPiece { piece, item }) = self.pieces.get(&number) else {
                 return Mat4::ZERO;
             };
-            let (scale, turn) = (Vec3::splat(piece.scale()), Quat::from_array(item.rotation));
+            let (scale, turn) = (piece.scale(item.size[2]), Quat::from_array(item.rotation));
             let place = Mat4::from_scale_rotation_translation(scale, turn, item.position.into());
             place.mul_mat4(&Mat4::from_translation(-*middle))
         };

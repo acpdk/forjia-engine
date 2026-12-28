@@ -231,7 +231,7 @@ impl Scene {
             found.push(Diagnostic::new(
                 "too_many_overlaps",
                 "entities",
-                format!("more than {MAX_OVERLAPS} pairs of entities start inside each other, and each tile near an entity counts as a tenth"),
+                format!("more than {MAX_OVERLAPS} pairs of entities start inside each other, where a thing that breaks counts once for each piece and each tile near an entity as a tenth"),
                 "Leave space between the entities that collide, or use larger tiles.",
             ));
         }
@@ -261,6 +261,8 @@ struct Limits {
     low: [f32; 3],
     high: [f32; 3],
     is_fixed: bool,
+    /// How many things it is once broken.
+    pieces: usize,
     grid: Option<Grid>,
 }
 
@@ -293,8 +295,14 @@ impl Limits {
         is_below(&self.low, &other.high) && is_below(&other.low, &self.high)
     }
 
-    /// What a pair that shares space costs. With a map it depends on the tiles near the other one.
+    /// What a pair that shares space costs once it breaks. Each piece of one only reaches a few of
+    /// the other. With a map it also depends on the tiles near the other one.
     fn cost_with(&self, other: &Self) -> usize {
+        let more = self.pieces.saturating_add(other.pieces).saturating_sub(2);
+        self.cost_whole(other).saturating_add(more.saturating_mul(PAIR))
+    }
+
+    fn cost_whole(&self, other: &Self) -> usize {
         let Some(grid) = self.grid.as_ref().or(other.grid.as_ref()) else { return PAIR };
         let (highs, lows) = (self.high.iter().zip(other.high), self.low.iter().zip(other.low));
         let mut shared = [0.0; 3];
@@ -330,7 +338,8 @@ fn has_too_many_overlaps(scene: &Scene) -> bool {
 fn limits(entity: &Entity, scene: &Scene) -> Option<Limits> {
     /// Leaves out neighbours that only touch.
     const INSIDE: f32 = 0.49;
-    let is_fixed = entity.physics.as_ref()?.motion == Motion::Fixed;
+    let is_fixed = entity.physics.as_ref()?.motion == Motion::Fixed && entity.breaks.is_none();
+    let pieces = entity.breaks.as_ref().map_or(1, |breaks| breaks.pieces as usize);
     let [width, height, depth] = entity.size;
     let half = if entity.rotation == [0.0; 3] {
         entity.size.map(|side| side * INSIDE)
@@ -347,6 +356,7 @@ fn limits(entity: &Entity, scene: &Scene) -> Option<Limits> {
         low: [x - half_x, y - half_y, z - half_z],
         high: [x + half_x, y + half_y, z + half_z],
         is_fixed,
+        pieces,
         grid: map.map(|map| {
             let ((columns, rows), [width, height, _]) = (map.size(), map.tile_size(entity.size));
             Grid {

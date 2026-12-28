@@ -1,6 +1,6 @@
 use forja_physics::{Hit, Physics};
 use forja_pieces::{Cell, Cut, Piece};
-use forja_schema::{EntityPhysics, MIN_SOLID_SIZE, Motion};
+use forja_schema::{EntityPhysics, MIN_SOLID_SIZE, Motion, Shape};
 use glam::Vec3;
 use rand_core::Rng;
 use serde::Serialize;
@@ -30,7 +30,7 @@ impl<S: Serialize> World<S> {
             if physics.is_flat() {
                 hit.point.z = body.position.z;
             }
-            (hit.push.length() >= speed).then(|| (id.clone(), hit))
+            (hit.strength >= speed).then(|| (id.clone(), hit))
         });
         for (id, hit) in hits.collect::<Vec<_>>() {
             self.break_by(&id, Some(hit.point), Some(&hit));
@@ -60,10 +60,16 @@ impl<S: Serialize> World<S> {
             // It hit something that nothing moves, which now gives way.
             by.velocity += hit.push;
         }
+        let is_flat = self.physics.as_ref().is_some_and(Physics::is_flat);
+        let mut size = whole.size;
+        if is_flat && whole.shape == Shape::Box {
+            // The depth only changes the picture, so the cuts do not know it.
+            size.z = size.x.min(size.y);
+        }
         let cut = Cut {
             shape: whole.shape,
-            size: whole.size,
-            is_flat: self.physics.as_ref().is_some_and(Physics::is_flat),
+            size,
+            is_flat,
             pieces: breaks.pieces,
             seed: self.random.next_u32(),
             hit: point
@@ -95,12 +101,16 @@ fn piece_of(whole: &Body, piece: Piece, cell: &Cell, hit: Option<&Hit>) -> Optio
     let [low, high] = cell.bounds()?;
     let offset = whole.rotation * cell.middle()?;
     let position = whole.position + offset;
+    let mut size = (high - low).max(Vec3::splat(MIN_SOLID_SIZE));
+    if piece.cut.is_flat && whole.shape == Shape::Box {
+        size.z = whole.size.z;
+    }
     let mut velocity = whole.velocity + whole.spin.cross(offset);
     if let Some(hit) = hit {
         // The physics already gave the push to what is free.
         velocity += if is_free(whole) { Vec3::ZERO } else { hit.push };
         let away = (position - hit.point).normalize_or_zero();
-        velocity += away * hit.push.length() * THROWN;
+        velocity += away * hit.push.length().min(hit.speed) * THROWN;
     }
     let physics = whole.physics.as_ref().map(|it| EntityPhysics {
         motion: Motion::Dynamic,
@@ -112,7 +122,7 @@ fn piece_of(whole: &Body, piece: Piece, cell: &Cell, hit: Option<&Hit>) -> Optio
     Some(Body {
         position,
         rotation: whole.rotation,
-        size: (high - low).max(Vec3::splat(MIN_SOLID_SIZE)),
+        size,
         color: whole.color,
         velocity,
         spin: whole.spin,

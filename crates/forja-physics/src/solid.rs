@@ -59,6 +59,11 @@ pub struct Hit {
     /// How much it changed the velocity of the solid, or would have if nothing held it, in metres
     /// per second.
     pub push: Vec3,
+    /// How long `push` is, without what only holds the weight of the solid.
+    pub strength: f32,
+    /// How fast both came to each other, in metres per second. Something light between two others
+    /// gets a push that is much larger.
+    pub speed: f32,
 }
 
 /// Largest number an entity may have, far beyond any level and small enough to be squared.

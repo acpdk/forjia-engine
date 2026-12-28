@@ -56,9 +56,7 @@ fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {
     }
 }
 
-/// Around the corners of a piece, measured from its centre.
-fn piece_collider(cell: &Cell) -> Option<ColliderBuilder> {
-    let middle = cell.middle()?;
-    let points: Vec<Vector> = cell.points().iter().map(|it| vector(*it - middle)).collect();
-    ColliderBuilder::convex_hull(&points)
+/// How much space a piece takes, seen along z.
+fn space_of(cell: &Cell) -> f32 {
+    cell.bounds().map_or(0.0, |[low, high]| cell.volume() / (high.z - low.z))
 }

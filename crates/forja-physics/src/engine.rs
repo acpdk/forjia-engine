@@ -15,7 +15,7 @@ use super::rapier::{
     PhysicsWorld, Pose, QueryFilter, Real, RigidBody, RigidBodyBuilder, RigidBodyHandle,
     RigidBodySet, SoftBodySet, SoftBodyTearEvent, Vector,
 };
-use super::{collider, moved, piece_collider, rapier, rotation, spin, spun, turned, vector};
+use super::{collider, moved, rapier, rotation, space_of, spin, spun, turned, vector};
 use crate::tiles::Tiles;
 use crate::{Hit, Ray, RayHit, Solid};
 
@@ -43,6 +43,8 @@ struct Member {
     map: Option<String>,
     size: Vec3,
     settings: EntityPhysics,
+    /// Before the last step.
+    velocity: Vec3,
 }
 
 impl Engine {
@@ -77,6 +79,9 @@ impl Engine {
                 remade.extend(self.touching(solid.id).into_iter().map(|it| pair(it, solid.id)));
             }
             self.follow(solid);
+            if let Some(member) = self.members.get_mut(solid.id) {
+                member.velocity = *solid.velocity;
+            }
         }
         if self.members.len() > solids.len() {
             self.forget_all_but(solids);
@@ -126,15 +131,22 @@ impl Engine {
         }
         let own = member.collider;
         let hits = self.world.narrow_phase.contact_pairs_with(own);
-        let hits = hits.filter_map(|pair| self.hit_of(pair, own));
-        hits.max_by(|a, b| a.push.length().total_cmp(&b.push.length()))
+        let hits = hits.filter_map(|pair| self.hit_of(pair, own, member.velocity));
+        let mut hit = hits.max_by(|a, b| a.push.length().total_cmp(&b.push.length()))?;
+        if body.is_dynamic() {
+            // What rests is held up by a push in every step.
+            let weight = self.world.gravity.length() * self.world.integration_parameters.dt;
+            hit.strength = (hit.strength - weight).max(0.0);
+        }
+        Some(hit)
     }
 
     /// What `pair` did to one of its two solids.
-    fn hit_of(&self, pair: &ContactPair, own: ColliderHandle) -> Option<Hit> {
+    fn hit_of(&self, pair: &ContactPair, own: ColliderHandle, velocity: Vec3) -> Option<Hit> {
         let is_first = pair.collider1 == own;
         let other = if is_first { pair.collider2 } else { pair.collider1 };
         let by = self.name_of(other)?;
+        let speed = velocity.distance(self.members.get(by)?.velocity);
         let (own, other) = (self.world.colliders.get(own)?, self.world.colliders.get(other)?);
         let contacts = pair.manifolds().iter().flat_map(|manifold| &manifold.points);
         let zero = Vec3::ZERO;
@@ -157,7 +169,8 @@ impl Engine {
         let shared = if is_held(own) { other.mass() } else { 0.0 };
         let push = impulse / (own.mass() + shared);
         let point = own.position().transform_point(vector(sum / whole));
-        Some(Hit { by: by.to_string(), point: moved(zero, point), push })
+        let (by, point, strength) = (by.to_string(), moved(zero, point), push.length());
+        Some(Hit { by, point, push, strength, speed })
     }
 
     pub(crate) fn began_touching(&self) -> &[(String, String)] {
@@ -299,6 +312,7 @@ impl Engine {
             map: solid.map.map(str::to_string),
             size: solid.size,
             settings: settings.clone(),
+            velocity: *solid.velocity,
         };
         self.members.insert(solid.id.to_string(), member);
     }
@@ -382,6 +396,22 @@ impl Member {
             && self.size == solid.size
             && self.settings == *solid.settings
     }
+}
+
+/// Around the corners of a piece, measured from its centre. Nothing when Rapier cannot follow its
+/// shape, such as a sheet thousands of times wider than thick.
+fn piece_collider(cell: &Cell) -> Option<ColliderBuilder> {
+    /// Rapier pushes apart what touches exactly, as the pieces do before they move.
+    const LOOSE: f32 = 0.999;
+    let middle = cell.middle()?;
+    let points = cell.points().into_iter().map(|it| vector((it - middle) * LOOSE));
+    let points: Vec<Vector> = points.collect();
+    let first = points.first()?;
+    if points.iter().all(|it| it == first) {
+        return None;
+    }
+    let hull = ColliderBuilder::convex_hull(&points)?;
+    (hull.shape.mass_properties(1.0).mass() * 2.0 > space_of(cell)).then_some(hull)
 }
 
 /// What decides the shape of a piece.
