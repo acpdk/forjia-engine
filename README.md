@@ -63,7 +63,7 @@ bot   {"quit": true}
 - Game time only passes in those steps: `frames` of `--fps`, or `frame_dt` seconds. `+x` and `-x` are the
   two sides of the axis `x`.
 - **`state` needs no code.** It has `game.state` (`playing`, `won` or `lost`), `level.complete` (won),
-  `player.dead` (lost), the place and the `values` of the entity `player`, and every field of the
+  `level.name` (nothing in the first scene), `player.dead` (lost), the place and the `values` of the entity `player`, and every field of the
   `State` of the rules. A field inside another one goes with a dot, so `ui: Ui { screen }` is
   `ui.screen`. The fields of `State` win over the others: give it a `player: Player { dead }` when a
   player who dies can go on.
@@ -436,6 +436,27 @@ An entity may carry what only the rules understand, such as its health. The engi
   with `entity.values.get("health").and_then(Value::as_number)`.
 - Limits: 64 for each entity, texts of 256 letters, and numbers up to 2^53 - 1. They
   are those of a scene: the rules may go beyond them.
+
+## Levels
+
+Each level is a scene. A scene names the ones that the rules can go to from it, which are files beside it:
+
+```json
+"levels": ["cave", "tower"]
+```
+
+- `world.enter("cave")` goes to `cave.json` when the tick ends. Everything is then as in that scene, except
+  the state of the game, the count of ticks, the random sequence and the events. What its scene says that
+  starts at a tick starts counting then.
+- `Game::enter` prepares the new level. It sees the entities of the one before, to bring what goes on, such
+  as the health of the player. What touches is found after it, so in it nothing touches and no ray hits.
+- `world.level()` is the level entered last. Answers have it as `level`, and each change is an event
+  `level_entered`, which can have a sound.
+- The commands take the first scene, and read and check every level that it leads to. One input log goes
+  through all of them, and `check`, `verify`, `capture` and saved games work in any. To try one level alone,
+  give its own file.
+- A name that the scene does not have in `levels` ends the game with an error.
+- Limits: 100 levels, and 64 MiB of their files together.
 
 ## Saved games
 

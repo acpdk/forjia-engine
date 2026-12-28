@@ -18,11 +18,15 @@ struct Bot {
 
 impl Bot {
     fn start(options: &[&str]) -> Self {
+        Self::start_in(SCENE, options)
+    }
+
+    fn start_in(scene: &str, options: &[&str]) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("{}:secret", listener.local_addr().unwrap());
         let game = Command::new(env!("CARGO_BIN_EXE_minimal"))
             .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["bot", SCENE, "--address", &address])
+            .args(["bot", scene, "--address", &address])
             .args(options)
             .stdout(Stdio::piped())
             .spawn()
@@ -130,6 +134,45 @@ fn a_bot_plays_step_by_step_and_its_input_log_plays_the_same() {
     for file in [picture, same, inputs.into()] {
         std::fs::remove_file(file).unwrap();
     }
+}
+
+#[test]
+fn a_bot_goes_on_in_the_next_level_and_sees_it() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bot-levels");
+    std::fs::create_dir_all(folder.join("models")).unwrap();
+    let scenes = concat!(env!("CARGO_MANIFEST_DIR"), "/scenes");
+    for file in ["arena.json", "models/coin.glb"] {
+        std::fs::copy(format!("{scenes}/{file}"), folder.join(file)).unwrap();
+    }
+    // Its only coin is where the player starts, and nothing of it is drawn as a model.
+    let mut first: Value =
+        serde_json::from_slice(&std::fs::read(folder.join("arena.json")).unwrap()).unwrap();
+    first["levels"] = json!(["arena"]);
+    first["models"] = json!({});
+    let entities = first["entities"].as_array_mut().unwrap();
+    entities.retain(|it| it["id"] == "coin_1" || !it["id"].as_str().unwrap().starts_with("coin"));
+    let place = entities.iter().find(|it| it["id"] == "player").unwrap()["position"].clone();
+    let coin = entities.iter_mut().find(|it| it["id"] == "coin_1").unwrap();
+    (coin["position"], coin["model"]) = (place, Value::Null);
+    let path = folder.join("first.json");
+    std::fs::write(&path, first.to_string()).unwrap();
+
+    let mut bot = Bot::start_in(path.to_str().unwrap(), &["--width", "64", "--height", "64"]);
+    let mut look = |frames: u32, name: &str| {
+        let picture = folder.join(name);
+        let answer = bot.step(&json!({"tick": 1, "frames": frames, "capture": picture}));
+        assert_eq!(answer["captured"], json!(picture));
+        (answer["state"]["level.name"].clone(), std::fs::read(picture).unwrap())
+    };
+    let (level, before) = look(0, "before.png");
+    assert_eq!(level, Value::Null);
+    let (level, after) = look(2, "after.png");
+    assert_eq!(level, "arena");
+    assert!(before != after);
+    bot.send(&json!({"quit": true}));
+    let (code, played) = bot.finish();
+    assert_eq!((code, &played["warnings"]), (0, &json!([])), "{played}");
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]

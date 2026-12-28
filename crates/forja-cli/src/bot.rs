@@ -16,13 +16,13 @@ use std::str::FromStr;
 use clap::Args;
 use forja_core::{Game, Input, Simulation, Status, World, controls_of};
 use forja_render::Renderer;
-use forja_schema::{InputFrame, MAX_AXIS, Scene};
+use forja_schema::{InputFrame, MAX_AXIS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::art::load_art;
 use crate::envelope::Envelope;
-use crate::files::{check_output_path, read_scene, write_png, write_text};
+use crate::files::{check_output_path, write_png, write_text};
+use crate::levels::LevelFiles;
 use crate::report::{
     describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
 };
@@ -101,11 +101,11 @@ pub(crate) fn bot<G: Game>(game: &G, options: &BotOptions) -> Result<Envelope, E
     if let Some(path) = &options.save_inputs {
         check_output_path(path, "json")?;
     }
-    let scene = read_scene(game, &options.scene)?;
+    let levels = LevelFiles::read(game, &options.scene)?;
     let mut table = Table {
         heard: options.sounds.as_deref().map(Heard::open).transpose()?,
-        simulation: Simulation::new(game, &scene),
-        scene: &scene,
+        simulation: Simulation::new(game, levels.levels()),
+        levels: &levels,
         options,
         seconds: 0.0,
         ticks: 0,
@@ -184,7 +184,7 @@ fn lost(reason: &dyn std::fmt::Display) -> Envelope {
 /// The game and what the bot has done in it.
 struct Table<'a, G: Game> {
     simulation: Simulation<'a, G>,
-    scene: &'a Scene,
+    levels: &'a LevelFiles,
     options: &'a BotOptions,
     /// Time of the bot. It goes on when the game has ended, so that a bot that waits can give up.
     seconds: f64,
@@ -192,7 +192,8 @@ struct Table<'a, G: Game> {
     ticks: u64,
     heard: Option<Heard>,
     recorder: Recorder,
-    renderer: Option<Renderer>,
+    /// With the art of a level.
+    renderer: Option<(Renderer, Option<String>)>,
     warnings: Vec<String>,
 }
 
@@ -254,13 +255,17 @@ impl<G: Game> Table<'_, G> {
 
     fn draw(&mut self, path: &Path) -> Result<(), Envelope> {
         check_output_path(path, "png")?;
+        let level = self.simulation.world().level();
         let renderer = match &mut self.renderer {
-            Some(renderer) => renderer,
-            empty => {
-                let art = load_art(&self.options.scene, self.scene)?;
-                let mut renderer = Renderer::new().map_err(render_failure)?;
+            Some((renderer, loaded)) if loaded.as_deref() == level => renderer,
+            other => {
+                let art = self.levels.load_art(level)?;
+                let mut renderer = match other.take() {
+                    Some((renderer, _)) => renderer,
+                    None => Renderer::new().map_err(render_failure)?,
+                };
                 renderer.load(&art).map_err(render_failure)?;
-                empty.insert(renderer)
+                &mut other.insert((renderer, level.map(str::to_string))).0
             }
         };
         let frame = frame_of::<G>(self.simulation.world());
@@ -278,7 +283,7 @@ impl<G: Game> Table<'_, G> {
             let log = self.recorder.finish(world.tick());
             let mistakes = log.validate(&controls_of::<G>());
             // A log that no command would read is no use to anybody.
-            match mistakes.first().or(log.check_work(self.scene).as_ref()) {
+            match mistakes.first().or(self.levels.check_work(&log).as_ref()) {
                 Some(found) => {
                     warnings.push(format!("what the bot did was not saved: {}", found.message));
                 }
@@ -336,6 +341,7 @@ fn state_of<S: Serialize>(
     let mut note = |name: &str, value: Value| found.insert(name.to_string(), value);
     note("game.state", json!(status));
     note("level.complete", json!(status == Status::Won));
+    note("level.name", json!(world.level()));
     note("player.dead", json!(status == Status::Lost));
     if let Some(body) = world.bodies.get(player) {
         note("player.position", json!(body.position));
