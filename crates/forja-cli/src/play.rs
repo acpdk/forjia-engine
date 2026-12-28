@@ -114,6 +114,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     drop(art);
     let screen = Screen::start(renderer, window);
     let mut simulation = Simulation::new(game, &scene);
+    platform.show_window().map_err(platform_failure)?;
     let pauses = run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options);
     platform.feel(&Forces::default());
     let drawn = screen.finish();
