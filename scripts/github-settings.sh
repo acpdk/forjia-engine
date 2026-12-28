@@ -47,8 +47,24 @@ gh api -X PUT "repos/$REPO/actions/permissions/fork-pr-contributor-approval" --s
     -f approval_policy=all_external_contributors \
     || say "skipped approval for outside contributors: see the error above"
 
-say "ruleset for main: pull requests only, linear history, ci-fast and ci-full required"
-ruleset_json=$(cat <<'JSON'
+# GitHub only offers the merge queue to organizations. It tests each group of changes on top of
+# main, Windows included, so a branch no longer has to be up to date.
+if [ "$(gh api "repos/$REPO" --jq .owner.type)" = Organization ]; then
+    say "ruleset for main: merge queue, linear history, ci-fast, ci-full and ci-platforms required"
+    strict=false
+    platforms=',
+        {"context": "ci-platforms", "integration_id": 15368}'
+    queue=',
+    {"type": "merge_queue", "parameters": {
+      "merge_method": "SQUASH", "grouping_strategy": "ALLGREEN",
+      "min_entries_to_merge": 1, "min_entries_to_merge_wait_minutes": 0,
+      "max_entries_to_merge": 5, "max_entries_to_build": 3,
+      "check_response_timeout_minutes": 120}}'
+else
+    say "ruleset for main: pull requests only, linear history, ci-fast and ci-full required"
+    strict=true platforms='' queue=''
+fi
+ruleset_json=$(cat <<JSON
 {
   "name": "main",
   "target": "branch",
@@ -67,10 +83,10 @@ ruleset_json=$(cat <<'JSON'
       "required_review_thread_resolution": true,
       "allowed_merge_methods": ["squash"]}},
     {"type": "required_status_checks", "parameters": {
-      "strict_required_status_checks_policy": true,
+      "strict_required_status_checks_policy": $strict,
       "required_status_checks": [
         {"context": "ci-fast", "integration_id": 15368},
-        {"context": "ci-full", "integration_id": 15368}]}}
+        {"context": "ci-full", "integration_id": 15368}$platforms]}}$queue
   ]
 }
 JSON

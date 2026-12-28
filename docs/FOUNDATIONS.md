@@ -46,7 +46,8 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, and the example played on an emulated Android | `ci-platforms` | The same game on every system |
 
 On a pull request `ci-platforms` leaves out Windows and macOS, which run on `main` after each merge.
-Compiled libraries are cached: only runs outside pull requests save them.
+A merge queue runs Windows before it.
+Compiled libraries are cached: only runs on `main` or started by hand save them.
 
 `sh scripts/ci.sh` runs the same steps locally, except the sign-off, the age of
 the crates and the tests of `.github/scripts`.
@@ -61,5 +62,6 @@ split above 500. CI refuses a code file over 1,500 lines.
 The settings are those of `scripts/github-settings.sh`. An administrator runs it once, and again
 after changing it. With them `main` takes changes only through pull requests, squash-merged with
 linear history, after `ci-fast` and `ci-full` pass on a branch that is up to date, and nobody can
-bypass that. Dependabot, secret scanning with push protection, private vulnerability reports and
-CodeQL are on, and workflows from outside contributors wait for approval.
+bypass that. If the repository belongs to an organization, `main` has a merge queue instead: it tests
+up to five changes together on top of `main`, also with `ci-platforms`, and merges them by itself. Dependabot, secret scanning with push
+protection, private vulnerability reports and CodeQL are on, and workflows from outside contributors wait for approval.

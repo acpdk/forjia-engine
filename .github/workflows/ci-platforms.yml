@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -20,8 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows takes 21 minutes and GitHub lends few Macs, so both run once a change is on main.
-        system: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || '["windows-2025", "macos-15", "ubuntu-24.04-arm"]') }}
+        # A pull request leaves out Windows, which takes 21 minutes, and the merge queue runs it.
+        # GitHub sometimes has no Mac to lend, which would stop the queue, so it only runs on main.
+        system: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || github.event_name == 'merge_group' && '["windows-2025", "ubuntu-24.04-arm"]' || '["windows-2025", "macos-15", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.system }}
     timeout-minutes: 45
     defaults:
@@ -34,13 +36,13 @@ jobs:
       - name: Packages for SDL and a software graphics driver
         if: runner.os == 'Linux'
         run: sudo sh scripts/install-linux-packages.sh
-      # Pull requests read what main compiled and save nothing, so none can change what others run.
+      # Pull requests and the merge queue read what main compiled and save nothing, so none can change what others run.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # rust-cache does not look at these files, and SDL is built with the packages it finds.
           prefix-key: v0-rust-${{ hashFiles('Cargo.toml', 'scripts/ci.sh', 'scripts/install-linux-packages.sh') }}
           shared-key: native
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
       - name: Same as `sh scripts/ci.sh native`
         run: sh scripts/ci.sh native
   cross:
@@ -55,7 +57,7 @@ jobs:
         with:
           prefix-key: v0-rust-${{ hashFiles('Cargo.toml', 'scripts/ci.sh', 'scripts/install-linux-packages.sh') }}
           shared-key: cross
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
       - name: Same as `sh scripts/ci.sh cross`
         run: sh scripts/ci.sh cross
   android:
@@ -72,7 +74,7 @@ jobs:
         with:
           prefix-key: v0-rust-${{ hashFiles('Cargo.toml', 'scripts/ci.sh', 'scripts/install-linux-packages.sh') }}
           shared-key: android
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
       - name: Let the emulator use the processor directly
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
@@ -93,3 +95,14 @@ jobs:
         run: sh scripts/ci.sh android
       - if: failure()
         run: tail -n 100 "$RUNNER_TEMP/emulator.log"
+  # The one check of this workflow that main requires.
+  ci-platforms:
+    name: ci-platforms
+    if: always()
+    needs: [native, cross, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULTS" = "success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
