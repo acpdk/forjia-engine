@@ -707,6 +707,9 @@ mod tests {
             (&found["code"], &found["path"]),
             (&json!("missing_letter"), &json!("menus.start.entries[1].text"))
         );
+        let titled = menu("+").replace("\"entries\"", "\"title\": \"h\", \"entries\"");
+        let found = answer(&Opener, &titled, &files, &["check"]).json;
+        assert_eq!(found["data"]["diagnostics"][0]["path"], "menus.start.title");
         let found = answer(&Slider, &menu("+"), &files, &["check"]).json;
         assert_eq!(found["data"]["diagnostics"][0]["code"], "menus_without_controls");
     }

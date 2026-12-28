@@ -58,7 +58,7 @@ fn check_labels(bindings: &Bindings, fonts: &BTreeMap<String, Font>) -> Vec<Diag
     let mistakes = labels.filter_map(|(name, label)| {
         let at = format!("touch.{name}.label");
         match fonts.get(&label.font) {
-            Some(font) => find_missing(font, (&at, &label.font, &label.text)),
+            Some(font) => find_missing(font, (&format!("{at}.text"), &label.font, &label.text)),
             None => Some(Diagnostic::new(
                 "unknown_font",
                 format!("{at}.font"),
