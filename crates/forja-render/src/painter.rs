@@ -19,6 +19,7 @@ use crate::labels::{self, Labels};
 use crate::lamp_shadows::LampShadow;
 use crate::letters::Letters;
 use crate::mirrors::{Mirrors, Surfaces};
+use crate::mistakes::Watch;
 use crate::models::Models;
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
@@ -56,7 +57,6 @@ pub(crate) const MOVES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) struct Painter {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pub(crate) adapter: wgpu::Adapter,
     views: Views,
     sky: SkyPainter,
     /// Made when a scene first has a lit fog, because it takes a while.
@@ -150,7 +150,12 @@ impl Painter {
             ..Default::default()
         };
         let found = instance.request_adapter(&options).await;
-        found.map_err(|error| RenderError::NoAdapter(error.to_string()))
+        found.map_err(|error| {
+            // wgpu would list every system that a browser is not.
+            let is_page = cfg!(target_arch = "wasm32");
+            let reason = "this browser has no WebGPU, or not for this graphics card";
+            RenderError::NoAdapter(if is_page { reason.to_string() } else { error.to_string() })
+        })
     }
 
     /// Opens the device and prepares everything it draws with, which may take seconds.
@@ -168,7 +173,9 @@ impl Painter {
             ..Default::default()
         };
         let (device, queue) = adapter.request_device(&descriptor).await.map_err(gpu)?;
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        #[cfg(target_arch = "wasm32")]
+        crate::mistakes::keep(&device);
+        let watch = Watch::start(&device, wgpu::ErrorFilter::Validation);
         let views = Views::new(&device);
         let sky = SkyPainter::new(&device, &views);
         let items = Items::new(&device, &views);
@@ -184,11 +191,10 @@ impl Painter {
         let texts = Texts::new(&device, COLOR);
         let emptier = Emptier::new(&device);
         let steady = Steady::new(&device);
-        scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
+        watch.end()?;
         Ok(Self {
             device,
             queue,
-            adapter,
             views,
             sky,
             volume: OnceCell::new(),
@@ -222,20 +228,21 @@ impl Painter {
 
     /// Prepares what the next frames name, instead of what there was.
     pub(crate) fn load(&mut self, art: &Art) -> Result<(), RenderError> {
-        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
+        let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
         self.steady.forget();
-        let result = self.models.load(&self.device, &self.queue, &art.models);
+        let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(&self.device, &self.queue, art);
         self.letters.load(&art.fonts);
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
-        let mistake = pollster::block_on(scope.pop());
-        let mistake = mistake.or(pollster::block_on(memory.pop()));
-        mistake.map_or(result, |error| Err(gpu(error)))
+        // Both end, the last one that started first.
+        let mistakes = [watch.end(), memory.end()];
+        mistakes.into_iter().collect::<Result<(), _>>()?;
+        result
     }
 
     /// Draws every shadow and reflection again in the next picture, even if nothing moved.
@@ -256,14 +263,14 @@ impl Painter {
         self.slots.forget();
     }
 
-    /// The result of a picture, or the error in `scope`. After either error nobody knows what is
+    /// The result of a picture, or the mistake in `watch`. After either error nobody knows what is
     /// in what is kept.
     pub(crate) fn end<T>(
         &self,
-        scope: wgpu::ErrorScopeGuard,
+        watch: Watch,
         result: Result<T, RenderError>,
     ) -> Result<T, RenderError> {
-        let result = pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)));
+        let result = watch.end().and(result);
         if result.is_err() {
             self.forget_all();
             self.steady.forget();
@@ -347,9 +354,10 @@ impl Painter {
         let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
         let aspect = width as f32 / height as f32;
         let matrix = view_projection(&camera, aspect);
+        let broken = self.models.broken_in(&self.device, &self.queue, frame);
         let things = Things {
             items: Items::prepare(&self.device, &shapes, past),
-            models: self.models.prepare(&self.device, frame, past, cull),
+            models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
                 self.models.carry(frame, cloth.on.as_ref())
             }),
@@ -426,6 +434,7 @@ impl Painter {
             let soft = things.cloths.points.into_iter().chain(things.hairs.points);
             self.steady.remember(Past::new(frame, things.models.poses, soft, matrix));
         }
+        self.models.keep_broken(broken);
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
         self.finish.apply(
             &self.device,
@@ -447,7 +456,9 @@ impl Painter {
             return None;
         }
         let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
-        let things = shapes.iter().map(Thing::of_shape).chain(self.models.things(frame)).collect();
+        let shapes = shapes.iter().copied().chain(frame.boxes_of_pieces());
+        let shapes = shapes.map(|item| Thing::of_shape(&item));
+        let things = shapes.chain(self.models.things(frame)).collect();
         let things = (things, self.models.fields(&self.device));
         Some(world.light((&self.device, &self.queue), encoder, &self.views, frame, things))
     }

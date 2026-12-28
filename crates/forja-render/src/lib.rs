@@ -7,6 +7,7 @@ mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
 mod ball_for_tests;
+mod broken;
 mod cloths;
 mod clusters;
 mod contact;
@@ -33,11 +34,13 @@ mod marks;
 mod material;
 mod mipmaps;
 mod mirrors;
+mod mistakes;
 mod models;
 mod painter;
 mod palette;
 mod particles;
 mod past;
+#[cfg(not(target_arch = "wasm32"))]
 mod picture;
 mod pyramid;
 mod reflections;
@@ -60,11 +63,12 @@ mod window;
 mod world;
 
 pub use art::{Art, SheetArt};
-pub use error::RenderError;
+pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
-    PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke,
-    PlacedSprite, PlacedWater,
+    PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece,
+    PlacedSmoke, PlacedSprite, PlacedWater,
 };
-pub use picture::{MAX_IMAGE_SIDE, Renderer};
+#[cfg(not(target_arch = "wasm32"))]
+pub use picture::Renderer;
 pub use window::WindowRenderer;

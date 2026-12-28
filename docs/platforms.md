@@ -11,7 +11,7 @@ card. These rules decide what `forja-render` may use. Every change to it follows
   the sides, which depends on the shape of the screen. A slow device never turns an effect off. Rules
   can lower the resolution (`look.resolution`); lowering it by itself is not done yet ([debt](debt.md) E34).
 - **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
-  needs a small tolerance. No test makes it yet (E2).
+  needs a small tolerance. Only `scripts/check_web.py` makes one, between Linux and Chrome (E2).
 
 ## Two graphics levels
 
@@ -60,6 +60,7 @@ Windows x86-64 and macOS ARM64 run on `main` after each merge, not on pull reque
 | macOS x86-64 | Metal | Code checked |
 | Android ARM64, from Android 9 | Vulkan with the default limits of WebGPU, which leaves out some older phones | Code checked; the example is packaged and played on an emulated phone with an x86-64 processor |
 | iOS ARM64, from iOS 15 | Metal | The example is packaged for real phones, and played on a simulated iPhone |
+| Browsers with WebGPU | WebGPU | The examples give the same answer as on Linux, and the minimal one is played in Chrome with keys, a finger and sound, with a software driver; its picture is compared with that of Linux |
 | Consoles | One for each console | Nothing |
 
 A game puts buttons and sticks on a touch screen in its bindings file, measured from the corners so

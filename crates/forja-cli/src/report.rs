@@ -1,13 +1,15 @@
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
     Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedEffect, PlacedHair, PlacedHole, PlacedLabel,
-    PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite, PlacedWater, RenderError,
+    PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite, PlacedWater,
+    RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
+use crate::menu::lines_of;
 
 const EVENTS_SHOWN: usize = 50;
 const LOOPS_SHOWN: usize = 50;
@@ -27,7 +29,8 @@ pub(crate) fn describe<S: Serialize>(
         shown.iter().map(|id| (id.clone(), entity(world, id))).collect();
     Ok(json!({
         "status": status,
-        "tick": world.tick(),
+        "tick": world.ticks_played(),
+        "menu": world.open_menu_entry().map(|(name, entry)| describe_menu(world, name, entry)),
         "level": world.level(),
         "hash": format!("{hash:016x}"),
         "state": state,
@@ -38,6 +41,13 @@ pub(crate) fn describe<S: Serialize>(
         "events_total": world.events_total(),
         "entities": entities,
     }))
+}
+
+/// The menu that is open, to choose in it without a picture.
+pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Value {
+    let entries = world.menus.get(name).map(|menu| &menu.entries);
+    let names: Vec<_> = entries.into_iter().flatten().map(|entry| &entry.name).collect();
+    json!({ "name": name, "chosen": names.get(entry), "entries": names })
 }
 
 /// An entity as the rules see it. One of cloth or hair also says how that is.
@@ -66,6 +76,11 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
     frame.texts = world.texts.values().cloned().collect();
+    if let Some((name, entry)) = world.open_menu_entry() {
+        frame
+            .texts
+            .extend(world.menus.get(name).map(|menu| lines_of(menu, entry)).unwrap_or_default());
+    }
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
     frame.smokes = world.smoke_clouds().map(placed_smoke).collect();
     let holes = world.smoke_holes();
@@ -119,6 +134,8 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         if let Some(model) = body.model.clone() {
             let (animation, expression) = (body.animation.clone(), body.expression.clone());
             frame.models.push(PlacedModel { model, animation, expression, item });
+        } else if let Some(piece) = body.piece {
+            frame.pieces.push(PlacedPiece { piece, item });
         } else if let Some(sprite) = body.sprite.clone() {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {
@@ -166,7 +183,11 @@ pub(crate) fn render_failure(error: RenderError) -> Envelope {
     match error {
         RenderError::NoAdapter(_) => Envelope::tool_missing(
             summary,
-            "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers.",
+            if cfg!(target_arch = "wasm32") {
+                "Update the browser or use another one, and open the page with https or from localhost."
+            } else {
+                "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers."
+            },
         ),
         RenderError::BadSize(..)
         | RenderError::TooMuch

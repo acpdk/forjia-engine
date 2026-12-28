@@ -5,6 +5,7 @@
 
 mod air;
 mod bindings;
+mod breaks;
 mod cloth;
 mod diagnostic;
 mod effects;
@@ -13,6 +14,7 @@ mod hair;
 mod input;
 mod lamp;
 mod levels;
+mod menu;
 mod movement;
 mod parse;
 mod physics;
@@ -33,6 +35,9 @@ mod water;
 
 pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
+pub use breaks::{
+    Breaks, MAX_HIT_SPEED, MAX_PIECE_SECONDS, MAX_PIECES, MAX_SCENE_PIECES, MIN_HIT_SPEED,
+};
 pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES};
@@ -44,6 +49,7 @@ pub use input::{
 };
 pub use lamp::Lamp;
 pub use levels::MAX_LEVELS;
+pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use parse::{
     MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,

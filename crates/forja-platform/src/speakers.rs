@@ -4,9 +4,9 @@ use sdl3::AudioSubsystem;
 use sdl3::audio::{
     AudioCallback, AudioDevice, AudioFormat, AudioSpec, AudioStream, AudioStreamWithCallback,
 };
-use serde::Serialize;
 
-use crate::platform::{PlatformError, failure};
+use crate::platform::failure;
+use crate::{PlatformError, SoundOutput};
 
 const CHANNELS: usize = 2;
 /// Frames mixed at once; a device that asks for more gets several blocks.
@@ -19,17 +19,6 @@ pub struct Speakers(AudioSubsystem);
 pub struct Playback {
     stream: ManuallyDrop<AudioStreamWithCallback<Feeder>>,
     _device: AudioDevice,
-}
-
-/// How sound reaches the speakers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct SoundOutput {
-    /// SDL's name of the sound system, such as `pipewire`, `wasapi` or `coreaudio`.
-    pub driver: &'static str,
-    /// Samples per second of the device; when it is not that of the mix, SDL converts it.
-    pub device_rate: i32,
-    /// Frames the device asks for each time; the system may not grant what was requested.
-    pub buffer_frames: i32,
 }
 
 impl Speakers {

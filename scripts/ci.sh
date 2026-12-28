@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|crates
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -68,13 +68,21 @@ ios)
     python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$package" \
         -- play scenes/arena.json --bindings bindings.json
     ;;
+web)
+    # Needs Chrome, the `wasm-bindgen` program of the version in Cargo.lock and what `fast` needs.
+    target=wasm32-unknown-unknown
+    rustup target add "$target"
+    cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files \
+        --target "$target" --locked -- -D warnings
+    python3 scripts/check_web.py
+    ;;
 crates)
     # Needs cargo-deny and cargo-machete, and the network for the list of vulnerabilities.
     cargo deny --locked check
     cargo machete
     ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|crates" >&2
+    echo "usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates" >&2
     exit 2
     ;;
 esac

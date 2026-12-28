@@ -2,11 +2,12 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use forja_core::{
     Game, Input, Replay, Simulation, SmokeHole, Status, Vec3, World, first_difference,
 };
-use forja_schema::{Diagnostic, InputLog, Scene, parse_scene};
+use forja_schema::{Breaks, Diagnostic, InputLog, Scene, parse_scene};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -235,18 +236,23 @@ fn a_damaged_save_is_refused_with_its_place_and_never_panics() {
         assert!(found[0].code == code && found[0].path.starts_with(path), "{found:?}");
         assert!(found[0].fix.contains("Save the game again"));
     }
+    never_panics_when_damaged(&save, resume);
+}
+
+/// Changes a letter of the text many times.
+fn never_panics_when_damaged<T>(save: &str, resume: impl Fn(&str) -> T) {
     let mut random = 42_u64;
     let mut below = |limit: usize| {
         random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         (random >> 33) as usize % limit
     };
     for _ in 0..2_000 {
-        let mut bytes = save.clone().into_bytes();
+        let mut bytes = save.as_bytes().to_vec();
         let at = below(bytes.len());
         bytes[at] = b"0123456789{}[]\",:-e"[below(19)];
         // A place too far for the physics says so, as when a rule writes it.
         let text = String::from_utf8_lossy(&bytes);
-        if let Err(panic) = std::panic::catch_unwind(|| drop(resume(&text))) {
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(resume(&text)))) {
             let text = panic.downcast_ref::<String>().unwrap();
             assert!(text.contains("the rules") || text.contains("a rule gave it"), "{text}");
         }
@@ -272,6 +278,24 @@ fn what_begins_to_touch_after_saving_is_noticed_once() {
         let read = Simulation::resume(&game, &scene, &save).unwrap();
         assert_eq!(touches(read, 120 - tick), whole, "saved at {tick}");
     }
+}
+
+#[test]
+fn the_pieces_of_what_broke_are_saved() {
+    let rule = |world: &mut World<Memory>| {
+        if world.tick() == 5 {
+            world.break_apart("crate", None);
+        }
+    };
+    let mut scene = scene(true);
+    let entity = scene.entities.iter_mut().find(|it| it.id == "crate").unwrap();
+    entity.breaks = Some(Breaks { lasts: Some(9.0), ..Breaks::default() });
+    let game = OneRule(rule);
+    let (save, hash) = saved(&game, &scene, 30);
+    let read = Simulation::resume(&game, &scene, &save).unwrap();
+    assert!(read.world().bodies.values().filter(|it| it.piece.is_some()).count() > 5);
+    assert_eq!(read.world().hash().unwrap(), hash);
+    never_panics_when_damaged(&save, |text| Simulation::resume(&game, &scene, text).map(|_| ()));
 }
 
 #[test]

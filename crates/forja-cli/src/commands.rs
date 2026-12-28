@@ -1,23 +1,32 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use forja_core::{Game, Status, controls_of, first_difference};
-use forja_render::Renderer;
 use forja_schema::{Bindings, InputLog, Scene, Sounds};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
-use crate::bot::{BotOptions, bot};
 use crate::envelope::Envelope;
-use crate::files::{check_output_path, read_bindings, read_inputs, read_sounds, write_png};
+use crate::files::{read_bindings, read_inputs, read_sounds};
 use crate::levels::LevelFiles;
-use crate::listen::listen;
-use crate::measure::measure;
 use crate::models::describe_models;
-use crate::play::{PlayOptions, live, watch_devices};
-use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
-use crate::save::{SaveOptions, SavedGame, save};
+use crate::play::{PlayOptions, live};
+use crate::report::{describe, status_name, warn_of_hidden_events};
+use crate::save::{SaveOptions, SavedGame};
+
+/// What only a computer does.
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    crate::bot::{BotOptions, bot},
+    crate::files::{check_output_path, write_png},
+    crate::listen::listen,
+    crate::measure::measure,
+    crate::play::watch_devices,
+    crate::report::{frame_of, render_failure},
+    crate::save::save,
+    forja_render::Renderer,
+    std::panic::{AssertUnwindSafe, catch_unwind},
+};
 
 #[derive(Parser)]
 #[command(about = "Play and check this game. Every answer is one JSON object.")]
@@ -104,6 +113,7 @@ enum Command {
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
     /// Let the bot of ForjIA play, step by step and without a window: `forjia play run` starts it
+    #[cfg(not(target_arch = "wasm32"))]
     Bot(BotOptions),
     /// List the controllers, wheels and joysticks connected, with the names of their controls
     Devices {
@@ -139,12 +149,14 @@ enum Ending {
 
 impl Cli {
     /// Runs the command. A panic in the rules becomes an answer too; `game` is not used after it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn execute<G: Game>(self, game: &G) -> Envelope {
-        catch_unwind(AssertUnwindSafe(|| self.answer(game)))
+        // Only a browser makes a command wait for something else than this thread.
+        catch_unwind(AssertUnwindSafe(|| pollster::block_on(self.answer(game))))
             .unwrap_or_else(|panic| Envelope::panicked(panic.as_ref()))
     }
 
-    fn answer<G: Game>(self, game: &G) -> Envelope {
+    pub(crate) async fn answer<G: Game>(self, game: &G) -> Envelope {
         let answer = match self.command {
             Command::Schema { format } => Ok(schema::<G>(format)),
             Command::Check { scene, inputs, bindings, sounds } => {
@@ -152,17 +164,28 @@ impl Cli {
             }
             Command::Run { files, expect, entity } => play(game, &files, expect, &entity),
             Command::Verify { files } => verify(game, &files),
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Capture { files, tick, out, width, height, bindings } => {
                 capture(game, &files, tick, &out, (width, height), bindings.as_deref())
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures } => {
                 measure(game, &files, tick, (width, height), pictures)
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
-            Command::Play(options) => live(game, &options),
+            Command::Play(options) => live(game, &options).await,
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Devices { watch } => watch_devices(watch).await,
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Bot(options) => bot(game, &options),
-            Command::Devices { watch } => watch_devices(watch),
+            #[cfg(target_arch = "wasm32")]
+            _ => Err(Envelope::tool_missing(
+                "a browser only does `schema`, `check`, `run`, `verify` and `play`",
+                "Run this command with the program of the game on a computer.",
+            )),
         };
         answer.unwrap_or_else(|failure| failure)
     }
@@ -267,7 +290,7 @@ fn play<G: Game>(
     replay.run_until(u64::MAX);
     let status = replay.status();
     let data = describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
-    let summary = format!("{} after {} ticks", status_name(status), replay.world().tick());
+    let summary = format!("{} after {} ticks", status_name(status), replay.world().ticks_played());
     let envelope = match expect.map(Status::from) {
         Some(expected) if expected != status => {
             Envelope::check_failed(format!("{summary}; expected {}", status_name(expected)), data)
@@ -290,6 +313,7 @@ fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn capture<G: Game>(
     game: &G,
     files: &Files,
@@ -308,7 +332,7 @@ fn capture<G: Game>(
         }
         None => Vec::new(),
     };
-    let reached = replay.world().tick();
+    let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     let frame = frame_of::<G>(replay.world());
@@ -327,9 +351,9 @@ fn capture<G: Game>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use forja_core::{Input, World};
+    use forja_core::{Input, MenuControls, World};
     use forja_schema::Diagnostic;
 
     const EMPTY_SCENE: &str = r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera":
@@ -634,7 +658,7 @@ mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 17, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 18, "{answer}");
     }
 
     /// Moves with one axis.
@@ -693,6 +717,76 @@ mod tests {
         let found = &found["data"]["diagnostics"][0];
         assert_eq!(found["code"], "missing_letter");
         assert_eq!(found["path"], "touch.move.label.text");
+    }
+
+    /// Opens the menu `start` in its first tick.
+    pub(crate) struct Opener;
+
+    impl Game for Opener {
+        type State = ();
+        type Action = u8;
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, u8)] =
+            &[("up", 0), ("down", 1), ("yes", 2), ("no", 3)];
+        const MENU_CONTROLS: Option<MenuControls<u8>> =
+            Some(MenuControls { previous: 0, next: 1, accept: 2, back: 3 });
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            world.open_menu("start");
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    fn a_menu_is_seen_in_the_answer_and_in_the_picture() {
+        let menu = |last: &str| {
+            let menu = format!(
+                r#""fonts": {{"f": "f.ttf"}}, "menus": {{"start": {{"font": "f", "size": 0.5,
+                "chosen_color": [1, 0, 0], "entries": [{{"name": "go", "text": "+"}},
+                {{"name": "leave", "text": "{last}"}}]}}}}, "entities""#
+            );
+            EMPTY_SCENE.replace("\"entities\"", &menu)
+        };
+        let files = [("f.ttf", &crate::letters::letters()[..])];
+        let told = answer(&Opener, &menu("+"), &files, &["run"]).json;
+        let expected = json!({"name": "start", "chosen": "go", "entries": ["go", "leave"]});
+        assert_eq!(
+            (&told["data"]["menu"], &told["data"]["tick"]),
+            (&expected, &json!(5)),
+            "{told}"
+        );
+
+        let options = ["capture", "--width", "100", "--height", "100", "--tick", "2"];
+        let shown = answer(&Opener, &menu("+"), &files, &options);
+        let decoder = png::Decoder::new(std::io::Cursor::new(shown.picture));
+        let mut reader = decoder.read_info().unwrap();
+        let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut rgba).unwrap();
+        let green = |rows: std::ops::Range<usize>| {
+            let pixels = rows.flat_map(|y| (0..100).map(move |x| (y * 100 + x) * 4));
+            let drawn: Vec<_> = pixels.filter(|at| rgba[*at] == 255).collect();
+            assert!(!drawn.is_empty());
+            drawn.into_iter().map(|at| rgba[at + 1]).max()
+        };
+        assert_eq!([green(0..50), green(50..100)], [Some(0), Some(255)], "red, and then white");
+
+        let found = answer(&Opener, &menu("h"), &files, &["check"]).json;
+        let found = &found["data"]["diagnostics"][0];
+        assert_eq!(
+            (&found["code"], &found["path"]),
+            (&json!("missing_letter"), &json!("menus.start.entries[1].text"))
+        );
+        let titled = menu("+").replace("\"entries\"", "\"title\": \"h\", \"entries\"");
+        let found = answer(&Opener, &titled, &files, &["check"]).json;
+        assert_eq!(found["data"]["diagnostics"][0]["path"], "menus.start.title");
+        let found = answer(&Slider, &menu("+"), &files, &["check"]).json;
+        assert_eq!(found["data"]["diagnostics"][0]["code"], "menus_without_controls");
     }
 
     #[test]
@@ -767,6 +861,35 @@ mod tests {
             let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
             reader.next_frame(&mut rgba).unwrap();
             assert!(expected.contains(&u32::from(rgba[40 * 4])), "{trail}: {}", rgba[40 * 4]);
+        }
+    }
+
+    #[test]
+    fn capture_shows_the_pieces_of_what_broke_and_run_says_it() {
+        // The hero falls five centimetres in four ticks.
+        let scene = |lasts: f32| {
+            format!(
+                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
+                "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
+                           "projection": {{"kind": "orthographic", "height": 0.5}}}},
+                "physics": {{"space": "3d", "gravity": [0, -120, 0]}},
+                "entities": [{{"id": "floor", "position": [0, -1, 0], "size": [9, 1, 9],
+                              "color": [1, 1, 1], "physics": {{"motion": "fixed"}}}},
+                             {{"id": "hero", "position": [0, 0.05, 0], "size": [1, 1, 1],
+                              "color": [0, 0, 0], "physics": {{"motion": "dynamic"}},
+                              "breaks": {{"hit_speed": 0.5, "lasts": {lasts}}}}}]}}"#
+            )
+        };
+        for (lasts, expected) in [(60.0, 0..60), (0.01, 255..256)] {
+            let options = ["capture", "--width", "9", "--height", "9", "--tick", "8"];
+            let answer = answer(&Jumper, &scene(lasts), &[], &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            assert!(answer.json.to_string().contains("broke"), "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            assert!(expected.contains(&u32::from(rgba[40 * 4])), "{lasts}: {}", rgba[40 * 4]);
         }
     }
 

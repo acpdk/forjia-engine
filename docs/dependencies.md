@@ -5,7 +5,8 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 
 | Crate | Used for |
 |---|---|
-| wgpu | Graphics on Vulkan, Metal and DirectX 12 |
+| wgpu | Graphics on Vulkan, Metal, DirectX 12 and WebGPU |
+| wasm-bindgen, wasm-bindgen-futures, js-sys, web-sys | Only in a browser: its page, its devices and its sound. wgpu already brings them |
 | glam | Vectors and matrices, in scalar mode and with sines from the `libm` crate, so results do not depend on the processor or the system |
 | rapier2d, rapier3d | Collisions and movement, with `enhanced-determinism` and without threads |
 | serde, serde_json, serde_path_to_error | Read and write JSON, with every number exact to the last bit (`float_roundtrip`); the place of a mistake |
@@ -27,7 +28,8 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between
 Rust versions. It finds differences; it is not for security. Also the limiter of the mix (20 lines),
-because Kira only has a compressor, which lets peaks through.
+because Kira only has a compressor, which lets peaks through. And the cuts of what breaks
+(`forja-pieces`), so that they have the same bits on every system.
 
 ## Licences of what a game ships
 

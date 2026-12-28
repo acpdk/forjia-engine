@@ -4,7 +4,7 @@ use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene, So
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{Body, HashError, Levels, MAX_TICKS_PER_SECOND, World};
+use crate::{Body, HashError, Levels, MAX_TICKS_PER_SECOND, MenuControls, World};
 
 /// The rules of one game.
 pub trait Game {
@@ -22,6 +22,8 @@ pub trait Game {
     /// Ticks in one second of game time, from 1 to [`MAX_TICKS_PER_SECOND`]. An input waits for
     /// the next tick, so a faster game answers sooner and costs more.
     const TICKS_PER_SECOND: u32 = 120;
+    /// The actions that move in menus and choose. A game without them cannot open any.
+    const MENU_CONTROLS: Option<MenuControls<Self::Action>> = None;
     /// Game time of one tick, in seconds.
     const TICK_SECONDS: f32 = 1.0 / Self::TICKS_PER_SECOND as f32;
 
@@ -82,6 +84,22 @@ impl<G: Game + ?Sized> Input<G> {
     /// Strength of `axis`: -1 to 1 for a stick, 0 to 1 for a pedal, 0 at rest.
     pub fn axis(&self, axis: G::Axis) -> f32 {
         self.axes.get(&axis).copied().unwrap_or(0.0)
+    }
+
+    /// Which actions of the menus are held.
+    fn menu_actions(&self) -> [bool; 4] {
+        G::MENU_CONTROLS.map_or([false; 4], |menu| menu.all().map(|it| self.is_held(it)))
+    }
+
+    /// The same without the actions of the menus that are marked.
+    fn without(&self, marked: [bool; 4]) -> Self {
+        let mut held = self.held.clone();
+        for (action, _) in
+            G::MENU_CONTROLS.iter().flat_map(|menu| menu.all()).zip(marked).filter(|(_, it)| *it)
+        {
+            held.remove(&action);
+        }
+        Self { held, axes: self.axes.clone() }
     }
 }
 
@@ -151,33 +169,57 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.game.status(&self.world)
     }
 
-    /// What the player should feel now; nothing once the game has ended.
+    /// What the player should feel now; nothing in a menu or once the game has ended.
     pub fn forces(&self) -> Forces {
         match self.status() {
-            Status::Playing => self.game.forces(&self.world).scaled(1.0),
-            Status::Won | Status::Lost => Forces::default(),
+            Status::Playing if self.world.menu.open.is_none() => {
+                self.game.forces(&self.world).scaled(1.0)
+            }
+            _ => Forces::default(),
         }
     }
 
-    /// The sounds that last and are heard now; none once the game has ended.
+    /// The sounds that last and are heard now; none in a menu or once the game has ended.
     pub fn sound_loops(&self) -> Vec<SoundLoop> {
         match self.status() {
-            Status::Playing => self.game.sound_loops(&self.world),
-            Status::Won | Status::Lost => Vec::new(),
+            Status::Playing if self.world.menu.open.is_none() => self.game.sound_loops(&self.world),
+            _ => Vec::new(),
         }
     }
 
     /// Plays one tick. Returns false, and changes nothing, once the game has ended.
     pub fn step(&mut self, input: &Input<G>) -> bool {
         let goes_on = self.status() == Status::Playing;
-        if goes_on {
-            self.game.step(&mut self.world, input);
+        if goes_on && self.world.menu.open.is_some() {
+            self.step_menu(input);
+        } else if goes_on {
+            self.step_rules(input);
             match self.world.entering.take() {
                 None => self.world.advance(G::TICK_SECONDS),
                 Some(level) => self.enter(level),
             }
+            self.world.menu.end_tick();
         }
         goes_on
+    }
+
+    fn step_menu(&mut self, input: &Input<G>) {
+        assert!(G::MENU_CONTROLS.is_some(), "a menu is open and `Game::MENU_CONTROLS` is not set");
+        let world = &mut self.world;
+        if let Some((kind, entity)) = world.menu.step(&world.menus, input.menu_actions()) {
+            world.emit_at(kind, &entity, None);
+        }
+        world.menu.ticks = world.menu.ticks.saturating_add(1);
+    }
+
+    fn step_rules(&mut self, input: &Input<G>) {
+        let still_held = self.world.menu.still_held(input.menu_actions());
+        if still_held.contains(&true) {
+            self.game.step(&mut self.world, &input.without(still_held));
+        } else {
+            self.game.step(&mut self.world, input);
+        }
+        self.world.menu.choice = None;
     }
 
     fn enter(&mut self, level: String) {
@@ -211,7 +253,7 @@ impl<'a, G: Game> Replay<'a, G> {
     /// Goes on with `simulation`; tick 0 of `inputs` is its next tick.
     pub fn of(simulation: Simulation<'a, G>, inputs: &'a InputLog) -> Self {
         Self {
-            first_tick: simulation.world().tick(),
+            first_tick: simulation.world().ticks_played(),
             simulation,
             inputs,
             input: Input::from(&inputs.at(0)),
@@ -229,19 +271,19 @@ impl<'a, G: Game> Replay<'a, G> {
         self.simulation.status()
     }
 
-    /// What the player should feel now; nothing once the game has ended.
+    /// What the player should feel now; nothing in a menu or once the game has ended.
     pub fn forces(&self) -> Forces {
         self.simulation.forces()
     }
 
-    /// The sounds that last and are heard now; none once the game has ended.
+    /// The sounds that last and are heard now; none in a menu or once the game has ended.
     pub fn sound_loops(&self) -> Vec<SoundLoop> {
         self.simulation.sound_loops()
     }
 
     /// Plays one tick. Returns false, and changes nothing, once the game or the log has ended.
     pub fn step(&mut self) -> bool {
-        let tick = self.world().tick().saturating_sub(self.first_tick);
+        let tick = self.world().ticks_played().saturating_sub(self.first_tick);
         if tick >= self.inputs.ticks {
             return false;
         }
@@ -252,9 +294,10 @@ impl<'a, G: Game> Replay<'a, G> {
         self.simulation.step(&self.input)
     }
 
-    /// Plays until the world is at `tick`, or until the game or the log ends.
+    /// Plays until `tick` ticks are played, counted from the start of the game, or until the game
+    /// or the log ends.
     pub fn run_until(&mut self, tick: u64) {
-        while self.world().tick() < tick && self.step() {}
+        while self.world().ticks_played() < tick && self.step() {}
     }
 }
 
@@ -289,7 +332,7 @@ pub fn first_difference<'a, G: Game + 'a, E: From<HashError>>(
     start: impl Fn() -> Result<Replay<'a, G>, E>,
 ) -> Result<Option<Divergence>, E> {
     let start_of_first = start()?;
-    let first_tick = start_of_first.world().tick();
+    let first_tick = start_of_first.world().ticks_played();
     let first = fingerprints(start_of_first)?;
     let second = fingerprints(start()?)?;
     let same = first.iter().zip(&second).take_while(|(one, other)| one == other).count();
@@ -372,6 +415,7 @@ mod tests {
             texts: Default::default(),
             physics: None,
             levels: Default::default(),
+            menus: Default::default(),
             entities: Vec::new(),
         }
     }

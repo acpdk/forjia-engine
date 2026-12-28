@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
 
-pub use solid::{Ground, Ray, RayHit, Solid};
+pub use solid::{Ground, Hit, Ray, RayHit, Solid};
 
 /// Everything the physics remember between steps.
 pub struct Physics(Engine);
@@ -74,9 +74,19 @@ impl Physics {
         in_either_space!(&mut self.0, engine => engine.step(seconds, solids));
     }
 
+    /// Whether things only move in x and y.
+    pub fn is_flat(&self) -> bool {
+        matches!(self.0, Engine::Flat(_))
+    }
+
     /// Ids of the solids that touched `id` after the last step, in order.
     pub fn touching(&self, id: &str) -> Vec<&str> {
         in_either_space!(&self.0, engine => engine.touching(id))
+    }
+
+    /// The strongest hit that `id` got in the last step.
+    pub fn hit(&self, id: &str) -> Option<Hit> {
+        in_either_space!(&self.0, engine => engine.hit(id))
     }
 
     /// Pairs of solids that began to touch during the last step, in order.

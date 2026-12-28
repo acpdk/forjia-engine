@@ -11,9 +11,9 @@ pub(crate) const MAX_FONTS: usize = 16;
 /// Most texts of one scene.
 pub(crate) const MAX_TEXTS: usize = 256;
 /// Most letters of a text of a scene.
-const MAX_LETTERS: usize = 2_000;
+pub(crate) const MAX_LETTERS: usize = 2_000;
 /// Largest height of a line, and largest distance from its place.
-const MAX_SHARE: f32 = 2.0;
+pub(crate) const MAX_SHARE: f32 = 2.0;
 
 /// Letters over the picture, such as points, a warning or a menu. Nothing hides or lights them.
 ///
@@ -149,10 +149,10 @@ impl Scene {
     }
 }
 
-/// Checks what every text has.
-fn check_letters(
+/// Checks how letters look.
+pub(crate) fn check_style(
     path: &str,
-    (text, font, fonts): (&str, &str, &BTreeMap<String, String>),
+    (font, fonts): (&str, &BTreeMap<String, String>),
     (color, outline): ([f32; 3], Option<[f32; 3]>),
     found: &mut Vec<Diagnostic>,
 ) {
@@ -166,11 +166,14 @@ fn check_letters(
             "Add it to `fonts` with its file, or use a name from there.",
         ));
     }
+}
+
+pub(crate) fn check_length(path: String, text: &str, found: &mut Vec<Diagnostic>) {
     let letters = text.chars().count();
     if letters > MAX_LETTERS {
         found.push(Diagnostic::new(
             "text_too_long",
-            format!("{path}.text"),
+            path,
             format!("{letters} letters, the limit is {MAX_LETTERS}"),
             "Show less at once.",
         ));
@@ -179,7 +182,8 @@ fn check_letters(
 
 impl Label {
     fn validate(&self, path: &str, fonts: &BTreeMap<String, String>, found: &mut Vec<Diagnostic>) {
-        check_letters(path, (&self.text, &self.font, fonts), (self.color, self.outline), found);
+        check_style(path, (&self.font, fonts), (self.color, self.outline), found);
+        check_length(format!("{path}.text"), &self.text, found);
         if !(self.size > 0.0 && self.size <= MAX_COORDINATE) {
             found.push(Diagnostic::new(
                 "bad_text",
@@ -193,16 +197,21 @@ impl Label {
 
 impl Text {
     fn validate(&self, path: &str, fonts: &BTreeMap<String, String>, found: &mut Vec<Diagnostic>) {
-        check_letters(path, (&self.text, &self.font, fonts), (self.color, self.outline), found);
-        let is_good = self.size > 0.0 && self.size <= MAX_SHARE;
-        if !is_good || !self.offset.iter().all(|it| it.abs() <= MAX_SHARE) {
-            let field = if is_good { "offset" } else { "size" };
-            found.push(Diagnostic::new(
-                "bad_text",
-                format!("{path}.{field}"),
-                format!("`size` goes above 0 and up to {MAX_SHARE}, `offset` from -{MAX_SHARE} to {MAX_SHARE}"),
-                "Use shares of the shorter side of the picture, such as 0.05.",
-            ));
-        }
+        check_style(path, (&self.font, fonts), (self.color, self.outline), found);
+        check_length(format!("{path}.text"), &self.text, found);
+        check_size(path, (self.size, self.offset), found);
+    }
+}
+
+pub(crate) fn check_size(path: &str, (size, offset): (f32, [f32; 2]), found: &mut Vec<Diagnostic>) {
+    let is_good = size > 0.0 && size <= MAX_SHARE;
+    if !is_good || !offset.iter().all(|it| it.abs() <= MAX_SHARE) {
+        let field = if is_good { "offset" } else { "size" };
+        found.push(Diagnostic::new(
+            "bad_text",
+            format!("{path}.{field}"),
+            format!("`size` goes above 0 and up to {MAX_SHARE}, `offset` from -{MAX_SHARE} to {MAX_SHARE}"),
+            "Use shares of the shorter side of the picture, such as 0.05.",
+        ));
     }
 }

@@ -12,7 +12,9 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: sound by event, music and position, with 2.7 ms buffers, and `listen` to check it without speakers.
 - Done: sounds that last and change with the game, such as an engine, and volumes for music and effects.
 - Done: physics with Rapier in 2D and 3D: boxes, balls, capsules, the tiles of maps, sensors, lifts and rays.
+- Done: boxes, balls and capsules that break into pieces, by a hit or by the rules.
 - Done: values of the game in each entity, such as the health.
+- Done: menus described in the scene.
 - Done: levels that lead to others.
 - Done: saved games, from any tick, as text.
 - The delay from input to picture, measured and reported.
@@ -33,10 +35,11 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: a bot that plays step by step without a window, for ForjIA.
 - Done: animated models, with bones or by parts, that change from one animation to another little by little,
   and faces with expressions.
+- Models that break into pieces.
 - Done: characters that climb steps and slopes.
 - Done: cloth and hair that move with the wind and with who wears them.
 - More physics: joints, layers that ignore each other, and
   collisions with the shape of a model.
 - Done: packages for Android and iOS, played in simulated phones.
 - The advanced graphics level of [platforms](platforms.md). Built, off and not measured: light that bounces around the camera in any scene.
-- Web build.
+- Done: games in a browser with WebGPU.

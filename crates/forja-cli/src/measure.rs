@@ -17,7 +17,7 @@ const WARM_UP: u32 = 5;
 /// A thing that a scene may do without, its name, and how to leave it out.
 type Part = (&'static str, fn(&mut Frame));
 
-const PARTS: [Part; 17] = [
+const PARTS: [Part; 18] = [
     ("sun shadows", |frame| frame.sun.shadows = false),
     ("lamp shadows", |frame| frame.lamps.iter_mut().for_each(|it| it.lamp.shadows = false)),
     ("lamps", |frame| frame.lamps.clear()),
@@ -56,6 +56,7 @@ const PARTS: [Part; 17] = [
     ("smoke", |frame| frame.smokes.clear()),
     ("water", |frame| frame.waters.clear()),
     ("models", |frame| frame.models.clear()),
+    ("pieces", |frame| frame.pieces.clear()),
     ("cloth", |frame| frame.cloths.clear()),
     ("hair", |frame| frame.hairs.clear()),
 ];
@@ -85,7 +86,7 @@ pub(crate) fn measure<G: Game>(
         without.insert(name.to_owned(), milliseconds(time(&less)?.0));
     }
     let data = json!({
-        "adapter": renderer.adapter_name(), "tick": replay.world().tick(),
+        "adapter": renderer.adapter_name(), "tick": replay.world().ticks_played(),
         "width": size.0, "height": size.1, "pictures": pictures,
         "milliseconds": {
             "middle": milliseconds(middle), "slowest": milliseconds(slowest),

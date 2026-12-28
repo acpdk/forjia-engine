@@ -43,6 +43,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
     if found.is_empty() {
         Ok(Art {
             models,
+            breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
             sheets,
             maps: scene.maps.clone(),
             effects: scene.effects.clone(),
@@ -66,12 +67,17 @@ fn load_fonts(folder: &Path, scene: &Scene, found: &mut Vec<Diagnostic>) -> BTre
             }
         }
     }
-    let texts = scene.texts.iter().map(|(name, it)| (format!("texts.{name}"), &it.font, &it.text));
+    let texts =
+        scene.texts.iter().map(|(name, it)| (format!("texts.{name}.text"), &it.font, &it.text));
     let labels = scene.entities.iter().enumerate().filter_map(|(index, entity)| {
         let label = entity.label.as_ref()?;
-        Some((format!("entities[{index}].label"), &label.font, &label.text))
+        Some((format!("entities[{index}].label.text"), &label.font, &label.text))
     });
-    for (at, name, text) in texts.chain(labels) {
+    let menus = scene.menus.iter().flat_map(|(name, menu)| {
+        let texts = menu.texts();
+        texts.map(move |(at, text)| (format!("menus.{name}.{at}"), &menu.font, text))
+    });
+    for (at, name, text) in texts.chain(labels).chain(menus) {
         let Some(font) = fonts.get(name) else { continue };
         found.extend(find_missing(font, (&at, name, text)));
     }
@@ -86,7 +92,7 @@ pub(crate) fn find_missing(
     let letter = text.chars().find(|it| *it != '\n' && !font.has(*it))?;
     Some(Diagnostic::new(
         "missing_letter",
-        format!("{at}.text"),
+        at,
         format!("the font `{name}` does not have {letter:?}"),
         "Use a font that has it, or write the text without it.",
     ))

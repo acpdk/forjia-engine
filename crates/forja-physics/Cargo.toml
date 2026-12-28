@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+forja-pieces.workspace = true
 forja-schema.workspace = true
 glam.workspace = true
 rapier2d.workspace = true

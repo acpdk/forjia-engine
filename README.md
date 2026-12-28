@@ -67,6 +67,8 @@ bot   {"quit": true}
   `State` of the rules. A field inside another one goes with a dot, so `ui: Ui { screen }` is
   `ui.screen`. The fields of `State` win over the others: give it a `player: Player { dead }` when a
   player who dies can go on.
+- With a menu open, `menu.name`, `menu.entries` and `menu.chosen` say what there is and what would be
+  chosen. The bot moves in it with the actions of `Game::MENU_CONTROLS`, and lets go between two presses.
 - `targets` are the places to go to: every entity with a tag, as `tag:id`. Give a tag to each
   character, item and exit.
 - `audio` measures the mix that `listen` would save.
@@ -242,7 +244,7 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 
 ## Text
 
-Points, warnings and menus are `texts` over the picture, with the fonts of `fonts`:
+Points and warnings are `texts` over the picture, with the fonts of `fonts`:
 
 ```json
 "fonts": {"title": "fonts/title.ttf"},
@@ -517,6 +519,33 @@ Each level is a scene. A scene names the ones that the rules can go to from it, 
 - A name that the scene does not have in `levels` ends the game with an error.
 - Limits: 100 levels, and 64 MiB of their files together.
 
+## Menus
+
+A menu is part of the scene, as its texts, and part of the game: an input log plays it.
+
+```json
+"fonts": {"sans": "fonts/sans.ttf"},
+"menus": {"pause": {"font": "sans", "size": 0.08, "title": "Pause", "entries": [
+  {"name": "go_on", "text": "Go on"}, {"name": "again", "text": "Start again"}]}}
+```
+
+- `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
+  that is bound to them works.
+- `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
+  `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile.
+- One of those actions that is held when the menu opens or closes does nothing until it is released. The
+  others, and the axes, reach the rules as they are: if the button that chooses also jumps, use one action
+  for both, or the player jumps on leaving the menu.
+- In the first tick after it, `world.menu_choice()` says the menu and the entry; without an entry, the
+  player went back. The rules decide what follows, such as opening another menu or `world.enter`.
+- Input logs, events, `--tick` and saved games count the ticks of menus too: `world.ticks_played()`.
+- The answers have the open menu as `menu`, with its entries and the one that would be chosen. The events
+  `menu_opened`, `menu_moved`, `menu_chosen` and `menu_left` say what happened, and can have a sound.
+- To open one in a new level, do it in `Game::enter`: `world.enter` takes away the one opened in its tick.
+  When the game ends in the tick that opens a menu, it is seen but nobody can answer it: end it after the
+  choice.
+- The rules may change `world.menus`, for example to show a number in an entry.
+
 ## Saved games
 
 ```sh
@@ -528,7 +557,7 @@ cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json -
     --expect won
 ```
 
-- A saved game holds everything that `World` does: entities, state, camera, texts, tick and random sequence.
+- A saved game holds everything that `World` does: entities, state, camera, texts, menus, tick and random sequence.
   The scene is still needed, for its models, maps and sounds. The events before it are only counted.
 - It is JSON on one line. An agent may read it, or change it to try a situation without playing until
   there: `world.state` is the state of the game and `world.bodies` its entities.
@@ -603,6 +632,32 @@ A person or an animal, moved by a player or by the rules, has `"motion": "charac
 ```sh
 cargo run --release -p lift -- play games/lift/scenes/full.json --bindings games/lift/bindings.json
 ```
+
+### Things that break
+
+A box, a ball or a capsule with `breaks` breaks into pieces that fall, roll and pile up:
+
+```json
+{"id": "window", "position": [0, 2, 0], "size": [0.05, 2, 2], "color": [0.6, 0.8, 0.9],
+ "physics": {"motion": "fixed"},
+ "breaks": {"pieces": 24, "hit_speed": 3, "lasts": 10}}
+```
+
+- It breaks by itself when a hit is as strong as `hit_speed`, in metres per second: about how fast it
+  has to hit the floor. What falls from a height of `h` metres hits at the square root of `19.6 * h`:
+  3 is half a metre and 6 is almost two. A light thing hits a heavy one with less, and
+  one with `bounce` up to twice as strong. Without `hit_speed`, only the rules break it.
+- A `kinematic` thing does not hit what is `fixed` or `kinematic`: there the rules break it.
+- The rules break it with `world.break_apart("window", Some(point))`, for a shot or an explosion, and
+  get the ids of the pieces. Pieces are smaller near `point`.
+- The thing is removed with the event `broke`, which `run` shows and a [sound](#sound) can follow.
+- Each piece is a dynamic entity, such as `window-piece-0`, that goes on with the movement of the whole.
+  In the rules, `body.piece` tells which one it is. It has no tags or values and does not break again.
+- `lasts` is the seconds until the pieces are removed; they shrink in the last half second. Without it
+  they stay.
+- The same game always breaks in the same way, on every system. In 2D, the cuts go along z.
+- Limits: 64 pieces for each thing, 12 unless it says otherwise, and 10,000 in a scene. `check`
+  refuses `breaks` in what is larger than a dynamic entity can be, and in models, sprites and maps.
 
 ## Sound
 
@@ -681,20 +736,45 @@ packs a game of `games/` with its files, for iOS 15 or later. It needs a Mac wit
 Add `--target aarch64-apple-ios-sim` for a simulated iPhone. The package is not signed by anybody, and a
 real iPhone or iPad refuses it until it has the signature of an Apple account (E92).
 
+### Browsers
+
+`python3 scripts/package_web.py games/GAME --out FOLDER -- play SCENE --bindings FILE [--sounds FILE]`
+makes a folder with the page of the game, for any web server that gives it with `https` or from
+`localhost`. The first argument may also be the folder of a project outside this repository. `--debug`
+builds sooner a larger and slower game. The script says what is missing to run it.
+
+`python3 scripts/play_web.py FOLDER --hold KeyD:0:2 --picture last.png -- play SCENE --bindings FILE --ticks 300`
+plays it in a Chrome without a window, with keys and fingers, saves the last picture and prints the
+answer of the game. After the last `--` go the same commands as on a computer: `schema`, `check`, `run`,
+`verify` and `play`. The others only work on a computer.
+
+- The browser needs WebGPU. Without it the page says so. There is no second way to draw, because it
+  would look different.
+- `run` gives the same answer, with the same hash, as on a computer.
+- `--from` goes on from a saved game that is in the folder of the game. `save` only works on a computer.
+- The game fills the page, so `--width` and `--height` do nothing, and it never closes by itself: Escape
+  is one more key. `--fullscreen`, a captured mouse and, in most browsers, the sound start when the player
+  first presses something.
+- It stops while its tab is hidden. Gamepads shake; no browser gives force feedback for wheels.
+- All the files of the folder of the game arrive before it starts, so leave out what it does not use.
+
 ## Where things are
 
 | Path | What |
 |---|---|
 | `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
+| `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
+| `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
-| `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL and `unsafe` |
+| `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
 | `ios` | How SDL is built for iOS, and the finger that tests a game there |
+| `web` | The page of a game in a browser, and its thread for the speakers |
 | `games/starter` | A project without a game, which ForjIA copies to start a new one |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |

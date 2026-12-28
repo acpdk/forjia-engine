@@ -1,6 +1,8 @@
 //! What the rules see of the physics, in 2D and in 3D.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "physics/breaks.rs"]
+mod breaks;
 #[path = "physics/character_limits.rs"]
 mod character_limits;
 #[path = "physics/characters.rs"]
@@ -69,6 +71,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         fonts: Default::default(),
         texts: Default::default(),
         levels: Default::default(),
+        menus: Default::default(),
     };
     assert_eq!(scene.validate(), []);
     scene
@@ -104,6 +107,7 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         hair: None,
         worn: None,
         physics: Some(physics),
+        breaks: None,
     }
 }
 
