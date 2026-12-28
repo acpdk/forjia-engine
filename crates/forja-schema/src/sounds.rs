@@ -270,7 +270,7 @@ mod tests {
             ("/loops/engine/layers", json!([]), "bad_file_count", "loops.engine.layers"),
             ("/loops/engine/layers/1/file", json!("b"), "not_flac", "loops.engine.layers[1].file"),
             ("/loops/engine/layers/1/at", json!(1), "bad_layer", "loops.engine.layers[1].at"),
-            ("/loops/engine/layers/1/at", json!(1e39), "bad_layer", "loops.engine.layers[1].at"),
+            ("/loops/engine/layers/1/at", json!(1e39), "bad_shape", "loops.engine.layers[1].at"),
             ("/loops/engine/fade/to", json!(1), "bad_fade", "loops.engine.fade"),
             ("/music/file", json!(""), "bad_path", "music.file"),
             ("/music/volume_db", json!(13), "bad_volume", "music.volume_db"),

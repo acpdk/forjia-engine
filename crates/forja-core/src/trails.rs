@@ -2,11 +2,13 @@ use std::collections::{BTreeMap, VecDeque};
 
 use forja_schema::Scene;
 use glam::{Quat, Vec3};
+use serde::{Deserialize, Serialize};
 
 use crate::Body;
 
 /// Where an entity was after a tick.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Past {
     /// The tick that left it there.
     pub tick: u64,
@@ -33,6 +35,21 @@ impl From<&Scene> for Trails {
 }
 
 impl Trails {
+    /// Goes on from those of a saved game, without what never could have been.
+    pub(crate) fn resume(
+        scene: &Scene,
+        mut of: BTreeMap<String, VecDeque<Past>>,
+        (tick, bodies): (u64, &BTreeMap<String, Body>),
+    ) -> Self {
+        of.retain(|_, trail| {
+            trail.iter().is_sorted_by(|a, b| a.tick < b.tick)
+                && trail.back().is_some_and(|last| last.tick <= tick)
+        });
+        let mut trails = Self { of, ..Self::from(scene) };
+        trails.record(tick, 0.0, bodies);
+        trails
+    }
+
     /// Keeps where everything is after `tick`, and forgets what no particle remembers.
     pub(crate) fn record(&mut self, tick: u64, tick_seconds: f32, bodies: &BTreeMap<String, Body>) {
         if self.lives.is_empty() {

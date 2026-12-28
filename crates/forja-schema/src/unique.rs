@@ -5,8 +5,12 @@ use std::marker::PhantomData;
 
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, Visitor};
 
-/// Reads a JSON object and refuses a repeated name, whose first value would be lost in silence.
-pub(crate) fn unique_names<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
+/// For `#[serde(deserialize_with)]`: reads a JSON object and refuses a repeated name, whose first value
+/// would be lost in silence.
+///
+/// # Errors
+/// When a name is repeated or a value does not have its shape.
+pub fn unique_names<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
 where
     D: Deserializer<'de>,
     V: Deserialize<'de>,

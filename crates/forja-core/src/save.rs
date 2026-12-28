@@ -1,0 +1,113 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
+
+use forja_physics::Physics;
+use forja_schema::{Diagnostic, FORMAT_VERSION, MAX_FILE_BYTES, Scene, parse_save};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::trails::Trails;
+use crate::world::solids_of;
+use crate::{Past, World};
+
+/// Far more than any game lasts, and far from where the count of ticks would stop.
+const MAX_SAVED_TICK: u64 = 1 << 53;
+
+/// What a saved game holds, to write it.
+#[derive(Serialize)]
+struct Written<'a, S> {
+    format: u32,
+    began_touching: &'a [(String, String)],
+    touching: BTreeSet<(String, String)>,
+    world: &'a World<S>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    trails: &'a BTreeMap<String, VecDeque<Past>>,
+}
+
+/// What a saved game holds, once read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Read<S> {
+    format: u32,
+    began_touching: Vec<(String, String)>,
+    touching: BTreeSet<(String, String)>,
+    #[serde(default)]
+    trails: BTreeMap<String, VecDeque<Past>>,
+    world: World<S>,
+}
+
+impl<S: Serialize + DeserializeOwned> World<S> {
+    /// The whole game as JSON, to go on from it with [`Simulation::resume`](crate::Simulation::resume).
+    /// The last events are not in it.
+    ///
+    /// # Errors
+    /// When it would not come back the same: the game's own state has something that JSON or its
+    /// `Deserialize` loses, a number is not finite, or it is too large to be read again.
+    pub fn save(&self) -> Result<String, SaveError> {
+        let written = Written {
+            format: FORMAT_VERSION,
+            began_touching: self.began_touching(),
+            touching: self.physics.as_ref().map(Physics::touching_pairs).unwrap_or_default(),
+            trails: &self.trails.of,
+            world: self,
+        };
+        let text = serde_json::to_string(&written).map_err(|error| SaveError(error.to_string()))?;
+        if text.len() as u64 > MAX_FILE_BYTES {
+            let size = text.len();
+            return Err(SaveError(format!("it takes {size} bytes; the limit is {MAX_FILE_BYTES}")));
+        }
+        let read: Read<S> = parse_save(&text).map_err(|found| SaveError(first_of(&found)))?;
+        let hash = |world: &Self| world.hash().map_err(|error| SaveError(error.to_string()));
+        if hash(&read.world)? != hash(self)? {
+            let lost = "something in the state of the game is not read back as it was written";
+            return Err(SaveError(lost.to_string()));
+        }
+        Ok(text)
+    }
+
+    /// The game that [`World::save`] wrote, in the `scene` it was played in.
+    pub(crate) fn resume(text: &str, scene: &Scene) -> Result<Self, Vec<Diagnostic>> {
+        let Read { format, began_touching, touching, trails, mut world } = parse_save(text)?;
+        if format != FORMAT_VERSION {
+            return Err(vec![Diagnostic::new(
+                "unknown_format",
+                "format",
+                format!("format {format} is not supported"),
+                "Save the game again with this version of the engine.",
+            )]);
+        }
+        if world.tick() > MAX_SAVED_TICK {
+            return Err(vec![Diagnostic::new(
+                "too_many_ticks",
+                "world.tick",
+                format!("tick {}, the limit is {MAX_SAVED_TICK}", world.tick()),
+                "Save the game again: the file is damaged.",
+            )]);
+        }
+        world.trails = Trails::resume(scene, trails, (world.tick(), &world.bodies));
+        world.physics = scene.physics.as_ref().map(|settings| {
+            // Finding what touches may change the last bit of a place, which is already right.
+            let mut bodies = world.bodies.clone();
+            let solids = &mut solids_of(&mut bodies);
+            Physics::resume(settings, scene.maps.clone(), solids, began_touching, touching)
+        });
+        Ok(world)
+    }
+}
+
+fn first_of(found: &[Diagnostic]) -> String {
+    let first = found.first().map(|it| format!("{}: {}", it.path, it.message));
+    first.unwrap_or_default()
+}
+
+/// Why a game cannot be saved.
+#[derive(Debug)]
+pub struct SaveError(String);
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the game cannot be saved: {}", self.0)
+    }
+}
+
+impl std::error::Error for SaveError {}
