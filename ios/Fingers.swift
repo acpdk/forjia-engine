@@ -16,9 +16,10 @@ final class Fingers: XCTestCase {
         say("ready")
         XCTAssert(game.wait(for: .runningForeground, timeout: 300), "the game did not start")
         // It takes a while to open its window, and misses a finger that lands before.
-        for _ in 0..<60 where !FileManager.default.fileExists(atPath: seen) {
+        for _ in 0..<60 where game.state != .notRunning && !FileManager.default.fileExists(atPath: seen) {
             pushRight()
         }
+        XCTAssert(game.state != .notRunning, "the game ended before it was seen")
         say("left")
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 3)

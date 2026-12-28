@@ -183,6 +183,7 @@ def watch(fingers, phone, folder):
     while fingers.is_moving() and time.monotonic() < end:
         step = fingers.step
         screen = Screen(phone, folder)
+        print("SHOT", step, time.strftime("%H:%M:%S"), screen.shows_stick(), flush=True)  # TRY
         shoot(screen, step, folder)  # TRY
         if step in drawn and screen.shows_stick():
             drawn[step].add(hash(screen.middle()))
@@ -205,7 +206,7 @@ def play(phone, package, folder):
             game = subprocess.Popen(command, stdout=output, stderr=error_output)
         drawn = watch(fingers, phone, folder)
         # `simctl` writes a line before what the game does.
-        text = answer.read_text().partition("\n")[2]
+        text = answer.read_text().partition("\n")[2].strip()
         print(text, drawn)
         problem = problem_of(json.loads(text) if text else None)
         if not problem and min(drawn.values()) < ENOUGH_PICTURES:
@@ -216,7 +217,10 @@ def play(phone, package, folder):
         if game:
             game.kill()
         import os  # TRY
-        os.system(f"xcrun simctl spawn {phone} log show --last 6m --style compact --predicate 'process == \"minimal\" OR eventMessage CONTAINS \"engine.forja.minimal\"' | tail -n 150 | cut -c1-300; ls -t ~/Library/Logs/DiagnosticReports | head; head -c 6000 ~/Library/Logs/DiagnosticReports/minimal*")  # TRY
+        print("GAME ENDED", game and game.poll(), flush=True)  # TRY
+        for words in ("exit", "terminat", "watchdog", "crash", "kill", "assert"):  # TRY
+            os.system(f"echo ==== {words}; xcrun simctl spawn {phone} log show --last 15m --style compact --predicate '(process == \"minimal\" OR eventMessage CONTAINS \"engine.forja.minimal\") AND eventMessage CONTAINS[c] \"{words}\"' | cut -c1-400 | head -n 25")  # TRY
+        os.system("find ~/Library/Logs/DiagnosticReports ~/Library/Developer/CoreSimulator -name '*.ips' | head; find ~/Library/Logs/DiagnosticReports -name 'minimal*' -exec head -c 9000 {} ';'")  # TRY
         if problem:
             print("".join(fingers.lines[-150:]))
             print(errors.read_text() if errors.exists() else "the game wrote no errors")
