@@ -161,7 +161,8 @@ impl Letters {
 /// The font and the letters of everything that a picture says.
 fn texts_of(frame: &Frame) -> impl Iterator<Item = (&String, &String)> {
     let texts = frame.texts.iter().map(|it| (&it.font, &it.text));
-    texts.chain(frame.labels.iter().map(|it| (&it.label.font, &it.label.text)))
+    let menu = frame.menu.iter().flat_map(|menu| &menu.texts).map(|it| (&it.font, &it.text));
+    texts.chain(menu).chain(frame.labels.iter().map(|it| (&it.label.font, &it.label.text)))
 }
 
 fn create_texture(device: &wgpu::Device) -> wgpu::Texture {

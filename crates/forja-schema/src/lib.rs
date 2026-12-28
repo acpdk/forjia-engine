@@ -39,7 +39,7 @@ pub use input::{
 };
 pub use lamp::Lamp;
 pub use levels::MAX_LEVELS;
-pub use menu::{Menu, MenuEntry};
+pub use menu::{Menu, MenuBackground, MenuCover, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use parse::{
     MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,
@@ -65,7 +65,7 @@ pub use sprites::{
     MAX_SHEETS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
 };
 pub use sun::Sun;
-pub use text::{Label, LabelPlace, Text, TextPlace};
+pub use text::{Area, Label, LabelPlace, Text, TextPlace};
 pub use touch::{
     Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchLabel, TouchMark,
 };

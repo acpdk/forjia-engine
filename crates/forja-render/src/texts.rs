@@ -149,14 +149,9 @@ impl Spot {
 
 fn lay(letters: &Letters, text: &Text, window: [f32; 2], keeps_pixels: bool) -> Vec<f32> {
     let [width, height] = window;
-    let shorter = width.min(height);
-    let shares = text.place.shares();
-    let [across, down] = shares;
-    let inwards = |share: f32| if share > 0.5 { -shorter } else { shorter };
-    let [x, y] = text.offset;
-    let place = [across * width + x * inwards(across), down * height + y * inwards(down)];
-    let squares = letters.lay(&text.font, &text.text, shares);
-    Spot { place, size: text.size * shorter, window, keeps_pixels }.letters(
+    let place = text.place.pixels(text.offset, window);
+    let squares = letters.lay(&text.font, &text.text, text.place.shares());
+    Spot { place, size: text.size * width.min(height), window, keeps_pixels }.letters(
         &squares,
         text.color,
         text.outline,

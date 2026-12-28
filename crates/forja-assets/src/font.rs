@@ -102,6 +102,16 @@ impl Font {
         FontRef::new(&self.bytes).is_ok_and(|font| font.charmap().map(letter).is_some())
     }
 
+    /// From the start of a line of letters to its end.
+    pub fn width(&self, line: &str) -> f32 {
+        let Ok(font) = FontRef::new(&self.bytes) else { return 0.0 };
+        let (letters, widths) =
+            (font.charmap(), font.glyph_metrics(Size::unscaled(), LocationRef::default()));
+        let glyphs = line.chars().map(|letter| letters.map(letter).unwrap_or_default());
+        let advances = glyphs.map(|it| widths.advance_width(it).unwrap_or_default() / self.height);
+        advances.sum()
+    }
+
     /// Draws `letter`, or the box with which the font shows that it does not have it.
     pub fn letter(&self, letter: char) -> Letter {
         let nothing = Letter { advance: 0.0, picture: None };
@@ -294,6 +304,10 @@ mod tests {
         let font = font();
         let space = font.letter(' ');
         assert!(space.picture.is_none() && space.advance == 0.25);
+        // What is missing takes the room of its box.
+        let line = "o +\u{4e2d}";
+        let apart: f32 = line.chars().map(|letter| font.letter(letter).advance).sum();
+        assert_eq!((font.width(line), font.width("")), (apart, 0.0));
         assert!(font.has('o') && !font.has('\u{4e2d}'));
         assert!(font.letter('\u{4e2d}').picture.is_some());
         assert_eq!(font.line_step(), 1.1);

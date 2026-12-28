@@ -423,7 +423,8 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
 
 ```json
 "fonts": {"sans": "fonts/sans.ttf"},
-"menus": {"pause": {"font": "sans", "size": 0.08, "title": "Pause", "entries": [
+"menus": {"pause": {"font": "sans", "size": 0.08, "title": "Pause",
+  "background": {"color": [0, 0, 0], "opacity": 0.7}, "entries": [
   {"name": "go_on", "text": "Go on"}, {"name": "again", "text": "Start again"}]}}
 ```
 
@@ -442,6 +443,9 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
 - To open one in a new level, do it in `Game::enter`: `world.enter` takes away the one opened in its tick.
   When the game ends in the tick that opens a menu, it is seen but nobody can answer it: end it after the
   choice.
+- `background` puts a colour between the menu and the game: a box around its lines, or the whole picture with
+  `"covers": "picture"`. With an `opacity` such as 0.7, some of the game is still seen. What needs more,
+  such as a picture, goes in a scene of its own that opens its menu when it starts.
 - The rules may change `world.menus`, for example to show a number in an entry.
 
 ## Saved games

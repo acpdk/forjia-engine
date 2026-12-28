@@ -45,6 +45,7 @@ const PARTS: [Part; 13] = [
     ("look", |frame| frame.look = None),
     ("texts", |frame| {
         frame.texts.clear();
+        frame.menu = None;
         frame.labels.clear();
     }),
     ("effects", |frame| frame.effects.clear()),
@@ -65,7 +66,7 @@ pub(crate) fn measure<G: Game>(
     let art = levels.load_art(replay.world().level())?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let frame = frame_of::<G>(replay.world());
+    let frame = frame_of::<G>(replay.world(), &art.fonts);
     let time =
         |frame: &Frame| time_of(&renderer, frame, size, pictures, true).map_err(render_failure);
     let (middle, slowest) = time(&frame)?;

@@ -100,6 +100,29 @@ pub enum TextPlace {
     BottomRight,
 }
 
+/// A box of the picture, placed as a text is. Lengths are shares of its shorter side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    /// The place of the picture where it is. That side of the box is there too.
+    pub place: TextPlace,
+    /// Distance from that place, as in a text.
+    pub offset: [f32; 2],
+    /// Its width and height.
+    pub size: [f32; 2],
+}
+
+impl Area {
+    /// The upper left corner, and the width and height, in the pixels of a picture of some width
+    /// and height.
+    pub fn pixels(&self, picture: [f32; 2]) -> [[f32; 2]; 2] {
+        let point = self.place.pixels(self.offset, picture);
+        let shares = self.place.shares();
+        let shorter = picture[0].min(picture[1]);
+        let size = self.size.map(|side| side * shorter);
+        [[point[0] - shares[0] * size[0], point[1] - shares[1] * size[1]], size]
+    }
+}
+
 fn white() -> [f32; 3] {
     [1.0; 3]
 }
@@ -118,6 +141,14 @@ impl TextPlace {
             Self::BottomLeft | Self::Bottom | Self::BottomRight => 1.0,
         };
         [across, down]
+    }
+
+    /// The pixel at `offset` from it, to the right and down, in a picture of some width and height.
+    pub fn pixels(self, [x, y]: [f32; 2], [width, height]: [f32; 2]) -> [f32; 2] {
+        let shorter = width.min(height);
+        let inwards = |share: f32| if share > 0.5 { -shorter } else { shorter };
+        let [across, down] = self.shares();
+        [across * width + x * inwards(across), down * height + y * inwards(down)]
     }
 }
 

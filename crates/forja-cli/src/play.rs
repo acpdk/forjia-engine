@@ -1,10 +1,12 @@
 //! A person plays: the only commands that read the clock and the devices.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+use std::collections::BTreeMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
+use forja_assets::Font;
 use forja_audio::Volumes;
 use forja_core::{Game, Input, Simulation};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
@@ -30,6 +32,11 @@ const HIDDEN_WAIT: Duration = Duration::from_millis(250);
 /// SDL waits whole milliseconds and does not wait at all for less.
 const SHORTEST_WAIT: Duration = Duration::from_millis(1);
 const SHORT_STEP: Duration = Duration::from_micros(200);
+
+/// Those of the level that is played.
+type Fonts = BTreeMap<String, Font>;
+/// Loads the art of a level and returns its fonts.
+type ShowLevel<'a> = dyn FnMut(Option<&str>) -> Result<Fonts, Envelope> + 'a;
 
 #[derive(Args)]
 pub(crate) struct PlayOptions {
@@ -115,19 +122,20 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     let mut renderer =
         WindowRenderer::new(window.clone(), options.vsync).map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    drop(art);
+    let mut fonts = art.fonts;
     let screen = Screen::start(renderer, window);
     platform.show_window().map_err(platform_failure)?;
     let mut show_level = |level: Option<&str>| {
         let art = levels.load_art(level)?;
         read_bindings::<G>(&options.bindings, &art.fonts)?;
+        let fonts = art.fonts.clone();
         screen.load(art);
-        Ok(())
+        Ok(fonts)
     };
     let pauses = run(
         &mut simulation,
         (&mut platform, &controls, &screen, &mut sound),
-        &mut show_level,
+        (&mut fonts, &mut show_level),
         options,
     );
     platform.feel(&Forces::default());
@@ -156,7 +164,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
 fn run<G: Game>(
     simulation: &mut Simulation<G>,
     (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
-    show_level: &mut dyn FnMut(Option<&str>) -> Result<(), Envelope>,
+    (fonts, show_level): (&mut Fonts, &mut ShowLevel<'_>),
     options: &PlayOptions,
 ) -> Result<u64, Envelope> {
     let mut pauses = 0_u64;
@@ -178,7 +186,7 @@ fn run<G: Game>(
         if simulation.step(&input) {
             let now = simulation.world().level();
             if now != level.as_deref() {
-                show_level(now)?;
+                *fonts = show_level(now)?;
             }
             sound.play_events(simulation.world());
         } else {
@@ -190,7 +198,7 @@ fn run<G: Game>(
         // A phone has no place to draw since a moment before it says that the game is hidden.
         if let Ok(window) = platform.surface() {
             screen.show(Picture {
-                frame: frame_of::<G>(simulation.world()),
+                frame: frame_of::<G>(simulation.world(), fonts),
                 marks: platform.touch_marks(),
                 window,
                 size: platform.window_pixels(),

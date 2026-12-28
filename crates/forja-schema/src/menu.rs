@@ -42,6 +42,9 @@ pub struct Menu {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(inner(inner(range(min = 0, max = 1))))]
     pub outline: Option<[f32; 3]>,
+    /// What is behind its letters. Without it, the game is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<MenuBackground>,
     /// What it says over the entries, in one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = MAX_LETTERS))]
@@ -52,6 +55,33 @@ pub struct Menu {
     /// Whether the player can leave it without choosing.
     #[serde(default = "yes")]
     pub can_go_back: bool,
+}
+
+/// What is between a menu and the game.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MenuBackground {
+    /// Its colour.
+    #[schemars(inner(range(min = 0, max = 1)))]
+    pub color: [f32; 3],
+    /// How much of the game it hides: 1 is all, and 0.7 leaves some of it to be seen.
+    #[serde(default = "whole")]
+    #[schemars(range(min = 0, max = 1))]
+    pub opacity: f32,
+    /// How far it goes.
+    #[serde(default)]
+    pub covers: MenuCover,
+}
+
+/// How far the background of a menu goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuCover {
+    /// A box around its lines, half a line wider on each side.
+    #[default]
+    Lines,
+    /// The whole picture.
+    Picture,
 }
 
 /// One thing to choose in a menu.
@@ -77,6 +107,10 @@ fn gold() -> [f32; 3] {
     [1.0, 0.7, 0.1]
 }
 
+fn whole() -> f32 {
+    1.0
+}
+
 fn yes() -> bool {
     true
 }
@@ -93,6 +127,9 @@ impl Menu {
         check_color(&format!("{path}.chosen_color"), self.chosen_color, found);
         check_size(path, (self.size, self.offset), found);
         check_style(path, (&self.font, &scene.fonts), (self.color, self.outline), found);
+        if let Some(background) = &self.background {
+            background.validate(&format!("{path}.background"), found);
+        }
         for (at, text) in self.texts().take(MAX_ENTRIES.saturating_add(1)) {
             let at = format!("{path}.{at}");
             if text.contains('\n') {
@@ -126,6 +163,20 @@ impl Menu {
                     "Give each entry its own name.",
                 ));
             }
+        }
+    }
+}
+
+impl MenuBackground {
+    fn validate(&self, path: &str, found: &mut Vec<Diagnostic>) {
+        check_color(&format!("{path}.color"), self.color, found);
+        if !(0.0..=1.0).contains(&self.opacity) {
+            found.push(Diagnostic::new(
+                "bad_menu",
+                format!("{path}.opacity"),
+                "`opacity` goes from 0 to 1",
+                "Use 1 to hide the game, or 0.7 to see some of it.",
+            ));
         }
     }
 }

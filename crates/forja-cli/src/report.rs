@@ -1,14 +1,17 @@
+use std::collections::BTreeMap;
+
+use forja_assets::Font;
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
-    PlacedSmoke, PlacedSprite, RenderError,
+    Frame, Item, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedMenu,
+    PlacedModel, PlacedSmoke, PlacedSprite, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
-use crate::menu::lines_of;
+use crate::menu::{lines_of, panel_of};
 
 const EVENTS_SHOWN: usize = 50;
 const LOOPS_SHOWN: usize = 50;
@@ -59,18 +62,17 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
     }
 }
 
-/// What the camera sees now.
-pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
+/// What the camera sees now, and the menu that is open. `fonts` are those of the level.
+pub(crate) fn frame_of<G: Game>(world: &World<G::State>, fonts: &BTreeMap<String, Font>) -> Frame {
     let mut frame = Frame::new(world.camera.clone(), world.background);
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
     frame.texts = world.texts.values().cloned().collect();
-    if let Some((name, entry)) = world.open_menu_entry() {
-        frame
-            .texts
-            .extend(world.menus.get(name).map(|menu| lines_of(menu, entry)).unwrap_or_default());
-    }
+    frame.menu = world.open_menu_entry().and_then(|(name, entry)| {
+        let menu = world.menus.get(name)?;
+        Some(PlacedMenu { panel: panel_of(menu, fonts), texts: lines_of(menu, entry) })
+    });
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
     frame.smokes = world.smoke_clouds().map(placed_smoke).collect();
     let holes = world.smoke_holes();

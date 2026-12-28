@@ -358,6 +358,32 @@ mod tests {
         assert!(renderer.finish(encoder, &window).unwrap() == with.rgba);
     }
 
+    #[test]
+    fn a_panel_covers_its_pixels_whole_and_hides_as_much_as_it_says() {
+        let renderer = Renderer::new().unwrap();
+        let projection = Projection::Orthographic { height: 1.0 };
+        let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+        let show = |area, opacity| {
+            let panel = Some(crate::Panel { area, color: [0.0, 0.0, 1.0], opacity });
+            let menu = Some(crate::PlacedMenu { panel, texts: Vec::new() });
+            let frame = Frame { menu, ..Frame::new(camera.clone(), [1.0, 0.0, 0.0]) };
+            renderer.render(&frame, 40, 20).unwrap().rgba
+        };
+        // From 2.2 to 12.2 across, and from 1 to 6 down.
+        let place = forja_schema::TextPlace::TopLeft;
+        let area = forja_schema::Area { place, offset: [0.11, 0.05], size: [0.5, 0.25] };
+        let picture = show(Some(area), 1.0);
+        for (index, pixel) in picture.chunks(4).enumerate() {
+            let (x, y) = (index % 40, index / 40);
+            let is_inside = (2..12).contains(&x) && (1..6).contains(&y);
+            let color = if is_inside { [0, 0, 255, 255] } else { [255, 0, 0, 255] };
+            assert_eq!(pixel, color, "{x} {y}");
+        }
+        // A quarter of the light of each one, which is 137 of 255 as sRGB, and the rest.
+        assert_eq!(show(None, 0.75)[..3], [137, 0, 225]);
+        assert_eq!(show(None, 0.0)[..3], [255, 0, 0]);
+    }
+
     /// The clusters that the last picture drew first, and those that it missed at first.
     fn clusters_drawn(renderer: &Renderer) -> [u32; 2] {
         let draws = renderer.painter.cull.get().unwrap().last_draws.borrow().clone().unwrap();

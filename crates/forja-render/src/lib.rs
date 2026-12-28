@@ -33,6 +33,7 @@ mod mirrors;
 mod models;
 mod painter;
 mod palette;
+mod panels;
 mod particles;
 mod past;
 mod picture;
@@ -55,8 +56,8 @@ mod window;
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
-    Frame, Image, Item, MAX_PICTURE_HOLES, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp,
-    PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
+    Frame, Image, Item, MAX_PICTURE_HOLES, Panel, PlacedEffect, PlacedHole, PlacedLabel,
+    PlacedLamp, PlacedMap, PlacedMenu, PlacedModel, PlacedSmoke, PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

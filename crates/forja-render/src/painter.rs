@@ -19,6 +19,7 @@ use crate::letters::Letters;
 use crate::mirrors::{Mirrors, Surfaces};
 use crate::models::Models;
 use crate::palette::Palette;
+use crate::panels::Panels;
 use crate::particles::{self, Particles};
 use crate::past::Past;
 use crate::reflections::{self, Reflections};
@@ -69,6 +70,7 @@ pub(crate) struct Painter {
     pub(crate) letters: Letters,
     labels: Labels,
     texts: Texts,
+    panels: Panels,
     emptier: Emptier,
     sun_maps: KeptMaps,
     lamp_maps: KeptMaps,
@@ -154,6 +156,7 @@ impl Painter {
         let finish = Finish::new(&device);
         let labels = Labels::new(&device, &views);
         let texts = Texts::new(&device, COLOR);
+        let panels = Panels::new(&device, COLOR);
         let emptier = Emptier::new(&device);
         let reflections = Reflections::new(&device, &views);
         let steady = Steady::new(&device);
@@ -177,6 +180,7 @@ impl Painter {
             letters: Letters::default(),
             labels,
             texts,
+            panels,
             emptier,
             sun_maps: KeptMaps::default(),
             lamp_maps: KeptMaps::default(),
@@ -274,6 +278,11 @@ impl Painter {
     ) {
         let picture = (picture, self.small_size.is_some());
         self.texts.draw(&self.device, encoder, (&self.letters, &frame.texts), picture);
+        let Some(menu) = &frame.menu else { return };
+        if let Some(panel) = &menu.panel {
+            self.panels.draw(&self.device, encoder, panel, picture.0);
+        }
+        self.texts.draw(&self.device, encoder, (&self.letters, &menu.texts), picture);
     }
 
     fn draw_things(

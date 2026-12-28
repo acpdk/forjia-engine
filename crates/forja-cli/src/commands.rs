@@ -307,7 +307,7 @@ fn capture<G: Game>(
     let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let frame = frame_of::<G>(replay.world());
+    let frame = frame_of::<G>(replay.world(), &art.fonts);
     let image = renderer.render_with(&frame, &marks, width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let data = json!({
@@ -700,6 +700,15 @@ mod tests {
             drawn.into_iter().map(|at| rgba[at + 1]).max()
         };
         assert_eq!([green(0..50), green(50..100)], [Some(0), Some(255)], "red, and then white");
+
+        let blue = r#""background": {"color": [0, 0, 1], "covers": "picture"}, "entries""#;
+        let covered = menu("+").replace("\"entries\"", blue);
+        let shown = answer(&Opener, &covered, &files, &options);
+        let decoder = png::Decoder::new(std::io::Cursor::new(shown.picture));
+        let mut reader = decoder.read_info().unwrap();
+        reader.next_frame(&mut rgba).unwrap();
+        assert_eq!(rgba[..3], [0, 0, 255]);
+        assert!(rgba.chunks(4).any(|pixel| pixel[..3] == [255; 3]), "the letters are over it");
 
         let found = answer(&Opener, &menu("h"), &files, &["check"]).json;
         let found = &found["data"]["diagnostics"][0];

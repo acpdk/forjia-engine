@@ -423,13 +423,15 @@ mod tests {
             scene["fonts"] = json!({"a": "a.ttf"});
             let entry = |name: &str| json!({"name": name, "text": name});
             scene["menus"] = json!({"m": {"font": "a", "size": 0.1, "title": "Pause",
+                "background": {"color": [0, 0, 0], "covers": "picture"},
                 "entries": [entry("on"), entry("off")]}});
             if !place.is_empty() {
                 *scene.pointer_mut("/menus/m").unwrap().pointer_mut(place).unwrap() = value;
             }
             parse_scene(&scene.to_string())
         };
-        assert!(read("", json!(0)).unwrap().menus["m"].can_go_back);
+        let menu = read("", json!(0)).unwrap().menus.remove("m").unwrap();
+        assert!(menu.can_go_back && menu.background.unwrap().opacity == 1.0);
         let long = "a".repeat(2_001);
         for (place, value, code, path) in [
             ("/font", json!("b"), "unknown_font", "menus.m.font"),
@@ -440,6 +442,13 @@ mod tests {
             ("/entries/1/text", json!(long), "text_too_long", "menus.m.entries[1].text"),
             ("/title", json!(long), "text_too_long", "menus.m.title"),
             ("/title", json!("a\nb"), "bad_menu", "menus.m.title"),
+            ("/background/color", json!([2, 0, 0]), "bad_color", "menus.m.background.color"),
+            (
+                "/background",
+                json!({"color": [0, 0, 0], "opacity": 1.1}),
+                "bad_menu",
+                "menus.m.background.opacity",
+            ),
         ] {
             let found = read(place, value).unwrap_err();
             let found: Vec<_> = found.iter().map(|it| (it.code, it.path.as_str())).collect();

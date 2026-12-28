@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use forja_schema::{
-    Camera, Emitter, FAR_METRES, Fog, Label, Lamp, Look, ModelAnimation, NEAR_METRES, Projection,
-    Shape, Sky, Sprite, Sun, Text,
+    Area, Camera, Emitter, FAR_METRES, Fog, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
+    Projection, Shape, Sky, Sprite, Sun, Text,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -45,10 +45,32 @@ pub struct Frame {
     pub labels: Vec<PlacedLabel>,
     /// The letters over the picture, from the lowest to the one on top.
     pub texts: Vec<Text>,
+    /// The menu, over them.
+    pub menu: Option<PlacedMenu>,
     /// Tick of the game, which says the cell of each animation and where each particle is.
     pub tick: u64,
     /// Seconds that a tick lasts.
     pub tick_seconds: f32,
+}
+
+/// A menu to draw over the picture.
+#[derive(Clone, Debug)]
+pub struct PlacedMenu {
+    /// What is behind its letters.
+    pub panel: Option<Panel>,
+    /// Its letters.
+    pub texts: Vec<Text>,
+}
+
+/// A box of one colour over the picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Panel {
+    /// Where it is. Nothing for the whole picture.
+    pub area: Option<Area>,
+    /// Linear RGB.
+    pub color: [f32; 3],
+    /// From 0 to 1, how much it hides what is behind.
+    pub opacity: f32,
 }
 
 /// A sprite to draw, as wide and high as an item.
@@ -195,6 +217,7 @@ impl Frame {
             smoke_holes: Vec::new(),
             labels: Vec::new(),
             texts: Vec::new(),
+            menu: None,
             tick: 0,
             tick_seconds: 0.0,
         }
