@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use forja_schema::{
     Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
-    Projection, Shape, Sky, Sprite, Sun, Text,
+    Projection, Shape, Sky, Sprite, Sun, Text, Water,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -35,6 +35,8 @@ pub struct Frame {
     /// The boxes inside which light bounces, and what shines reflects what is seen from their
     /// middle.
     pub rooms: Vec<Item>,
+    /// All the water to draw.
+    pub waters: Vec<PlacedWater>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
     /// The smoke that fills rooms.
@@ -70,6 +72,15 @@ pub struct PlacedMap {
     /// Its name when it was loaded. Without a map of that name the item is drawn.
     pub map: String,
     /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
+}
+
+/// Water that fills an item up to its top.
+#[derive(Clone, Debug)]
+pub struct PlacedWater {
+    /// Its waves and what is seen through it.
+    pub water: Water,
+    /// Its box, and its colour where it is deep.
     pub item: Item,
 }
 
@@ -251,6 +262,7 @@ impl Frame {
             maps: Vec::new(),
             lamps: Vec::new(),
             rooms: Vec::new(),
+            waters: Vec::new(),
             effects: Vec::new(),
             smokes: Vec::new(),
             smoke_holes: Vec::new(),

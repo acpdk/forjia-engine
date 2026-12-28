@@ -35,6 +35,7 @@ use crate::texts::Texts;
 use crate::things::Thing;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views};
 use crate::volume::Volume;
+use crate::water::WaterPainter;
 use crate::world::{Around, World};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
@@ -60,6 +61,8 @@ pub(crate) struct Painter {
     sky: SkyPainter,
     /// Made when a scene first has a lit fog, because it takes a while.
     volume: OnceCell<Volume>,
+    /// The same for water.
+    water: OnceCell<WaterPainter>,
     /// Made when a scene first asks for its light.
     world: OnceCell<World>,
     items: Items,
@@ -183,6 +186,7 @@ impl Painter {
             views,
             sky,
             volume: OnceCell::new(),
+            water: OnceCell::new(),
             world: OnceCell::new(),
             items,
             models,
@@ -317,7 +321,7 @@ impl Painter {
             finish::share_of(picture.width(), resolution),
             finish::share_of(picture.height(), resolution),
         );
-        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let light = self.create_texture(LIGHT, usage, &[], width, height);
         let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
@@ -457,8 +461,9 @@ impl Painter {
         light: &wgpu::TextureView,
     ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
         let eye_size = eye.size;
+        let camera = eye.camera.position.into();
         let (width, height) = eye_size;
-        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let depth = self.create_texture(DEPTH, usage, &[], width, height);
         let has_contact =
             self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
@@ -482,7 +487,7 @@ impl Painter {
         }
         let lit_smoke = (&self.views, &views.picture);
         self.smoke.light(&self.device, &self.queue, encoder, lit_smoke, &things.smoke);
-        let depth = depth.create_view(&Default::default());
+        let mut depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
         let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
@@ -496,8 +501,12 @@ impl Painter {
             matrix: views.matrix,
             size: eye_size,
         };
-        let goes_on =
-            is_drawn || has_mirrors || !things.particles.is_empty() || !things.smoke.is_empty();
+        let has_water = !frame.waters.is_empty();
+        let goes_on = is_drawn
+            || has_mirrors
+            || has_water
+            || !things.particles.is_empty()
+            || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
         let mut pass =
             self.draw_lit(encoder, frame, things, targets, lit, (keeps_depth, Some(from)));
@@ -509,6 +518,11 @@ impl Painter {
                 let view = (&views.picture, views.matrix);
                 let sources = (first, &depth, &surfaces);
                 mirrors.draw(&self.device, encoder, view, sources, light);
+            }
+            if has_water {
+                let water = self.water.get_or_init(|| WaterPainter::new(&self.device, &self.views));
+                let view = (&views.picture, views.matrix, camera);
+                depth = water.draw(&self.device, encoder, view, frame, (light, &depth));
             }
             // Letters and smoke are not crossed by the lines, so they go after them.
             if is_drawn {

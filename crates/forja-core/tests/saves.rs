@@ -88,6 +88,8 @@ fn scene(physics: bool) -> Scene {
     hero["smoke"] = json!({"volume": 20, "life": 60});
     hero["values"] = json!({"locked": true, "key": "gold"});
     let floor = thing("floor", 0.0, "fixed");
+    let lake = json!({"id": "lake", "position": [9, 0, 0], "size": [5, 1, 5], "color": [0, 1, 1],
+        "water": {}});
     let scene = json!({"format": 1, "seed": 7, "physics": {"space": "3d"}, "background": [0, 0, 0],
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
@@ -96,7 +98,7 @@ fn scene(physics: bool) -> Scene {
             "color": [[1, 1, 1], [0, 0, 0]]}},
         "texts": {"score": {"text": "0", "font": "sans", "size": 0.1, "place": "top"}},
         "fog": {"color": [0.1, 0.1, 0.1], "visibility": 90}, "look": {"exposure": 1.3},
-        "entities": [floor, hero, thing("crate", 1.0, "dynamic")]});
+        "entities": [floor, lake, hero, thing("crate", 1.0, "dynamic")]});
     let mut scene = parse_scene(&scene.to_string()).unwrap_or_else(|found| panic!("{found:?}"));
     if !physics {
         scene.physics = None;

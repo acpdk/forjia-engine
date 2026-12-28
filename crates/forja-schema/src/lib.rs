@@ -29,6 +29,7 @@ mod text;
 mod touch;
 mod unique;
 mod values;
+mod water;
 
 pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
@@ -75,6 +76,7 @@ pub use touch::{
 };
 pub use unique::unique_names;
 pub use values::{MAX_VALUE_NUMBER, MAX_VALUE_TEXT, MAX_VALUES, Value};
+pub use water::Water;
 
 /// Version of the scene and input log formats this engine reads.
 pub const FORMAT_VERSION: u32 = 1;

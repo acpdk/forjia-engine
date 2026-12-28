@@ -342,6 +342,31 @@ them through their doors, hides players and lets a shot through. An entity gives
 - All the smoke of a scene fills 4,000 cubic metres at most.
 - How long it takes on a graphics card has not been measured yet; `measure` tells the time without it.
 
+## Water
+
+`water` fills the box of an entity up to its top: a puddle, a river, a lake or the sea. Its `color` is
+the one it has where it is deep.
+
+```json
+{"id": "lake", "position": [0, -2, 0], "size": [80, 4, 80], "color": [0.03, 0.12, 0.12],
+ "water": {"waves": 0.05, "direction": [1, 0.4], "clarity": 4, "foam": 0.5}}
+```
+
+- `waves` is the height of the large ones in metres: 0.001 in a puddle, 0.02 in a pond, 0.3 in a lake
+  with wind and 3 in the open sea. `direction` is where they go, along x and z.
+- `flow` is how many metres per second the water of a river goes. Turn the entity a little for its
+  slope.
+- `clarity` is how many metres of water things are still seen through: 0.5 in a muddy river, 20 in a
+  clear sea. The sun draws bright lines on the bottom.
+- `foam` goes from 0 to 1: at the shore, around what crosses the water, and where waves break.
+- Put the bottom, the shore and what floats as other entities. The water shows them bent, and reflects
+  what the picture shows, the `room` or the `sky`. In the open sea, give `ground` of the `sky` the
+  colour of its `horizon`.
+- The camera can go into the water, and from outside its sides look as if they were of glass, which
+  suits an aquarium or a game seen from the side.
+- Nothing floats or gets wet by itself: the rules, or `physics` with `"sensor": true`, decide what
+  water does. Reflections look clean with `"steady": true` in `look`; without it they have some grain.
+
 ## Cloth and hair
 
 Flags, curtains, capes and hair are described with a few numbers, and need no model or texture:

@@ -433,7 +433,11 @@ fn create_pipeline(
     views: &Views,
     [depths, images]: [&wgpu::BindGroupLayout; 2],
 ) -> wgpu::RenderPipeline {
-    let shader = Stage::compile(device, "particles", include_str!("particle.wgsl"));
+    let shader = Stage::compile(
+        device,
+        "particles",
+        concat!(include_str!("noise.wgsl"), include_str!("particle.wgsl")),
+    );
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("particles"),
         bind_group_layouts: &[Some(&views.layout), Some(depths), Some(images)],

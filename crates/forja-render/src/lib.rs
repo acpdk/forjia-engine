@@ -55,6 +55,7 @@ mod texts;
 mod things;
 mod view;
 mod volume;
+mod water;
 mod window;
 mod world;
 
@@ -63,7 +64,7 @@ pub use error::RenderError;
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
     PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke,
-    PlacedSprite,
+    PlacedSprite, PlacedWater,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

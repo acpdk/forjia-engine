@@ -93,6 +93,7 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         emitter: None,
         label: None,
         lamp: None,
+        water: None,
         room: false,
         smoke: None,
         cloth: None,
