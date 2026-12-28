@@ -214,3 +214,46 @@ fn run_shows_the_values_of_an_entity() {
     let shown = &answer["data"]["entities"]["player"]["values"];
     assert_eq!(*shown, serde_json::json!({"health": 3.0, "locked": true, "key": "gold"}));
 }
+
+#[test]
+fn a_game_goes_on_from_a_file() {
+    let folder = std::env::temp_dir().join(format!("forja-save-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
+    let (saved, rest) = (path("middle.json"), path("rest.json"));
+    // What is left of `WIN` after tick 200.
+    let log = r#"{"format": 1, "ticks": 1000, "spans": [
+        {"from": 0, "to": 40, "actions": ["right"]}, {"from": 40, "to": 280, "actions": ["up"]}]}"#;
+    std::fs::write(&rest, log).unwrap();
+
+    let (code, answer) = run(&["save", SCENE, "--inputs", WIN, "--tick", "200", "--out", &saved]);
+    assert_eq!((code, &answer["data"]["tick"]), (0, &200.into()), "{answer}");
+    let whole = run(&["run", SCENE, "--inputs", WIN]).1;
+    let (code, answer) =
+        run(&["run", SCENE, "--from", &saved, "--inputs", &rest, "--expect", "won"]);
+    assert_eq!(code, 0, "{answer}");
+    for field in ["hash", "tick", "state", "events_total"] {
+        assert_eq!(answer["data"][field], whole["data"][field], "{field}");
+    }
+    assert_eq!(run(&["verify", SCENE, "--from", &saved, "--inputs", &rest]).0, 0);
+
+    let picture = |name: &str, tail: &[&str]| {
+        let out = path(name);
+        let command = ["capture", SCENE, "--tick", "300", "--width", "64", "--out", &out];
+        assert_eq!(run(&[&command[..], tail].concat()).0, 0);
+        std::fs::read(out).unwrap()
+    };
+    let from_saved = picture("from.png", &["--from", &saved, "--inputs", &rest]);
+    assert_eq!(from_saved, picture("whole.png", &["--inputs", WIN]));
+
+    let sound = ["listen", SCENE, "--sounds", "sounds.json", "--out", &path("rest.wav")];
+    let (_, heard) = run(&[&sound[..], &["--from", &saved, "--inputs", &rest]].concat());
+    let seconds = heard["data"]["seconds"].as_f64().unwrap();
+    assert!((3.1..3.3).contains(&seconds), "143 ticks and 2 seconds: {seconds}");
+
+    assert_eq!(run(&["save", SCENE, "--inputs", &rest, "--out", &rest]).0, 2);
+    assert_eq!(std::fs::read_to_string(&rest).unwrap(), log, "it is still there");
+    let (code, answer) = run(&["run", SCENE, "--from", WIN, "--inputs", &rest]);
+    assert_eq!((code, &answer["data"]["diagnostics"][0]["code"]), (2, &"bad_shape".into()));
+    std::fs::remove_dir_all(&folder).unwrap();
+}

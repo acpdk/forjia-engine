@@ -36,7 +36,9 @@ pub use input::{
 };
 pub use lamp::Lamp;
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
-pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene, parse_sounds};
+pub use parse::{
+    MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,
+};
 pub use physics::{
     EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY, MAX_OVERLAPS,
     MAX_SOLID_SIZE, MIN_DENSITY, MIN_SOLID_SIZE, Motion, ScenePhysics, Space,

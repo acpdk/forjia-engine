@@ -383,18 +383,20 @@ fn a_wrong_length_in_the_header_is_damage() {
 fn numbers_beyond_their_range_are_limited() {
     let (mut document, data) = triangle();
     document["materials"][0] = json!({
-        "pbrMetallicRoughness": {"baseColorFactor": [1e300, -1e300, 0.5, 9],
-            "metallicFactor": 1e300, "roughnessFactor": -5},
-        "normalTexture": {"index": 0, "scale": 1e300},
-        "occlusionTexture": {"index": 0, "strength": 1e300},
-        "emissiveFactor": [0, 1e300, 1],
-        "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 1e300}}});
+        "pbrMetallicRoughness": {"baseColorFactor": [1e38, -1e38, 0.5, 9],
+            "metallicFactor": 1e38, "roughnessFactor": -5},
+        "normalTexture": {"index": 0, "scale": 1e38},
+        "occlusionTexture": {"index": 0, "strength": 1e38},
+        "emissiveFactor": [0, 1e38, 1],
+        "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 1e38}}});
     let model = load(&document, &data).unwrap();
     let material = &model.meshes[0].material;
     assert_eq!(material.base_color, [1.0, 0.0, 0.5, 1.0]);
     assert_eq!((material.metallic, material.roughness), (1.0, 0.0));
     assert!(material.normal_scale.is_finite() && material.occlusion_strength == 1.0);
     assert!(material.emissive.iter().all(|it| it.is_finite()));
+    document["materials"][0]["emissiveFactor"][1] = json!(1e300);
+    assert!(load(&document, &data).unwrap_err().contains("mistake"), "no 32-bit float holds it");
 }
 
 #[test]

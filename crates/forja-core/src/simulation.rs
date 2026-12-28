@@ -2,13 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene, SoundLoop};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::{HashError, MAX_TICKS_PER_SECOND, World};
 
 /// The rules of one game.
 pub trait Game {
-    /// The game's own state, such as the score. Every field takes part in the replay check.
-    type State: Serialize;
+    /// The game's own state, such as the score. Every field takes part in the replay check and in
+    /// saved games.
+    type State: Serialize + DeserializeOwned;
     /// What a player can do or not do, usually an `enum`; `()` for none.
     type Action: Copy + Ord + 'static;
     /// What a player does with a strength, such as steering; `()` for none.
@@ -107,6 +109,16 @@ impl<'a, G: Game> Simulation<'a, G> {
         Self { game, world: World::new(scene, game.start(scene)) }
     }
 
+    /// Goes on from the game that [`World::save`] wrote in the same scene. Without physics it goes on
+    /// exactly as if it had never stopped. With them it always goes on in the same way, but what
+    /// rests or slides may end a hair away from where it would have.
+    ///
+    /// # Errors
+    /// The first mistake of `save`.
+    pub fn resume(game: &'a G, scene: &Scene, save: &str) -> Result<Self, Vec<Diagnostic>> {
+        Ok(Self { game, world: World::resume(save, scene)? })
+    }
+
     /// The current world.
     pub fn world(&self) -> &World<G::State> {
         &self.world
@@ -148,6 +160,8 @@ impl<'a, G: Game> Simulation<'a, G> {
 pub struct Replay<'a, G: Game> {
     simulation: Simulation<'a, G>,
     inputs: &'a InputLog,
+    /// The tick of the world at tick 0 of the inputs.
+    first_tick: u64,
     input: Input<G>,
     input_changes_at: u64,
 }
@@ -155,8 +169,14 @@ pub struct Replay<'a, G: Game> {
 impl<'a, G: Game> Replay<'a, G> {
     /// Starts a game. Both files must be valid: `parse_scene` and `parse_input_log` check them.
     pub fn new(game: &'a G, scene: &Scene, inputs: &'a InputLog) -> Self {
+        Self::of(Simulation::new(game, scene), inputs)
+    }
+
+    /// Goes on with `simulation`; tick 0 of `inputs` is its next tick.
+    pub fn of(simulation: Simulation<'a, G>, inputs: &'a InputLog) -> Self {
         Self {
-            simulation: Simulation::new(game, scene),
+            first_tick: simulation.world().tick(),
+            simulation,
             inputs,
             input: Input::from(&inputs.at(0)),
             input_changes_at: inputs.next_change(0),
@@ -185,7 +205,7 @@ impl<'a, G: Game> Replay<'a, G> {
 
     /// Plays one tick. Returns false, and changes nothing, once the game or the log has ended.
     pub fn step(&mut self) -> bool {
-        let tick = self.world().tick();
+        let tick = self.world().tick().saturating_sub(self.first_tick);
         if tick >= self.inputs.ticks {
             return false;
         }
@@ -196,7 +216,7 @@ impl<'a, G: Game> Replay<'a, G> {
         self.simulation.step(&self.input)
     }
 
-    /// Plays until `tick`, or until the game or the log ends.
+    /// Plays until the world is at `tick`, or until the game or the log ends.
     pub fn run_until(&mut self, tick: u64) {
         while self.world().tick() < tick && self.step() {}
     }
@@ -221,20 +241,27 @@ pub fn first_divergence<G: Game>(
     scene: &Scene,
     inputs: &InputLog,
 ) -> Result<Option<Divergence>, HashError> {
-    let first = fingerprints(game, scene, inputs)?;
-    let second = fingerprints(game, scene, inputs)?;
+    first_difference(|| Ok(Replay::new(game, scene, inputs)))
+}
+
+/// As [`first_divergence`], for plays that `start` gives from the same place.
+///
+/// # Errors
+/// When the game's own state cannot be serialized, or those of `start`.
+pub fn first_difference<'a, G: Game + 'a, E: From<HashError>>(
+    start: impl Fn() -> Result<Replay<'a, G>, E>,
+) -> Result<Option<Divergence>, E> {
+    let start_of_first = start()?;
+    let first_tick = start_of_first.world().tick();
+    let first = fingerprints(start_of_first)?;
+    let second = fingerprints(start()?)?;
     let same = first.iter().zip(&second).take_while(|(one, other)| one == other).count();
     let identical = same == first.len() && same == second.len();
-    Ok((!identical).then_some(Divergence { tick: same as u64 }))
+    Ok((!identical).then_some(Divergence { tick: first_tick.saturating_add(same as u64) }))
 }
 
 /// The world's hash and the status before the first tick and after each one.
-fn fingerprints<G: Game>(
-    game: &G,
-    scene: &Scene,
-    inputs: &InputLog,
-) -> Result<Vec<(u64, Status)>, HashError> {
-    let mut replay = Replay::new(game, scene, inputs);
+fn fingerprints<G: Game>(mut replay: Replay<G>) -> Result<Vec<(u64, Status)>, HashError> {
     let mut found = vec![(replay.world().hash()?, replay.status())];
     while replay.step() {
         found.push((replay.world().hash()?, replay.status()));

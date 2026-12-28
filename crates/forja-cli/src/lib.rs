@@ -22,6 +22,7 @@ mod models;
 mod pace;
 mod play;
 mod report;
+mod save;
 mod screen;
 mod sound;
 

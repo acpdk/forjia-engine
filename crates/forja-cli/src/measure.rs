@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use forja_core::{Game, Replay};
+use forja_core::Game;
 use forja_render::{Frame, RenderError, Renderer};
 use serde_json::{Map, Value, json};
 
@@ -57,7 +57,7 @@ pub(crate) fn measure<G: Game>(
 ) -> Result<Envelope, Envelope> {
     let (scene, inputs) = files.read(game)?;
     let art = load_art(&files.scene, &scene)?;
-    let mut replay = Replay::new(game, &scene, &inputs);
+    let mut replay = files.from.replay(game, &scene, &inputs)?;
     replay.run_until(tick);
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;

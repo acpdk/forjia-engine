@@ -52,6 +52,19 @@ impl Physics {
         })
     }
 
+    /// Goes on from `solids` as [`Physics::step`] left them in another game, in which
+    /// `began_touching` said this.
+    pub fn resume(
+        settings: &ScenePhysics,
+        maps: BTreeMap<String, TileMap>,
+        solids: &mut [Solid],
+        began_touching: Vec<(String, String)>,
+    ) -> Self {
+        let mut physics = Self::new(settings, maps, solids);
+        in_either_space!(&mut physics.0, engine => engine.set_began_touching(began_touching));
+        physics
+    }
+
     /// Moves `solids`, which are all there are now, by one step of game time.
     ///
     /// # Panics

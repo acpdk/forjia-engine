@@ -9,13 +9,14 @@ use forja_schema::{
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Most events a game keeps; the oldest are forgotten first.
 pub const MAX_EVENTS: usize = 10_000;
 
 /// Everything that exists at one tick. `S` is the game's own state, such as the score.
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct World<S> {
     tick: u64,
     /// Every entity by id, always visited in the same order.
@@ -40,7 +41,7 @@ pub struct World<S> {
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
     #[serde(skip)]
-    physics: Option<Physics>,
+    pub(crate) physics: Option<Physics>,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -48,13 +49,14 @@ pub struct World<S> {
 }
 
 /// One entity during the game.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Body {
     /// Roles the game rules look for.
     pub tags: BTreeSet<String>,
     /// What only the rules use, such as the health. [`Body::number`], [`Body::flag`] and
     /// [`Body::text`] read them and [`Body::set`] changes them.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<String, Value>,
     /// Centre, in metres.
     pub position: Vec3,
@@ -73,7 +75,7 @@ pub struct Body {
     pub animation: Option<ModelAnimation>,
     /// How much of each shape of the model is seen, from 0 to 1, whatever the animation says. The
     /// rules may change it in every tick, for a face that speaks or blinks.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
@@ -226,7 +228,7 @@ impl<S: Serialize> World<S> {
     }
 }
 
-fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
+pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
     let solids = bodies.iter_mut().filter_map(|(id, body)| {
         Some(Solid {
             id,

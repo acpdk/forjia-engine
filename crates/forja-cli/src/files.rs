@@ -72,7 +72,7 @@ pub(crate) fn read_sounds(path: &str) -> Result<SoundBank, Envelope> {
     )
 }
 
-fn read_text(path: &str) -> Result<String, Envelope> {
+pub(crate) fn read_text(path: &str) -> Result<String, Envelope> {
     let fail = |reason: String| Envelope::bad_input(format!("{path}: {reason}"), Value::Null);
     if !fs::metadata(path).map_err(|error| fail(error.to_string()))?.is_file() {
         return Err(fail("not a regular file".to_string()));
@@ -101,6 +101,10 @@ pub(crate) fn check_output_path(path: &Path, extension: &str) -> Result<(), Enve
 
 pub(crate) fn write_png(path: &Path, image: &Image) -> Result<(), Envelope> {
     replace(path, |partial| encode_png(partial, image))
+}
+
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), Envelope> {
+    replace(path, |partial| fs::write(partial, text))
 }
 
 /// Writes stereo sound without losing anything: 32-bit samples, left and right in turns.

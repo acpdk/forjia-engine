@@ -116,6 +116,10 @@ impl Engine {
         &self.began_touching
     }
 
+    pub(crate) fn set_began_touching(&mut self, pairs: Vec<(String, String)>) {
+        self.began_touching = pairs;
+    }
+
     pub(crate) fn cast_ray(&self, ray: &Ray, ignored: &dyn Fn(&str) -> bool) -> Option<RayHit> {
         let longest_side = ray.direction.abs().max_element();
         let direction = vector(ray.direction / longest_side).try_normalize()?;
