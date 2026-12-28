@@ -10,6 +10,7 @@ mod accessor;
 mod curve;
 mod detail;
 mod error;
+mod field;
 mod font;
 mod geometry;
 mod layers;
@@ -22,6 +23,7 @@ mod texture;
 mod tree;
 
 pub use error::AssetError;
+pub use field::{Field, FieldCell};
 pub use font::{Font, LETTER_SIDE, Letter, LetterPicture};
 pub use model::{
     Alpha, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh, Model, Texture,

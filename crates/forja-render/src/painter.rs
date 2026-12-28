@@ -25,8 +25,10 @@ use crate::sky::SkyPainter;
 use crate::sprites::Sprites;
 use crate::steady::{self, Fresh, Steady};
 use crate::texts::Texts;
+use crate::things::Thing;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views};
 use crate::volume::Volume;
+use crate::world::{Around, World};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -51,6 +53,8 @@ pub(crate) struct Painter {
     sky: SkyPainter,
     /// Made when a scene first has a lit fog, because it takes a while.
     volume: OnceCell<Volume>,
+    /// Made when a scene first asks for its light.
+    world: OnceCell<World>,
     items: Items,
     models: Models,
     sprites: Sprites,
@@ -142,6 +146,7 @@ impl Painter {
             views,
             sky,
             volume: OnceCell::new(),
+            world: OnceCell::new(),
             items,
             models,
             sprites,
@@ -184,6 +189,9 @@ impl Painter {
         self.sun_maps.forget();
         self.lamp_maps.forget();
         self.reflections.forget();
+        if let Some(world) = self.world.get() {
+            world.forget();
+        }
     }
 
     /// The result of a picture, or the error in `scope`. After either error nobody knows what is
@@ -298,6 +306,7 @@ impl Painter {
         let reflected = (!rooms.is_empty())
             .then(|| [self.reflections.view(&self.device), self.reflections.bounces(&self.device)]);
         let maps = maps_of(&camera, aspect);
+        let world = self.light_world(encoder, frame, &shapes);
         let rooms = reflected.as_ref().map(|reflected| (&rooms[..], reflected));
         let size = (width, height);
         let full = (picture.width(), picture.height());
@@ -308,8 +317,14 @@ impl Painter {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let has_grid = grid.is_some();
             let eye = Eye { camera: &camera, size, has_grid, resolution, shift, last };
-            let (depth, moves) =
-                self.draw_seen(encoder, frame, &things, eye, (maps.as_ref(), rooms), &light);
+            let (depth, moves) = self.draw_seen(
+                encoder,
+                frame,
+                &things,
+                eye,
+                (maps.as_ref(), rooms, world.as_ref()),
+                &light,
+            );
             joined = is_steady.then(|| {
                 let (light, camera, is_same) = (&light, &camera, is_alone);
                 let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last };
@@ -329,6 +344,20 @@ impl Painter {
         );
     }
 
+    /// The light that arrives from all sides around the camera, if the scene asks for it.
+    fn light_world(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        shapes: &[Item],
+    ) -> Option<Around> {
+        frame.look.as_ref().filter(|look| look.bounced_light)?;
+        let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
+        let things = shapes.iter().map(Thing::of_shape).chain(self.models.things(frame)).collect();
+        let things = (things, self.models.fields(&self.device));
+        Some(world.light((&self.device, &self.queue), encoder, &self.views, frame, things))
+    }
+
     /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
     fn draw_seen(
         &self,
@@ -336,7 +365,11 @@ impl Painter {
         frame: &Frame,
         things: &Things<'_>,
         eye: Eye<'_>,
-        (maps, rooms): (Option<&[ShadowMap; shadows::MAPS]>, Option<view::Rooms<'_>>),
+        (maps, rooms, world): (
+            Option<&[ShadowMap; shadows::MAPS]>,
+            Option<view::Rooms<'_>>,
+            Option<&Around>,
+        ),
         light: &wgpu::TextureView,
     ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
         let eye_size = eye.size;
@@ -351,7 +384,7 @@ impl Painter {
             depth_or_array_layers: 1,
         };
         let contact = has_contact.then(|| create_shade(&self.device, half));
-        let textures = (contact.as_ref(), rooms);
+        let textures = (contact.as_ref(), rooms, world);
         let views = self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures);
         // The same one for the shade of contact, though smaller, so that its surfaces are the same.
         let sight = Sight::new(views.matrix, height);

@@ -147,6 +147,12 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
   pixel art. `"contact_shade": false` turns it off.
+- `look` with `"bounced_light": true` follows the light around the camera, up to about 100 metres away,
+  as things stop it and send it to each other: the ground in the sun lights a wall with its colour, and
+  the sky does not enter a house. It works in any level, open or closed, and needs no `room`; where there
+  is one, the room counts. Models with bones receive this light but do not change it. It is for
+  computers with a capable graphics card, and has not been measured on one yet: `measure` says what
+  it takes. When something that it reaches moves, all of it is computed again.
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.

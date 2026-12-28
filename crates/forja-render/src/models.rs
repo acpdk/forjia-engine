@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::hash::DefaultHasher;
 use std::ops::Range;
@@ -13,6 +14,7 @@ use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::Materials;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{Stage, Views};
 use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError};
 
@@ -32,6 +34,9 @@ pub(crate) struct Models {
     bones_layout: wgpu::BindGroupLayout,
     pipelines: BTreeMap<(Stage, Look), wgpu::RenderPipeline>,
     loaded: BTreeMap<String, Loaded>,
+    /// What light needs to know of the models from afar, and the same in the graphics card.
+    fields: Fields,
+    field_buffer: OnceCell<wgpu::Buffer>,
 }
 
 /// What needs a pipeline of its own.
@@ -49,6 +54,8 @@ struct Loaded {
     triangles: u64,
     parts: Vec<Part>,
     rig: Option<Rig>,
+    /// Nothing when light goes through it.
+    field: Option<FieldPlace>,
 }
 
 /// The triangles of one material.
@@ -117,7 +124,14 @@ impl Models {
                 pipelines.insert((stage, look), pipeline);
             }
         }
-        Self { materials, bones_layout, pipelines, loaded: BTreeMap::new() }
+        Self {
+            materials,
+            bones_layout,
+            pipelines,
+            loaded: BTreeMap::new(),
+            fields: Fields::default(),
+            field_buffer: OnceCell::new(),
+        }
     }
 
     pub(crate) fn load(
@@ -126,7 +140,8 @@ impl Models {
         queue: &wgpu::Queue,
         models: &BTreeMap<String, Model>,
     ) -> Result<(), RenderError> {
-        let load = |model: &Model| {
+        let mut fields = Fields::default();
+        let mut load = |model: &Model| {
             let materials = self.materials.upload(device, queue, model);
             let parts = model.meshes.iter().zip(model.patches()).zip(materials);
             let has_bones = model.rig.is_some();
@@ -142,11 +157,42 @@ impl Models {
                 triangles: model.triangles() as u64,
                 parts,
                 rig: model.rig.clone(),
+                // One that bends has no shape that lasts.
+                field: model
+                    .rig
+                    .is_none()
+                    .then(|| model.field())
+                    .flatten()
+                    .and_then(|it| fields.add(&it)),
             })
         };
         let loaded = models.iter().map(|(name, model)| Ok((name.clone(), load(model)?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
+        self.fields = fields;
+        self.field_buffer = OnceCell::new();
         Ok(())
+    }
+
+    /// The models that stop light and send it back.
+    pub(crate) fn things<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = Thing> + 'a {
+        frame.models.iter().filter_map(|placed| {
+            let loaded = self.loaded.get(&placed.model)?;
+            let place = place_of(placed, loaded);
+            Some(Thing::of_model(place, placed.item.color, loaded.bounds, loaded.field?))
+        })
+    }
+
+    /// The cells of all the models, for `things.wgsl`.
+    pub(crate) fn fields(&self, device: &wgpu::Device) -> &wgpu::Buffer {
+        self.field_buffer.get_or_init(|| {
+            let bytes = &self.fields.bytes;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fields"),
+                // An empty buffer cannot be bound.
+                contents: if bytes.is_empty() { &[0; 8] } else { bytes },
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        })
     }
 
     /// Refuses a picture that would keep the graphics card busy for too long.

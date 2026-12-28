@@ -202,6 +202,15 @@ fn fold(toward: vec3f, side: f32) -> vec2f {
     return ((at * 0.5 + 0.5) * (side - 1) + 0.5) / side;
 }
 
+// The direction of a pixel: the way back of `fold`.
+fn unfold(pixel: vec4f, side: f32) -> vec3f {
+    let at = (pixel.xy - 0.5) / (side - 1) * 2 - 1;
+    let height = 1 - abs(at.x) - abs(at.y);
+    let turned = (1 - abs(at.yx)) * select(vec2f(-1), vec2f(1), at >= vec2f(0));
+    let flat = select(turned, at, height >= 0);
+    return normalize(vec3f(flat.x, height, flat.y));
+}
+
 // What a surface at `place` reflects from a direction, and how much of it the rooms know.
 fn reflected(place: vec3f, toward: vec3f, roughness: f32) -> vec4f {
     // Until the reflections are drawn, the light that arrives from there takes their place.
@@ -298,12 +307,14 @@ fn bounced(place: vec3f, normal: vec3f) -> vec4f {
     return sum;
 }
 
-// Light from all sides on a surface at `place` that looks at `normal`: that of its room, and that of
-// the sky.
+// Light from all sides on a surface at `place` that looks at `normal`: that of its room, that of the
+// things around the camera, and that of the sky.
 fn light_around(place: vec3f, normal: vec3f) -> vec3f {
     let near = bounced(place, normal);
-    let far = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
-    return near.rgb + far * (1 - near.a);
+    if near.a >= 1 { return near.rgb; }
+    let around = arriving(place, normal);
+    let sky = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
+    return near.rgb + (around.rgb + sky * (1 - around.a)) * (1 - near.a);
 }
 
 // What the middle of a room sees of a surface.

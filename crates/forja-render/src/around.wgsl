@@ -1,0 +1,111 @@
+// The light that arrives from all sides around the camera, as `world_gather.wgsl` writes it. Put
+// after `light.wgsl` in every shader.
+
+// Boxes around the camera, each one twice as large as the one before, as in `world.rs`.
+const LEVELS = 5;
+// Cells and probes along the sides of each one.
+const WORLD_CELLS = vec3i(64, 32, 64);
+const PROBES = vec3i(16, 8, 16);
+const CELLS_PER_PROBE = 4.0;
+// Pixels of a side of what a probe knows, which is folded in a square as an octahedron.
+const PROBE_SIDE = 8;
+// Further than so many times the distance between two probes, a probe does not say how far things are.
+const PROBE_SIGHT = 2.0;
+// How far a probe may move to each side to be out of things, as a part of the same distance.
+const PROBE_STEP = 0.35;
+
+// The lowest corner of each box and the side of its cells, which is 0 when there are none.
+@group(0) @binding(12) var<uniform> levels: array<vec4f, LEVELS>;
+// Two squares for each probe: the light on a surface that looks at each side, with where the
+// probe moved in the last number, or -1 when it has no place out of things; and how far things are, with its square.
+@group(0) @binding(13) var probes: texture_2d<f32>;
+
+// The corner of a square of a probe, in pixels.
+fn probe_square(probe: vec3i, level: i32, kind: i32) -> vec2i {
+    let row = probe.y + PROBES.y * (level * 2 + kind);
+    return vec2i(probe.x + PROBES.x * probe.z, row) * PROBE_SIDE;
+}
+
+fn read_probe(probe: vec3i, level: i32, kind: i32, toward: vec3f) -> vec4f {
+    let side = f32(PROBE_SIDE);
+    let at = vec2f(probe_square(probe, level, kind)) + fold(toward, side) * side;
+    return textureSampleLevel(probes, reflection_sampler, at / vec2f(textureDimensions(probes)), 0);
+}
+
+// Without a picture there is no camera.
+fn toward_camera(place: vec3f) -> vec3f {
+    if view.air.z == 0 { return vec3f(0); }
+    let ray = view.place.xyz - place;
+    return select(view.eye.xyz, ray / max(length(ray), 0.0001), view.eye.w > 0);
+}
+
+// The light on a surface in one box, from the eight probes around it, and how much of it they know.
+fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
+    let gap = levels[level].w * CELLS_PER_PROBE;
+    // Away from the surface and towards the camera, which nothing hides from it, so that what is near a
+    // corner is lit from its own side of a thin wall.
+    let raised = place + (normal * 0.2 + toward_camera(place) * 0.45) * gap;
+    let at = (place - levels[level].xyz) / gap - 0.5;
+    let last = vec3f(PROBES - 1);
+    let edges = min(at, last - at);
+    let share = saturate(min(edges.x, min(edges.y, edges.z)));
+    if share <= 0 { return vec4f(0); }
+    let first = floor(at);
+    let part = at - first;
+    var sum = vec4f(0);
+    for (var index = 0; index < 8; index++) {
+        let corner = vec3i(index & 1, (index >> 1) & 1, index >> 2);
+        let probe = vec3i(first) + corner;
+        let light = read_probe(probe, level, 0, normal);
+        // In a solid thing it knows nothing.
+        if light.a < 0 { continue; }
+        // Its place among the 27 of `free_place`.
+        let steps = i32(light.a + 0.5);
+        let moved = vec3f(vec3i(steps % 3, steps / 3 % 3, steps / 9) - 1) * PROBE_STEP;
+        let ray = levels[level].xyz + (vec3f(probe) + 0.5 + moved) * gap - raised;
+        let away = max(length(ray), 0.0001);
+        let toward = ray / away;
+        let sides = mix(1 - part, part, vec3f(corner));
+        // Those behind the surface count little.
+        let facing = dot(toward, normal) * 0.5 + 0.5;
+        var weight = facing * facing + 0.01;
+        // The chance that nothing is between, as Chebyshev says.
+        let far = read_probe(probe, level, 1, -toward).rg * vec2f(gap, gap * gap);
+        // Around a corner things are nearer than the corner itself, and a probe mixes both.
+        if away * 0.97 > far.r {
+            let spread = max(far.g - far.r * far.r, gap * gap * 0.0005);
+            let beyond = away * 0.97 - far.r;
+            // A small chance is none, so that light does not come through a corner.
+            let chance = saturate((spread / (spread + beyond * beyond) - 0.25) / 0.75);
+            weight *= max(chance * chance * chance, 0.0001);
+        }
+        sum += vec4f(light.rgb, 1) * (weight * (sides.x * sides.y * sides.z + 0.0001));
+    }
+    if sum.a <= 0 { return vec4f(0); }
+    return vec4f(sum.rgb / sum.a, 1) * share;
+}
+
+// The light from all sides on a surface at `place` that looks at `normal`, and how much of it is
+// known, from the finest box that has it.
+fn arriving(place: vec3f, normal: vec3f) -> vec4f {
+    var sum = vec4f(0);
+    if levels[0].w == 0 { return sum; }
+    for (var level = 0; level < LEVELS && sum.a < 0.999; level++) {
+        sum += arriving_in(level, place, normal) * (1 - sum.a);
+    }
+    return sum;
+}
+
+// What a surface reflects of the sky where no room says it: all of it in the open, and less where
+// things leave less light from there. A rough one reflects the light of the things too.
+fn mirrored_sky(place: vec3f, toward: vec3f, roughness: f32) -> vec3f {
+    if view.ambient.w == 0 && levels[0].w == 0 { return view.ambient.rgb; }
+    let has_sky = view.ambient.w > 0;
+    let sky = select(view.ambient.rgb, sky_from(toward, roughness), has_sky);
+    if levels[0].w == 0 { return sky; }
+    let around = arriving(place, toward);
+    let open = select(view.ambient.rgb, sky_from(toward, 1), has_sky);
+    let bright = vec3f(0.2126, 0.7152, 0.0722);
+    let seen = min(dot(around.rgb, bright) / max(dot(open, bright), 0.0001), 1);
+    return mix(sky, mix(sky * seen, around.rgb, roughness), around.a);
+}

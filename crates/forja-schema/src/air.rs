@@ -64,6 +64,12 @@ pub struct Look {
     /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
+    /// Follows the light around the camera, up to about 100 metres away, as things stop it and send it
+    /// to each other: the ground lights a wall with its colour, and the sky does not enter a house.
+    /// It works in any scene, open or closed, without rooms; where there is one, the room counts. Models
+    /// with bones receive this light but do not change it. It needs a capable graphics card.
+    #[serde(default)]
+    pub bounced_light: bool,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
     /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
     #[serde(default = "white")]
@@ -98,6 +104,7 @@ impl Default for Look {
             smooth_edges: yes(),
             steady: false,
             contact_shade: yes(),
+            bounced_light: false,
             tint: white(),
             saturation: one(),
             contrast: one(),

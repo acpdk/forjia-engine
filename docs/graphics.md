@@ -80,15 +80,17 @@ In this order, each part measured on real graphics cards before the next one sta
 |---|---|---|
 | Geometry | The parts of step 2, much smaller, chosen and discarded by the graphics card, also when something hides them, and drawn into a visibility buffer | DOOM: The Dark Ages uses a visibility buffer with deferred light [5]. It is only worth it if a real card shows that the triangles are what takes the time |
 | Indirect light | The caches of idTech 8: light of the world in a hash table, volumes around the camera, and one ray per pixel at reduced resolution that computes no light | About 2 ms on consoles at 60 pictures per second or more, and nothing baked [6] |
-| Rays for that light | As Lumen without ray hardware: first through the depth of the picture, then a short way through the distance field of each model, then through one distance field of the whole scene | Unreal ships it, and it needs no special hardware [13]; AMD does something similar [7]. The fields are made when a model loads, and only what moved is merged again. **To prove**: idTech 8 feeds its caches with ray hardware, and nobody has shown them with these fields |
+| Indirect light around the camera, as an option (first part done, not measured) | Five boxes around the camera, each twice as large as the one before, of 64 x 32 x 64 cells that know how far the nearest thing is. A cell with a surface keeps the light that it sends to each of its two sides. In each box, 16 x 8 x 16 probes send 128 rays through the cells, which only read that light. Light bounces twice, and each pixel joins the 8 probes around it, leaving out those that do not see it [27] | One picture alone is already right, because nothing comes from those before, and what did not change is kept. The boxes take the place of the hash table and of the volumes of idTech 8, with a cost that does not depend on the scene. It needs only the default limits of wgpu, with compute shaders. Still missing: the ray of each pixel, which would show what is smaller than the distance between two probes |
+| Rays for that light | As Lumen without ray hardware: first through the depth of the picture, then a short way through the distance field of each model, then through one distance field of the whole scene | Unreal ships it, and it needs no special hardware [13]; AMD does something similar [7]. The fields are made when a model loads, in about the time that its file takes to be read. The field of the scene exists, in the boxes of the row above; a box is merged again when something in it moves. The depth of the picture and the field of each model are not used by rays yet. **To prove**: idTech 8 feeds its caches with ray hardware, and nobody has shown them with these fields |
 | Many lights with shadows | A few lights chosen at random for each tile, then cleaned over time | Fixed cost with any number of lights. HypeHype runs it on cheap phones, so it can move to the universal level [2] |
 | Reflections | The picture itself, then the surroundings, corrected with the indirect light | What DOOM: The Dark Ages falls back to when it traces no rays [6] |
 | Smoke that fills rooms | The rules keep a coarse grid of smoke, and the picture is drawn from it | In Counter-Strike 2 every player sees the same smoke, and it reacts to shots [14]. How Valve does it is not published. In the rules it is deterministic, and an agent can ask whether it hides something |
 | Fine sun shadows | Virtual shadow maps, as Unreal: only the pieces that the picture needs, kept while nothing moves | Only if the cascades are not enough. Each light adds its own cost [15], so other lights keep the shared atlas |
 
 Rooms already have indirect light in step 2. This one is for what they cannot do: large open places,
-and light that something hides from the middle of the room but not from the rest. It comes only if a
-game needs it.
+and light that something hides from the middle of the room but not from the rest. Its first part was
+built before the measures that this step asks for, so it is off unless `look.bounced_light` asks for it,
+and those measures decide whether it stays, and with how many cells, probes and rays.
 
 ## Left out
 
@@ -134,3 +136,4 @@ game needs it.
 24. Brian Karis and others, [Nanite, a Deep Dive](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf), SIGGRAPH 2021.
 25. AMD, [FidelityFX Super Resolution 1](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-spatial/), 2021. Its code is under the MIT licence.
 26. Electronic Arts, [Physically based and unified volumetric rendering in Frostbite](https://www.ea.com/frostbite/news/physically-based-unified-volumetric-rendering-in-frostbite), 2015. It builds on the volumetric fog of Bart Wronski, 2014.
+27. Zander Majercik and others, [Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields](https://jcgt.org/published/0008/02/01/), JCGT 2019.
