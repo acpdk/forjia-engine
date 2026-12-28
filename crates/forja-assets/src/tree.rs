@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use glam::{Mat4, Quat, Vec3};
 use gltf::animation::Property as Target;
@@ -6,7 +7,8 @@ use gltf::{Animation, Document, Node, Skin};
 
 use crate::accessor::read_floats;
 use crate::curve::{Curve, Property};
-use crate::rig::{Bone, Clip, Joint, Pose, Rest, Track};
+use crate::rig::{Bone, Clip, Joint, Pose, Rest, Shape, Track};
+use crate::shapes::{MAX_SHAPES, shapes_of, too_many_shapes};
 use crate::source::Source;
 use crate::{AssetError, MAX_BONES, Rig};
 
@@ -71,13 +73,36 @@ pub(crate) struct RigBuilder<'a> {
     bones: Vec<Bone>,
     by_part: BTreeMap<usize, u16>,
     by_skin: BTreeMap<usize, Vec<u16>>,
+    shapes: Vec<Shape>,
+    /// Which of the shapes are of each part of the tree.
+    shapes_by_part: BTreeMap<usize, Range<usize>>,
 }
 
 impl<'a> RigBuilder<'a> {
     pub(crate) fn new(source: &'a Source, tree: &'a Tree<'a>) -> Self {
         let still = Bone { joint: None, to_joint: Mat4::IDENTITY };
-        let (by_part, by_skin) = (BTreeMap::new(), BTreeMap::new());
-        Self { source, tree, bones: vec![still], by_part, by_skin }
+        Self {
+            source,
+            tree,
+            bones: vec![still],
+            by_part: BTreeMap::new(),
+            by_skin: BTreeMap::new(),
+            shapes: Vec::new(),
+            shapes_by_part: BTreeMap::new(),
+        }
+    }
+
+    /// Adds the shapes of the part at `index`, and gives the number of the first.
+    pub(crate) fn add_shapes(&mut self, index: usize) -> Result<usize, AssetError> {
+        let first = self.shapes.len();
+        if let Some(part) = self.tree.parts.get(index) {
+            self.shapes.extend(shapes_of(&part.node, first)?);
+        }
+        if self.shapes.len() > MAX_SHAPES {
+            return Err(too_many_shapes());
+        }
+        self.shapes_by_part.insert(index, first..self.shapes.len());
+        Ok(first)
     }
 
     /// The bone that carries everything in the part at `index`.
@@ -132,7 +157,7 @@ impl<'a> RigBuilder<'a> {
 
     /// The bones, what they hang from and the animations; nothing when no triangle can move.
     pub(crate) fn finish(mut self) -> Result<Option<Rig>, AssetError> {
-        if self.bones.len() <= 1 {
+        if self.bones.len() <= 1 && self.shapes.is_empty() {
             return Ok(None);
         }
         let mut is_needed = vec![false; self.tree.parts.len()];
@@ -161,7 +186,7 @@ impl<'a> RigBuilder<'a> {
             bone.joint = bone.joint.and_then(|joint| places.get(&joint)).copied();
         }
         let clips = self.read_clips(&places)?;
-        Ok(Some(Rig { joints, bones: self.bones, clips }))
+        Ok(Some(Rig { joints, bones: self.bones, clips, shapes: self.shapes }))
     }
 
     fn read_clips(
@@ -178,12 +203,16 @@ impl<'a> RigBuilder<'a> {
                     Target::Translation => Property::Translation,
                     Target::Rotation => Property::Rotation,
                     Target::Scale => Property::Scale,
-                    Target::MorphTargetWeights => continue,
+                    Target::MorphTargetWeights => Property::Weight,
                 };
                 let part = self.tree.by_node.get(&channel.target().node().index());
-                let Some(joint) = part.and_then(|part| places.get(part)).copied() else {
-                    continue;
+                let shapes = part.and_then(|part| self.shapes_by_part.get(part)).cloned();
+                let joint = if property == Property::Weight {
+                    shapes.clone().filter(|shapes| !shapes.is_empty()).map(|shapes| shapes.start)
+                } else {
+                    part.and_then(|part| places.get(part)).copied()
                 };
+                let Some(joint) = joint else { continue };
                 if !changed.insert((joint, property)) {
                     return Err(AssetError::broken("an animation moves a part in two ways"));
                 }
@@ -194,11 +223,19 @@ impl<'a> RigBuilder<'a> {
                         "Export fewer animations, or with fewer keys per second.",
                     ));
                 }
+                if let Some(shapes) = shapes.filter(|_| property == Property::Weight) {
+                    let curves = Curve::read_weights(self.source, &channel, shapes.len())?;
+                    for (joint, curve) in shapes.zip(curves) {
+                        clip.seconds = clip.seconds.max(curve.seconds());
+                        clip.weights.push(Track { joint, curve });
+                    }
+                    continue;
+                }
                 let curve = Curve::read(self.source, &channel, property)?;
                 clip.seconds = clip.seconds.max(curve.seconds());
                 clip.tracks.push(Track { joint, curve });
             }
-            if !clip.tracks.is_empty() {
+            if !(clip.tracks.is_empty() && clip.weights.is_empty()) {
                 clips.insert(name_of(&animation, &clips), clip);
             }
         }
@@ -225,21 +262,26 @@ impl Part<'_> {
     }
 }
 
-/// The name of an animation written as the names of a scene, and not in `taken`.
-fn name_of(animation: &Animation<'_>, taken: &BTreeMap<String, Clip>) -> String {
-    let mut name = String::new();
-    for character in animation.name().unwrap_or_default().chars() {
-        if name.len() >= MAX_NAME {
+/// `name` written as the names of a scene; empty when nothing of it can be.
+pub(crate) fn plain_name(name: &str) -> String {
+    let mut plain = String::new();
+    for character in name.chars() {
+        if plain.len() >= MAX_NAME {
             break;
         }
         if character.is_ascii_alphanumeric() || character == '-' {
-            name.push(character.to_ascii_lowercase());
-        } else if !name.is_empty() && !name.ends_with('_') {
-            name.push('_');
+            plain.push(character.to_ascii_lowercase());
+        } else if !plain.is_empty() && !plain.ends_with('_') {
+            plain.push('_');
         }
     }
-    let name = name.trim_end_matches('_');
-    let name = if name.is_empty() { "animation" } else { name };
+    plain.trim_end_matches('_').to_string()
+}
+
+/// The name of an animation written as the names of a scene, and not in `taken`.
+fn name_of(animation: &Animation<'_>, taken: &BTreeMap<String, Clip>) -> String {
+    let name = plain_name(animation.name().unwrap_or_default());
+    let name = if name.is_empty() { "animation" } else { &name };
     if !taken.contains_key(name) {
         return name.to_string();
     }

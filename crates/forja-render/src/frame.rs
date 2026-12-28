@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use forja_schema::{
     Camera, Emitter, FAR_METRES, Fog, Label, Lamp, Look, ModelAnimation, NEAR_METRES, Projection,
     Shape, Sky, Sprite, Sun, Text,
@@ -138,6 +140,8 @@ pub struct PlacedModel {
     pub model: String,
     /// What it plays. Without it, or when the model has no animation of that name, it is at rest.
     pub animation: Option<ModelAnimation>,
+    /// How much of each of its shapes is seen, from 0 to 1, whatever the animation says.
+    pub expression: BTreeMap<String, f32>,
     /// Where it goes. White leaves the colours of the model as they are.
     pub item: Item,
 }

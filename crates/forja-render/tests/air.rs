@@ -4,6 +4,8 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 #![allow(clippy::disallowed_methods)]
 
+use std::collections::BTreeMap;
+
 use forja_assets::{Material, Mesh, Model, Texture, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
 use forja_schema::{Animation, Camera, Fog, Look, Pixels, Projection, Shape, Sheet, Sprite, Sun};
@@ -124,7 +126,7 @@ fn fog_covers_models_and_sprites_too() {
     };
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
     let material = Material { unlit: true, ..Material::default() };
-    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
+    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
     let bounds = [Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0)];
     let model =
         Model { meshes: vec![mesh], textures: Vec::new(), bounds, rig: None, ignored: Vec::new() };
@@ -145,7 +147,12 @@ fn fog_covers_models_and_sprites_too() {
     let sprite =
         Sprite { sheet: "a".to_string(), animation: "still".to_string(), start: 0, flipped: false };
 
-    frame.models = vec![PlacedModel { model: "a".to_string(), animation: None, item }];
+    frame.models = vec![PlacedModel {
+        model: "a".to_string(),
+        animation: None,
+        expression: BTreeMap::new(),
+        item,
+    }];
     let middle = SIDE / 2;
     assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "model");
     frame.models.clear();

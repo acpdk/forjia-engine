@@ -24,6 +24,8 @@ pub(crate) enum Property {
     /// Its values are unit quaternions.
     Rotation,
     Scale,
+    /// How much of a shape is seen: the first number.
+    Weight,
 }
 
 /// How a curve goes from one value to the next.
@@ -49,21 +51,9 @@ impl Curve {
         channel: &Channel<'_>,
         property: Property,
     ) -> Result<Self, AssetError> {
-        let sampler = channel.sampler();
-        let way = match sampler.interpolation() {
-            Interpolation::Step => Way::Step,
-            Interpolation::Linear => Way::Straight,
-            Interpolation::CubicSpline => Way::Smooth,
-        };
-        let count = sampler.input().count();
-        let times = read_floats::<1>(source, &sampler.input(), count)?;
-        let times: Vec<f32> = times.into_iter().flatten().collect();
-        if times.is_empty() || times.first().is_some_and(|it| *it < 0.0) || !times.is_sorted() {
-            return Err(AssetError::broken("the times of an animation are not in order"));
-        }
-        let each = if way == Way::Smooth { SMOOTH_VALUES } else { 1 };
-        let count = count.saturating_mul(each);
-        let output = sampler.output();
+        let (way, times) = read_times(source, channel)?;
+        let count = times.len().saturating_mul(way.values());
+        let output = channel.sampler().output();
         let mut values: Vec<Vec4> = if property == Property::Rotation {
             read_floats::<4>(source, &output, count)?.into_iter().map(Vec4::from).collect()
         } else {
@@ -77,6 +67,27 @@ impl Curve {
             values.iter_mut().for_each(|value| *value = unit(*value));
         }
         Ok(Self { property, way, times, values })
+    }
+
+    /// One curve for each of the `shapes` of the part that `channel` changes.
+    pub(crate) fn read_weights(
+        source: &Source,
+        channel: &Channel<'_>,
+        shapes: usize,
+    ) -> Result<Vec<Self>, AssetError> {
+        let (way, times) = read_times(source, channel)?;
+        let count = times.len().saturating_mul(way.values()).saturating_mul(shapes);
+        let all = read_floats::<1>(source, &channel.sampler().output(), count)?;
+        if all.as_flattened().iter().any(|weight| weight.abs() > MAX_COORDINATE) {
+            return Err(AssetError::broken("an animation goes too far away"));
+        }
+        // The file has the weights of every shape together, and so the speeds of a smooth curve.
+        let curve = |shape: usize| {
+            let values = all.iter().skip(shape).step_by(shapes.max(1));
+            let values = values.map(|[weight]| Vec4::new(*weight, 0.0, 0.0, 0.0)).collect();
+            Self { property: Property::Weight, way, times: times.clone(), values }
+        };
+        Ok((0..shapes).map(curve).collect())
     }
 
     pub(crate) fn seconds(&self) -> f32 {
@@ -138,6 +149,29 @@ impl Curve {
         let at = index.saturating_mul(SMOOTH_VALUES).saturating_add(which);
         self.values.get(at).copied().unwrap_or_default()
     }
+}
+
+impl Way {
+    /// How many values it has for each time.
+    fn values(self) -> usize {
+        if self == Self::Smooth { SMOOTH_VALUES } else { 1 }
+    }
+}
+
+/// How the curve of `channel` goes, and its times.
+fn read_times(source: &Source, channel: &Channel<'_>) -> Result<(Way, Vec<f32>), AssetError> {
+    let sampler = channel.sampler();
+    let way = match sampler.interpolation() {
+        Interpolation::Step => Way::Step,
+        Interpolation::Linear => Way::Straight,
+        Interpolation::CubicSpline => Way::Smooth,
+    };
+    let times = read_floats::<1>(source, &sampler.input(), sampler.input().count())?;
+    let times: Vec<f32> = times.into_iter().flatten().collect();
+    if times.is_empty() || times.first().is_some_and(|it| *it < 0.0) || !times.is_sorted() {
+        return Err(AssetError::broken("the times of an animation are not in order"));
+    }
+    Ok((way, times))
 }
 
 /// A rotation of length 1; none when it has no length.

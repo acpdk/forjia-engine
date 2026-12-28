@@ -435,7 +435,8 @@ mod tests {
         }
     }
 
-    /// Makes the model of `hero` bend from the second tick, 1 tick a second.
+    /// From the second tick, 1 tick a second, makes the model of `hero` bend and shows all of each
+    /// shape that its expression names.
     struct Bender;
 
     impl Game for Bender {
@@ -454,6 +455,9 @@ mod tests {
             let animation = world.bodies.get_mut("hero").and_then(|body| body.animation.as_mut());
             if let Some(animation) = animation.filter(|_| tick >= 2) {
                 animation.play_once("arm_bend", tick);
+            }
+            if let Some(body) = world.bodies.get_mut("hero").filter(|_| tick >= 2) {
+                body.expression.values_mut().for_each(|weight| *weight = 1.0);
             }
         }
         fn status(&self, _: &World<()>) -> Status {
@@ -491,6 +495,36 @@ mod tests {
             reader.next_frame(&mut rgba).unwrap();
             let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
             assert_eq!([is_white(50, 30), is_white(30, 50)], [!is_bent, is_bent], "{tick}");
+        }
+    }
+
+    #[test]
+    fn check_lists_the_shapes_and_capture_shows_the_expression_of_the_rules() {
+        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 4}},
+            "models": {"face": "face.glb"},
+            "entities": [{"id": "hero", "position": [0, 0, 0], "size": [2, 2, 1],
+                          "color": [1, 1, 1], "model": "face", "expression": {"shape_2": 0}}]}"#;
+        let model = crate::common::face().finish();
+        let files = [("face.glb", &model[..])];
+        let found = answer(&Bender, scene, &files, &["check"]).json;
+        let shapes = serde_json::json!(["mouth_open", "shape_2"]);
+        assert_eq!(found["data"]["models"]["face"]["shapes"], shapes, "{found}");
+        let wrong = scene.replace("shape_2", "smile");
+        let found = answer(&Bender, &wrong, &files, &["check"]).json;
+        let found = &found["data"]["diagnostics"][0];
+        assert_eq!(found["code"], "unknown_shape");
+        assert_eq!(found["path"], "entities[0].expression.smile");
+        assert!(found["message"].as_str().unwrap().contains("mouth_open, shape_2"), "{found}");
+        for (tick, is_up) in [("1", false), ("2", false), ("3", true)] {
+            let options = ["capture", "--width", "100", "--height", "100", "--tick", tick];
+            let picture = answer(&Bender, scene, &files, &options).picture;
+            let mut reader = png::Decoder::new(std::io::Cursor::new(picture)).read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
+            assert_eq!([is_white(50, 10), is_white(50, 60)], [is_up, !is_up], "{tick}");
         }
     }
 
