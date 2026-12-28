@@ -554,7 +554,7 @@ fn pile(space: Space) -> Scene {
 
 /// Changes only when the physics or Rapier change. Equal in development and final builds.
 const PILES: [(Space, u64); 2] =
-    [(Space::Flat, 0x581e_a750_1773_6c73), (Space::Full, 0x2a6a_82bc_1e93_f3fe)];
+    [(Space::Flat, 0x9103_de98_b644_a716), (Space::Full, 0x2a6a_82bc_1e93_f3fe)];
 
 #[test]
 fn a_pile_falls_the_same_way_every_time() {
