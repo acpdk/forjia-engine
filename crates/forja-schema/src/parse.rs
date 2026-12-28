@@ -292,6 +292,8 @@ mod tests {
             ("size", json!([-1, 1]), "size"),
             ("color", json!([[0, 0, 0], [0, 0, 101]]), "color"),
             ("opacity", json!([0, 2]), "opacity"),
+            ("ragged", json!(1.5), "ragged"),
+            ("stretch", json!(0.5), "stretch"),
         ] {
             let mut bad = good.clone();
             bad["effects"]["fire"][field] = value;

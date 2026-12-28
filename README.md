@@ -186,15 +186,25 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
 
 ```json
 "effects": {
-  "fire": {"count": 200, "life": 0.9, "spread": 14, "speed": [1.5, 3], "size": [0.7, 0.1],
-           "color": [[1.6, 0.42, 0.05], [0.9, 0.08, 0.01]], "opacity": [0.5, 0]}
+  "fire": {"count": 40, "life": 0.75, "spread": 3, "speed": [1, 2.4], "gravity": [0, 1, 0],
+           "size": [0.5, 0.2], "stretch": 2.4, "ragged": 1,
+           "color": [[3, 1.9, 0.6], [2, 0.5, 0.08]], "opacity": [0.7, 0.5]},
+  "smoke": {"count": 60, "life": 4, "spread": 12, "speed": [0.7, 1.2], "size": [0.5, 2],
+            "ragged": 1, "lit": true, "color": [[0.1, 0.1, 0.1], [0.35, 0.35, 0.35]],
+            "opacity": [0.6, 0]}
 },
-"entities": [{"id": "torch", "position": [0, 1, 0], "size": [0.6, 0.1, 0.6], "color": [1, 1, 1],
-              "emitter": {"effect": "fire"}}]
+"entities": [{"id": "flames", "position": [0, 0.4, 0], "size": [0.4, 0.1, 0.4], "color": [1, 1, 1],
+              "emitter": {"effect": "fire"}},
+             {"id": "smoke", "position": [0, 1.6, 0], "size": [0.4, 0.1, 0.4], "color": [1, 1, 1],
+              "emitter": {"effect": "smoke"}}]
 ```
 
 - The pairs are the start and the end of each particle, except `speed`: the slowest and the fastest.
   They are born in the box of the entity, whose shape is not drawn; its model, sprite or map is.
+- With `ragged` a moving noise eats their edges: flames get tongues that are redder at the end, and
+  smoke gets curls. `stretch` makes them longer along the way they go, for flames, rain and sparks.
+- With `"lit": true` the sun, the sky and the lamps give their light to smoke, dust or steam.
+- They end softly where they meet a solid thing, without a line.
 - `"once": true` makes all of them come out together and end, as in an explosion. Rules start it with
   `body.emitter = Some(Emitter { effect, start: world.tick() })`.
 - With `"adds_light": true` a particle adds its light to what is behind, which suits sparks and magic.

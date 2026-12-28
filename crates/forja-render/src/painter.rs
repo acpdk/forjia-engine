@@ -290,16 +290,19 @@ impl Painter {
         let is_drawn = look.is_some_and(|look| look.drawn);
         let targets = (&light, None, &depth);
         let lit = (&views.picture, &sight);
-        let mut pass = self.draw_lit(encoder, frame, &things, targets, lit, is_drawn);
-        if is_drawn {
-            // Letters and smoke are not crossed by the lines, so they go after them.
+        let reads_depth = is_drawn || !things.particles.is_empty();
+        let mut pass = self.draw_lit(encoder, frame, &things, targets, lit, reads_depth);
+        if reads_depth {
             drop(pass);
-            self.ink.draw(&self.device, encoder, &views.picture, (&depth, &light));
+            // Letters and smoke are not crossed by the lines, so they go after them.
+            if is_drawn {
+                self.ink.draw(&self.device, encoder, &views.picture, (&depth, &light));
+            }
             pass = begin_again(encoder, &light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
         self.labels.draw(&mut pass, Stage::Picture, &things.labels);
-        self.particles.draw(&mut pass, &things.particles);
+        self.particles.draw(&self.device, &mut pass, &things.particles, &depth);
         drop(pass);
         self.finish.apply(
             &self.device,
@@ -400,7 +403,7 @@ impl Painter {
                 let [light, depth] = self.reflections.relit_side(&self.device, face);
                 let mut pass = begin_again(encoder, &light, &depth);
                 pass.set_bind_group(0, view, &[]);
-                self.particles.draw(&mut pass, &things.particles);
+                self.particles.draw(&self.device, &mut pass, &things.particles, &depth);
             }
         }
         self.reflections.join(&self.device, encoder, index);
@@ -550,10 +553,8 @@ fn begin_again<'a>(
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Load,
-                store: wgpu::StoreOp::Discard,
-            }),
+            // It is only read, by the shaders too.
+            depth_ops: None,
             stencil_ops: None,
         }),
         ..Default::default()

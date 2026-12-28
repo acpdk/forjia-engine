@@ -13,8 +13,9 @@ pub const MAX_PARTICLES: u32 = 10_000;
 const LIFE: std::ops::RangeInclusive<f32> = 0.01..=60.0;
 /// Largest speed, in metres per second, acceleration and size of a particle.
 const MAX_MOTION: f32 = 1_000.0;
+const MAX_STRETCH: f32 = 100.0;
 
-/// Many small round lights or puffs that are born, move and disappear: fire, smoke, sparks, rain.
+/// Many small lights or puffs that are born, move and disappear: fire, smoke, sparks, rain.
 /// They only change the picture, and the same tick always shows the same ones.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -48,7 +49,7 @@ pub struct Effect {
     /// Width when they are born and when they disappear, in metres.
     #[schemars(inner(range(min = 0, max = MAX_MOTION)))]
     pub size: [f32; 2],
-    /// Colour when they are born and when they disappear, which nothing lights. Above 1 it glows,
+    /// Colour when they are born and when they disappear. Above 1 it glows,
     /// if the scene has a `look`. The colour of the entity multiplies it.
     #[schemars(inner(inner(range(min = 0, max = MAX_LIGHT))))]
     pub color: [[f32; 3]; 2],
@@ -59,6 +60,19 @@ pub struct Effect {
     /// Whether they add their light to what is behind, as sparks, instead of hiding it, as smoke.
     #[serde(default)]
     pub adds_light: bool,
+    /// How much of their edge a moving noise eats, from 0, round, to 1. It gives flames their
+    /// tongues and smoke its curls.
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 1))]
+    pub ragged: f32,
+    /// How many times longer than wide they are, along the way they go: flames, rain or sparks.
+    #[serde(default = "round")]
+    #[schemars(range(min = 1, max = MAX_STRETCH))]
+    pub stretch: f32,
+    /// Whether the light of the scene falls on them, as on smoke or dust. Otherwise they are seen in
+    /// the dark, as flames.
+    #[serde(default)]
+    pub lit: bool,
 }
 
 const LIFE_MIN: f32 = *LIFE.start();
@@ -79,6 +93,10 @@ fn up() -> [f32; 3] {
     [0.0, 1.0, 0.0]
 }
 
+fn round() -> f32 {
+    1.0
+}
+
 fn fade() -> [f32; 2] {
     [1.0, 0.0]
 }
@@ -97,6 +115,8 @@ impl Effect {
             ("gravity", are_within(&self.gravity, -MAX_MOTION, MAX_MOTION), "-1000 to 1000"),
             ("size", are_within(&self.size, 0.0, MAX_MOTION), "0 to 1000 metres"),
             ("color", are_within(self.color.as_flattened(), 0.0, MAX_LIGHT), "0 to 100"),
+            ("ragged", (0.0..=1.0).contains(&self.ragged), "0 to 1"),
+            ("stretch", (1.0..=MAX_STRETCH).contains(&self.stretch), "1 to 100"),
             ("opacity", are_within(&self.opacity, 0.0, 1.0), "0 to 1"),
         ];
         for (field, is_right, expected) in numbers {

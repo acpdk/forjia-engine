@@ -1,8 +1,8 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_render::{Art, Frame, Item, PlacedEffect, RenderError, Renderer};
-use forja_schema::{Camera, Effect, Emitter, Fog, Projection, Shape};
+use forja_render::{Art, Frame, Item, PlacedEffect, PlacedLamp, RenderError, Renderer};
+use forja_schema::{Camera, Effect, Emitter, Fog, Lamp, Projection, Shape, Sun};
 
 const SIDE: u32 = 64;
 const GREY: [f32; 3] = [0.51; 3];
@@ -26,6 +26,9 @@ fn puff(color: [f32; 3], adds_light: bool) -> Effect {
         color: [color; 2],
         opacity: [1.0; 2],
         adds_light,
+        ragged: 0.0,
+        stretch: 1.0,
+        lit: false,
     }
 }
 
@@ -77,6 +80,95 @@ fn the_nearest_particle_is_on_top_and_solid_things_hide_them() {
         frame.items = vec![Item { size: [9.0, 9.0, 0.1], color: [0.0; 3], ..item(2.0) }];
         assert_eq!(draw(&effects, &frame).unwrap()[0], [0; 3]);
     }
+}
+
+/// The picture of one effect in the middle.
+fn picture(effect: Effect, change: impl Fn(&mut Frame)) -> Vec<[u8; 3]> {
+    let mut frame = frame(&[("a", 0.0)]);
+    change(&mut frame);
+    let mut renderer = Renderer::new().unwrap();
+    let effects = [("a".to_string(), effect)].into();
+    renderer.load(&Art { effects, ..Art::default() }).unwrap();
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    image.rgba.chunks(4).map(|it| [it[0], it[1], it[2]]).collect()
+}
+
+fn at(picture: &[[u8; 3]], x: u32, y: u32) -> [u8; 3] {
+    picture[(y * SIDE + x) as usize]
+}
+
+#[test]
+fn a_ragged_puff_loses_parts_that_change_with_time() {
+    let red = puff([1.0, 0.2, 0.0], false);
+    let reds = |picture: &[[u8; 3]]| picture.iter().filter(|it| it[0] > 200).count();
+    let round = picture(red.clone(), |_| {});
+    let ragged = Effect { ragged: 1.0, ..red };
+    let young = picture(ragged.clone(), |_| {});
+    let old = picture(ragged.clone(), |frame| frame.tick = 3_000);
+    assert!(reds(&young) > 20 && reds(&young) < reds(&round), "{}", reds(&young));
+    assert!(young != old);
+    assert!(young == picture(ragged, |_| {}), "the same tick shows the same");
+    // It is not the same to each side, as a round one is.
+    let sides = |picture: &[[u8; 3]]| {
+        let pairs = (0..SIDE).flat_map(|y| (0..SIDE / 2).map(move |x| (x, y)));
+        let differs = |(x, y): &(u32, u32)| {
+            at(picture, *x, *y)[0].abs_diff(at(picture, SIDE - 1 - x, *y)[0]) > 8
+        };
+        pairs.filter(differs).count()
+    };
+    assert_eq!(sides(&round), 0);
+    assert!(sides(&young) > 50, "{}", sides(&young));
+}
+
+#[test]
+fn a_long_puff_goes_along_its_way() {
+    let going = Effect { stretch: 4.0, size: [0.5; 2], speed: [0.001; 2], ..puff([1.0; 3], false) };
+    for (direction, across, up) in [([0.0, 1.0, 0.0], false, true), ([1.0, 0.0, 0.0], true, false)]
+    {
+        let shown = picture(Effect { direction, ..going.clone() }, |_| {});
+        // Half a metre from the middle: the puff is 2 metres long and half wide.
+        let is_there = |x, y| at(&shown, x, y)[0] > 200;
+        assert_eq!([is_there(40, 32), is_there(32, 24)], [across, up], "{direction:?}");
+    }
+    // What goes towards the camera is seen from its end.
+    let shown = picture(Effect { direction: [0.0, 0.0, 1.0], ..going }, |_| {});
+    assert_eq!([at(&shown, 40, 32), at(&shown, 32, 24)], [[189; 3]; 2]);
+}
+
+#[test]
+fn light_falls_on_a_lit_puff() {
+    let smoke = Effect { lit: true, ..puff([0.5; 3], false) };
+    let from = |direction: [f32; 3], color: f32| {
+        let sun = Sun { direction, color: [color; 3], ambient: [0.0; 3], shadows: false };
+        picture(smoke.clone(), |frame| {
+            frame.sun = sun.clone();
+            frame.background = [0.0; 3];
+        })
+    };
+    assert!(at(&from([1.0, 0.0, 0.0], 0.0), 32, 32)[0] < 10);
+    let right = from([1.0, 0.0, 0.0], 1.0);
+    let left = from([-1.0, 0.0, 0.0], 1.0);
+    let [near, far] = [42, 21].map(|x| at(&right, x, 32)[0]);
+    assert!(near > far + 12, "{near} {far}");
+    assert!(at(&left, 21, 32)[0] > at(&left, 42, 32)[0] + 12);
+    // A lamp too.
+    let lamp = Lamp { color: [4.0; 3], reach: 9.0, shadows: false };
+    let lit = picture(smoke, |frame| {
+        frame.sun = Sun { color: [0.0; 3], ambient: [0.0; 3], ..Sun::default() };
+        frame.lamps = vec![PlacedLamp { lamp: lamp.clone(), item: item(2.0) }];
+    });
+    assert!(at(&lit, 32, 32)[0] > 60, "{:?}", at(&lit, 32, 32));
+}
+
+#[test]
+fn a_puff_ends_softly_where_it_meets_a_wall() {
+    // The wall is black and the puff white, at these metres in front of it.
+    let white = |away: f32| {
+        let wall = Item { size: [9.0, 9.0, 1.0], color: [0.0; 3], ..item(-0.5 - away) };
+        at(&picture(puff([1.0; 3], false), |frame| frame.items = vec![wall]), 32, 32)[0]
+    };
+    let [touching, near, far] = [0.01, 0.2, 1.0].map(white);
+    assert!(touching < 50 && near > touching + 50 && far > near + 20, "{touching} {near} {far}");
 }
 
 #[test]
