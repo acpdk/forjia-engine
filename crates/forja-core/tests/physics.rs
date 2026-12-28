@@ -64,6 +64,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         effects: Default::default(),
         fonts: Default::default(),
         texts: Default::default(),
+        levels: Default::default(),
     };
     assert_eq!(scene.validate(), []);
     scene

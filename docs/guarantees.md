@@ -13,6 +13,10 @@
 | An entity that rests does not begin to touch again when the rules change it | `changing_a_resting_thing_does_not_make_it_touch_again` |
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
 | The values that a game gives its entities, such as the health, are read from the scene, changed by the rules and part of the replay check | `reads_and_writes_each_kind_of_value`, `rules_read_and_change_the_values_of_a_body`, `the_values_of_an_entity_reach_the_rules_and_the_replay_check`, `run_shows_the_values_of_an_entity` |
+| A level starts as its scene says whenever it is entered, and only the state of the game goes on | `a_level_starts_as_its_scene_says_and_the_state_goes_on`, `a_game_goes_through_its_levels` |
+| What `Game::enter` moves only touches what is where it leaves it | `what_enter_moves_touches_only_where_it_leaves_it` |
+| `save` never replaces a level of the game | `a_game_goes_through_its_levels` |
+| A game with levels repeats, and goes on from a save in any of them | `a_game_with_levels_repeats_and_goes_on_from_a_save_in_any_of_them`, `rules_cannot_enter_a_level_that_the_scene_does_not_name` |
 | A saved game is the same game to the last bit, or it is not saved (exception: what the `Serialize` of the state of the game leaves out) | `a_saved_game_is_the_same_to_the_last_bit`, `what_would_not_come_back_the_same_is_not_saved` |
 | Without physics, a saved game goes on as if it had never stopped; with them it always goes on in the same way, and each touch begins once (exception: E100) | `without_physics_a_saved_game_goes_on_as_if_it_had_not_stopped`, `with_physics_a_saved_game_always_goes_on_the_same_way`, `what_touched_before_saving_does_not_begin_to_touch_again`, `what_begins_to_touch_after_saving_is_noticed_once`, `a_game_goes_on_from_a_file` |
 | A file that is not a whole saved game is refused with its place and its fix | `a_damaged_save_is_refused_with_its_place_and_never_panics` |
@@ -38,11 +42,12 @@
 | The player sets the volume of music and effects | `the_player_sets_the_volume_of_each_group` |
 | An audio file that cannot be played is reported with its place | `a_file_that_cannot_be_played_is_reported_with_its_place`, `says_what_is_wrong_with_each_sound` |
 | `play` goes on without speakers and says so | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
+| A bot plays step by step with the controls of the game and nothing else, and the input log of what it did plays the same | `a_bot_plays_step_by_step_and_its_input_log_plays_the_same`, `a_bot_goes_on_in_the_next_level_and_sees_it`, `writes_the_same_frames_that_were_held`, `a_bot_cannot_hold_what_the_game_does_not_have_nor_be_in_another_computer`, `a_bot_that_goes_away_ends_the_game` |
 | `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |
 | A game that is minimized or hidden stops, and goes on where it was (exception: E32) | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A window that loses its place to draw, as in a phone that hides the game, is drawn again (exception: E31) | `drawing_goes_on_after_the_window_is_given_again` |
 | A long stop does not make the game run faster afterwards | `a_long_stop_does_not_speed_the_game_up` |
-| Above a limit the answer is a clear error | `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
+| Above a limit the answer is a clear error (exception: E104) | `the_levels_of_a_game_may_lead_back_and_have_limits`, `stops_above_the_entity_limit`, `checks_input_logs`, `limits_how_much_it_reports_and_quotes`, `refuses_a_log_that_would_take_too_long`, `refuses_sizes_outside_the_limit` |
 | A damaged or hostile model never stops the program | `random_damage_never_panics`, `a_damaged_rig_never_panics`, `a_damaged_shape_never_panics`, `refuses_damaged_or_too_many_shapes`, `refuses_damaged_or_too_large_rigs`, `absurd_values_never_panic`, `refuses_damaged_data`, `a_wrong_length_in_the_header_is_damage`, `numbers_beyond_their_range_are_limited`, `reads_grey_and_jpeg_textures_and_refuses_the_rest` |
 | Above a limit a model, the models of a scene or a picture are refused, before using the memory or the time (exception: E30) | `stops_at_its_limits_before_using_the_memory`, `small_files_that_ask_for_too_much_are_refused_at_once`, `all_the_models_of_a_scene_share_the_limits`, `a_picture_with_too_many_triangles_is_refused`, `a_picture_with_too_many_bones_is_refused`, `a_corner_with_too_many_triangles_does_not_take_forever` |
 | A scene cannot open a model outside its folder, and a model cannot open another file | `only_opens_files_inside_the_folder`, `a_link_does_not_lead_out_of_the_folder`, `refuses_what_it_cannot_show_right` |

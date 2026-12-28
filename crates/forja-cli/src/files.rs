@@ -19,8 +19,9 @@ use serde_json::Value;
 use crate::art::find_missing;
 use crate::envelope::Envelope;
 
-pub(crate) fn read_scene<G: Game>(game: &G, path: &str) -> Result<Scene, Envelope> {
-    let scene = parse_scene(&read_text(path)?).map_err(|found| Envelope::bad_file(path, &found))?;
+/// The scene that `text`, read from `path`, says.
+pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scene, Envelope> {
+    let scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
     let missing = game.check_scene(&scene);
     if missing.is_empty() { Ok(scene) } else { Err(Envelope::bad_file(path, &missing)) }
 }

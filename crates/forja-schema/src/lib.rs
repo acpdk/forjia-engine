@@ -12,6 +12,7 @@ mod forces;
 mod hair;
 mod input;
 mod lamp;
+mod levels;
 mod movement;
 mod parse;
 mod physics;
@@ -41,6 +42,7 @@ pub use input::{
     PHYSICS_WORK, SOFT_WORK,
 };
 pub use lamp::Lamp;
+pub use levels::MAX_LEVELS;
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use parse::{
     MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,
