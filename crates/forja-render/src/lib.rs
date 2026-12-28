@@ -20,6 +20,7 @@ mod letters;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters_for_tests;
+mod many;
 mod marks;
 mod material;
 mod mipmaps;
@@ -35,6 +36,8 @@ mod screen;
 mod shadows;
 mod sight;
 mod sky;
+mod slots;
+mod smoke;
 mod sprites;
 mod steady;
 mod texts;
@@ -47,7 +50,8 @@ mod world;
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
-    Frame, Image, Item, PlacedEffect, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
+    Frame, Image, Item, MAX_PICTURE_HOLES, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp,
+    PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

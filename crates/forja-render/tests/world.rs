@@ -80,7 +80,7 @@ fn the_sky_and_the_sun_do_not_enter_a_closed_house_even_through_thin_walls() {
         frame.sun.direction = [0.5, 1.0, 0.3];
         let image = draw(&frame);
         let lit = image.rgba.chunks(4).filter(|it| it[0] > 40).count();
-        // Thinner than the cells, some light comes through where two of them meet (E80).
+        // Thinner than the cells, some light comes through where two of them meet (E85).
         let most = if wall < 0.25 { image.rgba.len() / 4 / 25 } else { 4 };
         assert!(lit <= most, "{wall}: {lit}");
     }

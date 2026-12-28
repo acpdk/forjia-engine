@@ -355,6 +355,22 @@ struct Ray {
     toward: vec3f,
 }
 
+// Highlight of the light: GGX with the height-correlated Smith term, as in the glTF definition.
+fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection: vec3f) -> vec3f {
+    let half_way = normalize(eye + light);
+    let to_light = max(dot(normal, light), 0);
+    let to_eye = max(dot(normal, eye), 0.0001);
+    let to_half = max(dot(normal, half_way), 0);
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let spread = to_half * to_half * (a2 - 1) + 1;
+    let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
+        + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
+    let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
+    let fresnel = reflection + (1 - reflection) * grazing;
+    return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
+}
+
 // How much of a lamp reaches a place, which is `away` from it, whose surface looks at `normal`.
 fn lamp_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     if lamp.color.w == 0 { return 1.0; }
@@ -426,6 +442,13 @@ fn lamps_near(pixel: vec4f) -> vec4u {
 
 // Light of the lamps on a surface without shine that looks at `normal`.
 fn lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
+    if are_many() { return many_lamps_on(matt_side(normal), place, pixel); }
+    return near_lamps_on(pixel, place, normal);
+}
+
+// The same with the nearest lamps alone, also when they are many: for the corners of particles,
+// which nothing would clean of noise.
+fn near_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
     var left = lamps_near(pixel);
     var sum = vec3f(0);
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {

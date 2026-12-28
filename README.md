@@ -192,6 +192,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   do not shake or break up when something moves. It also gives back most of the detail that a low
   `resolution` loses. Something of what moved fast may be seen for a moment behind it. `capture` joins
   16 pictures of the same moment, so it takes longer, and shows what is seen when nothing moves.
+- `look` with `"many_lamps": true`, which needs `"steady": true`, is for scenes with dozens or hundreds
+  of lamps. Up to 512 light one picture and the 128 nearest to the camera may have shadows, less fine
+  the farther they are. Each pixel looks at the shadow of 4 lamps chosen by chance, and joining
+  pictures cleans the noise, of which a little may stay in shadows. With 16 lamps or fewer the
+  picture is better without it. Its time on real graphics cards is not measured yet: `measure` tells it.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 
 ## Text
@@ -262,6 +267,33 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
 - Particles never change the game, and the same tick always shows the same ones. When the entity moves
   they move with it.
 - One picture shows 200,000 particles at most.
+
+## Smoke that fills rooms
+
+The smoke of a grenade or a fire is not an effect but part of the game: it fills the rooms, leaves
+them through their doors, hides players and lets a shot through. An entity gives it with `smoke`:
+
+```json
+{"id": "grenade", "position": [0, 0.1, 0], "size": [0.1, 0.1, 0.1], "color": [1, 1, 1],
+ "physics": {"motion": "dynamic"},
+ "smoke": {"volume": 200, "life": 18, "color": [0.6, 0.6, 0.6]}}
+```
+
+- `volume` is the space that it fills, in cubic metres, and `life` the seconds until nothing is left.
+  It comes out in `fill` seconds, 1 unless it says otherwise, and hides almost everything behind
+  `visibility` metres of it, also 1.
+- The scene needs [physics](#physics) in 3D. What is `fixed` stops the smoke, and so do `kinematic`
+  boxes, such as a door; when it opens, the smoke goes on. People and `dynamic` things do not.
+- Rules start it with `body.smoke = Some(Smoke { start: world.tick(), .. })`. It ends when its entity
+  is removed.
+- `world.pierce_smoke(SmokeHole { from, to, radius, seconds })` opens a hole that closes little by
+  little: from the gun to where `World::cast_ray` says that the shot ends, or with `from` and `to` in
+  the same place for an explosion.
+- `world.seen_through_smoke(from, to)` says how much is seen from one place to another, from 0 to 1,
+  so that a guard does not see through it. `world.smoke_at(point)` says how thick it is there.
+- The sun, the sky and the lamps light it. It casts no shadow on other things.
+- All the smoke of a scene fills 4,000 cubic metres at most.
+- How long it takes on a graphics card has not been measured yet; `measure` tells the time without it.
 
 ## Pixel art
 
