@@ -13,7 +13,7 @@ mod soft;
 mod trails;
 mod world;
 
-pub use forja_physics::{Ray, RayHit};
+pub use forja_physics::{Ground, Ray, RayHit};
 pub use glam::{EulerRot, Quat, Vec3};
 pub use levels::Levels;
 pub use save::SaveError;
