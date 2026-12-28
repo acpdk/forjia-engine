@@ -217,6 +217,7 @@ fn pause(platform: &mut Platform, sound: &LiveSound) {
         platform.wait(HIDDEN_WAIT);
     }
     platform.controls().begin_tick();
+    platform.take_pointed();
     sound.set_paused(false);
 }
 
