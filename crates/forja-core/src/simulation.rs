@@ -230,7 +230,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.game.enter(&mut self.world, scene, &before);
         assert!(self.world.entering.is_none(), "`Game::enter` cannot enter another level");
         self.world.start_physics(scene);
-        self.world.end_tick();
+        self.world.end_tick(G::TICK_SECONDS);
     }
 }
 

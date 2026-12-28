@@ -326,6 +326,20 @@ mod tests {
         good["entities"][0]["emitter"] = json!({"effect": "fire"});
         let read = parse_scene(&good.to_string()).unwrap();
         assert_eq!(read.effects["fire"].opacity, [1.0, 0.0]);
+        for (image, code, at) in [
+            (json!({"sheet": "b", "animation": "burn"}), "unknown_sheet", "sheet"),
+            (json!({"sheet": "a", "animation": "melt"}), "unknown_animation", "animation"),
+        ] {
+            let mut bad = good.clone();
+            let burn = json!({"burn": {"cells": [0]}});
+            bad["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8], "animations": burn}});
+            bad["effects"]["fire"]["image"] = json!({"sheet": "a", "animation": "burn"});
+            assert!(parse_scene(&bad.to_string()).is_ok());
+            bad["effects"]["fire"]["image"] = image;
+            let found = parse_scene(&bad.to_string()).unwrap_err();
+            let path = format!("effects.fire.image.{at}");
+            assert_eq!((found[0].code, &*found[0].path), (code, &*path));
+        }
         for (field, value, path) in [
             ("count", json!(0), "count"),
             ("count", json!(10_001), "count"),
@@ -338,6 +352,9 @@ mod tests {
             ("opacity", json!([0, 2]), "opacity"),
             ("ragged", json!(1.5), "ragged"),
             ("stretch", json!(0.5), "stretch"),
+            ("drag", json!(-1), "drag"),
+            ("swirl", json!(1001), "swirl"),
+            ("spin", json!([20, 10]), "spin"),
         ] {
             let mut bad = good.clone();
             bad["effects"]["fire"][field] = value;

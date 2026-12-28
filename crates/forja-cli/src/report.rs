@@ -1,7 +1,7 @@
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
-    PlacedSmoke, PlacedSprite, RenderError,
+    Frame, Item, PastPlace, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap,
+    PlacedModel, PlacedSmoke, PlacedSprite, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -76,9 +76,9 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let holes = world.smoke_holes();
     let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
     frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
-    for (id, body) in &world.bodies {
+    for (name, body) in &world.bodies {
         // FNV-1a of the name.
-        let id = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+        let id = name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
         let item = Item {
@@ -99,7 +99,12 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.rooms.push(item);
         }
         if let Some(emitter) = body.emitter.clone() {
-            frame.effects.push(PlacedEffect { emitter, item, seed: id });
+            let trail = world.trail(name).map(|past| PastPlace {
+                tick: past.tick,
+                position: past.position.into(),
+                rotation: past.rotation.to_array(),
+            });
+            frame.effects.push(PlacedEffect { emitter, item, seed: id, trail: trail.collect() });
         }
         if let Some(model) = body.model.clone() {
             let (animation, expression) = (body.animation.clone(), body.expression.clone());
