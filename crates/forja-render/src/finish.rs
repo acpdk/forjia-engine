@@ -18,14 +18,36 @@ pub(crate) struct Finish {
     grow: wgpu::RenderPipeline,
     finish: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
+    small: Small,
     sampler: wgpu::Sampler,
     /// Takes the place of the spread light when there is none.
     nothing: wgpu::TextureView,
 }
 
+/// The last steps of a picture that is drawn small and then enlarged.
+struct Small {
+    finish: wgpu::RenderPipeline,
+    edges: wgpu::RenderPipeline,
+    enlarge: wgpu::RenderPipeline,
+    sharpen: wgpu::RenderPipeline,
+}
+
+/// Pixels to draw of a side of `side` pixels.
+pub(crate) fn share_of(side: u32, resolution: f32) -> u32 {
+    ((side as f32 * resolution).round() as u32).clamp(1, side.max(1))
+}
+
 impl Finish {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("finish.wgsl"));
+        let bands = include_str!("bands.wgsl");
+        let with_bands = |label, source: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(format!("{bands}{source}").into()),
+            })
+        };
+        let shader = with_bands("finish", include_str!("finish.wgsl"));
+        let enlarge = with_bands("enlarge", include_str!("enlarge.wgsl"));
         let edges = device.create_shader_module(wgpu::include_wgsl!("edges.wgsl"));
         let pipeline = |shader: &wgpu::ShaderModule, entry_point, format, is_first: bool, blend| {
             let write_mask = wgpu::ColorWrites::ALL;
@@ -72,25 +94,32 @@ impl Finish {
             grow: pipeline(&shader, "grow", LIGHT, false, Some(mix)),
             finish: pipeline(&shader, "finish", COLOR, false, None),
             edges: pipeline(&edges, "fragment", COLOR, false, None),
+            small: Small {
+                finish: pipeline(&shader, "finish", LIGHT, false, None),
+                edges: pipeline(&edges, "fragment", LIGHT, false, None),
+                enlarge: pipeline(&enlarge, "enlarge", LIGHT, false, None),
+                sharpen: pipeline(&enlarge, "sharpen", COLOR, false, None),
+            },
             sampler,
             nothing: create_step(device, LIGHT, (1, 1)),
         }
     }
 
-    /// Writes `light` in `picture`, of the same size. Without a look, the light as it is. With
+    /// Writes `light`, of `size`, in `picture`, and enlarges it if it is smaller. Without a look, the light as it is. With
     /// `keeps_pixels` edges are never smoothed and colours are never mixed.
     pub(crate) fn apply(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         look: Option<&Look>,
-        (light, picture): (&wgpu::TextureView, &wgpu::Texture),
+        (light, size, picture): (&wgpu::TextureView, (u32, u32), &wgpu::Texture),
         keeps_pixels: bool,
     ) {
-        let size = (picture.width(), picture.height());
+        let full = (picture.width(), picture.height());
         let spread = look.filter(|look| look.glow > 0.0);
         let spread = spread.and_then(|_| self.spread(device, encoder, light, size));
-        let hides_bands = if keeps_pixels { 0.0 } else { 1.0 };
+        // A picture that is enlarged hides them after that.
+        let hides_bands = if keeps_pixels || size != full { 0.0 } else { 1.0 };
         let numbers = look.map_or([[0.0; 4]; 3], |look| {
             let [red, green, blue] = look.tint;
             let first = [look.exposure, look.glow, 1.0, hides_bands];
@@ -109,7 +138,25 @@ impl Finish {
             (3, numbers.as_entire_binding()),
         ];
         let target = picture.create_view(&Default::default());
-        if keeps_pixels || !look.is_some_and(|look| look.smooth_edges) {
+        let is_smooth = !keeps_pixels && look.is_some_and(|look| look.smooth_edges);
+        if size != full {
+            let mut small = create_step(device, LIGHT, size);
+            fill(device, encoder, &self.small.finish, &entries, (&small, 0.0));
+            if is_smooth {
+                let smooth = create_step(device, LIGHT, size);
+                fill(device, encoder, &self.small.edges, &self.source(&small), (&smooth, 0.0));
+                small = smooth;
+            }
+            let large = create_step(device, LIGHT, full);
+            for (pipeline, source, target) in
+                [(&self.small.enlarge, &small, &large), (&self.small.sharpen, &large, &target)]
+            {
+                let source = [(0, wgpu::BindingResource::TextureView(source))];
+                fill(device, encoder, pipeline, &source, (target, 0.0));
+            }
+            return;
+        }
+        if !is_smooth {
             return fill(device, encoder, &self.finish, &entries, (&target, 0.0));
         }
         let stepped = create_step(device, COLOR, size);

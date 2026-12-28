@@ -150,6 +150,9 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
 - `look` with `"drawn": true` makes things look drawn: light falls in steps, shadows end in a line, a
   dark line goes around what is in front, and models with bones have a bright edge that tells them
   from what is behind. It looks best with plain colours; photographs keep their detail.
+- `look` can draw the scene smaller and enlarge it, for slow devices: with `"resolution": 0.5` only a
+  quarter of the pixels are computed, and its edges stay sharp. 0.67 is hard to tell from the whole
+  picture. `texts` keep every pixel, and pixel art goes without it. A menu can let the player choose.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 
 ## Text

@@ -126,11 +126,14 @@ fn edge_light(place: vec3f, normal: vec3f, eye: vec3f) -> vec3f {
 }
 
 fn seen(in: Corner, is_front: bool) -> Seen {
-    let metal_rough = textureSample(metal_rough_texture, metal_rough_sampler, in.uv);
-    let relief = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2 - 1;
-    let shade = textureSample(occlusion_texture, occlusion_sampler, in.uv).r;
-    let glow = textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
-    let base = textureSample(base_texture, base_sampler, in.uv) * material.base_color * in.color;
+    // Textures a little sharper when the picture is enlarged later. As sharp as the large picture
+    // would need, thin lines in them break.
+    let finer = 0.5 * log2(view.style.y);
+    let metal_rough = textureSampleBias(metal_rough_texture, metal_rough_sampler, in.uv, finer);
+    let relief = textureSampleBias(normal_texture, normal_sampler, in.uv, finer).xyz * 2 - 1;
+    let shade = textureSampleBias(occlusion_texture, occlusion_sampler, in.uv, finer).r;
+    let glow = textureSampleBias(emissive_texture, emissive_sampler, in.uv, finer).rgb;
+    let base = textureSampleBias(base_texture, base_sampler, in.uv, finer) * material.base_color * in.color;
     let surface_normal = normalize(in.normal);
     // Seen from behind, the pixels go the other way.
     let lean = select(-material.relief, material.relief, is_front);
