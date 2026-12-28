@@ -436,10 +436,11 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
 
 - `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
   that is bound to them works.
-- The mouse and a finger choose too: an entry is chosen when they are let go in it, the whole row counts, and
-  nothing else is needed. While a menu is open the window does not capture the mouse, and its left button
-  does nothing else. For fingers, a `size` from 0.06 is easy to hit. In an input log, `menu_entry` in a span
-  is the entry that they are on, and the action that accepts chooses it:
+- The mouse and a finger choose too: an entry is chosen when they are pressed and let go in it, the whole
+  row counts, and nothing else is needed. They choose nothing while the action that chooses is held. While a
+  menu is open the window does not capture the mouse, and its left button does nothing else. For fingers,
+  use a `size` from 0.08: a row is then 8 mm high on a phone 70 mm wide, as the smallest touch button. In an
+  input log, `menu_entry` in a span is the entry that they are on, and the action that accepts chooses it:
   `{"from": 60, "to": 61, "menu_entry": "again", "actions": ["jump"]}`.
 - `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
   `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile.
