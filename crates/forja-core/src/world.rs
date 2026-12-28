@@ -4,12 +4,12 @@ use std::io;
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
-    Sky, Smoke, Sprite, Sun, Text, Value,
+    Sky, Smoke, Sprite, Sun, Text, Value, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::trails::{Past, Trails};
@@ -18,10 +18,12 @@ use crate::trails::{Past, Trails};
 pub const MAX_EVENTS: usize = 10_000;
 
 /// Everything that exists at one tick. `S` is the game's own state, such as the score.
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct World<S> {
     tick: u64,
     /// Every entity by id, always visited in the same order.
+    #[serde(deserialize_with = "unique_names")]
     pub bodies: BTreeMap<String, Body>,
     /// The game's own state.
     pub state: S,
@@ -38,32 +40,35 @@ pub struct World<S> {
     /// How the light becomes a picture.
     pub look: Option<Look>,
     /// The letters over the picture, by name.
+    #[serde(deserialize_with = "unique_names")]
     pub texts: BTreeMap<String, Text>,
     random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
     #[serde(skip)]
-    physics: Option<Physics>,
+    pub(crate) physics: Option<Physics>,
     /// Left out of the hash for the same reason.
     #[serde(skip)]
-    trails: Trails,
+    pub(crate) trails: Trails,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
     events_hash: u64,
     /// A game without smoke has the hash that it had before there was any.
-    #[serde(skip_serializing_if = "Smokes::is_empty")]
+    #[serde(default, skip_serializing_if = "Smokes::is_empty")]
     smokes: Smokes,
 }
 
 /// One entity during the game.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Body {
     /// Roles the game rules look for.
     pub tags: BTreeSet<String>,
     /// What only the rules use, such as the health. [`Body::number`], [`Body::flag`] and
     /// [`Body::text`] read them and [`Body::set`] changes them.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "unique_names")]
     pub values: BTreeMap<String, Value>,
     /// Centre, in metres.
     pub position: Vec3,
@@ -82,7 +87,8 @@ pub struct Body {
     pub animation: Option<ModelAnimation>,
     /// How much of each shape of the model is seen, from 0 to 1, whatever the animation says. The
     /// rules may change it in every tick, for a face that speaks or blinks.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "unique_names")]
     pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
@@ -97,7 +103,7 @@ pub struct Body {
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
     /// The smoke that comes out of it. To start it, give it the tick of the world.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smoke: Option<Smoke>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
@@ -278,7 +284,7 @@ impl<S: Serialize> World<S> {
     }
 }
 
-fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
+pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
     let solids = bodies.iter_mut().filter_map(|(id, body)| {
         Some(Solid {
             id,

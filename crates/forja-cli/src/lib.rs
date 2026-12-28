@@ -25,6 +25,7 @@ mod models;
 mod pace;
 mod play;
 mod report;
+mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
 mod sound;

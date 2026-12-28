@@ -3,6 +3,7 @@
     python3 scripts/check_web.py
 
 - The same scene and inputs give the same answer, with the hash of the world, also with physics.
+- A saved game goes on in the same way.
 - The picture of a tick is the same but for a few pixels at the edges, which each driver rounds.
 - Keys and fingers move the game, and the sound goes out.
 - A mistake gives the exit code of the program.
@@ -87,6 +88,19 @@ def check_picture(package, folder):
     print(f"the picture is the same but for {different} pixels")
 
 
+def check_saved(package):
+    """A game saved on this computer goes on in the browser as it does here."""
+    saved = package / "files/saved.json"
+    names = package / "files.json"
+    names.write_text(json.dumps([*json.loads(names.read_text()), saved.name]))
+    inputs = ("--inputs", "inputs/win.json")
+    on_this_computer("minimal", "save", "scenes/arena.json", *inputs, "--tick", "100", "--out", saved)
+    here, there = (["run", "scenes/arena.json", *inputs, "--from", path] for path in (saved, saved.name))
+    if in_browser(package, "--", *there) != on_this_computer("minimal", *here):
+        sys.exit("a saved game goes on in another way in the browser")
+    print("a saved game goes on in the same way")
+
+
 def check_player(package):
     """The first coin is two seconds to the right."""
     ticks, size = ["--ticks", "360"], ("--size", f"{WIDTH}x{HEIGHT}")
@@ -115,6 +129,7 @@ def main():
                 sys.exit(f"{game} {scene} gives another answer in the browser")
             print(f"{game} {scene}: the same answer")
         in_browser(packages["minimal"], "--", "check", "scenes/nothing.json", code=2)
+        check_saved(packages["minimal"])
         check_picture(packages["minimal"], folder)
         check_player(packages["minimal"])
 

@@ -20,6 +20,7 @@ use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_scene};
 use crate::pace::Pace;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
+use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
 
@@ -42,6 +43,8 @@ pub(crate) struct PlayOptions {
     /// File that says which keys, buttons, sticks and wheels do what
     #[arg(long)]
     bindings: String,
+    #[command(flatten)]
+    from: SavedGame,
     /// Stop after this many ticks
     #[arg(long)]
     ticks: Option<u64>,
@@ -97,6 +100,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     let scene = read_scene(game, &options.scene)?;
     let art = load_art(&options.scene, &scene)?;
     let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
+    let mut simulation = options.from.simulation(game, &scene)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let mut sound = match &options.sounds {
         Some(sounds) => {
@@ -119,7 +123,6 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let screen = Screen::start(renderer, window);
-    let mut simulation = Simulation::new(game, &scene);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) = picture_of(&platform, &simulation) {
         screen.warm_up(&picture).await;
@@ -157,7 +160,7 @@ async fn run<G: Game>(
     options: &PlayOptions,
 ) -> u64 {
     let mut pauses = 0_u64;
-    let ticks = options.ticks.unwrap_or(u64::MAX);
+    let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(simulation.world().tick());
     let start = Instant::now();
     let mut pace = Pace::new(G::TICKS_PER_SECOND);
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);

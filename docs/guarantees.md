@@ -13,6 +13,9 @@
 | An entity that rests does not begin to touch again when the rules change it | `changing_a_resting_thing_does_not_make_it_touch_again` |
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
 | The values that a game gives its entities, such as the health, are read from the scene, changed by the rules and part of the replay check | `reads_and_writes_each_kind_of_value`, `rules_read_and_change_the_values_of_a_body`, `the_values_of_an_entity_reach_the_rules_and_the_replay_check`, `run_shows_the_values_of_an_entity` |
+| A saved game is the same game to the last bit, or it is not saved (exception: what the `Serialize` of the state of the game leaves out) | `a_saved_game_is_the_same_to_the_last_bit`, `what_would_not_come_back_the_same_is_not_saved` |
+| Without physics, a saved game goes on as if it had never stopped; with them it always goes on in the same way, and each touch begins once (exception: E100) | `without_physics_a_saved_game_goes_on_as_if_it_had_not_stopped`, `with_physics_a_saved_game_always_goes_on_the_same_way`, `what_touched_before_saving_does_not_begin_to_touch_again`, `what_begins_to_touch_after_saving_is_noticed_once`, `a_game_goes_on_from_a_file` |
+| A file that is not a whole saved game is refused with its place and its fix | `a_damaged_save_is_refused_with_its_place_and_never_panics` |
 | Rules that panic or overflow give an answer, the same in both builds | `rules_that_panic_or_overflow_still_give_an_answer` |
 | The examples give the same answer in a browser, physics included, and the same picture but for a few pixels at the edges; keys, fingers and sound work there | `the_example_inputs_win_with_the_recorded_result`, whose answers `ci-platforms` compares with those of Chrome |
 | A key has the same name with SDL and in a browser | `the_names_are_those_of_sdl`, `a_key_of_a_browser_is_only_one` |
