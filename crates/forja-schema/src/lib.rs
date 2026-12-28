@@ -31,7 +31,7 @@ mod values;
 pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
-pub use effects::{Effect, Emitter, MAX_PARTICLES};
+pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES};
 pub use forces::Forces;
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
