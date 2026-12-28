@@ -1,8 +1,11 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_render::{Art, Frame, Item, PlacedEffect, PlacedLamp, RenderError, Renderer};
-use forja_schema::{Camera, Effect, Emitter, Fog, Lamp, Projection, Shape, Sun};
+use forja_assets::Texture;
+use forja_render::{Art, Frame, Item, PlacedEffect, PlacedLamp, RenderError, Renderer, SheetArt};
+use forja_schema::{
+    Animation, Camera, Effect, EffectImage, Emitter, Fog, Lamp, Projection, Shape, Sheet, Sun,
+};
 
 const SIDE: u32 = 64;
 const GREY: [f32; 3] = [0.51; 3];
@@ -36,6 +39,11 @@ fn puff(color: [f32; 3], adds_light: bool) -> Effect {
         ragged: 0.0,
         stretch: 1.0,
         lit: false,
+        drag: 0.0,
+        swirl: 0.0,
+        trail: false,
+        image: None,
+        spin: [0.0; 2],
     }
 }
 
@@ -46,6 +54,7 @@ fn frame(places: &[(&str, f32)]) -> Frame {
         emitter: Emitter { effect: name.to_string(), start: 0 },
         item: item(*z),
         seed: 0,
+        trail: Vec::new(),
     };
     let effects = places.iter().map(placed).collect();
     Frame { effects, tick: 1, tick_seconds: 0.01, ..Frame::new(camera, GREY) }
@@ -198,4 +207,37 @@ fn a_picture_with_too_many_particles_is_refused() {
     let effects = [("many", Effect { count: 10_000, ..puff(GREY, false) })];
     let refused = draw(&effects, &frame(&[("many", 0.0); 21]));
     assert!(matches!(refused, Err(RenderError::TooManyParticles)));
+}
+
+#[test]
+fn a_particle_shows_each_cell_of_its_image_in_its_life() {
+    // Cells of 2 x 2: red over nothing, green over nothing, and blue ones that are not used.
+    let [red, green, blue, clear] =
+        [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 0]];
+    let rows = [[blue, blue, red, red, green, green], [blue, blue, clear, clear, clear, clear]];
+    let image = Texture { width: 6, height: 2, rgba: rows.as_flattened().concat() };
+    let burn = Animation { cells: vec![1, 2, 2], ticks: 9, once: false };
+    let animations = [("burn".to_string(), burn)].into();
+    let sheet = Sheet { image: String::new(), relief: None, cell: [2, 2], animations };
+    let sheets = [("a".to_string(), SheetArt { sheet, image, relief: None })].into();
+    let image = EffectImage { sheet: "a".to_string(), animation: "burn".to_string() };
+    let shown = Effect { image: Some(image), once: true, life: 1.0, ..puff([1.0; 3], false) };
+    let effects = [("image".to_string(), shown), ("plain".to_string(), puff([1.0; 3], false))];
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&Art { effects: effects.into(), sheets, ..Art::default() }).unwrap();
+    let picture = |names: &[(&str, f32)], tick| {
+        let image = renderer.render(&Frame { tick, ..frame(names) }, SIDE, SIDE).unwrap();
+        let pixels: Vec<_> = image.rgba.chunks(4).map(|it| [it[0], it[1], it[2]]).collect();
+        // Half a metre over the middle and under it.
+        [at(&pixels, 32, 22), at(&pixels, 32, 42)]
+    };
+    assert_eq!(picture(&[("image", 0.0)], 0), [[255, 0, 0], [189; 3]]);
+    let [mixed, under] = picture(&[("image", 0.0)], 25);
+    assert!(mixed[0].abs_diff(188) < 3 && mixed[1].abs_diff(188) < 3, "{mixed:?}");
+    assert_eq!(under, [189; 3]);
+    assert_eq!(picture(&[("image", 0.0)], 99), [[0, 255, 0], [189; 3]]);
+    // Between others without image, each keeps what is its own.
+    let mixed = picture(&[("plain", -1.0), ("image", 0.0), ("plain", -2.0)], 99);
+    assert_eq!(mixed[0], [0, 255, 0]);
+    assert!(mixed[1][0] > 220 && mixed[1][0] == mixed[1][2], "{mixed:?}");
 }
