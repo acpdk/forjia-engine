@@ -210,7 +210,7 @@ fn check<G: Game>(
     bindings: Option<&str>,
     sounds: Option<&str>,
 ) -> Result<Envelope, Envelope> {
-    let (levels, ticks) = match inputs {
+    let (levels, inputs) = match inputs {
         Some(inputs) => {
             let files = Files {
                 scene: scene.to_string(),
@@ -218,7 +218,7 @@ fn check<G: Game>(
                 from: SavedGame::default(),
             };
             let (levels, inputs) = files.read(game)?;
-            (levels, Some(inputs.ticks))
+            (levels, Some(inputs))
         }
         None => (LevelFiles::read(game, scene)?, None),
     };
@@ -237,9 +237,14 @@ fn check<G: Game>(
         read_sounds(sounds)?;
     }
     let models = describe_models(&art.models);
+    let ticks = inputs.as_ref().map(|inputs| inputs.ticks);
     let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
         "levels": levels.names().collect::<Vec<_>>() });
     let envelope = Envelope::success("No mistakes found", data);
+    let envelope = match &inputs {
+        Some(inputs) => warn_of_unknown_entries(envelope, &levels, inputs),
+        None => envelope,
+    };
     let uneven = levels.scenes().flat_map(|(file, scene)| {
         uneven_images(scene).into_iter().map(move |warning| format!("{file}: {warning}"))
     });
@@ -265,9 +270,6 @@ fn play<G: Game>(
     let status = replay.status();
     let data = describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
     let summary = format!("{} after {} ticks", status_name(status), replay.world().ticks_played());
-    let known: BTreeSet<_> = levels.scenes().flat_map(|(_, scene)| scene.entries()).collect();
-    let unknown = inputs.spans.iter().filter_map(|span| span.menu_entry.as_deref());
-    let unknown = unknown.filter(|entry| !known.contains(entry)).collect::<BTreeSet<_>>();
     let envelope = match expect.map(Status::from) {
         Some(expected) if expected != status => {
             Envelope::check_failed(format!("{summary}; expected {}", status_name(expected)), data)
@@ -275,10 +277,18 @@ fn play<G: Game>(
         }
         _ => Envelope::success(summary, data),
     };
-    let envelope = unknown.into_iter().fold(envelope, |envelope, entry| {
-        envelope.with_warning(format!("no menu of the scenes has the entry `{entry}`"))
-    });
+    let envelope = warn_of_unknown_entries(envelope, &levels, &inputs);
     Ok(warn_of_hidden_events(envelope, replay.world()))
+}
+
+/// The rules may add an entry, so that one which no scene has is no error.
+fn warn_of_unknown_entries(envelope: Envelope, levels: &LevelFiles, inputs: &InputLog) -> Envelope {
+    let known: BTreeSet<_> = levels.scenes().flat_map(|(_, scene)| scene.entries()).collect();
+    let unknown = inputs.spans.iter().filter_map(|span| span.menu_entry.as_deref());
+    let unknown = unknown.filter(|entry| !known.contains(entry)).collect::<BTreeSet<_>>();
+    unknown.into_iter().fold(envelope, |envelope, entry| {
+        envelope.with_warning(format!("no menu of the scenes has the entry `{entry}`"))
+    })
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
@@ -715,7 +725,10 @@ pub(crate) mod tests {
         let told = answer(&Opener, &menu("+"), &files_and_inputs, &["run"]).json;
         let chosen = &told["data"]["events"][2];
         assert_eq!((&chosen["kind"], &chosen["entity"]), (&json!("menu_chosen"), &json!("leave")));
-        assert_eq!(told["warnings"], json!(["no menu of the scenes has the entry `lost`"]));
+        let warnings = json!(["no menu of the scenes has the entry `lost`"]);
+        assert_eq!(told["warnings"], warnings);
+        let checked = answer(&Opener, &menu("+"), &files_and_inputs, &["check"]).json;
+        assert_eq!(checked["warnings"], warnings);
 
         let blue = r#""background": {"color": [0, 0, 1], "covers": "picture"}, "entries""#;
         let covered = menu("+").replace("\"entries\"", blue);
