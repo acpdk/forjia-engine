@@ -8,6 +8,7 @@ use forja_schema::{Bindings, InputLog, Scene, Sounds};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
+use crate::bot::{BotOptions, bot};
 use crate::envelope::Envelope;
 use crate::files::{check_output_path, read_bindings, read_inputs, read_sounds, write_png};
 use crate::levels::LevelFiles;
@@ -102,6 +103,8 @@ enum Command {
     },
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
+    /// Let the bot of ForjIA play, step by step and without a window: `forjia play run` starts it
+    Bot(BotOptions),
     /// List the controllers, wheels and joysticks connected, with the names of their controls
     Devices {
         /// Also report which controls move during this many seconds, to find out their names
@@ -158,6 +161,7 @@ impl Cli {
             }
             Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
             Command::Play(options) => live(game, &options),
+            Command::Bot(options) => bot(game, &options),
             Command::Devices { watch } => watch_devices(watch),
         };
         answer.unwrap_or_else(|failure| failure)
