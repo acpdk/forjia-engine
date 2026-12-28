@@ -179,8 +179,11 @@ def main():
     parser.add_argument("--picture", type=Path)
     parser.add_argument("--size", default="960x540", type=lambda it: tuple(map(int, it.split("x"))))
     parser.add_argument("--limit", type=float, default=120, help="seconds to wait for the answer")
-    parser.add_argument("arguments", nargs="*", help="command for the game, instead of its own")
-    options = parser.parse_args()
+    parser.usage = "%(prog)s FOLDER [options] [-- command for the game, instead of its own]"
+    # Taken apart here: before Python 3.13 `argparse` refuses an optional list after other options.
+    given = sys.argv[1:]
+    end = given.index("--") if "--" in given else len(given)
+    options, command = parser.parse_args(given[:end]), given[end + 1 :]
     if not (options.folder / "files.json").is_file():
         sys.exit(f"{options.folder} is not a package of package_web.py")
     program = os.environ.get("CHROME") or next(filter(None, map(shutil.which, BROWSERS)), None)
@@ -190,7 +193,7 @@ def main():
     handler = functools.partial(Server, directory=options.folder)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    query = urllib.parse.urlencode([("argument", it) for it in options.arguments])
+    query = urllib.parse.urlencode([("argument", it) for it in command])
     address = f"http://127.0.0.1:{server.server_port}/?{query}"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         browser = Browser(program, profile)
