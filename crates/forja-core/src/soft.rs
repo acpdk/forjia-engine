@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use forja_schema::{Wind, Worn};
 use glam::{Quat, Vec3};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use self::air::Air;
 use self::cloth::Sheet;
@@ -27,7 +27,8 @@ use crate::Body;
 const JUMP: f32 = 100.0;
 
 /// All the cloth and hair of the world.
-#[derive(Serialize)]
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SoftThings {
     /// Left out of the hash: it comes from the scene and never changes.
     #[serde(skip)]
@@ -38,7 +39,8 @@ pub(crate) struct SoftThings {
 }
 
 /// The cloth or the hair of one entity.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Soft {
     pattern: Pattern,
     /// Where its entity was.
@@ -47,7 +49,7 @@ struct Soft {
 }
 
 /// How its points are joined.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 enum Pattern {
     Cloth(Sheet),
     Hair(Hairdo),
@@ -99,6 +101,13 @@ impl Pattern {
         cloth.or_else(|| Some(Self::Hair(Hairdo::new(body.hair.as_ref()?, body.size))))
     }
 
+    fn count(&self) -> usize {
+        match self {
+            Self::Cloth(sheet) => sheet.count(),
+            Self::Hair(hairdo) => hairdo.count(),
+        }
+    }
+
     fn stretch(&self, points: &[Vec3]) -> f32 {
         match self {
             Self::Cloth(sheet) => sheet.stretch(points),
@@ -110,6 +119,15 @@ impl Pattern {
 impl SoftThings {
     pub(crate) fn new(gravity: Vec3) -> Self {
         Self { gravity, things: BTreeMap::new(), worn: BTreeMap::new() }
+    }
+
+    /// Goes on from a saved game. What has not as many points as it should is hung again.
+    pub(crate) fn resume(&mut self, gravity: Vec3) {
+        self.gravity = gravity;
+        self.things.retain(|_, Soft { pattern, threads, .. }| {
+            let count = pattern.count();
+            threads.points.len() == count && threads.speeds.len() == count
+        });
     }
 
     /// Without any the world has the hash that it had before there were any.

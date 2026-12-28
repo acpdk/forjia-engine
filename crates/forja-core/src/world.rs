@@ -4,12 +4,12 @@ use std::io;
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, ModelAnimation,
-    Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Wind, Worn,
+    Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
@@ -21,10 +21,12 @@ pub const MAX_EVENTS: usize = 10_000;
 const EARTH: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 
 /// Everything that exists at one tick. `S` is the game's own state, such as the score.
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct World<S> {
     tick: u64,
     /// Every entity by id, always visited in the same order.
+    #[serde(deserialize_with = "unique_names")]
     pub bodies: BTreeMap<String, Body>,
     /// The game's own state.
     pub state: S,
@@ -39,40 +41,43 @@ pub struct World<S> {
     /// The air.
     pub fog: Option<Fog>,
     /// The air that moves cloth and hair.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wind: Option<Wind>,
     /// How the light becomes a picture.
     pub look: Option<Look>,
     /// The letters over the picture, by name.
+    #[serde(deserialize_with = "unique_names")]
     pub texts: BTreeMap<String, Text>,
     random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
     #[serde(skip)]
-    physics: Option<Physics>,
+    pub(crate) physics: Option<Physics>,
     /// Left out of the hash for the same reason.
     #[serde(skip)]
-    trails: Trails,
+    pub(crate) trails: Trails,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
     events_hash: u64,
     /// A game without smoke has the hash that it had before there was any.
-    #[serde(skip_serializing_if = "Smokes::is_empty")]
+    #[serde(default, skip_serializing_if = "Smokes::is_empty")]
     smokes: Smokes,
     /// The cloth and the hair.
-    #[serde(skip_serializing_if = "SoftThings::is_empty")]
-    soft: SoftThings,
+    #[serde(default, skip_serializing_if = "SoftThings::is_empty")]
+    pub(crate) soft: SoftThings,
 }
 
 /// One entity during the game.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Body {
     /// Roles the game rules look for.
     pub tags: BTreeSet<String>,
     /// What only the rules use, such as the health. [`Body::number`], [`Body::flag`] and
     /// [`Body::text`] read them and [`Body::set`] changes them.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "unique_names")]
     pub values: BTreeMap<String, Value>,
     /// Centre, in metres.
     pub position: Vec3,
@@ -91,7 +96,8 @@ pub struct Body {
     pub animation: Option<ModelAnimation>,
     /// How much of each shape of the model is seen, from 0 to 1, whatever the animation says. The
     /// rules may change it in every tick, for a face that speaks or blinks.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "unique_names")]
     pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
@@ -106,19 +112,19 @@ pub struct Body {
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
     /// The smoke that comes out of it. To start it, give it the tick of the world.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smoke: Option<Smoke>,
     /// Cloth to draw instead of the shape. The rules may change it; another size, `held` or
     /// `fullness` hangs it again.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloth: Option<Cloth>,
     /// Hair that grows from it. The rules may change it; another size, `length` or `cover` combs it
     /// again.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hair: Option<Hair>,
     /// Who wears its cloth or hair. While it is worn, the engine writes its `position` and
     /// `rotation` in every tick; without this the rules may move it again.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worn: Option<Worn>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
@@ -150,8 +156,7 @@ impl<S: Serialize> World<S> {
             .map(|physics| Physics::new(physics, scene.maps.clone(), &mut solids_of(&mut bodies)));
         let mut trails = Trails::from(scene);
         trails.record(0, 0.0, &bodies);
-        let gravity = scene.physics.as_ref().map_or(EARTH, |physics| physics.gravity.into());
-        let mut soft = SoftThings::new(gravity);
+        let mut soft = SoftThings::new(gravity_of(scene));
         soft.start(&bodies);
         Self {
             tick: 0,
@@ -311,7 +316,12 @@ impl<S: Serialize> World<S> {
     }
 }
 
-fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
+/// What pulls the cloth and the hair of `scene` down.
+pub(crate) fn gravity_of(scene: &Scene) -> Vec3 {
+    scene.physics.as_ref().map_or(EARTH, |physics| physics.gravity.into())
+}
+
+pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
     let solids = bodies.iter_mut().filter_map(|(id, body)| {
         Some(Solid {
             id,

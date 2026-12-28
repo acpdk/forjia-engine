@@ -2,7 +2,7 @@
 
 use forja_schema::{Cloth, Held};
 use glam::{Vec2, Vec3};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::air::{Air, noise, normal_of, push};
 use super::solids::Solids;
@@ -25,7 +25,8 @@ const CANVAS: f32 = 40_000.0;
 const STEP: f32 = 1.0 / 960.0;
 
 /// What says how the points of a cloth are joined. Changing it hangs the cloth again.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Sheet {
     width: f32,
     height: f32,
@@ -52,6 +53,12 @@ impl Sheet {
     /// Points in each row.
     pub(super) fn row(&self) -> usize {
         self.grid().columns
+    }
+
+    /// All its points.
+    pub(super) fn count(&self) -> usize {
+        let Grid { columns, rows, .. } = self.grid();
+        columns.saturating_mul(rows)
     }
 
     fn grid(&self) -> Grid {

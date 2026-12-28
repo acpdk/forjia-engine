@@ -2,7 +2,7 @@
 
 use forja_schema::{Cover, HAIR_LOCKS, Hair};
 use glam::Vec3;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::air::Air;
 use super::solids::Solids;
@@ -35,7 +35,8 @@ const FALLS: u32 = 90;
 const FALL_SECONDS: f32 = 1.0 / 120.0;
 
 /// What says how the locks are joined. Changing it combs the hair again.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Hairdo {
     cover: Cover,
     length: f32,
@@ -49,6 +50,11 @@ type Tick<'a> = (&'a Hair, (Place, Place), f32);
 impl Hairdo {
     pub(super) fn new(hair: &Hair, size: Vec3) -> Self {
         Self { cover: hair.cover, length: hair.length, radii: size / 2.0 }
+    }
+
+    /// The points of all its locks.
+    pub(super) fn count(&self) -> usize {
+        self.cover.roots(HAIR_LOCKS).len().saturating_mul(POINTS)
     }
 
     /// Metres between two points of a lock.

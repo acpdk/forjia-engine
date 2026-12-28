@@ -1,5 +1,6 @@
 use std::process::ExitCode;
 
+use forja_core::HashError;
 use forja_schema::Diagnostic;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -10,6 +11,13 @@ enum Outcome {
     CheckFailed,
     BadInput,
     ToolMissing,
+}
+
+/// The game's own state cannot be compared.
+impl From<HashError> for Envelope {
+    fn from(error: HashError) -> Self {
+        crate::report::unwritable_state(&error)
+    }
 }
 
 /// The answer of a command, in the shape ForjIA's toolkit uses.

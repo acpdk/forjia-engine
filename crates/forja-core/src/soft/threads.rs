@@ -2,7 +2,7 @@
 //! 2019): many short steps, each of which corrects every thread once.
 
 use glam::{Quat, Vec3};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::solids::Solids;
 
@@ -16,14 +16,16 @@ const SLACK: f32 = 1.02;
 const LOST: f32 = 0.6;
 
 /// Where something is and how it is turned.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Place {
     pub(super) position: Vec3,
     pub(super) rotation: Quat,
 }
 
 /// The points, which are all that changes.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Threads {
     /// In metres.
     pub(super) points: Vec<Vec3>,
