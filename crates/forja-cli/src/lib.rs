@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod art;
+mod bot;
 mod commands;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/common/mod.rs"]
