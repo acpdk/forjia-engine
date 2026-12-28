@@ -43,7 +43,7 @@ pub(crate) fn describe<S: Serialize>(
 }
 
 /// The menu that is open, to choose in it without a picture.
-fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Value {
+pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Value {
     let entries = world.menus.get(name).map(|menu| &menu.entries);
     let names: Vec<_> = entries.into_iter().flatten().map(|entry| &entry.name).collect();
     json!({ "name": name, "chosen": names.get(entry), "entries": names })

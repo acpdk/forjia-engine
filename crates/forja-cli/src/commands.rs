@@ -327,7 +327,7 @@ fn capture<G: Game>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use forja_core::{Input, MenuControls, World};
     use forja_schema::Diagnostic;
@@ -649,7 +649,7 @@ mod tests {
     }
 
     /// Opens the menu `start` in its first tick.
-    struct Opener;
+    pub(crate) struct Opener;
 
     impl Game for Opener {
         type State = ();

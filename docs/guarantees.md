@@ -44,7 +44,7 @@
 | The player sets the volume of music and effects | `the_player_sets_the_volume_of_each_group` |
 | An audio file that cannot be played is reported with its place | `a_file_that_cannot_be_played_is_reported_with_its_place`, `says_what_is_wrong_with_each_sound` |
 | `play` goes on without speakers and says so | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
-| A bot plays step by step with the controls of the game and nothing else, and the input log of what it did plays the same | `a_bot_plays_step_by_step_and_its_input_log_plays_the_same`, `a_bot_goes_on_in_the_next_level_and_sees_it`, `writes_the_same_frames_that_were_held`, `a_bot_cannot_hold_what_the_game_does_not_have_nor_be_in_another_computer`, `a_bot_that_goes_away_ends_the_game` |
+| A bot plays step by step with the controls of the game and nothing else, and the input log of what it did plays the same | `a_bot_plays_step_by_step_and_its_input_log_plays_the_same`, `a_bot_goes_on_in_the_next_level_and_sees_it`, `a_bot_chooses_in_a_menu_and_its_input_log_too`, `writes_the_same_frames_that_were_held`, `a_bot_cannot_hold_what_the_game_does_not_have_nor_be_in_another_computer`, `a_bot_that_goes_away_ends_the_game` |
 | `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |
 | A game that is minimized or hidden stops, and goes on where it was (exception: E32) | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A window that loses its place to draw, as in a phone that hides the game, is drawn again (exception: E31) | `drawing_goes_on_after_the_window_is_given_again` |

@@ -67,6 +67,8 @@ bot   {"quit": true}
   `State` of the rules. A field inside another one goes with a dot, so `ui: Ui { screen }` is
   `ui.screen`. The fields of `State` win over the others: give it a `player: Player { dead }` when a
   player who dies can go on.
+- With a menu open, `menu.name`, `menu.entries` and `menu.chosen` say what there is and what would be
+  chosen. The bot moves in it with the actions of `Game::MENU_CONTROLS`, and lets go between two presses.
 - `targets` are the places to go to: every entity with a tag, as `tag:id`. Give a tag to each
   character, item and exit.
 - `audio` measures the mix that `listen` would save.
