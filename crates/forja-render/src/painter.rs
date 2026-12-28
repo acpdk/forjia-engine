@@ -83,21 +83,23 @@ impl Things<'_> {
 }
 
 impl Painter {
-    /// Opens the best graphics device, or a software one when there is no other. With a surface,
+    /// Finds the best graphics device, or a software one when there is no other. With a surface,
     /// one that can show pictures on it.
-    pub(crate) async fn new(
+    pub(crate) async fn find_adapter(
         instance: &wgpu::Instance,
         surface: Option<&wgpu::Surface<'_>>,
-    ) -> Result<Self, RenderError> {
+    ) -> Result<wgpu::Adapter, RenderError> {
         let options = wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: surface,
             ..Default::default()
         };
-        let adapter = instance
-            .request_adapter(&options)
-            .await
-            .map_err(|error| RenderError::NoAdapter(error.to_string()))?;
+        let found = instance.request_adapter(&options).await;
+        found.map_err(|error| RenderError::NoAdapter(error.to_string()))
+    }
+
+    /// Opens the device and prepares everything it draws with, which may take seconds.
+    pub(crate) async fn new(adapter: wgpu::Adapter) -> Result<Self, RenderError> {
         let (device, queue) =
             adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(gpu)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);

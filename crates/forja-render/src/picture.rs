@@ -26,7 +26,8 @@ impl Renderer {
     /// [`RenderError::NoAdapter`] without a driver, [`RenderError::Gpu`] when it refuses to start.
     pub fn new() -> Result<Self, RenderError> {
         let instance = wgpu::Instance::default();
-        let painter = pollster::block_on(Painter::new(&instance, None))?;
+        let adapter = pollster::block_on(Painter::find_adapter(&instance, None))?;
+        let painter = pollster::block_on(Painter::new(adapter))?;
         let enlarger = Enlarger::new(&painter.device, COLOR.remove_srgb_suffix())?;
         let marks = Marks::new(&painter.device, COLOR.remove_srgb_suffix());
         Ok(Self { marks, adapter_name: painter.adapter.get_info().name, painter, enlarger })
