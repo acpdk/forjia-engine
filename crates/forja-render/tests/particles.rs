@@ -188,7 +188,7 @@ fn an_effect_starts_at_its_tick_and_fog_covers_it() {
     assert_eq!(draw(&effects, &late).unwrap()[0], [255; 3]);
     for name in ["a", "b"] {
         let mut frame = frame(&[(name, 0.0)]);
-        frame.fog = Some(Fog { visibility: 0.1, color: None, height: None });
+        frame.fog = Some(Fog { visibility: 0.1, color: None, height: None, lit: false });
         assert_eq!(draw(&effects, &frame).unwrap()[0], [189; 3], "{name}");
     }
 }

@@ -126,6 +126,6 @@ fn fog_takes_the_colour_of_the_horizon() {
         color: [0.0; 3],
     };
     frame.items = vec![item];
-    frame.fog = Some(Fog { visibility: 5.0, color: None, height: None });
+    frame.fog = Some(Fog { visibility: 5.0, color: None, height: None, lit: false });
     assert_eq!(pixel(&draw(Material::default(), &frame), 32, 32), [0, 255, 0]);
 }
