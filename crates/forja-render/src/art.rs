@@ -1,6 +1,7 @@
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use forja_assets::{Font, Model, Texture};
+use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
 use forja_schema::{Effect, Look, Pixels, Sheet, TileMap};
 
 /// Everything a level needs to be drawn, by the names that its frames use.
@@ -23,6 +24,60 @@ pub struct Art {
     /// The looks that its frames may have. The first frame prepares all of them, and models send
     /// light back only if one has `bounced_light`.
     pub looks: Vec<Look>,
+    /// What [`Art::prepare`] did, to draw sooner. Nothing leaves that work to whoever draws.
+    pub shapes: Shapes,
+}
+
+/// What the processor finds out of the models before the graphics card has them.
+#[derive(Clone, Debug, Default)]
+pub struct Shapes {
+    of_models: BTreeMap<String, (Vec<Patches>, Option<Field>)>,
+    bounce: bool,
+}
+
+impl Art {
+    /// Does here what takes a while and needs no graphics card, such as in another thread than the
+    /// one that draws. The rest must already be there.
+    pub fn prepare(&mut self) {
+        self.shapes = self.shapes();
+    }
+
+    /// The shapes, that may be prepared already.
+    pub(crate) fn shapes(&self) -> Shapes {
+        let bounce = self.looks.iter().any(|look| look.bounced_light);
+        let are_ready = self.models.keys().all(|name| self.shapes.of_models.contains_key(name));
+        if are_ready && (self.shapes.bounce || !bounce) {
+            return self.shapes.clone();
+        }
+        // The largest first, so that no core is left alone with it at the end.
+        let mut order: Vec<_> = self.models.iter().collect();
+        order.sort_by_key(|(_, model)| Reverse(model.triangles()));
+        let shapes = in_parallel(&order, |(_, model)| {
+            // One that bends has no shape that lasts.
+            let has_field = bounce && model.rig.is_none();
+            let field = has_field.then(|| model.field()).flatten();
+            (model.patches(), field)
+        });
+        let names = order.into_iter().map(|(name, _)| name.clone());
+        Shapes { of_models: names.zip(shapes).collect(), bounce }
+    }
+
+    /// About how much memory it takes before the graphics card has it.
+    pub fn bytes(&self) -> usize {
+        let models = self.models.values();
+        let meshes = models.clone().flat_map(|it| &it.meshes);
+        let meshes = meshes.map(|mesh| size_of_val(&mesh.vertices[..]));
+        let sheets = self.sheets.values().flat_map(|it| [Some(&it.image), it.relief.as_ref()]);
+        let images = models.flat_map(|it| &it.textures).chain(sheets.flatten());
+        images.map(|it| it.rgba.len()).chain(meshes).fold(0, usize::saturating_add)
+    }
+}
+
+impl Shapes {
+    /// Those of a model, which nobody asks for twice.
+    pub(crate) fn take(&mut self, model: &str) -> (Vec<Patches>, Option<Field>) {
+        self.of_models.remove(model).unwrap_or_default()
+    }
 }
 
 /// A sheet with its images.

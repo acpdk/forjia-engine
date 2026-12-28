@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod ahead;
 mod art;
 #[cfg(not(target_arch = "wasm32"))]
 mod bot;

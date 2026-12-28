@@ -1,10 +1,9 @@
 use std::cell::OnceCell;
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::hash::DefaultHasher;
 use std::ops::Range;
 
-use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig, in_parallel};
+use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig};
 use forja_schema::Shape;
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
@@ -211,18 +210,7 @@ impl Models {
             self.prepare_pipelines(device);
         }
         let mut fields = Fields::default();
-        let bounces = art.looks.iter().any(|look| look.bounced_light);
-        // The largest first, so that no core is left alone with it at the end.
-        let mut order: Vec<_> = art.models.iter().collect();
-        order.sort_by_key(|(_, model)| Reverse(model.triangles()));
-        let shapes = in_parallel(&order, |(_, model)| {
-            // One that bends has no shape that lasts.
-            let has_field = bounces && model.rig.is_none();
-            let field = has_field.then(|| model.field()).flatten();
-            (model.patches(), field)
-        });
-        let names = order.into_iter().map(|(name, _)| name);
-        let mut shapes: BTreeMap<_, _> = names.zip(shapes).collect();
+        let mut shapes = art.shapes();
         let mut load = |model: &Model, (patches, field): (Vec<Patches>, Option<Field>)| {
             let materials = self.materials.upload(device, queue, model);
             let parts = model.meshes.iter().zip(patches).zip(materials);
@@ -246,10 +234,10 @@ impl Models {
                 field: field.and_then(|it| fields.add(&it)),
             })
         };
-        let loaded = art.models.iter().map(|(name, model)| {
-            let shape = shapes.remove(name).unwrap_or_default();
-            Ok((name.clone(), load(model, shape)?))
-        });
+        let loaded = art
+            .models
+            .iter()
+            .map(|(name, model)| Ok((name.clone(), load(model, shapes.take(name))?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
         self.fields = fields;
         self.field_buffer = OnceCell::new();
