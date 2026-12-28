@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use forja_core::{Game, Replay};
+use forja_core::Game;
 use forja_render::{Frame, RenderError, Renderer};
 use serde_json::{Map, Value, json};
 
@@ -18,7 +18,7 @@ const WARM_UP: u32 = 5;
 /// A thing that a scene may do without, its name, and how to leave it out.
 type Part = (&'static str, fn(&mut Frame));
 
-const PARTS: [Part; 14] = [
+const PARTS: [Part; 15] = [
     ("sun shadows", |frame| frame.sun.shadows = false),
     ("lamp shadows", |frame| frame.lamps.iter_mut().for_each(|it| it.lamp.shadows = false)),
     ("lamps", |frame| frame.lamps.clear()),
@@ -31,6 +31,11 @@ const PARTS: [Part; 14] = [
     ("contact shade", |frame| {
         if let Some(look) = &mut frame.look {
             look.contact_shade = false;
+        }
+    }),
+    ("bounced light", |frame| {
+        if let Some(look) = &mut frame.look {
+            look.bounced_light = false;
         }
     }),
     ("skip hidden", |frame| {
@@ -64,8 +69,7 @@ pub(crate) fn measure<G: Game>(
 ) -> Result<Envelope, Envelope> {
     let (scene, inputs) = files.read(game)?;
     let art = load_art(&files.scene, &scene)?;
-    let mut replay = Replay::new(game, &scene, &inputs);
-    replay.run_until(tick);
+    let replay = files.from.replay_until(game, &scene, &inputs, tick)?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     let frame = frame_of::<G>(replay.world());

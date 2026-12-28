@@ -18,7 +18,8 @@ use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::Materials;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
-use crate::view::{Stage, Views};
+use crate::things::{FieldPlace, Fields, Thing};
+use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, PlacedLamp, PlacedModel, RenderError, cull};
 
 /// Most triangles of the models in one picture, counting each entity.
@@ -50,16 +51,16 @@ pub(crate) struct Models {
     bones_layout: wgpu::BindGroupLayout,
     shifts_layout: wgpu::BindGroupLayout,
     layout: wgpu::PipelineLayout,
-    /// Neither these nor the shader until the first model is loaded: they take a while, and a game
-    /// may have none.
-    pipelines: OnceCell<BTreeMap<(Stage, Look), wgpu::RenderPipeline>>,
-    shader: OnceCell<wgpu::ShaderModule>,
-    /// Those of [`Stage::Shiny`], from the first picture that needs them.
-    of_shiny: OnceCell<BTreeMap<Look, wgpu::RenderPipeline>>,
+    /// Nothing until the first model is loaded or something breaks: they take a while, and a game may
+    /// have neither.
+    pipelines: OnceCell<BTreeMap<(Stage, Look), LatePipeline>>,
     loaded: BTreeMap<String, Loaded>,
     shards: Shards<Loaded>,
     /// How the shapes that break look.
     plain: OnceCell<wgpu::BindGroup>,
+    /// What light needs to know of the models from afar, and the same in the graphics card.
+    fields: Fields,
+    field_buffer: OnceCell<wgpu::Buffer>,
 }
 
 /// What needs a pipeline of its own.
@@ -79,6 +80,8 @@ pub(crate) struct Loaded {
     triangles: u64,
     parts: Vec<Part>,
     rig: Option<Rig>,
+    /// Nothing when light goes through it.
+    field: Option<FieldPlace>,
 }
 
 /// The triangles of one material.
@@ -150,52 +153,51 @@ impl Models {
             shifts_layout,
             layout,
             pipelines: OnceCell::new(),
-            shader: OnceCell::new(),
-            of_shiny: OnceCell::new(),
             loaded: BTreeMap::new(),
             shards: Shards::default(),
             plain: OnceCell::new(),
+            fields: Fields::default(),
+            field_buffer: OnceCell::new(),
         }
     }
 
-    /// The pipelines of `stage`.
-    fn create_pipelines(
-        &self,
-        device: &wgpu::Device,
-        stage: Stage,
-    ) -> BTreeMap<Look, wgpu::RenderPipeline> {
+    fn prepare_pipelines(&self, device: &wgpu::Device) {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
             include_str!("model.wgsl")
         );
-        let shader = self.shader.get_or_init(|| Stage::compile(device, "models", source));
-        let looks = (0..8).map(|number| {
-            let is_set = |bit| number & bit != 0;
-            let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
-            Look { is_see_through, is_double_sided, has_bones: is_set(4) }
-        });
-        let looks = looks.filter(|look| stage != Stage::Shiny || !look.is_see_through);
-        looks
-            .map(|look| (look, create_pipeline(device, &self.layout, shader, (stage, look))))
-            .collect()
-    }
-
-    /// Has to be called before drawing any other stage.
-    fn prepare_pipelines(&self, device: &wgpu::Device) {
         self.pipelines.get_or_init(|| {
-            let stages = [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved];
-            let of_stage = |stage| {
-                let pipelines = self.create_pipelines(device, stage).into_iter();
-                pipelines.map(move |(look, it)| ((stage, look), it))
-            };
-            stages.into_iter().flat_map(of_stage).collect()
+            let mut pipelines = BTreeMap::new();
+            let shader = Stage::compile(device, "models", source);
+            let stages = [
+                Stage::Picture,
+                Stage::Around,
+                Stage::Room,
+                Stage::Depth,
+                Stage::Shadows,
+                Stage::Moved,
+                Stage::Shiny,
+            ];
+            for stage in stages {
+                for number in 0..8 {
+                    let is_set = |bit| number & bit != 0;
+                    let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
+                    let look = Look { is_see_through, is_double_sided, has_bones: is_set(4) };
+                    let (device, layout, shader) =
+                        (device.clone(), self.layout.clone(), shader.clone());
+                    let pipeline = LatePipeline::new(Box::new(move || {
+                        create_pipeline(&device, &layout, &shader, (stage, look))
+                    }));
+                    // Only these are for every game.
+                    if !matches!(stage, Stage::Around | Stage::Room | Stage::Shiny) {
+                        LatePipeline::force(&pipeline);
+                    }
+                    pipelines.insert((stage, look), pipeline);
+                }
+            }
+            pipelines
         });
-    }
-
-    /// Has to be called before drawing [`Stage::Shiny`].
-    pub(crate) fn prepare_shiny(&self, device: &wgpu::Device) {
-        self.of_shiny.get_or_init(|| self.create_pipelines(device, Stage::Shiny));
     }
 
     pub(crate) fn load(
@@ -207,7 +209,8 @@ impl Models {
         if !art.models.is_empty() || art.breaks {
             self.prepare_pipelines(device);
         }
-        let load = |model: &Model| {
+        let mut fields = Fields::default();
+        let mut load = |model: &Model| {
             let materials = self.materials.upload(device, queue, model);
             let parts = model.meshes.iter().zip(model.patches()).zip(materials);
             let bones = model.rig.as_ref().map(Rig::bones);
@@ -227,10 +230,19 @@ impl Models {
                 triangles: model.triangles() as u64,
                 parts,
                 rig: model.rig.clone(),
+                // One that bends has no shape that lasts.
+                field: model
+                    .rig
+                    .is_none()
+                    .then(|| model.field())
+                    .flatten()
+                    .and_then(|it| fields.add(&it)),
             })
         };
         let loaded = art.models.iter().map(|(name, model)| Ok((name.clone(), load(model)?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
+        self.fields = fields;
+        self.field_buffer = OnceCell::new();
         Ok(())
     }
 
@@ -259,6 +271,7 @@ impl Models {
                 triangles: (mesh.indices.len() / 3) as u64,
                 parts: vec![part],
                 rig: None,
+                field: None,
             }
         })
     }
@@ -266,6 +279,28 @@ impl Models {
     /// Keeps the triangles of what broke for the next picture.
     pub(crate) fn keep_broken(&self, broken: Vec<Broken<Loaded>>) {
         self.shards.keep(broken);
+    }
+
+    /// The models that stop light and send it back.
+    pub(crate) fn things<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = Thing> + 'a {
+        frame.models.iter().filter_map(|placed| {
+            let loaded = self.loaded.get(&placed.model)?;
+            let place = place_of(placed, loaded);
+            Some(Thing::of_model(place, placed.item.color, loaded.bounds, loaded.field?))
+        })
+    }
+
+    /// The cells of all the models, for `things.wgsl`.
+    pub(crate) fn fields(&self, device: &wgpu::Device) -> &wgpu::Buffer {
+        self.field_buffer.get_or_init(|| {
+            let bytes = &self.fields.bytes;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fields"),
+                // An empty buffer cannot be bound.
+                contents: if bytes.is_empty() { &[0; 8] } else { bytes },
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        })
     }
 
     /// Refuses a picture that would keep the graphics card busy for too long.
@@ -483,10 +518,7 @@ impl Models {
                 seen.into_iter().flatten().filter_map(|it| prepared.whole(it)).collect();
             let parts = loaded.parts.iter().filter(|part| !is_chosen(part));
             for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
-                let pipeline = match stage {
-                    Stage::Shiny => self.of_shiny.get().and_then(|it| it.get(&part.look)),
-                    _ => self.pipelines.get().and_then(|it| it.get(&(stage, part.look))),
-                };
+                let pipeline = self.pipelines.get().and_then(|it| it.get(&(stage, part.look)));
                 let Some(pipeline) = pipeline else { continue };
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(1, &part.material, &[]);
@@ -787,7 +819,7 @@ fn create_pipeline(
                 (true, _) => "vertex_with_bones",
                 (false, _) => stage.vertex_entry_point(),
             }),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             buffers: &buffers,
         },
         primitive: wgpu::PrimitiveState {
@@ -799,7 +831,7 @@ fn create_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             targets: &targets,
         }),
         multiview_mask: None,

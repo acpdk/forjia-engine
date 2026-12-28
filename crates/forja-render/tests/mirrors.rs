@@ -101,6 +101,19 @@ fn a_polished_floor_shows_what_is_over_it_where_it_should() {
 }
 
 #[test]
+fn a_polished_floor_shows_what_is_over_it_where_things_leave_out_the_sky() {
+    let renderer = renderer(None);
+    let mut frame = frame("polished", true);
+    // A roof over everything, with the camera under it.
+    frame.items.push(item(Vec3::Y * 8.4, 12.0, [0.1; 3]));
+    frame.look = frame.look.map(|look| Look { bounced_light: true, exposure: 2.0, ..look });
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    let [front, reflection] = front_and_its_reflection(&image);
+    let near = front.iter().zip(reflection).all(|(a, b)| a.abs_diff(b) < 12);
+    assert!(near, "{front:?} {reflection:?}");
+}
+
+#[test]
 fn a_rougher_floor_blurs_what_it_shows_and_a_matt_one_shows_nothing() {
     let renderer = renderer(None);
     let look = |floor, mirrors| renderer.render(&frame(floor, mirrors), SIDE, SIDE).unwrap();

@@ -30,11 +30,16 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
+| `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long that picture takes on this computer when everything moves and when nothing does, and without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
+
+`run`, `verify`, `capture`, `measure`, `listen`, `save` and `play` go on from a saved game with
+`--from FILE.json`. Tick 0 of the inputs is then the next tick of the saved game, while `--tick` still counts
+from the start of the game.
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
 0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver or no screen).
@@ -171,6 +176,12 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
   pixel art. `"contact_shade": false` turns it off.
+- `look` with `"bounced_light": true` follows the light around the camera, up to about 100 metres away,
+  as things stop it and send it to each other: the ground in the sun lights a wall with its colour, and
+  the sky does not enter a house. It works in any level, open or closed, and needs no `room`; where there
+  is one, the room counts. Models with bones receive this light but do not change it. It is for
+  computers with a capable graphics card, and has not been measured on one yet: `measure` says what
+  it takes. When something that it reaches moves, all of it is computed again.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
@@ -396,6 +407,28 @@ An entity may carry what only the rules understand, such as its health. The engi
   with `entity.values.get("health").and_then(Value::as_number)`.
 - Limits: 64 for each entity, texts of 256 letters, and numbers up to 2^53 - 1. They
   are those of a scene: the rules may go beyond them.
+
+## Saved games
+
+```sh
+cargo run -p minimal -- save games/minimal/scenes/arena.json \
+    --inputs games/minimal/inputs/win.json --tick 200 --out middle.json
+echo '{"format": 1, "ticks": 1000, "spans": [
+    {"from": 0, "to": 40, "actions": ["right"]}, {"from": 40, "to": 280, "actions": ["up"]}]}' > rest.json
+cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json --inputs rest.json \
+    --expect won
+```
+
+- A saved game holds everything that `World` does: entities, state, camera, texts, tick and random sequence.
+  The scene is still needed, for its models, maps and sounds. The events before it are only counted.
+- It is JSON on one line. An agent may read it, or change it to try a situation without playing until
+  there: `world.state` is the state of the game and `world.bodies` its entities.
+  Some numbers take 64 bits, which JavaScript would change: edit it with something else, such as Python.
+- The state of a game has to be readable too: `#[derive(Deserialize, Serialize)]`. A saved game is read back
+  before it is written, and refused when something would be lost.
+- With physics, what rests or slides may end a hair away from where it would have without stopping.
+- A change of the state in the rules makes older saved games unreadable, unless the new field has a
+  `#[serde(default)]`.
 
 ## Physics
 

@@ -12,7 +12,7 @@ pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// The first [`MAX_DIAGNOSTICS`](crate::MAX_DIAGNOSTICS) mistakes, or only the first one when the
 /// text does not have the shape of a scene.
 pub fn parse_scene(text: &str) -> Result<Scene, Vec<Diagnostic>> {
-    let scene: Scene = parse(text, "scene")?;
+    let scene: Scene = parse(text, &as_in_schema("scene"))?;
     fail_on_any(scene.validate()).map(|()| scene)
 }
 
@@ -21,7 +21,7 @@ pub fn parse_scene(text: &str) -> Result<Scene, Vec<Diagnostic>> {
 /// # Errors
 /// As [`parse_scene`].
 pub fn parse_input_log(text: &str, controls: &Controls) -> Result<InputLog, Vec<Diagnostic>> {
-    let log: InputLog = parse(text, "input")?;
+    let log: InputLog = parse(text, &as_in_schema("input"))?;
     fail_on_any(log.validate(controls)).map(|()| log)
 }
 
@@ -30,7 +30,7 @@ pub fn parse_input_log(text: &str, controls: &Controls) -> Result<InputLog, Vec<
 /// # Errors
 /// As [`parse_scene`].
 pub fn parse_bindings(text: &str, controls: &Controls) -> Result<Bindings, Vec<Diagnostic>> {
-    let bindings: Bindings = parse(text, "bindings")?;
+    let bindings: Bindings = parse(text, &as_in_schema("bindings"))?;
     fail_on_any(bindings.validate(controls)).map(|()| bindings)
 }
 
@@ -39,8 +39,19 @@ pub fn parse_bindings(text: &str, controls: &Controls) -> Result<Bindings, Vec<D
 /// # Errors
 /// As [`parse_scene`].
 pub fn parse_sounds(text: &str) -> Result<Sounds, Vec<Diagnostic>> {
-    let sounds: Sounds = parse(text, "sounds")?;
+    let sounds: Sounds = parse(text, &as_in_schema("sounds"))?;
     fail_on_any(sounds.validate()).map(|()| sounds)
+}
+
+/// Reads a saved game, whose contents only `forja-core` and the rules know.
+///
+/// # Errors
+/// The first mistake.
+pub fn parse_save<T: DeserializeOwned>(text: &str) -> Result<T, Vec<Diagnostic>> {
+    parse(
+        text,
+        "Save the game again: the rules or the engine changed since, or the file is damaged.",
+    )
 }
 
 fn fail_on_any(mut found: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {
@@ -48,23 +59,22 @@ fn fail_on_any(mut found: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {
     if found.is_empty() { Ok(()) } else { Err(found) }
 }
 
-fn parse<T: DeserializeOwned>(text: &str, schema: &str) -> Result<T, Vec<Diagnostic>> {
+fn as_in_schema(format: &str) -> String {
+    format!("Compare it with the output of the `schema {format}` command.")
+}
+
+fn parse<T: DeserializeOwned>(text: &str, fix: &str) -> Result<T, Vec<Diagnostic>> {
     let mut json = serde_json::Deserializer::from_str(text);
     let value = serde_path_to_error::deserialize(&mut json).map_err(|error| {
         let path = error.path().to_string();
-        vec![bad_shape(path, error.inner(), schema)]
+        vec![bad_shape(path, error.inner(), fix)]
     })?;
-    json.end().map_err(|error| vec![bad_shape(".".into(), &error, schema)])?;
+    json.end().map_err(|error| vec![bad_shape(".".into(), &error, fix)])?;
     Ok(value)
 }
 
-fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnostic {
-    Diagnostic::new(
-        "bad_shape",
-        path,
-        error.to_string(),
-        format!("Compare it with the output of the `schema {schema}` command."),
-    )
+fn bad_shape(path: String, error: &serde_json::Error, fix: &str) -> Diagnostic {
+    Diagnostic::new("bad_shape", path, error.to_string(), fix)
 }
 
 #[cfg(test)]
@@ -125,7 +135,8 @@ mod tests {
             ("/entities/0/size", json!([1, 1, 1e6]), "bad_size", "entities[0].size"),
             ("/entities/0/id", json!("Big Coin"), "bad_name", "entities[0].id"),
             ("/entities/0/id", json!("a".repeat(65)), "bad_name", "entities[0].id"),
-            ("/entities/0/position", json!([1e300, 0, 0]), "out_of_range", "entities[0].position"),
+            ("/entities/0/position", json!([1e30, 0, 0]), "out_of_range", "entities[0].position"),
+            ("/entities/0/position", json!([1e300, 0, 0]), "bad_shape", "entities[0].position[0]"),
             ("/entities/0/size", json!([1, 0, 1]), "bad_size", "entities[0].size"),
             ("/entities/0/rotation", json!([0, 361, 0]), "bad_rotation", "entities[0].rotation"),
             ("/entities/0/shape", json!("cone"), "bad_shape", "entities[0].shape"),
@@ -297,8 +308,10 @@ mod tests {
             assert_eq!(codes(&scene), [(code, format!("entities[0].animation.{field}"))]);
         }
         let mut scene = good.clone();
-        scene["entities"][0]["animation"]["replaced"] = json!([]);
-        assert!(parse_scene(&scene.to_string()).is_err(), "only the game writes it");
+        scene["entities"][0]["animation"]["replaced"] =
+            json!([{"animation": {"name": "run"}, "end": 1}]);
+        let place = "entities[0].animation.replaced".to_string();
+        assert_eq!(codes(&scene), [("bad_animation", place)], "only the game writes it");
         good["entities"][0].as_object_mut().unwrap().remove("model");
         let path = "entities[0].animation".to_string();
         assert_eq!(codes(&good), [("animation_without_model", path)]);
