@@ -1,5 +1,8 @@
 # Known debt
 
+New debt is a file of its own, `docs/debt/<id>.md`, with this heading and one row, so that two pull
+requests never edit the same lines. Take an id that no file, row or open pull request uses.
+
 | Id | What | Why | Severity | Removed in |
 |---|---|---|---|---|
 | E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and no test compares the pictures of two systems | No computer with a graphics card in CI | High | 0.2 |
@@ -79,10 +82,5 @@
 | E100 | After going on from a saved game with physics, what rests or slides may end a hair away from where it would have without stopping | The contacts that Rapier remembers are not saved: they would make the file unreadable for an agent, tied to one version, and dangerous when damaged | Low | When a game needs it |
 | E101 | A saved game does not say of which scene it is, unless it is in another level, and what it holds is not held to the limits of a scene: with smokes without end or too many entities, a small file takes all the time or all the memory, which ends the program without an answer. A number changed by hand is not noticed | It can do what the rules can, which are trusted; saved games of strangers are not a use yet | Medium | Before a game shares them |
 | E102 | Only the command `save` saves a game: neither the rules nor who plays can ask for it | It needs places to save in, which comes with the menus | Medium | 0.3 |
-| E110 | Models, sprites and maps do not break, and pieces do not break again | Boxes, balls and capsules come first; a model needs its inside closed where it is cut | Medium | 0.3 |
-| E111 | A hit is measured in one tick by what the physics gave to the thing. One that lands on an edge or a corner counts up to a third less than one that lands flat, and a slow one, below 5 metres per second, may be shared by two ticks and count half. A weight on a thing counts in every tick, so one about 40 times heavier breaks what breaks at 3 | Adding up several ticks would be one more state to keep and compare | Low | When a game needs it |
-| E112 | Cutting takes time in the tick in which something breaks: with 12 pieces 0.2 ms for a box and 3.5 ms for a ball, and with 64 pieces 2.5 and 12 ms, in one core of a server. Many large breaks in the same tick make it late, and the most things inside each other that `check` accepts take half a second when they break. While it moves, each entity with `hit_speed` adds about 0.8 microseconds to a tick | The physics and the picture cut again instead of sharing the pieces | Medium | 0.3 |
-| E113 | In a drawing, pieces have the bright edge of models with bones, and the first picture after something breaks loads its pieces, which is not measured on a graphics card | Pieces are drawn as one model with a bone for each | Low | With the first game that needs it |
-| E140 | What only fails on Windows or macOS, or only for the engine in a final build, is found after the merge: by `ci-platforms` on `main`, or by `ci-full` at night | GitHub lends few Macs, and those checks take 14 to 21 minutes on every push | Medium | When the merge queue is on |
 | E103 | In a window, the game stops while the pictures, models and fonts of the next level load | Loading them before needs to know which level comes next and memory for both | Medium | 0.3 |
 | E104 | Rules that enter a level in every tick can take days, even when the input log is within its limits: a level with a map of a million tiles that collide takes half a second to enter in a development build, and a scene of the example can ask for it by starting on its last coin | `check` cannot know how often the rules enter a level | Medium | 0.3 |

@@ -1,0 +1,7 @@
+# Guarantees: things that break
+
+| Guarantee | Tests |
+|---|---|
+| What breaks does it by a hit as strong as the scene says or when the rules ask, in the same way every time and on every system, and its pieces go on with its movement for as long as it says | `what_falls_breaks_when_it_hits_as_fast_as_it_says`, `a_fast_ball_breaks_a_window_and_goes_on`, `the_rules_break_a_thing_and_its_pieces_go_on_with_it`, `everything_breaks_the_same_way_every_time`, `the_same_numbers_give_the_same_bits_on_every_system`, `pieces_last_as_long_as_it_says`, `whatever_breaks_can_be_simulated`, `the_pieces_of_a_thin_sheet_fall`, `pieces_that_nothing_hits_stay_where_they_are`, `a_jar_under_an_anvil_does_not_explode`, `what_rests_does_not_break_by_its_own_weight`, `in_2d_the_depth_only_changes_the_picture`, `a_bounce_counts_twice_and_what_the_rules_move_does_not_break_what_is_fixed` |
+| The pieces together fill what broke, without hollows, and are smaller where it was hit; what cannot break is reported | `the_pieces_fill_the_shape_once`, `every_piece_is_closed_and_has_no_hollows`, `pieces_are_smaller_where_it_was_hit`, `says_why_something_cannot_break` |
+| Pieces are drawn where the rules have them, and look like the whole until they move | `pieces_that_have_not_moved_look_like_the_whole`, `each_piece_is_where_it_says_and_only_those_that_are_left`, `pieces_that_move_are_as_sharp_as_when_they_are_still`, `capture_shows_the_pieces_of_what_broke_and_run_says_it` |

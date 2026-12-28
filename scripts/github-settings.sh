@@ -84,7 +84,7 @@ fi
 
 say "labels"
 for label in "bug:d73a4a:Something does not work" "design:5319e7:Ideas and criticism of the design" \
-             "debt:fbca04:Recorded in docs/debt.md" \
+             "debt:fbca04:Recorded in docs/debt/" \
              "dependencies:0366d6:Pull requests that update a dependency file" \
              "github_actions:000000:Pull requests that update GitHub Actions code"; do
     name=${label%%:*}; rest=${label#*:}; color=${rest%%:*}; text=${rest#*:}
