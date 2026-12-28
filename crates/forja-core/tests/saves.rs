@@ -219,6 +219,7 @@ fn a_damaged_save_is_refused_with_its_place_and_never_panics() {
     for (from, to, code, path) in [
         ("\"format\":1", "\"format\":2", "unknown_format", "format"),
         ("\"tick\":45", "\"tick\":-1", "bad_shape", "world.tick"),
+        ("\"tick\":45", "\"tick\":18446744073709551615", "too_many_ticks", "world.tick"),
         ("\"place\":[", "\"place\":[9", "bad_shape", "world.smokes"),
         ("\"touches\"", "\"touched\"", "bad_shape", "world.state"),
     ] {

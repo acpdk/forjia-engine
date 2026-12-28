@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::World;
 use crate::world::solids_of;
 
+/// Far more than any game lasts, and far from where the count of ticks would stop.
+const MAX_SAVED_TICK: u64 = 1 << 53;
+
 /// What a saved game holds, to write it.
 #[derive(Serialize)]
 struct Written<'a, S> {
@@ -65,6 +68,14 @@ impl<S: Serialize + DeserializeOwned> World<S> {
                 "format",
                 format!("format {format} is not supported"),
                 "Save the game again with this version of the engine.",
+            )]);
+        }
+        if world.tick() > MAX_SAVED_TICK {
+            return Err(vec![Diagnostic::new(
+                "too_many_ticks",
+                "world.tick",
+                format!("tick {}, the limit is {MAX_SAVED_TICK}", world.tick()),
+                "Save the game again: the file is damaged.",
             )]);
         }
         world.physics = scene.physics.as_ref().map(|settings| {
