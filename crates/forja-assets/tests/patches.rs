@@ -1,10 +1,10 @@
-//! Copies of a model with fewer triangles.
+//! Models drawn with fewer triangles.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use forja_assets::{Material, Mesh, Model, Simpler, Vertex};
-use glam::Vec3;
+use forja_assets::{Material, Mesh, Model, Patches, Step, Vertex};
+use glam::{Quat, Vec3};
 
 const SIDE: u32 = 48;
 
@@ -34,7 +34,30 @@ fn model(meshes: Vec<Mesh>) -> Model {
     Model { meshes, textures: Vec::new(), rig: None, bounds, ignored: Vec::new() }
 }
 
-fn triangles<'a>(mesh: &'a Mesh, copy: &'a Simpler) -> impl Iterator<Item = [Vertex; 3]> + 'a {
+/// What is drawn of a mesh with the steps that are `good_enough`.
+struct Drawn {
+    indices: Vec<u32>,
+    mistake: f32,
+}
+
+fn draw(patches: &Patches, good_enough: impl Fn(&Step) -> bool) -> Drawn {
+    let chosen = patches.patches.iter().zip(patches.choose(good_enough)).filter(|(_, it)| *it);
+    let chosen: Vec<_> = chosen.map(|(patch, _)| patch).collect();
+    let steps = chosen.iter().filter_map(|it| it.made_by).map(|it| patches.steps[it].mistake);
+    Drawn {
+        mistake: steps.fold(0.0, f32::max),
+        indices: chosen.iter().flat_map(|it| it.indices.iter().copied()).collect(),
+    }
+}
+
+/// Everything that is drawn from the finest to the simplest, when only the mistake counts.
+fn copies(patches: &Patches) -> Vec<Drawn> {
+    let mut mistakes: Vec<f32> = patches.steps.iter().map(|it| it.mistake).collect();
+    mistakes.sort_by(f32::total_cmp);
+    mistakes.iter().map(|most| draw(patches, |it| it.mistake <= *most)).collect()
+}
+
+fn triangles<'a>(mesh: &'a Mesh, copy: &'a Drawn) -> impl Iterator<Item = [Vertex; 3]> + 'a {
     let corners = copy.indices.as_chunks::<3>().0.iter();
     corners.map(|triangle| triangle.map(|corner| mesh.vertices[corner as usize]))
 }
@@ -46,10 +69,10 @@ fn across([a, b, c]: [Vertex; 3]) -> Vec3 {
 #[test]
 fn a_flat_sheet_keeps_its_shape_with_few_triangles_and_no_mistake() {
     let mesh = flat(0.0);
-    let copies = model(vec![mesh.clone()]).simpler().remove(0);
+    let copies = copies(&model(vec![mesh.clone()]).patches()[0]);
     let mut last = mesh.indices.len();
     for copy in &copies {
-        assert!(copy.indices.len() * 10 <= last * 8, "{} {last}", copy.indices.len());
+        assert!(copy.indices.len() <= last, "{} {last}", copy.indices.len());
         last = copy.indices.len();
         assert!(copy.mistake < 0.0001, "{}", copy.mistake);
         // Nothing overlaps and nothing is missing: every triangle looks at +z, and together they are
@@ -82,7 +105,7 @@ fn what_can_be_seen_costs_more_the_sharper_it_is() {
     for (name, mesh) in
         [("shape", shape), ("texture", texture), ("light", light), ("colour", colour)]
     {
-        let copies = model(vec![mesh]).simpler().remove(0);
+        let copies = copies(&model(vec![mesh]).patches()[0]);
         let mistakes: Vec<f32> = copies.iter().map(|it| it.mistake).collect();
         assert!(mistakes.is_sorted(), "{name} {mistakes:?}");
         // A copy is not made when all of them would be too wrong.
@@ -96,8 +119,8 @@ fn no_hole_opens_where_two_materials_meet() {
     let mut right = flat(0.0);
     right.vertices.iter_mut().for_each(|it| it.position.x += 1.0);
     let both = Model { bounds: [Vec3::ZERO, Vec3::new(2.0, 1.0, 0.0)], ..model(vec![left, right]) };
-    let copies = both.simpler();
-    for (mesh, copies) in both.meshes.iter().zip(&copies) {
+    for (mesh, patches) in both.meshes.iter().zip(both.patches()) {
+        let copies = copies(&patches);
         let corners = triangles(mesh, copies.last().unwrap()).flatten();
         let at_seam = corners.filter(|it| it.position.x == 1.0);
         let at_seam: BTreeSet<u32> = at_seam.map(|it| it.position.y.to_bits()).collect();
@@ -117,17 +140,17 @@ fn a_layer_never_goes_through_the_one_under_it() {
     let ball = |gap: f32| {
         let meshes = vec![round(0.5), round(0.5 + gap)];
         let both = model(meshes);
-        let copies = both.simpler();
+        let copies: Vec<_> = both.patches().iter().map(copies).collect();
         let simplest = copies.iter().map(|it| it.last().unwrap().indices.len()).sum::<usize>();
         // How far inwards the middles of the sides of the label are, at most.
-        let deepest = |copy: &Simpler| {
+        let deepest = |copy: &Drawn| {
             let sides = triangles(&both.meshes[1], copy);
             let sides = sides.flat_map(|[a, b, c]| [(a, b), (b, c), (c, a)]);
             let middles = sides.map(|(a, b)| a.position.midpoint(b.position));
             let nearest = middles.map(|it| it.length());
             0.5 + gap - nearest.fold(f32::INFINITY, f32::min)
         };
-        let whole = Simpler { indices: both.meshes[1].indices.clone(), mistake: 0.0 };
+        let whole = Drawn { indices: both.meshes[1].indices.clone(), mistake: 0.0 };
         (simplest, deepest(copies[1].last().unwrap()) - deepest(&whole))
     };
     // The ball only goes inwards, so the label stays out while it sinks less than what there is
@@ -149,5 +172,75 @@ fn a_corner_with_too_many_triangles_does_not_take_forever() {
         std::iter::once(corner(Vec3::ZERO, Vec3::Z, [0.0; 2])).chain((0..=count).map(rim));
     let indices = (1..=count).flat_map(|it| [0, it + 1, it]).collect();
     let mesh = Mesh { vertices: vertices.collect(), indices, material: Material::default() };
-    model(vec![mesh]).simpler();
+    model(vec![mesh]).patches();
+}
+
+/// A closed ball with `side` x `side` x 2 triangles, less the empty ones of its ends, and with waves.
+fn ball(side: u32) -> Mesh {
+    let row = side + 1;
+    let corners = (0..=side).flat_map(|y| (0..=side).map(move |x| (x, y)));
+    let vertices = corners.map(|(x, y)| {
+        let (turn, up) = (x as f32 / side as f32, y as f32 / side as f32);
+        let around = Quat::from_rotation_y((turn % 1.0) * std::f32::consts::TAU);
+        let is_end = y == 0 || y == side;
+        let normal = Quat::from_rotation_x(up * std::f32::consts::PI) * Vec3::Y;
+        let normal = if is_end { normal.round() } else { around * normal };
+        let wave = Vec3::splat(9.0).dot(normal).fract().abs() * 0.01;
+        corner(normal * (1.0 + wave), normal, [turn, up])
+    });
+    let squares = (0..side).flat_map(|y| (0..side).map(move |x| y * row + x));
+    let indices = squares.flat_map(|a| [a, a + row, a + row + 1, a, a + row + 1, a + 1]).collect();
+    Mesh { vertices: vertices.collect(), indices, material: Material::default() }
+}
+
+/// Whether every side of a triangle is, the other way, the side of another one.
+fn is_closed(mesh: &Mesh, copy: &Drawn) -> bool {
+    let mut sides: BTreeMap<[[u32; 3]; 2], i32> = BTreeMap::new();
+    for [a, b, c] in triangles(mesh, copy) {
+        let [a, b, c] = [a, b, c].map(|it| it.position.to_array().map(|it| (it + 0.0).to_bits()));
+        for (one, other) in [(a, b), (b, c), (c, a)].into_iter().filter(|(one, other)| one != other)
+        {
+            let way = if one < other { 1 } else { -1 };
+            *sides.entry([one.min(other), one.max(other)]).or_default() += way;
+        }
+    }
+    sides.len() > 100 && sides.values().all(|it| *it == 0)
+}
+
+#[test]
+fn parts_with_different_detail_leave_no_hole_between_them() {
+    let mesh = ball(160);
+    let bounds = [Vec3::NEG_ONE, Vec3::ONE];
+    let patches = Model { bounds, ..model(vec![mesh.clone()]) }.patches().remove(0);
+    let mut mixed = 0;
+    for from in [Vec3::X, Vec3::Y * 1.5, Vec3::new(2.0, -1.0, 0.5), Vec3::ZERO] {
+        for share in [0.001, 0.004, 0.02, 0.1] {
+            // Better the nearer each part is, as a camera asks.
+            let good_enough = |step: &Step| {
+                let far = (step.middle.distance(from) - step.radius).max(0.0);
+                step.mistake <= far * share
+            };
+            let copy = draw(&patches, good_enough);
+            let chosen = patches.patches.iter().zip(patches.choose(good_enough));
+            let levels = chosen.filter(|(_, it)| *it).map(|(patch, _)| patch.made_by.is_some());
+            mixed += usize::from(levels.collect::<BTreeSet<_>>().len() == 2);
+            assert!(is_closed(&mesh, &copy), "{from} {share}");
+        }
+    }
+    assert!(mixed > 3, "{mixed}");
+}
+
+#[test]
+fn a_part_is_never_drawn_twice_whatever_is_good_enough() {
+    let mesh = ball(160);
+    let patches = Model { bounds: [Vec3::NEG_ONE, Vec3::ONE], ..model(vec![mesh.clone()]) };
+    let patches = patches.patches().remove(0);
+    let area = |copy: &Drawn| triangles(&mesh, copy).map(|it| across(it).length()).sum::<f32>();
+    let whole = area(&draw(&patches, |_| false));
+    // Answers without sense, as rounding could give.
+    for salt in 1..9 {
+        let copy = draw(&patches, |step| (step.middle.x * 1e4) as i32 % 9 != salt % 5);
+        let share = area(&copy) / whole;
+        assert!(is_closed(&mesh, &copy) && (0.8..1.2).contains(&share), "{salt} {share}");
+    }
 }

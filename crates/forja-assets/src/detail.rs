@@ -1,23 +1,22 @@
-//! Copies of a mesh with fewer triangles, to draw it from far away.
+//! Leaves a part of a mesh with fewer triangles.
 //!
 //! A corner is joined to one of its neighbours again and again, always where it is seen least, as
-//! Garland and Heckbert do. No corner is made nor moved, so every copy uses the ones of the mesh.
+//! Garland and Heckbert do. No corner is made nor moved, so the result uses the ones of the mesh.
 // Each list has one entry for each corner, place or triangle, and the numbers that go around come
 // from them. Reading them one by one with `get` takes a third longer in a mesh of a million.
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
+use std::borrow::Cow;
+
 use glam::{Vec2, Vec3};
 
-use crate::layers::{Bits, Layers, bits};
-use crate::rig::place_corner;
-use crate::{Mesh, Model, Rig, Vertex};
+use crate::layers::{Bits, bits};
+use crate::{Mesh, Vertex};
 
-/// A mesh with fewer triangles than this is always drawn whole.
+/// No part is left with fewer triangles than this.
 const FEWEST_TRIANGLES: usize = 128;
-/// A copy is worth its memory when it has at most this share of the triangles of the one before.
+/// A part is worth its memory when it has at most this share of the triangles it had.
 const WORTH_KEEPING: f32 = 0.8;
-/// Largest mistake of a copy, as a share of the size of the model.
-const LARGEST_MISTAKE: f32 = 0.1;
 /// How far a surface seems to be from its place when its normal turns by one, as a share of the
 /// side of the triangle that shows it.
 const TURN: f32 = 0.25;
@@ -31,83 +30,13 @@ const COST_MARGIN: f32 = 1.5;
 const MOST_AROUND: usize = 64;
 /// How much of the gap to another surface each of both may use.
 const SHARE_OF_GAP: f32 = 0.25;
-/// Fewer places than these are not worth a thread.
-const PLACES_PER_THREAD: usize = 4_096;
 
-/// A copy of a mesh with fewer triangles.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Simpler {
-    /// As [`Mesh::indices`], for the same corners.
-    pub indices: Vec<u32>,
-    /// How far from its place its surface or its texture may be, in metres of the model.
-    pub mistake: f32,
-}
-
-impl Model {
-    /// For each mesh its copies with fewer triangles, each with about half of the one before.
-    pub fn simpler(&self) -> Vec<Vec<Simpler>> {
-        let at_rest = self.rig.as_ref().map(|rig| at_rest(&self.meshes, rig));
-        let meshes = at_rest.as_deref().unwrap_or(&self.meshes);
-        let layers = Layers::new(meshes, self.bounds);
-        let [low, high] = self.bounds;
-        let largest = low.distance(high) * LARGEST_MISTAKE;
-        std::thread::scope(|scope| {
-            let shared = &layers.shared;
-            let work = meshes.iter().zip(&layers.gaps);
-            let work = work
-                .map(|(mesh, gaps)| scope.spawn(move || simpler(mesh, (shared, gaps), largest)));
-            let work: Vec<_> = work.collect();
-            // A mesh without copies is drawn whole, which is only slower.
-            work.into_iter().map(|it| it.join().unwrap_or_default()).collect()
-        })
-    }
-}
-
-/// The meshes with their corners where the bones put them, in metres of the model. Before that they
-/// may be in any measure.
-fn at_rest(meshes: &[Mesh], rig: &Rig) -> Vec<Mesh> {
-    let bones = rig.pose(&[]);
-    let mut meshes = meshes.to_vec();
-    for vertex in meshes.iter_mut().flat_map(|mesh| &mut mesh.vertices) {
-        let position = place_corner(vertex, &bones);
-        let tip = Vertex { position: vertex.position + vertex.normal, ..*vertex };
-        let normal = (place_corner(&tip, &bones) - position).normalize_or(vertex.normal);
-        (vertex.position, vertex.normal) = (position, normal);
-    }
-    meshes
-}
-
-fn simpler(mesh: &Mesh, layers: (&[Bits], &[f32]), largest: f32) -> Vec<Simpler> {
-    let mut found = Vec::new();
-    let whole = mesh.indices.len() / 3;
-    if whole < FEWEST_TRIANGLES * 2 {
-        return found;
-    }
-    let mut work = Work::new(mesh, layers);
-    let mut last = whole;
-    let mut can_go_on = true;
-    while can_go_on && last >= FEWEST_TRIANGLES * 2 {
-        let goal = last / 2;
-        while can_go_on && work.triangles.len() > goal {
-            can_go_on = work.round(goal, largest);
-        }
-        let count = work.triangles.len();
-        if count as f32 > last as f32 * WORTH_KEEPING {
-            break;
-        }
-        last = count;
-        let indices = work.triangles.as_flattened().to_vec();
-        found.push(Simpler { indices, mistake: work.mistake });
-    }
-    found
-}
-
-/// A mesh while its corners are joined.
-struct Work<'a> {
-    vertices: &'a [Vertex],
+/// A mesh, or a part of it, while its corners are joined.
+pub(crate) struct Work<'a> {
+    vertices: Cow<'a, [Vertex]>,
     /// Several corners may be in one place, with other normals or another part of the texture.
-    place_of: Vec<u32>,
-    points: Vec<Vec3>,
+    pub(crate) place_of: Vec<u32>,
+    pub(crate) points: Vec<Vec3>,
     /// Places that stay.
     fixed: Vec<bool>,
     /// How far the surface may go around each place without crossing another one.
@@ -118,6 +47,22 @@ struct Work<'a> {
     moved: Vec<f32>,
     triangles: Vec<[u32; 3]>,
     mistake: f32,
+}
+
+/// A part of a mesh with about half of its triangles.
+pub(crate) struct Halved {
+    pub(crate) triangles: Vec<[u32; 3]>,
+    /// How far from its place its surface or its texture may be.
+    pub(crate) mistake: f32,
+    kept: Vec<Kept>,
+}
+
+/// What a place got from those that were joined to it.
+struct Kept {
+    place: u32,
+    room: f32,
+    planes: Planes,
+    moved: f32,
 }
 
 /// The place that goes, the one it is joined to, and how much it is seen, in metres.
@@ -170,7 +115,9 @@ impl Around {
 }
 
 impl<'a> Work<'a> {
-    fn new(mesh: &'a Mesh, (shared, gaps): (&[Bits], &[f32])) -> Self {
+    /// `gaps` says how far another surface is from each corner, and `shared` are the places that
+    /// other meshes have too.
+    pub(crate) fn new(mesh: &'a Mesh, gaps: &[f32], shared: &[Bits]) -> Self {
         let vertices = &mesh.vertices[..];
         let mut order: Vec<(Bits, u32)> =
             vertices.iter().map(|it| bits(it.position)).zip(0..).collect();
@@ -191,7 +138,7 @@ impl<'a> Work<'a> {
             place_of[corner as usize] = points.len() as u32 - 1;
         }
         let mut work = Self {
-            vertices,
+            vertices: Cow::Borrowed(vertices),
             planes: vec![Planes::default(); points.len()],
             moved: vec![0.0; points.len()],
             place_of,
@@ -203,7 +150,73 @@ impl<'a> Work<'a> {
         };
         work.leave_out_empty();
         work.add_planes();
+        work.triangles = Vec::new();
         work
+    }
+
+    /// Leaves a part of the mesh with half its triangles, without joining the places `on_line`.
+    /// Nothing when few can go.
+    pub(crate) fn halve(
+        &self,
+        triangles: &[[u32; 3]],
+        on_line: &[bool],
+        largest: f32,
+    ) -> Option<Halved> {
+        let whole = triangles.len();
+        if whole < FEWEST_TRIANGLES * 2 {
+            return None;
+        }
+        // Those of this part, by their number in the mesh.
+        let in_order = |mut numbers: Vec<u32>| {
+            numbers.sort_unstable();
+            numbers.dedup();
+            numbers
+        };
+        let local = |numbers: &[u32], it: u32| numbers.binary_search(&it).map_or(0, |it| it as u32);
+        let corners = in_order(triangles.as_flattened().to_vec());
+        let places = corners.iter().map(|it| self.place_of[*it as usize]).collect::<Vec<_>>();
+        let of_mesh = in_order(places.clone());
+        let of = |place: &u32| *place as usize;
+        let mut part = Work {
+            vertices: corners.iter().map(|it| self.vertices[*it as usize]).collect(),
+            place_of: places.iter().map(|it| local(&of_mesh, *it)).collect(),
+            points: of_mesh.iter().map(|it| self.points[of(it)]).collect(),
+            fixed: of_mesh.iter().map(|it| self.fixed[of(it)] || on_line[of(it)]).collect(),
+            room: of_mesh.iter().map(|it| self.room[of(it)]).collect(),
+            planes: of_mesh.iter().map(|it| self.planes[of(it)]).collect(),
+            moved: of_mesh.iter().map(|it| self.moved[of(it)]).collect(),
+            triangles: triangles.iter().map(|it| it.map(|it| local(&corners, it))).collect(),
+            mistake: 0.0,
+        };
+        // Two parts may add to one place, so what each one adds is apart.
+        let mut added = vec![Planes::default(); of_mesh.len()];
+        let goal = whole / 2;
+        while part.triangles.len() > goal && part.round(goal, largest, &mut added) {}
+        if part.triangles.len() as f32 > whole as f32 * WORTH_KEEPING {
+            return None;
+        }
+        let kept = (0..).zip(&added).filter(|(_, planes)| planes.weight > 0.0);
+        let kept = kept.map(|(index, planes): (usize, _)| Kept {
+            place: of_mesh[index],
+            room: part.room[index],
+            planes: *planes,
+            moved: part.moved[index],
+        });
+        Some(Halved {
+            kept: kept.collect(),
+            mistake: part.mistake,
+            triangles: part.triangles.iter().map(|it| it.map(|it| corners[it as usize])).collect(),
+        })
+    }
+
+    /// Goes on from what was done to a part.
+    pub(crate) fn keep(&mut self, halved: &Halved) {
+        for kept in &halved.kept {
+            let place = kept.place as usize;
+            self.room[place] = self.room[place].min(kept.room);
+            self.moved[place] = self.moved[place].max(kept.moved);
+            self.planes[place].join(&kept.planes);
+        }
     }
 
     /// Leaves out the triangles with two corners in one place.
@@ -275,34 +288,21 @@ impl<'a> Work<'a> {
         }
     }
 
-    /// The best way to join each place to another, among several threads: in a large mesh this is
-    /// almost all the work.
+    /// The best way to join each place to another.
     fn joins(&self, around: &Around, largest: f32) -> Vec<Join> {
-        let count = self.points.len();
-        let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let share = count.div_ceil(threads).max(PLACES_PER_THREAD);
-        let work = |start: usize| {
-            let places = start as u32..count.min(start + share) as u32;
-            let can_go =
-                |place: &u32| !self.fixed[*place as usize] && !around.of(*place).is_empty();
-            let mut ring = Ring::default();
-            let joins =
-                places.filter(can_go).filter_map(|it| self.best_join(around, it, &mut ring));
-            joins.filter(|it| it.cost <= largest).collect::<Vec<_>>()
+        let can_go = |place: &u32| {
+            let is_small = (1..=MOST_AROUND).contains(&around.of(*place).len());
+            is_small && !self.fixed[*place as usize]
         };
-        std::thread::scope(|scope| {
-            let begin = |start| scope.spawn(move || work(start));
-            let shares: Vec<_> = (share..count).step_by(share).map(begin).collect();
-            let mut joins = work(0);
-            // What a thread could not do is not joined.
-            joins.extend(shares.into_iter().flat_map(|it| it.join().unwrap_or_default()));
-            joins
-        })
+        let mut ring = Ring::default();
+        let places = (0..self.points.len() as u32).filter(can_go);
+        let joins = places.filter_map(|it| self.best_join(around, it, &mut ring));
+        joins.filter(|it| it.cost <= largest).collect()
     }
 
     /// Joins places that are not next to each other until `goal` triangles are left. False when
     /// nothing else can be joined.
-    fn round(&mut self, goal: usize, largest: f32) -> bool {
+    fn round(&mut self, goal: usize, largest: f32, added: &mut [Planes]) -> bool {
         let around = Around::new(&self.triangles, &self.place_of, self.points.len());
         let mut joins = self.joins(&around, largest);
         joins.sort_unstable_by(|a, b| a.cost.total_cmp(&b.cost).then(a.from.cmp(&b.from)));
@@ -332,6 +332,7 @@ impl<'a> Work<'a> {
             }
             let planes = self.planes[join.from as usize];
             self.planes[join.to as usize].join(&planes);
+            added[join.to as usize].join(&planes);
             let room = self.room[join.from as usize];
             let left = &mut self.room[join.to as usize];
             *left = left.min(room);

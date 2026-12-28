@@ -15,16 +15,17 @@ mod geometry;
 mod layers;
 mod material;
 mod model;
+mod patches;
 mod rig;
 mod source;
 mod texture;
 mod tree;
 
-pub use detail::Simpler;
 pub use error::AssetError;
 pub use font::{Font, LETTER_SIDE, Letter, LetterPicture};
 pub use model::{
     Alpha, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh, Model, Texture,
     TextureUse, Vertex, Wrap,
 };
+pub use patches::{Patch, Patches, Step};
 pub use rig::{Layer, MAX_BONES, Rig};

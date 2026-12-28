@@ -5,6 +5,7 @@
 
 mod art;
 mod contact;
+mod detail;
 mod error;
 mod finish;
 mod frame;

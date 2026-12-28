@@ -1,0 +1,166 @@
+use std::ops::Range;
+
+use forja_assets::{Mesh, Patch, Patches, Step};
+use glam::{Mat4, Vec3};
+
+use crate::sight::{Ball, Sight};
+
+/// How far from its place a surface may be drawn, in pixels, to draw fewer triangles.
+const UNSEEN: f32 = 0.5;
+
+/// Which triangles of a mesh to draw, by how large each of its parts is seen.
+pub(crate) struct Detail {
+    /// Without their indices, which are in the graphics card.
+    patches: Patches,
+    /// Where the indices of each patch are, and the ball around it.
+    drawn: Vec<(Range<u32>, Ball)>,
+}
+
+/// A model in the scene.
+pub(crate) struct Placed {
+    pub(crate) place: u32,
+    /// Moves a point of the model to its place.
+    pub(crate) matrix: Mat4,
+    /// Around all of it.
+    pub(crate) ball: Ball,
+    /// Whether it has bones. Then nobody knows where each part is, only the whole.
+    pub(crate) moves: bool,
+}
+
+/// Indices to draw, and the places that need the same ones.
+type Choice = (Vec<Range<u32>>, Range<u32>);
+
+impl Detail {
+    /// Also returns the indices of every patch as bytes, for the graphics card.
+    pub(crate) fn new(mesh: &Mesh, mut patches: Patches) -> (Self, Vec<u8>) {
+        let (mut drawn, mut bytes) = (Vec::new(), Vec::new());
+        let mut start = 0_u32;
+        for Patch { indices, .. } in &mut patches.patches {
+            let indices = std::mem::take(indices);
+            let end = start.saturating_add(u32::try_from(indices.len()).unwrap_or(u32::MAX));
+            drawn.push((start..end, ball_around(mesh, &indices)));
+            bytes.extend(indices.iter().flat_map(|index| index.to_le_bytes()));
+            start = end;
+        }
+        (Self { patches, drawn }, bytes)
+    }
+
+    /// For each place, the simplest patches whose mistakes are not seen, without those out of
+    /// `sight`. Places that follow each other with the same patches are together.
+    pub(crate) fn choose(&self, places: &[Placed], sight: &Sight) -> Vec<Choice> {
+        let mut found: Vec<Choice> = Vec::new();
+        for placed in places {
+            let indices = self.choose_one(placed, sight);
+            let after = placed.place.saturating_add(1);
+            match found.last_mut() {
+                Some((last, places)) if places.end == placed.place && *last == indices => {
+                    places.end = after;
+                }
+                _ => found.push((indices, placed.place..after)),
+            }
+        }
+        found
+    }
+
+    fn choose_one(&self, placed: &Placed, sight: &Sight) -> Vec<Range<u32>> {
+        let scale = placed.matrix.x_axis.truncate().length();
+        let place = |ball: Ball| {
+            if placed.moves {
+                return placed.ball;
+            }
+            Ball {
+                middle: placed.matrix.transform_point3(ball.middle),
+                radius: ball.radius * scale,
+            }
+        };
+        let is_unseen = |step: &Step| {
+            let ball = place(Ball { middle: step.middle, radius: step.radius });
+            // Without a mistake it does not matter that the camera is inside the ball.
+            step.mistake <= 0.0 || step.mistake * scale * sight.pixels_of_metre(ball) <= UNSEEN
+        };
+        let mut found: Vec<Range<u32>> = Vec::new();
+        let chosen = self.patches.choose(is_unseen);
+        for ((indices, ball), _) in
+            self.drawn.iter().zip(chosen).filter(|(_, is_chosen)| *is_chosen)
+        {
+            if !sight.sees(place(*ball)) {
+                continue;
+            }
+            match found.last_mut() {
+                Some(last) if last.end == indices.start => last.end = indices.end,
+                _ => found.push(indices.clone()),
+            }
+        }
+        found
+    }
+}
+
+fn ball_around(mesh: &Mesh, indices: &[u32]) -> Ball {
+    let points = indices.iter().filter_map(|it| mesh.vertices.get(*it as usize));
+    let points = points.map(|it| it.position);
+    let (low, high) = points
+        .clone()
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), it| (low.min(it), high.max(it)));
+    let middle = low.midpoint(high);
+    Ball { middle, radius: points.map(|it| it.distance(middle)).fold(0.0, f32::max) }
+}
+
+#[cfg(test)]
+mod tests {
+    use forja_assets::Vertex;
+    use forja_schema::{Camera, Projection};
+
+    use super::*;
+    use crate::frame::view_projection;
+
+    #[test]
+    fn each_place_has_what_is_not_seen_to_be_wrong_and_nothing_out_of_sight() {
+        // Two triangles a metre apart, and one that takes the place of both and is 1 cm wrong.
+        let corner = |x: f32| {
+            let (normal, position) = (Vec3::Z, Vec3::new(x, 0.0, 0.0));
+            let (bones, weights) = ([0; 4], [u16::MAX, 0, 0, 0]);
+            Vertex { position, normal, uv: [0.0; 2], color: [u16::MAX; 4], bones, weights }
+        };
+        let vertices = [-0.5, -0.4, -0.45, 0.5, 0.4, 0.45].map(corner).to_vec();
+        let mesh = Mesh { vertices, ..Mesh::default() };
+        let patch = |indices: [u32; 3], made_by, replaced_by| Patch {
+            indices: indices.to_vec(),
+            made_by,
+            replaced_by,
+        };
+        let patches = vec![
+            patch([0, 1, 2], None, Some(0)),
+            patch([3, 4, 5], None, Some(0)),
+            patch([0, 3, 2], Some(0), None),
+        ];
+        let steps = vec![Step { middle: Vec3::ZERO, radius: 0.5, mistake: 0.01 }];
+        let (detail, bytes) = Detail::new(&mesh, Patches { patches, steps });
+        assert_eq!(bytes.len(), 9 * 4);
+
+        // 100 pixels for each metre that is one metre away, so 1 cm is half a pixel 2 metres away.
+        let projection = Projection::Perspective { fov_degrees: 90.0 };
+        let camera = Camera { position: [0.0; 3], target: [0.0, 0.0, -1.0], projection };
+        let sight = Sight::new(view_projection(&camera, 1.0), 200);
+        let at = |place, x: f32, z: f32| {
+            let middle = Vec3::new(x, 0.0, z);
+            let ball = Ball { middle, radius: 0.5 };
+            Placed { place, matrix: Mat4::from_translation(middle), ball, moves: false }
+        };
+        let places = [
+            at(0, 0.0, -9.0),
+            at(1, 0.0, -8.0),
+            at(2, 0.0, -1.5),
+            // The second triangle is beyond the right edge.
+            at(3, 1.6, -1.5),
+            at(5, 0.0, -9.0),
+        ];
+        let one = |indices: Range<u32>| Vec::from([indices]);
+        let found = detail.choose(&places, &sight);
+        let expected = [(6..9, 0..2), (0..6, 2..3), (0..3, 3..4), (6..9, 5..6)]
+            .map(|(it, places)| (one(it), places));
+        assert_eq!(found, expected);
+        // With bones the whole model decides, and none of it is left out.
+        let moves = Placed { moves: true, ..at(0, 1.6, -1.5) };
+        assert_eq!(detail.choose(&[moves], &sight), [(one(0..6), 0..1)]);
+    }
+}
