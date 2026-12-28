@@ -16,6 +16,7 @@ mod physics;
 mod scene;
 mod shape;
 mod sky;
+mod smoke;
 mod sound_loop;
 mod sounds;
 mod sprites;
@@ -47,6 +48,7 @@ pub use scene::{
 };
 pub use shape::Shape;
 pub use sky::Sky;
+pub use smoke::Smoke;
 pub use sound_loop::SoundLoop;
 pub use sounds::{
     Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB,
