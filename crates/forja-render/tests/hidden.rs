@@ -34,7 +34,7 @@ fn with(side: u32, material: Material, textures: Vec<Texture>) -> Model {
     Model { textures, ..model }
 }
 
-/// A plain ball with detail to choose from, one with holes that is seen from inside, and one of
+/// A ball of metal with detail to choose from, one with holes that is seen from inside, and one of
 /// glass.
 fn renderer() -> Renderer {
     let squares = (0..64).map(|at| [255, 255, 255, if (at + at / 8) % 2 == 0 { 255 } else { 0 }]);
@@ -49,8 +49,9 @@ fn renderer() -> Renderer {
     };
     let glass =
         Material { base_color: [0.2, 0.9, 0.4, 0.5], alpha: Alpha::Blend, ..Material::default() };
+    let metal = Material { metallic: 0.8, roughness: 0.2, ..Material::default() };
     let models = [
-        ("plain", with(160, Material::default(), Vec::new())),
+        ("plain", with(160, metal, Vec::new())),
         ("net", with(24, net, vec![holes])),
         ("glass", with(24, glass, Vec::new())),
     ];
@@ -110,7 +111,8 @@ fn the_picture_is_the_same_when_the_graphics_card_leaves_out_what_is_hidden() {
     let bare = Look { contact_shade: false, ..Look::default() };
     compare(perspective.clone(), bare.clone(), "perspective");
     compare(Projection::Orthographic { height: 5.0 }, bare, "orthographic");
-    compare(perspective, Look::default(), "with contact shade");
+    compare(perspective.clone(), Look::default(), "with contact shade");
+    compare(perspective, Look { mirrors: true, ..Look::default() }, "with mirrors");
 }
 
 #[test]

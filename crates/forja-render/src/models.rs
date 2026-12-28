@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::hash::DefaultHasher;
 use std::ops::Range;
@@ -37,8 +38,12 @@ pub(crate) struct Models {
     bones_layout: wgpu::BindGroupLayout,
     shifts_layout: wgpu::BindGroupLayout,
     layout: wgpu::PipelineLayout,
-    /// Nothing until the first model is loaded: they take a while, and a game may have none.
+    /// Neither these nor the shader until the first model is loaded: they take a while, and a game
+    /// may have none.
     pipelines: BTreeMap<(Stage, Look), wgpu::RenderPipeline>,
+    shader: OnceCell<wgpu::ShaderModule>,
+    /// Those of [`Stage::Shiny`], from the first picture that needs them.
+    of_shiny: OnceCell<BTreeMap<Look, wgpu::RenderPipeline>>,
     loaded: BTreeMap<String, Loaded>,
 }
 
@@ -124,26 +129,44 @@ impl Models {
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-        let pipelines = BTreeMap::new();
-        Self { materials, bones_layout, shifts_layout, layout, pipelines, loaded: BTreeMap::new() }
+        Self {
+            materials,
+            bones_layout,
+            shifts_layout,
+            layout,
+            pipelines: BTreeMap::new(),
+            shader: OnceCell::new(),
+            of_shiny: OnceCell::new(),
+            loaded: BTreeMap::new(),
+        }
     }
 
-    fn create_pipelines(&mut self, device: &wgpu::Device) {
+    /// The pipelines of `stage`.
+    fn create_pipelines(
+        &self,
+        device: &wgpu::Device,
+        stage: Stage,
+    ) -> BTreeMap<Look, wgpu::RenderPipeline> {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
             include_str!("model.wgsl")
         );
-        let shader = Stage::compile(device, "models", source);
-        for stage in [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved] {
-            for number in 0..8 {
-                let is_set = |bit| number & bit != 0;
-                let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
-                let look = Look { is_see_through, is_double_sided, has_bones: is_set(4) };
-                let pipeline = create_pipeline(device, &self.layout, &shader, (stage, look));
-                self.pipelines.insert((stage, look), pipeline);
-            }
-        }
+        let shader = self.shader.get_or_init(|| Stage::compile(device, "models", source));
+        let looks = (0..8).map(|number| {
+            let is_set = |bit| number & bit != 0;
+            let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
+            Look { is_see_through, is_double_sided, has_bones: is_set(4) }
+        });
+        let looks = looks.filter(|look| stage != Stage::Shiny || !look.is_see_through);
+        looks
+            .map(|look| (look, create_pipeline(device, &self.layout, shader, (stage, look))))
+            .collect()
+    }
+
+    /// Has to be called before drawing [`Stage::Shiny`].
+    pub(crate) fn prepare_shiny(&self, device: &wgpu::Device) {
+        self.of_shiny.get_or_init(|| self.create_pipelines(device, Stage::Shiny));
     }
 
     pub(crate) fn load(
@@ -153,7 +176,10 @@ impl Models {
         models: &BTreeMap<String, Model>,
     ) -> Result<(), RenderError> {
         if self.pipelines.is_empty() && !models.is_empty() {
-            self.create_pipelines(device);
+            for stage in [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved] {
+                let pipelines = self.create_pipelines(device, stage).into_iter();
+                self.pipelines.extend(pipelines.map(|(look, it)| ((stage, look), it)));
+            }
         }
         let load = |model: &Model| {
             let materials = self.materials.upload(device, queue, model);
@@ -379,7 +405,11 @@ impl Models {
                 seen.into_iter().flatten().filter_map(|it| prepared.whole(it)).collect();
             let parts = loaded.parts.iter().filter(|part| !is_chosen(part));
             for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
-                let Some(pipeline) = self.pipelines.get(&(stage, part.look)) else { continue };
+                let pipeline = match stage {
+                    Stage::Shiny => self.of_shiny.get().and_then(|it| it.get(&part.look)),
+                    _ => self.pipelines.get(&(stage, part.look)),
+                };
+                let Some(pipeline) = pipeline else { continue };
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(1, &part.material, &[]);
                 pass.set_bind_group(3, &part.shifts, &[]);

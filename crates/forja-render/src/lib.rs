@@ -28,6 +28,7 @@ mod letters_for_tests;
 mod marks;
 mod material;
 mod mipmaps;
+mod mirrors;
 mod models;
 mod painter;
 mod palette;

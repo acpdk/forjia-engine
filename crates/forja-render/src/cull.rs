@@ -188,7 +188,8 @@ impl Cull {
 
     /// What is drawn with the clusters that the graphics card chose: all that the camera sees. The
     /// shadows and the rooms, which are kept while nothing moves, are not.
-    pub(crate) const STAGES: [Stage; 3] = [Stage::Picture, Stage::Depth, Stage::Moved];
+    pub(crate) const STAGES: [Stage; 4] =
+        [Stage::Picture, Stage::Depth, Stage::Moved, Stage::Shiny];
 
     /// Gets ready to choose from `meshes`, or nothing when there are none or too many. `moves` has
     /// how each place moved, if any did.
