@@ -31,24 +31,46 @@ class Repository(unittest.TestCase):
 
     def test_a_guarantee_needs_a_test_that_exists(self):
         def problems(row):
-            return repository.guarantee_problems(f"{TABLE}{row}\n\n| a | b |\n", {"a/b.rs": ["it_works"]})
+            documents = {"docs/guarantees.md": f"{TABLE}{row}\n\nText.\n"}
+            return repository.guarantee_problems(documents, {"a/b.rs": ["it_works"]})
 
         self.assertEqual(problems("| G \\| H | `it_works`, run by `ci-fast` |"), [])
         self.assertEqual(problems("| G | every test in `a/b.rs` |"), [])
         for cell in ["`it_fails`", "`a/c.rs`", "by hand", "`ci-fast`", "`it_works`, `gone`"]:
             for row in [f"| G | {cell} |", f" G | {cell}"]:
                 self.assertEqual(len(problems(row)), 1, row)
-        self.assertEqual(len(repository.guarantee_problems("no table", {})), 1)
+        self.assertEqual(len(problems("| G | `it_works` |\n\n| G | `gone` |")), 1)
+        self.assertEqual(len(repository.guarantee_problems({"docs/guarantees.md": "no table"}, {})), 1)
+        self.assertEqual(len(repository.guarantee_problems({}, {})), 1)
+
+    def test_every_file_of_guarantees_is_checked(self):
+        texts = {f"docs/{name}.md": f"{TABLE}| G | `{test}` |\n"
+                 for name, test in [("guarantees", "it_works"), ("guarantees/light", "gone")]}
+        documents = repository.register(texts, "guarantees")
+        found = repository.guarantee_problems(documents, {"a.rs": ["it_works"]})
+        self.assertEqual(found, ["docs/guarantees/light.md: `gone` is no test"])
 
     def test_only_functions_marked_as_tests_count(self):
         code = "#[test]\n#[ignore = \"slow\"]\nfn a_b() {}\nfn c_d() {}\n"
         self.assertEqual(repository.TEST.findall(code), ["a_b"])
 
     def test_a_debt_row_that_is_named_exists_once(self):
-        debt = f"{TABLE}| E1 | x |\n"
-        self.assertEqual(repository.debt_problems({"a.md": "(E1)"}, debt), [])
-        self.assertEqual(len(repository.debt_problems({"a.md": "(E2)"}, debt)), 1)
-        self.assertEqual(len(repository.debt_problems({}, debt + "| E1 | y |\n")), 1)
+        def problems(text, **files):
+            debt = {"docs/debt.md": f"{TABLE}| E1 | x |\n"}
+            debt.update({f"docs/debt/{name}.md": f"{TABLE}{row}\n" for name, row in files.items()})
+            return repository.debt_problems({"a.md": text}, debt)
+
+        self.assertEqual(problems("(E1)"), [])
+        self.assertEqual(problems("(E1) (E2)", E2="| E2 | y |"), [])
+        self.assertEqual(len(problems("(E2)")), 1)
+        self.assertEqual(len(problems("", E1="| E1 | y |")), 1)
+        for row in ["| E3 | y |", "| E2 | y |\n| E3 | z |"]:
+            self.assertEqual(len(problems("", E2=row)), 1, row)
+        self.assertEqual(len(problems("", light="| light | y |")), 1)
+
+    def test_a_register_is_its_document_and_its_folder(self):
+        texts = {"docs/debt.md": "a", "docs/debt/E2.md": "b", "docs/debts.md": "c", "debt.md": "d"}
+        self.assertEqual(list(repository.register(texts, "debt")), ["docs/debt.md", "docs/debt/E2.md"])
 
 
 class Crates(unittest.TestCase):
