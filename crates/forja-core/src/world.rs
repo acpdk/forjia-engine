@@ -243,8 +243,10 @@ impl<S: Serialize> World<S> {
     /// Opens one of `menus` when this tick ends, with its first entry ready to choose. Until the
     /// player closes it the rules do not run, nothing moves and [`tick`](Self::tick) stands still.
     /// The rules find what was chosen in [`menu_choice`](Self::menu_choice).
+    ///
+    /// A level entered in the same tick takes it away without a choice: to open one in the new level,
+    /// do it in [`Game::enter`](crate::Game::enter). When the game ends in this tick, nobody can answer it.
     pub fn open_menu(&mut self, menu: &str) {
-        // `Game::MENU_CONTROLS` is checked with the scene.
         assert!(self.menus.contains_key(menu), "the rules open the menu {menu:?}, not in `menus`");
         self.menu.open(menu);
         self.emit_at("menu_opened", menu, None);

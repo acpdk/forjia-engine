@@ -198,11 +198,13 @@ impl<'a, G: Game> Simulation<'a, G> {
                 None => self.world.advance(G::TICK_SECONDS),
                 Some(level) => self.enter(level),
             }
+            self.world.menu.end_tick();
         }
         goes_on
     }
 
     fn step_menu(&mut self, input: &Input<G>) {
+        assert!(G::MENU_CONTROLS.is_some(), "a menu is open and `Game::MENU_CONTROLS` is not set");
         let world = &mut self.world;
         if let Some((kind, entity)) = world.menu.step(&world.menus, input.menu_actions()) {
             world.emit_at(kind, &entity, None);
@@ -269,12 +271,12 @@ impl<'a, G: Game> Replay<'a, G> {
         self.simulation.status()
     }
 
-    /// What the player should feel now; nothing once the game has ended.
+    /// What the player should feel now; nothing in a menu or once the game has ended.
     pub fn forces(&self) -> Forces {
         self.simulation.forces()
     }
 
-    /// The sounds that last and are heard now; none once the game has ended.
+    /// The sounds that last and are heard now; none in a menu or once the game has ended.
     pub fn sound_loops(&self) -> Vec<SoundLoop> {
         self.simulation.sound_loops()
     }
@@ -292,7 +294,8 @@ impl<'a, G: Game> Replay<'a, G> {
         self.simulation.step(&self.input)
     }
 
-    /// Plays until `tick` ticks are played, counted from the start of the game, or until the game or the log ends.
+    /// Plays until `tick` ticks are played, counted from the start of the game, or until the game
+    /// or the log ends.
     pub fn run_until(&mut self, tick: u64) {
         while self.world().ticks_played() < tick && self.step() {}
     }

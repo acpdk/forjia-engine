@@ -62,10 +62,16 @@ impl MenuState {
         *self == Self::default()
     }
 
-    /// What is held already has to be released before it does anything.
     pub(crate) fn open(&mut self, name: &str) {
         self.open = Some(OpenMenu { name: name.to_string(), entry: 0 });
-        self.held = [true; 4];
+    }
+
+    /// Once the tick that may have opened a menu ends: what is held already has to be released
+    /// before it does anything in it.
+    pub(crate) fn end_tick(&mut self) {
+        if self.open.is_some() {
+            self.held = [true; 4];
+        }
     }
 
     /// Plays a tick of the open menu with the actions of [`MenuControls::all`] that are held.

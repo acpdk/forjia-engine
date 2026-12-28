@@ -1,7 +1,9 @@
 //! Menus are part of the game: an input log plays them, and nothing else moves meanwhile.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_core::{Game, Input, MenuControls, Replay, Simulation, Status, World, first_divergence};
+use forja_core::{
+    Game, Input, Levels, MenuControls, Replay, Simulation, Status, World, first_divergence,
+};
 use forja_schema::{Diagnostic, InputLog, Scene, parse_input_log, parse_scene};
 use serde_json::json;
 
@@ -172,4 +174,71 @@ fn rules_cannot_open_a_menu_that_is_not_there() {
     let (mut scene, inputs) = (scene(), log(9, &[(1, 2, "pause")]));
     scene.menus.clear();
     Replay::new(&Pausing, &scene, &inputs).run_until(u64::MAX);
+}
+
+/// Opens a menu in its first tick, and then does something else in it. It counts the ticks in which
+/// the player does the only thing there is to do.
+struct Opener<const HAS_CONTROLS: bool>(fn(&mut World<u32>));
+
+impl<const HAS_CONTROLS: bool> Game for Opener<HAS_CONTROLS> {
+    type State = u32;
+    type Action = ();
+    type Axis = ();
+    const ACTIONS: &'static [(&'static str, ())] = &[("jump", ())];
+    const MENU_CONTROLS: Option<MenuControls<()>> = if HAS_CONTROLS {
+        Some(MenuControls { previous: (), next: (), accept: (), back: () })
+    } else {
+        None
+    };
+
+    fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+        Vec::new()
+    }
+    fn start(&self, _: &Scene) -> u32 {
+        0
+    }
+    fn step(&self, world: &mut World<u32>, input: &Input<Self>) {
+        world.state += u32::from(input.is_held(()));
+        if world.tick() == 0 {
+            world.open_menu("pause");
+            self.0(world);
+        }
+    }
+    fn status(&self, _: &World<u32>) -> Status {
+        Status::Playing
+    }
+}
+
+#[test]
+fn a_menu_opened_while_leaving_the_level_stops_nothing() {
+    let mut first = scene();
+    first.levels.insert("cave".to_string());
+    let others = [("cave".to_string(), scene())].into();
+    let levels = Levels { first: &first, others: &others };
+    let (inputs, game) = (log(9, &[(0, 9, "jump")]), Opener::<true>(|world| world.enter("cave")));
+    let mut replay = Replay::new(&game, levels, &inputs);
+    replay.run_until(u64::MAX);
+    let world = replay.world();
+    assert_eq!((world.open_menu_entry(), world.tick(), world.state), (None, 9, 9));
+}
+
+#[test]
+fn a_menu_that_the_rules_empty_closes_alone() {
+    let (scene, inputs) = (scene(), log(9, &[]));
+    for empty in [
+        |world: &mut World<u32>| world.menus.clear(),
+        |world: &mut World<u32>| world.menus.get_mut("pause").unwrap().entries.clear(),
+    ] {
+        let game = Opener::<true>(empty);
+        let mut replay = Replay::new(&game, &scene, &inputs);
+        replay.run_until(u64::MAX);
+        assert_eq!((replay.world().open_menu_entry(), replay.world().tick()), (None, 8));
+    }
+}
+
+#[test]
+#[should_panic(expected = "`Game::MENU_CONTROLS` is not set")]
+fn a_menu_that_nobody_could_close_is_a_mistake() {
+    let (scene, inputs) = (scene(), log(9, &[]));
+    Replay::new(&Opener::<false>(|_| ()), &scene, &inputs).run_until(u64::MAX);
 }
