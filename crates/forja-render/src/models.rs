@@ -125,13 +125,12 @@ impl Models {
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-        let pipelines = BTreeMap::new();
         Self {
             materials,
             bones_layout,
             shifts_layout,
             layout,
-            pipelines,
+            pipelines: BTreeMap::new(),
             loaded: BTreeMap::new(),
             fields: Fields::default(),
             field_buffer: OnceCell::new(),
@@ -152,6 +151,7 @@ impl Models {
             Stage::Depth,
             Stage::Shadows,
             Stage::Moved,
+            Stage::Shiny,
         ];
         for stage in stages {
             for number in 0..8 {
@@ -164,7 +164,7 @@ impl Models {
                     create_pipeline(&device, &layout, &shader, (stage, look))
                 }));
                 // Only these are for every game.
-                if !matches!(stage, Stage::Around | Stage::Room) {
+                if !matches!(stage, Stage::Around | Stage::Room | Stage::Shiny) {
                     LatePipeline::force(&pipeline);
                 }
                 self.pipelines.insert((stage, look), pipeline);

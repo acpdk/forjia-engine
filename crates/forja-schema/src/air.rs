@@ -70,6 +70,11 @@ pub struct Look {
     /// with bones receive this light but do not change it. It needs a capable graphics card.
     #[serde(default)]
     pub bounced_light: bool,
+    /// Shiny surfaces of models, such as a polished floor, a puddle or a metal, reflect what the
+    /// picture shows near them. What it does not show comes from the room or the sky, as without
+    /// it. Pixel art goes without it.
+    #[serde(default)]
+    pub mirrors: bool,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
     /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
     #[serde(default = "white")]
@@ -105,6 +110,7 @@ impl Default for Look {
             steady: false,
             contact_shade: yes(),
             bounced_light: false,
+            mirrors: false,
             tint: white(),
             saturation: one(),
             contrast: one(),

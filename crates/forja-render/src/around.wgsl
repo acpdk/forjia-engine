@@ -24,6 +24,11 @@ override KNOWS_AROUND: bool = true;
 // probe moved in the last number, or -1 when it has no place out of things; and how far things are, with its square.
 @group(0) @binding(13) var probes: texture_2d<f32>;
 
+// Whether this picture has it.
+fn has_around() -> bool {
+    return KNOWS_AROUND && levels[0].w > 0;
+}
+
 // The corner of a square of a probe, in pixels.
 fn probe_square(probe: vec3i, level: i32, kind: i32) -> vec2i {
     let row = probe.y + PROBES.y * (level * 2 + kind);
@@ -93,7 +98,7 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
 // known, from the finest box that has it.
 fn arriving(place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
-    if !KNOWS_AROUND || levels[0].w == 0 { return sum; }
+    if !has_around() { return sum; }
     for (var level = 0; level < LEVELS && sum.a < 0.999; level++) {
         sum += arriving_in(level, place, normal) * (1 - sum.a);
     }
@@ -105,7 +110,7 @@ fn arriving(place: vec3f, normal: vec3f) -> vec4f {
 fn mirrored_sky(place: vec3f, toward: vec3f, roughness: f32) -> vec3f {
     let has_sky = view.ambient.w > 0;
     let sky = select(view.ambient.rgb, sky_from(toward, roughness), has_sky);
-    if !KNOWS_AROUND || levels[0].w == 0 { return sky; }
+    if !has_around() { return sky; }
     let around = arriving(place, toward);
     let open = select(view.ambient.rgb, sky_from(toward, 1), has_sky);
     let bright = vec3f(0.2126, 0.7152, 0.0722);
