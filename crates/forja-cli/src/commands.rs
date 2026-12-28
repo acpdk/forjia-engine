@@ -239,7 +239,9 @@ fn check<G: Game>(
     let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
         "levels": levels.names().collect::<Vec<_>>() });
     let envelope = Envelope::success("No mistakes found", data);
-    let uneven = levels.scenes().flat_map(uneven_images);
+    let uneven = levels.scenes().flat_map(|(file, scene)| {
+        uneven_images(scene).into_iter().map(move |warning| format!("{file}: {warning}"))
+    });
     Ok(uneven.fold(envelope, Envelope::with_warning))
 }
 
@@ -252,7 +254,7 @@ fn play<G: Game>(
     let (levels, inputs) = files.read(game)?;
     let mut replay = files.from.replay(game, &levels, &inputs)?;
     let is_known = |id: &String| {
-        let mut placed = levels.scenes().flat_map(|scene| &scene.entities);
+        let mut placed = levels.scenes().flat_map(|(_, scene)| &scene.entities);
         replay.world().bodies.contains_key(id) || placed.any(|it| it.id == *id)
     };
     if let Some(id) = shown.iter().find(|id| !is_known(id)) {
@@ -391,6 +393,28 @@ mod tests {
         let answer = answer(&Overflowing, EMPTY_SCENE, &[], &["run"]).json;
         assert_eq!(answer["ok"], false);
         assert!(answer["summary"].as_str().unwrap().contains("overflow"), "{answer}");
+    }
+
+    #[test]
+    fn the_levels_of_a_game_may_lead_back_and_have_limits() {
+        let leading_to = |name: String| {
+            EMPTY_SCENE
+                .replace("\"entities\"", &format!(r#""levels": ["{name}", "l0"], "entities""#))
+        };
+        let check = |count: usize, scene: &dyn Fn(usize) -> String| {
+            let files: Vec<_> = (0..count).map(|i| (format!("l{i}.json"), scene(i))).collect();
+            let files: Vec<_> =
+                files.iter().map(|(name, text)| (name.as_str(), text.as_bytes())).collect();
+            answer(&Overflowing, &leading_to("l0".to_string()), &files, &["check"]).json
+        };
+        let ring = |count: usize| check(count, &|i| leading_to(format!("l{}", (i + 1) % count)));
+        let found = ring(100);
+        assert_eq!(found["data"]["levels"].as_array().unwrap().len(), 100, "{found}");
+        assert!(ring(101)["summary"].as_str().unwrap().contains("more than 100 levels"));
+
+        let large = " ".repeat(14 * 1024 * 1024);
+        let found = check(5, &|i| leading_to(format!("l{}", (i + 1) % 5)) + &large);
+        assert!(found["summary"].as_str().unwrap().contains("67108864 bytes"), "{found}");
     }
 
     /// Turns the sprite of `hero` at the second tick.

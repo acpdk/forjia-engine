@@ -323,6 +323,10 @@ fn a_game_goes_through_its_levels() {
     };
     assert_eq!(picture(&first, "343"), picture(&deep, "0"));
 
+    let before = std::fs::read_to_string(&deep).unwrap();
+    assert_eq!(run(&["save", &first, "--inputs", WIN, "--out", &deep]).0, 2);
+    assert_eq!(std::fs::read_to_string(&deep).unwrap(), before, "a save never replaces a level");
+
     std::fs::write(&deep, "{}").unwrap();
     let (code, answer) = run(&play);
     assert_eq!(code, 2);

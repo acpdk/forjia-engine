@@ -8,7 +8,10 @@ use serde_json::Value;
 
 use crate::art::load_art;
 use crate::envelope::Envelope;
-use crate::files::read_scene;
+use crate::files::{read_text, scene_of};
+
+/// Most bytes of all the levels of a game but the first: they are in memory during the whole game.
+const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// The scene of a command and every level that it leads to, all of them checked.
 pub(crate) struct LevelFiles {
@@ -19,15 +22,21 @@ pub(crate) struct LevelFiles {
 
 impl LevelFiles {
     pub(crate) fn read<G: Game>(game: &G, path: &str) -> Result<Self, Envelope> {
-        let first = read_scene(game, path)?;
+        let first = scene_of(game, path, &read_text(path)?)?;
         let mut missing: BTreeSet<String> = first.levels.clone();
         let mut read = Self { path: path.to_string(), first, others: BTreeMap::new() };
+        let mut bytes = 0_usize;
         while let Some(level) = missing.pop_first() {
-            if read.others.len() >= MAX_LEVELS {
-                let summary = format!("{path} leads to more than {MAX_LEVELS} levels");
+            let file = read.path_of(Some(&level));
+            let text = read_text(&file)?;
+            bytes = bytes.saturating_add(text.len());
+            if read.others.len() >= MAX_LEVELS || bytes > MAX_BYTES {
+                let summary = format!(
+                    "{path} leads to more than {MAX_LEVELS} levels, or to more than {MAX_BYTES} bytes of them"
+                );
                 return Err(Envelope::bad_input(summary, Value::Null));
             }
-            let scene = read_scene(game, &read.path_of(Some(&level)))?;
+            let scene = scene_of(game, &file, &text)?;
             let new =
                 scene.levels.iter().filter(|it| **it != level && !read.others.contains_key(*it));
             missing.extend(new.cloned());
@@ -45,9 +54,11 @@ impl LevelFiles {
         self.others.keys()
     }
 
-    /// Every scene, the first one before.
-    pub(crate) fn scenes(&self) -> impl Iterator<Item = &Scene> {
-        std::iter::once(&self.first).chain(self.others.values())
+    /// Every scene with its file, the first one before.
+    pub(crate) fn scenes(&self) -> impl Iterator<Item = (String, &Scene)> {
+        let others = self.others.iter();
+        let others = others.map(|(level, scene)| (self.path_of(Some(level)), scene));
+        std::iter::once((self.path.clone(), &self.first)).chain(others)
     }
 
     /// Reads everything that a level draws.
@@ -58,7 +69,11 @@ impl LevelFiles {
 
     /// The first level in which the inputs are too much work.
     pub(crate) fn check_work(&self, inputs: &InputLog) -> Option<forja_schema::Diagnostic> {
-        self.scenes().find_map(|scene| inputs.check_work(scene))
+        self.scenes().find_map(|(file, scene)| {
+            let mut found = inputs.check_work(scene)?;
+            found.message = format!("{file}: {}", found.message);
+            Some(found)
+        })
     }
 
     fn path_of(&self, level: Option<&str>) -> String {
