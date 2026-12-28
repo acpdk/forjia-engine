@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
-use crate::menu::{lines_of, panel_of};
+use crate::menu::{lines_of, open_menu, panel_of};
 
 const EVENTS_SHOWN: usize = 50;
 const LOOPS_SHOWN: usize = 50;
@@ -69,9 +69,9 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>, fonts: &BTreeMap<String
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
     frame.texts = world.texts.values().cloned().collect();
-    frame.menu = world.open_menu_entry().and_then(|(name, entry)| {
-        let menu = world.menus.get(name)?;
-        Some(PlacedMenu { panel: panel_of(menu, fonts), texts: lines_of(menu, entry) })
+    frame.menu = open_menu(world).map(|(menu, entry)| PlacedMenu {
+        panel: panel_of(menu, fonts),
+        texts: lines_of(menu, entry),
     });
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
     frame.smokes = world.smoke_clouds().map(placed_smoke).collect();

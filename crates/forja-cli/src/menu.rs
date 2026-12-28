@@ -85,20 +85,25 @@ pub(crate) struct MenuArt {
     pub(crate) pixels: Option<Pixels>,
 }
 
+/// The menu that is open, and the number of the entry that would be chosen now.
+pub(crate) fn open_menu<S: Serialize>(world: &World<S>) -> Option<(&Menu, usize)> {
+    let (name, entry) = world.open_menu_entry()?;
+    Some((world.menus.get(name)?, entry))
+}
+
 /// The boxes of a window of `size` pixels in which the player points at each entry of the open menu.
 pub(crate) fn boxes_of<S: Serialize>(
     world: &World<S>,
     art: &MenuArt,
     size: (u32, u32),
 ) -> Vec<WindowBox> {
-    let menu = world.open_menu_entry().and_then(|(name, _)| world.menus.get(name));
     let picture = art.pixels.as_ref().map_or(size, |it| (it.width, it.height));
     let ([left, top], scale) = place_in_window(picture, size);
     let (picture, [width, height]) = (numbers(picture), numbers(size));
     let share = |[x, y]: [f32; 2]| {
         [(left as f32 + x * scale as f32) / width, (top as f32 + y * scale as f32) / height]
     };
-    let rows = menu.into_iter().flat_map(|menu| rows_of(menu, &art.fonts));
+    let rows = open_menu(world).into_iter().flat_map(|(menu, _)| rows_of(menu, &art.fonts));
     let boxes = rows.map(|row| {
         let [[x, y], [width, height]] = row.pixels(picture);
         WindowBox { from: share([x, y]), to: share([x + width, y + height]) }
@@ -122,8 +127,7 @@ fn rows_of(menu: &Menu, fonts: &BTreeMap<String, Font>) -> Vec<Area> {
 
 /// Puts in `input` what the player points at, among the boxes of [`boxes_of`].
 pub(crate) fn point<G: Game>(input: &mut InputFrame, world: &World<G::State>, pointed: Pointed) {
-    let menu = world.open_menu_entry().and_then(|(name, _)| world.menus.get(name));
-    let entry = menu.zip(pointed.at).and_then(|(menu, at)| menu.entries.get(at));
+    let entry = open_menu(world).zip(pointed.at).and_then(|((menu, _), at)| menu.entries.get(at));
     input.menu_entry = entry.map(|entry| entry.name.clone());
     if let Some(controls) = G::MENU_CONTROLS.filter(|_| pointed.is_chosen && entry.is_some()) {
         let accept = G::ACTIONS.iter().find(|(_, action)| *action == controls.accept);
