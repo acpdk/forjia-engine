@@ -35,6 +35,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long that picture takes on this computer when everything moves and when nothing does, and without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
 `run`, `verify`, `capture`, `measure`, `listen`, `save` and `play` go on from a saved game with
@@ -43,6 +44,34 @@ from the start of the game.
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
 0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver or no screen).
+
+## The bot
+
+`bot` lets a program play as a person would: it holds controls, reads what the game says and never
+changes anything else. ForjIA's `forjia play run` is that program. It listens on this computer, the
+game connects to it, and they write one JSON object per line, in turns:
+
+```text
+game  {"hello": "TOKEN", "engine": "forjia", "fps": 60, "actions": ["left", "+x", "-x"], "capture": true}
+bot   {"tick": 1, "frames": 6, "hold": {"left": 1, "+x": 0.5}, "capture": "/folder/picture.png"}
+game  {"tick": 1, "t": 0.1, "state": {"player.position": [0, 0, 1]}, "targets": {"coin:coin_1": [0, 0, 4]},
+       "events": [{"event": "coin_collected", "entity": "coin_2", "at": [1, 0, 0]}],
+       "captured": "/folder/picture.png", "audio": {"measured": true, "audible_s": 0.3}}
+bot   {"quit": true}
+```
+
+- Game time only passes in those steps: `frames` of `--fps`, or `frame_dt` seconds. `+x` and `-x` are the
+  two sides of the axis `x`.
+- **`state` needs no code.** It has `game.state` (`playing`, `won` or `lost`), `level.complete` (won),
+  `player.dead` (lost), the place and the `values` of the entity `player`, and every field of the
+  `State` of the rules. A field inside another one goes with a dot, so `ui: Ui { screen }` is
+  `ui.screen`. The fields of `State` win over the others: give it a `player: Player { dead }` when a
+  player who dies can go on.
+- `targets` are the places to go to: every entity with a tag, as `tag:id`. Give a tag to each
+  character, item and exit.
+- `audio` measures the mix that `listen` would save.
+- `--save-inputs` writes what the bot did as an input log. Played with `run`, it gives the same `hash`, so a
+  game that a bot finished once becomes a test.
 
 ## Models and textures
 
