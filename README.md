@@ -401,6 +401,13 @@ packs a game of `games/` with its files, for Android 9 or later. It needs Linux 
 the Android SDK and NDK, and a JDK. The package is signed for tests, not for a store (E50), and no real
 phone has been tried (E31).
 
+### iPhone and iPad
+
+`python3 scripts/package_ios.py GAME --id com.example.game --out Game.app -- play SCENE --bindings FILE`
+packs a game of `games/` with its files, for iOS 15 or later. It needs a Mac with Xcode and CMake.
+Add `--target aarch64-apple-ios-sim` for a simulated iPhone. The package is not signed by anybody, and a
+real iPhone or iPad refuses it until it has the signature of an Apple account (E74).
+
 ## Where things are
 
 | Path | What |
@@ -414,6 +421,7 @@ phone has been tried (E31).
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
+| `ios` | How SDL is built for iOS, and the finger that tests a game there |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |
 

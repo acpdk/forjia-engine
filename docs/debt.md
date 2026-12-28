@@ -31,7 +31,7 @@
 | E28 | Metal reflects the sky but not the things around it, and without a sky an even light | They need more passes over the picture | Medium | 0.3 |
 | E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |
 | E30 | A small model with millions of triangles on top of each other takes minutes with a software driver, and nothing stops it | The time depends on the graphics card; the triangles of a picture are limited | Medium | 0.3 |
-| E31 | Touch buttons stay in view when the player uses a gamepad; a touch screen unplugged during a press leaves it held until the window loses focus, and no finger can drag to turn a camera. No real phone has been tried, and iOS has no package | Computers first | Medium | 0.3 |
+| E31 | Touch buttons stay in view when the player uses a gamepad; a touch screen unplugged during a press leaves it held until the window loses focus, and no finger can drag to turn a camera. No real phone has been tried | Computers first | Medium | 0.3 |
 | E32 | On Windows, macOS and Wayland no test opens a real window, plays with the keyboard or hides the game. On Wayland a hidden game pauses only if the desktop reports it, seconds later in GNOME | The test uses `xdotool`, which only works with X11 | Medium | 0.3 |
 | E34 | A slow device does not lower the resolution of the picture by itself; the rules have to change `look.resolution`. With it, labels on things and the lines of a drawing are less sharp than `texts` | It needs to know how long each picture takes, and those are drawn with the scene | Medium | 0.3 |
 | E35 | Equal results on Windows, macOS and ARM64 are only tested in development builds | A final build is slow to compile on each system | Medium | 0.3 |
@@ -59,3 +59,4 @@
 | E70 | Above 20 metres per second, what is pushed without friction against the wall of a map that changes thickness in every row falls up to a tenth slower | Rapier sweeps against each box of a map on its own | Low | When a game needs it |
 | E71 | Rules can add entities with a map, and more things inside maps, beyond the limits that `check` gives a scene | Counting them in every tick costs time | Low | 0.3 |
 | E72 | In a window that only offers sRGB formats, touch buttons and sticks are drawn much lighter | The graphics card mixes them with other numbers there; no system tried offers only those | Low | 0.3 |
+| E74 | A package for iOS has no signature of an Apple account, no icon and no format for the App Store, and its game cannot write files, because the folder where it runs is read only | Signing needs an account and a real device to test it | Medium | 0.3 |

@@ -41,7 +41,7 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | `rustfmt`, `clippy` and `rustdoc`, with warnings as errors | `ci-fast` | Format, unchecked arithmetic and indexing, ignored errors, functions that make a game differ between computers, documentation |
 | Tests in a development build, and a window played with the keyboard | `ci-fast` | Behaviour on Linux x86-64 |
 | Tests in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
-| Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, and the example played on an emulated Android | `ci-platforms` | The same game on every system |
+| Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, and the example played on an emulated Android and a simulated iPhone | `ci-platforms` | The same game on every system |
 
 `sh scripts/ci.sh` runs the same steps locally, except the sign-off, the age of
 the crates and the tests of `.github/scripts`.

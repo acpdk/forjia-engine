@@ -58,7 +58,7 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 | Windows ARM64 | DirectX 12 or Vulkan | Code checked |
 | macOS x86-64 | Metal | Code checked |
 | Android ARM64, from Android 9 | Vulkan with the default limits of WebGPU, which leaves out some older phones | Code checked; the example is packaged and played on an emulated phone with an x86-64 processor |
-| iOS ARM64 | Metal | Code checked |
+| iOS ARM64, from iOS 15 | Metal | The example is packaged for real phones, and played on a simulated iPhone |
 | Consoles | One for each console | Nothing |
 
 A game puts buttons and sticks on a touch screen in its bindings file, measured from the corners so

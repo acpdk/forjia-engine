@@ -13,11 +13,16 @@ import argparse
 import os
 import plistlib
 import shutil
+import subprocess
 from pathlib import Path
 
 from packaging_common import ROOT, built_program, copy_game, run
 
 SDKS = {"aarch64-apple-ios": "iphoneos", "aarch64-apple-ios-sim": "iphonesimulator"}
+CLANG_LIBRARIES = {
+    "aarch64-apple-ios": "libclang_rt.ios.a",
+    "aarch64-apple-ios-sim": "libclang_rt.iossim.a",
+}
 PLATFORMS = {"iphoneos": "iPhoneOS", "iphonesimulator": "iPhoneSimulator"}
 OLDEST_IOS = "15.0"
 IPHONE, IPAD = 1, 2
@@ -30,7 +35,10 @@ def build_program(game, target):
         "IPHONEOS_DEPLOYMENT_TARGET": OLDEST_IOS,
         f"CMAKE_TOOLCHAIN_FILE_{name}": str(ROOT / "ios/toolchain.cmake"),
     }
-    return built_program(game, target, [], environment)
+    # Rust leaves out the library of clang that says which iOS is running, and SDL asks it.
+    resources = run("xcrun", "clang", "--print-resource-dir", stdout=subprocess.PIPE, text=True).stdout
+    library = Path(resources.strip(), "lib/darwin", CLANG_LIBRARIES[target])
+    return built_program(game, target, [library], environment)
 
 
 def description(options):
