@@ -38,8 +38,13 @@ pub(crate) enum Stage {
 }
 
 /// A pipeline made when it is first used, because a game without rooms should not wait for theirs.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type LatePipeline =
     LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
+/// Nothing of a browser may go to another thread.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type LatePipeline =
+    LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline>>;
 
 /// The first group of bindings of every shader that draws things: the camera, the sun and the
 /// shadows.

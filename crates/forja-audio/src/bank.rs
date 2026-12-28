@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
 use forja_schema::{Diagnostic, Fade, SOUND_FIX, SOUND_RATE, Sounds};
@@ -117,20 +116,10 @@ impl<'a> Loader<'a> {
 /// The frames of a file, or what is wrong with it and how to solve it.
 fn read(path: &Path) -> Result<StaticSoundData, (String, &'static str)> {
     const PLACE: &str = "Check the path; it starts at the folder of the sounds file.";
-    let unreadable = |error: std::io::Error| (error.to_string(), PLACE);
-    if !path.metadata().map_err(unreadable)?.is_file() {
-        return Err(("not a regular file".to_string(), PLACE));
-    }
-    let mut bytes = Vec::new();
-    let limit = MAX_FILE_BYTES.saturating_add(1);
-    File::open(path)
-        .map_err(unreadable)?
-        .take(limit)
-        .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err((format!("larger than {MAX_FILE_BYTES} bytes"), "Cut it."));
-    }
+    let bytes = forja_files::read(path, MAX_FILE_BYTES).map_err(|error| {
+        let fix = if error.kind() == ErrorKind::FileTooLarge { "Cut it." } else { PLACE };
+        (error.to_string(), fix)
+    })?;
     let data = StaticSoundData::from_cursor(Cursor::new(bytes))
         .map_err(|error| (error.to_string(), SOUND_FIX))?;
     if data.sample_rate != SOUND_RATE {

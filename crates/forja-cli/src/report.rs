@@ -166,7 +166,11 @@ pub(crate) fn render_failure(error: RenderError) -> Envelope {
     match error {
         RenderError::NoAdapter(_) => Envelope::tool_missing(
             summary,
-            "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers.",
+            if cfg!(target_arch = "wasm32") {
+                "Update the browser or use another one, and open the page with https or from localhost."
+            } else {
+                "Install a graphics driver; on Linux without a graphics card, the package mesa-vulkan-drivers."
+            },
         ),
         RenderError::BadSize(..)
         | RenderError::TooMuch

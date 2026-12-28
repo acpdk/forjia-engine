@@ -148,6 +148,7 @@ impl TouchPad {
 
 impl Screen {
     /// A square without notches.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) const WHOLE: Self =
         Self { size: [1.0; 2], safe_from: [0.0; 2], safe_size: [1.0; 2] };
 
