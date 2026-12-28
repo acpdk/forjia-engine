@@ -157,7 +157,9 @@ fn sharpness() -> f32 {
 fn surface_of(in: Corner, is_front: bool) -> Surface {
     let finer = sharpness();
     let metal_rough = textureSampleBias(metal_rough_texture, metal_rough_sampler, in.uv, finer);
-    let relief = textureSampleBias(normal_texture, normal_sampler, in.uv, finer).xyz * 2 - 1;
+    var relief = textureSampleBias(normal_texture, normal_sampler, in.uv, finer).xyz * 2 - 1;
+    // A compressed one only has two numbers.
+    if relief.z == -1 { relief.z = sqrt(max(1 - dot(relief.xy, relief.xy), 0)); }
     let shade = textureSampleBias(occlusion_texture, occlusion_sampler, in.uv, finer).r;
     let base = textureSampleBias(base_texture, base_sampler, in.uv, finer) * material.base_color * in.color;
     let surface_normal = normalize(in.normal);

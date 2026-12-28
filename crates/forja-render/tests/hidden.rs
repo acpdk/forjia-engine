@@ -1,0 +1,140 @@
+//! Pictures whose triangles are chosen by the graphics card, which have to be the same as the
+//! others. Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
+#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+
+mod ball;
+
+use ball::ball;
+use forja_assets::{Alpha, Material, Model, Texture, TextureUse, Wrap};
+use forja_render::{Art, Frame, Image, Item, PlacedModel, Renderer};
+use forja_schema::{Camera, Look, Projection, Shape};
+use glam::{Quat, Vec3};
+
+const SIDE: u32 = 192;
+
+fn item(id: u64, position: [f32; 3], size: [f32; 3]) -> Item {
+    let rotation = Quat::from_rotation_y(id as f32).to_array();
+    Item { id, shape: Shape::Box, position, rotation, size, color: [0.8, 0.6, 0.4] }
+}
+
+fn placed(id: u64, model: &str, position: [f32; 3], side: f32) -> PlacedModel {
+    PlacedModel {
+        model: model.to_string(),
+        animation: None,
+        expression: BTreeMap::new(),
+        item: item(id, position, [side; 3]),
+    }
+}
+
+fn with(side: u32, material: Material, textures: Vec<Texture>) -> Model {
+    let mut model = ball(side);
+    model.meshes[0].material = material;
+    Model { textures, ..model }
+}
+
+/// A ball of metal with detail to choose from, one with holes that is seen from inside, and one of
+/// glass.
+fn renderer() -> Renderer {
+    let squares = (0..64).map(|at| [255, 255, 255, if (at + at / 8) % 2 == 0 { 255 } else { 0 }]);
+    let holes = Texture { width: 8, height: 8, rgba: squares.flatten().collect() };
+    let wrap = Wrap::Repeat;
+    let texture = TextureUse { index: 0, wrap_u: wrap, wrap_v: wrap, is_pixelated: true };
+    let net = Material {
+        base_texture: Some(texture),
+        alpha: Alpha::Mask(0.5),
+        double_sided: true,
+        ..Material::default()
+    };
+    let glass =
+        Material { base_color: [0.2, 0.9, 0.4, 0.5], alpha: Alpha::Blend, ..Material::default() };
+    let metal = Material { metallic: 0.8, roughness: 0.2, ..Material::default() };
+    let models = [
+        ("plain", with(160, metal, Vec::new())),
+        ("net", with(24, net, vec![holes])),
+        ("glass", with(24, glass, Vec::new())),
+    ];
+    let models = models.map(|(name, model)| (name.to_string(), model)).into();
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&Art { models, ..Art::default() }).unwrap();
+    renderer
+}
+
+/// Rows of balls behind some boxes, seen by a camera that goes sideways while one of them moves.
+fn frame(step: u16, projection: Projection, look: Look) -> Frame {
+    let along = f32::from(step) * 0.7;
+    let position = [along - 1.0, 1.0, 6.0];
+    let camera = Camera { position, target: [along / 2.0, 0.0, 0.0], projection };
+    let mut models = vec![placed(100, "plain", [along - 0.5, 1.6, 2.0], 0.8)];
+    for index in 0..18_u8 {
+        let (column, row) = (f32::from(index % 6), f32::from(index / 6));
+        let name = ["plain", "net", "plain", "glass"][usize::from(index % 4)];
+        let place = [column * 1.5 - 4.0, 0.0, -row * 2.5];
+        models.push(placed(u64::from(index) + 1, name, place, 1.4));
+    }
+    let items = [-2.0, 0.5, 2.5].map(|x| item(0, [x, 0.0, 2.0], [1.0, 2.0, 0.2])).to_vec();
+    Frame { items, models, look: Some(look), ..Frame::new(camera, [0.1, 0.2, 0.4]) }
+}
+
+/// Fails when more than a few pixels, which each graphics card may round, are different.
+fn check(a: &Image, b: &Image, name: &str) {
+    let pairs = a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0);
+    let is_far = |(a, b): &(&[u8; 4], &[u8; 4])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 6);
+    let far = pairs.filter(is_far).count();
+    assert!(far <= 8, "{name}: {far} pixels");
+}
+
+/// Draws some pictures that follow each other in both ways, each with its own renderer.
+fn compare(projection: Projection, look: Look, name: &str) {
+    let [chosen, plain] = [true, false].map(|skip_hidden| {
+        let renderer = renderer();
+        let look = Look { skip_hidden, ..look.clone() };
+        let next = |step| {
+            let frame = frame(step, projection.clone(), look.clone());
+            renderer.render_next(&frame, SIDE, SIDE).unwrap()
+        };
+        let mut pictures: Vec<_> = (0..4).map(next).collect();
+        pictures
+            .push(renderer.render(&frame(1, projection.clone(), look.clone()), 97, 61).unwrap());
+        pictures
+    });
+    for (step, (a, b)) in chosen.iter().zip(&plain).enumerate() {
+        check(a, b, &format!("{name}, picture {step}"));
+    }
+    assert!(plain[0] != plain[3], "something has to move");
+}
+
+#[test]
+fn the_picture_is_the_same_when_the_graphics_card_leaves_out_what_is_hidden() {
+    let perspective = Projection::Perspective { fov_degrees: 50.0 };
+    let bare = Look { contact_shade: false, ..Look::default() };
+    compare(perspective.clone(), bare.clone(), "perspective");
+    compare(Projection::Orthographic { height: 5.0 }, bare, "orthographic");
+    compare(perspective.clone(), Look::default(), "with contact shade");
+    compare(perspective.clone(), Look { mirrors: true, ..Look::default() }, "with mirrors");
+    compare(perspective, Look { bounced_light: true, ..Look::default() }, "with bounced light");
+}
+
+#[test]
+fn a_steady_picture_is_the_same_when_the_graphics_card_leaves_out_what_is_hidden() {
+    let look = Look { steady: true, resolution: 0.7, ..Look::default() };
+    compare(Projection::Perspective { fov_degrees: 50.0 }, look, "steady");
+}
+
+#[test]
+fn a_camera_inside_a_model_sees_it_whole() {
+    let renderer = renderer();
+    let draw = |skip_hidden| {
+        let look = Look { skip_hidden, contact_shade: false, ..Look::default() };
+        let projection = Projection::Perspective { fov_degrees: 90.0 };
+        let camera = Camera { position: [0.0; 3], target: Vec3::NEG_Z.into(), projection };
+        let models = vec![placed(1, "net", [0.0; 3], 4.0), placed(2, "plain", [0.0; 3], 6.0)];
+        let frame = Frame { models, look: Some(look), ..Frame::new(camera, [0.0; 3]) };
+        [0, 1].map(|_| renderer.render_next(&frame, SIDE, SIDE).unwrap())
+    };
+    let [chosen, plain] = [true, false].map(draw);
+    (0..2).for_each(|at| check(&chosen[at], &plain[at], "inside"));
+    let first = &plain[0].rgba[..4];
+    assert!(plain[0].rgba.chunks(4).any(|it| it != first), "it sees the net");
+}

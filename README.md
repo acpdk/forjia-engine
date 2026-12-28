@@ -68,6 +68,9 @@ A scene names its models and an entity uses one by its name:
   versions of each part of a model, and draws the simplest ones that look the same from where they are
   seen. A whole castle may be one model. There is nothing to prepare or adjust, and loading takes about
   3 seconds more for each million triangles on a computer with 4 processors.
+- A graphics card of a computer compresses the textures as it loads them, to a quarter of the memory.
+  It does so with those of 512 pixels or more a side, if both sides are a multiple of 4. Those that ask
+  for square pixels, as pixel art does, keep their exact colours.
 - Rules may change `body.model` during the game.
 
 ### Animations
@@ -192,6 +195,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   do not shake or break up when something moves. It also gives back most of the detail that a low
   `resolution` loses. Something of what moved fast may be seen for a moment behind it. `capture` joins
   16 pictures of the same moment, so it takes longer, and shows what is seen when nothing moves.
+- `look` with `"skip_hidden": true` lets the graphics card choose which triangles of the models it
+  draws, without those that something hides. The picture is the same. It is for scenes with many
+  detailed models behind walls or other things, and it is still a test: compare `middle` with
+  `skip hidden` in `milliseconds_without`, which `measure` gives, before leaving it on.
 - `look` with `"many_lamps": true`, which needs `"steady": true`, is for scenes with dozens or hundreds
   of lamps. Up to 512 light one picture and the 128 nearest to the camera may have shadows, less fine
   the farther they are. Each pixel looks at the shadow of 4 lamps chosen by chance, and joining
@@ -371,6 +378,24 @@ system's for the rest.
 - On Linux the system must have a driver with force feedback for the wheel, such as `hid-logitech`
   or `hid-tmff2`, and let the user write to it. `devices` shows the forces that can be used; when it
   shows none for a wheel with a motor, look there.
+
+## Values of the game
+
+An entity may carry what only the rules understand, such as its health. The engine does not use it.
+
+```json
+{"id": "door", "tags": ["door"], "position": [0, 1, 0], "size": [1, 2, 0.2], "color": [1, 1, 1],
+ "values": {"health": 3, "locked": true, "key": "gold"}}
+```
+
+- In the rules, `body.number("health")`, `body.flag("locked")` and `body.text("key")` read them, and
+  `body.set("health", 2)` changes them or adds one. The readers give nothing for a value that is missing
+  or of another kind.
+- `run --entity door` shows them, and `verify` finds a difference in them.
+- A misspelt name is not a mistake for the engine: a game that needs a value asks for it in `check_scene`,
+  with `entity.values.get("health").and_then(Value::as_number)`.
+- Limits: 64 for each entity, texts of 256 letters, and numbers up to 2^53 - 1. They
+  are those of a scene: the rules may go beyond them.
 
 ## Physics
 

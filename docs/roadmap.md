@@ -12,6 +12,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: sound by event, music and position, with 2.7 ms buffers, and `listen` to check it without speakers.
 - Done: sounds that last and change with the game, such as an engine, and volumes for music and effects.
 - Done: physics with Rapier in 2D and 3D: boxes, balls, capsules, the tiles of maps, sensors, lifts and rays.
+- Done: values of the game in each entity, such as the health.
 - The delay from input to picture, measured and reported.
 - What a person played, saved as an input log.
 - Done: 3D models with their textures, from GLB files.

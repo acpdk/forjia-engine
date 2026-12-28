@@ -1,7 +1,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 
 use crate::Item;
 
@@ -47,6 +47,13 @@ impl Sight {
         let is_out =
             |(inwards, start): &(Vec3, f32)| inwards.dot(ball.middle) + start < -ball.radius;
         !self.sides.iter().any(is_out)
+    }
+
+    /// How far away a place is, as a direction and where the scene begins, and the pixels of one metre
+    /// that is 1 away.
+    pub(crate) fn scale(&self) -> (Vec4, f32) {
+        let (forwards, start) = self.away;
+        (forwards.extend(start), self.pixels)
     }
 
     /// Pixels that one metre of the ball takes where it is nearest; without end when the camera is
