@@ -449,8 +449,9 @@ A box, a ball or a capsule with `breaks` breaks into pieces that fall, roll and 
 
 - It breaks by itself when a hit is as strong as `hit_speed`, in metres per second: about how fast it
   has to hit the floor. What falls from a height of `h` metres hits at the square root of `19.6 * h`:
-  3 is half a metre and 6 is almost two. A light thing hits a heavy one with less. Without
-  `hit_speed`, only the rules break it.
+  3 is half a metre and 6 is almost two. A light thing hits a heavy one with less, and
+  one with `bounce` up to twice as strong. Without `hit_speed`, only the rules break it.
+- A `kinematic` thing does not hit what is `fixed` or `kinematic`: there the rules break it.
 - The rules break it with `world.break_apart("window", Some(point))`, for a shot or an explosion, and
   get the ids of the pieces. Pieces are smaller near `point`.
 - The thing is removed with the event `broke`, which `run` shows and a [sound](#sound) can follow.
@@ -459,8 +460,8 @@ A box, a ball or a capsule with `breaks` breaks into pieces that fall, roll and 
 - `lasts` is the seconds until the pieces are removed; they shrink in the last half second. Without it
   they stay.
 - The same game always breaks in the same way, on every system. In 2D, the cuts go along z.
-- Limits: 64 pieces for each thing, 12 unless it says otherwise, and 10,000 in a scene. What is larger
-  than a dynamic entity can be does not break, nor do [models](#models-and-textures), sprites and maps yet.
+- Limits: 64 pieces for each thing, 12 unless it says otherwise, and 10,000 in a scene. `check`
+  refuses `breaks` in what is larger than a dynamic entity can be, and in models, sprites and maps.
 
 ## Sound
 

@@ -67,8 +67,8 @@ impl<S: Serialize> World<S> {
             pieces: breaks.pieces,
             seed: self.random.next_u32(),
             hit: point
-                .filter(|it| it.is_finite())
-                .map(|point| whole.rotation.conjugate() * (point - whole.position)),
+                .map(|point| whole.rotation.conjugate() * (point - whole.position))
+                .filter(|it| it.is_finite()),
         };
         let mut ids = Vec::new();
         for (number, cell) in (0..).zip(cut.cells()) {

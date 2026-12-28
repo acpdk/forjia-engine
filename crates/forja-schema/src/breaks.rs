@@ -7,7 +7,8 @@ use crate::{Diagnostic, Entity, MAX_DYNAMIC_SIZE, Scene};
 pub const MAX_PIECES: u32 = 64;
 /// Most pieces of a scene when everything in it is broken.
 pub const MAX_SCENE_PIECES: u32 = 10_000;
-/// Weakest hit that may break something, in metres per second. A weight that rests gives less.
+/// Weakest hit that may break something, in metres per second. With the gravity of the
+/// Earth, what only rests gives less.
 pub const MIN_HIT_SPEED: f32 = 0.2;
 /// Strongest hit that something may need to break, in metres per second.
 pub const MAX_HIT_SPEED: f32 = 400.0;
@@ -25,7 +26,8 @@ pub struct Breaks {
     pub pieces: u32,
     /// The hit that breaks it: how much it changes the speed of the entity, or would if nothing
     /// held it, in metres per second. What falls from a height of `h` metres hits the floor at
-    /// `sqrt(19.6 * h)`: 4.4 from one metre. Without it, only the rules break the entity.
+    /// `sqrt(19.6 * h)`: 4.4 from one metre. What bounces counts up to twice. Without it, only the
+    /// rules break the entity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = MIN_HIT_SPEED, max = MAX_HIT_SPEED))]
     pub hit_speed: Option<f32>,

@@ -182,7 +182,8 @@ impl<S: Serialize> World<S> {
         found
     }
 
-    /// Pairs of entities that began to touch in the last tick, each pair in alphabetical order.
+    /// Pairs of entities that began to touch in the last tick, each pair in alphabetical order. One
+    /// that broke in that tick is here, but no longer in [`bodies`](Self::bodies).
     pub fn began_touching(&self) -> &[(String, String)] {
         self.physics.as_ref().map(Physics::began_touching).unwrap_or_default()
     }

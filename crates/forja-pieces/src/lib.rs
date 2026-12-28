@@ -24,8 +24,8 @@ const TRIES: usize = 6;
 const FINER: f32 = 10.0;
 /// Where the flat sides of a round shape are along each side of the cube that it is made from.
 const ROUND_SIDES: [f32; 7] = [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0];
-/// How far out those sides are, as a share of the radius: some of the round shape is outside them and
-/// some of them is outside it.
+/// How far out those sides are, as a share of the radius. Below 1, so that their corners stick out
+/// about as much as their middles sink.
 const ROUND_REACH: f32 = 0.985;
 
 /// How a shape is cut into pieces. The same numbers always give the same pieces.
@@ -98,7 +98,8 @@ impl Cut {
         ((high - low).max_element() >= MIN_SOLID_SIZE && cell.middle().is_some()).then_some(cell)
     }
 
-    /// Where the surface looks at a corner of an outer face of a piece, or `flat` for the others.
+    /// The direction out of the whole at a corner of a piece, so that round shapes look round. At a
+    /// cut, the one of the face.
     pub fn normal_at(&self, corner: Vec3, face: &Face) -> Vec3 {
         if self.shape == Shape::Box || !face.is_outside {
             return face.normal;
