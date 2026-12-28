@@ -12,6 +12,7 @@ fast)
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
     cargo test --workspace --locked
     xvfb-run -a cargo test -p forja-cli --test drawing --locked -- --ignored
+    xvfb-run -a cargo test -p forja-cli --test pointing --locked -- --ignored
     xvfb-run -a cargo test -p minimal --test window --locked -- --ignored
     ;;
 full)
