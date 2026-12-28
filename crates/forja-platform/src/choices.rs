@@ -24,14 +24,23 @@ pub struct Pointed {
 /// What presses: a finger, or nothing for the mouse.
 pub(crate) type Pointer = Option<FingerId>;
 
+/// Whether the player uses the mouse. The system also tells where it is when it appears.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Mouse {
+    #[default]
+    Unseen,
+    /// It did not move from where it was first seen.
+    Still([f32; 2]),
+    Moving,
+}
+
 /// Boxes from which the player chooses one with the mouse or a finger.
 #[derive(Debug, Default)]
 pub(crate) struct Choices {
     boxes: Vec<WindowBox>,
     /// The box in which each one was pressed.
     pressed: BTreeMap<Pointer, usize>,
-    /// Where the mouse was first seen. Until it moves from there the player is not using it.
-    rest: Option<[f32; 2]>,
+    mouse: Mouse,
     pointed: Pointed,
 }
 
@@ -39,7 +48,8 @@ impl Choices {
     /// Offers other boxes. What was pressed before does nothing in them.
     pub(crate) fn offer(&mut self, boxes: Vec<WindowBox>) {
         if self.boxes != boxes {
-            *self = Self { boxes, rest: self.rest.filter(|_| !self.is_empty()), ..Self::default() };
+            let mouse = if self.is_empty() { Mouse::Unseen } else { self.mouse };
+            *self = Self { boxes, mouse, ..Self::default() };
         }
     }
 
@@ -57,11 +67,13 @@ impl Choices {
 
     /// The mouse is over `at`.
     pub(crate) fn hover(&mut self, at: [f32; 2]) {
-        // The system also tells where the pointer is when it appears.
-        if *self.rest.get_or_insert(at) != at
-            && let Some(index) = self.find(at)
-        {
-            self.go_to(index);
+        if self.mouse == Mouse::Unseen {
+            self.mouse = Mouse::Still(at);
+        } else if self.mouse != Mouse::Still(at) {
+            self.mouse = Mouse::Moving;
+            if let Some(index) = self.find(at) {
+                self.go_to(index);
+            }
         }
     }
 
@@ -192,5 +204,14 @@ mod tests {
         choices.press(FINGER, [0.5, 0.6]);
         choices.lift(FINGER, [0.5, 0.6]);
         assert_eq!(choices.take(), pointed(0, true));
+    }
+
+    #[test]
+    fn a_mouse_points_at_where_it_was_first_seen_when_it_comes_back() {
+        let mut choices = choices();
+        for at in [[0.5, 0.6], [0.5, 0.3], [0.5, 0.6]] {
+            choices.hover(at);
+        }
+        assert_eq!(choices.take(), pointed(1, false));
     }
 }
