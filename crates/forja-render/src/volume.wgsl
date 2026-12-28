@@ -16,18 +16,31 @@ fn turned(cosine: f32) -> f32 {
     return (1 - ONWARDS * ONWARDS) / (one * sqrt(one));
 }
 
+// The light of a lamp that the fog at `place` sends towards the camera, which is there from it.
+fn lamp_in_air(lamp: Lamp, place: vec3f, camera: vec3f, width: f32) -> vec3f {
+    let away = lamp.place - place;
+    let distance = length(away);
+    let light = lamp.color.rgb * lamp_share(lamp, distance, width);
+    if light.r + light.g + light.b <= 0 { return vec3f(0); }
+    return light * lamp_shadow(lamp, -away, vec3f(0)) * turned(-dot(away, camera) / max(distance, 0.0001));
+}
+
 // The light that the fog at `place` sends towards the camera, which is there from it.
 fn light_in_air(place: vec3f, camera: vec3f, pixel: vec4f, width: f32, sun: f32) -> vec3f {
     let around = (light_around(place, vec3f(0, 1, 0)) + light_around(place, vec3f(0, -1, 0))) / 2;
     var one_way = view.sun_color.rgb * sun * turned(-dot(view.sun.xyz, camera));
-    var left = lamps_near(pixel);
+    var left = vec4u(0);
+    if !are_many() { left = lamps_near(pixel); }
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
-        let lamp = lamps[index];
-        let away = lamp.place - place;
-        let distance = length(away);
-        let light = lamp.color.rgb * lamp_share(lamp, distance, width);
-        if light.r + light.g + light.b <= 0 { continue; }
-        one_way += light * lamp_shadow(lamp, -away, vec3f(0)) * turned(-dot(away, camera) / max(distance, 0.0001));
+        one_way += lamp_in_air(lamps[index], place, camera, width);
+    }
+    if are_many() {
+        let cell = lamps_of_cell(place);
+        let chance = chances_at(pixel.xy).x;
+        for (var index = 0u; index < looked_at(cell); index++) {
+            let lamp = many_lamps[lamp_of_cell(cell, index, chance)];
+            one_way += lamp_in_air(lamp, place, camera, width) * select(1.0, counts_for(cell), index >= ALWAYS);
+        }
     }
     return view.fog.rgb * (around + one_way * TO_EACH_SIDE);
 }
