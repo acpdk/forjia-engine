@@ -4,12 +4,14 @@ use std::io;
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
-    Sky, Sprite, Sun, Text,
+    Sky, Smoke, Sprite, Sun, Text,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::Serialize;
+
+use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 
 /// Most events a game keeps; the oldest are forgotten first.
 pub const MAX_EVENTS: usize = 10_000;
@@ -45,6 +47,9 @@ pub struct World<S> {
     events: VecDeque<Event>,
     events_total: u64,
     events_hash: u64,
+    /// A game without smoke has the hash that it had before there was any.
+    #[serde(skip_serializing_if = "Smokes::is_empty")]
+    smokes: Smokes,
 }
 
 /// One entity during the game.
@@ -79,6 +84,9 @@ pub struct Body {
     pub lamp: Option<Lamp>,
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
+    /// The smoke that comes out of it. To start it, give it the tick of the world.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smoke: Option<Smoke>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
     /// Radians per second around each axis; like `velocity`, only for physics.
@@ -123,6 +131,7 @@ impl<S: Serialize> World<S> {
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
+            smokes: Smokes::default(),
         }
     }
 
@@ -162,11 +171,39 @@ impl<S: Serialize> World<S> {
         self.physics.as_ref()?.cast_ray(ray, &ignored)
     }
 
-    /// Ends the tick: the physics move everything.
+    /// The share of what is at `to` that is seen from `from` through the smoke, from 0 to 1. It knows
+    /// nothing of walls: for those there is [`cast_ray`](Self::cast_ray).
+    pub fn seen_through_smoke(&self, from: Vec3, to: Vec3) -> f32 {
+        self.smokes.seen_through((from, to), &self.bodies)
+    }
+
+    /// How thick the smoke is at a point: 0 without any, and 1 deep inside it.
+    pub fn smoke_at(&self, point: Vec3) -> f32 {
+        self.smokes.at(point, &self.bodies)
+    }
+
+    /// Opens a hole in the smoke, for a shot or an explosion. It goes through walls: end it where
+    /// [`cast_ray`](Self::cast_ray) says that the shot does.
+    pub fn pierce_smoke(&mut self, hole: SmokeHole) {
+        self.smokes.pierce(hole);
+    }
+
+    /// The smoke of each entity, to draw it.
+    pub fn smoke_clouds(&self) -> impl Iterator<Item = SmokeCloud> {
+        self.smokes.pictures(&self.bodies)
+    }
+
+    /// The holes in the smoke, as large as they are now.
+    pub fn smoke_holes(&self) -> impl Iterator<Item = SmokeHole> {
+        self.smokes.holes()
+    }
+
+    /// Ends the tick: the physics move everything, and then the smoke.
     pub(crate) fn advance(&mut self, seconds: f32) {
         if let Some(physics) = &mut self.physics {
             physics.step(seconds, &mut solids_of(&mut self.bodies));
         }
+        self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
         self.tick = self.tick.saturating_add(1);
     }
 
@@ -267,6 +304,7 @@ impl Default for Body {
             label: None,
             lamp: None,
             room: false,
+            smoke: None,
             physics: None,
         }
     }
@@ -290,6 +328,7 @@ impl From<&Entity> for Body {
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
             room: entity.room,
+            smoke: entity.smoke.clone(),
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
@@ -366,6 +405,7 @@ mod tests {
                 label: None,
                 lamp: None,
                 room: false,
+                smoke: None,
                 physics: None,
             };
             Body::from(&entity).rotation * point

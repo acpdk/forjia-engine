@@ -1,4 +1,5 @@
 use std::hash::{DefaultHasher, Hash};
+use std::ops::Range;
 
 use forja_schema::{Camera, LabelPlace};
 use glam::camera::rh::view;
@@ -10,6 +11,7 @@ use crate::frame::{PlacedLabel, to_bytes};
 use crate::grid::Grid;
 use crate::letters::{Letters, OUTLINE, Square};
 use crate::sight::{Ball, Sight, mark_of};
+use crate::smoke::may_hide;
 use crate::view::{Stage, Views};
 
 const NUMBERS: usize = 19;
@@ -28,6 +30,8 @@ pub(crate) struct Labels {
 pub(crate) struct Prepared {
     places: wgpu::Buffer,
     count: u32,
+    /// How many of them, the first, are drawn before the smoke that fills rooms.
+    behind: u32,
     /// The pictures of the letters. Nothing when there are none to draw.
     pictures: Option<wgpu::BindGroup>,
     /// The ball around each one that is painted on a thing, and a number that changes with it.
@@ -114,14 +118,17 @@ impl Labels {
         let (eye, target) = (Vec3::from(camera.position), Vec3::from(camera.target));
         let turn = view::look_at_mat4(eye, target, Vec3::Y);
         let axes = [turn.row(0).truncate(), -turn.row(1).truncate()];
-        let mut labels: Vec<&PlacedLabel> = frame.labels.iter().collect();
-        labels.sort_by(|a, b| {
+        let labels = frame.labels.iter();
+        let mut labels: Vec<(bool, &PlacedLabel)> =
+            labels.map(|it| (!may_hide(frame, it.item.position.into()), it)).collect();
+        labels.sort_by(|(a, one), (b, other)| {
             let away = |it: &PlacedLabel| frame.distance(it.item.position);
-            away(b).total_cmp(&away(a))
+            a.cmp(b).then(away(other).total_cmp(&away(one)))
         });
         let mut numbers = Vec::new();
+        let mut behind = 0;
         let mut painted = Vec::new();
-        for placed in labels {
+        for (is_clear, placed) in labels {
             let sheet = Sheet::new(placed, axes);
             let squares = letters.lay(&placed.label.font, &placed.label.text, sheet.shares);
             let added = sheet.lay(placed, &squares, (grid, keeps_pixels));
@@ -130,13 +137,17 @@ impl Labels {
                 painted.extend(ball_around(&added).map(|ball| (ball, mark_of(bytes))));
             }
             numbers.extend(added);
+            if !is_clear {
+                behind = numbers.len();
+            }
         }
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("labels"),
             contents: &to_bytes(&numbers),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let count = u32::try_from(numbers.len() / NUMBERS).unwrap_or(u32::MAX);
+        let [count, behind] =
+            [numbers.len(), behind].map(|it| u32::try_from(it / NUMBERS).unwrap_or(u32::MAX));
         let view = letters.view().filter(|_| count > 0);
         let pictures = view.map(|view| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -148,25 +159,35 @@ impl Labels {
                 }],
             })
         });
-        Prepared { places, count, pictures, painted }
+        Prepared { places, count, behind, pictures, painted }
     }
 
-    /// The first group of bindings is already there. Letters cast no shadow.
+    /// Draws some of them, or [`Prepared::all`]. The first group of bindings is already there.
+    /// Letters cast no shadow.
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
-        Prepared { places, count, pictures, .. }: &Prepared,
+        (Prepared { places, pictures, .. }, some): (&Prepared, Range<u32>),
     ) {
-        let Some(pictures) = pictures else { return };
+        let Some(pictures) = pictures.as_ref().filter(|_| !some.is_empty()) else { return };
         pass.set_pipeline(if stage == Stage::Room { &self.room } else { &self.picture });
         pass.set_bind_group(1, pictures, &[]);
         pass.set_vertex_buffer(0, places.slice(..));
-        pass.draw(0..4, 0..*count);
+        pass.draw(0..4, some);
     }
 }
 
 impl Prepared {
+    pub(crate) fn all(&self) -> Range<u32> {
+        0..self.count
+    }
+
+    /// Those that some smoke may hide, and those before all of it.
+    pub(crate) fn around_smoke(&self) -> [Range<u32>; 2] {
+        [0..self.behind, self.behind..self.count]
+    }
+
     /// Adds to `hasher` what a room sees of them.
     pub(crate) fn mark(&self, sight: &Sight, hasher: &mut DefaultHasher) {
         for (_, mark) in self.painted.iter().filter(|(ball, _)| sight.sees(*ball)) {

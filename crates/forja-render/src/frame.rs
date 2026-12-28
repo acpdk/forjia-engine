@@ -35,6 +35,10 @@ pub struct Frame {
     pub rooms: Vec<Item>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
+    /// The smoke that fills rooms.
+    pub smokes: Vec<PlacedSmoke>,
+    /// The holes in it. Only the last [`MAX_PICTURE_HOLES`] are seen.
+    pub smoke_holes: Vec<PlacedHole>,
     /// The letters on things or above them.
     pub labels: Vec<PlacedLabel>,
     /// The letters over the picture, from the lowest to the one on top.
@@ -90,6 +94,40 @@ pub struct PlacedEffect {
     pub item: Item,
     /// Makes the same effect look different in each place.
     pub seed: u64,
+}
+
+/// Most holes in the smoke that one picture shows.
+pub const MAX_PICTURE_HOLES: usize = 64;
+
+/// Smoke to draw, as a block of places that do not turn.
+#[derive(Clone, Debug)]
+pub struct PlacedSmoke {
+    /// The lowest corner of the block, in metres.
+    pub corner: [f32; 3],
+    /// Metres of a side of each place.
+    pub side: f32,
+    /// How many places there are along x, y and z.
+    pub size: [u32; 3],
+    /// How full each one is, from 0 to 255, first along x, then y and then z. Nothing is drawn if
+    /// there are more or less than `size` says.
+    pub amounts: Vec<u8>,
+    /// Multiplies the amounts: less than 1 while it fades.
+    pub strength: f32,
+    /// Metres of it behind which almost nothing is seen.
+    pub visibility: f32,
+    /// Linear RGB.
+    pub color: [f32; 3],
+}
+
+/// A hole in the smoke, around a line.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacedHole {
+    /// Where it starts.
+    pub from: [f32; 3],
+    /// Where it ends.
+    pub to: [f32; 3],
+    /// Metres from the line to its edge.
+    pub radius: f32,
 }
 
 /// A model to draw, as large as fits in the size of an item without changing its proportions. One
@@ -149,6 +187,8 @@ impl Frame {
             lamps: Vec::new(),
             rooms: Vec::new(),
             effects: Vec::new(),
+            smokes: Vec::new(),
+            smoke_holes: Vec::new(),
             labels: Vec::new(),
             texts: Vec::new(),
             tick: 0,
