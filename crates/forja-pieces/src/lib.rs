@@ -10,7 +10,7 @@
 
 mod cell;
 
-use forja_schema::{MIN_SOLID_SIZE, Shape};
+use forja_schema::{MAX_PIECES, MIN_SOLID_SIZE, Shape};
 use glam::Vec3;
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
@@ -39,7 +39,7 @@ pub struct Cut {
     pub size: Vec3,
     /// Whether every cut goes along z, for what only moves in x and y.
     pub is_flat: bool,
-    /// How many pieces to make.
+    /// How many pieces to make, up to [`MAX_PIECES`].
     pub pieces: u32,
     /// Changes where the cuts are.
     pub seed: u32,
@@ -61,11 +61,6 @@ pub struct Piece {
 }
 
 impl Piece {
-    /// Its shape, measured from the centre of what broke; see [`Cut::cell`].
-    pub fn cell(&self) -> Option<Cell> {
-        self.cut.cell(self.number)
-    }
-
     /// How large it is drawn, from 0 to 1: it shrinks before it is removed.
     pub fn scale(&self) -> f32 {
         /// Seconds that it takes.
@@ -75,15 +70,25 @@ impl Piece {
 }
 
 impl Cut {
-    /// The piece `number`, measured from the centre of the whole. Nothing when there is no such
-    /// piece or it is smaller than anything that collides.
-    pub fn cell(&self, number: u32) -> Option<Cell> {
+    /// Every piece by its number, measured from the centre of the whole. Nothing in the place of one
+    /// that is smaller than anything that collides.
+    pub fn cells(&self) -> Vec<Option<Cell>> {
         let points = self.points();
-        let own = *points.get(number as usize)?;
+        points.iter().map(|own| self.around(*own, &points)).collect()
+    }
+
+    /// What is nearer to `own` than to the other points.
+    fn around(&self, own: Vec3, points: &[Vec3]) -> Option<Cell> {
         let mut cell = Cell::cuboid(self.size, self.shape == Shape::Box);
-        for other in points.iter().filter(|other| **other != own) {
-            let normal = (other - own).normalize();
-            cell.cut(normal, normal.dot(own.midpoint(*other)), false);
+        let mut others: Vec<_> = points.iter().map(|it| (own.distance(*it), *it)).collect();
+        others.retain(|(_, other)| *other != own);
+        others.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (gap, other) in others {
+            if gap / 2.0 > cell.farthest_from(own) {
+                break;
+            }
+            let normal = (other - own) / gap;
+            cell.cut(normal, normal.dot(own.midpoint(other)), false);
         }
         if self.shape != Shape::Box {
             for direction in round_directions() {
@@ -138,7 +143,7 @@ impl Cut {
         let mut points: Vec<Vec3> = Vec::new();
         let hit = self.hit.filter(|it| it.is_finite()).map(|it| self.nearest_inside(it));
         let finest = self.size.length() / FINER;
-        for _ in 0..self.pieces {
+        for _ in 0..self.pieces.min(MAX_PIECES) {
             let mut best = (f32::NEG_INFINITY, Vec3::ZERO);
             for _ in 0..TRIES {
                 let mut point = self.point_inside(&mut random);
@@ -148,8 +153,8 @@ impl Cut {
                     point = hit + (point - hit) * share(&mut random);
                     needs = finest + hit.distance(point);
                 }
-                let gaps = points.iter().map(|it| it.distance(point));
-                let gap = gaps.fold(f32::INFINITY, f32::min) / needs;
+                let gaps = points.iter().map(|it| it.distance_squared(point));
+                let gap = gaps.fold(f32::INFINITY, f32::min) / (needs * needs);
                 if gap > best.0 {
                     best = (gap, point);
                 }
@@ -204,7 +209,7 @@ mod tests {
     }
 
     fn cells(cut: &Cut) -> Vec<Cell> {
-        (0..cut.pieces).filter_map(|number| cut.cell(number)).collect()
+        cut.cells().into_iter().flatten().collect()
     }
 
     const SHAPES: [(Shape, [f32; 3]); 5] = [
@@ -282,14 +287,19 @@ mod tests {
     #[test]
     fn dust_is_left_out() {
         assert!(cells(&cut(Shape::Box, [0.01, 0.01, 0.01], 64, 1)).is_empty());
-        assert_eq!(cut(Shape::Box, [1.0; 3], 2, 1).cell(2), None);
+    }
+
+    #[test]
+    fn a_number_from_a_damaged_file_does_not_take_all_the_memory() {
+        let cut = cut(Shape::Box, [1.0; 3], u32::MAX, 1);
+        assert_eq!(cut.cells().len(), MAX_PIECES as usize);
     }
 
     #[test]
     fn the_same_numbers_give_the_same_bits_on_every_system() {
-        let cell = cut(Shape::Ball, [2.0; 3], 12, 7).cell(3).unwrap();
+        let cell = cut(Shape::Ball, [2.0; 3], 12, 7).cells()[3].clone().unwrap();
         let bits = cell.middle().unwrap().to_array().map(f32::to_bits);
-        assert_eq!(bits, [0x3f04_7702, 0x3dd0_dcd3, 0x3f0a_2163], "{bits:x?}");
+        assert_eq!(bits, [0x3f04_7702, 0x3dd0_dcd0, 0x3f0a_2163], "{bits:x?}");
     }
 
     #[test]

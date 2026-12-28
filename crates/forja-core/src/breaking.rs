@@ -1,5 +1,5 @@
 use forja_physics::{Hit, Physics};
-use forja_pieces::{Cut, Piece};
+use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, MIN_SOLID_SIZE, Motion};
 use glam::Vec3;
 use rand_core::Rng;
@@ -63,12 +63,16 @@ impl<S: Serialize> World<S> {
             is_flat: self.physics.as_ref().is_some_and(Physics::is_flat),
             pieces: breaks.pieces,
             seed: self.random.next_u32(),
-            hit: point.map(|point| whole.rotation.conjugate() * (point - whole.position)),
+            hit: point
+                .filter(|it| it.is_finite())
+                .map(|point| whole.rotation.conjugate() * (point - whole.position)),
         };
         let mut ids = Vec::new();
-        for number in 0..cut.pieces {
+        for (number, cell) in (0..).zip(cut.cells()) {
             let piece = Piece { cut, number, seconds_left: breaks.lasts };
-            let Some(body) = piece_of(&whole, piece, hit) else { continue };
+            let Some(body) = cell.and_then(|it| piece_of(&whole, piece, &it, hit)) else {
+                continue;
+            };
             // The rules may have an entity with that name, or give a new one the name of the whole.
             let mut names = (number..).map(|number| format!("{id}-piece-{number}"));
             let Some(name) = names.find(|name| !self.bodies.contains_key(name)) else { continue };
@@ -84,8 +88,7 @@ fn is_free(body: &Body) -> bool {
     body.physics.as_ref().is_some_and(|it| it.motion == Motion::Dynamic)
 }
 
-fn piece_of(whole: &Body, piece: Piece, hit: Option<&Hit>) -> Option<Body> {
-    let cell = piece.cell()?;
+fn piece_of(whole: &Body, piece: Piece, cell: &Cell, hit: Option<&Hit>) -> Option<Body> {
     let [low, high] = cell.bounds()?;
     let offset = whole.rotation * cell.middle()?;
     let position = whole.position + offset;

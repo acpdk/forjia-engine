@@ -47,6 +47,9 @@ impl Cell {
         }
         let mut edge = Vec::new();
         for face in &mut self.faces {
+            if face.corners.iter().all(|it| out(*it) <= same) {
+                continue;
+            }
             let mut kept = Vec::new();
             let next = face.corners.iter().cycle().skip(1);
             for (a, b) in face.corners.iter().zip(next) {
@@ -78,6 +81,11 @@ impl Cell {
         if corners.len() > 2 {
             self.faces.push(Face { normal, corners, is_outside });
         }
+    }
+
+    /// The distance to its farthest corner.
+    pub(crate) fn farthest_from(&self, point: Vec3) -> f32 {
+        self.corners().map(|it| it.distance_squared(point)).fold(0.0, f32::max).sqrt()
     }
 
     /// Every corner of every face.

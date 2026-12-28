@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use forja_pieces::{Cut, Piece};
+use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
 use glam::{Quat, Vec3};
 
@@ -27,6 +27,8 @@ pub(crate) struct Engine {
     names: BTreeMap<u32, String>,
     tiles: AllTiles,
     began_touching: Vec<(String, String)>,
+    /// The pieces of what broke last, which come one after another.
+    cells: Option<(Cut, Vec<Option<Cell>>)>,
 }
 
 /// Rapier lets nothing go faster, in metres per second.
@@ -60,6 +62,7 @@ impl Engine {
             names: BTreeMap::new(),
             tiles: AllTiles::default(),
             began_touching: Vec::new(),
+            cells: None,
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
@@ -262,7 +265,7 @@ impl Engine {
             Some(tiles) => tiles_collider(tiles, solid.size),
             None => solid
                 .piece
-                .and_then(piece_collider)
+                .and_then(|piece| piece_collider(self.cell_of(piece)?))
                 .unwrap_or_else(|| collider(solid.shape, solid.size)),
         };
         let collider = collider
@@ -292,6 +295,14 @@ impl Engine {
             settings: settings.clone(),
         };
         self.members.insert(solid.id.to_string(), member);
+    }
+
+    fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
+        if self.cells.as_ref().is_none_or(|(cut, _)| *cut != piece.cut) {
+            self.cells = Some((piece.cut, piece.cut.cells()));
+        }
+        let (_, cells) = self.cells.as_ref()?;
+        cells.get(piece.number as usize)?.as_ref()
     }
 
     fn report(&self, solid: &mut Solid) {

@@ -124,10 +124,9 @@ fn key_of(cut: &Cut) -> u64 {
 fn mesh_of(cut: &Cut) -> (Mesh, Vec<Vec3>) {
     let mut mesh = Mesh { material: Material::default(), ..Mesh::default() };
     let mut middles = Vec::new();
-    for number in 0..cut.pieces {
-        let cell = cut.cell(number).unwrap_or_default();
+    for (bone, cell) in (0..).zip(cut.cells()) {
+        let cell = cell.unwrap_or_default();
         middles.push(cell.middle().unwrap_or_default());
-        let bone = u16::try_from(number).unwrap_or(u16::MAX);
         for face in &cell.faces {
             for position in face.triangles().flatten() {
                 mesh.indices.push(u32::try_from(mesh.vertices.len()).unwrap_or(u32::MAX));

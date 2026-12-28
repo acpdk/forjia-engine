@@ -1,7 +1,7 @@
 //! What breaks on a picture. Needs a graphics driver, such as Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_pieces::{Cut, Piece};
+use forja_pieces::{Cell, Cut, Piece};
 use forja_render::{Art, Frame, Image, Item, PlacedPiece, Renderer};
 use forja_schema::{Camera, Look, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
@@ -27,15 +27,15 @@ fn whole(cut: Cut, middle: Vec3) -> Item {
 
 /// Every piece where it was before breaking, but further from `middle` by the share `apart`.
 fn pieces(cut: Cut, middle: Vec3, apart: f32) -> Vec<PlacedPiece> {
-    let place = |number| {
-        let cell = cut.cell(number)?;
+    let place = |(number, cell): (u32, Option<Cell>)| {
+        let cell = cell?;
         let [low, high] = cell.bounds()?;
         let position = middle + TURN * cell.middle()? * (1.0 + apart);
         let (position, size) = (position.into(), (high - low).into());
         let item = Item { id: u64::from(number), position, size, ..whole(cut, middle) };
         Some(PlacedPiece { piece: Piece { cut, number, seconds_left: None }, item })
     };
-    (0..cut.pieces).filter_map(place).collect()
+    (0..).zip(cut.cells()).filter_map(place).collect()
 }
 
 /// A floor under a sun with shadows.

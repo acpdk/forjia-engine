@@ -4,7 +4,7 @@
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod engine;
 
-use forja_pieces::Piece;
+use forja_pieces::Cell;
 use forja_schema::Shape;
 use glam::{Quat, Vec3};
 use rapier::{AngVector, ColliderBuilder, Rotation, Vector};
@@ -57,8 +57,7 @@ fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {
 }
 
 /// Around the corners of a piece, measured from its centre.
-fn piece_collider(piece: &Piece) -> Option<ColliderBuilder> {
-    let cell = piece.cell()?;
+fn piece_collider(cell: &Cell) -> Option<ColliderBuilder> {
     let middle = cell.middle()?;
     let points: Vec<Vector> = cell.points().iter().map(|it| vector(*it - middle)).collect();
     ColliderBuilder::convex_hull(&points)

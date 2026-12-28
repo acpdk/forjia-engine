@@ -437,6 +437,31 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
 cargo run --release -p lift -- play games/lift/scenes/full.json --bindings games/lift/bindings.json
 ```
 
+### Things that break
+
+A box, a ball or a capsule with `breaks` breaks into pieces that fall, roll and pile up:
+
+```json
+{"id": "window", "position": [0, 2, 0], "size": [0.05, 2, 2], "color": [0.6, 0.8, 0.9],
+ "physics": {"motion": "fixed"},
+ "breaks": {"pieces": 24, "hit_speed": 3, "lasts": 10}}
+```
+
+- It breaks by itself when a hit is as strong as `hit_speed`, in metres per second: about how fast it
+  has to hit the floor. What falls from a height of `h` metres hits at the square root of `19.6 * h`:
+  3 is half a metre and 6 is almost two. A light thing hits a heavy one with less. Without
+  `hit_speed`, only the rules break it.
+- The rules break it with `world.break_apart("window", Some(point))`, for a shot or an explosion, and
+  get the ids of the pieces. Pieces are smaller near `point`.
+- The thing is removed with the event `broke`, which `run` shows and a [sound](#sound) can follow.
+- Each piece is a dynamic entity, such as `window-piece-0`, that goes on with the movement of the whole.
+  In the rules, `body.piece` tells which one it is. It has no tags or values and does not break again.
+- `lasts` is the seconds until the pieces are removed; they shrink in the last half second. Without it
+  they stay.
+- The same game always breaks in the same way, on every system. In 2D, the cuts go along z.
+- Limits: 64 pieces for each thing, 12 unless it says otherwise, and 10,000 in a scene. What is larger
+  than a dynamic entity can be does not break, nor do [models](#models-and-textures), sprites and maps yet.
+
 ## Sound
 
 `sounds.json` says which files are heard when the rules report an event, and which music repeats;
@@ -514,6 +539,7 @@ phone has been tried (E31).
 | `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
+| `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |

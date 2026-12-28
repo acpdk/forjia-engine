@@ -27,7 +27,8 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between
 Rust versions. It finds differences; it is not for security. Also the limiter of the mix (20 lines),
-because Kira only has a compressor, which lets peaks through.
+because Kira only has a compressor, which lets peaks through. And the cuts of what breaks
+(`forja-pieces`), so that they have the same bits on every system.
 
 ## Licences of what a game ships
 
