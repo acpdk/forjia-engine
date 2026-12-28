@@ -214,7 +214,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     var mirror = reflect(-eye, normal);
     mirror.y = select(max(mirror.y, 0.01), min(mirror.y, -0.01), is_under);
     let near = reflected(in.world, mirror, roughness);
-    let far = select(view.ambient.rgb, sky_from(mirror, roughness), view.ambient.w > 0);
+    let far = mirrored_sky(in.world, mirror, roughness);
     // Seen from its side, waves make reflections long but not wide.
     let found = found_in_picture(in.clip, in.world, away, normal, mirror, roughness, to_eye);
     let deep_color = water.color.rgb * light_around(in.world, vec3f(0, 1, 0));

@@ -41,7 +41,7 @@ type Wave = [f32; 4];
 impl WaterPainter {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let source = concat!(
-            include_str!("trace.wgsl"),
+            include_str!("picture_rays.wgsl"),
             include_str!("noise.wgsl"),
             include_str!("water.wgsl")
         );

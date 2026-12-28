@@ -40,7 +40,7 @@ fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let ray = reflect(-toward_eye, surface.xyz);
     let found = found_in_picture(pixel, place, metres_away(start.z), surface.xyz, ray, surface.w, 1);
     let near = reflected(place, ray, surface.w);
-    let far = select(view.ambient.rgb, sky_from(ray, surface.w), view.ambient.w > 0);
+    let far = mirrored_sky(place, ray, surface.w);
     let known = near.rgb + far * (1 - near.a);
     return vec4f(max(own.rgb + (found.rgb - known) * share * found.a * counts, vec3f(0)), own.a);
 }

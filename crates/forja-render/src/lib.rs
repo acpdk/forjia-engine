@@ -50,10 +50,12 @@ mod sprites;
 mod squeeze;
 mod steady;
 mod texts;
+mod things;
 mod view;
 mod volume;
 mod water;
 mod window;
+mod world;
 
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
