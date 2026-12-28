@@ -194,19 +194,20 @@ def watch(fingers, phone, folder):
 
 def play(phone, package, folder):
     """What went wrong, or nothing."""
-    answer, errors = folder / "answer.json", folder / "errors.txt"
+    # What the game writes goes to a file of the phone: `simctl launch --console` ends with nothing
+    # written when the game does.
+    home = Path(json.loads(simctl("list", "devices", "-j", phone))["devices"].popitem()[1][0]["dataPath"], "tmp")
+    answer, errors = home / "answer.json", home / "errors.txt"
+    for old in (answer, errors):
+        old.unlink(missing_ok=True)
     fingers = Fingers(phone, make_fingers(package, folder))
-    game = None
     problem = "the game was not tried until the end"
     try:
         if not fingers.wait_for("ready", SECONDS_TO_PLAY):
             return "the test that moves the finger did not start"
-        with answer.open("w") as output, errors.open("w") as error_output:
-            command = ["xcrun", "simctl", "launch", "--console", phone, GAME]
-            game = subprocess.Popen(command, stdout=output, stderr=error_output)
+        simctl("launch", f"--stdout={answer}", f"--stderr={errors}", phone, GAME)
         drawn = watch(fingers, phone, folder)
-        # `simctl` writes a line before what the game does.
-        text = answer.read_text().partition("\n")[2].strip()
+        text = answer.read_text() if answer.exists() else ""
         print(text, drawn)
         problem = problem_of(json.loads(text) if text else None)
         if not problem and min(drawn.values()) < ENOUGH_PICTURES:
@@ -214,12 +215,10 @@ def play(phone, package, folder):
         return problem
     finally:
         fingers.process.kill()
-        if game:
-            game.kill()
         import os  # TRY
-        print("GAME ENDED", game and game.poll(), flush=True)  # TRY
-        for words in ("exit", "terminat", "watchdog", "crash", "kill", "assert"):  # TRY
-            os.system(f"echo ==== {words}; xcrun simctl spawn {phone} log show --last 15m --style compact --predicate '(process == \"minimal\" OR eventMessage CONTAINS \"engine.forja.minimal\") AND eventMessage CONTAINS[c] \"{words}\"' | cut -c1-400 | head -n 25")  # TRY
+        os.system(f"find ~/Library/Developer/CoreSimulator/Devices/{phone} -name answer.json -o -name errors.txt; ls -la '{home}'")  # TRY
+        for words in ("eventMessage CONTAINS \"exited with context\"", "eventMessage CONTAINS \"termination reported\"", "process == \"minimal\" AND (messageType == error OR messageType == fault)", "process == \"ReportCrash\""):  # TRY
+            os.system(f"echo '==== {words}'; xcrun simctl spawn {phone} log show --last 15m --style compact --predicate '{words}' | grep -v 'spelling' | cut -c1-500 | tail -n 40")  # TRY
         os.system("find ~/Library/Logs/DiagnosticReports ~/Library/Developer/CoreSimulator -name '*.ips' | head; find ~/Library/Logs/DiagnosticReports -name 'minimal*' -exec head -c 9000 {} ';'")  # TRY
         if problem:
             print("".join(fingers.lines[-150:]))
