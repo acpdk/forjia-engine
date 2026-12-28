@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use forja_physics::Physics;
-use forja_schema::{Diagnostic, FORMAT_VERSION, MAX_FILE_BYTES, Scene, parse_save};
+use forja_schema::{Diagnostic, FORMAT_VERSION, MAX_FILE_BYTES, parse_save};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::World;
+use crate::levels::unknown_level;
 use crate::world::solids_of;
+use crate::{Levels, World};
 
 /// Far more than any game lasts, and far from where the count of ticks would stop.
 const MAX_SAVED_TICK: u64 = 1 << 53;
@@ -59,8 +60,8 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         Ok(text)
     }
 
-    /// The game that [`World::save`] wrote, in the `scene` it was played in.
-    pub(crate) fn resume(text: &str, scene: &Scene) -> Result<Self, Vec<Diagnostic>> {
+    /// The game that [`World::save`] wrote, in the `levels` it was played in.
+    pub(crate) fn resume(text: &str, levels: &Levels) -> Result<Self, Vec<Diagnostic>> {
         let Read { format, began_touching, touching, mut world } = parse_save(text)?;
         if format != FORMAT_VERSION {
             return Err(vec![Diagnostic::new(
@@ -78,6 +79,9 @@ impl<S: Serialize + DeserializeOwned> World<S> {
                 "Save the game again: the file is damaged.",
             )]);
         }
+        let level = world.level();
+        let scene = levels.scene_of(level);
+        let scene = scene.ok_or_else(|| vec![unknown_level(level.unwrap_or_default())])?;
         world.physics = scene.physics.as_ref().map(|settings| {
             // Finding what touches may change the last bit of a place, which is already right.
             let mut bodies = world.bodies.clone();

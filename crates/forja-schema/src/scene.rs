@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::effects::MAX_EFFECTS;
+use crate::levels::MAX_LEVELS;
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::text::{MAX_FONTS, MAX_TEXTS};
@@ -121,6 +122,11 @@ pub struct Scene {
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
+    /// The levels that the rules can go to from this one: names of `.json` scenes beside it, such as
+    /// `cave` for `cave.json`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[schemars(extend("maxItems" = MAX_LEVELS))]
+    pub levels: BTreeSet<String>,
     /// Everything in the level; each `id` is unique.
     #[schemars(length(max = MAX_ENTITIES))]
     pub entities: Vec<Entity>,
@@ -319,6 +325,7 @@ impl Scene {
         self.check_texts(&mut found);
         self.check_physics(&mut found);
         self.check_smoke(&mut found);
+        self.check_levels(&mut found);
         found
     }
 }

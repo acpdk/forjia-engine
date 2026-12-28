@@ -28,6 +28,7 @@ pub(crate) fn describe<S: Serialize>(
     Ok(json!({
         "status": status,
         "tick": world.tick(),
+        "level": world.level(),
         "hash": format!("{hash:016x}"),
         "state": state,
         "forces": forces,

@@ -1,7 +1,12 @@
 //! The game in a real window. `scripts/ci.sh` runs it on a virtual screen, with `xdotool` as the
 //! player.
 #![cfg(target_os = "linux")]
-#![allow(clippy::disallowed_methods, clippy::disallowed_types, clippy::unwrap_used)]
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::indexing_slicing,
+    clippy::unwrap_used
+)]
 
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -14,16 +19,13 @@ const HALF_A_SECOND: Duration = Duration::from_millis(500);
 
 /// `speakers` is `dummy` for ones that only keep time, or a name that does not exist for none.
 fn play(speakers: &str, extra: &[&str]) -> Child {
+    play_scene("scenes/arena.json", speakers, extra)
+}
+
+fn play_scene(scene: &str, speakers: &str, extra: &[&str]) -> Child {
     let game = Command::new(env!("CARGO_BIN_EXE_minimal"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args([
-            "play",
-            "scenes/arena.json",
-            "--bindings",
-            "bindings.json",
-            "--sounds",
-            "sounds.json",
-        ])
+        .args(["play", scene, "--bindings", "bindings.json", "--sounds", "sounds.json"])
         .args(["--width", "320", "--height", "180"])
         .args(extra)
         .env("SDL_VIDEO_DRIVER", "x11")
@@ -86,4 +88,34 @@ fn a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal() {
     let asked = Command::new("kill").args(["-TERM", &game.id().to_string()]).status().unwrap();
     assert!(asked.success());
     assert_eq!(answer_of(game)["data"]["status"], "playing");
+
+    goes_to_another_level();
+}
+
+/// The first coin is the last one of a level that leads to the arena.
+fn goes_to_another_level() {
+    let folder = std::env::temp_dir().join(format!("forja-window-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("models")).unwrap();
+    let scenes = concat!(env!("CARGO_MANIFEST_DIR"), "/scenes");
+    for file in ["arena.json", "models/coin.glb"] {
+        std::fs::copy(format!("{scenes}/{file}"), folder.join(file)).unwrap();
+    }
+    let arena = std::fs::read(folder.join("arena.json")).unwrap();
+    let mut start: Value = serde_json::from_slice(&arena).unwrap();
+    start["levels"] = serde_json::json!(["arena"]);
+    start["models"] = serde_json::json!({});
+    let entities = start["entities"].as_array_mut().unwrap();
+    entities.truncate(4);
+    entities[3]["model"] = Value::Null;
+    let path = folder.join("start.json");
+    std::fs::write(&path, start.to_string()).unwrap();
+
+    let game = play_scene(path.to_str().unwrap(), "dummy", &["--ticks", "480"]);
+    xdotool(&["keydown", "d"]);
+    thread::sleep(4 * HALF_A_SECOND);
+    xdotool(&["keyup", "d"]);
+    let answer = answer_of(game);
+    assert_eq!(answer["data"]["level"], "arena", "{answer}");
+    assert_eq!(answer["data"]["events"][1]["kind"], "level_entered");
+    std::fs::remove_dir_all(&folder).unwrap();
 }

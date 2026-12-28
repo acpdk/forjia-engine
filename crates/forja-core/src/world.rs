@@ -50,6 +50,12 @@ pub struct World<S> {
     events: VecDeque<Event>,
     events_total: u64,
     events_hash: u64,
+    /// Nothing until the rules enter another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<String>,
+    /// The level that the rules entered in this tick.
+    #[serde(skip)]
+    pub(crate) entering: Option<String>,
     /// A game without smoke has the hash that it had before there was any.
     #[serde(default, skip_serializing_if = "Smokes::is_empty")]
     smokes: Smokes,
@@ -145,8 +151,55 @@ impl<S: Serialize> World<S> {
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
+            level: None,
+            entering: None,
             smokes: Smokes::default(),
         }
+    }
+
+    /// Goes to another level when this tick ends, instead of what the physics would do in it. `level`
+    /// is one of `levels` of the scene. Everything is then as in the new scene, except the game's own
+    /// state, the count of ticks, the random sequence and the events. [`Game::enter`](crate::Game::enter)
+    /// may bring more.
+    pub fn enter(&mut self, level: &str) {
+        self.entering = Some(level.to_string());
+    }
+
+    /// The level entered last with [`enter`](Self::enter); nothing in the scene where the game started.
+    pub fn level(&self) -> Option<&str> {
+        self.level.as_deref()
+    }
+
+    /// Puts the scene of `level` in the place of this one, and gives back the entities that were there.
+    pub(crate) fn change_level(&mut self, level: String, scene: &Scene) -> BTreeMap<String, Body> {
+        // Every field is named, so that a new one cannot be forgotten.
+        let World {
+            bodies,
+            camera,
+            background,
+            sun,
+            sky,
+            fog,
+            look,
+            texts,
+            physics,
+            smokes,
+            state: (),
+            tick: _,
+            random: _,
+            events: _,
+            events_total: _,
+            events_hash: _,
+            level: _,
+            entering: _,
+        } = World::new(scene, ());
+        (self.camera, self.background, self.sun) = (camera, background, sun);
+        (self.sky, self.fog, self.look, self.texts) = (sky, fog, look, texts);
+        (self.physics, self.smokes, self.level) = (physics, smokes, Some(level));
+        let before = std::mem::replace(&mut self.bodies, bodies);
+        let start = self.tick.saturating_add(1);
+        self.bodies.values_mut().for_each(|body| body.start_at(start));
+        before
     }
 
     /// Ids of the entities with `tag`, in order.
@@ -218,6 +271,10 @@ impl<S: Serialize> World<S> {
             physics.step(seconds, &mut solids_of(&mut self.bodies));
         }
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
+        self.end_tick();
+    }
+
+    pub(crate) fn end_tick(&mut self) {
         self.tick = self.tick.saturating_add(1);
     }
 
@@ -322,6 +379,21 @@ impl Default for Body {
             room: false,
             smoke: None,
             physics: None,
+        }
+    }
+}
+
+impl Body {
+    /// Counts what its scene says that starts at a tick from `tick`, when the level is entered.
+    fn start_at(&mut self, tick: u64) {
+        let starts = [
+            self.animation.as_mut().map(|it| &mut it.start),
+            self.sprite.as_mut().map(|it| &mut it.start),
+            self.emitter.as_mut().map(|it| &mut it.start),
+            self.smoke.as_mut().map(|it| &mut it.start),
+        ];
+        for start in starts.into_iter().flatten() {
+            *start = start.saturating_add(tick);
         }
     }
 }

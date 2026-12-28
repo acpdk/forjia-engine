@@ -26,14 +26,14 @@ pub(crate) fn listen<G: Game>(
     out: &Path,
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "wav")?;
-    let (scene, inputs) = files.read(game)?;
+    let (levels, inputs) = files.read(game)?;
     if inputs.ticks > MAX_SECONDS.saturating_mul(G::TICKS_PER_SECOND.into()) {
         let summary = format!("the input log lasts more than {MAX_SECONDS} seconds");
         return Err(Envelope::bad_input(summary, Value::Null)
             .with_next("Use a shorter input log that has the sounds to check."));
     }
     let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds)?, Volumes::default());
-    let mut replay = files.from.replay(game, &scene, &inputs)?;
+    let mut replay = files.from.replay(game, &levels, &inputs)?;
     let first_tick = replay.world().tick();
     let mut samples = Vec::new();
     let (mut silent_events, mut silent_loops) = (BTreeSet::new(), BTreeSet::new());
