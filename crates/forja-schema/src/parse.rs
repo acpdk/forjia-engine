@@ -499,6 +499,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_character_climbs_and_within_its_limits() {
+        let codes = |motion: &str, character: Value| {
+            let mut scene = scene();
+            scene["physics"] = json!({"space": "3d"});
+            scene["entities"][0]["physics"] = json!({"motion": motion, "character": character});
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.into_iter().map(|found| (found.code, found.path)).collect::<Vec<_>>()
+        };
+        for good in [json!({}), json!({"step": 0}), json!({"step": 100, "slope": 89}), json!(null)]
+        {
+            assert_eq!(codes("character", good.clone()), [], "{good}");
+        }
+        let path = |field: &str| format!("entities[0].physics.character{field}");
+        for (field, bad) in [("step", -0.1), ("step", 100.1), ("slope", -1.0), ("slope", 90.0)] {
+            let found = codes("character", json!({field: bad}));
+            assert_eq!(found, [("out_of_range", path(&format!(".{field}")))], "{bad}");
+        }
+        assert_eq!(codes("dynamic", json!({})), [("not_a_character", path(""))]);
+        let person = EntityPhysics::new(Motion::Character);
+        let found = person.mistakes("a", Shape::Box, [1.0, 1_001.0, 1.0], None);
+        assert_eq!(found[0].code, "bad_solid_size");
+    }
+
+    #[test]
     fn refuses_too_many_entities_inside_each_other() {
         let codes = |motion: &str, count: u16, space: &str, gap: f32, turn: f32| {
             let mut scene = scene();

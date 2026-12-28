@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
-use forja_physics::{Physics, Ray, RayHit, Solid};
+use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
     Sky, Smoke, Sprite, Sun, Text, Value,
@@ -184,6 +184,13 @@ impl<S: Serialize> World<S> {
     pub fn cast_ray(&self, ray: &Ray, ignored: &str) -> Option<RayHit> {
         let ignored = |id: &str| id == ignored || !self.bodies.contains_key(id);
         self.physics.as_ref()?.cast_ray(ray, &ignored)
+    }
+
+    /// What `id` stands on, as the physics left it: nothing when it is in the air, on a slope too
+    /// steep for it or in a scene without gravity. A character may jump when there is something.
+    pub fn ground_under(&self, id: &str) -> Option<Ground> {
+        let ground = self.physics.as_ref()?.ground_under(id)?;
+        (self.bodies.contains_key(id) && self.bodies.contains_key(&ground.entity)).then_some(ground)
     }
 
     /// The share of what is at `to` that is seen from `from` through the smoke, from 0 to 1. It knows

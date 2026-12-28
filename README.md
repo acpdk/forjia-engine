@@ -411,7 +411,8 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
 ]
 ```
 
-- `fixed` never moves, `dynamic` falls and collides, `kinematic` only follows its velocity and pushes.
+- `fixed` never moves, `dynamic` falls and collides, `kinematic` only follows its velocity and pushes,
+  and `character` [walks](#characters).
   `schema scene` explains the other fields: `sensor`, `density`, `friction`, `bounce`, `turns`, `fast`.
 - Rules write plain fields: `body.velocity` to walk or jump, `body.position` to teleport. Removing an
   entity from `world.bodies` or adding one is enough. After the rules of a tick, the physics move
@@ -430,6 +431,29 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
   nor when a rule sets a speed above 100 metres per second in every tick: give the speed once, or
   use `World::cast_ray` for a shot.
 - A value that cannot be simulated stops the game and says which entity has it.
+
+### Characters
+
+A person or an animal, moved by a player or by the rules, has `"motion": "character"`:
+
+```json
+{"id": "hero", "shape": "capsule", "position": [0, 0.9, 0], "size": [0.6, 1.8, 0.6],
+ "color": [1, 1, 1], "physics": {"motion": "character", "character": {"step": 0.3, "slope": 50}}}
+```
+
+- The rules give it a `velocity` along the ground in every tick; it has no friction, so it keeps the last
+  one. It climbs steps up to `step` metres and ground up to `slope` degrees at that speed, goes down them
+  without falling, goes along walls and slides down what is steeper. `character` may be left out: those
+  are the usual values.
+- Gravity changes `velocity.y`. To jump, set it when `World::ground_under(id)` finds something: it says
+  which entity is under the feet and where the ground faces, also for a `dynamic` one.
+- After a tick, `velocity` is what the character walked, without what a wall stopped nor what a lift under
+  it added. A character that is stopped has less than the rules gave it.
+- It pushes `dynamic` things with the strength of its own weight, its `density` times its volume. Nothing
+  pushes it but what a `kinematic` one or another character moves into it.
+- A `capsule` turns round corners softly; a `box` suits levels made of square tiles. Something round also
+  goes over an edge lower than its curve, whatever `step` says.
+- It leaves a gap of 5 millimetres to everything.
 
 [The lift example](games/lift/src/lib.rs) plays a 2D and a 3D level with the same rules:
 
