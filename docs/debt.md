@@ -5,7 +5,7 @@ requests never edit the same lines. Take an id that no file, row or open pull re
 
 | Id | What | Why | Severity | Removed in |
 |---|---|---|---|---|
-| E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and no test compares the pictures of two systems | No computer with a graphics card in CI | High | 0.2 |
+| E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and only those of Linux and Chrome are compared, with one small scene | No computer with a graphics card in CI | High | 0.2 |
 | E3 | The parsers have no fuzzing, and the logic has no mutation testing | First skeleton | Medium | 0.2 |
 | E4 | No record of who audited each dependency (`cargo vet`) | There are about 230 crates to audit; vulnerabilities, licences and age are checked | Medium | 0.3 |
 | E5 | `capture` opens the graphics device again for every picture | One picture per command is enough today | Low | 0.3 |
@@ -84,4 +84,3 @@ requests never edit the same lines. Take an id that no file, row or open pull re
 | E102 | Only the command `save` saves a game: neither the rules nor who plays can ask for it | It needs places to save in | Medium | 0.3 |
 | E103 | In a window, the game stops while the pictures, models and fonts of the next level load | Loading them before needs to know which level comes next and memory for both | Medium | 0.3 |
 | E104 | Rules that enter a level in every tick can take days, even when the input log is within its limits: a level with a map of a million tiles that collide takes half a second to enter in a development build, and a scene of the example can ask for it by starting on its last coin | `check` cannot know how often the rules enter a level | Medium | 0.3 |
-| E105 | A menu cannot be used by pointing at an entry with a finger or the mouse: on a phone it needs touch buttons for its actions. It has no background of its own, and does not scroll | Pointing needs the place of each line, which only the drawing knows | Medium | 0.3 |

@@ -635,7 +635,8 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
 ]
 ```
 
-- `fixed` never moves, `dynamic` falls and collides, `kinematic` only follows its velocity and pushes.
+- `fixed` never moves, `dynamic` falls and collides, `kinematic` only follows its velocity and pushes,
+  and `character` [walks](#characters).
   `schema scene` explains the other fields: `sensor`, `density`, `friction`, `bounce`, `turns`, `fast`.
 - Rules write plain fields: `body.velocity` to walk or jump, `body.position` to teleport. Removing an
   entity from `world.bodies` or adding one is enough. After the rules of a tick, the physics move
@@ -654,6 +655,30 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
   nor when a rule sets a speed above 100 metres per second in every tick: give the speed once, or
   use `World::cast_ray` for a shot.
 - A value that cannot be simulated stops the game and says which entity has it.
+
+### Characters
+
+A person or an animal, moved by a player or by the rules, has `"motion": "character"`:
+
+```json
+{"id": "hero", "shape": "capsule", "position": [0, 0.9, 0], "size": [0.6, 1.8, 0.6],
+ "color": [1, 1, 1], "physics": {"motion": "character", "character": {"step": 0.3, "slope": 50}}}
+```
+
+- The rules give it a `velocity` along the ground in every tick; it has no friction, so it keeps the last
+  one. It climbs steps up to `step` metres and ground up to `slope` degrees at that speed, goes down them
+  without falling, goes along walls and slides down what is steeper. `character` may be left out: those
+  are the usual values.
+- Gravity changes `velocity.y`. To jump, set it when `World::ground_under(id)` finds something: it says
+  which entity is under the feet and where the ground faces, also for a `dynamic` one.
+- After a tick, `velocity` is what the character walked, without what a wall stopped nor what a lift under
+  it added. A character that is stopped has less than the rules gave it.
+- It pushes `dynamic` things with the strength of its own weight, its `density` times its volume. Nothing
+  pushes it but what a `kinematic` one or another character moves into it, and never through something
+  `fixed`.
+- A `capsule` turns round corners softly; a `box` suits levels made of square tiles. Something round also
+  goes over an edge lower than its curve, whatever `step` says.
+- It leaves a gap of 5 millimetres to everything.
 
 [The lift example](games/lift/src/lib.rs) plays a 2D and a 3D level with the same rules:
 
@@ -731,19 +756,43 @@ packs a game of `games/` with its files, for Android 9 or later. It needs Linux 
 the Android SDK and NDK, and a JDK. The package is signed for tests, not for a store (E50), and no real
 phone has been tried (E31).
 
+### Browsers
+
+`python3 scripts/package_web.py games/GAME --out FOLDER -- play SCENE --bindings FILE [--sounds FILE]`
+makes a folder with the page of the game, for any web server that gives it with `https` or from
+`localhost`. The first argument may also be the folder of a project outside this repository. `--debug`
+builds sooner a larger and slower game. The script says what is missing to run it.
+
+`python3 scripts/play_web.py FOLDER --hold KeyD:0:2 --picture last.png -- play SCENE --bindings FILE --ticks 300`
+plays it in a Chrome without a window, with keys and fingers, saves the last picture and prints the
+answer of the game. After the last `--` go the same commands as on a computer: `schema`, `check`, `run`,
+`verify` and `play`. The others only work on a computer.
+
+- The browser needs WebGPU. Without it the page says so. There is no second way to draw, because it
+  would look different.
+- `run` gives the same answer, with the same hash, as on a computer.
+- `--from` goes on from a saved game that is in the folder of the game. `save` only works on a computer.
+- The game fills the page, so `--width` and `--height` do nothing, and it never closes by itself: Escape
+  is one more key. `--fullscreen`, a captured mouse and, in most browsers, the sound start when the player
+  first presses something.
+- It stops while its tab is hidden. Gamepads shake; no browser gives force feedback for wheels.
+- All the files of the folder of the game arrive before it starts, so leave out what it does not use.
+
 ## Where things are
 
 | Path | What |
 |---|---|
 | `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
+| `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
-| `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL and `unsafe` |
+| `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
+| `web` | The page of a game in a browser, and its thread for the speakers |
 | `games/starter` | A project without a game, which ForjIA copies to start a new one |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |

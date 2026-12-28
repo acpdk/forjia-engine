@@ -2,17 +2,16 @@ use forja_schema::TouchMark;
 use wgpu::TextureFormat;
 use wgpu::util::DeviceExt;
 
-use crate::error::gpu;
 use crate::marks::Marks;
+use crate::mistakes::Watch;
 use crate::painter::{COLOR, Painter};
 use crate::{Frame, RenderError};
 
-/// Formats a window may have, best first. They hold 8 bits per colour, as a finished picture does.
-const FORMATS: [TextureFormat; 4] = [
-    TextureFormat::Bgra8Unorm,
-    TextureFormat::Rgba8Unorm,
-    TextureFormat::Bgra8UnormSrgb,
-    TextureFormat::Rgba8UnormSrgb,
+/// Formats a window may have. They hold 8 bits per colour, as a finished picture does. The second ones
+/// encode the colours again, so they are only used without the first.
+const FORMATS: [[TextureFormat; 2]; 2] = [
+    [TextureFormat::Bgra8Unorm, TextureFormat::Rgba8Unorm],
+    [TextureFormat::Bgra8UnormSrgb, TextureFormat::Rgba8UnormSrgb],
 ];
 
 /// Copies a finished picture to a window, or to a larger picture, without changing its colours. Each
@@ -38,7 +37,7 @@ impl Enlarger {
         device: &wgpu::Device,
         target_format: TextureFormat,
     ) -> Result<Self, RenderError> {
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let watch = Watch::start(device, wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::include_wgsl!("screen.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("screen"),
@@ -67,7 +66,7 @@ impl Enlarger {
             COLOR
         };
         let enlarger = Self { pipeline, target_format, picture_format };
-        pollster::block_on(scope.pop()).map_or(Ok(enlarger), |error| Err(gpu(error)))
+        watch.end().map(|()| enlarger)
     }
 
     /// Returns the pass, for what goes over the picture.
@@ -133,9 +132,10 @@ fn place_of(picture: wgpu::Extent3d, target: wgpu::Extent3d) -> [i32; 4] {
 }
 
 impl Screen {
-    /// The format to use in a window that offers `offered`.
+    /// The format to use in a window that offers `offered`, with those that cost it less first.
     pub(crate) fn choose_format(offered: &[TextureFormat]) -> Option<TextureFormat> {
-        FORMATS.into_iter().find(|format| offered.contains(format))
+        let find = |good: [TextureFormat; 2]| offered.iter().find(|it| good.contains(it));
+        FORMATS.into_iter().find_map(find).copied()
     }
 
     pub(crate) fn new(
@@ -143,11 +143,9 @@ impl Screen {
         window_format: TextureFormat,
     ) -> Result<Self, RenderError> {
         let enlarger = Enlarger::new(&painter.device, window_format)?;
-        let scope = painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let watch = Watch::start(&painter.device, wgpu::ErrorFilter::Validation);
         let marks = Marks::new(&painter.device, window_format);
-        if let Some(error) = pollster::block_on(scope.pop()) {
-            return Err(gpu(error));
-        }
+        watch.end()?;
         Ok(Self { enlarger, marks, picture: painter.create_picture(1, 1) })
     }
 

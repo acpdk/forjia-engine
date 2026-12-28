@@ -1,27 +1,35 @@
 use std::collections::BTreeMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use forja_core::{Game, Status, controls_of, first_difference};
-use forja_render::Renderer;
 use forja_schema::{Bindings, InputLog, Region, Scene, Sounds};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
-use crate::bot::{BotOptions, bot};
 use crate::envelope::Envelope;
-use crate::files::{check_output_path, read_bindings, read_inputs, read_sounds, write_png};
+use crate::files::{read_bindings, read_inputs, read_sounds};
 use crate::levels::LevelFiles;
-use crate::listen::listen;
-use crate::measure::measure;
 use crate::models::describe_models;
-use crate::play::{PlayOptions, live, watch_devices};
+use crate::play::{PlayOptions, live};
 use crate::report::{
-    describe, describe_regions, frame_of, render_failure, status_name, warn_of_hidden_events,
-    warn_of_regions_away,
+    describe, describe_regions, status_name, warn_of_hidden_events, warn_of_regions_away,
 };
-use crate::save::{SaveOptions, SavedGame, save};
+use crate::save::{SaveOptions, SavedGame};
+
+/// What only a computer does.
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    crate::bot::{BotOptions, bot},
+    crate::files::{check_output_path, write_png},
+    crate::listen::listen,
+    crate::measure::measure,
+    crate::play::watch_devices,
+    crate::report::{frame_of, render_failure},
+    crate::save::save,
+    forja_render::Renderer,
+    std::panic::{AssertUnwindSafe, catch_unwind},
+};
 
 #[derive(Parser)]
 #[command(about = "Play and check this game. Every answer is one JSON object.")]
@@ -108,6 +116,7 @@ enum Command {
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
     /// Let the bot of ForjIA play, step by step and without a window: `forjia play run` starts it
+    #[cfg(not(target_arch = "wasm32"))]
     Bot(BotOptions),
     /// List the controllers, wheels and joysticks connected, with the names of their controls
     Devices {
@@ -144,12 +153,14 @@ enum Ending {
 
 impl Cli {
     /// Runs the command. A panic in the rules becomes an answer too; `game` is not used after it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn execute<G: Game>(self, game: &G) -> Envelope {
-        catch_unwind(AssertUnwindSafe(|| self.answer(game)))
+        // Only a browser makes a command wait for something else than this thread.
+        catch_unwind(AssertUnwindSafe(|| pollster::block_on(self.answer(game))))
             .unwrap_or_else(|panic| Envelope::panicked(panic.as_ref()))
     }
 
-    fn answer<G: Game>(self, game: &G) -> Envelope {
+    pub(crate) async fn answer<G: Game>(self, game: &G) -> Envelope {
         let answer = match self.command {
             Command::Schema { format } => Ok(schema::<G>(format)),
             Command::Check { scene, inputs, bindings, sounds } => {
@@ -157,17 +168,28 @@ impl Cli {
             }
             Command::Run { files, expect, entity } => play(game, &files, expect, &entity),
             Command::Verify { files } => verify(game, &files),
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Capture { files, tick, out, width, height, bindings } => {
                 capture(game, &files, tick, &out, (width, height), bindings.as_deref())
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures } => {
                 measure(game, &files, tick, (width, height), pictures)
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
-            Command::Play(options) => live(game, &options),
+            Command::Play(options) => live(game, &options).await,
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Devices { watch } => watch_devices(watch).await,
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Bot(options) => bot(game, &options),
-            Command::Devices { watch } => watch_devices(watch),
+            #[cfg(target_arch = "wasm32")]
+            _ => Err(Envelope::tool_missing(
+                "a browser only does `schema`, `check`, `run`, `verify` and `play`",
+                "Run this command with the program of the game on a computer.",
+            )),
         };
         answer.unwrap_or_else(|failure| failure)
     }
@@ -297,6 +319,7 @@ fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn capture<G: Game>(
     game: &G,
     files: &Files,

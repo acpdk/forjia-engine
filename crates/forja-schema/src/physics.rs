@@ -26,6 +26,10 @@ pub const MAX_DENSITY: f32 = 25_000.0;
 pub const MIN_DENSITY: f32 = 0.01;
 /// Highest friction.
 pub const MAX_FRICTION: f32 = 10.0;
+/// Highest step that a character may climb, in metres.
+pub const MAX_STEP: f32 = 100.0;
+/// Steepest ground that a character may walk on, in degrees.
+pub const MAX_SLOPE: f32 = 89.0;
 
 /// Collisions and forces of a level.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -86,6 +90,30 @@ pub struct EntityPhysics {
     /// Only for `dynamic`, and it does not notice what comes towards it fast. Costs more.
     #[serde(default)]
     pub fast: bool,
+    /// What it climbs, only with `"motion": "character"`. Without it, the usual steps and slopes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<Character>,
+}
+
+/// What a character climbs without a jump.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Character {
+    /// Highest step that it climbs, and that it goes down without falling, in metres. 0 climbs none.
+    #[serde(default = "usual_step")]
+    #[schemars(range(min = 0, max = MAX_STEP))]
+    pub step: f32,
+    /// Steepest ground that it walks on, in degrees: 0 is flat. It slides down what is steeper.
+    #[serde(default = "usual_slope")]
+    #[schemars(range(min = 0, max = MAX_SLOPE))]
+    pub slope: f32,
+}
+
+/// The usual step and slope of a person.
+impl Default for Character {
+    fn default() -> Self {
+        Self { step: usual_step(), slope: usual_slope() }
+    }
 }
 
 /// What moves an entity.
@@ -99,6 +127,11 @@ pub enum Motion {
     Kinematic,
     /// Gravity, collisions and the velocity the rules give it.
     Dynamic,
+    /// A person or an animal that walks, for the player and the enemies. The rules give it a
+    /// velocity along the ground, and up to jump. It goes along walls, climbs steps and slopes,
+    /// falls, is carried by what it stands on, and pushes what is not much heavier. Collisions
+    /// never turn it. `World::ground_under` says what it stands on.
+    Character,
 }
 
 impl EntityPhysics {
@@ -112,6 +145,7 @@ impl EntityPhysics {
             bounce: 0.0,
             turns: true,
             fast: false,
+            character: None,
         }
     }
 
@@ -135,7 +169,7 @@ impl EntityPhysics {
     }
 
     fn check_map(&self, path: &str, size: [f32; 3], map: &TileMap, found: &mut Vec<Diagnostic>) {
-        if self.motion == Motion::Dynamic {
+        if self.falls() {
             found.push(Diagnostic::new(
                 "map_is_dynamic",
                 format!("{path}.physics.motion"),
@@ -154,9 +188,12 @@ impl EntityPhysics {
         }
     }
 
+    fn falls(&self) -> bool {
+        matches!(self.motion, Motion::Dynamic | Motion::Character)
+    }
+
     fn check_solid_size(&self, path: &str, size: [f32; 3], found: &mut Vec<Diagnostic>) {
-        let is_dynamic = self.motion == Motion::Dynamic;
-        let largest = if is_dynamic { MAX_DYNAMIC_SIZE } else { MAX_SOLID_SIZE };
+        let largest = if self.falls() { MAX_DYNAMIC_SIZE } else { MAX_SOLID_SIZE };
         if !size.iter().all(|side| (MIN_SOLID_SIZE..=largest).contains(side)) {
             found.push(Diagnostic::new(
                 "bad_solid_size",
@@ -176,7 +213,18 @@ impl EntityPhysics {
                 "Remove `fast`, or use \"motion\": \"dynamic\".",
             ));
         }
+        if self.character.is_some() && self.motion != Motion::Character {
+            found.push(Diagnostic::new(
+                "not_a_character",
+                format!("{path}.physics.character"),
+                "only an entity with \"motion\": \"character\" climbs",
+                "Remove `character`, or use \"motion\": \"character\".",
+            ));
+        }
+        let Character { step, slope } = self.character.clone().unwrap_or_default();
         let limits = [
+            ("character.step", step, 0.0..=MAX_STEP),
+            ("character.slope", slope, 0.0..=MAX_SLOPE),
             ("density", self.density, MIN_DENSITY..=MAX_DENSITY),
             ("friction", self.friction, 0.0..=MAX_FRICTION),
             ("bounce", self.bounce, 0.0..=1.0),
@@ -400,6 +448,14 @@ fn density_of_water() -> f32 {
 
 fn half() -> f32 {
     0.5
+}
+
+fn usual_step() -> f32 {
+    0.3
+}
+
+fn usual_slope() -> f32 {
+    50.0
 }
 
 fn yes() -> bool {

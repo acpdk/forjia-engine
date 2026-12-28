@@ -216,7 +216,7 @@ fn stops_smoke(physics: &EntityPhysics, shape: Shape) -> bool {
     match physics.motion {
         Motion::Fixed => !physics.sensor,
         Motion::Kinematic => !physics.sensor && shape == Shape::Box,
-        Motion::Dynamic => false,
+        Motion::Dynamic | Motion::Character => false,
     }
 }
 

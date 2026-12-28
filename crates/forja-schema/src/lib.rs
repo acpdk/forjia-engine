@@ -53,8 +53,9 @@ pub use parse::{
     parse_sounds,
 };
 pub use physics::{
-    EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY, MAX_OVERLAPS,
-    MAX_SOLID_SIZE, MIN_DENSITY, MIN_SOLID_SIZE, Motion, ScenePhysics, Space,
+    Character, EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY,
+    MAX_OVERLAPS, MAX_SLOPE, MAX_SOLID_SIZE, MAX_STEP, MIN_DENSITY, MIN_SOLID_SIZE, Motion,
+    ScenePhysics, Space,
 };
 pub use regions::{Cell, Grid, Region, RegionPlane, Regions};
 pub use scene::{
