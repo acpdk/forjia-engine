@@ -123,17 +123,12 @@ fn left_after(metres: f32) -> vec3f {
     return exp(-lost_in_a_metre() * metres);
 }
 
-// The light that the water itself sends along a way of some metres that starts at a depth. Light
-// from above is lost on its way down too, so there is less in the deep.
-fn light_of_water(white: vec3f, depth: f32, way: vec3f, metres: f32) -> vec3f {
+// The share of the light on the water that it sends itself along a way of some metres that starts at
+// a depth. Light from above is lost on its way down too, so there is less in the deep.
+fn sent_by_water(depth: f32, way: vec3f, metres: f32) -> vec3f {
     let less = 1 - DOWN * way.y;
     let sent = (1 - left_after(metres * less)) / less;
-    return water.color.rgb * white * left_after(depth * DOWN) * sent;
-}
-
-// What the light around and the lamps leave on something matt and white.
-fn light_on_white(clip: vec4f, place: vec3f, normal: vec3f) -> vec3f {
-    return light_around(place, normal) + sun_on(place, normal) + lamps_on(clip, place, normal);
+    return water.color.rgb * left_after(depth * DOWN) * sent;
 }
 
 fn brightness(color: vec3f) -> f32 {
@@ -154,7 +149,8 @@ fn top_at() -> f32 {
 }
 
 // The waves gather the light of the sun in lines on the ground: how much brighter it is there.
-fn gathered(ground: vec3f, pixel: f32) -> f32 {
+// `around` is the light that comes from every other side.
+fn gathered(ground: vec3f, around: vec3f, pixel: f32) -> f32 {
     let deep = top_at() - ground.y;
     if deep <= 0 || view.sun.y <= 0.05 { return 1.0; }
     let falls = refract(-view.sun.xyz, vec3f(0, 1, 0), 1 / SLOWER);
@@ -162,7 +158,7 @@ fn gathered(ground: vec3f, pixel: f32) -> f32 {
     let bend = waves_at(above, vec2f(pixel, 0), vec2f(0, pixel), deep).bend * deep * 0.25;
     let area = abs((1 + bend.x) * (1 + bend.y) - bend.z * bend.z);
     let sun = brightness(sun_on(ground, vec3f(0, 1, 0)));
-    let share = sun / max(sun + brightness(light_around(ground, vec3f(0, 1, 0))), 0.0001);
+    let share = sun / max(sun + brightness(around), 0.0001);
     // It is lost little by little.
     let clear = exp(-deep * water.half.w * 0.5);
     return mix(1.0, clamp(1 / max(area, 0.05), 0.5, 3.5), share * clear);
@@ -217,8 +213,8 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     let far = mirrored_sky(in.world, mirror, roughness);
     // Seen from its side, waves make reflections long but not wide.
     let found = found_in_picture(in.clip, in.world, away, normal, mirror, roughness, to_eye);
-    let deep_color = water.color.rgb * light_around(in.world, vec3f(0, 1, 0));
-    let known = select(near.rgb + far * (1 - near.a), deep_color, is_under);
+    let around = light_around(in.world, vec3f(0, 1, 0));
+    let known = select(near.rgb + far * (1 - near.a), water.color.rgb * around, is_under);
     let mirrored = mix(known, found.rgb, found.a);
     // A rough surface seen from its side shows many small ones that look more at the camera.
     let grazing = pow(1 - to_eye, 5 / (1 + 4 * roughness * roughness));
@@ -249,23 +245,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     let deep = min(max(in.world.y - ground.place.y, 0), water.half.y * 2);
     let left = left_after(through + deep * 0.5);
     let pixel = max(length(across), length(down));
-    let lines = select(gathered(ground.place, pixel), 1.0, ground.is_sky);
-    let white = light_on_white(in.clip, in.world, vec3f(0, 1, 0));
-    let inside = light_of_water(white, 0, normalize(ground.place - in.world), through);
-
-    // The sun and the lamps on it.
-    var shine = highlight(normal, eye, view.sun.xyz, roughness, vec3f(REFLECTION)) * sun_on(in.world, normal);
-    var lamps_left = vec4u(0);
-    if are_many() {
-        let side = LitSide(normal, eye, vec3f(0), vec3f(0), vec3f(REFLECTION), roughness);
-        shine += many_lamps_on(side, in.world, in.clip);
-    } else {
-        lamps_left = lamps_near(in.clip);
-    }
-    for (var index = next_lamp(&lamps_left); index < 128; index = next_lamp(&lamps_left)) {
-        let ray = lamp_at(index, in.world, normal);
-        shine += highlight(normal, eye, ray.toward, roughness, vec3f(REFLECTION)) * ray.light;
-    }
+    let lines = select(gathered(ground.place, around, pixel), 1.0, ground.is_sky);
 
     // Foam where it meets something and where waves break.
     let high = water.near.w;
@@ -280,7 +260,25 @@ fn fragment(in: Corner) -> @location(0) vec4f {
 
     let share = REFLECTION + (1 - REFLECTION) * grazing;
     let clear = left * (1 - share) * (1 - foam);
-    let added = mix(inside * (1 - share) + mirrored * share + shine, FOAM * white, foam);
+
+    // What it sends of the light that falls on it. All of it is added in one place: written twice, the
+    // shader is too long for the driver of Windows that draws without a graphics card.
+    let inside = sent_by_water(0, normalize(ground.place - in.world), through);
+    let matt = mix(inside * (1 - share), FOAM, foam);
+    let dull = mix(roughness, 1.0, foam);
+    var added = mirrored * share * (1 - foam) + matt * around;
+    let of_sun = matt + highlight(normal, eye, view.sun.xyz, dull, vec3f(REFLECTION));
+    added += of_sun * sun_on(in.world, normal);
+    if are_many() {
+        let side = LitSide(normal, eye, matt, vec3f(0), vec3f(REFLECTION), dull);
+        added += many_lamps_on(side, in.world, in.clip);
+    } else {
+        var lamps_left = lamps_near(in.clip);
+        for (var index = next_lamp(&lamps_left); index < 128; index = next_lamp(&lamps_left)) {
+            let ray = lamp_at(index, in.world, normal);
+            added += (matt + highlight(normal, eye, ray.toward, dull, vec3f(REFLECTION))) * ray.light;
+        }
+    }
     // The fog before the ground is already in its light.
     let fog = fog_before(in.world);
     // Water ends softly where it is thin.
@@ -323,8 +321,9 @@ fn fragment_inside(in: Start) -> @location(0) vec4f {
     let goes = distance(seen.place, start);
     let left = left_after(min(goes, out));
     let up = vec3f(0, 1, 0);
-    let white = light_around(start, up) + sun_on(start, up);
+    let around = light_around(start, up);
     let is_in = goes < out - 0.05 && !seen.is_sky;
-    let lines = select(1.0, gathered(seen.place, goes * 0.002), is_in);
-    return vec4f(seen.color * lines * left + light_of_water(white, top_at() - start.y, way, min(goes, out)), 1);
+    let lines = select(1.0, gathered(seen.place, around, goes * 0.002), is_in);
+    let sent = sent_by_water(top_at() - start.y, way, min(goes, out));
+    return vec4f(seen.color * lines * left + sent * (around + sun_on(start, up)), 1);
 }
