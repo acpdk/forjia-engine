@@ -8,7 +8,7 @@
 - [ ] `sh scripts/ci.sh fast` passes
 - [ ] `sh scripts/ci.sh full` passes, if the change touches the simulation or a build profile
 - [ ] Tests added for the change and its limits
-- [ ] New limits or shortcuts are recorded in `docs/debt.md`
+- [ ] New limits or shortcuts are recorded in `docs/debt/`
 - [ ] Signed off (`git commit -s`) by a person who has read and understood it and answers for it
 
 ## LLM use

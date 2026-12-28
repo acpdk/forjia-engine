@@ -113,10 +113,11 @@ test("changes to .github, even by a rename, are refused", () => {
     "CONTRIBUTING.md",
     "crates/forja-core/Build.rs",
     "docs/guarantees.md",
+    "docs/guarantees/light.md",
   ]) {
     assert.match(problems(pr(), [file(path, 1)]).join(), /how the code is checked/, path);
   }
-  const ordinary = ["docs/debt.md", "crates/forja-core/src/build.rs", "crates/forja-core/scripts.rs"];
+  const ordinary = ["docs/debt.md", "docs/debt/E1.md", "crates/forja-core/src/build.rs", "crates/forja-core/scripts.rs"];
   assert.deepEqual(problems(pr(), ordinary.map((path) => file(path, 1))), []);
 });
 
