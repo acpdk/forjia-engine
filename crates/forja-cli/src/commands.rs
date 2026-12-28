@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -264,6 +265,9 @@ fn play<G: Game>(
     let status = replay.status();
     let data = describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
     let summary = format!("{} after {} ticks", status_name(status), replay.world().ticks_played());
+    let known: BTreeSet<_> = levels.scenes().flat_map(|(_, scene)| scene.entries()).collect();
+    let unknown = inputs.spans.iter().filter_map(|span| span.menu_entry.as_deref());
+    let unknown = unknown.filter(|entry| !known.contains(entry)).collect::<BTreeSet<_>>();
     let envelope = match expect.map(Status::from) {
         Some(expected) if expected != status => {
             Envelope::check_failed(format!("{summary}; expected {}", status_name(expected)), data)
@@ -271,6 +275,9 @@ fn play<G: Game>(
         }
         _ => Envelope::success(summary, data),
     };
+    let envelope = unknown.into_iter().fold(envelope, |envelope, entry| {
+        envelope.with_warning(format!("no menu of the scenes has the entry `{entry}`"))
+    });
     Ok(warn_of_hidden_events(envelope, replay.world()))
 }
 
@@ -323,7 +330,7 @@ fn capture<G: Game>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use forja_core::{Input, MenuControls, World};
     use forja_schema::Diagnostic;
@@ -645,7 +652,7 @@ mod tests {
     }
 
     /// Opens the menu `start` in its first tick.
-    struct Opener;
+    pub(crate) struct Opener;
 
     impl Game for Opener {
         type State = ();
@@ -700,6 +707,15 @@ mod tests {
             drawn.into_iter().map(|at| rgba[at + 1]).max()
         };
         assert_eq!([green(0..50), green(50..100)], [Some(0), Some(255)], "red, and then white");
+
+        let pointing = r#"{"format": 1, "ticks": 5, "spans": [
+            {"from": 1, "to": 2, "menu_entry": "leave"}, {"from": 2, "to": 3, "menu_entry": "lost"},
+            {"from": 3, "to": 4, "actions": ["yes"]}]}"#;
+        let files_and_inputs = [files[0], ("inputs.json", pointing.as_bytes())];
+        let told = answer(&Opener, &menu("+"), &files_and_inputs, &["run"]).json;
+        let chosen = &told["data"]["events"][2];
+        assert_eq!((&chosen["kind"], &chosen["entity"]), (&json!("menu_chosen"), &json!("leave")));
+        assert_eq!(told["warnings"], json!(["no menu of the scenes has the entry `lost`"]));
 
         let blue = r#""background": {"color": [0, 0, 1], "covers": "picture"}, "entries""#;
         let covered = menu("+").replace("\"entries\"", blue);

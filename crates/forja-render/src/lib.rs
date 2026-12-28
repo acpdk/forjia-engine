@@ -62,4 +62,5 @@ pub use frame::{
     PlacedLamp, PlacedMap, PlacedMenu, PlacedModel, PlacedSmoke, PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
+pub use screen::place_in_window;
 pub use window::WindowRenderer;

@@ -182,6 +182,11 @@ impl MenuBackground {
 }
 
 impl Scene {
+    /// The name of every entry of its menus.
+    pub fn entries(&self) -> impl Iterator<Item = &str> {
+        self.menus.values().flat_map(|menu| &menu.entries).map(|entry| entry.name.as_str())
+    }
+
     pub(crate) fn check_menus(&self, found: &mut Vec<Diagnostic>) {
         if self.menus.len() > MAX_MENUS {
             found.push(Diagnostic::new(

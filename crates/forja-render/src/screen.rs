@@ -132,6 +132,14 @@ fn place_of(picture: wgpu::Extent3d, target: wgpu::Extent3d) -> [i32; 4] {
     [start(target.width, picture.width), start(target.height, picture.height), scale, 0]
 }
 
+/// Where a window shows the small picture of a pixel art level: the pixel in which it starts, which
+/// may be outside, and how many pixels of the window each of its own takes.
+pub fn place_in_window(picture: (u32, u32), window: (u32, u32)) -> ([i32; 2], i32) {
+    let size = |(width, height)| wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+    let [left, top, scale, _] = place_of(size(picture), size(window));
+    ([left, top], scale)
+}
+
 impl Screen {
     /// The format to use in a window that offers `offered`.
     pub(crate) fn choose_format(offered: &[TextureFormat]) -> Option<TextureFormat> {

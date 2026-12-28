@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
 use forja_assets::Font;
-use forja_render::Panel;
-use forja_schema::{Area, Menu, MenuCover, Text};
+use forja_core::{Game, World};
+use forja_platform::{Pointed, WindowBox};
+use forja_render::{Panel, place_in_window};
+use forja_schema::{Area, InputFrame, Menu, MenuCover, Pixels, Text};
+use serde::Serialize;
 
 /// Heights of a line between two entries.
 const LINE: f32 = 1.4;
@@ -48,7 +51,7 @@ fn last_line(menu: &Menu) -> f32 {
 pub(crate) fn panel_of(menu: &Menu, fonts: &BTreeMap<String, Font>) -> Option<Panel> {
     let background = menu.background.as_ref()?;
     let area = match background.covers {
-        MenuCover::Lines => Some(grown(lines_area(menu, fonts), MARGIN * menu.size)),
+        MenuCover::Lines => Some(grown(lines_area(menu, fonts), [MARGIN * menu.size; 2])),
         MenuCover::Picture => None,
     };
     Some(Panel { area, color: background.color, opacity: background.opacity })
@@ -63,20 +66,75 @@ fn lines_area(menu: &Menu, fonts: &BTreeMap<String, Font>) -> Area {
     Area { place: menu.place, offset: menu.offset, size: size.map(|side| side * menu.size) }
 }
 
-/// The same box with `margin` more on each side.
-fn grown(area: Area, margin: f32) -> Area {
-    let (shares, size) = (area.place.shares(), area.size.map(|side| side + margin * 2.0));
-    let mut offset = area.offset;
-    for (offset, share) in offset.iter_mut().zip(shares) {
+/// The same box with these margins more to the left and right, and above and below.
+fn grown(mut area: Area, margins: [f32; 2]) -> Area {
+    let shares = area.place.shares();
+    for (((offset, side), share), margin) in
+        area.offset.iter_mut().zip(&mut area.size).zip(shares).zip(margins)
+    {
         // In the middle it grows to both sides without moving.
         *offset -= margin * (share * 2.0 - 1.0).abs();
+        *side += margin * 2.0;
     }
-    Area { offset, size, ..area }
+    area
+}
+
+/// What of the art of a level says where its menus are.
+pub(crate) struct MenuArt {
+    pub(crate) fonts: BTreeMap<String, Font>,
+    pub(crate) pixels: Option<Pixels>,
+}
+
+/// The boxes of a window of `size` pixels in which the player points at each entry of the open menu.
+pub(crate) fn boxes_of<S: Serialize>(
+    world: &World<S>,
+    art: &MenuArt,
+    size: (u32, u32),
+) -> Vec<WindowBox> {
+    let menu = world.open_menu_entry().and_then(|(name, _)| world.menus.get(name));
+    let picture = art.pixels.as_ref().map_or(size, |it| (it.width, it.height));
+    let ([left, top], scale) = place_in_window(picture, size);
+    let (picture, [width, height]) = (numbers(picture), numbers(size));
+    let share = |[x, y]: [f32; 2]| {
+        [(left as f32 + x * scale as f32) / width, (top as f32 + y * scale as f32) / height]
+    };
+    let rows = menu.into_iter().flat_map(|menu| rows_of(menu, &art.fonts));
+    let boxes = rows.map(|row| {
+        let [[x, y], [width, height]] = row.pixels(picture);
+        WindowBox { from: share([x, y]), to: share([x + width, y + height]) }
+    });
+    boxes.collect()
+}
+
+fn numbers((width, height): (u32, u32)) -> [f32; 2] {
+    [width as f32, height as f32]
+}
+
+/// The box of each entry: as wide as the widest line, and up to the middle of the way to the next.
+fn rows_of(menu: &Menu, fonts: &BTreeMap<String, Font>) -> Vec<Area> {
+    let [width, _] = lines_area(menu, fonts).size;
+    let lines = lines_of(menu, 0).into_iter().skip(usize::from(menu.title.is_some()));
+    let margins = [MARGIN, (LINE - 1.0) / 2.0].map(|margin| margin * menu.size);
+    let row =
+        |line: Text| Area { place: line.place, offset: line.offset, size: [width, line.size] };
+    lines.map(|line| grown(row(line), margins)).collect()
+}
+
+/// Puts in `input` what the player points at, among the boxes of [`boxes_of`].
+pub(crate) fn point<G: Game>(input: &mut InputFrame, world: &World<G::State>, pointed: Pointed) {
+    let menu = world.open_menu_entry().and_then(|(name, _)| world.menus.get(name));
+    let entry = menu.zip(pointed.at).and_then(|(menu, at)| menu.entries.get(at));
+    input.menu_entry = entry.map(|entry| entry.name.clone());
+    if let Some(controls) = G::MENU_CONTROLS.filter(|_| pointed.is_chosen && entry.is_some()) {
+        let accept = G::ACTIONS.iter().find(|(_, action)| *action == controls.accept);
+        input.actions.extend(accept.map(|(name, _)| name.to_string()));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::tests::Opener;
     use forja_schema::TextPlace;
     use serde_json::json;
 
@@ -126,5 +184,61 @@ mod tests {
         let mut whole = menu;
         whole.background.as_mut().unwrap().covers = MenuCover::Picture;
         assert!(panel_of(&whole, &fonts).unwrap().area.is_none());
+    }
+
+    #[test]
+    fn each_entry_is_pointed_at_where_the_window_shows_it() {
+        let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "entities": [],
+            "camera": {"position": [0, 1, 1], "target": [0, 0, 0],
+                "projection": {"kind": "orthographic", "height": 1}},
+            "fonts": {"f": "f.ttf"}, "menus": {"start": {"font": "f", "size": 0.1,
+                "title": "ooooo", "place": "top_left", "offset": [0.1, 0.1], "entries": [
+                    {"name": "on", "text": "o"}, {"name": "off", "text": "oooo"}]}}});
+        let scene = forja_schema::parse_scene(&scene.to_string()).unwrap();
+        let still = forja_schema::InputLog { format: 1, ticks: 1, spans: Vec::new() };
+        let mut replay = forja_core::Replay::new(&Opener, &scene, &still);
+        let font = Font::read(crate::letters::letters()).unwrap();
+        let mut art = MenuArt { fonts: [("f".to_string(), font)].into(), pixels: None };
+        assert_eq!(boxes_of(replay.world(), &art, (200, 100)), [], "no menu is open");
+        replay.step();
+
+        // Lines of 10 pixels every 14; the title goes before them, a line and a half apart.
+        let expected = |start: [f32; 2], scale: f32, window: [f32; 2]| {
+            [29.0, 43.0].map(|top| {
+                let place = |x: f32, y: f32| {
+                    [(start[0] + x * scale) / window[0], (start[1] + y * scale) / window[1]]
+                };
+                WindowBox { from: place(5.0, top), to: place(40.0, top + 14.0) }
+            })
+        };
+        let is_near = |found: Vec<WindowBox>, expected: [WindowBox; 2]| {
+            assert_eq!(found.len(), 2);
+            for (found, expected) in found.iter().zip(expected) {
+                let sides = |it: &WindowBox| [it.from, it.to].concat();
+                let pairs = sides(found).into_iter().zip(sides(&expected));
+                let far = pairs.filter(|(found, expected)| (found - expected).abs() > 1e-4);
+                assert_eq!(far.count(), 0, "{found:?} {expected:?}");
+            }
+        };
+        is_near(
+            boxes_of(replay.world(), &art, (200, 100)),
+            expected([0.0, 0.0], 1.0, [200.0, 100.0]),
+        );
+        // The small picture is seen three times larger, in the middle of the window.
+        art.pixels = Some(Pixels { width: 200, height: 100, palette: Vec::new() });
+        is_near(
+            boxes_of(replay.world(), &art, (700, 320)),
+            expected([50.0, 10.0], 3.0, [700.0, 320.0]),
+        );
+
+        let frame = |at, is_chosen| {
+            let mut input = InputFrame::default();
+            point::<Opener>(&mut input, replay.world(), Pointed { at, is_chosen });
+            (input.menu_entry, input.actions.into_iter().collect::<Vec<_>>())
+        };
+        assert_eq!(frame(None, false), (None, vec![]));
+        assert_eq!(frame(Some(1), false), (Some("off".to_string()), vec![]));
+        assert_eq!(frame(Some(0), true), (Some("on".to_string()), vec!["yes".to_string()]));
+        assert_eq!(frame(Some(2), true), (None, vec![]), "there is no such entry");
     }
 }

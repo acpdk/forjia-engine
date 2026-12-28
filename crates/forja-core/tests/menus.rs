@@ -4,7 +4,7 @@
 use forja_core::{
     Game, Input, Levels, MenuControls, Replay, Simulation, Status, World, first_divergence,
 };
-use forja_schema::{Diagnostic, InputLog, Scene, parse_input_log, parse_scene};
+use forja_schema::{Diagnostic, InputLog, InputSpan, Scene, parse_input_log, parse_scene};
 use serde_json::json;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -142,6 +142,34 @@ fn the_entries_go_round_and_the_player_may_go_back() {
     let mut replay = Replay::new(&Pausing, &scene, &inputs);
     replay.run_until(u64::MAX);
     assert_eq!(replay.world().open_menu_entry(), Some(("pause", 0)));
+}
+
+#[test]
+fn an_entry_is_pointed_at_and_chosen() {
+    let point = |from: u64, to: u64, entry: &str| InputSpan {
+        menu_entry: Some(entry.to_string()),
+        ..log(99, &[(from, to, "jump")]).spans.remove(0)
+    };
+    let only = |span: InputSpan| InputSpan { actions: Default::default(), ..span };
+    let mut inputs = log(40, &[(1, 2, "pause"), (6, 7, "down")]);
+    inputs.spans.extend([
+        only(point(0, 1, "leave")),
+        only(point(4, 6, "again")),
+        only(point(10, 12, "nothing")),
+        // In the same tick, as a mouse does.
+        point(20, 21, "go_on"),
+    ]);
+    let scene = scene();
+    let mut replay = Replay::new(&Pausing, &scene, &inputs);
+    replay.run_until(u64::MAX);
+    let expected = [
+        (2, "menu_opened", "pause"),
+        (5, "menu_moved", "again"),
+        (7, "menu_moved", "leave"),
+        (21, "menu_chosen", "go_on"),
+    ];
+    assert_eq!(events(replay.world()), expected);
+    assert_eq!(replay.world().state, (vec![], vec![(2, "go_on".to_string())]));
 }
 
 #[test]

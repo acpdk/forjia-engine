@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::scene::check_format;
+use crate::scene::{check_format, check_name};
 use crate::unique::unique_names;
 use crate::{Diagnostic, Scene};
 
@@ -36,6 +36,8 @@ pub struct InputFrame {
     pub actions: BTreeSet<String>,
     /// Axes away from rest; the others are 0.
     pub axes: BTreeMap<String, f32>,
+    /// The entry of the open menu that the mouse or a finger is on.
+    pub menu_entry: Option<String>,
 }
 
 /// The controls of a whole game, written before it is played.
@@ -72,6 +74,11 @@ pub struct InputSpan {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub axes: BTreeMap<String, f32>,
+    /// Name of the entry of the open menu that the mouse or a finger is on. The action that accepts
+    /// chooses it, when it starts to be held in the same tick or later. It does nothing when the
+    /// open menu has no such entry; the last span in the file that names one decides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_entry: Option<String>,
 }
 
 impl InputLog {
@@ -136,6 +143,7 @@ impl InputLog {
         for span in self.spans.iter().filter(|span| (span.from..span.to).contains(&tick)) {
             frame.actions.extend(span.actions.iter().cloned());
             frame.axes.extend(span.axes.iter().map(|(name, value)| (name.clone(), *value)));
+            frame.menu_entry = span.menu_entry.clone().or(frame.menu_entry);
         }
         frame
     }
@@ -153,6 +161,9 @@ impl InputSpan {
         }
         check_names("action", path, self.actions.iter(), &controls.actions, found);
         check_names("axis", path, self.axes.keys(), &controls.axes, found);
+        if let Some(entry) = &self.menu_entry {
+            check_name(&format!("{path}.menu_entry"), entry, found);
+        }
         if !self.axes.values().all(|value| value.abs() <= MAX_AXIS) {
             found.push(Diagnostic::new(
                 "bad_axis_value",

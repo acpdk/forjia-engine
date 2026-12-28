@@ -23,7 +23,13 @@ fn play(scene: &Scene, inputs: &InputLog) -> (Status, u64, Climb) {
 
 fn holding(ticks: u64, actions: &[&str], x: f32) -> InputLog {
     let actions = actions.iter().map(ToString::to_string).collect();
-    let span = InputSpan { from: 0, to: ticks, actions, axes: [("x".to_string(), x)].into() };
+    let span = InputSpan {
+        from: 0,
+        to: ticks,
+        actions,
+        axes: [("x".to_string(), x)].into(),
+        menu_entry: None,
+    };
     InputLog { format: 1, ticks, spans: vec![span] }
 }
 

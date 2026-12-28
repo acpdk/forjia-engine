@@ -74,11 +74,13 @@ impl MenuState {
         }
     }
 
-    /// Plays a tick of the open menu with the actions of [`MenuControls::all`] that are held.
+    /// Plays a tick of the open menu with the actions of [`MenuControls::all`] that are held,
+    /// and with the name of the entry that the player points at.
     pub(crate) fn step(
         &mut self,
         menus: &BTreeMap<String, Menu>,
         held: [bool; 4],
+        pointed: Option<&str>,
     ) -> Option<MenuEvent> {
         let before = std::mem::replace(&mut self.held, held);
         let OpenMenu { name, entry } = self.open.as_mut()?;
@@ -88,6 +90,9 @@ impl MenuState {
         };
         let last = menu.entries.len().saturating_sub(1);
         *entry = (*entry).min(last);
+        let start = *entry;
+        let pointed = menu.entries.iter().position(|it| Some(it.name.as_str()) == pointed);
+        *entry = pointed.unwrap_or(start);
         let mut pressed = held.into_iter().zip(before).map(|(now, before)| now && !before);
         let [previous, next, accept, back] = std::array::from_fn(|_| pressed.next() == Some(true));
         let name_of = |entry: usize| menu.entries.get(entry).map(|it| it.name.clone());
@@ -105,9 +110,8 @@ impl MenuState {
                 (0, false) => last,
                 (at, false) => at.saturating_sub(1),
             };
-            return Some(("menu_moved", name_of(*entry)?));
         }
-        None
+        if *entry == start { None } else { Some(("menu_moved", name_of(*entry)?)) }
     }
 
     fn close(&mut self, entry: Option<String>) -> Option<MenuEvent> {

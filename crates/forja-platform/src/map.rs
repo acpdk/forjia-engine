@@ -104,6 +104,7 @@ impl ControlMap {
         let frame = InputFrame {
             actions: held.map(|(name, _)| name.clone()).collect(),
             axes: axes.collect(),
+            menu_entry: None,
         };
         state.begin_tick();
         frame

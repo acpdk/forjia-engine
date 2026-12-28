@@ -1,12 +1,10 @@
 //! A person plays: the only commands that read the clock and the devices.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use std::collections::BTreeMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use forja_assets::Font;
 use forja_audio::Volumes;
 use forja_core::{Game, Input, Simulation};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
@@ -17,6 +15,7 @@ use serde_json::{Value, json};
 use crate::envelope::Envelope;
 use crate::files::read_bindings;
 use crate::levels::LevelFiles;
+use crate::menu::{MenuArt, boxes_of, point};
 use crate::pace::Pace;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
 use crate::save::SavedGame;
@@ -33,10 +32,8 @@ const HIDDEN_WAIT: Duration = Duration::from_millis(250);
 const SHORTEST_WAIT: Duration = Duration::from_millis(1);
 const SHORT_STEP: Duration = Duration::from_micros(200);
 
-/// Those of the level that is played.
-type Fonts = BTreeMap<String, Font>;
-/// Loads the art of a level and returns its fonts.
-type ShowLevel<'a> = dyn FnMut(Option<&str>) -> Result<Fonts, Envelope> + 'a;
+/// Loads the art of a level and returns that of its menus.
+type ShowLevel<'a> = dyn FnMut(Option<&str>) -> Result<MenuArt, Envelope> + 'a;
 
 #[derive(Args)]
 pub(crate) struct PlayOptions {
@@ -122,20 +119,20 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     let mut renderer =
         WindowRenderer::new(window.clone(), options.vsync).map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let mut fonts = art.fonts;
+    let mut menu_art = MenuArt { fonts: art.fonts, pixels: art.pixels };
     let screen = Screen::start(renderer, window);
     platform.show_window().map_err(platform_failure)?;
     let mut show_level = |level: Option<&str>| {
         let art = levels.load_art(level)?;
         read_bindings::<G>(&options.bindings, &art.fonts)?;
-        let fonts = art.fonts.clone();
+        let menu_art = MenuArt { fonts: art.fonts.clone(), pixels: art.pixels.clone() };
         screen.load(art);
-        Ok(fonts)
+        Ok(menu_art)
     };
     let pauses = run(
         &mut simulation,
         (&mut platform, &controls, &screen, &mut sound),
-        (&mut fonts, &mut show_level),
+        (&mut menu_art, &mut show_level),
         options,
     );
     platform.feel(&Forces::default());
@@ -164,7 +161,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
 fn run<G: Game>(
     simulation: &mut Simulation<G>,
     (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
-    (fonts, show_level): (&mut Fonts, &mut ShowLevel<'_>),
+    (menu_art, show_level): (&mut MenuArt, &mut ShowLevel<'_>),
     options: &PlayOptions,
 ) -> Result<u64, Envelope> {
     let mut pauses = 0_u64;
@@ -181,12 +178,14 @@ fn run<G: Game>(
         if platform.is_closing() || screen.has_failed() {
             break;
         }
-        let input = Input::from(&controls.read(platform.controls()));
+        let mut input = controls.read(platform.controls());
+        point::<G>(&mut input, simulation.world(), platform.take_pointed());
+        let input = Input::from(&input);
         let level = simulation.world().level().map(str::to_string);
         if simulation.step(&input) {
             let now = simulation.world().level();
             if now != level.as_deref() {
-                *fonts = show_level(now)?;
+                *menu_art = show_level(now)?;
             }
             sound.play_events(simulation.world());
         } else {
@@ -195,10 +194,12 @@ fn run<G: Game>(
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
         pace.played(start.elapsed());
+        let boxes = boxes_of(simulation.world(), menu_art, platform.window_pixels());
+        platform.use_choices(boxes);
         // A phone has no place to draw since a moment before it says that the game is hidden.
         if let Ok(window) = platform.surface() {
             screen.show(Picture {
-                frame: frame_of::<G>(simulation.world(), fonts),
+                frame: frame_of::<G>(simulation.world(), &menu_art.fonts),
                 marks: platform.touch_marks(),
                 window,
                 size: platform.window_pixels(),

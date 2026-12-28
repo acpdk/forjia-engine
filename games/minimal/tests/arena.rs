@@ -79,7 +79,13 @@ fn a_stick_walks_as_fast_as_the_keys_and_half_a_stick_half_as_fast() {
     let walked = |actions: &[&str], x: f32| {
         let mut inputs = idle(60);
         let actions = actions.iter().map(ToString::to_string).collect();
-        inputs.spans = vec![InputSpan { from: 0, to: 60, actions, axes: [("x".into(), x)].into() }];
+        inputs.spans = vec![InputSpan {
+            from: 0,
+            to: 60,
+            actions,
+            axes: [("x".into(), x)].into(),
+            menu_entry: None,
+        }];
         let arena = arena();
         let mut replay = Replay::new(&Collector, &arena, &inputs);
         let start = replay.world().bodies["player"].position.x;

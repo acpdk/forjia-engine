@@ -73,6 +73,7 @@ pub fn controls_of<G: Game>() -> Controls {
 pub struct Input<G: Game + ?Sized> {
     held: BTreeSet<G::Action>,
     axes: BTreeMap<G::Axis, f32>,
+    menu_entry: Option<String>,
 }
 
 impl<G: Game + ?Sized> Input<G> {
@@ -99,7 +100,7 @@ impl<G: Game + ?Sized> Input<G> {
         {
             held.remove(&action);
         }
-        Self { held, axes: self.axes.clone() }
+        Self { held, axes: self.axes.clone(), menu_entry: None }
     }
 }
 
@@ -107,7 +108,11 @@ impl<G: Game + ?Sized> From<&InputFrame> for Input<G> {
     fn from(frame: &InputFrame) -> Self {
         let held = G::ACTIONS.iter().filter(|(name, _)| frame.actions.contains(*name));
         let axes = G::AXES.iter().filter_map(|(name, axis)| Some((*axis, *frame.axes.get(*name)?)));
-        Self { held: held.map(|(_, action)| *action).collect(), axes: axes.collect() }
+        Self {
+            held: held.map(|(_, action)| *action).collect(),
+            axes: axes.collect(),
+            menu_entry: frame.menu_entry.clone(),
+        }
     }
 }
 
@@ -206,7 +211,9 @@ impl<'a, G: Game> Simulation<'a, G> {
     fn step_menu(&mut self, input: &Input<G>) {
         assert!(G::MENU_CONTROLS.is_some(), "a menu is open and `Game::MENU_CONTROLS` is not set");
         let world = &mut self.world;
-        if let Some((kind, entity)) = world.menu.step(&world.menus, input.menu_actions()) {
+        if let Some((kind, entity)) =
+            world.menu.step(&world.menus, input.menu_actions(), input.menu_entry.as_deref())
+        {
             world.emit_at(kind, &entity, None);
         }
         world.menu.ticks = world.menu.ticks.saturating_add(1);
@@ -499,6 +506,7 @@ mod tests {
             to,
             actions: ["wait".to_string()].into(),
             axes: [("steer".to_string(), steer)].into(),
+            menu_entry: None,
         };
         let mut log = log(20);
         log.spans = vec![span(0, 2, 0.5), span(5, 7, -1.0), span(6, 8, 0.0), span(19, 20, 1.0)];

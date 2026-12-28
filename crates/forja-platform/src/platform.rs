@@ -6,11 +6,12 @@ use forja_schema::{Forces, TouchMark};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::joystick::{HatState, JoystickId};
 use sdl3::keyboard::Scancode;
-use sdl3::mouse::MouseWheelDirection;
+use sdl3::mouse::{MouseButton, MouseWheelDirection};
 use sdl3::rect::Rect;
 use sdl3::video::{Window, WindowFlags};
 use sdl3::{EventPump, Sdl};
 
+use crate::choices::{Choices, Pointed, WindowBox};
 use crate::device::{Device, OpenDevice, Subsystems};
 use crate::state::KEYBOARD_AND_MOUSE;
 use crate::touch::Screen;
@@ -61,13 +62,18 @@ pub struct Platform {
     subsystems: Subsystems,
     controls: ControlState,
     touch: TouchPad,
+    choices: Choices,
     /// Whether the player seems to use a touch screen.
     has_touch: bool,
     window: Option<&'static Window>,
+    captures_mouse: bool,
     close_on_escape: bool,
     is_closing: bool,
     has_focus: bool,
 }
+
+/// The mouse that SDL moves with the fingers, `SDL_TOUCH_MOUSEID`.
+const MOUSE_OF_FINGERS: u32 = u32::MAX;
 
 /// SDL's name for the screen system of each platform.
 const DRIVERS_WITH_WINDOWS: &[&str] = if cfg!(target_os = "windows") {
@@ -104,8 +110,10 @@ impl Platform {
             devices: BTreeMap::new(),
             controls: ControlState::default(),
             touch: TouchPad::default(),
+            choices: Choices::default(),
             has_touch: cfg!(any(target_os = "android", target_os = "ios")),
             window: None,
+            captures_mouse: false,
             close_on_escape: false,
             is_closing: false,
         };
@@ -138,6 +146,7 @@ impl Platform {
         }
         let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
         self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
+        self.captures_mouse = options.capture_mouse;
         self.close_on_escape = options.close_on_escape;
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
@@ -171,6 +180,25 @@ impl Platform {
         sdl3::hint::set("SDL_TOUCH_MOUSE_EVENTS", if touch.is_empty() { "1" } else { "0" });
         self.touch.lift_all(&mut self.controls);
         self.touch = touch;
+    }
+
+    /// Lets the player choose one of `boxes` with the mouse or a finger, until there are none. Where
+    /// two overlap, the first one counts. Meanwhile the window does not capture the mouse, its left
+    /// button does nothing else, and a finger on a box is not on the touch buttons under it.
+    pub fn use_choices(&mut self, boxes: Vec<WindowBox>) {
+        let was_empty = self.choices.is_empty();
+        self.choices.offer(boxes);
+        let is_empty = self.choices.is_empty();
+        if was_empty != is_empty
+            && let Some(window) = self.window
+        {
+            self.sdl.mouse().set_relative_mouse_mode(window, self.captures_mouse && is_empty);
+        }
+    }
+
+    /// What the player did in the boxes of [`use_choices`](Self::use_choices) since the last time.
+    pub fn take_pointed(&mut self) -> Pointed {
+        self.choices.take()
     }
 
     /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time if the system
@@ -258,6 +286,7 @@ impl Platform {
                 // SDL releases the keys, but not the mouse buttons let go over another window.
                 self.controls.remove_device(KEYBOARD_AND_MOUSE);
                 self.touch.lift_all(&mut self.controls);
+                self.choices.cancel_all();
             }
             Event::Window { win_event: WindowEvent::FocusGained, .. } => self.has_focus = true,
             Event::Quit { .. } => self.is_closing = true,
@@ -286,7 +315,11 @@ impl Platform {
             | Event::FingerMotion { .. }
             | Event::FingerUp { .. }
             | Event::FingerCanceled { .. } => self.handle_finger(&event),
-            other => self.handle_mouse_or_joystick(&other),
+            other => {
+                if !self.handle_choice(&other) {
+                    self.handle_mouse_or_joystick(&other);
+                }
+            }
         }
     }
 
@@ -295,16 +328,49 @@ impl Platform {
         match *event {
             Event::FingerDown { touch_id, finger_id, x, y, .. } => {
                 self.has_touch = true;
-                self.touch.land((touch_id, finger_id), [x, y], screen, &mut self.controls);
+                let finger = (touch_id, finger_id);
+                if !self.choices.press(Some(finger), [x, y]) {
+                    self.touch.land(finger, [x, y], screen, &mut self.controls);
+                }
             }
             Event::FingerMotion { touch_id, finger_id, x, y, .. } => {
                 self.touch.slide((touch_id, finger_id), [x, y], screen, &mut self.controls);
             }
-            Event::FingerUp { touch_id, finger_id, .. }
-            | Event::FingerCanceled { touch_id, finger_id, .. } => {
+            Event::FingerUp { touch_id, finger_id, x, y, .. } => {
+                self.choices.lift(Some((touch_id, finger_id)), [x, y]);
+                self.touch.lift((touch_id, finger_id), &mut self.controls);
+            }
+            Event::FingerCanceled { touch_id, finger_id, .. } => {
+                self.choices.cancel(Some((touch_id, finger_id)));
                 self.touch.lift((touch_id, finger_id), &mut self.controls);
             }
             _ => {}
+        }
+    }
+
+    /// Whether the mouse did something in the boxes of [`Self::use_choices`] that is nothing else.
+    fn handle_choice(&mut self, event: &Event) -> bool {
+        let Some(window) = self.window.filter(|_| !self.choices.is_empty()) else { return false };
+        let (width, height) = window.size();
+        let share = |x: f32, y: f32| [x / width as f32, y / height as f32];
+        match *event {
+            // SDL also makes a finger move the mouse; it already did what it had to.
+            Event::MouseButtonDown { which: MOUSE_OF_FINGERS, .. } => true,
+            Event::MouseMotion { which, x, y, .. } if which != MOUSE_OF_FINGERS => {
+                self.choices.hover(share(x, y));
+                false
+            }
+            Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
+                self.choices.press(None, share(x, y));
+                true
+            }
+            Event::MouseButtonUp { mouse_btn: MouseButton::Left, which, x, y, .. }
+                if which != MOUSE_OF_FINGERS =>
+            {
+                self.choices.lift(None, share(x, y));
+                false
+            }
+            _ => false,
         }
     }
 

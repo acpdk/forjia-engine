@@ -770,7 +770,7 @@ mod tests {
 
     fn span(from: u64, to: u64, action: &str, axes: &[(&str, f32)]) -> InputSpan {
         let axes = axes.iter().map(|(name, value)| (name.to_string(), *value)).collect();
-        InputSpan { from, to, actions: [action.to_string()].into(), axes }
+        InputSpan { from, to, actions: [action.to_string()].into(), axes, menu_entry: None }
     }
 
     fn log(ticks: u64, spans: Vec<InputSpan>) -> InputLog {
@@ -790,6 +790,8 @@ mod tests {
         assert_eq!(codes(log(5, vec![span(0, 6, "jump", &[])])), ["bad_span"]);
         assert_eq!(codes(log(5, vec![span(0, 5, "fly", &[])])), ["unknown_action"]);
         assert_eq!(codes(log(5, vec![span(0, 5, "jump", &[("fly", 1.0)])])), ["unknown_axis"]);
+        let pointing = InputSpan { menu_entry: Some("O".to_string()), ..span(0, 5, "jump", &[]) };
+        assert_eq!(codes(log(5, vec![pointing])), ["bad_name"]);
         assert_eq!(codes(log(5, vec![span(0, 5, "jump", &[("steer", 1e9)])])), ["bad_axis_value"]);
         assert_eq!(codes(log(5, vec![span(0, 1, "jump", &[]); 1_001])), ["too_many_spans"]);
     }
