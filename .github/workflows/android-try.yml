@@ -49,14 +49,21 @@ jobs:
                   if "Not Responding" in window_in_front(): break
               print("HANG", pid, window_in_front(), flush=True)
               return pid
-          hang()
-          adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
-          adb("shell", "am", "force-stop", "com.android.systemui"); time.sleep(5)
-          print("AFTER FORCE-STOP", window_in_front(), flush=True)
-          t = time.time(); p.close_messages()
-          print("AFTER CLOSE", round(time.time() - t, 1), window_in_front(), adb("shell", "pidof com.android.systemui || true"), flush=True)
-          time.sleep(15)
-          print("LATER", window_in_front(), adb("shell", "pidof com.android.systemui || true"), flush=True)
+          def show(name):
+              for _ in range(3):
+                  time.sleep(3); print(name, window_in_front(), adb("shell", "pidof com.android.systemui || true"), flush=True)
+          def key(name, *keys):
+              hang()
+              for k in keys: adb("shell", "input", "keyevent", k); time.sleep(0.5)
+              show(name)
+              back()
+          def back():
+              adb("shell", "su 0 kill -9 $(pidof com.android.systemui) || true"); show("KILL"); time.sleep(10)
+          hang(); print(adb("shell", "uiautomator dump /sdcard/w.xml >/dev/null 2>&1; cat /sdcard/w.xml || true")[:3000], flush=True); back()
+          key("TAB-ENTER", "TAB", "ENTER")
+          key("DOWN-ENTER", "DPAD_DOWN", "ENTER")
+          key("DOWN-CENTER", "DPAD_DOWN", "DPAD_CENTER")
+          key("ENTER", "ENTER")
           P
           python3 /tmp/t.py
       - if: failure()
