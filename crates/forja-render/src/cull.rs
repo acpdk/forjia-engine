@@ -12,7 +12,7 @@ use crate::clusters::Clusters;
 use crate::frame::to_bytes;
 use crate::pyramid::{Builder, Pyramid};
 use crate::sight::Sight;
-use crate::view::{Stage, Views};
+use crate::view::{LatePipeline, Stage, Views};
 
 /// Pairs of a cluster and a place that one dispatch looks at: 65,535 groups of 64.
 const BATCH_PAIRS: u32 = 65_535 * GROUP;
@@ -107,7 +107,7 @@ pub(crate) struct Cull {
     first: wgpu::ComputePipeline,
     second: wgpu::ComputePipeline,
     /// By whether they are double sided.
-    pipelines: BTreeMap<(Stage, bool), wgpu::RenderPipeline>,
+    pipelines: BTreeMap<(Stage, bool), LatePipeline>,
     builder: Builder,
     pyramids: RefCell<BTreeMap<Target, Pyramid>>,
     /// How much was drawn last.
@@ -170,8 +170,12 @@ impl Cull {
         let for_draw =
             layout(&[Some(&views.layout), Some(materials), Some(&of_draw), Some(&of_mesh)]);
         let looks = Self::STAGES.into_iter().flat_map(|stage| [(stage, false), (stage, true)]);
-        let pipelines =
-            looks.map(|look| (look, create_pipeline(device, &for_draw, &shader, look))).collect();
+        let pipelines = looks.map(|look| {
+            let (device, layout, shader) = (device.clone(), for_draw.clone(), shader.clone());
+            let create = move || create_pipeline(&device, &layout, &shader, look);
+            (look, LatePipeline::new(Box::new(create)))
+        });
+        let pipelines = pipelines.collect();
         Self {
             first: choose("first"),
             second: choose("second"),
@@ -188,8 +192,8 @@ impl Cull {
 
     /// What is drawn with the clusters that the graphics card chose: all that the camera sees. The
     /// shadows and the rooms, which are kept while nothing moves, are not.
-    pub(crate) const STAGES: [Stage; 4] =
-        [Stage::Picture, Stage::Depth, Stage::Moved, Stage::Shiny];
+    pub(crate) const STAGES: [Stage; 5] =
+        [Stage::Picture, Stage::Around, Stage::Depth, Stage::Moved, Stage::Shiny];
 
     /// Gets ready to choose from `meshes`, or nothing when there are none or too many. `moves` has
     /// how each place moved, if any did.
@@ -473,7 +477,7 @@ fn create_pipeline(
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some(if stage == Stage::Moved { "chosen_moved" } else { "chosen_vertex" }),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             buffers: &[],
         },
         primitive: wgpu::PrimitiveState {
@@ -485,7 +489,7 @@ fn create_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             targets: &stage.targets(None),
         }),
         multiview_mask: None,

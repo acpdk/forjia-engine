@@ -52,9 +52,11 @@ mod sprites;
 mod squeeze;
 mod steady;
 mod texts;
+mod things;
 mod view;
 mod volume;
 mod window;
+mod world;
 
 pub use art::{Art, SheetArt};
 pub use error::{MAX_IMAGE_SIDE, RenderError};

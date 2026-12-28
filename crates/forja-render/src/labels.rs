@@ -12,7 +12,7 @@ use crate::grid::Grid;
 use crate::letters::{Letters, OUTLINE, Square};
 use crate::sight::{Ball, Sight, mark_of};
 use crate::smoke::may_hide;
-use crate::view::{Stage, Views};
+use crate::view::{LatePipeline, Stage, Views};
 
 const NUMBERS: usize = 19;
 const LAYOUT: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
@@ -22,7 +22,8 @@ const LAYOUT: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
 /// Draws the letters that entities have on them or above them.
 pub(crate) struct Labels {
     picture: wgpu::RenderPipeline,
-    room: wgpu::RenderPipeline,
+    around: LatePipeline,
+    room: LatePipeline,
     pictures: wgpu::BindGroupLayout,
 }
 
@@ -70,40 +71,12 @@ impl Labels {
             bind_group_layouts: &[Some(&views.layout), Some(&pictures)],
             immediate_size: 0,
         });
-        let pipeline = |stage: Stage| {
-            // Towards the camera, so that the side where they are painted does not hide them.
-            let bias = wgpu::DepthBiasState { constant: -8, slope_scale: -2.0, clamp: 0.0 };
-            let depth = stage.depth(false).map(|it| wgpu::DepthStencilState { bias, ..it });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("labels"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: None,
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: size_of::<[f32; NUMBERS]>() as u64,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &LAYOUT,
-                    })],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: depth,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(stage.entry_point()),
-                    compilation_options: Default::default(),
-                    targets: &stage.targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+        let picture = create_pipeline(device, &layout, &shader, Stage::Picture);
+        let late = |stage| {
+            let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
         };
-        Self { picture: pipeline(Stage::Picture), room: pipeline(Stage::Room), pictures }
+        Self { picture, around: late(Stage::Around), room: late(Stage::Room), pictures }
     }
 
     /// From far to near, because each one is mixed with what is behind. With `keeps_pixels` no
@@ -171,7 +144,11 @@ impl Labels {
         (Prepared { places, pictures, .. }, some): (&Prepared, Range<u32>),
     ) {
         let Some(pictures) = pictures.as_ref().filter(|_| !some.is_empty()) else { return };
-        pass.set_pipeline(if stage == Stage::Room { &self.room } else { &self.picture });
+        pass.set_pipeline(match stage {
+            Stage::Room => &self.room,
+            Stage::Around => &self.around,
+            _ => &self.picture,
+        });
         pass.set_bind_group(1, pictures, &[]);
         pass.set_vertex_buffer(0, places.slice(..));
         pass.draw(0..4, some);
@@ -261,4 +238,43 @@ fn ball_around(numbers: &[f32]) -> Option<Ball> {
     let first = *corners.first()?;
     let (low, high) = corners.iter().fold((first, first), |(a, b), it| (a.min(*it), b.max(*it)));
     Some(Ball { middle: (low + high) / 2.0, radius: low.distance(high) / 2.0 })
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    stage: Stage,
+) -> wgpu::RenderPipeline {
+    // Towards the camera, so that the side where they are painted does not hide them.
+    let bias = wgpu::DepthBiasState { constant: -8, slope_scale: -2.0, clamp: 0.0 };
+    let depth = stage.depth(false).map(|it| wgpu::DepthStencilState { bias, ..it });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("labels"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: None,
+            compilation_options: stage.options(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<[f32; NUMBERS]>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &LAYOUT,
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: depth,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(stage.entry_point()),
+            compilation_options: stage.options(),
+            targets: &stage.targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
