@@ -14,12 +14,15 @@ use super::rapier::{
     PhysicsWorld, Pose, QueryFilter, Real, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
     SoftBodySet, SoftBodyTearEvent, Vector,
 };
+use super::surroundings::SKIN;
+use super::walker::{Bump, Walker};
 use super::{collider, moved, rapier, rotation, spin, spun, turned, vector};
 use crate::tiles::Tiles;
-use crate::{Ray, RayHit, Solid};
+use crate::{Ground, Ray, RayHit, Solid};
 
 pub(crate) struct Engine {
     world: PhysicsWorld,
+    gravity: Vec3,
     maps: BTreeMap<String, TileMap>,
     members: BTreeMap<String, Member>,
     /// The number of a collider is its place in Rapier; two never share it at the same time.
@@ -41,6 +44,9 @@ struct Member {
     map: Option<String>,
     size: Vec3,
     settings: EntityPhysics,
+    /// The velocity that the rules see of a character, which is not the one that climbs a step or
+    /// follows a lift.
+    walked: Vec3,
 }
 
 impl Engine {
@@ -55,6 +61,7 @@ impl Engine {
         world.integration_parameters.contact_clustering = false;
         let mut engine = Self {
             world,
+            gravity,
             maps,
             members: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -80,6 +87,14 @@ impl Engine {
             self.forget_all_but(solids);
         }
         self.world.integration_parameters.dt = seconds;
+        if seconds > 0.0 {
+            let is_character = |it: &&Solid| it.settings.motion == Motion::Character;
+            let mut characters: Vec<_> = solids.iter().filter(is_character).collect();
+            // One that carries another walks before it, whatever their names.
+            let depth = |solid: &Solid| solid.position.dot(self.gravity);
+            characters.sort_by(|one, other| depth(other).total_cmp(&depth(one)));
+            characters.into_iter().for_each(|solid| self.walk(solid, seconds));
+        }
         let began = Began::default();
         self.world.step_with_events(&self.tiles, &began);
         self.assert_finite();
@@ -177,6 +192,68 @@ impl Engine {
         })
     }
 
+    /// Decides where a character goes in this step, and pushes what is in its way.
+    fn walk(&mut self, solid: &Solid, seconds: Real) {
+        let Some(member) = self.members.get(solid.id) else { return };
+        let (body, own) = (member.body, member.collider);
+        let Some(walker) = self.walker(own, solid.settings) else { return };
+        // In 2D nothing moves along z.
+        let velocity = moved(Vec3::ZERO, vector(*solid.velocity));
+        let from = *solid.position;
+        let walked = walker.walk(
+            from,
+            velocity.clamp_length_max(MAX_SPEED),
+            self.gravity * seconds,
+            seconds,
+        );
+        if let Some(body) = self.world.bodies.get_mut(body) {
+            body.set_linvel(vector((walked.to - from) / seconds), true);
+        }
+        if let Some(member) = self.members.get_mut(solid.id) {
+            member.walked = walked.velocity;
+        }
+        for bump in walked.bumps {
+            self.push(body, &bump, seconds);
+        }
+    }
+
+    /// A character pushes with its own weight on Earth, whatever the gravity of the level.
+    fn push(&mut self, pusher: RigidBodyHandle, bump: &Bump, seconds: Real) {
+        const STRENGTH: Real = 9.81;
+        let strength = self.world.bodies.get(pusher).map_or(0.0, |body| body.mass()) * STRENGTH;
+        let Some(other) = self.world.colliders.get(bump.collider).and_then(Collider::parent) else {
+            return;
+        };
+        let Some(other) = self.world.bodies.get_mut(other).filter(|it| it.is_dynamic()) else {
+            return;
+        };
+        let speed = moved(Vec3::ZERO, other.linvel());
+        let missing = (bump.velocity - speed).dot(bump.direction);
+        let impulse = (missing * other.mass()).min(strength * seconds);
+        if impulse > 0.0 {
+            other.apply_impulse(vector(bump.direction * impulse), true);
+        }
+    }
+
+    fn walker(&self, own: ColliderHandle, settings: &EntityPhysics) -> Option<Walker<'_>> {
+        let world = &self.world;
+        let query = world.broad_phase.as_query_pipeline(
+            world.narrow_phase.query_dispatcher(),
+            &world.bodies,
+            &world.colliders,
+            QueryFilter::new().exclude_sensors().exclude_collider(own),
+        );
+        let climbs = settings.character.clone().unwrap_or_default();
+        Some(Walker::new(query, world.colliders.get(own)?, self.gravity, &climbs))
+    }
+
+    pub(crate) fn ground_under(&self, id: &str) -> Option<Ground> {
+        let member = self.members.get(id)?;
+        let place = moved(Vec3::ZERO, self.world.bodies.get(member.body)?.translation());
+        let surface = self.walker(member.collider, &member.settings)?.ground(place)?;
+        Some(Ground { entity: self.name_of(surface.collider)?.to_string(), normal: surface.normal })
+    }
+
     fn name_of(&self, collider: ColliderHandle) -> Option<&str> {
         self.names.get(&collider.into_raw_parts().0).map(String::as_str)
     }
@@ -237,7 +314,7 @@ impl Engine {
         let settings = solid.settings;
         let body = match settings.motion {
             Motion::Fixed => RigidBodyBuilder::fixed(),
-            Motion::Kinematic => RigidBodyBuilder::kinematic_velocity_based(),
+            Motion::Kinematic | Motion::Character => RigidBodyBuilder::kinematic_velocity_based(),
             Motion::Dynamic => RigidBodyBuilder::dynamic(),
         };
         let body = body
@@ -254,7 +331,10 @@ impl Engine {
             Some(tiles) => tiles_collider(tiles, solid.size),
             None => collider(solid.shape, solid.size),
         };
+        let is_character = settings.motion == Motion::Character;
         let collider = collider
+            // It touches what it leaves a gap with.
+            .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
             .sensor(settings.sensor)
             .density(settings.density)
             .friction(settings.friction)
@@ -278,6 +358,7 @@ impl Engine {
             map: solid.map.map(str::to_string),
             size: solid.size,
             settings: settings.clone(),
+            walked: *solid.velocity,
         };
         self.members.insert(solid.id.to_string(), member);
     }
@@ -288,7 +369,11 @@ impl Engine {
             *solid.position = moved(*solid.position, body.translation());
             *solid.rotation = turned(*body.rotation());
             let is_fixed = solid.settings.motion == Motion::Fixed;
-            let velocity = if is_fixed { Vector::ZERO } else { body.linvel() };
+            let velocity = match (solid.settings.motion, member) {
+                (Motion::Fixed, _) => Vector::ZERO,
+                (Motion::Character, Some(member)) => vector(member.walked),
+                _ => body.linvel(),
+            };
             *solid.velocity = moved(*solid.velocity, velocity);
             *solid.spin = if is_fixed { Vec3::ZERO } else { spun(body.angvel()) };
         }

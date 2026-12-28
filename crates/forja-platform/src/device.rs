@@ -138,8 +138,9 @@ fn kind_of(gamepads: &GamepadSubsystem, id: JoystickId) -> DeviceKind {
 fn gamepad_controls(pad: &Gamepad) -> Vec<Control> {
     let axes = (0..).map(sdl3_sys::gamepad::SDL_GamepadAxis).map_while(Axis::from_ll);
     let buttons = (0..).map(sdl3_sys::gamepad::SDL_GamepadButton).map_while(Button::from_ll);
-    let axes = axes.filter(|axis| pad.has_axis(*axis)).map(Control::gamepad_axis);
-    axes.chain(buttons.filter(|it| pad.has_button(*it)).map(Control::gamepad_button)).collect()
+    let axes = axes.filter(|axis| pad.has_axis(*axis)).map(|it| Control::gamepad(&it.string()));
+    axes.chain(buttons.filter(|it| pad.has_button(*it)).map(|it| Control::gamepad(&it.string())))
+        .collect()
 }
 
 fn numbered_controls(joystick: &Joystick, device: &str) -> Vec<Control> {

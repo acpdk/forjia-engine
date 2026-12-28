@@ -58,6 +58,27 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Same as `sh scripts/ci.sh cross`
         run: sh scripts/ci.sh cross
+  web:
+    name: ci-platforms (browser)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          # The same version as in Cargo.lock; the script says so when it is not.
+          tool: wasm-bindgen@0.2.130
+      - name: Packages for SDL and a software graphics driver
+        run: sudo sh scripts/install-linux-packages.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v0-rust-${{ hashFiles('Cargo.toml', 'scripts/ci.sh', 'scripts/install-linux-packages.sh') }}
+          shared-key: web
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Same as `sh scripts/ci.sh web`
+        run: sh scripts/ci.sh web
   android:
     name: ci-platforms (Android)
     runs-on: ubuntu-24.04

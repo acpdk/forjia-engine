@@ -2,6 +2,7 @@ use forja_schema::TouchMark;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::error::gpu;
+use crate::mistakes::Watch;
 use crate::painter::Painter;
 use crate::screen::Screen;
 use crate::{Art, Frame, RenderError};
@@ -33,20 +34,20 @@ impl WindowRenderer {
     /// # Errors
     /// [`RenderError::NoAdapter`] without a driver for this window, [`RenderError::Gpu`] when it
     /// refuses to start.
-    pub fn new<W>(window: W, wait_for_screen: bool) -> Result<Self, RenderError>
+    pub async fn open<W>(window: W, wait_for_screen: bool) -> Result<Self, RenderError>
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Clone + Send + Sync + 'static,
     {
         let instance = wgpu::Instance::default();
         let open_surface = opener(&instance, window);
         let surface = open_surface()?;
-        let adapter = pollster::block_on(Painter::find_adapter(&instance, Some(&surface)))?;
+        let adapter = Painter::find_adapter(&instance, Some(&surface)).await?;
         // Asked before the long work, in which a phone may take the surface away.
         let refused = || RenderError::NoAdapter("it cannot draw in this window".to_string());
         let offered = surface.get_capabilities(&adapter).formats;
         let format = Screen::choose_format(&offered).ok_or_else(refused)?;
         let mut config = surface.get_default_config(&adapter, 1, 1).ok_or_else(refused)?;
-        let painter = pollster::block_on(Painter::new(adapter))?;
+        let painter = Painter::new(adapter).await?;
         let screen = Screen::new(&painter, format)?;
         config.format = format;
         config.desired_maximum_frame_latency = PICTURES_WAITING;
@@ -107,9 +108,15 @@ impl WindowRenderer {
                 return self.lose_picture(error);
             }
         }
-        let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let watch = Watch::start(&self.painter.device, wgpu::ErrorFilter::Validation);
         let result = self.draw(frame, marks);
-        self.painter.end(scope, result)
+        self.painter.end(watch, result)
+    }
+
+    /// Ends when every picture asked for until now is in the window.
+    #[cfg(target_arch = "wasm32")]
+    pub fn all_shown(&self) -> impl Future<Output = ()> + use<> {
+        crate::mistakes::all_done(&self.painter.queue)
     }
 
     /// Opens the surface if there is none, and gives it the size of the window.
@@ -118,10 +125,10 @@ impl WindowRenderer {
             Some(surface) => surface,
             None => (self.open_surface)()?,
         };
-        let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let watch = Watch::start(&self.painter.device, wgpu::ErrorFilter::Validation);
         surface.configure(&self.painter.device, &self.config);
         self.surface = Some(surface);
-        pollster::block_on(scope.pop()).map_or(Ok(()), |error| Err(gpu(error)))
+        watch.end()
     }
 
     /// A phone takes the surface away before it says that the game is hidden, so it is only a

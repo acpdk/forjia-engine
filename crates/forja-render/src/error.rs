@@ -1,9 +1,11 @@
 use std::fmt;
 
-use crate::MAX_IMAGE_SIDE;
 use crate::letters::{MAX_DIFFERENT, MAX_PICTURE_LETTERS};
 use crate::models::{MAX_PICTURE_BONES, MAX_PICTURE_PARTS, MAX_PICTURE_TRIANGLES};
 use crate::particles::MAX_PICTURE_PARTICLES;
+
+/// Largest width or height of a picture without a window, in pixels.
+pub const MAX_IMAGE_SIDE: u32 = 4096;
 
 /// Why there is no picture.
 #[derive(Debug)]

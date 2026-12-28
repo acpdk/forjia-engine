@@ -21,11 +21,11 @@ fn a_wheel_is_recognised_steers_and_receives_every_force() {
     let forces = Forces { push: 1.0, spring: 0.5, damper: 0.25, friction: 0.125, rumble: 0.0 };
     for _ in 0..100 {
         platform.feel(&forces);
-        platform.wait(Duration::from_millis(10));
+        pollster::block_on(platform.wait(Duration::from_millis(10)));
     }
     assert!(platform.controls().moved().contains_key("wheel:axis_0"));
     platform.feel(&Forces::default());
     // Closing the wheel stops it too; the script tells one from the other by this pause.
-    platform.wait(Duration::from_millis(300));
+    pollster::block_on(platform.wait(Duration::from_millis(300)));
     std::thread::sleep(Duration::from_millis(300));
 }

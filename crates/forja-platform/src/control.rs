@@ -1,8 +1,5 @@
-use sdl3::gamepad::{Axis, Button};
-use sdl3::keyboard::Scancode;
+use crate::names::{GAMEPAD_AXES, GAMEPAD_BUTTONS, KEYS};
 
-/// SDL numbers keys below this.
-const SCANCODE_COUNT: i32 = 512;
 const MOUSE_BUTTONS: [&str; 5] = ["left", "middle", "right", "x1", "x2"];
 const MOUSE_AXES: [&str; 3] = ["x", "y", "scroll"];
 const HAT_SIDES: [&str; 4] = ["up", "right", "down", "left"];
@@ -24,8 +21,9 @@ impl Control {
         &self.0
     }
 
-    pub(crate) fn key(scancode: Scancode) -> Self {
-        Self(format!("key:{}", key_name(scancode)))
+    /// `name` is one of [`KEYS`].
+    pub(crate) fn key(name: &str) -> Self {
+        Self(format!("key:{name}"))
     }
 
     /// `number` is SDL's: 1 is left, 2 middle, 3 right.
@@ -38,12 +36,9 @@ impl Control {
         MOUSE_AXES.map(|name| Self(format!("mouse:{name}")))
     }
 
-    pub(crate) fn gamepad_button(button: Button) -> Self {
-        Self(format!("gamepad:{}", button.string()))
-    }
-
-    pub(crate) fn gamepad_axis(axis: Axis) -> Self {
-        Self(format!("gamepad:{}", axis.string()))
+    /// `part` is one of [`GAMEPAD_AXES`] or [`GAMEPAD_BUTTONS`].
+    pub(crate) fn gamepad(part: &str) -> Self {
+        Self(format!("gamepad:{part}"))
     }
 
     /// `part` is the name of a touch button, or that of a stick with `.x` or `.y`.
@@ -57,6 +52,7 @@ impl Control {
     }
 
     /// The four sides of a hat, in the order up, right, down, left.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn hat(device: &str, index: u8) -> [Self; 4] {
         HAT_SIDES.map(|side| Self(format!("{device}:hat_{index}_{side}")))
     }
@@ -67,16 +63,13 @@ impl Control {
         let shape = match device {
             "key" => {
                 let name = part.to_lowercase().replace(' ', "_");
-                return Some((Self::key(key_named(&name)?), Shape::Switch));
+                let is_known = KEYS.iter().any(|(key, _)| *key == name);
+                return is_known.then(|| (Self::key(&name), Shape::Switch));
             }
             "mouse" if MOUSE_BUTTONS.contains(&part) => Shape::Switch,
             "mouse" if MOUSE_AXES.contains(&part) => Shape::Analog,
-            "gamepad" if Axis::from_string(part).is_some_and(|it| it.string() == part) => {
-                Shape::Analog
-            }
-            "gamepad" if Button::from_string(part).is_some_and(|it| it.string() == part) => {
-                Shape::Switch
-            }
+            "gamepad" if GAMEPAD_AXES.contains(&part) => Shape::Analog,
+            "gamepad" if GAMEPAD_BUTTONS.contains(&part) => Shape::Switch,
             "wheel" | "joystick" => numbered_shape(part)?,
             // Which areas exist is checked with the bindings that define them.
             // `touch:-move.x` is a side of a stick, for `Hold` to read.
@@ -103,16 +96,6 @@ impl Control {
     }
 }
 
-/// Sdl3's own search panics on names it has no key for, so this looks through the keys it has.
-fn key_named(name: &str) -> Option<Scancode> {
-    let keys = (0..SCANCODE_COUNT).filter_map(Scancode::from_i32);
-    keys.filter(|_| !name.is_empty()).find(|key| key_name(*key) == name)
-}
-
-fn key_name(scancode: Scancode) -> String {
-    scancode.name().to_lowercase().replace(' ', "_")
-}
-
 fn numbered_shape(part: &str) -> Option<Shape> {
     let (kind, rest) = part.split_once('_')?;
     let (index, side) =
@@ -136,15 +119,9 @@ mod tests {
 
     #[test]
     fn every_key_has_a_name_that_reads_back_as_itself() {
-        let named =
-            (0..SCANCODE_COUNT).filter_map(Scancode::from_i32).filter(|it| !it.name().is_empty());
-        let wrong: Vec<_> = named
-            .map(|scancode| (Control::key(scancode), scancode))
-            .filter(|(control, _)| {
-                Control::parse(&control.0).map(|it| it.0) != Some(control.clone())
-            })
-            .collect();
-        assert_eq!(wrong, []);
+        let read = |name: &str| Control::parse(&format!("key:{name}")).map(|it| it.0);
+        let wrong = KEYS.iter().filter(|(name, _)| read(name) != Some(Control::key(name)));
+        assert_eq!(wrong.count(), 0);
     }
 
     #[test]
