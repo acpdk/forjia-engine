@@ -1,5 +1,8 @@
 # Guarantees
 
+New guarantees go in a file for their subject, `docs/guarantees/<subject>.md`, with this heading, so
+that two pull requests never edit the same lines.
+
 | Guarantee | Tests |
 |---|---|
 | The same scene and inputs give the same game, in development and final builds | `the_example_inputs_win_with_the_recorded_result`, `both_plays_are_identical` |

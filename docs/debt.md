@@ -1,5 +1,8 @@
 # Known debt
 
+New debt is a file of its own, `docs/debt/<id>.md`, with this heading and one row, so that two pull
+requests never edit the same lines. Take an id that no file, row or open pull request uses.
+
 | Id | What | Why | Severity | Removed in |
 |---|---|---|---|---|
 | E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and no test compares the pictures of two systems | No computer with a graphics card in CI | High | 0.2 |
@@ -76,11 +79,8 @@
 | E134 | A cloth has one colour: no image, emblem or relief, and no holes. Hair on a head falls to both sides of a line in the middle: no other hairstyles, such as a ponytail or a fringe | The first step describes both with a few numbers | Medium | When a game needs it |
 | E90 | A package for a computer has no icon, signature or installer, and on Windows a console opens beside the game | The program is also the command line that an agent reads | Medium | 0.3 |
 | E91 | A bot cannot use the touch buttons and sticks, and its pictures do not show them | It holds the controls of the game, which do not depend on the device | Low | When a game for phones needs it |
-| E92 | A package for iOS has no signature of an Apple account, no icon and no format for the App Store, its game cannot write files, because the folder where it runs is read only, and when a game ends it closes at once, which looks like a failure. No iPad was tried, not even a simulated one | Signing needs an account and a real device to test it | Medium | 0.3 |
-| E93 | For a simulated iPhone, `scripts/package_ios.py` builds wgpu with one condition more, so what CI plays there is not exactly what a real phone runs | wgpu 31.0.1 asks the simulator for something it does not have, which ends the program; the correction is written and not published yet | Low | When wgpu 31.0.2 is published |
 | E100 | After going on from a saved game with physics, what rests or slides may end a hair away from where it would have without stopping | The contacts that Rapier remembers are not saved: they would make the file unreadable for an agent, tied to one version, and dangerous when damaged | Low | When a game needs it |
 | E101 | A saved game does not say of which scene it is, unless it is in another level, and what it holds is not held to the limits of a scene: with smokes without end or too many entities, a small file takes all the time or all the memory, which ends the program without an answer. A number changed by hand is not noticed | It can do what the rules can, which are trusted; saved games of strangers are not a use yet | Medium | Before a game shares them |
 | E102 | Only the command `save` saves a game: neither the rules nor who plays can ask for it | It needs places to save in, which comes with the menus | Medium | 0.3 |
-| E140 | What only fails on Windows, macOS or iOS, or only for the engine in a final build, is found after the merge: by `ci-platforms` on `main`, or by `ci-full` at night | GitHub lends few Macs, and those checks take 14 to 21 minutes on every push | Medium | When the merge queue is on |
 | E103 | In a window, the game stops while the pictures, models and fonts of the next level load | Loading them before needs to know which level comes next and memory for both | Medium | 0.3 |
 | E104 | Rules that enter a level in every tick can take days, even when the input log is within its limits: a level with a map of a million tiles that collide takes half a second to enter in a development build, and a scene of the example can ask for it by starting on its last coin | `check` cannot know how often the rules enter a level | Medium | 0.3 |

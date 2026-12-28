@@ -5,7 +5,7 @@
 - No character is invisible or shows the text in another order than the compiler reads it.
 - No code file has more than MAX_LINES lines.
 - Every guarantee names a test that exists, even an ignored one, and every debt row that a document
-  or the Rust code names exists.
+  or the Rust code names exists. A file of `docs/debt/` holds one row and is named after its id.
 - Every file with no BINARY extension is UTF-8, so that these rules reach it.
 """
 
@@ -28,6 +28,7 @@ HIDDEN = re.compile(
 )
 TEST = re.compile(r"#\[test\]\s*(?:(?:#\[[^\]]*\]|//[^\n]*)\s*)*fn (\w+)\(")
 DEBT = re.compile(r"\bE\d{1,3}\b")
+DEBT_FILE = re.compile(r"docs/debt/(E\d{1,3})\.md")
 
 
 def text_problems(path, text):
@@ -55,29 +56,49 @@ def rows(document):
     return [[cell.strip() for cell in row] for row in cells]
 
 
-def guarantee_problems(guarantees, tests):
+def register(texts, name):
+    """The documents of a register, by path: `docs/<name>.md` and each file of `docs/<name>/`."""
+    return {path: text for path, text in texts.items()
+            if path == f"docs/{name}.md" or path.startswith(f"docs/{name}/")}
+
+
+def guarantee_problems(documents, tests):
     """Guarantees without a test, and names that are neither one of `tests`, by file, nor a CI job."""
+    if "docs/guarantees.md" not in documents:
+        return ["docs/guarantees.md: it is missing"]
+    return [problem for path, text in documents.items() for problem in table_problems(path, text, tests)]
+
+
+def table_problems(path, guarantees, tests):
+    """The guarantee problems of one document."""
     found = []
     known = set(tests).union(*tests.values())
     table = rows(guarantees)
     if not table:
-        found.append("docs/guarantees.md: it has no table of guarantees")
+        found.append(f"{path}: it has no table of guarantees")
+    if sum(line.strip().startswith("|") for line in guarantees.splitlines()) > len(table) + 2:
+        found.append(f"{path}: only its first table is checked; join the others to it")
     for cells in table:
         named = re.findall(r"`([^`]+)`", cells[1]) if len(cells) == 2 else []
         named = [name for name in named if not name.startswith("ci-")]
-        found += [f"docs/guarantees.md: `{name}` is no test" for name in named if name not in known]
+        found += [f"{path}: `{name}` is no test" for name in named if name not in known]
         if not named:
-            found.append(f"docs/guarantees.md: no test for: {cells[0]}")
+            found.append(f"{path}: no test for: {cells[0]}")
     return found
 
 
 def debt_problems(documents, debt):
-    """Debt rows that a document names and `debt` lacks, and rows with the same id."""
-    ids = [cells[0] for cells in rows(debt)]
-    found = [f"docs/debt.md: {row} is there twice" for row in sorted(set(ids)) if ids.count(row) > 1]
+    """Debt rows that a document names and `debt` lacks, rows with the same id, and misnamed files."""
+    named = {path: [cells[0] for cells in rows(text)] for path, text in debt.items()}
+    ids = [row for found in named.values() for row in found]
+    found = [f"docs/debt: {row} is there twice" for row in sorted(set(ids)) if ids.count(row) > 1]
+    for path, inside in named.items():
+        name = DEBT_FILE.fullmatch(path)
+        if path != "docs/debt.md" and (not name or inside != [name[1]]):
+            found.append(f"{path}: a file here holds one row and is named after its id, as in E141.md")
     for path, text in documents.items():
         missing = sorted(set(DEBT.findall(text)) - set(ids))
-        found += [f"{path}: {row} is not in docs/debt.md" for row in missing]
+        found += [f"{path}: {row} is not in docs/debt.md or docs/debt/" for row in missing]
     return found
 
 
@@ -95,9 +116,9 @@ def main():
     found += [problem for path, text in texts.items() for problem in text_problems(path, text)]
     code = {path: text for path, text in texts.items() if path.endswith(".rs")}
     tests = {path: names for path, text in code.items() if (names := TEST.findall(text))}
-    found += guarantee_problems(texts["docs/guarantees.md"], tests)
+    found += guarantee_problems(register(texts, "guarantees"), tests)
     documents = {path: text for path, text in texts.items() if path.endswith((".md", ".rs"))}
-    found += debt_problems(documents, texts["docs/debt.md"])
+    found += debt_problems(documents, register(texts, "debt"))
     print("\n".join(found) or f"repository: {len(texts)} files, {sum(map(len, tests.values()))} tests, no problem")
     return 1 if found else 0
 
