@@ -154,7 +154,7 @@ fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let inside = smoothstep(0.0, 0.08, edge.x) * smoothstep(0.0, 0.08, edge.y);
     let behind = 1 - smoothstep(0.3, 0.7, dot(ray, toward_eye));
     let near = reflected(place, ray, surface.w);
-    let far = select(view.ambient.rgb, sky_from(ray, surface.w), view.ambient.w > 0);
+    let far = mirrored_sky(place, ray, surface.w);
     let known = near.rgb + far * (1 - near.a);
     return vec4f(max(own.rgb + (seen - known) * share * inside * behind * counts, vec3f(0)), own.a);
 }
