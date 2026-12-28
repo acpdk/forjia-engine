@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::scene::check_format;
 use crate::unique::unique_names;
-use crate::{Diagnostic, Scene};
+use crate::{Diagnostic, Entity, Scene};
 
 /// Longest simulation, in ticks.
 pub const MAX_TICKS: u64 = 1_000_000;
@@ -104,9 +104,13 @@ impl InputLog {
 
     /// Whether playing this log in `scene` would take too long.
     pub fn check_work(&self, scene: &Scene) -> Option<Diagnostic> {
-        let solids = scene.entities.iter().filter(|entity| entity.physics.is_some()).count() as u64;
-        let extra = solids.saturating_mul(PHYSICS_WORK.saturating_sub(1));
-        let entities = (scene.entities.len() as u64).saturating_add(extra);
+        let work_of = |entities: &[Entity]| {
+            let solids = entities.iter().filter(|entity| entity.physics.is_some()).count() as u64;
+            let extra = solids.saturating_mul(PHYSICS_WORK.saturating_sub(1));
+            (entities.len() as u64).saturating_add(extra)
+        };
+        let regions = scene.regions.as_ref().map_or(0, |regions| regions.most_near(work_of).0);
+        let entities = work_of(&scene.entities).saturating_add(regions);
         (entities.saturating_mul(self.ticks) > MAX_ENTITY_TICKS).then(|| {
             Diagnostic::new(
                 "too_much_work",

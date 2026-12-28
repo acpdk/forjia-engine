@@ -13,7 +13,7 @@ use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
     Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, Menu, ModelAnimation,
-    Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
+    Pixels, Regions, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
 };
 
 /// Most entities a scene may hold.
@@ -136,6 +136,9 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[schemars(extend("maxItems" = MAX_LEVELS))]
     pub levels: BTreeSet<String>,
+    /// The rest of a map too large to be in the game at once: only the parts near the player are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regions: Option<Regions>,
     /// Everything in the level; each `id` is unique.
     #[schemars(length(max = MAX_ENTITIES))]
     pub entities: Vec<Entity>,
@@ -303,7 +306,7 @@ impl Scene {
                 "too_many_entities",
                 "entities",
                 format!("{} entities, the limit is {MAX_ENTITIES}", self.entities.len()),
-                "Remove entities or split the level into several scenes.",
+                "Remove entities, or put them in `regions`, which are only there near the player.",
             ));
             return found;
         }
@@ -336,6 +339,7 @@ impl Scene {
         self.check_physics(&mut found);
         self.check_smoke(&mut found);
         self.check_levels(&mut found);
+        self.check_regions(&mut found);
         found
     }
 }

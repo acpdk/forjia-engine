@@ -195,7 +195,12 @@ impl<'a, G: Game> Simulation<'a, G> {
         } else if goes_on {
             self.step_rules(input);
             match self.world.entering.take() {
-                None => self.world.advance(G::TICK_SECONDS),
+                None => {
+                    if let Some(scene) = self.levels.scene_of(self.world.level()) {
+                        self.world.follow_regions(scene, false);
+                    }
+                    self.world.advance(G::TICK_SECONDS);
+                }
                 Some(level) => self.enter(level),
             }
             self.world.menu.end_tick();
@@ -229,6 +234,8 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.world.emit_at(LEVEL_ENTERED, &level, None);
         self.game.enter(&mut self.world, scene, &before);
         assert!(self.world.entering.is_none(), "`Game::enter` cannot enter another level");
+        // The rules may have put the player in another place.
+        self.world.follow_regions(scene, true);
         self.world.start_physics(scene);
         self.world.end_tick();
     }
@@ -414,6 +421,7 @@ mod tests {
             texts: Default::default(),
             physics: None,
             levels: Default::default(),
+            regions: None,
             menus: Default::default(),
             entities: Vec::new(),
         }

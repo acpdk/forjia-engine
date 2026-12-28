@@ -12,6 +12,7 @@ use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
 use crate::menu::{MenuChoice, MenuState};
+use crate::regions::RegionState;
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 
 /// Most events a game keeps; the oldest are forgotten first.
@@ -69,6 +70,9 @@ pub struct World<S> {
     /// A game without smoke has the hash that it had before there was any.
     #[serde(default, skip_serializing_if = "Smokes::is_empty")]
     smokes: Smokes,
+    /// Which regions of the map are there, and how the others were left.
+    #[serde(default, skip_serializing_if = "RegionState::is_empty")]
+    regions: RegionState,
 }
 
 /// One entity during the game.
@@ -141,6 +145,7 @@ pub struct Event {
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
         let mut world = Self::without_physics(scene, state);
+        world.follow_regions(scene, true);
         world.start_physics(scene);
         world
     }
@@ -175,6 +180,7 @@ impl<S: Serialize> World<S> {
             level: None,
             entering: None,
             smokes: Smokes::default(),
+            regions: RegionState::default(),
         }
     }
 
@@ -208,6 +214,7 @@ impl<S: Serialize> World<S> {
             menu: _,
             physics,
             smokes,
+            regions: _,
             state: (),
             tick: _,
             random: _,
@@ -226,6 +233,8 @@ impl<S: Serialize> World<S> {
         let before = std::mem::replace(&mut self.bodies, bodies);
         let start = self.tick.saturating_add(1);
         self.bodies.values_mut().for_each(|body| body.start_at(start));
+        self.regions = RegionState::starting_at(start);
+        self.follow_regions(scene, true);
         before
     }
 
@@ -318,6 +327,25 @@ impl<S: Serialize> World<S> {
     /// The holes in the smoke, as large as they are now.
     pub fn smoke_holes(&self) -> impl Iterator<Item = SmokeHole> {
         self.smokes.holes()
+    }
+
+    /// Names of the regions of the map that are there now, such as `3_5` for column 3 and row 5. Their
+    /// entities are in `bodies` with the name before their id, such as `3_5.door`.
+    pub fn regions(&self) -> impl Iterator<Item = String> {
+        self.regions.here()
+    }
+
+    /// An entity of a region that is not there now, if it is not as its file says.
+    pub fn body_away(&self, id: &str) -> Option<&Body> {
+        self.regions.body_away(id)
+    }
+
+    /// Changes which regions of the map are there, before anything moves, so that who arrives finds
+    /// the floor. `all` that are near come at once, instead of little by little.
+    pub(crate) fn follow_regions(&mut self, scene: &Scene, all: bool) {
+        if let Some(regions) = &scene.regions {
+            self.regions.follow(regions, &self.camera, &mut self.bodies, all);
+        }
     }
 
     /// Ends the tick: the physics move everything, and then the smoke.
@@ -441,7 +469,7 @@ impl Default for Body {
 
 impl Body {
     /// Counts what its scene says that starts at a tick from `tick`, when the level is entered.
-    fn start_at(&mut self, tick: u64) {
+    pub(crate) fn start_at(&mut self, tick: u64) {
         let starts = [
             self.animation.as_mut().map(|it| &mut it.start),
             self.sprite.as_mut().map(|it| &mut it.start),

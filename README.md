@@ -26,7 +26,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input\|bindings\|sounds` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
+| `schema scene\|region\|input\|bindings\|sounds` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
 | `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
@@ -416,6 +416,54 @@ Each level is a scene. A scene names the ones that the rules can go to from it, 
   give its own file.
 - A name that the scene does not have in `levels` ends the game with an error.
 - Limits: 100 levels, and 64 MiB of their files together.
+
+## Huge maps
+
+A map may be much larger than what fits in the game at once. `regions` is a grid of squares written as
+text, as a tile map: each character is a file, and only the squares near the player are in the game.
+
+```json
+"regions": {"side": 100, "distance": 250, "around": "player", "corner": [-200, -200],
+            "legend": {"f": "forest", "v": "village", "c": "castle"},
+            "rows": ["ffff", "fvff", "f..c", "ffff"]}
+```
+
+`forest` is `regions/forest.json`, in a folder beside the scene. It has what is in one square, measured
+from its middle, and may be in many places:
+
+```json
+{"format": 1, "entities": [
+  {"id": "ground", "position": [0, -0.5, 0], "size": [100, 1, 100], "color": [0.2, 0.4, 0.1],
+   "physics": {"motion": "fixed"}},
+  {"id": "tree", "position": [12, 2, -30], "size": [1, 4, 1], "color": [0.1, 0.3, 0.1]}]}
+```
+
+- Models, sheets, maps, effects and fonts are those of the scene. What must always be there, such as the
+  player, goes in `entities` of the scene.
+- During the game the entity has the name of its region before its id: `3_1.tree` is in column 3 and
+  row 1, from 0. `world.bodies` and `ids_with_tag` only have those of the regions that are there, and
+  `world.regions()` says which ones are. To count all the coins of a map, count them in the state.
+- A region is there while it is `distance` metres or less from the entity `around`, or from the camera
+  without it. Those nearer than half of it come in the same tick, before anything moves, so who
+  appears in another place finds the floor. The others come one in each tick.
+- A region comes back as it was left: what was moved, changed or removed stays so. Time does not pass
+  in it meanwhile. An entity that walks to another region belongs to that one from then on, and is
+  never there twice. What fell into place by less than 5 cm counts as not moved.
+- An entity that the rules add stays forever, unless its id has a `.`, such as `3_1.arrow_7`: then it
+  goes away and comes back with the region where it is.
+- Put the floor of each region in its own file. What rests on the floor of the next region falls when
+  that one goes away.
+- `"plane": "wall"` is for a 2D level seen from the side: columns go along x and rows go down along y.
+- `check` reads every region and says the most entities that may be there at once; `schema region`
+  explains the file, and answers of `run` have the `regions` that are there. Repeating, saved games and
+  levels work as in any other game.
+- The camera sees 1,000 metres at most. With a `fog` whose `visibility` is less than `distance`, nobody
+  sees a region appear. Give the `ground` of the `sky` the colour of its `horizon`, because it is seen
+  where the map ends.
+- Places are exact to 4 mm at 50 km from the origin and to 1 mm at 10 km. Put the origin in the middle of
+  the map with `corner`.
+- Limits: 1,024 x 1,024 regions of 1 to 10,000 metres a side, a `distance` of 16 sides, 100 km from the
+  origin, and 10,000 entities there at once. The files count in the 64 MiB of the levels.
 
 ## Menus
 

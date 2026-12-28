@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use forja_core::{Game, Status, controls_of, first_difference};
 use forja_render::Renderer;
-use forja_schema::{Bindings, InputLog, Scene, Sounds};
+use forja_schema::{Bindings, InputLog, Region, Scene, Sounds};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
@@ -15,7 +15,10 @@ use crate::listen::listen;
 use crate::measure::measure;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live, watch_devices};
-use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
+use crate::report::{
+    describe, describe_regions, frame_of, render_failure, status_name, warn_of_hidden_events,
+    warn_of_regions_away,
+};
 use crate::save::{SaveOptions, SavedGame, save};
 
 #[derive(Parser)]
@@ -122,6 +125,7 @@ pub(crate) struct Files {
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
     Scene,
+    Region,
     Input,
     Bindings,
     Sounds,
@@ -188,6 +192,7 @@ impl From<Ending> for Status {
 fn schema<G: Game>(format: Format) -> Envelope {
     let schema = match format {
         Format::Scene => schemars::schema_for!(Scene),
+        Format::Region => schemars::schema_for!(Region),
         Format::Input => schemars::schema_for!(InputLog),
         Format::Bindings => schemars::schema_for!(Bindings),
         Format::Sounds => schemars::schema_for!(Sounds),
@@ -237,7 +242,8 @@ fn check<G: Game>(
     }
     let models = describe_models(&art.models);
     let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
-        "levels": levels.names().collect::<Vec<_>>() });
+        "levels": levels.names().collect::<Vec<_>>(),
+        "regions": levels.first.regions.as_ref().map(describe_regions) });
     let envelope = Envelope::success("No mistakes found", data);
     let uneven = levels.scenes().flat_map(|(file, scene)| {
         uneven_images(scene).into_iter().map(move |warning| format!("{file}: {warning}"))
@@ -253,10 +259,7 @@ fn play<G: Game>(
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
     let mut replay = files.from.replay(game, &levels, &inputs)?;
-    let is_known = |id: &String| {
-        let mut placed = levels.scenes().flat_map(|(_, scene)| &scene.entities);
-        replay.world().bodies.contains_key(id) || placed.any(|it| it.id == *id)
-    };
+    let is_known = |id: &String| replay.world().bodies.contains_key(id) || levels.has_entity(id);
     if let Some(id) = shown.iter().find(|id| !is_known(id)) {
         return Err(Envelope::bad_input(format!("the scene has no entity `{id}`"), Value::Null));
     }
@@ -271,6 +274,7 @@ fn play<G: Game>(
         }
         _ => Envelope::success(summary, data),
     };
+    let envelope = warn_of_regions_away(envelope, replay.world(), shown);
     Ok(warn_of_hidden_events(envelope, replay.world()))
 }
 
@@ -367,6 +371,7 @@ mod tests {
         std::fs::write(path("scene.json"), scene).unwrap();
         std::fs::write(path("inputs.json"), r#"{"format": 1, "ticks": 5, "spans": []}"#).unwrap();
         for (file, bytes) in files {
+            std::fs::create_dir_all(folder.join(file).parent().unwrap()).unwrap();
             std::fs::write(path(file), bytes).unwrap();
         }
         let (scene, inputs, out) = (path("scene.json"), path("inputs.json"), path("out.png"));
@@ -415,6 +420,100 @@ mod tests {
         let large = " ".repeat(14 * 1024 * 1024);
         let found = check(5, &|i| leading_to(format!("l{}", (i + 1) % 5)) + &large);
         assert!(found["summary"].as_str().unwrap().contains("67108864 bytes"), "{found}");
+    }
+
+    #[test]
+    fn a_picture_is_the_same_however_far_from_the_origin() {
+        let picture = |x: f32, z: f32| {
+            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0.2],
+                "camera": {"position": [x + 3.0, 4, z + 9.0], "target": [x, 0, z],
+                           "projection": {"kind": "perspective", "fov_degrees": 50}},
+                "sun": {"direction": [0.6, 0.7, 0.35], "color": [1, 1, 1], "ambient": [0.2, 0.2, 0.2]},
+                "entities": [
+                    {"id": "floor", "position": [x, -1, z], "size": [20, 1, 20], "color": [1, 1, 1]},
+                    {"id": "ball", "position": [x, 0.5, z], "size": [2, 2, 2], "color": [1, 0, 0],
+                     "shape": "ball"}]});
+            let options = ["capture", "--width", "64", "--height", "64", "--tick", "1"];
+            answer(&Overflowing, &scene.to_string(), &[], &options).picture
+        };
+        let near = picture(0.0, 0.0);
+        assert!(!near.is_empty());
+        for (x, z) in [(90_112.0, 0.0), (-40_960.0, 81_920.0)] {
+            assert!(picture(x, z) == near, "{x} {z}");
+        }
+    }
+
+    /// The camera goes 100 metres to the right in each tick.
+    struct Rail;
+
+    impl Game for Rail {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            world.camera.position[0] += 100.0;
+            world.camera.target[0] += 100.0;
+            if let Some(box_) = world.bodies.get_mut("0_0.box") {
+                box_.color = [0.0, 1.0, 0.0];
+            }
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    fn a_large_map_is_checked_played_and_seen_by_its_regions() {
+        let scene = EMPTY_SCENE.replace(
+            "\"entities\"",
+            r#""regions": {"side": 50, "distance": 60, "corner": [-25, -25],
+                "legend": {"a": "red"}, "rows": ["a.........a"]}, "entities""#,
+        );
+        let region = |color: &str| {
+            format!(
+                r#"{{"format": 1, "entities": [{{"id": "box", "position": [0, 0, 0],
+                    "size": [9, 9, 0.1], "color": {color}}}]}}"#
+            )
+        };
+        let red = region("[1, 0, 0]");
+        let files = [("regions/red.json", red.as_bytes())];
+        let found = answer(&Rail, &scene, &files, &["check"]).json;
+        let regions = json!({"columns": 11, "rows": 1, "files": {"red": 1},
+            "most_entities_at_once": 1, "most_entities_around": "0_0"});
+        assert_eq!(found["data"]["regions"], regions, "{found}");
+
+        let ask = ["run", "--entity", "0_0.box", "--entity", "10_0.box"];
+        let found = answer(&Rail, &scene, &files, &ask).json;
+        assert_eq!(found["data"]["regions"], json!(["8_0", "9_0", "10_0"]), "{found}");
+        assert_eq!(found["data"]["entities"]["0_0.box"]["color"], json!([0.0, 1.0, 0.0]));
+        assert_eq!(found["data"]["entities"]["10_0.box"]["position"], json!([500.0, 0.0, 0.0]));
+        let warnings = found["warnings"].as_array().unwrap();
+        assert!(warnings.len() == 1 && warnings[0].as_str().unwrap().starts_with("`0_0.box`"));
+        let unknown = answer(&Rail, &scene, &files, &["run", "--entity", "1_0.box"]).json;
+        assert!(unknown["summary"].as_str().unwrap().contains("no entity `1_0.box`"));
+
+        for (tick, seen) in [("0", [255, 0, 0]), ("3", [0, 0, 0]), ("5", [255, 0, 0])] {
+            let options = ["capture", "--width", "16", "--height", "16", "--tick", tick];
+            let picture = answer(&Rail, &scene, &files, &options).picture;
+            let decoder = png::Decoder::new(std::io::Cursor::new(picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            assert_eq!(rgba[(8 * 16 + 8) * 4..][1..3], seen[1..], "tick {tick}");
+            assert_eq!(rgba[(8 * 16 + 8) * 4] > 100, seen[0] > 100, "tick {tick}");
+        }
+
+        let wrong = region("[1, 0, 300]");
+        let found = answer(&Rail, &scene, &[("regions/red.json", wrong.as_bytes())], &["check"]);
+        assert!(found.json["summary"].as_str().unwrap().contains("red.json"), "{}", found.json);
+        let missing = answer(&Rail, &scene, &[], &["check"]).json;
+        assert!(missing["summary"].as_str().unwrap().contains("red.json"), "{missing}");
     }
 
     /// Turns the sprite of `hero` at the second tick.

@@ -3,14 +3,15 @@ use std::path::Path;
 
 use forja_core::{Game, Levels};
 use forja_render::Art;
-use forja_schema::{InputLog, MAX_LEVELS, Scene};
+use forja_schema::{InputLog, MAX_LEVELS, Scene, parse_region};
 use serde_json::Value;
 
 use crate::art::load_art;
 use crate::envelope::Envelope;
 use crate::files::{read_text, scene_of};
 
-/// Most bytes of all the levels of a game but the first: they are in memory during the whole game.
+/// Most bytes of all the levels of a game but the first, and of the regions of all: they are in memory
+/// during the whole game.
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// The scene of a command and every level that it leads to, all of them checked.
@@ -22,21 +23,20 @@ pub(crate) struct LevelFiles {
 
 impl LevelFiles {
     pub(crate) fn read<G: Game>(game: &G, path: &str) -> Result<Self, Envelope> {
-        let first = scene_of(game, path, &read_text(path)?)?;
+        let mut first = scene_of(game, path, &read_text(path)?)?;
+        let mut bytes = 0_usize;
+        read_regions(path, &mut first, &mut bytes)?;
         let mut missing: BTreeSet<String> = first.levels.clone();
         let mut read = Self { path: path.to_string(), first, others: BTreeMap::new() };
-        let mut bytes = 0_usize;
         while let Some(level) = missing.pop_first() {
             let file = read.path_of(Some(&level));
             let text = read_text(&file)?;
             bytes = bytes.saturating_add(text.len());
             if read.others.len() >= MAX_LEVELS || bytes > MAX_BYTES {
-                let summary = format!(
-                    "{path} leads to more than {MAX_LEVELS} levels, or to more than {MAX_BYTES} bytes of them"
-                );
-                return Err(Envelope::bad_input(summary, Value::Null));
+                return Err(too_much(path));
             }
-            let scene = scene_of(game, &file, &text)?;
+            let mut scene = scene_of(game, &file, &text)?;
+            read_regions(&file, &mut scene, &mut bytes)?;
             let new =
                 scene.levels.iter().filter(|it| **it != level && !read.others.contains_key(*it));
             missing.extend(new.cloned());
@@ -59,6 +59,27 @@ impl LevelFiles {
         let others = self.others.iter();
         let others = others.map(|(level, scene)| (self.path_of(Some(level)), scene));
         std::iter::once((self.path.clone(), &self.first)).chain(others)
+    }
+
+    /// Every file that was read: the scenes and their regions.
+    pub(crate) fn files(&self) -> impl Iterator<Item = String> {
+        self.scenes().flat_map(|(path, scene)| {
+            let names = scene.region_files().into_iter();
+            let regions: Vec<_> = names.map(|name| region_path(&path, &name)).collect();
+            std::iter::once(path).chain(regions)
+        })
+    }
+
+    /// Whether `id` is in some scene, or in one of the regions that its name says.
+    pub(crate) fn has_entity(&self, id: &str) -> bool {
+        self.scenes().any(|(_, scene)| {
+            let in_region = || {
+                let (cell, id) = id.split_once('.')?;
+                let entities = scene.regions.as_ref()?.entities_of(cell.parse().ok()?);
+                Some(entities.iter().any(|entity| entity.id == id))
+            };
+            scene.entities.iter().any(|entity| entity.id == id) || in_region().unwrap_or(false)
+        })
     }
 
     /// Reads everything that a level draws.
@@ -84,4 +105,31 @@ impl LevelFiles {
             }
         }
     }
+}
+
+/// The file of a region of the scene at `path`.
+fn region_path(path: &str, name: &str) -> String {
+    Path::new(path).with_file_name("regions").join(format!("{name}.json")).display().to_string()
+}
+
+/// Reads the files of the regions of the scene at `path`, and adds their size to `bytes`.
+fn read_regions(path: &str, scene: &mut Scene, bytes: &mut usize) -> Result<(), Envelope> {
+    for name in scene.region_files() {
+        let file = region_path(path, &name);
+        let text = read_text(&file)?;
+        *bytes = bytes.saturating_add(text.len());
+        if *bytes > MAX_BYTES {
+            return Err(too_much(path));
+        }
+        parse_region(&text, &name, scene).map_err(|found| Envelope::bad_file(&file, &found))?;
+    }
+    scene.check_crowds().map_or(Ok(()), |found| Err(Envelope::bad_file(path, &[found])))
+}
+
+fn too_much(path: &str) -> Envelope {
+    let summary = format!(
+        "{path} leads to more than {MAX_LEVELS} levels, or to more than {MAX_BYTES} bytes of levels \
+         and regions"
+    );
+    Envelope::bad_input(summary, Value::Null)
 }

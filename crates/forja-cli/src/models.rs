@@ -61,7 +61,7 @@ pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, 
 
 /// Finds the entities that start with an animation that their model does not have.
 fn check_animations(scene: &Scene, models: &BTreeMap<String, Model>, found: &mut Vec<Diagnostic>) {
-    for (index, entity) in scene.entities.iter().enumerate() {
+    for (at, entity) in scene.all_entities() {
         let Some((animation, name)) = entity.animation.as_ref().zip(entity.model.as_ref()) else {
             continue;
         };
@@ -74,7 +74,7 @@ fn check_animations(scene: &Scene, models: &BTreeMap<String, Model>, found: &mut
         let has = if names.is_empty() { "no animations".to_string() } else { names.join(", ") };
         found.push(Diagnostic::new(
             "unknown_animation",
-            format!("entities[{index}].animation.name"),
+            format!("{at}.animation.name"),
             format!("the model `{name}` has {has}, and not `{}`", animation.name),
             "Use a name that `check` shows for the model, or remove `animation`.",
         ));
@@ -83,7 +83,7 @@ fn check_animations(scene: &Scene, models: &BTreeMap<String, Model>, found: &mut
 
 /// Finds the entities whose expression names a shape that their model does not have.
 fn check_expressions(scene: &Scene, models: &BTreeMap<String, Model>, found: &mut Vec<Diagnostic>) {
-    for (index, entity) in scene.entities.iter().enumerate() {
+    for (at, entity) in scene.all_entities() {
         let Some(name) = entity.model.as_ref().filter(|_| !entity.expression.is_empty()) else {
             continue;
         };
@@ -95,7 +95,7 @@ fn check_expressions(scene: &Scene, models: &BTreeMap<String, Model>, found: &mu
         let has = if names.is_empty() { "no shapes".to_string() } else { names.join(", ") };
         found.push(Diagnostic::new(
             "unknown_shape",
-            format!("entities[{index}].expression.{unknown}"),
+            format!("{at}.expression.{unknown}"),
             format!("the model `{name}` has {has}, and not `{unknown}`"),
             "Use a name that `check` shows for the model, or remove it.",
         ));

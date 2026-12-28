@@ -68,9 +68,9 @@ fn load_fonts(folder: &Path, scene: &Scene, found: &mut Vec<Diagnostic>) -> BTre
     }
     let texts =
         scene.texts.iter().map(|(name, it)| (format!("texts.{name}.text"), &it.font, &it.text));
-    let labels = scene.entities.iter().enumerate().filter_map(|(index, entity)| {
+    let labels = scene.all_entities().filter_map(|(at, entity)| {
         let label = entity.label.as_ref()?;
-        Some((format!("entities[{index}].label.text"), &label.font, &label.text))
+        Some((format!("{at}.label.text"), &label.font, &label.text))
     });
     let menus = scene.menus.iter().flat_map(|(name, menu)| {
         let texts = menu.texts();
@@ -163,7 +163,7 @@ pub(crate) fn uneven_images(scene: &Scene) -> Vec<String> {
     let Some(pixels) = &scene.pixels else { return Vec::new() };
     let Projection::Orthographic { height } = scene.camera.projection else { return Vec::new() };
     let pixels_per_metre = pixels.height as f32 / height;
-    let uneven = scene.entities.iter().filter_map(|entity| {
+    let uneven = scene.all_entities().filter_map(|(at, entity)| {
         let image = image_size(scene, entity)?;
         let [width, height, _] = entity.size;
         let sides = [(width, image[0]), (height, image[1])];
@@ -174,7 +174,7 @@ pub(crate) fn uneven_images(scene: &Scene) -> Vec<String> {
         }
         let good = image.map(|side| side * scales[0].round().max(1.0) / pixels_per_metre);
         Some(format!(
-            "`{}`: a pixel of its image takes {:.2} x {:.2} pixels of the picture, so some look \
+            "`{}` in {at}: a pixel of its image takes {:.2} x {:.2} pixels of the picture, so some look \
              larger than others; a width and height of {} x {} in `size` solve it",
             entity.id, scales[0], scales[1], good[0], good[1]
         ))

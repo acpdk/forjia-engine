@@ -100,7 +100,7 @@ pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope,
 fn refuse_to_replace(inputs: &str, levels: &LevelFiles, out: &Path) -> Result<(), Envelope> {
     let Ok(out) = out.canonicalize() else { return Ok(()) };
     let same = |path: &String| Path::new(path).canonicalize().is_ok_and(|path| path == out);
-    let mut read = levels.scenes().map(|(file, _)| file).chain([inputs.to_string()]);
+    let mut read = levels.files().chain([inputs.to_string()]);
     match read.find(same) {
         None => Ok(()),
         Some(path) => {

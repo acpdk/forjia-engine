@@ -1,9 +1,11 @@
-use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
+use std::collections::BTreeMap;
+
+use forja_core::{Game, SmokeCloud, SmokeHole, Status, Vec3, World};
 use forja_render::{
     Frame, Item, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
     PlacedSmoke, PlacedSprite, RenderError,
 };
-use forja_schema::{Forces, SoundLoop};
+use forja_schema::{Forces, Regions, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -12,6 +14,8 @@ use crate::menu::lines_of;
 
 const EVENTS_SHOWN: usize = 50;
 const LOOPS_SHOWN: usize = 50;
+/// The graphics card loses the millimetres farther than this from the origin.
+const ORIGIN_METRES: f32 = 4_096.0;
 
 /// The game as it is now: ending, state, forces, sounds that last, last events and the entities asked for.
 pub(crate) fn describe<S: Serialize>(
@@ -24,13 +28,16 @@ pub(crate) fn describe<S: Serialize>(
     let hash = world.hash().map_err(|error| unwritable_state(&error))?;
     let state = serde_json::to_value(&world.state).map_err(|error| unwritable_state(&error))?;
     let hidden = world.events().len().saturating_sub(EVENTS_SHOWN);
-    let entities: serde_json::Map<String, Value> =
-        shown.iter().map(|id| (id.clone(), json!(world.bodies.get(id)))).collect();
+    let entities: serde_json::Map<String, Value> = shown
+        .iter()
+        .map(|id| (id.clone(), json!(world.bodies.get(id).or_else(|| world.body_away(id)))))
+        .collect();
     Ok(json!({
         "status": status,
         "tick": world.ticks_played(),
         "menu": world.open_menu_entry().map(|(name, entry)| describe_menu(world, name, entry)),
         "level": world.level(),
+        "regions": world.regions().collect::<Vec<_>>(),
         "hash": format!("{hash:016x}"),
         "state": state,
         "forces": forces,
@@ -59,9 +66,54 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
     }
 }
 
+/// Says which of the entities asked for are in a region that is not in the game now.
+pub(crate) fn warn_of_regions_away<S: Serialize>(
+    envelope: Envelope,
+    world: &World<S>,
+    shown: &[String],
+) -> Envelope {
+    let here: Vec<String> = world.regions().collect();
+    let is_away = |id: &&String| {
+        let region = id.split_once('.').map(|(region, _)| region);
+        !world.bodies.contains_key(*id) && region.is_some_and(|it| here.iter().all(|at| at != it))
+    };
+    shown.iter().filter(is_away).fold(envelope, |envelope, id| {
+        envelope.with_warning(format!(
+            "`{id}` is far from the player, in a region that is not in the game now: it is shown as \
+             it was left, or `null` when it is as its file says or was removed"
+        ))
+    })
+}
+
+/// How large the map of a scene is.
+pub(crate) fn describe_regions(regions: &Regions) -> Value {
+    let (columns, rows) = regions.size();
+    let (most, cell) = regions.most_near(|entities| entities.len() as u64);
+    json!({
+        "columns": columns,
+        "rows": rows,
+        "files": regions.files().map(|(name, all)| (name, all.len())).collect::<BTreeMap<_, _>>(),
+        "most_entities_at_once": most,
+        "most_entities_around": cell,
+    })
+}
+
+/// The middle of the picture, from which its places are measured: a multiple of [`ORIGIN_METRES`]
+/// near the camera, and 0 around the origin of the level.
+fn origin_of([x, _, z]: [f32; 3]) -> Vec3 {
+    let nearest = |at: f32| (at / ORIGIN_METRES).round() * ORIGIN_METRES;
+    // The height stays, because a fog depends on it.
+    Vec3::new(nearest(x), 0.0, nearest(z))
+}
+
 /// What the camera sees now.
 pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
-    let mut frame = Frame::new(world.camera.clone(), world.background);
+    let mut camera = world.camera.clone();
+    let origin = origin_of(camera.position);
+    for place in [&mut camera.position, &mut camera.target] {
+        *place = (Vec3::from(*place) - origin).into();
+    }
+    let mut frame = Frame::new(camera, world.background);
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
@@ -72,9 +124,11 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             .extend(world.menus.get(name).map(|menu| lines_of(menu, entry)).unwrap_or_default());
     }
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
-    frame.smokes = world.smoke_clouds().map(placed_smoke).collect();
+    frame.smokes = world.smoke_clouds().map(|it| placed_smoke(it, origin)).collect();
     let holes = world.smoke_holes();
-    let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
+    let holes = holes.map(|SmokeHole { from, to, radius, .. }| {
+        ((from - origin).into(), (to - origin).into(), radius)
+    });
     frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
     for (id, body) in &world.bodies {
         // FNV-1a of the name.
@@ -84,7 +138,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         let item = Item {
             id,
             shape: body.shape,
-            position: body.position.into(),
+            position: (body.position - origin).into(),
             rotation: body.rotation.to_array(),
             size: body.size.into(),
             color: body.color,
@@ -119,10 +173,18 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     frame
 }
 
-fn placed_smoke(cloud: SmokeCloud) -> PlacedSmoke {
+fn placed_smoke(cloud: SmokeCloud, origin: Vec3) -> PlacedSmoke {
     let SmokeCloud { corner, side, size, amounts, strength, visibility, color } = cloud;
     let size = size.map(|places| u32::try_from(places).unwrap_or(u32::MAX));
-    PlacedSmoke { corner: corner.into(), side, size, amounts, strength, visibility, color }
+    PlacedSmoke {
+        corner: (corner - origin).into(),
+        side,
+        size,
+        amounts,
+        strength,
+        visibility,
+        color,
+    }
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {

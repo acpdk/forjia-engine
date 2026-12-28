@@ -15,6 +15,7 @@ mod menu;
 mod movement;
 mod parse;
 mod physics;
+mod regions;
 mod scene;
 mod shape;
 mod sky;
@@ -42,12 +43,14 @@ pub use levels::MAX_LEVELS;
 pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use parse::{
-    MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,
+    MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_region, parse_save, parse_scene,
+    parse_sounds,
 };
 pub use physics::{
     EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY, MAX_OVERLAPS,
     MAX_SOLID_SIZE, MIN_DENSITY, MIN_SOLID_SIZE, Motion, ScenePhysics, Space,
 };
+pub use regions::{Cell, Grid, Region, RegionPlane, Regions};
 pub use scene::{
     Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_MODELS,
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,

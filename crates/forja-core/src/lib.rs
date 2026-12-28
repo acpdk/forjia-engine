@@ -7,6 +7,7 @@
 
 mod levels;
 mod menu;
+mod regions;
 mod save;
 mod simulation;
 mod smoke;
