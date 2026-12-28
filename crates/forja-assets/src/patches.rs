@@ -78,7 +78,14 @@ impl Model {
 /// may be in any measure.
 fn at_rest(meshes: &[Mesh], rig: &Rig) -> Vec<Mesh> {
     let bones = rig.pose(&[]);
-    let mut meshes = meshes.to_vec();
+    let weights = rig.weights(&[], &BTreeMap::new());
+    let shaped = |mesh: &Mesh| Mesh {
+        vertices: mesh.shaped(&weights),
+        indices: mesh.indices.clone(),
+        material: mesh.material.clone(),
+        shifts: Vec::new(),
+    };
+    let mut meshes: Vec<Mesh> = meshes.iter().map(shaped).collect();
     for vertex in meshes.iter_mut().flat_map(|mesh| &mut mesh.vertices) {
         let position = place_corner(vertex, &bones);
         let tip = Vertex { position: vertex.position + vertex.normal, ..*vertex };

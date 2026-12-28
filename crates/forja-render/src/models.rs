@@ -25,11 +25,17 @@ pub(crate) const MAX_PICTURE_BONES: u64 = 1_000_000;
 const BYTES_PER_VERTEX: u64 = 40;
 const BYTES_PER_PLACE: u64 = 68;
 const BYTES_PER_HOLD: u64 = 16;
+const BYTES_PER_BONE: usize = 48;
+/// Numbers that a shift takes in `place.wgsl`.
+const SHIFT_NUMBERS: usize = 5;
 
 /// Draws models that were loaded before.
 pub(crate) struct Models {
     materials: Materials,
     bones_layout: wgpu::BindGroupLayout,
+    shifts_layout: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+    /// Nothing until the first model is loaded: they take a while, and a game may have none.
     pipelines: BTreeMap<(Stage, Look), wgpu::RenderPipeline>,
     loaded: BTreeMap<String, Loaded>,
 }
@@ -46,6 +52,8 @@ struct Loaded {
     bounds: [Vec3; 2],
     /// Middle and half the size of the box around what each bone moves, before it does.
     held: Vec<Option<[Vec3; 2]>>,
+    /// How far each shape takes the corner that it moves most.
+    reaches: Vec<f32>,
     triangles: u64,
     parts: Vec<Part>,
     rig: Option<Rig>,
@@ -58,6 +66,8 @@ struct Part {
     vertices: wgpu::Buffer,
     /// The bones that each corner follows, in a model that has them.
     holds: Option<wgpu::Buffer>,
+    /// What the shapes of the model do to its corners.
+    shifts: wgpu::BindGroup,
     indices: wgpu::Buffer,
     detail: Detail,
 }
@@ -74,6 +84,8 @@ pub(crate) struct Prepared<'a> {
     things: Places,
     /// What moves a point of each model to its place.
     matrices: Vec<Mat4>,
+    /// Whether each model may not be as it is at rest.
+    are_moving: Vec<bool>,
     pub(crate) moves: Option<Moves>,
     /// The bones of each model that says which one it is.
     pub(crate) poses: Vec<(u64, Vec<u8>)>,
@@ -82,42 +94,50 @@ pub(crate) struct Prepared<'a> {
 impl Models {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let materials = Materials::new(device);
-        let bones_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("bones"),
-            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }),
-        });
-        let groups = [Some(&views.layout), Some(materials.layout()), Some(&bones_layout)];
+        let list = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let lists = [list(0), list(1)];
+        let [bones_layout, shifts_layout] =
+            [("bones", &lists[..]), ("shifts", &lists[..1])].map(|(label, entries)| {
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(label),
+                    entries,
+                })
+            });
+        let groups = [&views.layout, materials.layout(), &bones_layout, &shifts_layout].map(Some);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("models"),
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
+        let pipelines = BTreeMap::new();
+        Self { materials, bones_layout, shifts_layout, layout, pipelines, loaded: BTreeMap::new() }
+    }
+
+    fn create_pipelines(&mut self, device: &wgpu::Device) {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
             include_str!("model.wgsl")
         );
         let shader = Stage::compile(device, "models", source);
-        let mut pipelines = BTreeMap::new();
         for stage in [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved] {
             for number in 0..8 {
                 let is_set = |bit| number & bit != 0;
                 let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
                 let look = Look { is_see_through, is_double_sided, has_bones: is_set(4) };
-                let pipeline = create_pipeline(device, &layout, &shader, (stage, look));
-                pipelines.insert((stage, look), pipeline);
+                let pipeline = create_pipeline(device, &self.layout, &shader, (stage, look));
+                self.pipelines.insert((stage, look), pipeline);
             }
         }
-        Self { materials, bones_layout, pipelines, loaded: BTreeMap::new() }
     }
 
     pub(crate) fn load(
@@ -126,18 +146,25 @@ impl Models {
         queue: &wgpu::Queue,
         models: &BTreeMap<String, Model>,
     ) -> Result<(), RenderError> {
+        if self.pipelines.is_empty() && !models.is_empty() {
+            self.create_pipelines(device);
+        }
         let load = |model: &Model| {
             let materials = self.materials.upload(device, queue, model);
             let parts = model.meshes.iter().zip(model.patches()).zip(materials);
-            let has_bones = model.rig.is_some();
+            let bones = model.rig.as_ref().map(Rig::bones);
+            let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
+            let at_rest = at_rest.unwrap_or_default();
             let part = |((mesh, patches), material)| {
-                Part::new((device, queue), (mesh, patches), material, has_bones)
+                let gpu = (device, queue, &self.shifts_layout);
+                Part::new(gpu, (mesh, patches), material, (bones, &at_rest))
             };
             let parts = parts.map(part).collect();
             // Frees the copies of the textures that were made on the way to the graphics card.
             device.poll(wgpu::PollType::wait_indefinitely()).map_err(gpu)?;
             Ok(Loaded {
                 bounds: model.bounds,
+                reaches: reaches(&model.meshes),
                 held: held_by(model.rig.as_ref().map_or(0, Rig::size), &model.meshes),
                 triangles: model.triangles() as u64,
                 parts,
@@ -196,7 +223,7 @@ impl Models {
     /// diagonal of its shape at rest as radius, so its box is as large as that ball.
     pub(crate) fn boxes<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = Item> + 'a {
         frame.models.iter().map(|placed| {
-            let loaded = self.loaded.get(&placed.model).filter(|it| it.rig.is_some());
+            let loaded = self.loaded.get(&placed.model).filter(|it| it.moves(placed));
             let Some(loaded) = loaded else { return placed.item };
             let [low, high] = loaded.bounds;
             let side = 2.0 * low.distance(high) * loaded.scale_in(placed.item.size);
@@ -216,9 +243,9 @@ impl Models {
         }
         let (mut things, mut steps) = (Places::default(), Steps::default());
         let mut poses = Vec::new();
-        let mut matrices = Vec::new();
+        let (mut matrices, mut are_moving) = (Vec::new(), Vec::new());
         // An empty buffer cannot be bound, so there is always one bone.
-        let mut bones = bone_bytes(&[Mat4::IDENTITY]);
+        let mut bones = pose_bytes(&[Mat4::IDENTITY], &[]);
         let mut last_bones = bones.clone();
         let mut bone_count = 1_u32;
         let (mut solid, mut see_through) = (Vec::new(), Vec::new());
@@ -233,10 +260,10 @@ impl Models {
                 let mut mark = mark_of(name);
                 let mut bends = false;
                 if let Some(rig) = &loaded.rig {
-                    let pose = pose_of(rig, placed, frame);
-                    let count = u32::try_from(pose.len()).unwrap_or(u32::MAX);
-                    bone_count = bone_count.saturating_add(count);
-                    let pose_bytes = bone_bytes(&pose);
+                    let (pose, weights) = pose_of(rig, placed, frame);
+                    let pose_bytes = pose_bytes(&pose, &weights);
+                    let count = u32::try_from(pose_bytes.len() / BYTES_PER_BONE);
+                    bone_count = bone_count.saturating_add(count.unwrap_or(u32::MAX));
                     mark = mark_of((name, &pose_bytes));
                     let id = placed.item.id;
                     let last = past.and_then(|past| past.pose(id, &pose_bytes));
@@ -247,11 +274,12 @@ impl Models {
                     if id != 0 {
                         poses.push((id, pose_bytes));
                     }
-                    ball = loaded.ball_of_pose(placed, &pose);
+                    ball = loaded.ball_of_pose(placed, &pose, &weights);
                 }
                 things.push(&bytes, ball, mark);
                 steps.push(past, &placed.item, bends);
                 matrices.push(place_of(placed, loaded));
+                are_moving.push(loaded.moves(placed));
                 let after = next.saturating_add(1);
                 if loaded.parts.iter().any(|part| part.look.is_see_through) {
                     see_through.push((frame.distance(placed.item.position), loaded, next..after));
@@ -289,6 +317,7 @@ impl Models {
             see_through: see_through.collect(),
             things,
             matrices,
+            are_moving,
             moves: steps.finish(device),
             poses,
         }
@@ -322,16 +351,14 @@ impl Models {
                 if seen.is_empty() {
                     continue;
                 }
-                let seen: Vec<_> = seen
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|it| prepared.whole(loaded, it))
-                    .collect();
+                let seen: Vec<_> =
+                    seen.into_iter().flatten().filter_map(|it| prepared.whole(it)).collect();
                 let parts = loaded.parts.iter();
                 for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
                     let Some(pipeline) = self.pipelines.get(&(stage, part.look)) else { continue };
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(1, &part.material, &[]);
+                    pass.set_bind_group(3, &part.shifts, &[]);
                     pass.set_vertex_buffer(0, part.vertices.slice(..));
                     if let Some(holds) = &part.holds {
                         pass.set_vertex_buffer(2, holds.slice(..));
@@ -349,9 +376,9 @@ impl Models {
 }
 
 impl Prepared<'_> {
-    fn whole(&self, loaded: &Loaded, place: u32) -> Option<Placed> {
+    fn whole(&self, place: u32) -> Option<Placed> {
         let matrix = *self.matrices.get(place as usize)?;
-        let moves = loaded.rig.is_some();
+        let moves = *self.are_moving.get(place as usize)?;
         Some(Placed { place, matrix, ball: self.things.ball(place)?, moves })
     }
 
@@ -362,23 +389,31 @@ impl Prepared<'_> {
 }
 
 impl Loaded {
+    /// Whether its bones or its shapes may take it from where it is at rest.
+    fn moves(&self, placed: &PlacedModel) -> bool {
+        let changes = placed.animation.is_some() || !placed.expression.is_empty();
+        self.rig.as_ref().is_some_and(|rig| rig.has_bones() || changes)
+    }
+
     /// The ball around the model. One that moves may leave its shape at rest, but hardly the ball
     /// with its whole diagonal as radius.
     fn ball_at_rest(&self, placed: &PlacedModel) -> Ball {
         let [low, high] = self.bounds;
         let across = low.distance(high) * self.scale_in(placed.item.size);
-        let radius = if self.rig.is_some() { across } else { across / 2.0 };
+        let radius = if self.moves(placed) { across } else { across / 2.0 };
         Ball { middle: placed.item.position.into(), radius }
     }
 
     /// The ball around everything that the bones move. A corner that follows several is between the
     /// places where each one alone would put it.
-    fn ball_of_pose(&self, placed: &PlacedModel, pose: &[Mat4]) -> Ball {
+    fn ball_of_pose(&self, placed: &PlacedModel, pose: &[Mat4], weights: &[f32]) -> Ball {
+        let reaches = self.reaches.iter().zip(weights);
+        let reach: f32 = reaches.map(|(reach, weight)| reach * weight.abs()).sum();
         let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         for (bone, held) in pose.iter().zip(&self.held) {
             let Some([middle, half]) = held else { continue };
             let middle = bone.transform_point3(*middle);
-            let half = [0, 1, 2].map(|row| bone.row(row).truncate().abs().dot(*half));
+            let half = [0, 1, 2].map(|row| bone.row(row).truncate().abs().dot(*half + reach));
             (low, high) = (low.min(middle - Vec3::from(half)), high.max(middle + Vec3::from(half)));
         }
         let radius = low.distance(high) / 2.0 * self.scale_in(placed.item.size);
@@ -389,7 +424,7 @@ impl Loaded {
     fn scale_in(&self, room: [f32; 3]) -> f32 {
         let [low, high] = self.bounds;
         let (room, extent) = (Vec3::from(room), high - low);
-        if self.rig.is_some() && extent.y > 0.0 {
+        if self.rig.as_ref().is_some_and(Rig::has_bones) && extent.y > 0.0 {
             // The width of what moves changes with its pose, and arms held out would make it tiny.
             return room.y / extent.y;
         }
@@ -402,12 +437,15 @@ impl Loaded {
 
 impl Part {
     fn new(
-        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        (device, queue, layout): (&wgpu::Device, &wgpu::Queue, &wgpu::BindGroupLayout),
         (mesh, patches): (&Mesh, Patches),
         material: wgpu::BindGroup,
-        has_bones: bool,
+        (bones, at_rest): (Option<usize>, &[f32]),
     ) -> Self {
-        let (detail, indices) = Detail::new(mesh, patches);
+        // Its parts are looked for where its shapes at rest have them.
+        let shaped = (!mesh.shifts.is_empty())
+            .then(|| Mesh { vertices: mesh.shaped(at_rest), ..Mesh::default() });
+        let (detail, indices) = Detail::new(shaped.as_ref().unwrap_or(mesh), patches);
         let mut vertices = Vec::new();
         for vertex in &mesh.vertices {
             let numbers = vertex.position.to_array().into_iter().chain(vertex.normal.to_array());
@@ -426,13 +464,21 @@ impl Part {
             buffer
         };
         let holds = mesh.vertices.iter().flat_map(|it| it.bones.into_iter().chain(it.weights));
-        let holds = has_bones.then(|| holds.flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+        let holds = bones.map(|_| holds.flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
         let look = Look {
             is_see_through: mesh.material.alpha == Alpha::Blend,
             is_double_sided: mesh.material.double_sided,
-            has_bones,
+            has_bones: bones.is_some(),
         };
+        let shifts =
+            buffer(&shift_bytes(mesh, bones.unwrap_or_default()), wgpu::BufferUsages::STORAGE);
+        let shifts = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shifts"),
+            layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: shifts.as_entire_binding() }],
+        });
         Self {
+            shifts,
             look,
             material,
             vertices: buffer(&vertices, wgpu::BufferUsages::VERTEX),
@@ -476,8 +522,55 @@ fn held_by(count: usize, meshes: &[Mesh]) -> Vec<Option<[Vec3; 2]>> {
     boxes.into_iter().map(held).collect()
 }
 
-/// The matrices of a model at the moment of `frame`.
-fn pose_of(rig: &Rig, placed: &PlacedModel, frame: &Frame) -> Vec<Mat4> {
+/// How far each shape takes the corner that it moves most, by the order of the shapes.
+fn reaches(meshes: &[Mesh]) -> Vec<f32> {
+    let mut reaches: Vec<f32> = Vec::new();
+    for shift in meshes.iter().flat_map(|mesh| &mesh.shifts) {
+        let shape = usize::from(shift.shape);
+        if shape >= reaches.len() {
+            reaches.resize(shape.saturating_add(1), 0.0);
+        }
+        if let Some(reach) = reaches.get_mut(shape) {
+            *reach = reach.max(shift.position.length());
+        }
+    }
+    reaches
+}
+
+/// What the shapes do to the corners of `mesh`, as `place.wgsl` reads it.
+fn shift_bytes(mesh: &Mesh, bones: usize) -> Vec<u8> {
+    if mesh.shifts.is_empty() {
+        return 0_u32.to_le_bytes().to_vec();
+    }
+    let number = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
+    // One start for each corner and the end of the last one, after the number of bones.
+    let mut at = mesh.vertices.len().saturating_add(2);
+    let mut numbers = vec![number(bones), number(at)];
+    let mut shifts = mesh.shifts.iter().peekable();
+    let mut list = Vec::with_capacity(mesh.shifts.len().saturating_mul(SHIFT_NUMBERS));
+    for (corner, _) in (0_u32..).zip(&mesh.vertices) {
+        while let Some(shift) = shifts.next_if(|shift| shift.corner == corner) {
+            list.extend(shift.position.to_array().map(f32::to_bits));
+            // The change of a normal is not longer than 2.
+            let [x, y, z] = (shift.normal / 2.0).to_array().map(|it| {
+                let [low, high] = ((it * f32::from(i16::MAX)).round() as i16).to_le_bytes();
+                [low, high]
+            });
+            let shape = shift.shape.to_le_bytes();
+            list.extend([[x, y], [z, shape]].map(|it| u32::from_le_bytes(join(it))));
+            at = at.saturating_add(SHIFT_NUMBERS);
+        }
+        numbers.push(number(at));
+    }
+    numbers.iter().chain(&list).flat_map(|number| number.to_le_bytes()).collect()
+}
+
+fn join([[a, b], [c, d]]: [[u8; 2]; 2]) -> [u8; 4] {
+    [a, b, c, d]
+}
+
+/// The matrices of a model at the moment of `frame`, and how much of each shape is seen.
+fn pose_of(rig: &Rig, placed: &PlacedModel, frame: &Frame) -> (Vec<Mat4>, Vec<f32>) {
     let moments = placed.animation.as_ref().map(|it| it.moments(frame.tick)).unwrap_or_default();
     let layers = moments.iter().map(|moment| Layer {
         animation: moment.name,
@@ -485,13 +578,18 @@ fn pose_of(rig: &Rig, placed: &PlacedModel, frame: &Frame) -> Vec<Mat4> {
         repeats: !moment.once,
         weight: moment.weight,
     });
-    rig.pose(&layers.collect::<Vec<_>>())
+    let layers: Vec<_> = layers.collect();
+    (rig.pose(&layers), rig.weights(&layers, &placed.expression))
 }
 
-/// The three rows of each bone.
-fn bone_bytes(bones: &[Mat4]) -> Vec<u8> {
+/// The three rows of each bone and then the weights of the shapes, in as many rows as they need.
+fn pose_bytes(bones: &[Mat4], weights: &[f32]) -> Vec<u8> {
     let rows = bones.iter().flat_map(|bone| [bone.row(0), bone.row(1), bone.row(2)]);
-    to_bytes(rows.map(|row| row.to_array()).collect::<Vec<_>>().as_flattened())
+    let mut numbers = rows.map(|row| row.to_array()).collect::<Vec<_>>().as_flattened().to_vec();
+    numbers.extend(weights);
+    let mut bytes = to_bytes(&numbers);
+    bytes.resize(bytes.len().next_multiple_of(BYTES_PER_BONE), 0);
+    bytes
 }
 
 fn create_pipeline(

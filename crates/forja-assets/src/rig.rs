@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{FloatExt, Mat4, Quat, Vec3};
 
 use crate::Vertex;
 use crate::curve::{Curve, Property};
@@ -8,7 +8,7 @@ use crate::curve::{Curve, Property};
 /// Most bones of one model, counting every part that something above it moves.
 pub const MAX_BONES: usize = 1_024;
 
-/// What moves a model: its bones and animations.
+/// What moves a model: its bones, shapes and animations.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rig {
     /// Every one after the one it hangs from.
@@ -16,6 +16,16 @@ pub struct Rig {
     /// What the corners of the triangles follow. The first never moves.
     pub(crate) bones: Vec<Bone>,
     pub(crate) clips: BTreeMap<String, Clip>,
+    /// The other shapes that its parts may take, in the order of [`Rig::weights`].
+    pub(crate) shapes: Vec<Shape>,
+}
+
+/// Another shape of one part, such as a smile. Several parts may have one of the same name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Shape {
+    pub(crate) name: String,
+    /// How much of it is seen when nothing says otherwise.
+    pub(crate) rest: f32,
 }
 
 /// A place that others may hang from.
@@ -47,6 +57,8 @@ pub(crate) struct Bone {
 pub(crate) struct Clip {
     pub(crate) seconds: f32,
     pub(crate) tracks: Vec<Track>,
+    /// How much of each shape is seen. Here [`Track::joint`] is the shape.
+    pub(crate) weights: Vec<Track>,
 }
 
 /// How one property of a joint changes.
@@ -94,14 +106,53 @@ impl Rig {
         self.bones.len()
     }
 
-    /// How much work a pose is: its bones or what they hang from, whichever is more.
+    /// Whether something moves it, apart from its shapes.
+    pub fn has_bones(&self) -> bool {
+        self.bones.len() > 1
+    }
+
+    /// How much work a pose is: its bones or what they hang from, whichever is more, and its shapes.
     pub fn size(&self) -> usize {
-        self.bones.len().max(self.joints.len())
+        self.bones.len().max(self.joints.len()).saturating_add(self.shapes.len())
+    }
+
+    /// The names of its shapes, each one once.
+    pub fn shapes(&self) -> BTreeSet<&str> {
+        self.shapes.iter().map(|shape| shape.name.as_str()).collect()
+    }
+
+    /// How much of each shape is seen with `layers`, mixed in order. What `expression` names has the
+    /// weight that it says instead.
+    pub fn weights(&self, layers: &[Layer<'_>], expression: &BTreeMap<String, f32>) -> Vec<f32> {
+        let rest: Vec<f32> = self.shapes.iter().map(|shape| shape.rest).collect();
+        let play = |layer: &Layer<'_>| {
+            let mut weights = rest.clone();
+            let Some(clip) = self.clips.get(layer.animation) else { return weights };
+            for track in &clip.weights {
+                if let Some(weight) = weights.get_mut(track.joint) {
+                    *weight = track.curve.at(clip.moment(layer)).x;
+                }
+            }
+            weights
+        };
+        let mut layers = layers.iter();
+        let mut weights = layers.next().map_or_else(|| rest.clone(), play);
+        for layer in layers {
+            for (under, over) in weights.iter_mut().zip(play(layer)) {
+                *under = under.lerp(over, layer.weight.clamp(0.0, 1.0));
+            }
+        }
+        for (weight, shape) in weights.iter_mut().zip(&self.shapes) {
+            if let Some(said) = expression.get(&shape.name) {
+                *weight = if said.is_finite() { said.clamp(0.0, 1.0) } else { 0.0 };
+            }
+        }
+        weights
     }
 
     /// Memory its animations take.
     pub fn animation_bytes(&self) -> usize {
-        let tracks = self.clips.values().flat_map(|clip| &clip.tracks);
+        let tracks = self.clips.values().flat_map(|clip| clip.tracks.iter().chain(&clip.weights));
         tracks.map(|track| track.curve.bytes()).fold(0, usize::saturating_add)
     }
 
@@ -139,23 +190,31 @@ impl Rig {
     fn play(&self, layer: &Layer<'_>, rest: &[Option<Pose>]) -> Vec<Option<Pose>> {
         let mut poses = rest.to_vec();
         let Some(clip) = self.clips.get(layer.animation) else { return poses };
-        let end = f64::from(clip.seconds);
-        let is_over = layer.seconds > end;
-        let seconds = if is_over && layer.repeats && end > 0.0 {
-            layer.seconds.rem_euclid(end)
-        } else {
-            layer.seconds.min(end)
-        };
+        let seconds = clip.moment(layer);
         for track in &clip.tracks {
             let Some(Some(pose)) = poses.get_mut(track.joint) else { continue };
-            let value = track.curve.at(seconds as f32);
+            let value = track.curve.at(seconds);
             match track.curve.property {
                 Property::Translation => pose.translation = value.truncate(),
                 Property::Rotation => pose.rotation = Quat::from_vec4(value),
                 Property::Scale => pose.scale = value.truncate(),
+                Property::Weight => {}
             }
         }
         poses
+    }
+}
+
+impl Clip {
+    /// The second of it that `layer` shows.
+    fn moment(&self, layer: &Layer<'_>) -> f32 {
+        let end = f64::from(self.seconds);
+        let is_over = layer.seconds > end;
+        if is_over && layer.repeats && end > 0.0 {
+            layer.seconds.rem_euclid(end) as f32
+        } else {
+            layer.seconds.min(end) as f32
+        }
     }
 }
 

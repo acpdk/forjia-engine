@@ -4,9 +4,9 @@ use std::path::Path;
 use glam::Vec3;
 
 use crate::AssetError;
-use crate::Rig;
 use crate::geometry::Geometry;
 use crate::source::Source;
+use crate::{Rig, Shift};
 
 /// Most triangles of one model.
 pub const MAX_TRIANGLES: usize = 2_000_000;
@@ -18,6 +18,8 @@ pub const MAX_TEXTURE_SIDE: u32 = 8_192;
 const KNOWN_EXTENSIONS: [&str; 2] = ["KHR_materials_emissive_strength", "KHR_materials_unlit"];
 /// What a corner takes in the graphics card without bones and weights.
 const BYTES_PER_STILL_VERTEX: usize = size_of::<Vertex>() - 16;
+/// What a [`Shift`] takes in the graphics card.
+const BYTES_PER_SHIFT: usize = 20;
 const MAX_IGNORED: usize = 5;
 const MAX_IGNORED_LENGTH: usize = 50;
 
@@ -28,11 +30,11 @@ pub struct Model {
     pub meshes: Vec<Mesh>,
     /// The images the materials use.
     pub textures: Vec<Texture>,
-    /// Its bones and animations; nothing when it cannot move by itself.
+    /// Its bones, shapes and animations; nothing when it cannot move by itself.
     pub rig: Option<Rig>,
     /// Lowest and highest corner of the box around the model, at rest.
     pub bounds: [Vec3; 2],
-    /// What the file has and this engine leaves out, such as morph targets or glTF extensions.
+    /// What the file has and this engine leaves out, such as lines or glTF extensions.
     pub ignored: Vec<String>,
 }
 
@@ -45,6 +47,8 @@ pub struct Mesh {
     pub indices: Vec<u32>,
     /// How its surface looks.
     pub material: Material,
+    /// How far each shape of the [`Rig`] takes each corner, in the order of `vertices`.
+    pub shifts: Vec<Shift>,
 }
 
 /// A corner of a triangle.
@@ -174,7 +178,6 @@ impl Model {
                     it.occlusion_texture().is_some() && !crate::material::has_usable_occlusion(&it)
                 }),
             ),
-            ("morph targets", geometry.has_morphs),
             ("lines and points", geometry.has_lines),
         ];
         Ok(Self {
@@ -197,6 +200,8 @@ impl Model {
         let vertex = if self.rig.is_some() { size_of::<Vertex>() } else { BYTES_PER_STILL_VERTEX };
         let meshes = self.meshes.iter().map(|mesh| {
             let vertices = mesh.vertices.len().saturating_mul(vertex);
+            let shifts = mesh.shifts.len().saturating_mul(BYTES_PER_SHIFT);
+            let vertices = vertices.saturating_add(shifts);
             // Its copies with fewer triangles take as much as the whole one, together.
             vertices.saturating_add(size_of_val(&mesh.indices[..]).saturating_mul(2))
         });
