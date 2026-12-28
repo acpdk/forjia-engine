@@ -373,6 +373,24 @@ system's for the rest.
   or `hid-tmff2`, and let the user write to it. `devices` shows the forces that can be used; when it
   shows none for a wheel with a motor, look there.
 
+## Values of the game
+
+An entity may carry what only the rules understand, such as its health. The engine does not use it.
+
+```json
+{"id": "door", "tags": ["door"], "position": [0, 1, 0], "size": [1, 2, 0.2], "color": [1, 1, 1],
+ "values": {"health": 3, "locked": true, "key": "gold"}}
+```
+
+- In the rules, `body.number("health")`, `body.flag("locked")` and `body.text("key")` read them, and
+  `body.set("health", 2)` changes them or adds one. The readers give nothing for a value that is missing
+  or of another kind.
+- `run --entity door` shows them, and `verify` finds a difference in them.
+- A misspelt name is not a mistake for the engine: a game that needs a value asks for it in `check_scene`,
+  with `entity.values.get("health").and_then(Value::as_number)`.
+- Limits: 64 for each entity, texts of 256 letters, and numbers up to 2^53 - 1. They
+  are those of a scene: the rules may go beyond them.
+
 ## Physics
 
 A scene chooses 2D or 3D and its gravity, and each entity says what moves it:

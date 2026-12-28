@@ -77,6 +77,7 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
     Entity {
         id: id.to_string(),
         tags: BTreeSet::new(),
+        values: Default::default(),
         position,
         rotation: [0.0; 3],
         shape: Shape::Box,
