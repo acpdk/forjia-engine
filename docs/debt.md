@@ -1,5 +1,8 @@
 # Known debt
 
+New debt is a file of its own, `docs/debt/<id>.md`, with this heading and one row, so that two pull
+requests never edit the same lines. Take an id that no file, row or open pull request uses.
+
 | Id | What | Why | Severity | Removed in |
 |---|---|---|---|---|
 | E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and no test compares the pictures of two systems | No computer with a graphics card in CI | High | 0.2 |
@@ -79,7 +82,5 @@
 | E100 | After going on from a saved game with physics, what rests or slides may end a hair away from where it would have without stopping | The contacts that Rapier remembers are not saved: they would make the file unreadable for an agent, tied to one version, and dangerous when damaged | Low | When a game needs it |
 | E101 | A saved game does not say of which scene it is, unless it is in another level, and what it holds is not held to the limits of a scene: with smokes without end or too many entities, a small file takes all the time or all the memory, which ends the program without an answer. A number changed by hand is not noticed | It can do what the rules can, which are trusted; saved games of strangers are not a use yet | Medium | Before a game shares them |
 | E102 | Only the command `save` saves a game: neither the rules nor who plays can ask for it | It needs places to save in | Medium | 0.3 |
-| E140 | What only fails on Windows or macOS, or only for the engine in a final build, is found after the merge: by `ci-platforms` on `main`, or by `ci-full` at night | GitHub lends few Macs, and those checks take 14 to 21 minutes on every push | Medium | When the merge queue is on |
 | E103 | In a window, the game stops while the pictures, models and fonts of the next level load | Loading them before needs to know which level comes next and memory for both | Medium | 0.3 |
 | E104 | Rules that enter a level in every tick can take days, even when the input log is within its limits: a level with a map of a million tiles that collide takes half a second to enter in a development build, and a scene of the example can ask for it by starting on its last coin | `check` cannot know how often the rules enter a level | Medium | 0.3 |
-| E105 | A menu cannot be used by pointing at an entry with a finger or the mouse: on a phone it needs touch buttons for its actions. It has no background of its own, and does not scroll | Pointing needs the place of each line, which only the drawing knows | Medium | 0.3 |

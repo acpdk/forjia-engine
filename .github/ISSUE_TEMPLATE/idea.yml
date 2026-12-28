@@ -6,6 +6,6 @@ body:
     id: idea
     attributes:
       label: Proposal or criticism
-      description: Point to the code or the document it concerns (docs/FOUNDATIONS.md, docs/architecture.md, docs/debt.md or docs/roadmap.md).
+      description: Point to the code or the document it concerns (docs/FOUNDATIONS.md, docs/architecture.md, docs/debt.md, docs/debt/ or docs/roadmap.md).
     validations:
       required: true

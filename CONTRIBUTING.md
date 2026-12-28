@@ -28,7 +28,8 @@ Follow the rules in [AGENTS.md](AGENTS.md) and [docs/FOUNDATIONS.md](docs/FOUNDA
   `// SAFETY:`.
 - `unsafe` only in `forja-platform`, and always with a `// SAFETY:` comment.
 - Tests for every change and its limits.
-- No new fixed limit, shortcut or temporary code without its row in [Known debt](docs/debt.md).
+- No new fixed limit, shortcut or temporary code without its own file in `docs/debt/`
+  ([Known debt](docs/debt.md)).
 - Propose a new external crate in an issue first: say what it does, why no crate already used does
   it, and link its repository. The project checks that it is the real crate and not a look-alike
   name, how long it has been published, who maintains it and its licence, and adds it itself.
@@ -76,7 +77,7 @@ comment that says why, when:
 - it changes what decides how the code is checked, built or which crates it trusts: `.github/`,
   `scripts/`, any `.cargo/` directory, `Cargo.toml`, `Cargo.lock` or build script, the
   `rust-toolchain`, `deny`, `clippy` or `rustfmt` settings, `.gitattributes`,
-  `docs/FOUNDATIONS.md` or `docs/guarantees.md`;
+  `docs/FOUNDATIONS.md`, `docs/guarantees.md` or `docs/guarantees/`;
 - it changes what agents that work here are told or run: `AGENTS.md`, `CLAUDE.md`, `.claude/`,
   `.mcp.json` or this guide.
 

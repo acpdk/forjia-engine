@@ -1,5 +1,8 @@
 # Guarantees
 
+New guarantees go in a file for their subject, `docs/guarantees/<subject>.md`, with this heading, so
+that two pull requests never edit the same lines.
+
 | Guarantee | Tests |
 |---|---|
 | The same scene and inputs give the same game, in development and final builds | `the_example_inputs_win_with_the_recorded_result`, `both_plays_are_identical` |
@@ -13,8 +16,6 @@
 | An entity that rests does not begin to touch again when the rules change it | `changing_a_resting_thing_does_not_make_it_touch_again` |
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
 | The values that a game gives its entities, such as the health, are read from the scene, changed by the rules and part of the replay check | `reads_and_writes_each_kind_of_value`, `rules_read_and_change_the_values_of_a_body`, `the_values_of_an_entity_reach_the_rules_and_the_replay_check`, `run_shows_the_values_of_an_entity` |
-| A menu is played from the inputs, and nothing else moves while it is open | `a_menu_is_played_from_the_inputs_and_tells_the_rules_what_was_chosen`, `the_entries_go_round_and_the_player_may_go_back`, `a_game_saved_in_a_menu_goes_on_in_it`, `rules_cannot_open_a_menu_that_is_not_there`, `a_menu_that_nobody_could_close_is_a_mistake`, `a_menu_that_the_rules_empty_closes_alone`, `a_menu_opened_while_leaving_the_level_stops_nothing` |
-| The answers and the picture show the open menu | `a_menu_is_seen_in_the_answer_and_in_the_picture`, `the_lines_of_a_menu_go_down_from_any_place`, `says_where_each_mistake_of_a_menu_is` |
 | A level starts as its scene says whenever it is entered, and only the state of the game goes on | `a_level_starts_as_its_scene_says_and_the_state_goes_on`, `a_game_goes_through_its_levels` |
 | What `Game::enter` moves only touches what is where it leaves it | `what_enter_moves_touches_only_where_it_leaves_it` |
 | `save` never replaces a level of the game | `a_game_goes_through_its_levels` |
@@ -44,7 +45,7 @@
 | The player sets the volume of music and effects | `the_player_sets_the_volume_of_each_group` |
 | An audio file that cannot be played is reported with its place | `a_file_that_cannot_be_played_is_reported_with_its_place`, `says_what_is_wrong_with_each_sound` |
 | `play` goes on without speakers and says so | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
-| A bot plays step by step with the controls of the game and nothing else, and the input log of what it did plays the same | `a_bot_plays_step_by_step_and_its_input_log_plays_the_same`, `a_bot_goes_on_in_the_next_level_and_sees_it`, `a_bot_chooses_in_a_menu_and_its_input_log_too`, `writes_the_same_frames_that_were_held`, `a_bot_cannot_hold_what_the_game_does_not_have_nor_be_in_another_computer`, `a_bot_that_goes_away_ends_the_game` |
+| A bot plays step by step with the controls of the game and nothing else, and the input log of what it did plays the same | `a_bot_plays_step_by_step_and_its_input_log_plays_the_same`, `a_bot_goes_on_in_the_next_level_and_sees_it`, `writes_the_same_frames_that_were_held`, `a_bot_cannot_hold_what_the_game_does_not_have_nor_be_in_another_computer`, `a_bot_that_goes_away_ends_the_game` |
 | `listen` saves what the player hears, without speakers | `listen_saves_what_the_player_hears` |
 | A game that is minimized or hidden stops, and goes on where it was (exception: E32) | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A window that loses its place to draw, as in a phone that hides the game, is drawn again (exception: E31) | `drawing_goes_on_after_the_window_is_given_again` |
