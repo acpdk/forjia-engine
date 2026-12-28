@@ -39,7 +39,7 @@ export const MAINTAINER_ONLY = [
   /(^|\/)\.?(deny|clippy|rustfmt)\.toml$/i,
   /(^|\/)rust-toolchain(\.toml)?$/i,
   /(^|\/)\.gitattributes$/i,
-  /^docs\/(FOUNDATIONS|guarantees)\.md$/i,
+  /^docs\/(FOUNDATIONS\.md$|guarantees(\.md$|\/))/i,
   /(^|\/)(AGENTS|CLAUDE)(\.local)?\.md$/i,
   /(^|\/)\.claude\//i,
   /(^|\/)\.mcp\.json$/i,

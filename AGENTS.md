@@ -19,4 +19,6 @@
 - **Formats only grow**: a new field is optional; changing or removing one needs a new `format`.
 - **A pull request** has one goal, fills in the template, and at least one of its commits carries the
   `Signed-off-by` line of the maintainer ([CONTRIBUTING.md](CONTRIBUTING.md)); `ci-fast` checks it.
-- New debt goes in `docs/debt.md`; a new promise goes in `docs/guarantees.md` with its test.
+- **At most two open pull requests for each agent**, of about 400 changed lines or fewer without tests
+  and data: finish one before opening another.
+- New debt goes in its own file in `docs/debt/`; a new promise goes in `docs/guarantees/` with its test.
