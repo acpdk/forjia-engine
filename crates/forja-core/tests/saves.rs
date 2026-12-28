@@ -92,7 +92,7 @@ fn scene(physics: bool) -> Scene {
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "models": {"hero": "hero.glb"}, "fonts": {"sans": "sans.ttf"},
-        "effects": {"smoke": {"count": 5, "life": 1, "size": [0.1, 0.5],
+        "effects": {"smoke": {"count": 5, "life": 1, "trail": true, "size": [0.1, 0.5],
             "color": [[1, 1, 1], [0, 0, 0]]}},
         "texts": {"score": {"text": "0", "font": "sans", "size": 0.1, "place": "top"}},
         "fog": {"color": [0.1, 0.1, 0.1], "visibility": 90}, "look": {"exposure": 1.3},
@@ -133,11 +133,16 @@ fn a_saved_game_is_the_same_to_the_last_bit() {
 fn without_physics_a_saved_game_goes_on_as_if_it_had_not_stopped() {
     let (game, scene) = (OneRule(busy), scene(false));
     let (save, _) = saved(&game, &scene, 33);
-    let (_, whole) = saved(&game, &scene, 100);
+    let long = idle(100);
+    let mut whole = Replay::new(&game, &scene, &long);
+    whole.run_until(u64::MAX);
     let rest = idle(67);
     let mut replay = Replay::of(Simulation::resume(&game, &scene, &save).unwrap(), &rest);
     replay.run_until(u64::MAX);
-    assert_eq!((replay.world().tick(), replay.world().hash().unwrap()), (100, whole));
+    let (world, whole) = (replay.world(), whole.world());
+    assert_eq!((world.tick(), world.hash().unwrap()), (100, whole.hash().unwrap()));
+    assert!(world.trail("hero").count() > 67, "what it left before is still seen");
+    assert!(world.trail("hero").eq(whole.trail("hero")));
 }
 
 #[test]

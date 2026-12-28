@@ -96,6 +96,20 @@ pub struct PlacedEffect {
     pub item: Item,
     /// Makes the same effect look different in each place.
     pub seed: u64,
+    /// Where the item was, oldest first, for particles that stay behind. It went straight from
+    /// each place to the next. Without any, it was always where it is.
+    pub trail: Vec<PastPlace>,
+}
+
+/// Where an item was after a tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PastPlace {
+    /// The tick that left it there.
+    pub tick: u64,
+    /// Its centre, in metres.
+    pub position: [f32; 3],
+    /// How it was turned: a unit quaternion.
+    pub rotation: [f32; 4],
 }
 
 /// Most holes in the smoke that one picture shows.

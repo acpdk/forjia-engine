@@ -63,6 +63,7 @@ impl Mipmaps {
             format: format_of(is_color),
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             // How its bytes are read to compress them.
             view_formats: &[wgpu::TextureFormat::Rgba8Unorm],

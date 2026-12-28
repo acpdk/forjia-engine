@@ -692,6 +692,34 @@ mod tests {
     }
 
     #[test]
+    fn capture_shows_the_trail_of_what_falls() {
+        // The hero falls a metre in five ticks, and its smoke stays still.
+        let scene = |trail: bool| {
+            format!(
+                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
+                "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
+                           "projection": {{"kind": "orthographic", "height": 1}}}},
+                "physics": {{"space": "2d", "gravity": [0, -1000, 0]}},
+                "effects": {{"dark": {{"count": 1000, "life": 0.05, "size": [0.3, 0.3], "trail": {trail},
+                            "color": [[0, 0, 0], [0, 0, 0]], "opacity": [1, 1]}}}},
+                "entities": [{{"id": "hero", "position": [0, 0, 0], "size": [0.1, 0.1, 0.1],
+                              "color": [1, 1, 1], "physics": {{"motion": "dynamic"}},
+                              "emitter": {{"effect": "dark"}}}}]}}"#
+            )
+        };
+        for (trail, expected) in [(true, 0..10), (false, 255..256)] {
+            let options = ["capture", "--width", "9", "--height", "9", "--tick", "5"];
+            let answer = answer(&Jumper, &scene(trail), &[], &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            assert!(expected.contains(&u32::from(rgba[40 * 4])), "{trail}: {}", rgba[40 * 4]);
+        }
+    }
+
+    #[test]
     fn capture_shows_what_is_around_the_things_of_the_scene() {
         let scene = |extra: &str, of_hero: &str| {
             format!(

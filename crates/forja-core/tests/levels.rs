@@ -48,7 +48,7 @@ fn scene(x: f32, levels: &[&str]) -> Scene {
     let text = json!({"format": 1, "seed": 7, "background": [x / 10.0, 0, 0], "levels": levels,
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
-        "physics": {"space": "3d"}, "effects": {"dust": {"count": 5, "life": 1, "size": [0.1, 0.1], "color": [[1, 1, 1], [1, 1, 1]]}},
+        "physics": {"space": "3d"}, "effects": {"dust": {"count": 5, "life": 1, "trail": true, "size": [0.1, 0.1], "color": [[1, 1, 1], [1, 1, 1]]}},
         "entities": [
             {"id": "hero", "position": [x, 3, 0], "size": [1, 1, 1], "color": [1, 1, 1],
              "physics": {"motion": "dynamic"}, "emitter": {"effect": "dust", "start": 5},
@@ -91,6 +91,9 @@ fn a_level_starts_as_its_scene_says_and_the_state_goes_on() {
     assert_eq!(starts, (105, 100), "counted from when it is entered");
     let new: Vec<_> = world.new_events().map(|it| (it.kind, it.entity.as_str())).collect();
     assert_eq!(new, [(LEVEL_ENTERED, "cave"), ("arrived", "hero")]);
+
+    let trail: Vec<_> = world.trail("hero").map(|it| (it.tick, it.position.x)).collect();
+    assert_eq!(trail, [(100, 2.0)], "its smoke does not come from the level left");
 
     // The second level, on its own, does the same with its physics and its smoke.
     let mut alone = Replay::new(&still, &others["cave"], &inputs);
