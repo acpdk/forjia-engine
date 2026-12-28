@@ -37,6 +37,7 @@ mod shadows;
 mod sight;
 mod sky;
 mod slots;
+mod smoke;
 mod sprites;
 mod steady;
 mod texts;
@@ -47,7 +48,8 @@ mod window;
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
-    Frame, Image, Item, PlacedEffect, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
+    Frame, Image, Item, MAX_PICTURE_HOLES, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp,
+    PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

@@ -11,7 +11,7 @@ use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
     Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Pixels,
-    ScenePhysics, Shape, Sheet, Sky, Sprite, Sun, Text, TileMap, Value,
+    ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
 };
 
 /// Most entities a scene may hold.
@@ -234,6 +234,10 @@ pub struct Entity {
     /// them and not only the sky. Its model, sprite or map is drawn too, but not its shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub room: bool,
+    /// Smoke that comes out of it and fills the rooms around. Its model, sprite or map is drawn too,
+    /// but not its shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smoke: Option<Smoke>,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
@@ -314,6 +318,7 @@ impl Scene {
         self.check_effects(&mut found);
         self.check_texts(&mut found);
         self.check_physics(&mut found);
+        self.check_smoke(&mut found);
         found
     }
 }

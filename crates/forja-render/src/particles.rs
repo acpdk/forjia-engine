@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash};
+use std::ops::Range;
 
 use forja_schema::Effect;
 use glam::{Quat, Vec3};
@@ -7,6 +8,7 @@ use wgpu::util::DeviceExt;
 
 use crate::frame::{item_bytes, to_bytes};
 use crate::sight::{Ball, Sight, mark_of};
+use crate::smoke::may_hide;
 use crate::view::{Stage, Views};
 use crate::{Art, Frame, PlacedEffect, RenderError};
 
@@ -27,6 +29,8 @@ pub(crate) struct Particles {
 pub(crate) struct Prepared {
     places: wgpu::Buffer,
     count: u32,
+    /// How many of them, the first, are drawn before the smoke that fills rooms.
+    behind: u32,
     /// The ball around the particles of each effect, and a number that changes with them.
     effects: Vec<(Ball, u64)>,
 }
@@ -89,28 +93,35 @@ impl Particles {
             let bytes = item_bytes(&placed.item);
             let mark = mark_of((&placed.emitter.effect, placed.seed, bytes, seconds.to_bits()));
             effects.extend(ball_around(&born).map(|ball| (ball, mark)));
-            particles.extend(born.iter().map(|it| (frame.distance(it.centre.to_array()), *it)));
+            particles.extend(born.iter().map(|it| {
+                let is_clear = !may_hide(frame, it.centre);
+                (is_clear, frame.distance(it.centre.to_array()), *it)
+            }));
         }
-        particles.sort_by(|(a, _), (b, _)| b.total_cmp(a));
-        let numbers: Vec<f32> = particles.iter().flat_map(|(_, it)| it.fields()).collect();
+        // Without smoke all are clear, so only the distance counts.
+        particles.sort_by(|(a, far, _), (b, near, _)| a.cmp(b).then(near.total_cmp(far)));
+        let numbers: Vec<f32> = particles.iter().flat_map(|(.., it)| it.fields()).collect();
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("particles"),
             contents: &to_bytes(&numbers),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, count: u32::try_from(particles.len()).unwrap_or(u32::MAX), effects }
+        let behind = particles.partition_point(|(is_clear, ..)| !is_clear);
+        let [count, behind] =
+            [particles.len(), behind].map(|it| u32::try_from(it).unwrap_or(u32::MAX));
+        Prepared { places, count, behind, effects }
     }
 
-    /// The first group of bindings is already there. `depth` is that of the pass, which does not
-    /// write it. Particles cast no shadow.
+    /// Draws some of them, or [`Prepared::all`]. The first group of bindings is already there.
+    /// `depth` is that of the pass, which does not write it. Particles cast no shadow.
     pub(crate) fn draw(
         &self,
         device: &wgpu::Device,
         pass: &mut wgpu::RenderPass<'_>,
-        prepared: &Prepared,
+        (prepared, some): (&Prepared, Range<u32>),
         depth: &wgpu::TextureView,
     ) {
-        if !prepared.is_empty() {
+        if !some.is_empty() {
             let depth = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("particles"),
                 layout: &self.depths,
@@ -122,7 +133,7 @@ impl Particles {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(1, &depth, &[]);
             pass.set_vertex_buffer(0, prepared.places.slice(..));
-            pass.draw(0..VERTICES, 0..prepared.count);
+            pass.draw(0..VERTICES, some);
         }
     }
 }
@@ -130,6 +141,15 @@ impl Particles {
 impl Prepared {
     pub(crate) fn is_empty(&self) -> bool {
         self.count == 0
+    }
+
+    pub(crate) fn all(&self) -> Range<u32> {
+        0..self.count
+    }
+
+    /// Those that some smoke may hide, and those before all of it.
+    pub(crate) fn around_smoke(&self) -> [Range<u32>; 2] {
+        [0..self.behind, self.behind..self.count]
     }
 
     /// Whether some may be seen.

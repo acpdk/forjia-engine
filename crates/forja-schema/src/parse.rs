@@ -439,6 +439,46 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_a_smoke_is() {
+        let mut good = scene();
+        good["physics"] = json!({"space": "3d"});
+        good["entities"][0]["smoke"] = json!({"volume": 200, "life": 18});
+        let read = parse_scene(&good.to_string()).unwrap();
+        let smoke = read.entities[0].smoke.as_ref().unwrap();
+        assert_eq!((smoke.fill, smoke.visibility, smoke.start), (1.0, 1.0, 0));
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        let at = |field: &str| format!("entities[0].smoke.{field}");
+        let wrong = [("volume", 0.0), ("volume", 1001.0), ("life", 0.0), ("fill", 0.0)];
+        for (field, value) in wrong.into_iter().chain([("visibility", 0.0)]) {
+            let mut bad = good.clone();
+            bad["entities"][0]["smoke"][field] = json!(value);
+            assert_eq!(codes(&bad), [("bad_smoke", at(field))]);
+        }
+        let mut bad = good.clone();
+        bad["entities"][0]["smoke"]["color"] = json!([2, 0, 0]);
+        assert_eq!(codes(&bad), [("bad_color", at("color"))]);
+        for physics in [Value::Null, json!({"space": "2d"})] {
+            let mut bad = good.clone();
+            bad["physics"] = physics;
+            let path = "entities[0].smoke".to_string();
+            assert_eq!(codes(&bad), [("smoke_without_physics", path)]);
+        }
+        let mut entity = good["entities"][0].clone();
+        entity["smoke"]["volume"] = json!(1000);
+        let many = (0..5).map(|index| {
+            let mut entity = entity.clone();
+            entity["id"] = json!(format!("s{index}"));
+            entity
+        });
+        good["entities"] = many.collect();
+        assert_eq!(codes(&good), [("too_much_smoke", "entities".to_string())]);
+    }
+
+    #[test]
     fn fixed_things_may_be_larger_and_only_dynamic_ones_are_fast() {
         let codes = |motion, fast, side| {
             let physics = EntityPhysics { fast, ..EntityPhysics::new(motion) };

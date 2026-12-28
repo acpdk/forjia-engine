@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use forja_core::{Game, Input, Replay, Simulation, Status, World, first_difference};
+use forja_core::{
+    Game, Input, Replay, Simulation, SmokeHole, Status, Vec3, World, first_difference,
+};
 use forja_schema::{Diagnostic, InputLog, Scene, parse_scene};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -59,6 +61,10 @@ fn busy(world: &mut World<Memory>) {
     hero.expression.insert("smile".to_string(), (dice / 1e10) as f32);
     let animation = hero.animation.as_mut().unwrap();
     animation.play(if tick % 20 < 10 { "walk" } else { "run" }, tick);
+    if tick > 0 && tick.is_multiple_of(25) {
+        let [from, to] = [hero.position, hero.position + Vec3::X];
+        world.pierce_smoke(SmokeHole { from, to, radius: 0.4, seconds: 0.3 });
+    }
     if tick == 30 {
         world.texts.get_mut("score").unwrap().text = "¡30!\n\"\\".to_string();
         let copy = world.bodies["hero"].clone();
@@ -79,6 +85,7 @@ fn scene(physics: bool) -> Scene {
     hero["animation"] = json!({"name": "walk", "speed": 1.1});
     hero["emitter"] = json!({"effect": "smoke"});
     hero["lamp"] = json!({"color": [9, 4, 1], "reach": 8});
+    hero["smoke"] = json!({"volume": 20, "life": 60});
     hero["values"] = json!({"locked": true, "key": "gold"});
     let floor = thing("floor", 0.0, "fixed");
     let scene = json!({"format": 1, "seed": 7, "physics": {"space": "3d"}, "background": [0, 0, 0],
@@ -209,6 +216,7 @@ fn a_damaged_save_is_refused_with_its_place_and_never_panics() {
     for (from, to, code, path) in [
         ("\"format\":1", "\"format\":2", "unknown_format", "format"),
         ("\"tick\":45", "\"tick\":-1", "bad_shape", "world.tick"),
+        ("\"place\":[", "\"place\":[9", "bad_shape", "world.smokes"),
         ("\"touches\"", "\"touched\"", "bad_shape", "world.state"),
     ] {
         let found = resume(&save.replacen(from, to, 1)).unwrap_err();

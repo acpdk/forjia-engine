@@ -25,6 +25,7 @@ use crate::shadows::{self, ShadowMap};
 use crate::sight::Sight;
 use crate::sky::SkyPainter;
 use crate::slots::{KeptLamps, Slots};
+use crate::smoke::{self, SmokePainter};
 use crate::sprites::Sprites;
 use crate::steady::{self, Fresh, Steady};
 use crate::texts::Texts;
@@ -58,6 +59,7 @@ pub(crate) struct Painter {
     models: Models,
     sprites: Sprites,
     particles: Particles,
+    smoke: SmokePainter,
     contact: Contact,
     ink: Ink,
     finish: Finish,
@@ -85,6 +87,7 @@ struct Things<'a> {
     sprites: sprites::Prepared<'a>,
     labels: labels::Prepared,
     particles: particles::Prepared,
+    smoke: smoke::Prepared,
 }
 
 impl Things<'_> {
@@ -153,6 +156,7 @@ impl Painter {
             models,
             sprites,
             particles,
+            smoke: SmokePainter::default(),
             contact,
             ink,
             finish,
@@ -298,6 +302,7 @@ impl Painter {
                 (&camera, grid.as_ref(), self.small_size.is_some()),
             ),
             particles: self.particles.prepare(&self.device, frame),
+            smoke: self.smoke.prepare(&self.device, &self.queue, frame),
         };
         let aspect = width as f32 / height as f32;
         let boxes = frame.sun.shadows.then(|| frame.boxes(self.models.boxes(frame)));
@@ -392,6 +397,8 @@ impl Painter {
             let volume = self.volume.get_or_init(|| Volume::new(&self.device, &self.views));
             volume.light(&self.device, encoder, view, self.views.volume(&self.device));
         }
+        let lit_smoke = (&self.views, &views.picture);
+        self.smoke.light(&self.device, &self.queue, encoder, lit_smoke, &things.smoke);
         let depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
@@ -400,7 +407,8 @@ impl Painter {
         let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
         let targets = (first.as_ref().unwrap_or(light), None, &depth);
         let lit = (&views.picture, &sight);
-        let goes_on = is_drawn || has_mirrors || !things.particles.is_empty();
+        let goes_on =
+            is_drawn || has_mirrors || !things.particles.is_empty() || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
         let mut pass = self.draw_lit(encoder, frame, things, targets, lit, keeps_depth);
         if goes_on {
@@ -419,8 +427,14 @@ impl Painter {
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
-        self.labels.draw(&mut pass, Stage::Picture, &things.labels);
-        self.particles.draw(&self.device, &mut pass, &things.particles, &depth);
+        let (labels, particles) = (&things.labels, &things.particles);
+        let [far_labels, near_labels] = labels.around_smoke();
+        let [far_particles, near_particles] = particles.around_smoke();
+        self.labels.draw(&mut pass, Stage::Picture, (labels, far_labels));
+        self.particles.draw(&self.device, &mut pass, (particles, far_particles), &depth);
+        self.smoke.draw(&self.device, &mut pass, &things.smoke, &depth);
+        self.labels.draw(&mut pass, Stage::Picture, (labels, near_labels));
+        self.particles.draw(&self.device, &mut pass, (particles, near_particles), &depth);
         drop(pass);
         let moves =
             things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
@@ -581,7 +595,7 @@ impl Painter {
             let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
             let mut pass = self.draw_lit(encoder, frame, things, targets, (view, &sight), true);
-            self.labels.draw(&mut pass, Stage::Room, &things.labels);
+            self.labels.draw(&mut pass, Stage::Room, (&things.labels, things.labels.all()));
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
         self.reflections.bounce(&self.device, encoder, (index, item, false));
@@ -593,7 +607,8 @@ impl Painter {
                 let [light, depth] = self.reflections.relit_side(&self.device, face);
                 let mut pass = begin_again(encoder, &light, &depth);
                 pass.set_bind_group(0, view, &[]);
-                self.particles.draw(&self.device, &mut pass, &things.particles, &depth);
+                let all = (&things.particles, things.particles.all());
+                self.particles.draw(&self.device, &mut pass, all, &depth);
             }
         }
         self.reflections.join(&self.device, encoder, index);
