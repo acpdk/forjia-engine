@@ -24,7 +24,8 @@ fn idle(ticks: u64) -> InputLog {
 #[test]
 fn the_example_inputs_win_with_the_recorded_result() {
     let inputs = parse_input_log(WIN, &controls_of::<Collector>()).unwrap();
-    let mut simulation = Replay::new(&Collector, &arena(), &inputs);
+    let arena = arena();
+    let mut simulation = Replay::new(&Collector, &arena, &inputs);
     simulation.run_until(u64::MAX);
     assert_eq!(simulation.status(), Status::Won);
     assert_eq!(simulation.world().tick(), WIN_TICKS);
@@ -52,7 +53,8 @@ fn touching_the_guard_loses() {
 #[test]
 fn nobody_leaves_the_arena() {
     let inputs = idle(20_000);
-    let mut simulation = Replay::new(&Collector, &arena(), &inputs);
+    let arena = arena();
+    let mut simulation = Replay::new(&Collector, &arena, &inputs);
     while simulation.step() {
         let position = simulation.world().bodies["guard"].position;
         assert!(position.x.abs() <= 5.0 && position.z.abs() <= 5.0, "{position}");
@@ -78,7 +80,8 @@ fn a_stick_walks_as_fast_as_the_keys_and_half_a_stick_half_as_fast() {
         let mut inputs = idle(60);
         let actions = actions.iter().map(ToString::to_string).collect();
         inputs.spans = vec![InputSpan { from: 0, to: 60, actions, axes: [("x".into(), x)].into() }];
-        let mut replay = Replay::new(&Collector, &arena(), &inputs);
+        let arena = arena();
+        let mut replay = Replay::new(&Collector, &arena, &inputs);
         let start = replay.world().bodies["player"].position.x;
         replay.run_until(u64::MAX);
         replay.world().bodies["player"].position.x - start

@@ -7,7 +7,6 @@ use forja_core::Game;
 use forja_render::{Frame, RenderError, Renderer};
 use serde_json::{Map, Value, json};
 
-use crate::art::load_art;
 use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::report::{frame_of, render_failure};
@@ -66,9 +65,9 @@ pub(crate) fn measure<G: Game>(
     size: (u32, u32),
     pictures: u32,
 ) -> Result<Envelope, Envelope> {
-    let (scene, inputs) = files.read(game)?;
-    let art = load_art(&files.scene, &scene)?;
-    let replay = files.from.replay_until(game, &scene, &inputs, tick)?;
+    let (levels, inputs) = files.read(game)?;
+    let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
+    let art = levels.load_art(replay.world().level())?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     let frame = frame_of::<G>(replay.world());

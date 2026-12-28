@@ -7,12 +7,11 @@ use forja_render::Renderer;
 use forja_schema::{Bindings, InputLog, Scene, Sounds};
 use serde_json::{Value, json};
 
-use crate::art::{load_art, uneven_images};
+use crate::art::uneven_images;
 use crate::bot::{BotOptions, bot};
 use crate::envelope::Envelope;
-use crate::files::{
-    check_output_path, read_bindings, read_inputs, read_scene, read_sounds, write_png,
-};
+use crate::files::{check_output_path, read_bindings, read_inputs, read_sounds, write_png};
+use crate::levels::LevelFiles;
 use crate::listen::listen;
 use crate::measure::measure;
 use crate::models::describe_models;
@@ -170,11 +169,12 @@ impl Cli {
 }
 
 impl Files {
-    pub(crate) fn read<G: Game>(&self, game: &G) -> Result<(Scene, InputLog), Envelope> {
-        let (scene, inputs) = (read_scene(game, &self.scene)?, read_inputs::<G>(&self.inputs)?);
-        match inputs.check_work(&scene) {
+    pub(crate) fn read<G: Game>(&self, game: &G) -> Result<(LevelFiles, InputLog), Envelope> {
+        let levels = LevelFiles::read(game, &self.scene)?;
+        let inputs = read_inputs::<G>(&self.inputs)?;
+        match levels.check_work(&inputs) {
             Some(found) => Err(Envelope::bad_file(&self.inputs, &[found])),
-            None => Ok((scene, inputs)),
+            None => Ok((levels, inputs)),
         }
     }
 }
@@ -213,29 +213,40 @@ fn check<G: Game>(
     bindings: Option<&str>,
     sounds: Option<&str>,
 ) -> Result<Envelope, Envelope> {
-    let (found, ticks) = match inputs {
+    let (levels, ticks) = match inputs {
         Some(inputs) => {
             let files = Files {
                 scene: scene.to_string(),
                 inputs: inputs.to_string(),
                 from: SavedGame::default(),
             };
-            let (scene, inputs) = files.read(game)?;
-            (scene, Some(inputs.ticks))
+            let (levels, inputs) = files.read(game)?;
+            (levels, Some(inputs.ticks))
         }
-        None => (read_scene(game, scene)?, None),
+        None => (LevelFiles::read(game, scene)?, None),
     };
-    let art = load_art(scene, &found)?;
-    if let Some(bindings) = bindings {
-        read_bindings::<G>(bindings, &art.fonts)?;
+    let load = |level: Option<&str>| {
+        let art = levels.load_art(level)?;
+        if let Some(bindings) = bindings {
+            read_bindings::<G>(bindings, &art.fonts)?;
+        }
+        Ok::<_, Envelope>(art)
+    };
+    let art = load(None)?;
+    for level in levels.names() {
+        load(Some(level))?;
     }
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;
     }
     let models = describe_models(&art.models);
-    let data = json!({ "entities": found.entities.len(), "ticks": ticks, "models": models });
+    let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
+        "levels": levels.names().collect::<Vec<_>>() });
     let envelope = Envelope::success("No mistakes found", data);
-    Ok(uneven_images(&found).into_iter().fold(envelope, Envelope::with_warning))
+    let uneven = levels.scenes().flat_map(|(file, scene)| {
+        uneven_images(scene).into_iter().map(move |warning| format!("{file}: {warning}"))
+    });
+    Ok(uneven.fold(envelope, Envelope::with_warning))
 }
 
 fn play<G: Game>(
@@ -244,10 +255,11 @@ fn play<G: Game>(
     expect: Option<Ending>,
     shown: &[String],
 ) -> Result<Envelope, Envelope> {
-    let (scene, inputs) = files.read(game)?;
-    let mut replay = files.from.replay(game, &scene, &inputs)?;
+    let (levels, inputs) = files.read(game)?;
+    let mut replay = files.from.replay(game, &levels, &inputs)?;
     let is_known = |id: &String| {
-        replay.world().bodies.contains_key(id) || scene.entities.iter().any(|it| it.id == *id)
+        let mut placed = levels.scenes().flat_map(|(_, scene)| &scene.entities);
+        replay.world().bodies.contains_key(id) || placed.any(|it| it.id == *id)
     };
     if let Some(id) = shown.iter().find(|id| !is_known(id)) {
         return Err(Envelope::bad_input(format!("the scene has no entity `{id}`"), Value::Null));
@@ -267,8 +279,8 @@ fn play<G: Game>(
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
-    let (scene, inputs) = files.read(game)?;
-    match first_difference(|| files.from.replay(game, &scene, &inputs))? {
+    let (levels, inputs) = files.read(game)?;
+    match first_difference(|| files.from.replay(game, &levels, &inputs))? {
         None => Ok(Envelope::success("Both plays were identical", Value::Null)),
         Some(divergence) => Err(Envelope::check_failed(
             format!("The two plays differ after {} ticks", divergence.tick),
@@ -287,15 +299,15 @@ fn capture<G: Game>(
     bindings: Option<&str>,
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "png")?;
-    let (scene, inputs) = files.read(game)?;
-    let art = load_art(&files.scene, &scene)?;
+    let (levels, inputs) = files.read(game)?;
+    let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
+    let art = levels.load_art(replay.world().level())?;
     let marks = match bindings {
         Some(path) => {
             read_bindings::<G>(path, &art.fonts)?.touch_pad().marks_at_rest(width, height)
         }
         None => Vec::new(),
     };
-    let replay = files.from.replay_until(game, &scene, &inputs, tick)?;
     let reached = replay.world().tick();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
@@ -385,6 +397,28 @@ mod tests {
         let answer = answer(&Overflowing, EMPTY_SCENE, &[], &["run"]).json;
         assert_eq!(answer["ok"], false);
         assert!(answer["summary"].as_str().unwrap().contains("overflow"), "{answer}");
+    }
+
+    #[test]
+    fn the_levels_of_a_game_may_lead_back_and_have_limits() {
+        let leading_to = |name: String| {
+            EMPTY_SCENE
+                .replace("\"entities\"", &format!(r#""levels": ["{name}", "l0"], "entities""#))
+        };
+        let check = |count: usize, scene: &dyn Fn(usize) -> String| {
+            let files: Vec<_> = (0..count).map(|i| (format!("l{i}.json"), scene(i))).collect();
+            let files: Vec<_> =
+                files.iter().map(|(name, text)| (name.as_str(), text.as_bytes())).collect();
+            answer(&Overflowing, &leading_to("l0".to_string()), &files, &["check"]).json
+        };
+        let ring = |count: usize| check(count, &|i| leading_to(format!("l{}", (i + 1) % count)));
+        let found = ring(100);
+        assert_eq!(found["data"]["levels"].as_array().unwrap().len(), 100, "{found}");
+        assert!(ring(101)["summary"].as_str().unwrap().contains("more than 100 levels"));
+
+        let large = " ".repeat(14 * 1024 * 1024);
+        let found = check(5, &|i| leading_to(format!("l{}", (i + 1) % 5)) + &large);
+        assert!(found["summary"].as_str().unwrap().contains("67108864 bytes"), "{found}");
     }
 
     /// Turns the sprite of `hero` at the second tick.
