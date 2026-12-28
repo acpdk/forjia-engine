@@ -15,7 +15,7 @@ most useful contributions are the ones that test how well that works:
 ```sh
 sh scripts/ci.sh fast   # format, lint, documentation and tests
 sh scripts/ci.sh crates # vulnerabilities, licences and unused crates; needs cargo-deny and cargo-machete
-sh scripts/ci.sh full   # the tests in a final build, if you touch the simulation or a build profile
+sh scripts/ci.sh full   # the tests in an optimized build and the games in a final one, if you touch the simulation or a build profile
 ```
 
 They need Linux; `sudo sh scripts/install-linux-packages.sh` installs the packages on Ubuntu or Debian.
@@ -34,6 +34,10 @@ Follow the rules in [AGENTS.md](AGENTS.md) and [docs/FOUNDATIONS.md](docs/FOUNDA
   name, how long it has been published, who maintains it and its licence, and adds it itself.
 - No private details of any machine or person: local paths, host or device names, IP addresses,
   user names, email addresses, tokens or keys.
+
+Windows and macOS only run after a merge. If a change can behave differently there, such as one in
+`forja-render` or `forja-platform`, whoever has write access runs `ci-platforms` by hand on its
+branch before merging. If `main` fails after a merge, revert that change first and fix it later.
 
 Pull requests are squash-merged: the title becomes the commit's title, and every commit message,
 sign-offs included, its body. Titles follow [Conventional Commits](https://www.conventionalcommits.org).

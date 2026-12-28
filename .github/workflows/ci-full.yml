@@ -4,28 +4,41 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # Off the hour: GitHub delays or drops scheduled runs at busy times.
+    - cron: "23 2 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-full-${{ github.ref }}
+  group: ci-full-${{ github.ref }}-${{ github.event_name == 'schedule' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ci-full:
     name: ci-full
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Packages for SDL, a software graphics driver and a virtual screen
         run: sudo sh scripts/install-linux-packages.sh
+      # Pull requests read what main compiled and save nothing, so none can change what others run.
+      # Nor does the night, whose build has nothing that the others use.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: full
+          save-if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
       - name: Same as `sh scripts/ci.sh full`
+        if: github.event_name != 'schedule'
         run: sh scripts/ci.sh full
+      - name: Same as `sh scripts/ci.sh final`
+        if: github.event_name == 'schedule'
+        run: sh scripts/ci.sh final
       - name: Kernel module that simulates devices
         run: |
           sudo modprobe uinput || {

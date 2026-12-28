@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel|native|cross|android|crates
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|crates
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -15,6 +15,16 @@ fast)
     xvfb-run -a cargo test -p minimal --test window --locked -- --ignored
     ;;
 full)
+    # The engine without the slow link of a final build, and every game as players get it.
+    cargo test --workspace --profile optimized --locked
+    set --
+    for game in games/*/; do
+        set -- "$@" --package "$(basename "$game")"
+    done
+    cargo test "$@" --release --locked
+    ;;
+final)
+    # Every test in a final build: about 14 minutes of compiling, so only every night.
     cargo test --workspace --release --locked
     ;;
 wheel)
@@ -51,7 +61,7 @@ crates)
     cargo machete
     ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|wheel|native|cross|android|crates" >&2
+    echo "usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|crates" >&2
     exit 2
     ;;
 esac
