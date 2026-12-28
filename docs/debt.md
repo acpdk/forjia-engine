@@ -75,4 +75,3 @@
 | E103 | In a window, the game stops while the pictures, models and fonts of the next level load | Loading them before needs to know which level comes next and memory for both | Medium | 0.3 |
 | E104 | Rules that enter a level in every tick can take days, even when the input log is within its limits: a level with a map of a million tiles that collide takes half a second to enter in a development build, and a scene of the example can ask for it by starting on its last coin | `check` cannot know how often the rules enter a level | Medium | 0.3 |
 | E105 | A menu does not scroll: entries beyond the edge of the picture are chosen without being seen. A finger cannot go back unless the menu has an entry for it or the game a touch button | Nobody needs a long list yet | Low | 0.3 |
-| E90 | A package for a computer has no icon, signature or installer, and on Windows a console opens beside the game | The program is also the command line that an agent reads | Medium | 0.3 |
