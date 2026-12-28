@@ -1,0 +1,86 @@
+"""Builds a game into an application for iPhone and iPad.
+
+    python3 scripts/package_ios.py GAME --id com.example.game --out Game.app \\
+        [--target aarch64-apple-ios] -- play scenes/arena.json --bindings bindings.json
+
+GAME is a program of the workspace in `games/GAME`, whose folder goes in the package without its
+code. What follows `--` is its command line, with paths that start in that folder. It runs on a Mac
+with Xcode, CMake and `rustup target add` for the target. The signature names nobody: it is enough for
+a simulated iPhone, and a real one needs that of an Apple account.
+"""
+
+import argparse
+import os
+import plistlib
+import shutil
+from pathlib import Path
+
+from packaging_common import ROOT, built_program, copy_game, run
+
+SDKS = {"aarch64-apple-ios": "iphoneos", "aarch64-apple-ios-sim": "iphonesimulator"}
+PLATFORMS = {"iphoneos": "iPhoneOS", "iphonesimulator": "iPhoneSimulator"}
+OLDEST_IOS = "15.0"
+IPHONE, IPAD = 1, 2
+
+
+def build_program(game, target):
+    name = target.replace("-", "_")
+    environment = os.environ | {
+        "FORJA_IOS_SDK": SDKS[target],
+        "IPHONEOS_DEPLOYMENT_TARGET": OLDEST_IOS,
+        f"CMAKE_TOOLCHAIN_FILE_{name}": str(ROOT / "ios/toolchain.cmake"),
+    }
+    return built_program(game, target, [], environment)
+
+
+def description(options):
+    """What iOS reads before it starts the game."""
+    sides = ["Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight"]
+    return {
+        "CFBundleDisplayName": options.game,
+        "CFBundleExecutable": options.game,
+        "CFBundleIdentifier": options.id,
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": options.game,
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": options.version,
+        "CFBundleSupportedPlatforms": [PLATFORMS[SDKS[options.target]]],
+        "CFBundleVersion": options.version,
+        "LSRequiresIPhoneOS": True,
+        "MinimumOSVersion": OLDEST_IOS,
+        "UIDeviceFamily": [IPHONE, IPAD],
+        # Without it iOS shows the game small, as if it were made for an old iPhone.
+        "UILaunchScreen": {},
+        "UIRequiredDeviceCapabilities": ["arm64", "metal"],
+        "UISupportedInterfaceOrientations": [f"UIInterfaceOrientation{side}" for side in sides],
+        # Without it an iPhone never draws more than 60 pictures per second.
+        "CADisableMinimumFrameDurationOnPhone": True,
+    }
+
+
+def package(options, program):
+    shutil.rmtree(options.out, ignore_errors=True)
+    options.out.mkdir(parents=True)
+    shutil.copy(program, options.out / options.game)
+    copy_game(options.game, options.arguments, options.out / "game")
+    (options.out / "Info.plist").write_bytes(plistlib.dumps(description(options)))
+    run("codesign", "--force", "--sign", "-", options.out.resolve())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("game")
+    parser.add_argument("--id", required=True, help="unique identifier, such as com.example.game")
+    parser.add_argument("--out", required=True, type=Path, help="a folder; what was in it is lost")
+    parser.add_argument("--target", choices=SDKS, default="aarch64-apple-ios")
+    parser.add_argument("--version", default="1")
+    parser.add_argument("arguments", nargs="+", help="command line of the game")
+    options = parser.parse_args()
+    if options.out.suffix != ".app":
+        parser.error("--out must end in .app")
+    package(options, build_program(options.game, options.target))
+    print(options.out)
+
+
+if __name__ == "__main__":
+    main()

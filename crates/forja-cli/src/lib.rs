@@ -25,29 +25,35 @@ mod report;
 mod screen;
 mod sound;
 
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::Parser;
 use forja_core::Game;
+use forja_platform::run_application;
 
 /// Reads the command line, plays `game` as it asks and prints the answer.
 pub fn run<G: Game>(game: &G) -> ExitCode {
-    let envelope = match commands::Cli::try_parse() {
+    ExitCode::from(run_application(|arguments| answer(game, arguments)))
+}
+
+fn answer<G: Game>(game: &G, arguments: Vec<OsString>) -> u8 {
+    let envelope = match commands::Cli::try_parse_from(arguments) {
         Ok(cli) => cli.execute(game),
         Err(error) if error.use_stderr() => envelope::Envelope::bad_usage(&error),
         Err(help) => {
-            return print(&help.to_string(), ExitCode::SUCCESS);
+            return print(&help.to_string(), 0);
         }
     };
     print(&envelope.to_json(), envelope.exit_code())
 }
 
 /// A reader that closed the output early gets the exit code of a failure, not a panic.
-fn print(text: &str, code: ExitCode) -> ExitCode {
+fn print(text: &str, code: u8) -> u8 {
     let mut output = io::stdout().lock();
     match writeln!(output, "{text}").and_then(|()| output.flush()) {
         Ok(()) => code,
-        Err(_) => ExitCode::FAILURE,
+        Err(_) => 1,
     }
 }

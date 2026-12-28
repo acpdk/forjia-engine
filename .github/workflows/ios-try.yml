@@ -1,0 +1,30 @@
+name: ios-try
+on:
+  push:
+    branches: [claude/project-thread-v93yjg]
+permissions:
+  contents: read
+concurrency:
+  group: ios-try
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-${{ github.sha }}
+          restore-keys: ios-try-
+      - run: FORJA_KEEP="$PWD/seen" sh scripts/ci.sh ios
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seen
+          path: seen

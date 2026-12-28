@@ -4,6 +4,7 @@
 //! [`Platform`] talks to SDL. [`ControlState`] and [`ControlMap`] turn what the devices say into
 //! the actions and axes of a game; they are plain data, tested without any device.
 
+mod application;
 mod control;
 mod device;
 mod haptics;
@@ -17,6 +18,7 @@ mod state;
 mod surface;
 mod touch;
 
+pub use application::run_application;
 pub use control::Control;
 pub use device::{Device, DeviceKind};
 pub use map::ControlMap;

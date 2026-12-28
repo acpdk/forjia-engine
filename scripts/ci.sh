@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel|native|cross|android|crates
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|wheel|native|cross|android|ios|crates
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -45,13 +45,23 @@ android)
         -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 4200
     python3 scripts/play_android.py "$package"
     ;;
+ios)
+    # Needs a Mac with Xcode, CMake and a simulated iPhone.
+    rustup target add aarch64-apple-ios-sim
+    package=$(mktemp -d)/minimal.app
+    # The guard catches a player who only goes right at tick 4387.
+    python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$package" \
+        --target aarch64-apple-ios-sim \
+        -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 4200
+    python3 scripts/play_ios.py "$package"
+    ;;
 crates)
     # Needs cargo-deny and cargo-machete, and the network for the list of vulnerabilities.
     cargo deny --locked check
     cargo machete
     ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|wheel|native|cross|android|crates" >&2
+    echo "usage: sh scripts/ci.sh fast|full|wheel|native|cross|android|ios|crates" >&2
     exit 2
     ;;
 esac

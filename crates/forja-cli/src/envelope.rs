@@ -1,5 +1,3 @@
-use std::process::ExitCode;
-
 use forja_schema::Diagnostic;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -82,12 +80,12 @@ impl Envelope {
         json!(self).to_string()
     }
 
-    pub(crate) fn exit_code(&self) -> ExitCode {
-        ExitCode::from(match self.outcome {
+    pub(crate) fn exit_code(&self) -> u8 {
+        match self.outcome {
             Outcome::Ok => 0,
             Outcome::CheckFailed => 1,
             Outcome::BadInput => 2,
             Outcome::ToolMissing => 3,
-        })
+        }
     }
 }

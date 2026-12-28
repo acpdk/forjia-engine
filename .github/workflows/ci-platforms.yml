@@ -74,3 +74,18 @@ jobs:
         run: sh scripts/ci.sh android
       - if: failure()
         run: tail -n 100 "$RUNNER_TEMP/emulator.log"
+  ios:
+    name: ci-platforms (iOS)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Same as `sh scripts/ci.sh ios`
+        run: sh scripts/ci.sh ios
+      - name: A package for real phones, which nothing plays
+        run: |
+          rustup target add aarch64-apple-ios
+          python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$RUNNER_TEMP/minimal.app" \
+            -- play scenes/arena.json --bindings bindings.json
