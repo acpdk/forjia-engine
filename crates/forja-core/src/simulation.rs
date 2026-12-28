@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene, SoundLoop};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::{Body, HashError, Levels, MAX_TICKS_PER_SECOND, World};
 
@@ -94,7 +94,7 @@ impl<G: Game + ?Sized> From<&InputFrame> for Input<G> {
 }
 
 /// Whether a game goes on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     /// It goes on.

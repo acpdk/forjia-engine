@@ -21,6 +21,8 @@
 | Without physics, a saved game goes on as if it had never stopped; with them it always goes on in the same way, and each touch begins once (exception: E100) | `without_physics_a_saved_game_goes_on_as_if_it_had_not_stopped`, `with_physics_a_saved_game_always_goes_on_the_same_way`, `what_touched_before_saving_does_not_begin_to_touch_again`, `what_begins_to_touch_after_saving_is_noticed_once`, `a_game_goes_on_from_a_file` |
 | A file that is not a whole saved game is refused with its place and its fix | `a_damaged_save_is_refused_with_its_place_and_never_panics` |
 | Rules that panic or overflow give an answer, the same in both builds | `rules_that_panic_or_overflow_still_give_an_answer` |
+| A game opens without a command line, from any folder, with the one of its `arguments.txt` | `a_packed_game_starts_without_arguments_from_any_folder` |
+| The project that ForjIA copies loads, repeats and has its controls bound | `every_scene_loads_and_repeats`, `every_control_is_bound` |
 | A mistake in a file never stops the program: it is reported with its place and its fix | `says_where_each_mistake_is`, `rejects_duplicates_unknown_fields_and_trailing_text` |
 | A button or trigger pressed and released within a tick counts for one tick | `a_trigger_pulled_and_released_within_a_tick_counts_for_one_tick`, `a_press_shorter_than_a_tick_counts_for_exactly_one_tick` |
 | A device that is unplugged leaves nothing held, and one at rest does not hide another | `a_pedal_at_rest_never_hides_another_device`, `virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held` |
