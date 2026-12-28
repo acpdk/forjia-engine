@@ -48,6 +48,7 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 
 "Tests" are those of `sh scripts/ci.sh native`: all but the real window and the simulated wheel.
 "Code checked" is `cargo check` of the whole workspace: SDL is not compiled, and nothing is linked or run.
+Windows x86-64 and macOS ARM64 run on `main` after each merge, not on pull requests.
 
 | Platform | Graphics | Checked by CI |
 |---|---|---|
