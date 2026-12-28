@@ -31,8 +31,10 @@ use crate::smoke::{self, SmokePainter};
 use crate::sprites::Sprites;
 use crate::steady::{self, Fresh, Steady};
 use crate::texts::Texts;
+use crate::things::Thing;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views};
 use crate::volume::Volume;
+use crate::world::{Around, World};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -57,6 +59,8 @@ pub(crate) struct Painter {
     sky: SkyPainter,
     /// Made when a scene first has a lit fog, because it takes a while.
     volume: OnceCell<Volume>,
+    /// Made when a scene first asks for its light.
+    world: OnceCell<World>,
     items: Items,
     models: Models,
     /// Made when a scene first asks for it, because it takes a while.
@@ -76,7 +80,8 @@ pub(crate) struct Painter {
     lamp_maps: KeptMaps,
     /// Which lamps have them when they are many.
     slots: Slots,
-    reflections: Reflections,
+    /// Made when a scene first has a room.
+    reflections: OnceCell<Reflections>,
     steady: Steady,
     /// Made when a scene first has them.
     mirrors: OnceCell<Mirrors>,
@@ -158,7 +163,6 @@ impl Painter {
         let texts = Texts::new(&device, COLOR);
         let panels = Panels::new(&device, COLOR);
         let emptier = Emptier::new(&device);
-        let reflections = Reflections::new(&device, &views);
         let steady = Steady::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
@@ -168,6 +172,7 @@ impl Painter {
             views,
             sky,
             volume: OnceCell::new(),
+            world: OnceCell::new(),
             items,
             models,
             cull: OnceCell::new(),
@@ -185,7 +190,7 @@ impl Painter {
             sun_maps: KeptMaps::default(),
             lamp_maps: KeptMaps::default(),
             slots: Slots::default(),
-            reflections,
+            reflections: OnceCell::new(),
             steady,
             mirrors: OnceCell::new(),
             small_size: None,
@@ -215,7 +220,12 @@ impl Painter {
     pub(crate) fn forget(&self) {
         self.sun_maps.forget();
         self.lamp_maps.forget();
-        self.reflections.forget();
+        if let Some(reflections) = self.reflections.get() {
+            reflections.forget();
+        }
+        if let Some(world) = self.world.get() {
+            world.forget();
+        }
     }
 
     /// The same when nobody knows what the textures have.
@@ -355,9 +365,11 @@ impl Painter {
             let view = RoomView::new(room, frame, map, many.as_ref());
             self.draw_room(encoder, frame, &things, (index, room, view));
         }
-        let reflected = (!rooms.is_empty())
-            .then(|| [self.reflections.view(&self.device), self.reflections.bounces(&self.device)]);
+        let reflected = (!rooms.is_empty()).then(|| {
+            [self.reflections().view(&self.device), self.reflections().bounces(&self.device)]
+        });
         let maps = maps_of(&camera, aspect);
+        let world = self.light_world(encoder, frame, &shapes);
         let rooms = reflected.as_ref().map(|reflected| (&rooms[..], reflected));
         let size = (width, height);
         let full = (picture.width(), picture.height());
@@ -369,8 +381,14 @@ impl Painter {
             let has_grid = grid.is_some();
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
             let eye = Eye { camera: &camera, size, has_grid, resolution, shift, last, many };
-            let (depth, moves) =
-                self.draw_seen(encoder, frame, &things, eye, (maps.as_ref(), rooms), &light);
+            let (depth, moves) = self.draw_seen(
+                encoder,
+                frame,
+                &things,
+                eye,
+                (maps.as_ref(), rooms, world.as_ref()),
+                &light,
+            );
             joined = is_steady.then(|| {
                 let (light, camera, is_same) = (&light, &camera, is_alone);
                 let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last };
@@ -390,6 +408,22 @@ impl Painter {
         );
     }
 
+    /// The light that arrives from all sides around the camera, if the scene asks for it.
+    fn light_world(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        shapes: &[Item],
+    ) -> Option<Around> {
+        if Stage::of_picture(frame) != Stage::Around {
+            return None;
+        }
+        let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
+        let things = shapes.iter().map(Thing::of_shape).chain(self.models.things(frame)).collect();
+        let things = (things, self.models.fields(&self.device));
+        Some(world.light((&self.device, &self.queue), encoder, &self.views, frame, things))
+    }
+
     /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
     fn draw_seen(
         &self,
@@ -397,7 +431,11 @@ impl Painter {
         frame: &Frame,
         things: &Things<'_>,
         eye: Eye<'_>,
-        (maps, rooms): (Option<&[ShadowMap; shadows::MAPS]>, Option<view::Rooms<'_>>),
+        (maps, rooms, world): (
+            Option<&[ShadowMap; shadows::MAPS]>,
+            Option<view::Rooms<'_>>,
+            Option<&Around>,
+        ),
         light: &wgpu::TextureView,
     ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
         let eye_size = eye.size;
@@ -412,7 +450,7 @@ impl Painter {
             depth_or_array_layers: 1,
         };
         let contact = has_contact.then(|| create_shade(&self.device, half));
-        let textures = (contact.as_ref(), rooms);
+        let textures = (contact.as_ref(), rooms, world);
         let views = self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures);
         // The same one for the shade of contact, though smaller, so that its surfaces are the same.
         let sight = Sight::new(views.matrix, height);
@@ -461,13 +499,14 @@ impl Painter {
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
+        let stage = Stage::of_picture(frame);
         let (labels, particles) = (&things.labels, &things.particles);
         let [far_labels, near_labels] = labels.around_smoke();
         let [far_particles, near_particles] = particles.around_smoke();
-        self.labels.draw(&mut pass, Stage::Picture, (labels, far_labels));
+        self.labels.draw(&mut pass, stage, (labels, far_labels));
         self.particles.draw(&self.device, &mut pass, (particles, far_particles), &depth);
         self.smoke.draw(&self.device, &mut pass, &things.smoke, &depth);
-        self.labels.draw(&mut pass, Stage::Picture, (labels, near_labels));
+        self.labels.draw(&mut pass, stage, (labels, near_labels));
         self.particles.draw(&self.device, &mut pass, (particles, near_particles), &depth);
         drop(pass);
         let moves =
@@ -484,7 +523,6 @@ impl Painter {
         depth: &wgpu::TextureView,
         size: (u32, u32),
     ) -> Surfaces {
-        self.models.prepare_shiny(&self.device);
         let surfaces = Surfaces::new(&self.device, size);
         let targets = [&surfaces.normals, &surfaces.shares].map(|view| {
             Some(wgpu::RenderPassColorAttachment {
@@ -601,7 +639,7 @@ impl Painter {
         if frame.sky.is_some() || is_covered {
             self.sky.draw(&mut pass, is_room);
         }
-        let stage = if is_room { Stage::Room } else { Stage::Picture };
+        let stage = if is_room { Stage::Room } else { Stage::of_picture(frame) };
         self.draw_solid(&mut pass, stage, things, sight);
         if let Some(chosen) = &chosen {
             chosen.cull.draw(&self.device, &mut pass, stage, &chosen.seen, false);
@@ -656,6 +694,10 @@ impl Painter {
         pass
     }
 
+    fn reflections(&self) -> &Reflections {
+        self.reflections.get_or_init(|| Reflections::new(&self.device, &self.views))
+    }
+
     /// Draws what is seen from the middle of a room, if it changed.
     fn draw_room(
         &self,
@@ -677,17 +719,18 @@ impl Painter {
             things.labels.mark(&sight, &mut hasher);
             things.particles.mark(&sight, &mut hasher);
         }
-        if !self.reflections.has_changed(index, hasher.finish()) {
+        let reflections = self.reflections();
+        if !reflections.has_changed(index, hasher.finish()) {
             return;
         }
         let (matrices, sun_map) = (room.faces, room.sun_map);
-        let bounces = self.reflections.bounces_of(&self.device, index);
+        let bounces = reflections.bounces_of(&self.device, index);
         let of_room = (item, &bounces);
         let (faces, relight, shadows) =
             self.views.prepare_room(&self.device, &self.queue, frame, of_room, room);
         self.draw_shadows(encoder, things, (sun_map.as_slice(), &shadows));
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
-            let [light, share, depth] = self.reflections.side(&self.device, face);
+            let [light, share, depth] = reflections.side(&self.device, face);
             let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
             let mut pass =
@@ -695,20 +738,20 @@ impl Painter {
             self.labels.draw(&mut pass, Stage::Room, (&things.labels, things.labels.all()));
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
-        self.reflections.bounce(&self.device, encoder, (index, item, false));
-        self.reflections.relight(&self.device, encoder, &relight);
-        self.reflections.bounce(&self.device, encoder, (index, item, true));
+        reflections.bounce(&self.device, encoder, (index, item, false));
+        reflections.relight(&self.device, encoder, &relight);
+        reflections.bounce(&self.device, encoder, (index, item, true));
         // Flames are seen in the reflections, but the light of a fire comes from its lamp.
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
             if things.particles.are_seen(&Sight::new(matrix, reflections::SIDE)) {
-                let [light, depth] = self.reflections.relit_side(&self.device, face);
+                let [light, depth] = reflections.relit_side(&self.device, face);
                 let mut pass = begin_again(encoder, &light, &depth);
                 pass.set_bind_group(0, view, &[]);
                 let all = (&things.particles, things.particles.all());
                 self.particles.draw(&self.device, &mut pass, all, &depth);
             }
         }
-        self.reflections.join(&self.device, encoder, index);
+        reflections.join(&self.device, encoder, index);
     }
 
     /// Measures in `target`, of `size`, the light from all sides that reaches each place.
