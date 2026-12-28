@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use forja_audio::{CHANNELS, MAX_LOOP_VOICES, Mixer, Volumes};
-use forja_core::World;
+use forja_core::{LEVEL_ENTERED, World};
 use forja_platform::{Platform, PlatformError, Playback, SoundOutput};
 use forja_schema::{SOUND_RATE, SoundLoop};
 use serde::Serialize;
@@ -129,8 +129,11 @@ impl Work {
 
 /// Starts the sound of every event of the last tick.
 pub(crate) fn play_new_events<S: Serialize>(mixer: &mut Mixer, world: &World<S>) {
-    for event in world.new_events() {
-        mixer.play(event.kind, event.position.map(Into::into), &world.camera);
+    // Those before it were in the level left, whose camera is gone: they are heard as if they were near.
+    let entered = world.new_events().position(|event| event.kind == LEVEL_ENTERED).unwrap_or(0);
+    for (index, event) in world.new_events().enumerate() {
+        let position = event.position.filter(|_| index >= entered);
+        mixer.play(event.kind, position.map(Into::into), &world.camera);
     }
 }
 

@@ -3,25 +3,30 @@ use std::io;
 
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
-    Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
-    Sky, Smoke, Sprite, Sun, Text, Value,
+    Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, ModelAnimation,
+    Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
+use crate::soft::{SoftThing, SoftThings};
 use crate::trails::{Past, Trails};
 
 /// Most events a game keeps; the oldest are forgotten first.
 pub const MAX_EVENTS: usize = 10_000;
+/// Gravity of what hangs in a scene without physics.
+const EARTH: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 
 /// Everything that exists at one tick. `S` is the game's own state, such as the score.
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct World<S> {
     tick: u64,
     /// Every entity by id, always visited in the same order.
+    #[serde(deserialize_with = "unique_names")]
     pub bodies: BTreeMap<String, Body>,
     /// The game's own state.
     pub state: S,
@@ -35,35 +40,50 @@ pub struct World<S> {
     pub sky: Option<Sky>,
     /// The air.
     pub fog: Option<Fog>,
+    /// The air that moves cloth and hair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<Wind>,
     /// How the light becomes a picture.
     pub look: Option<Look>,
     /// The letters over the picture, by name.
+    #[serde(deserialize_with = "unique_names")]
     pub texts: BTreeMap<String, Text>,
     random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
     #[serde(skip)]
-    physics: Option<Physics>,
+    pub(crate) physics: Option<Physics>,
     /// Left out of the hash for the same reason.
     #[serde(skip)]
-    trails: Trails,
+    pub(crate) trails: Trails,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
     events_hash: u64,
+    /// Nothing until the rules enter another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<String>,
+    /// The level that the rules entered in this tick.
+    #[serde(skip)]
+    pub(crate) entering: Option<String>,
     /// A game without smoke has the hash that it had before there was any.
-    #[serde(skip_serializing_if = "Smokes::is_empty")]
+    #[serde(default, skip_serializing_if = "Smokes::is_empty")]
     smokes: Smokes,
+    /// The cloth and the hair.
+    #[serde(default, skip_serializing_if = "SoftThings::is_empty")]
+    pub(crate) soft: SoftThings,
 }
 
 /// One entity during the game.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Body {
     /// Roles the game rules look for.
     pub tags: BTreeSet<String>,
     /// What only the rules use, such as the health. [`Body::number`], [`Body::flag`] and
     /// [`Body::text`] read them and [`Body::set`] changes them.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "unique_names")]
     pub values: BTreeMap<String, Value>,
     /// Centre, in metres.
     pub position: Vec3,
@@ -82,7 +102,8 @@ pub struct Body {
     pub animation: Option<ModelAnimation>,
     /// How much of each shape of the model is seen, from 0 to 1, whatever the animation says. The
     /// rules may change it in every tick, for a face that speaks or blinks.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "unique_names")]
     pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
@@ -94,11 +115,26 @@ pub struct Body {
     pub label: Option<Label>,
     /// The light that it gives.
     pub lamp: Option<Lamp>,
+    /// Water that fills its box up to the top, instead of its shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<Water>,
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
     /// The smoke that comes out of it. To start it, give it the tick of the world.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smoke: Option<Smoke>,
+    /// Cloth to draw instead of the shape. The rules may change it; another size, `held` or
+    /// `fullness` hangs it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloth: Option<Cloth>,
+    /// Hair that grows from it. The rules may change it; another size, `length` or `cover` combs it
+    /// again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair: Option<Hair>,
+    /// Who wears its cloth or hair. While it is worn, the engine writes its `position` and
+    /// `rotation` in every tick; without this the rules may move it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worn: Option<Worn>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
     /// Radians per second around each axis; like `velocity`, only for physics.
@@ -122,32 +158,95 @@ pub struct Event {
 
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
+        let mut world = Self::without_physics(scene, state);
+        world.start_physics(scene);
+        world.trails.record(0, 0.0, &world.bodies);
+        world
+    }
+
+    /// Finds what touches where the bodies are now, and hangs the cloth and the hair there.
+    pub(crate) fn start_physics(&mut self, scene: &Scene) {
+        self.physics = scene.physics.as_ref().map(|settings| {
+            Physics::new(settings, scene.maps.clone(), &mut solids_of(&mut self.bodies))
+        });
+        self.soft.start(&self.bodies);
+    }
+
+    fn without_physics(scene: &Scene, state: S) -> Self {
         let bodies = scene.entities.iter().map(|entity| (entity.id.clone(), Body::from(entity)));
-        let mut bodies = bodies.collect();
-        let physics = scene.physics.as_ref();
-        let physics = physics
-            .map(|physics| Physics::new(physics, scene.maps.clone(), &mut solids_of(&mut bodies)));
-        let mut trails = Trails::from(scene);
-        trails.record(0, 0.0, &bodies);
         Self {
             tick: 0,
-            trails,
-            bodies,
+            trails: Trails::from(scene),
+            bodies: bodies.collect(),
             state,
             camera: scene.camera.clone(),
             background: scene.background,
             sun: scene.sun.clone().unwrap_or_default(),
             sky: scene.sky.clone(),
             fog: scene.fog.clone(),
+            wind: scene.wind.clone(),
             look: scene.look.clone(),
             texts: scene.texts.clone(),
             random: Pcg32::seed_from_u64(scene.seed),
-            physics,
+            physics: None,
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
+            level: None,
+            entering: None,
             smokes: Smokes::default(),
+            soft: SoftThings::new(gravity_of(scene)),
         }
+    }
+
+    /// Goes to another level when this tick ends, instead of what the physics would do in it. `level`
+    /// is one of `levels` of the scene. Everything is then as in the new scene, except the game's own
+    /// state, the count of ticks, the random sequence and the events. [`Game::enter`](crate::Game::enter)
+    /// may bring more.
+    pub fn enter(&mut self, level: &str) {
+        self.entering = Some(level.to_string());
+    }
+
+    /// The level entered last with [`enter`](Self::enter); nothing in the scene where the game started.
+    pub fn level(&self) -> Option<&str> {
+        self.level.as_deref()
+    }
+
+    /// Puts the scene of `level` in the place of this one, and gives back the entities that were there.
+    /// Its physics wait for [`start_physics`](Self::start_physics).
+    pub(crate) fn change_level(&mut self, level: String, scene: &Scene) -> BTreeMap<String, Body> {
+        // Every field is named, so that a new one cannot be forgotten.
+        let World {
+            bodies,
+            camera,
+            background,
+            sun,
+            sky,
+            fog,
+            wind,
+            look,
+            texts,
+            physics,
+            smokes,
+            soft,
+            trails,
+            state: (),
+            tick: _,
+            random: _,
+            events: _,
+            events_total: _,
+            events_hash: _,
+            level: _,
+            entering: _,
+        } = World::without_physics(scene, ());
+        (self.camera, self.background, self.sun) = (camera, background, sun);
+        (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
+        (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
+        self.level = Some(level);
+        let before = std::mem::replace(&mut self.bodies, bodies);
+        let start = self.tick.saturating_add(1);
+        self.bodies.values_mut().for_each(|body| body.start_at(start));
+        before
     }
 
     /// Ids of the entities with `tag`, in order.
@@ -213,12 +312,23 @@ impl<S: Serialize> World<S> {
         self.smokes.holes()
     }
 
-    /// Ends the tick: the physics move everything, and then the smoke.
+    /// How the cloth or the hair of an entity is now.
+    pub fn soft_thing(&self, id: &str) -> Option<SoftThing<'_>> {
+        self.soft.get(id)
+    }
+
+    /// Ends the tick: the physics move everything, and then the smoke, the cloth and the hair.
     pub(crate) fn advance(&mut self, seconds: f32) {
+        self.soft.start(&self.bodies);
         if let Some(physics) = &mut self.physics {
             physics.step(seconds, &mut solids_of(&mut self.bodies));
         }
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
+        self.soft.advance((self.tick, seconds), &mut self.bodies, self.wind.as_ref());
+        self.end_tick(seconds);
+    }
+
+    pub(crate) fn end_tick(&mut self, seconds: f32) {
         self.tick = self.tick.saturating_add(1);
         self.trails.record(self.tick, seconds, &self.bodies);
     }
@@ -233,12 +343,12 @@ impl<S: Serialize> World<S> {
     /// Reports that something happened to `entity`. Report it before removing the entity, so that
     /// the event, and its sound, have a place.
     pub fn emit(&mut self, kind: &'static str, entity: &str) {
-        let event = Event {
-            tick: self.tick.saturating_add(1),
-            kind,
-            entity: entity.to_string(),
-            position: self.bodies.get(entity).map(|body| body.position),
-        };
+        self.emit_at(kind, entity, self.bodies.get(entity).map(|body| body.position));
+    }
+
+    pub(crate) fn emit_at(&mut self, kind: &'static str, entity: &str, position: Option<Vec3>) {
+        let tick = self.tick.saturating_add(1);
+        let event = Event { tick, kind, entity: entity.to_string(), position };
         let mut hash = Fnv1a(self.events_hash);
         for bytes in [&event.tick.to_le_bytes()[..], kind.as_bytes(), &[0], entity.as_bytes(), &[0]]
         {
@@ -278,7 +388,12 @@ impl<S: Serialize> World<S> {
     }
 }
 
-fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
+/// What pulls the cloth and the hair of `scene` down.
+pub(crate) fn gravity_of(scene: &Scene) -> Vec3 {
+    scene.physics.as_ref().map_or(EARTH, |physics| physics.gravity.into())
+}
+
+pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
     let solids = bodies.iter_mut().filter_map(|(id, body)| {
         Some(Solid {
             id,
@@ -328,9 +443,28 @@ impl Default for Body {
             emitter: None,
             label: None,
             lamp: None,
+            water: None,
             room: false,
             smoke: None,
+            cloth: None,
+            hair: None,
+            worn: None,
             physics: None,
+        }
+    }
+}
+
+impl Body {
+    /// Counts what its scene says that starts at a tick from `tick`, when the level is entered.
+    fn start_at(&mut self, tick: u64) {
+        let starts = [
+            self.animation.as_mut().map(|it| &mut it.start),
+            self.sprite.as_mut().map(|it| &mut it.start),
+            self.emitter.as_mut().map(|it| &mut it.start),
+            self.smoke.as_mut().map(|it| &mut it.start),
+        ];
+        for start in starts.into_iter().flatten() {
+            *start = start.saturating_add(tick);
         }
     }
 }
@@ -354,8 +488,12 @@ impl From<&Entity> for Body {
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
+            water: entity.water.clone(),
             room: entity.room,
             smoke: entity.smoke.clone(),
+            cloth: entity.cloth.clone(),
+            hair: entity.hair.clone(),
+            worn: entity.worn.clone(),
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
@@ -499,8 +637,12 @@ mod tests {
                 emitter: None,
                 label: None,
                 lamp: None,
+                water: None,
                 room: false,
                 smoke: None,
+                cloth: None,
+                hair: None,
+                worn: None,
                 physics: None,
             };
             Body::from(&entity).rotation * point

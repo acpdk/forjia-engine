@@ -19,6 +19,7 @@ promised but incomplete is in [debt.md](debt.md).
 | Input | Threat | Defence |
 |---|---|---|
 | Scenes, input logs, bindings and sound lists | A damaged or hostile file stops the program or exhausts it | Every field is validated at the edge, with limits, and a mistake is an answer, not a crash |
+| Saved games | A damaged file stops the program | Every field has its type and the size of the file its limit. What it asks for beyond the limits of a scene is not checked (E101) |
 | Models and their textures | The same, and reading files outside the folder of the scene | Limits are checked before the memory is used, links that leave the folder are refused, and a model cannot name another file |
 | Sound files | A damaged or huge file stops the program or fills the memory | Decoded before the game starts, with a limit on the size of the file and on the seconds of sound. The limit of seconds is checked after decoding (E17), and a file outside the folder is accepted (E36) |
 | Dependencies | A malicious or withdrawn release | Exact versions with hashes in `Cargo.lock`, no release younger than 7 days, and few crates, each with its reason in [dependencies.md](dependencies.md) |
@@ -40,8 +41,12 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | `scripts/check_crates.py` | `ci-fast`, and `dependencies` every week | No new crate version younger than 7 days; no direct one more than 30 days behind its latest stable release |
 | `rustfmt`, `clippy` and `rustdoc`, with warnings as errors | `ci-fast` | Format, unchecked arithmetic and indexing, ignored errors, functions that make a game differ between computers, documentation |
 | Tests in a development build, and a window played with the keyboard | `ci-fast` | Behaviour on Linux x86-64 |
-| Tests in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
+| Tests in an optimized build, those of the games in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
+| Every test in a final build | `ci-full`, every night | What only the slow link of a final build changes in the engine |
 | Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, and the example played on an emulated Android and a simulated iPhone | `ci-platforms` | The same game on every system |
+
+On a pull request `ci-platforms` leaves out Windows, macOS and the simulated iPhone, which run on `main` after each merge.
+Compiled libraries are cached: only runs outside pull requests save them.
 
 `sh scripts/ci.sh` runs the same steps locally, except the sign-off, the age of
 the crates and the tests of `.github/scripts`.

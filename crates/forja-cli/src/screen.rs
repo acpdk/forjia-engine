@@ -2,7 +2,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use forja_platform::SurfaceHandle;
-use forja_render::{Frame, RenderError, WindowRenderer};
+use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
 /// Draws on its own thread, so that a slow graphics card never delays the input or the rules.
@@ -29,6 +29,8 @@ pub(crate) struct Picture {
 
 #[derive(Default)]
 struct Slot {
+    /// What to load before the next picture.
+    art: Option<Art>,
     picture: Option<Picture>,
     is_closed: bool,
 }
@@ -40,7 +42,10 @@ impl Screen {
         let source = Arc::clone(&next);
         let thread = thread::spawn(move || {
             let mut drawn = 0_u64;
-            while let Some(picture) = source.take() {
+            while let Some((art, picture)) = source.take() {
+                if let Some(art) = art {
+                    renderer.load(&art)?;
+                }
                 if picture.window != window {
                     window = picture.window;
                     renderer.move_to(window.clone());
@@ -59,6 +64,12 @@ impl Screen {
         self.next.changed.notify_one();
     }
 
+    /// Loads the art of another level before the next picture. Those not drawn yet are forgotten.
+    pub(crate) fn load(&self, art: Art) {
+        let mut slot = self.next.lock();
+        (slot.art, slot.picture) = (Some(art), None);
+    }
+
     /// Whether drawing failed; [`finish`](Self::finish) says why.
     pub(crate) fn has_failed(&self) -> bool {
         self.thread.is_finished()
@@ -75,12 +86,13 @@ impl Screen {
 
 impl Next {
     /// Waits for a picture; nothing once the screen is closed.
-    fn take(&self) -> Option<Picture> {
+    fn take(&self) -> Option<(Option<Art>, Picture)> {
         let mut slot = self.lock();
         while slot.picture.is_none() && !slot.is_closed {
             slot = self.changed.wait(slot).unwrap_or_else(PoisonError::into_inner);
         }
-        slot.picture.take()
+        let picture = slot.picture.take()?;
+        Some((slot.art.take(), picture))
     }
 
     /// A slot is always whole, so a thread that panicked cannot have left it half written.

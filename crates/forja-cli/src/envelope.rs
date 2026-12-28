@@ -1,3 +1,4 @@
+use forja_core::HashError;
 use forja_schema::Diagnostic;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -8,6 +9,13 @@ enum Outcome {
     CheckFailed,
     BadInput,
     ToolMissing,
+}
+
+/// The game's own state cannot be compared.
+impl From<HashError> for Envelope {
+    fn from(error: HashError) -> Self {
+        crate::report::unwritable_state(&error)
+    }
 }
 
 /// The answer of a command, in the shape ForjIA's toolkit uses.
@@ -74,6 +82,10 @@ impl Envelope {
     fn new(outcome: Outcome, summary: impl Into<String>, data: Value) -> Self {
         let ok = outcome == Outcome::Ok;
         Self { ok, summary: summary.into(), data, warnings: Vec::new(), next: None, outcome }
+    }
+
+    pub(crate) fn summary(&self) -> &str {
+        &self.summary
     }
 
     pub(crate) fn to_json(&self) -> String {

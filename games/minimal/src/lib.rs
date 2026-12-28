@@ -1,10 +1,12 @@
-//! Collect every coin before the guard, who wanders at random, touches you.
+//! Collect every coin of each level before the guard, who wanders at random, touches you.
 
 #![forbid(unsafe_code)]
 
-use forja_core::{Game, Input, Status, Vec3, World};
+use std::collections::BTreeMap;
+
+use forja_core::{Body, Game, Input, Status, Vec3, World};
 use forja_schema::{Diagnostic, Forces, Scene};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const PLAYER: &str = "player";
 const GUARD: &str = "guard";
@@ -44,7 +46,7 @@ pub enum Stick {
 }
 
 /// What the rules remember between ticks.
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Score {
     /// Coins collected so far.
     pub coins: u32,
@@ -52,6 +54,9 @@ pub struct Score {
     pub caught: bool,
     /// Where the guard walks.
     pub guard_direction: Vec3,
+    /// The level after this one, if there is any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_level: Option<String>,
 }
 
 impl Game for Collector {
@@ -92,8 +97,12 @@ impl Game for Collector {
         found
     }
 
-    fn start(&self, _: &Scene) -> Score {
-        Score::default()
+    fn start(&self, scene: &Scene) -> Score {
+        Score { next_level: scene.levels.first().cloned(), ..Score::default() }
+    }
+
+    fn enter(&self, world: &mut World<Score>, scene: &Scene, _: &BTreeMap<String, Body>) {
+        world.state.next_level = scene.levels.first().cloned();
     }
 
     fn step(&self, world: &mut World<Score>, input: &Input<Self>) {
@@ -106,6 +115,10 @@ impl Game for Collector {
         if touches(world, PLAYER, GUARD) {
             world.state.caught = true;
             world.emit("player_caught", PLAYER);
+        } else if world.ids_with_tag(COIN).is_empty()
+            && let Some(level) = world.state.next_level.clone()
+        {
+            world.enter(&level);
         }
     }
 

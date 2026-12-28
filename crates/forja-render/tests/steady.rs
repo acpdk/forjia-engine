@@ -181,3 +181,13 @@ fn a_steady_look_does_not_change_pixel_art() {
     let [a, b] = [draw(false), draw(true)];
     assert!(a[0] == b[0] && a[1] == b[1]);
 }
+
+#[test]
+fn the_first_picture_of_a_level_has_nothing_of_the_one_before() {
+    let level = |x| Frame { items: vec![item(1, x, [0.6, 3.0, 0.1])], ..frame(true) };
+    let first = next(&renderer(), &level(0.5));
+    let mut renderer = renderer();
+    (0..4).for_each(|_| drop(next(&renderer, &level(-1.0))));
+    renderer.load(&Art::default()).unwrap();
+    assert_eq!(difference(&next(&renderer, &level(0.5)), &first), 0.0);
+}

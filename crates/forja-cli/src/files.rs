@@ -19,8 +19,9 @@ use serde_json::Value;
 use crate::art::find_missing;
 use crate::envelope::Envelope;
 
-pub(crate) fn read_scene<G: Game>(game: &G, path: &str) -> Result<Scene, Envelope> {
-    let scene = parse_scene(&read_text(path)?).map_err(|found| Envelope::bad_file(path, &found))?;
+/// The scene that `text`, read from `path`, says.
+pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scene, Envelope> {
+    let scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
     let missing = game.check_scene(&scene);
     if missing.is_empty() { Ok(scene) } else { Err(Envelope::bad_file(path, &missing)) }
 }
@@ -72,7 +73,7 @@ pub(crate) fn read_sounds(path: &str) -> Result<SoundBank, Envelope> {
     )
 }
 
-fn read_text(path: &str) -> Result<String, Envelope> {
+pub(crate) fn read_text(path: &str) -> Result<String, Envelope> {
     let fail = |reason: String| Envelope::bad_input(format!("{path}: {reason}"), Value::Null);
     if !fs::metadata(path).map_err(|error| fail(error.to_string()))?.is_file() {
         return Err(fail("not a regular file".to_string()));
@@ -103,6 +104,10 @@ pub(crate) fn write_png(path: &Path, image: &Image) -> Result<(), Envelope> {
     replace(path, |partial| encode_png(partial, image))
 }
 
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), Envelope> {
+    replace(path, |partial| fs::write(partial, text))
+}
+
 /// Writes stereo sound without losing anything: 32-bit samples, left and right in turns.
 pub(crate) fn write_wav(path: &Path, samples: &[f32]) -> Result<(), Envelope> {
     replace(path, |partial| {
@@ -128,6 +133,8 @@ fn replace<E: Display + From<io::Error>>(
     let mut partial = OsString::from(path);
     partial.push(".partial");
     let partial = PathBuf::from(partial);
+    // A link with that name would be followed, and what it leads to lost.
+    drop(fs::remove_file(&partial));
     write(&partial).and_then(|()| Ok(fs::rename(&partial, path)?)).map_err(|error| {
         // The first error is the one to report; a leftover file is replaced next time.
         drop(fs::remove_file(&partial));
@@ -145,4 +152,23 @@ fn encode_png(path: &Path, image: &Image) -> Result<(), png::EncodingError> {
     writer.write_image_data(&image.rgba)?;
     writer.finish()?;
     Ok(file.flush()?)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "each run needs a folder of its own")]
+    fn an_output_is_not_written_through_a_link() {
+        let folder = std::env::temp_dir().join(format!("forja-link-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let [kept, out] = ["kept.txt", "out.json"].map(|name| folder.join(name));
+        fs::write(&kept, "precious").unwrap();
+        std::os::unix::fs::symlink(&kept, folder.join("out.json.partial")).unwrap();
+        assert!(write_text(&out, "{}").is_ok());
+        let read = |path| fs::read_to_string(path).unwrap();
+        assert_eq!((read(&kept), read(&out)), ("precious".to_string(), "{}".to_string()));
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

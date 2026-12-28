@@ -29,7 +29,10 @@ impl Surfaces {
 
 impl Mirrors {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
-        let shader = Stage::compile(device, "mirrors", include_str!("mirrors.wgsl"));
+        let shader = {
+            let source = concat!(include_str!("picture_rays.wgsl"), include_str!("mirrors.wgsl"));
+            Stage::compile(device, "mirrors", source)
+        };
         let texture = |sample_type| wgpu::BindingType::Texture {
             sample_type,
             view_dimension: wgpu::TextureViewDimension::D2,

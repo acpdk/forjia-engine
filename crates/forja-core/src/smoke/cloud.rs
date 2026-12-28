@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use forja_schema::Smoke;
 use glam::Vec3;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Metres of a side of a cell.
 const CELL: f32 = 0.5;
@@ -39,7 +39,8 @@ pub(super) type Walls<'a> = dyn Fn(Vec3, Vec3) -> Option<f32> + 'a;
 type Place = [i32; 3];
 
 /// The smoke that came out of an entity.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(try_from = "Saved")]
 pub(super) struct Cloud {
     /// The one of its [`Smoke`], to notice that it starts again.
     pub(super) start: u64,
@@ -53,18 +54,44 @@ pub(super) struct Cloud {
     index: BTreeMap<Place, usize>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A [`Cloud`] in a saved game.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    start: u64,
+    age: f32,
+    steps: u64,
+    origin: Option<Place>,
+    cells: Vec<Cell>,
+}
+
+impl TryFrom<Saved> for Cloud {
+    type Error = String;
+
+    /// Cells too far away would need a table without end to be drawn.
+    fn try_from(Saved { start, age, steps, origin, cells }: Saved) -> Result<Self, String> {
+        let mut index = BTreeMap::new();
+        for (number, Cell { place, .. }) in cells.iter().enumerate() {
+            let is_far = !origin.is_some_and(|origin| is_near(*place, origin));
+            if is_far || index.insert(*place, number).is_some() {
+                return Err(format!("a cell of smoke at {place:?} is too far away or repeated"));
+            }
+        }
+        Ok(Self { start, age, steps, origin, cells, index })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Cell {
     place: Place,
     /// 1 when it is full. More pushes the smoke to its neighbours.
     amount: f32,
-    /// Left out of the hash: it only depends on where the walls were in each tick.
-    #[serde(skip)]
     sides: [Side; 6],
 }
 
 /// What is on a side of a cell: towards x, y and z, and then the opposite ones.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 enum Side {
     /// Nobody has looked.
     #[default]

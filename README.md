@@ -30,14 +30,48 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
+| `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long that picture takes on this computer when everything moves and when nothing does, and without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
+
+`run`, `verify`, `capture`, `measure`, `listen`, `save` and `play` go on from a saved game with
+`--from FILE.json`. Tick 0 of the inputs is then the next tick of the saved game, while `--tick` still counts
+from the start of the game.
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
 0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver or no screen).
+
+## The bot
+
+`bot` lets a program play as a person would: it holds controls, reads what the game says and never
+changes anything else. ForjIA's `forjia play run` is that program. It listens on this computer, the
+game connects to it, and they write one JSON object per line, in turns:
+
+```text
+game  {"hello": "TOKEN", "engine": "forjia", "fps": 60, "actions": ["left", "+x", "-x"], "capture": true}
+bot   {"tick": 1, "frames": 6, "hold": {"left": 1, "+x": 0.5}, "capture": "/folder/picture.png"}
+game  {"tick": 1, "t": 0.1, "state": {"player.position": [0, 0, 1]}, "targets": {"coin:coin_1": [0, 0, 4]},
+       "events": [{"event": "coin_collected", "entity": "coin_2", "at": [1, 0, 0]}],
+       "captured": "/folder/picture.png", "audio": {"measured": true, "audible_s": 0.3}}
+bot   {"quit": true}
+```
+
+- Game time only passes in those steps: `frames` of `--fps`, or `frame_dt` seconds. `+x` and `-x` are the
+  two sides of the axis `x`.
+- **`state` needs no code.** It has `game.state` (`playing`, `won` or `lost`), `level.complete` (won),
+  `level.name` (nothing in the first scene), `player.dead` (lost), the place and the `values` of the entity `player`, and every field of the
+  `State` of the rules. A field inside another one goes with a dot, so `ui: Ui { screen }` is
+  `ui.screen`. The fields of `State` win over the others: give it a `player: Player { dead }` when a
+  player who dies can go on.
+- `targets` are the places to go to: every entity with a tag, as `tag:id`. Give a tag to each
+  character, item and exit.
+- `audio` measures the mix that `listen` would save.
+- `--save-inputs` writes what the bot did as an input log. Played with `run`, it gives the same `hash`, so a
+  game that a bot finished once becomes a test.
 
 ## Models and textures
 
@@ -171,6 +205,12 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
   pixel art. `"contact_shade": false` turns it off.
+- `look` with `"bounced_light": true` follows the light around the camera, up to about 100 metres away,
+  as things stop it and send it to each other: the ground in the sun lights a wall with its colour, and
+  the sky does not enter a house. It works in any level, open or closed, and needs no `room`; where there
+  is one, the room counts. Models with bones receive this light but do not change it. It is for
+  computers with a capable graphics card, and has not been measured on one yet: `measure` says what
+  it takes. When something that it reaches moves, all of it is computed again.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
@@ -302,6 +342,65 @@ them through their doors, hides players and lets a shot through. An entity gives
 - All the smoke of a scene fills 4,000 cubic metres at most.
 - How long it takes on a graphics card has not been measured yet; `measure` tells the time without it.
 
+## Water
+
+`water` fills the box of an entity up to its top: a puddle, a river, a lake or the sea. Its `color` is
+the one it has where it is deep.
+
+```json
+{"id": "lake", "position": [0, -2, 0], "size": [80, 4, 80], "color": [0.03, 0.12, 0.12],
+ "water": {"waves": 0.05, "direction": [1, 0.4], "clarity": 4, "foam": 0.5}}
+```
+
+- `waves` is the height of the large ones in metres: 0.001 in a puddle, 0.02 in a pond, 0.3 in a lake
+  with wind and 3 in the open sea. `direction` is where they go, along x and z.
+- `flow` is how many metres per second the water of a river goes. Turn the entity a little for its
+  slope.
+- `clarity` is how many metres of water things are still seen through: 0.5 in a muddy river, 20 in a
+  clear sea. The sun draws bright lines on the bottom.
+- `foam` goes from 0 to 1: at the shore, around what crosses the water, and where waves break.
+- Put the bottom, the shore and what floats as other entities. The water shows them bent, and reflects
+  what the picture shows, the `room` or the `sky`. In the open sea, give `ground` of the `sky` the
+  colour of its `horizon`.
+- The camera can go into the water, and from outside its sides look as if they were of glass, which
+  suits an aquarium or a game seen from the side.
+- Nothing floats or gets wet by itself: the rules, or `physics` with `"sensor": true`, decide what
+  water does. Reflections look clean with `"steady": true` in `look`; without it they have some grain.
+
+## Cloth and hair
+
+Flags, curtains, capes and hair are described with a few numbers, and need no model or texture:
+
+```json
+"wind": {"direction": [1, 0, 0.2], "speed": 4},
+"entities": [
+  {"id": "flag", "position": [0.8, 3, 0], "size": [1.5, 1, 0.01], "color": [0.7, 0.05, 0.05],
+   "cloth": {"held": "left"}},
+  {"id": "cape", "position": [0, 0.95, -0.15], "rotation": [0, 180, 0], "size": [0.5, 1.1, 0.01],
+   "color": [0.3, 0.02, 0.03], "cloth": {"fullness": 1.8}, "worn": {"by": "hero", "bone": "chest"}},
+  {"id": "hair", "position": [0, 1.7, 0], "size": [0.19, 0.23, 0.21], "color": [0.06, 0.03, 0.01],
+   "hair": {"length": 0.35, "curl": 0.3}, "worn": {"by": "hero", "bone": "head"}}
+]
+```
+
+- A cloth is a sheet as wide and as tall as `size`, held by its `top`, its `top_corners`, its `left`,
+  its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness`, `shine`, `fuzz` and
+  `thinness` go from 0 to 1 and make silk, canvas, satin, velvet or a thin curtain that lets light
+  through.
+- `hair` grows from the ball that fits in `size`, which is not drawn: put it around the head of a
+  model. `"cover": "all"` makes fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
+  choose the rest, and `strands` how many hairs there are.
+- `worn` keeps it in the place that it has at the start beside another entity. With `bone` it also
+  follows that bone in the picture; `check` lists the `bones` of each model.
+- Both rest on what has [physics](#physics) and push nothing. `wind` moves them, and nothing stops it.
+- To check them without a window, `capture` shows any tick, and `run --entity flag` adds `soft`: the
+  corners `low` and `high` of the box around it, the speed of its `fastest` point, near 0 at rest, and
+  how much its most pulled thread is `stretch`ed. Rules read the same with `world.soft_thing(id)`,
+  change `body.cloth` and `body.hair`, and change `world.wind`.
+- Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
+- A cloth has one colour and goes through itself, and hair falls to both sides of a line in the middle.
+- Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
+
 ## Pixel art
 
 A scene becomes pixel art with `pixels`, the size of a small picture. Everything is drawn there, 3D
@@ -396,6 +495,49 @@ An entity may carry what only the rules understand, such as its health. The engi
   with `entity.values.get("health").and_then(Value::as_number)`.
 - Limits: 64 for each entity, texts of 256 letters, and numbers up to 2^53 - 1. They
   are those of a scene: the rules may go beyond them.
+
+## Levels
+
+Each level is a scene. A scene names the ones that the rules can go to from it, which are files beside it:
+
+```json
+"levels": ["cave", "tower"]
+```
+
+- `world.enter("cave")` goes to `cave.json` when the tick ends. Everything is then as in that scene, except
+  the state of the game, the count of ticks, the random sequence and the events. What its scene says that
+  starts at a tick starts counting then.
+- `Game::enter` prepares the new level. It sees the entities of the one before, to bring what goes on, such
+  as the health of the player. What touches is found after it, so in it nothing touches and no ray hits.
+- `world.level()` is the level entered last. Answers have it as `level`, and each change is an event
+  `level_entered`, which can have a sound.
+- The commands take the first scene, and read and check every level that it leads to. One input log goes
+  through all of them, and `check`, `verify`, `capture` and saved games work in any. To try one level alone,
+  give its own file.
+- A name that the scene does not have in `levels` ends the game with an error.
+- Limits: 100 levels, and 64 MiB of their files together.
+
+## Saved games
+
+```sh
+cargo run -p minimal -- save games/minimal/scenes/arena.json \
+    --inputs games/minimal/inputs/win.json --tick 200 --out middle.json
+echo '{"format": 1, "ticks": 1000, "spans": [
+    {"from": 0, "to": 40, "actions": ["right"]}, {"from": 40, "to": 280, "actions": ["up"]}]}' > rest.json
+cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json --inputs rest.json \
+    --expect won
+```
+
+- A saved game holds everything that `World` does: entities, state, camera, texts, tick and random sequence.
+  The scene is still needed, for its models, maps and sounds. The events before it are only counted.
+- It is JSON on one line. An agent may read it, or change it to try a situation without playing until
+  there: `world.state` is the state of the game and `world.bodies` its entities.
+  Some numbers take 64 bits, which JavaScript would change: edit it with something else, such as Python.
+- The state of a game has to be readable too: `#[derive(Deserialize, Serialize)]`. A saved game is read back
+  before it is written, and refused when something would be lost.
+- With physics, what rests or slides may end a hair away from where it would have without stopping.
+- A change of the state in the rules makes older saved games unreadable, unless the new field has a
+  `#[serde(default)]`.
 
 ## Physics
 

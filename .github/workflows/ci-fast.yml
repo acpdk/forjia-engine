@@ -47,5 +47,13 @@ jobs:
           SINCE: ${{ github.event.pull_request.base.sha }}
       - name: Packages for SDL, a software graphics driver and a virtual screen
         run: sudo sh scripts/install-linux-packages.sh
+      # After the checks of the crates, which so never depend on a cache.
+      # Pull requests read what main compiled and save nothing, so none can change what others run.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # rust-cache does not look at these files, and SDL is built with the packages it finds.
+          prefix-key: v0-rust-${{ hashFiles('Cargo.toml', 'scripts/ci.sh', 'scripts/install-linux-packages.sh') }}
+          shared-key: fast
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Same as `sh scripts/ci.sh fast`
         run: sh scripts/ci.sh fast

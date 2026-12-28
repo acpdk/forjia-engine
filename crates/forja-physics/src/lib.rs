@@ -12,7 +12,7 @@ mod full;
 mod solid;
 mod tiles;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
@@ -52,6 +52,20 @@ impl Physics {
         })
     }
 
+    /// Goes on from `solids` as [`Physics::step`] left them in another game, in which
+    /// [`Physics::began_touching`] and [`Physics::touching_pairs`] said this.
+    pub fn resume(
+        settings: &ScenePhysics,
+        maps: BTreeMap<String, TileMap>,
+        solids: &mut [Solid],
+        began_touching: Vec<(String, String)>,
+        touching: BTreeSet<(String, String)>,
+    ) -> Self {
+        let mut physics = Self::new(settings, maps, solids);
+        in_either_space!(&mut physics.0, engine => engine.go_on_from(began_touching, touching));
+        physics
+    }
+
     /// Moves `solids`, which are all there are now, by one step of game time.
     ///
     /// # Panics
@@ -68,6 +82,11 @@ impl Physics {
     /// Pairs of solids that began to touch during the last step, in order.
     pub fn began_touching(&self) -> &[(String, String)] {
         in_either_space!(&self.0, engine => engine.began_touching())
+    }
+
+    /// Every pair of solids that touched after the last step, each in alphabetical order.
+    pub fn touching_pairs(&self) -> BTreeSet<(String, String)> {
+        in_either_space!(&self.0, engine => engine.touching_pairs())
     }
 
     /// The first solid on the way of `ray` that is not a sensor and not `ignored`.

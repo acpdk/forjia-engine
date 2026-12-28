@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use forja_audio::{CHANNELS, Mixer, Volumes};
-use forja_core::{Game, Replay};
+use forja_core::Game;
 use forja_schema::SOUND_RATE;
 use serde_json::{Value, json};
 
@@ -26,19 +26,20 @@ pub(crate) fn listen<G: Game>(
     out: &Path,
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "wav")?;
-    let (scene, inputs) = files.read(game)?;
+    let (levels, inputs) = files.read(game)?;
     if inputs.ticks > MAX_SECONDS.saturating_mul(G::TICKS_PER_SECOND.into()) {
         let summary = format!("the input log lasts more than {MAX_SECONDS} seconds");
         return Err(Envelope::bad_input(summary, Value::Null)
             .with_next("Use a shorter input log that has the sounds to check."));
     }
     let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds)?, Volumes::default());
-    let mut replay = Replay::new(game, &scene, &inputs);
+    let mut replay = files.from.replay(game, &levels, &inputs)?;
+    let first_tick = replay.world().tick();
     let mut samples = Vec::new();
     let (mut silent_events, mut silent_loops) = (BTreeSet::new(), BTreeSet::new());
     let mut fill_until = |samples: &mut Vec<f32>, tick: u64| {
         let filled = samples.len();
-        samples.resize(samples_at(tick, G::TICKS_PER_SECOND), 0.0);
+        samples.resize(samples_at(tick.saturating_sub(first_tick), G::TICKS_PER_SECOND), 0.0);
         if let Some(new) = samples.get_mut(filled..) {
             voices.fill(new);
         }
@@ -74,8 +75,8 @@ pub(crate) fn listen<G: Game>(
     Ok(warnings(&mixer, peak).into_iter().fold(envelope, Envelope::with_warning))
 }
 
-/// Samples of both channels from the start of the game to the end of `tick`.
-fn samples_at(tick: u64, ticks_per_second: u32) -> usize {
+/// Samples of both channels in `tick` ticks.
+pub(crate) fn samples_at(tick: u64, ticks_per_second: u32) -> usize {
     let frames = tick.saturating_mul(SOUND_RATE.into()).checked_div(ticks_per_second.into());
     usize::try_from(frames.unwrap_or(0)).unwrap_or(usize::MAX).saturating_mul(CHANNELS)
 }
@@ -135,6 +136,67 @@ mod tests {
         }
     }
 
+    /// Rings a bell and goes to a level that is seen from far away, in the same tick.
+    struct Leaver;
+
+    impl Game for Leaver {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            if world.level().is_none() {
+                world.emit("bell", "door");
+                world.enter("far");
+            }
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn a_sound_of_the_level_left_is_still_heard() {
+        let folder = std::env::temp_dir().join(format!("forja-leave-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            std::fs::write(folder.join(name), bytes).unwrap();
+            folder.join(name).display().to_string()
+        };
+        let scene = |x: f32| {
+            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "levels": ["far"],
+                "camera": {"position": [x, 1, 1], "target": [x, 0, 0],
+                    "projection": {"kind": "orthographic", "height": 1}},
+                "entities": [{"id": "door", "position": [x, 0, 0], "size": [1, 1, 1],
+                    "color": [1, 1, 1]}]});
+            scene.to_string()
+        };
+        write("tone.flac", include_bytes!("../../../games/minimal/sounds/caught.flac"));
+        write("far.json", scene(1000.0).as_bytes());
+        let files = Files {
+            scene: write("scene.json", scene(0.0).as_bytes()),
+            inputs: write("inputs.json", br#"{"format": 1, "ticks": 60, "spans": []}"#),
+            from: Default::default(),
+        };
+        let sounds = write(
+            "sounds.json",
+            br#"{"format": 1, "events": {"bell": {"files": ["tone.flac"],
+                "fade": {"from": 5, "to": 20}}}}"#,
+        );
+        let answer = listen(&Leaver, &files, &sounds, &folder.join("out.wav"));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let answer: Value =
+            serde_json::from_str(&answer.unwrap_or_else(|failure| failure).to_json()).unwrap();
+        assert_eq!(answer["data"]["mix"]["played"]["bell"], 1, "{answer}");
+        assert_eq!(answer["warnings"], json!([]), "{answer}");
+    }
+
     #[test]
     #[allow(clippy::disallowed_methods)]
     fn a_loop_is_heard_until_the_game_ends() {
@@ -153,6 +215,7 @@ mod tests {
                 "entities": []}"#,
             ),
             inputs: write("inputs.json", br#"{"format": 1, "ticks": 500, "spans": []}"#),
+            from: Default::default(),
         };
         let sounds = write(
             "sounds.json",

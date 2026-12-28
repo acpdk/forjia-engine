@@ -12,11 +12,12 @@ use forja_render::WindowRenderer;
 use forja_schema::Forces;
 use serde_json::{Value, json};
 
-use crate::art::load_art;
 use crate::envelope::Envelope;
-use crate::files::{read_bindings, read_scene};
+use crate::files::read_bindings;
+use crate::levels::LevelFiles;
 use crate::pace::Pace;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
+use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
 
@@ -36,6 +37,8 @@ pub(crate) struct PlayOptions {
     /// File that says which keys, buttons, sticks and wheels do what
     #[arg(long)]
     bindings: String,
+    #[command(flatten)]
+    from: SavedGame,
     /// Stop after this many ticks
     #[arg(long)]
     ticks: Option<u64>,
@@ -88,8 +91,9 @@ impl PlayOptions {
 
 /// Opens a window and plays until the game ends or the player closes it.
 pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
-    let scene = read_scene(game, &options.scene)?;
-    let art = load_art(&options.scene, &scene)?;
+    let levels = LevelFiles::read(game, &options.scene)?;
+    let mut simulation = options.from.simulation(game, &levels)?;
+    let art = levels.load_art(simulation.world().level())?;
     let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let mut sound = match &options.sounds {
@@ -113,9 +117,19 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let screen = Screen::start(renderer, window);
-    let mut simulation = Simulation::new(game, &scene);
     platform.show_window().map_err(platform_failure)?;
-    let pauses = run(&mut simulation, &mut platform, &controls, &screen, &mut sound, options);
+    let mut show_level = |level: Option<&str>| {
+        let art = levels.load_art(level)?;
+        read_bindings::<G>(&options.bindings, &art.fonts)?;
+        screen.load(art);
+        Ok(())
+    };
+    let pauses = run(
+        &mut simulation,
+        (&mut platform, &controls, &screen, &mut sound),
+        &mut show_level,
+        options,
+    );
     platform.feel(&Forces::default());
     let drawn = screen.finish();
 
@@ -126,6 +140,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
         Ok(drawn) => drawn,
         Err(error) => return Err(render_failure(error).with_data(data)),
     };
+    let pauses = pauses?;
     if let Value::Object(fields) = &mut data {
         fields.insert("frames_shown".to_string(), json!(drawn));
         fields.insert("pauses".to_string(), json!(pauses));
@@ -140,14 +155,12 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
 /// Plays until the end and returns how many times the game was hidden, which pauses it.
 fn run<G: Game>(
     simulation: &mut Simulation<G>,
-    platform: &mut Platform,
-    controls: &ControlMap,
-    screen: &Screen,
-    sound: &mut LiveSound,
+    (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
+    show_level: &mut dyn FnMut(Option<&str>) -> Result<(), Envelope>,
     options: &PlayOptions,
-) -> u64 {
+) -> Result<u64, Envelope> {
     let mut pauses = 0_u64;
-    let ticks = options.ticks.unwrap_or(u64::MAX);
+    let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(simulation.world().tick());
     let start = Instant::now();
     let mut pace = Pace::new(G::TICKS_PER_SECOND);
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
@@ -161,7 +174,12 @@ fn run<G: Game>(
             break;
         }
         let input = Input::from(&controls.read(platform.controls()));
+        let level = simulation.world().level().map(str::to_string);
         if simulation.step(&input) {
+            let now = simulation.world().level();
+            if now != level.as_deref() {
+                show_level(now)?;
+            }
             sound.play_events(simulation.world());
         } else {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
@@ -179,7 +197,7 @@ fn run<G: Game>(
             });
         }
     }
-    pauses
+    Ok(pauses)
 }
 
 /// Waits until the player can see the game again. What they did meanwhile does not count.
