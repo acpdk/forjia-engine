@@ -147,9 +147,6 @@ impl Painter {
             required_limits: LIMITS,
             ..Default::default()
         };
-        LIMITS.check_limits_with_fail_fn(&adapter.limits(), false, |name, a, b| {
-            eprintln!("LIMIT {name} {a} {b}")
-        }); // TRY
         let (device, queue) = adapter.request_device(&descriptor).await.map_err(gpu)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let views = Views::new(&device);
