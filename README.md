@@ -407,6 +407,7 @@ cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json -
   The scene is still needed, for its models, maps and sounds. The events before it are only counted.
 - It is JSON on one line. An agent may read it, or change it to try a situation without playing until
   there: `world.state` is the state of the game and `world.bodies` its entities.
+  Some numbers take 64 bits, which JavaScript would change: edit it with something else, such as Python.
 - The state of a game has to be readable too: `#[derive(Deserialize, Serialize)]`. A saved game is read back
   before it is written, and refused when something would be lost.
 - With physics, what rests or slides may end a hair away from where it would have without stopping.

@@ -132,6 +132,8 @@ fn replace<E: Display + From<io::Error>>(
     let mut partial = OsString::from(path);
     partial.push(".partial");
     let partial = PathBuf::from(partial);
+    // A link with that name would be followed, and what it leads to lost.
+    drop(fs::remove_file(&partial));
     write(&partial).and_then(|()| Ok(fs::rename(&partial, path)?)).map_err(|error| {
         // The first error is the one to report; a leftover file is replaced next time.
         drop(fs::remove_file(&partial));
@@ -149,4 +151,23 @@ fn encode_png(path: &Path, image: &Image) -> Result<(), png::EncodingError> {
     writer.write_image_data(&image.rgba)?;
     writer.finish()?;
     Ok(file.flush()?)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "each run needs a folder of its own")]
+    fn an_output_is_not_written_through_a_link() {
+        let folder = std::env::temp_dir().join(format!("forja-link-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let [kept, out] = ["kept.txt", "out.json"].map(|name| folder.join(name));
+        fs::write(&kept, "precious").unwrap();
+        std::os::unix::fs::symlink(&kept, folder.join("out.json.partial")).unwrap();
+        assert!(write_text(&out, "{}").is_ok());
+        let read = |path| fs::read_to_string(path).unwrap();
+        assert_eq!((read(&kept), read(&out)), ("precious".to_string(), "{}".to_string()));
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

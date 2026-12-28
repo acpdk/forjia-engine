@@ -19,7 +19,7 @@ promised but incomplete is in [debt.md](debt.md).
 | Input | Threat | Defence |
 |---|---|---|
 | Scenes, input logs, bindings and sound lists | A damaged or hostile file stops the program or exhausts it | Every field is validated at the edge, with limits, and a mistake is an answer, not a crash |
-| Saved games | A damaged file stops the program | Every field has its type and the size of the file its limit. What a rule could not do either stops the game with an answer (E101) |
+| Saved games | A damaged file stops the program | Every field has its type and the size of the file its limit. What it asks for beyond the limits of a scene is not checked (E101) |
 | Models and their textures | The same, and reading files outside the folder of the scene | Limits are checked before the memory is used, links that leave the folder are refused, and a model cannot name another file |
 | Sound files | A damaged or huge file stops the program or fills the memory | Decoded before the game starts, with a limit on the size of the file and on the seconds of sound. The limit of seconds is checked after decoding (E17), and a file outside the folder is accepted (E36) |
 | Dependencies | A malicious or withdrawn release | Exact versions with hashes in `Cargo.lock`, no release younger than 7 days, and few crates, each with its reason in [dependencies.md](dependencies.md) |

@@ -4,7 +4,7 @@ use std::io;
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
-    Sky, Smoke, Sprite, Sun, Text, Value,
+    Sky, Smoke, Sprite, Sun, Text, Value, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -22,6 +22,7 @@ pub const MAX_EVENTS: usize = 10_000;
 pub struct World<S> {
     tick: u64,
     /// Every entity by id, always visited in the same order.
+    #[serde(deserialize_with = "unique_names")]
     pub bodies: BTreeMap<String, Body>,
     /// The game's own state.
     pub state: S,
@@ -38,6 +39,7 @@ pub struct World<S> {
     /// How the light becomes a picture.
     pub look: Option<Look>,
     /// The letters over the picture, by name.
+    #[serde(deserialize_with = "unique_names")]
     pub texts: BTreeMap<String, Text>,
     random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
@@ -62,6 +64,7 @@ pub struct Body {
     /// What only the rules use, such as the health. [`Body::number`], [`Body::flag`] and
     /// [`Body::text`] read them and [`Body::set`] changes them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "unique_names")]
     pub values: BTreeMap<String, Value>,
     /// Centre, in metres.
     pub position: Vec3,
@@ -81,6 +84,7 @@ pub struct Body {
     /// How much of each shape of the model is seen, from 0 to 1, whatever the animation says. The
     /// rules may change it in every tick, for a face that speaks or blinks.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "unique_names")]
     pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,

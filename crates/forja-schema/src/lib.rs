@@ -65,6 +65,7 @@ pub use text::{Label, LabelPlace, Text, TextPlace};
 pub use touch::{
     Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchLabel, TouchMark,
 };
+pub use unique::unique_names;
 pub use values::{MAX_VALUE_NUMBER, MAX_VALUE_TEXT, MAX_VALUES, Value};
 
 /// Version of the scene and input log formats this engine reads.

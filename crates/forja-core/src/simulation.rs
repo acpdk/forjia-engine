@@ -9,7 +9,7 @@ use crate::{HashError, MAX_TICKS_PER_SECOND, World};
 /// The rules of one game.
 pub trait Game {
     /// The game's own state, such as the score. Every field takes part in the replay check and in
-    /// saved games.
+    /// saved games, so `#[serde(skip)]` and `#[serde(untagged)]` lose what no check can see.
     type State: Serialize + DeserializeOwned;
     /// What a player can do or not do, usually an `enum`; `()` for none.
     type Action: Copy + Ord + 'static;
