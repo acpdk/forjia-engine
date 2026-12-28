@@ -1,5 +1,5 @@
 struct Corner {
-    @builtin(position) clip: vec4f,
+    @builtin(position) @invariant clip: vec4f,
     @location(0) color: vec3f,
     @location(1) world: vec3f,
     @location(2) normal: vec3f,
@@ -20,23 +20,38 @@ const PI = 3.14159265;
 const BANDS = 13u;
 const SLICES = 24u;
 
-@vertex
-fn vertex(
-    @builtin(vertex_index) index: u32,
+struct Item {
     @location(0) position: vec3f,
     @location(1) rotation: vec4f,
     @location(2) size: vec3f,
     @location(3) color: vec3f,
     @location(4) shape: f32,
-) -> Corner {
+}
+
+fn corner_of(index: u32, item: Item) -> Corner {
     var surface: Surface;
-    if shape == BOX { surface = cuboid(index, size); } else { surface = round(index, size, shape); }
+    if item.shape == BOX {
+        surface = cuboid(index, item.size);
+    } else {
+        surface = round(index, item.size, item.shape);
+    }
     var out: Corner;
-    out.world = position + turn(rotation, surface.point);
+    out.world = item.position + turn(item.rotation, surface.point);
     out.clip = view.view_projection * vec4f(out.world, 1);
-    out.normal = turn(rotation, surface.normal);
-    out.color = color;
+    out.normal = turn(item.rotation, surface.normal);
+    out.color = item.color;
     return out;
+}
+
+@vertex
+fn vertex(@builtin(vertex_index) index: u32, item: Item) -> Corner {
+    return corner_of(index, item);
+}
+
+@vertex
+fn vertex_moved(@builtin(vertex_index) index: u32, item: Item, step: Step) -> Moved {
+    let corner = corner_of(index, item);
+    return moved_from(corner.clip, corner.world, step);
 }
 
 fn color_of(in: Corner) -> vec4f {

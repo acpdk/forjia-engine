@@ -58,7 +58,12 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     frame.texts = world.texts.values().cloned().collect();
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
     for (id, body) in &world.bodies {
+        // FNV-1a of the name.
+        let id = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
         let item = Item {
+            id,
             shape: body.shape,
             position: body.position.into(),
             rotation: body.rotation.to_array(),
@@ -75,11 +80,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.rooms.push(item);
         }
         if let Some(emitter) = body.emitter.clone() {
-            // FNV-1a of the name.
-            let seed = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-            });
-            frame.effects.push(PlacedEffect { emitter, item, seed });
+            frame.effects.push(PlacedEffect { emitter, item, seed: id });
         }
         if let Some(model) = body.model.clone() {
             frame.models.push(PlacedModel { model, animation: body.animation.clone(), item });

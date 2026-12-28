@@ -55,7 +55,7 @@ fn art(palette: &[&str]) -> Art {
 
 fn item(position: [f32; 3], side: f32) -> Item {
     let rotation = Quat::IDENTITY.to_array();
-    Item { shape: Shape::Box, position, rotation, size: [side; 3], color: [1.0; 3] }
+    Item { id: 0, shape: Shape::Box, position, rotation, size: [side; 3], color: [1.0; 3] }
 }
 
 fn sprite(position: [f32; 3], animation: &str) -> PlacedSprite {

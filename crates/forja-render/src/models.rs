@@ -11,6 +11,7 @@ use crate::error::gpu;
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::Materials;
+use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::view::{Stage, Views};
 use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError};
@@ -73,6 +74,9 @@ pub(crate) struct Prepared<'a> {
     things: Places,
     /// What moves a point of each model to its place.
     matrices: Vec<Mat4>,
+    pub(crate) moves: Option<Moves>,
+    /// The bones of each model that says which one it is.
+    pub(crate) poses: Vec<(u64, Vec<u8>)>,
 }
 
 impl Models {
@@ -80,8 +84,8 @@ impl Models {
         let materials = Materials::new(device);
         let bones_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bones"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
@@ -89,7 +93,7 @@ impl Models {
                     min_binding_size: None,
                 },
                 count: None,
-            }],
+            }),
         });
         let groups = [Some(&views.layout), Some(materials.layout()), Some(&bones_layout)];
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -97,10 +101,14 @@ impl Models {
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-        let source = concat!(include_str!("place.wgsl"), include_str!("model.wgsl"));
+        let source = concat!(
+            include_str!("moved.wgsl"),
+            include_str!("place.wgsl"),
+            include_str!("model.wgsl")
+        );
         let shader = Stage::compile(device, "models", source);
         let mut pipelines = BTreeMap::new();
-        for stage in [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows] {
+        for stage in [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved] {
             for number in 0..8 {
                 let is_set = |bit| number & bit != 0;
                 let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
@@ -196,15 +204,22 @@ impl Models {
         })
     }
 
-    pub(crate) fn prepare(&self, device: &wgpu::Device, frame: &Frame) -> Prepared<'_> {
+    pub(crate) fn prepare(
+        &self,
+        device: &wgpu::Device,
+        frame: &Frame,
+        past: Option<&Past>,
+    ) -> Prepared<'_> {
         let mut by_model: BTreeMap<&str, Vec<&PlacedModel>> = BTreeMap::new();
         for placed in &frame.models {
             by_model.entry(&placed.model).or_default().push(placed);
         }
-        let mut things = Places::default();
+        let (mut things, mut steps) = (Places::default(), Steps::default());
+        let mut poses = Vec::new();
         let mut matrices = Vec::new();
         // An empty buffer cannot be bound, so there is always one bone.
         let mut bones = bone_bytes(&[Mat4::IDENTITY]);
+        let mut last_bones = bones.clone();
         let mut bone_count = 1_u32;
         let (mut solid, mut see_through) = (Vec::new(), Vec::new());
         let mut next = 0_u32;
@@ -216,16 +231,26 @@ impl Models {
                 bytes.extend(bone_count.to_le_bytes());
                 let mut ball = loaded.ball_at_rest(placed);
                 let mut mark = mark_of(name);
+                let mut bends = false;
                 if let Some(rig) = &loaded.rig {
                     let pose = pose_of(rig, placed, frame);
                     let count = u32::try_from(pose.len()).unwrap_or(u32::MAX);
                     bone_count = bone_count.saturating_add(count);
                     let pose_bytes = bone_bytes(&pose);
                     mark = mark_of((name, &pose_bytes));
-                    bones.extend(pose_bytes);
+                    let id = placed.item.id;
+                    let last = past.and_then(|past| past.pose(id, &pose_bytes));
+                    let last = last.unwrap_or(&pose_bytes);
+                    bends = last != pose_bytes;
+                    last_bones.extend(last);
+                    bones.extend(&pose_bytes);
+                    if id != 0 {
+                        poses.push((id, pose_bytes));
+                    }
                     ball = loaded.ball_of_pose(placed, &pose);
                 }
                 things.push(&bytes, ball, mark);
+                steps.push(past, &placed.item, bends);
                 matrices.push(place_of(placed, loaded));
                 let after = next.saturating_add(1);
                 if loaded.parts.iter().any(|part| part.look.is_see_through) {
@@ -241,18 +266,32 @@ impl Models {
             contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let bones = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("bones"),
-            contents: &bones,
-            usage: wgpu::BufferUsages::STORAGE,
+        let [bones, last_bones] = [bones, last_bones].map(|contents| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("bones"),
+                contents: &contents,
+                usage: wgpu::BufferUsages::STORAGE,
+            })
         });
         let bones = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bones"),
             layout: &self.bones_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: bones.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: bones.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: last_bones.as_entire_binding() },
+            ],
         });
         let see_through = see_through.into_iter().map(|(_, loaded, place)| (loaded, place));
-        Prepared { places, bones, solid, see_through: see_through.collect(), things, matrices }
+        Prepared {
+            places,
+            bones,
+            solid,
+            see_through: see_through.collect(),
+            things,
+            matrices,
+            moves: steps.finish(device),
+            poses,
+        }
     }
 
     /// The first group of bindings is already there. See-through parts cast no shadow. Only what
@@ -264,15 +303,22 @@ impl Models {
         prepared: &Prepared<'_>,
         sight: &Sight,
     ) {
-        if prepared.solid.is_empty() {
+        let moves = prepared.moves.as_ref().filter(|_| stage == Stage::Moved);
+        if prepared.solid.is_empty() || (stage == Stage::Moved && moves.is_none()) {
             return;
         }
         pass.set_bind_group(2, &prepared.bones, &[]);
         pass.set_vertex_buffer(1, prepared.places.slice(..));
+        if let Some(moves) = moves {
+            pass.set_vertex_buffer(3, moves.buffer.slice(..));
+        }
         let lists = [(&prepared.solid, false), (&prepared.see_through, true)];
         for (list, is_see_through) in lists.into_iter().filter(|(_, it)| stage.is_lit() || !it) {
             for (loaded, places) in list {
-                let seen = prepared.things.seen(places.clone(), sight);
+                let mut seen = prepared.things.seen(places.clone(), sight);
+                if let Some(moves) = moves {
+                    seen = moves.among(seen);
+                }
                 if seen.is_empty() {
                     continue;
                 }
@@ -470,12 +516,20 @@ fn create_pipeline(
     if look.has_bones {
         buffers.push(buffer(BYTES_PER_HOLD, wgpu::VertexStepMode::Vertex, &hold));
     }
+    if stage == Stage::Moved {
+        buffers.resize(3, None);
+        buffers.push(Some(Moves::LAYOUT));
+    }
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("models"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some(if look.has_bones { "vertex_with_bones" } else { "vertex" }),
+            entry_point: Some(match (look.has_bones, stage) {
+                (true, Stage::Moved) => "vertex_with_bones_moved",
+                (true, _) => "vertex_with_bones",
+                (false, _) => stage.vertex_entry_point(),
+            }),
             compilation_options: Default::default(),
             buffers: &buffers,
         },

@@ -163,7 +163,7 @@ impl Screen {
         if (self.picture.width(), self.picture.height()) != (width, height) {
             self.picture = painter.create_picture(width, height);
         }
-        painter.draw(encoder, frame, &self.picture);
+        painter.draw(encoder, frame, &self.picture, false);
         let mut pass = self.enlarger.copy(&painter.device, encoder, &self.picture, window);
         self.marks.draw(painter, &mut pass, marks, window.size());
     }

@@ -22,7 +22,7 @@ struct Material {
 @group(1) @binding(10) var emissive_sampler: sampler;
 
 struct Corner {
-    @builtin(position) clip: vec4f,
+    @builtin(position) @invariant clip: vec4f,
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
@@ -65,8 +65,7 @@ fn vertex(in: Vertex, place: Place) -> Corner {
     return corner_of(in, place);
 }
 
-@vertex
-fn vertex_with_bones(in: Vertex, place: Place, hold: Hold) -> Corner {
+fn posed_corner_of(in: Vertex, place: Place, hold: Hold) -> Corner {
     let pose = pose_of(hold, place.first_bone);
     var posed = in;
     posed.position = vec4f(in.position, 1) * pose;
@@ -74,6 +73,27 @@ fn vertex_with_bones(in: Vertex, place: Place, hold: Hold) -> Corner {
     var out = corner_of(posed, place);
     out.is_figure = 1;
     return out;
+}
+
+@vertex
+fn vertex_with_bones(in: Vertex, place: Place, hold: Hold) -> Corner {
+    return posed_corner_of(in, place, hold);
+}
+
+@vertex
+fn vertex_moved(in: Vertex, place: Place, step: Step) -> Moved {
+    let corner = corner_of(in, place);
+    return moved_from(corner.clip, corner.world, step);
+}
+
+@vertex
+fn vertex_with_bones_moved(in: Vertex, place: Place, hold: Hold, step: Step) -> Moved {
+    let corner = posed_corner_of(in, place, hold);
+    let at = hold.bones + place.first_bone;
+    let pose = last_bones[at.x] * hold.weights.x + last_bones[at.y] * hold.weights.y
+        + last_bones[at.z] * hold.weights.z + last_bones[at.w] * hold.weights.w;
+    let last = vec4f(vec4f(in.position, 1) * pose, 1) * rows_of(place);
+    return moved_from(corner.clip, last, step);
 }
 
 // Turns the relief of the texture to the surface, whose directions come from how the place and
@@ -127,8 +147,9 @@ fn edge_light(place: vec3f, normal: vec3f, eye: vec3f) -> vec3f {
 
 fn seen(in: Corner, is_front: bool) -> Seen {
     // Textures a little sharper when the picture is enlarged later. As sharp as the large picture
-    // would need, thin lines in them break.
-    let finer = 0.5 * log2(view.style.y);
+    // would need, thin lines in them break, unless several pictures, each a little moved, are joined.
+    let is_joined = any(view.style.zw != vec2f(0));
+    let finer = select(0.5 * log2(view.style.y), log2(view.style.y) - 1.0, is_joined);
     let metal_rough = textureSampleBias(metal_rough_texture, metal_rough_sampler, in.uv, finer);
     let relief = textureSampleBias(normal_texture, normal_sampler, in.uv, finer).xyz * 2 - 1;
     let shade = textureSampleBias(occlusion_texture, occlusion_sampler, in.uv, finer).r;

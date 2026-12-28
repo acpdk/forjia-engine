@@ -51,7 +51,7 @@ fn mirror() -> Renderer {
 
 fn thing(position: Vec3, rotation: Quat, size: Vec3, color: [f32; 3]) -> Item {
     let (position, rotation) = (position.into(), rotation.to_array());
-    Item { shape: Shape::Box, position, rotation, size: size.into(), color }
+    Item { id: 0, shape: Shape::Box, position, rotation, size: size.into(), color }
 }
 
 /// A mirror in a room of 10 metres that shows what is towards `side`, where there is a red square

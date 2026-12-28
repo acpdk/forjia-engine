@@ -5,7 +5,8 @@ use glam::Mat4;
 
 use crate::contact::{Contact, create_shade};
 use crate::error::gpu;
-use crate::finish::{self, Finish};
+use crate::finish::{self, Finish, create_step};
+use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::ink::Ink;
 use crate::items::Items;
@@ -15,13 +16,15 @@ use crate::letters::Letters;
 use crate::models::Models;
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
+use crate::past::Past;
 use crate::reflections::{self, Reflections};
 use crate::shadows::{self, ShadowMap};
 use crate::sight::Sight;
 use crate::sky::SkyPainter;
 use crate::sprites::Sprites;
+use crate::steady::{self, Fresh, Steady};
 use crate::texts::Texts;
-use crate::view::{RoomView, ShadowViews, Stage, Views};
+use crate::view::{Eye, RoomView, ShadowViews, Stage, Views};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -33,6 +36,9 @@ pub(crate) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrg
 
 /// The light of a scene, before it is a picture: it may be brighter than white.
 pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// Where each pixel of what moved was in the last picture.
+pub(crate) const MOVES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
@@ -55,6 +61,7 @@ pub(crate) struct Painter {
     sun_maps: KeptMaps,
     lamp_maps: KeptMaps,
     reflections: Reflections,
+    steady: Steady,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     palette: Option<Palette>,
@@ -70,6 +77,11 @@ struct Things<'a> {
 }
 
 impl Things<'_> {
+    /// Whether something is not where it was in the last picture.
+    fn have_moved(&self) -> bool {
+        self.items.moves.is_some() || self.models.moves.is_some() || self.sprites.moves.is_some()
+    }
+
     /// A number that changes with what a map that sees with `matrix` shows.
     fn mark(&self, matrix: Mat4) -> u64 {
         // Only what is in sight matters here, not how large it is seen.
@@ -117,6 +129,7 @@ impl Painter {
         let texts = Texts::new(&device, COLOR);
         let emptier = Emptier::new(&device);
         let reflections = Reflections::new(&device, &views);
+        let steady = Steady::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
             device,
@@ -138,6 +151,7 @@ impl Painter {
             sun_maps: KeptMaps::default(),
             lamp_maps: KeptMaps::default(),
             reflections,
+            steady,
             small_size: None,
             palette: None,
         })
@@ -177,6 +191,7 @@ impl Painter {
         let result = pollster::block_on(scope.pop()).map_or(result, |error| Err(gpu(error)));
         if result.is_err() {
             self.forget();
+            self.steady.forget();
         }
         result
     }
@@ -193,19 +208,21 @@ impl Painter {
         self.small_size.unwrap_or(size)
     }
 
+    /// With `is_alone` the picture has nothing of those before.
     pub(crate) fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
         picture: &wgpu::Texture,
+        is_alone: bool,
     ) {
         self.letters.prepare(&self.device, &self.queue, frame);
         let Some(palette) = &self.palette else {
-            self.draw_things(encoder, frame, picture);
+            self.draw_things(encoder, frame, picture, is_alone);
             return self.draw_texts(encoder, frame, picture);
         };
         let every_color = self.create_picture(picture.width(), picture.height());
-        self.draw_things(encoder, frame, &every_color);
+        self.draw_things(encoder, frame, &every_color, is_alone);
         self.draw_texts(encoder, frame, &every_color);
         palette.apply(&self.device, encoder, &every_color, picture);
     }
@@ -225,6 +242,7 @@ impl Painter {
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
         picture: &wgpu::Texture,
+        is_alone: bool,
     ) {
         let resolution = match (&frame.look, self.small_size) {
             (Some(look), None) => look.resolution,
@@ -235,18 +253,24 @@ impl Painter {
             finish::share_of(picture.height(), resolution),
         );
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
-        let depth = self.create_texture(DEPTH, usage, &[], width, height);
         let light = self.create_texture(LIGHT, usage, &[], width, height);
         let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
+        let is_steady =
+            self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.steady);
+        if !is_steady || is_alone {
+            self.steady.forget();
+        }
+        let past = self.steady.take_past();
+        let past = past.as_ref();
         // What was not loaded is drawn as a shape, to make the mistake visible.
         let shapes = frame.items.iter().copied().chain(self.models.missing(frame));
         let shapes: Vec<Item> = shapes.chain(self.sprites.missing(frame)).collect();
         let things = Things {
-            items: Items::prepare(&self.device, &shapes),
-            models: self.models.prepare(&self.device, frame),
-            sprites: self.sprites.prepare(&self.device, frame, grid.as_ref()),
+            items: Items::prepare(&self.device, &shapes, past),
+            models: self.models.prepare(&self.device, frame, past),
+            sprites: self.sprites.prepare(&self.device, frame, grid.as_ref(), past),
             labels: self.labels.prepare(
                 &self.device,
                 &self.letters,
@@ -269,7 +293,51 @@ impl Painter {
         let reflected = (!rooms.is_empty())
             .then(|| [self.reflections.view(&self.device), self.reflections.bounces(&self.device)]);
         let maps = maps_of(&camera, aspect);
-        let seen = (&camera, (width, height), grid.is_some(), resolution);
+        let rooms = reflected.as_ref().map(|reflected| (&rooms[..], reflected));
+        let size = (width, height);
+        let full = (picture.width(), picture.height());
+        let mut joined = None;
+        let matrix = view_projection(&camera, aspect);
+        let last = past.map_or(matrix, |past| past.matrix);
+        for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {
+            let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
+            let has_grid = grid.is_some();
+            let eye = Eye { camera: &camera, size, has_grid, resolution, shift, last };
+            let (depth, moves) =
+                self.draw_seen(encoder, frame, &things, eye, (maps.as_ref(), rooms), &light);
+            joined = is_steady.then(|| {
+                let (light, camera, is_same) = (&light, &camera, is_alone);
+                let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last };
+                self.steady.join(&self.device, encoder, fresh, full)
+            });
+        }
+        if is_steady {
+            self.steady.remember(Past::new(frame, things.models.poses, matrix));
+        }
+        let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
+        self.finish.apply(
+            &self.device,
+            encoder,
+            frame.look.as_ref(),
+            (light.0, light.1, picture),
+            (self.small_size.is_some(), is_steady),
+        );
+    }
+
+    /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
+    fn draw_seen(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        things: &Things<'_>,
+        eye: Eye<'_>,
+        (maps, rooms): (Option<&[ShadowMap; shadows::MAPS]>, Option<view::Rooms<'_>>),
+        light: &wgpu::TextureView,
+    ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
+        let eye_size = eye.size;
+        let (width, height) = eye_size;
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth = self.create_texture(DEPTH, usage, &[], width, height);
         let has_contact =
             self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
         let half = wgpu::Extent3d {
@@ -278,50 +346,71 @@ impl Painter {
             depth_or_array_layers: 1,
         };
         let contact = has_contact.then(|| create_shade(&self.device, half));
-        let views = self.views.prepare(
-            &self.device,
-            &self.queue,
-            seen,
-            frame,
-            maps.as_ref(),
-            (contact.as_ref(), reflected.as_ref().map(|reflected| (&rooms[..], reflected))),
-        );
+        let textures = (contact.as_ref(), rooms);
+        let views = self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures);
         // The same one for the shade of contact, though smaller, so that its surfaces are the same.
         let sight = Sight::new(views.matrix, height);
         if let Some(contact) = &contact {
-            self.draw_contact(encoder, &things, (&views, &sight), (half, contact));
+            self.draw_contact(encoder, things, (&views, &sight), (half, contact));
         }
-        self.draw_shadows(
-            encoder,
-            &things,
-            (maps.as_ref().map_or(&[], |maps| &maps[..]), &views.shadows),
-        );
+        self.draw_shadows(encoder, things, (maps.map_or(&[], |maps| &maps[..]), &views.shadows));
         let depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
-        let targets = (&light, None, &depth);
+        let targets = (light, None, &depth);
         let lit = (&views.picture, &sight);
-        let reads_depth = is_drawn || !things.particles.is_empty();
-        let mut pass = self.draw_lit(encoder, frame, &things, targets, lit, reads_depth);
-        if reads_depth {
+        let goes_on = is_drawn || !things.particles.is_empty();
+        let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
+        let mut pass = self.draw_lit(encoder, frame, things, targets, lit, keeps_depth);
+        if goes_on {
             drop(pass);
             // Letters and smoke are not crossed by the lines, so they go after them.
             if is_drawn {
-                self.ink.draw(&self.device, encoder, &views.picture, (&depth, &light));
+                self.ink.draw(&self.device, encoder, &views.picture, (&depth, light));
             }
-            pass = begin_again(encoder, &light, &depth);
+            pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
         self.labels.draw(&mut pass, Stage::Picture, &things.labels);
         self.particles.draw(&self.device, &mut pass, &things.particles, &depth);
         drop(pass);
-        self.finish.apply(
-            &self.device,
-            encoder,
-            look,
-            (&light, (width, height), picture),
-            self.small_size.is_some(),
-        );
+        let moves =
+            things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
+        (depth, moves)
+    }
+
+    /// Writes where each pixel of what moved was in the last picture. `depth` has everything.
+    fn draw_moves(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        (view, sight): (&wgpu::BindGroup, &Sight),
+        depth: &wgpu::TextureView,
+        size: (u32, u32),
+    ) -> wgpu::TextureView {
+        let target = create_step(&self.device, MOVES, size);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("moves"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, view, &[]);
+        self.draw_all(&mut pass, Stage::Moved, things, sight);
+        drop(pass);
+        target
     }
 
     /// Draws everything but letters and particles with its light, on the sky. With a second target, as the

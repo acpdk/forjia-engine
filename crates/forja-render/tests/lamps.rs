@@ -14,13 +14,13 @@ fn wall(lamps: Vec<PlacedLamp>) -> Frame {
     let rotation = [0.0, 0.0, 0.0, 1.0];
     let position = [0.0, 0.0, -0.5];
     let size = [10.0, 10.0, 1.0];
-    let items = vec![Item { shape: Shape::Box, position, rotation, size, color: [1.0; 3] }];
+    let items = vec![Item { id: 0, shape: Shape::Box, position, rotation, size, color: [1.0; 3] }];
     Frame { items, sun, lamps, ..Frame::new(camera, [0.0; 3]) }
 }
 
 fn lamp(position: [f32; 3], color: [f32; 3], reach: f32) -> PlacedLamp {
     let (rotation, size) = ([0.0, 0.0, 0.0, 1.0], [0.0; 3]);
-    let item = Item { shape: Shape::Box, position, rotation, size, color: [1.0; 3] };
+    let item = Item { id: 0, shape: Shape::Box, position, rotation, size, color: [1.0; 3] };
     PlacedLamp { lamp: Lamp { color, reach, shadows: false }, item }
 }
 
@@ -32,7 +32,7 @@ fn with_shadows(mut placed: PlacedLamp) -> PlacedLamp {
 /// A box in front of the wall.
 fn thing(position: [f32; 3], size: [f32; 3]) -> Item {
     let rotation = [0.0, 0.0, 0.0, 1.0];
-    Item { shape: Shape::Box, position, rotation, size, color: [1.0; 3] }
+    Item { id: 0, shape: Shape::Box, position, rotation, size, color: [1.0; 3] }
 }
 
 fn draw(frame: &Frame) -> Image {

@@ -3,6 +3,8 @@
 // Then it sharpens the result, as much as each place allows.
 // Both steps work with the root of the light, which is close to how the eye sees it.
 
+// Whether `sharpen` reads light, and not its root.
+override IS_LIGHT: bool = false;
 @group(0) @binding(0) var picture: texture_2d<f32>;
 
 // How strongly the result is sharpened, from 0 to 1.
@@ -104,14 +106,19 @@ fn enlarge(in: Corner) -> @location(0) vec4f {
     return vec4f(clamp(sum.rgb / sum.a, low, high), 1);
 }
 
+fn root_at(at: vec2i) -> vec3f {
+    let color = read(at);
+    return select(color, sqrt(color), IS_LIGHT);
+}
+
 @fragment
 fn sharpen(in: Corner) -> @location(0) vec4f {
     let pixel = vec2i(in.clip.xy);
-    let center = read(pixel);
-    let up = read(pixel + vec2i(0, -1));
-    let left = read(pixel + vec2i(-1, 0));
-    let right = read(pixel + vec2i(1, 0));
-    let down = read(pixel + vec2i(0, 1));
+    let center = root_at(pixel);
+    let up = root_at(pixel + vec2i(0, -1));
+    let left = root_at(pixel + vec2i(-1, 0));
+    let right = root_at(pixel + vec2i(1, 0));
+    let down = root_at(pixel + vec2i(0, 1));
     let low = min(min(up, down), min(left, right));
     let high = max(max(up, down), max(left, right));
     // How much may be taken from each colour before it goes under 0 or over 1.

@@ -30,6 +30,7 @@ fn draw(art: &Art, frame: &Frame) -> Image {
 /// A box of a metre in the middle, a little green, that says `text` in red.
 fn board(text: &str, place: LabelPlace) -> (Item, PlacedLabel) {
     let item = Item {
+        id: 0,
         shape: Shape::Box,
         position: [0.0; 3],
         rotation: Quat::IDENTITY.to_array(),

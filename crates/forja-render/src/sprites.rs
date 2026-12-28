@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
 use crate::grid::Grid;
+use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, mark_of};
 use crate::view::{Stage, Views};
 use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
@@ -24,6 +25,7 @@ pub(crate) struct Sprites {
     room: wgpu::RenderPipeline,
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
+    moved: wgpu::RenderPipeline,
     layouts: Layouts,
     sheets: BTreeMap<String, LoadedSheet>,
     maps: BTreeMap<String, LoadedMap>,
@@ -53,6 +55,7 @@ pub(crate) struct Prepared<'a> {
     batches: Vec<Batch<'a>>,
     /// What `places` has.
     pub(crate) things: Places,
+    pub(crate) moves: Option<Moves>,
 }
 
 /// Images of the same sheet, drawn together.
@@ -66,8 +69,8 @@ struct Batch<'a> {
 impl Sprites {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
         let layouts = Layouts::new(device);
-        let [picture, room, depth, shadows] =
-            [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows]
+        let [picture, room, depth, shadows, moved] =
+            [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved]
                 .map(|stage| create_pipeline(device, views, &layouts, stage));
         let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
         let one_tile = bind_tiles(device, &layouts, &tile, &[]);
@@ -76,6 +79,7 @@ impl Sprites {
             room,
             depth,
             shadows,
+            moved,
             layouts,
             sheets: BTreeMap::new(),
             maps: BTreeMap::new(),
@@ -152,22 +156,21 @@ impl Sprites {
         device: &wgpu::Device,
         frame: &Frame,
         grid: Option<&Grid>,
+        past: Option<&Past>,
     ) -> Prepared<'_> {
-        let mut by_sheet: BTreeMap<&str, Vec<(Place, Ball)>> = BTreeMap::new();
+        let mut by_sheet: BTreeMap<&str, Vec<(Place, &Item)>> = BTreeMap::new();
         for placed in &frame.sprites {
             let Some(cell) = self.cell_of(placed, frame.tick) else { continue };
             let place = Place::new(&placed.item, grid, cell as f32, placed.sprite.flipped);
-            by_sheet
-                .entry(&placed.sprite.sheet)
-                .or_default()
-                .push((place, Ball::around(&placed.item)));
+            by_sheet.entry(&placed.sprite.sheet).or_default().push((place, &placed.item));
         }
-        let mut things = Places::default();
+        let (mut things, mut steps) = (Places::default(), Steps::default());
         let mut batches = Vec::new();
-        let mut add = |sheet, tiles, added: Vec<(Place, Ball)>, mark| {
+        let mut add = |sheet, tiles, added: Vec<(Place, &Item)>, mark| {
             let first = things.count();
-            for (place, ball) in added {
-                things.push(&to_bytes(&place.0), ball, mark);
+            for (place, item) in added {
+                things.push(&to_bytes(&place.0), Ball::around(item), mark);
+                steps.push(past, item, false);
             }
             batches.push(Batch { sheet, tiles, places: first..things.count() });
         };
@@ -182,7 +185,7 @@ impl Sprites {
             let cells: Vec<u32> =
                 animations.map(|it| it.cell_after(frame.tick).unwrap_or_default()).collect();
             let tiles = bind_tiles(device, &self.layouts, &map.tiles, &cells);
-            let place = (Place::new(item, grid, EACH_TILE, false), Ball::around(item));
+            let place = (Place::new(item, grid, EACH_TILE, false), item);
             add(&sheet.bindings, Some(tiles), vec![place], mark_of((name, cells)));
         }
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -190,7 +193,7 @@ impl Sprites {
             contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, batches, things }
+        Prepared { places, batches, things, moves: steps.finish(device) }
     }
 
     /// The first group of bindings is already there.
@@ -200,7 +203,8 @@ impl Sprites {
         stage: Stage,
         prepared: &Prepared<'_>,
     ) {
-        if prepared.batches.is_empty() {
+        let moves = prepared.moves.as_ref().filter(|_| stage == Stage::Moved);
+        if prepared.batches.is_empty() || (stage == Stage::Moved && moves.is_none()) {
             return;
         }
         pass.set_pipeline(match stage {
@@ -208,12 +212,19 @@ impl Sprites {
             Stage::Room => &self.room,
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
+            Stage::Moved => &self.moved,
         });
         pass.set_vertex_buffer(0, prepared.places.slice(..));
+        if let Some(moves) = moves {
+            pass.set_vertex_buffer(1, moves.buffer.slice(..));
+        }
         for batch in &prepared.batches {
             pass.set_bind_group(1, batch.sheet, &[]);
             pass.set_bind_group(2, batch.tiles.as_ref().unwrap_or(&self.one_tile), &[]);
-            pass.draw(0..VERTICES, batch.places.clone());
+            let places = vec![batch.places.clone()];
+            for places in moves.map_or(places.clone(), |moves| moves.among(places)) {
+                pass.draw(0..VERTICES, places);
+            }
         }
     }
 }
@@ -349,7 +360,11 @@ fn create_pipeline(
     layouts: &Layouts,
     stage: Stage,
 ) -> wgpu::RenderPipeline {
-    let shader = Stage::compile(device, "sprites", include_str!("sprite.wgsl"));
+    let shader = Stage::compile(
+        device,
+        "sprites",
+        concat!(include_str!("moved.wgsl"), include_str!("sprite.wgsl")),
+    );
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("sprites"),
         bind_group_layouts: &[Some(&views.layout), Some(&layouts.sheet), Some(&layouts.tiles)],
@@ -361,16 +376,19 @@ fn create_pipeline(
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
-            entry_point: None,
+            entry_point: Some(stage.vertex_entry_point()),
             compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
+            buffers: &[
+            Some(wgpu::VertexBufferLayout {
                 array_stride: BYTES_PER_PLACE,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![
                     0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
                     5 => Float32x2, 6 => Float32
                 ],
-            })],
+            }),
+            (stage == Stage::Moved).then_some(Moves::LAYOUT),
+            ],
         },
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleStrip,

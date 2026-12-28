@@ -9,7 +9,7 @@ const RED: [f32; 3] = [1.0, 0.0, 0.0];
 const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
 
 fn cube(position: [f32; 3], color: [f32; 3]) -> Item {
-    Item { shape: Shape::Box, position, rotation: UPRIGHT, size: [1.0; 3], color }
+    Item { id: 0, shape: Shape::Box, position, rotation: UPRIGHT, size: [1.0; 3], color }
 }
 
 fn frame(camera_position: [f32; 3], items: Vec<Item>) -> Frame {

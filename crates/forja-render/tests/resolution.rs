@@ -19,6 +19,7 @@ fn boxes(resolution: f32) -> Frame {
     let camera = Camera { position: [0.0; 3], target: [0.0, 0.0, -1.0], projection };
     let sun = Sun { color: [0.0; 3], ambient: [0.6; 3], ..Sun::default() };
     let item = |(x, y, turn): (f32, f32, f32)| Item {
+        id: 0,
         shape: Shape::Box,
         position: [x, y, -2.0],
         rotation: Quat::from_rotation_z(turn).to_array(),

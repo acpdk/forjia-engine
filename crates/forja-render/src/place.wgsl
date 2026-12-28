@@ -4,6 +4,9 @@
 // The bones of every entity, one entity after another: three rows each.
 @group(2) @binding(0) var<storage, read> bones: array<mat3x4f>;
 
+// The ones that they had in the last picture.
+@group(2) @binding(1) var<storage, read> last_bones: array<mat3x4f>;
+
 struct Place {
     @location(4) row_x: vec4f,
     @location(5) row_y: vec4f,

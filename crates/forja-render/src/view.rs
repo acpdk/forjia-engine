@@ -9,9 +9,10 @@ use crate::contact::create_shade;
 use crate::frame::{eye_of, to_bytes, view_projection};
 use crate::lamp_shadows::{self, LampShadow};
 use crate::lamps::LampTiles;
-use crate::painter::{DEPTH, LIGHT};
+use crate::painter::{DEPTH, LIGHT, MOVES};
 use crate::reflections::SHARE;
 use crate::shadows::{MAPS, SIDE, ShadowMap};
+use crate::steady::moved;
 use crate::{Frame, Item, reflections};
 
 /// What is drawn: the picture, what the middle of a room sees, only how far each thing is, or what
@@ -22,6 +23,8 @@ pub(crate) enum Stage {
     Room,
     Depth,
     Shadows,
+    /// Where what moved was in the last picture.
+    Moved,
 }
 
 /// The first group of bindings of every shader that draws things: the camera, the sun and the
@@ -38,6 +41,21 @@ pub(crate) struct Views {
     /// Made when a scene first has shadows.
     shadows: OnceCell<wgpu::TextureView>,
     lamp_shadows: OnceCell<wgpu::TextureView>,
+}
+
+/// From where and how a picture is seen.
+pub(crate) struct Eye<'a> {
+    /// The camera of the frame, maybe moved.
+    pub(crate) camera: &'a Camera,
+    pub(crate) size: (u32, u32),
+    /// Whether images are moved to a whole pixel.
+    pub(crate) has_grid: bool,
+    /// The share of the width of the final picture that `size` has.
+    pub(crate) resolution: f32,
+    /// How many pixels everything is moved, to the right and down.
+    pub(crate) shift: [f32; 2],
+    /// From the scene to the last picture, without its shift.
+    pub(crate) last: Mat4,
 }
 
 /// The views of one picture.
@@ -78,7 +96,8 @@ impl RoomView {
         };
         let faces = reflections::faces_of(room);
         let numbers = faces.map(|it| {
-            view_bytes(it, &camera, (false, false, -1.0, 1.0), frame, sun_map.as_slice())
+            let of_sun = sun_map.as_slice();
+            view_bytes(it, &camera, (false, false, -1.0, 1.0), STILL, (frame, of_sun))
         });
         let size = (reflections::SIDE, reflections::SIDE);
         let lamps = LampTiles::new(&frame.lamps, None, room.position.into(), size);
@@ -127,7 +146,13 @@ impl Stage {
             Self::Picture => "fragment",
             Self::Room => "fragment_in_room",
             Self::Depth | Self::Shadows => "shadow",
+            Self::Moved => "moved",
         }
+    }
+
+    /// The function of the shader for each corner of what may move.
+    pub(crate) fn vertex_entry_point(self) -> &'static str {
+        if self == Self::Moved { "vertex_moved" } else { "vertex" }
     }
 
     pub(crate) fn targets(
@@ -140,6 +165,7 @@ impl Stage {
             Self::Picture => vec![target(LIGHT)],
             Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
+            Self::Moved => vec![Some(MOVES.into())],
         }
     }
 
@@ -150,14 +176,19 @@ impl Stage {
 
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {
         let bias = match self {
-            Self::Picture | Self::Room | Self::Depth => Default::default(),
+            Self::Picture | Self::Room | Self::Depth | Self::Moved => Default::default(),
             // Pushes the shadow into the thing, more where the light grazes it.
             Self::Shadows => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
         };
         Some(wgpu::DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(writes),
-            depth_compare: Some(wgpu::CompareFunction::Less),
+            depth_write_enabled: Some(writes && self != Self::Moved),
+            // Only the pixels of the picture that show it.
+            depth_compare: Some(if self == Self::Moved {
+                wgpu::CompareFunction::Equal
+            } else {
+                wgpu::CompareFunction::Less
+            }),
             stencil: Default::default(),
             bias,
         })
@@ -281,24 +312,26 @@ impl Views {
         self.lamp_shadows.get_or_init(|| create_map(device, lamp_shadows::SIZE))
     }
 
-    /// `camera` is the one of `frame`, maybe moved. With `has_grid`, images are moved to a whole
-    /// pixel. `rooms` have their reflections in the texture.
+    /// `rooms` have their reflections in the texture.
     pub(crate) fn prepare(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (camera, size, has_grid, resolution): (&Camera, (u32, u32), bool, f32),
+        Eye { camera, size, has_grid, resolution, shift, last }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms): (Option<&wgpu::TextureView>, Option<Rooms<'_>>),
     ) -> Prepared {
         let matrix = view_projection(camera, size.0 as f32 / size.1 as f32);
+        let matrix = moved(matrix, shift, size);
         let of_sun = maps.map_or(&[][..], |maps| &maps[..]);
         let (rooms, textures) = rooms.map_or((&[][..], None), |(rooms, it)| (rooms, Some(it)));
         let [reflections, bounces] = textures
             .map_or([&self.no_reflections; 2], |[reflections, bounces]| [reflections, bounces]);
         let extras = (has_grid, contact.is_some(), rooms.len() as f32, resolution);
-        let numbers = view_bytes(matrix, camera, extras, frame, of_sun);
+        let [right, down] = shift;
+        let shift = [right / size.0 as f32, down / size.1 as f32];
+        let numbers = view_bytes(matrix, camera, extras, (shift, last), (frame, of_sun));
         let found = LampTiles::new(&frame.lamps, Some(matrix), camera.position.into(), size);
         let lights = Lights::new(device, queue, &found, rooms);
         let textures = Textures {
@@ -343,7 +376,7 @@ impl Views {
         (found, lights): (LampTiles, &Lights),
     ) -> ShadowViews {
         let from = |matrix| {
-            let numbers = view_bytes(matrix, camera, (false, false, 0.0, 1.0), frame, &[]);
+            let numbers = view_bytes(matrix, camera, (false, false, 0.0, 1.0), STILL, (frame, &[]));
             self.bind(device, &numbers, &self.nothing(), lights)
         };
         let views = |lamp: LampShadow| {
@@ -450,14 +483,18 @@ impl Lights {
 /// Fog that leaves 5 % of what is behind it, as the exponent of e.
 const NEARLY_HIDDEN: f32 = 3.0;
 
+/// How much a view that no other follows is moved, and what the last one saw.
+const STILL: ([f32; 2], Mat4) = ([0.0; 2], Mat4::ZERO);
+
 /// The shader's `View`.
 fn view_bytes(
     matrix: Mat4,
     camera: &Camera,
     (has_grid, has_contact, rooms, resolution): (bool, bool, f32, f32),
-    Frame { sun, sky, fog, background, lamps, look, .. }: &Frame,
-    maps: &[ShadowMap],
+    (shift, last): ([f32; 2], Mat4),
+    (frame, maps): (&Frame, &[ShadowMap]),
 ) -> Vec<u8> {
+    let Frame { sun, sky, fog, background, lamps, look, .. } = frame;
     let direction = Vec3::from(sun.direction).normalize_or_zero();
     let (color, ambient) = (Vec3::from(sun.color), Vec3::from(sun.ambient));
     let mut numbers = matrix.to_cols_array().to_vec();
@@ -481,7 +518,9 @@ fn view_bytes(
         (0..MAPS).flat_map(|it| map(it).map_or(Mat4::IDENTITY, |map| map.matrix).to_cols_array()),
     );
     numbers.extend((0..MAPS).map(|it| map(it).map_or(0.0, |map| map.pixel)));
-    numbers.extend([is(look.as_ref().is_some_and(|look| look.drawn)), resolution, 0.0, 0.0]);
+    numbers.extend([is(look.as_ref().is_some_and(|look| look.drawn)), resolution]);
+    numbers.extend(shift);
+    numbers.extend(last.to_cols_array());
     to_bytes(&numbers)
 }
 

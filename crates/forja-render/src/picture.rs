@@ -46,6 +46,22 @@ impl Renderer {
         self.painter.load(art)
     }
 
+    /// Draws `frame` after the last one, as a window does: with a steady look, it has something of
+    /// those before. [`Self::render`] always draws one alone.
+    ///
+    /// # Errors
+    /// The same as [`Self::render`].
+    pub fn render_next(
+        &self,
+        frame: &Frame,
+        width: u32,
+        height: u32,
+    ) -> Result<Image, RenderError> {
+        self.record(frame, (width, height), false, |encoder, picture| {
+            Ok(Image { width, height, rgba: self.finish(encoder, picture)? })
+        })
+    }
+
     /// Draws `frame`. The small picture of a pixel art level is enlarged as in a window.
     ///
     /// # Errors
@@ -65,7 +81,7 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<Image, RenderError> {
-        self.record(frame, width, height, |mut encoder, picture| {
+        self.record(frame, (width, height), true, |mut encoder, picture| {
             if !marks.is_empty() {
                 let format = Some(COLOR.remove_srgb_suffix());
                 let view = wgpu::TextureViewDescriptor { format, ..Default::default() };
@@ -99,19 +115,20 @@ impl Renderer {
     /// # Errors
     /// The same as [`Self::render`].
     pub fn draw(&self, frame: &Frame, width: u32, height: u32) -> Result<(), RenderError> {
-        self.record(frame, width, height, |encoder, _| {
+        self.record(frame, (width, height), false, |encoder, _| {
             self.painter.queue.submit([encoder.finish()]);
             let done = wgpu::PollType::wait_indefinitely();
             self.painter.device.poll(done).map(|_| ()).map_err(gpu)
         })
     }
 
-    /// Writes down how to draw `frame`, and `finish` does it.
+    /// Writes down how to draw `frame`, and `finish` does it. With `is_alone` the picture has nothing of
+    /// those before.
     fn record<T>(
         &self,
         frame: &Frame,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
+        is_alone: bool,
         finish: impl FnOnce(wgpu::CommandEncoder, &wgpu::Texture) -> Result<T, RenderError>,
     ) -> Result<T, RenderError> {
         let sides = 1..=MAX_IMAGE_SIDE;
@@ -123,7 +140,7 @@ impl Renderer {
         let mut encoder = self.painter.device.create_command_encoder(&Default::default());
         let (small_width, small_height) = self.painter.picture_size((width, height));
         let mut picture = self.painter.create_picture(small_width, small_height);
-        self.painter.draw(&mut encoder, frame, &picture);
+        self.painter.draw(&mut encoder, frame, &picture, is_alone);
         if (small_width, small_height) != (width, height) {
             let large = self.painter.create_picture(width, height);
             drop(self.enlarger.copy(&self.painter.device, &mut encoder, &picture, &large));
@@ -213,6 +230,7 @@ mod tests {
         let projection = Projection::Orthographic { height: 4.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let item = crate::Item {
+            id: 0,
             shape: forja_schema::Shape::Ball,
             position: [0.5, 0.25, 0.0],
             rotation: [0.0, 0.0, 0.0, 1.0],

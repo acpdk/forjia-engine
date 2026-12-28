@@ -15,7 +15,14 @@ const RED: [f32; 3] = [1.0, 0.0, 0.0];
 /// A flat thing that faces the camera at `position`, with sides of `side` metres.
 fn wall(position: [f32; 3], side: f32) -> Item {
     let rotation = Quat::IDENTITY.to_array();
-    Item { shape: Shape::Box, position, rotation, size: [side, side, 0.001], color: [1.0; 3] }
+    Item {
+        id: 0,
+        shape: Shape::Box,
+        position,
+        rotation,
+        size: [side, side, 0.001],
+        color: [1.0; 3],
+    }
 }
 
 /// From 0, 0, 0 towards -z. Without a sun, what faces the camera has the light `ambient`.
