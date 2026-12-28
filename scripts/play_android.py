@@ -62,7 +62,8 @@ def push_and_look(x, y, side):
     time.sleep(2)
     after = screen()
     touch("UP", x, y)
-    return middle_of(after) != middle_of(before) and is_running(), shows_knob(after)
+    is_drawn = middle_of(after) != middle_of(before) and is_running()
+    return is_drawn, shows_knob(after) and not shows_knob(before)
 
 
 def answer():
@@ -127,7 +128,9 @@ def main():
         in_front.append(window_in_front())
         if drawn_before:
             drawn_after += is_drawn
-        elif is_drawn:
+        # The window also changes while the game loads. Only the stick proves that it plays, and
+        # a game that does not play yet cannot count that it was hidden.
+        elif is_drawn and is_knob_drawn:
             drawn_before = 1
             adb("shell", "input", "keyevent", "HOME")
             time.sleep(3)
