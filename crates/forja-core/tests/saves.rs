@@ -169,6 +169,9 @@ fn what_touched_before_saving_does_not_begin_to_touch_again() {
             let next = idle(1);
             let mut other = Replay::of(Simulation::resume(&game, &scene, &save).unwrap(), &next);
             assert_eq!(other.world().began_touching(), replay.world().began_touching());
+            for id in scene.entities.iter().map(|it| &it.id) {
+                assert_eq!(other.world().touching(id), replay.world().touching(id), "{id}");
+            }
             other.step();
             let expected = replay.world().state.touches as usize;
             let expected = expected + replay.world().began_touching().len();
@@ -238,5 +241,26 @@ fn a_damaged_save_is_refused_with_its_place_and_never_panics() {
             let text = panic.downcast_ref::<String>().unwrap();
             assert!(text.contains("the rules") || text.contains("a rule gave it"), "{text}");
         }
+    }
+}
+
+#[test]
+fn what_begins_to_touch_after_saving_is_noticed_once() {
+    let rule = |world: &mut World<Memory>| {
+        world.state.touches += world.began_touching().len() as u32;
+    };
+    let (game, scene) = (OneRule(rule), scene(true));
+    let touches = |from: Simulation<OneRule>, ticks: u64| {
+        let rest = idle(ticks);
+        let mut replay = Replay::of(from, &rest);
+        replay.run_until(u64::MAX);
+        replay.world().state.touches
+    };
+    let whole = touches(Simulation::new(&game, &scene), 120);
+    assert!(whole > 1);
+    for tick in 0..100 {
+        let (save, _) = saved(&game, &scene, tick);
+        let read = Simulation::resume(&game, &scene, &save).unwrap();
+        assert_eq!(touches(read, 120 - tick), whole, "saved at {tick}");
     }
 }

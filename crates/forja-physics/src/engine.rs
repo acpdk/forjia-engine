@@ -26,6 +26,8 @@ pub(crate) struct Engine {
     names: BTreeMap<u32, String>,
     tiles: AllTiles,
     began_touching: Vec<(String, String)>,
+    /// What touched in the game that this one goes on from, until its first step.
+    touched_before: Option<BTreeSet<(String, String)>>,
 }
 
 /// Rapier lets nothing go faster, in metres per second.
@@ -58,6 +60,7 @@ impl Engine {
             names: BTreeMap::new(),
             tiles: AllTiles::default(),
             began_touching: Vec::new(),
+            touched_before: None,
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
@@ -80,9 +83,14 @@ impl Engine {
         let began = Began::default();
         self.world.step_with_events(&self.tiles, &began);
         self.assert_finite();
+        let mut began = self.named(began);
+        if let Some(before) = self.touched_before.take() {
+            // Rapier already found these when the game was read, and does not say so again.
+            began.extend(self.touching_pairs());
+            remade.extend(before);
+        }
         // What the rules change is made again; what it touched before did not begin now.
-        self.began_touching = self.named(began);
-        self.began_touching.retain(|pair| !remade.contains(pair));
+        self.began_touching = began.difference(&remade).cloned().collect();
         for solid in solids {
             self.report(solid);
         }
@@ -100,6 +108,12 @@ impl Engine {
     }
 
     pub(crate) fn touching(&self, id: &str) -> Vec<&str> {
+        if let Some(before) = &self.touched_before {
+            let others = before.iter().filter_map(|(one, two)| {
+                if one == id { Some(two.as_str()) } else { (two == id).then_some(one.as_str()) }
+            });
+            return others.collect();
+        }
         let Some(member) = self.members.get(id) else { return Vec::new() };
         let own = member.collider;
         let contacts = self.world.narrow_phase.contact_pairs_with(own);
@@ -116,8 +130,21 @@ impl Engine {
         &self.began_touching
     }
 
-    pub(crate) fn set_began_touching(&mut self, pairs: Vec<(String, String)>) {
-        self.began_touching = pairs;
+    pub(crate) fn touching_pairs(&self) -> BTreeSet<(String, String)> {
+        let touched = self
+            .members
+            .keys()
+            .flat_map(|id| self.touching(id).into_iter().map(move |other| pair(id, other)));
+        touched.collect()
+    }
+
+    pub(crate) fn go_on_from(
+        &mut self,
+        began_touching: Vec<(String, String)>,
+        touching: BTreeSet<(String, String)>,
+    ) {
+        self.began_touching = began_touching;
+        self.touched_before = Some(touching);
     }
 
     pub(crate) fn cast_ray(&self, ray: &Ray, ignored: &dyn Fn(&str) -> bool) -> Option<RayHit> {
@@ -154,12 +181,12 @@ impl Engine {
         self.names.get(&collider.into_raw_parts().0).map(String::as_str)
     }
 
-    fn named(&self, began: Began) -> Vec<(String, String)> {
+    fn named(&self, began: Began) -> BTreeSet<(String, String)> {
         let pairs = began.0.into_inner().unwrap_or_else(PoisonError::into_inner);
         let pairs = pairs
             .into_iter()
             .filter_map(|(one, two)| Some(pair(self.name_of(one)?, self.name_of(two)?)));
-        pairs.collect::<BTreeSet<_>>().into_iter().collect()
+        pairs.collect()
     }
 
     fn forget_all_but(&mut self, solids: &[Solid]) {
