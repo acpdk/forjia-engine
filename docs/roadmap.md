@@ -14,6 +14,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: physics with Rapier in 2D and 3D: boxes, balls, capsules, the tiles of maps, sensors, lifts and rays.
 - Done: boxes, balls and capsules that break into pieces, by a hit or by the rules.
 - Done: values of the game in each entity, such as the health.
+- Done: menus described in the scene.
 - Done: levels that lead to others.
 - Done: saved games, from any tick, as text.
 - The delay from input to picture, measured and reported.

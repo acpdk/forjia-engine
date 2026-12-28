@@ -71,6 +71,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         fonts: Default::default(),
         texts: Default::default(),
         levels: Default::default(),
+        menus: Default::default(),
     };
     assert_eq!(scene.validate(), []);
     scene

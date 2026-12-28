@@ -24,6 +24,7 @@ mod levels;
 mod listen;
 #[cfg(not(target_arch = "wasm32"))]
 mod measure;
+mod menu;
 mod models;
 mod pace;
 mod play;

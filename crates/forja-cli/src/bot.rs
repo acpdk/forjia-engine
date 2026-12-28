@@ -24,7 +24,8 @@ use crate::envelope::Envelope;
 use crate::files::{check_output_path, write_png, write_text};
 use crate::levels::LevelFiles;
 use crate::report::{
-    describe, frame_of, render_failure, status_name, unwritable_state, warn_of_hidden_events,
+    describe, describe_menu, frame_of, render_failure, status_name, unwritable_state,
+    warn_of_hidden_events,
 };
 use heard::Heard;
 use recorder::Recorder;
@@ -212,7 +213,7 @@ impl<G: Game> Table<'_, G> {
         let mut events = Vec::new();
         while self.ticks < due {
             self.ticks = self.ticks.saturating_add(1);
-            let tick = self.simulation.world().tick();
+            let tick = self.simulation.world().ticks_played();
             let goes_on = self.simulation.step(&input);
             let world = self.simulation.world();
             if goes_on {
@@ -280,7 +281,7 @@ impl<G: Game> Table<'_, G> {
         let mut data = describe(world, status, &forces, &loops, &[])?;
         let mut warnings = self.warnings;
         if let Some(path) = &self.options.save_inputs {
-            let log = self.recorder.finish(world.tick());
+            let log = self.recorder.finish(world.ticks_played());
             let mistakes = log.validate(&controls_of::<G>());
             // A log that no command would read is no use to anybody.
             match mistakes.first().or(self.levels.check_work(&log).as_ref()) {
@@ -295,7 +296,8 @@ impl<G: Game> Table<'_, G> {
                 }
             }
         }
-        let summary = format!("{} after {} ticks with the bot", status_name(status), world.tick());
+        let summary =
+            format!("{} after {} ticks with the bot", status_name(status), world.ticks_played());
         let envelope = warn_of_hidden_events(Envelope::success(summary, data), world);
         Ok(warnings.into_iter().fold(envelope, Envelope::with_warning))
     }
@@ -349,6 +351,9 @@ fn state_of<S: Serialize>(
             note(&format!("player.{name}"), json!(value));
         }
     }
+    if let Some((name, entry)) = world.open_menu_entry() {
+        flatten("menu", describe_menu(world, name, entry), &mut found);
+    }
     let state = serde_json::to_value(&world.state).map_err(|error| unwritable_state(&error))?;
     flatten("", state, &mut found);
     Ok(found)
@@ -377,4 +382,77 @@ fn targets_of<S: Serialize>(world: &World<S>, player: &str) -> Map<String, Value
         body.tags.iter().map(move |tag| (format!("{tag}:{id}"), json!(body.position)))
     });
     named.collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+    use crate::commands::tests::Opener;
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn a_bot_chooses_in_a_menu_and_its_input_log_too() {
+        let folder = std::env::temp_dir().join(format!("forja-bot-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("f.ttf"), crate::letters::letters()).unwrap();
+        let entry = |name: &str| json!({"name": name, "text": "o"});
+        let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "entities": [],
+            "camera": {"position": [0, 1, 1], "target": [0, 0, 0],
+                "projection": {"kind": "orthographic", "height": 1}},
+            "fonts": {"f": "f.ttf"}, "menus": {"start": {"font": "f", "size": 0.1,
+                "entries": [entry("go"), entry("leave")]}}});
+        std::fs::write(folder.join("scene.json"), scene.to_string()).unwrap();
+        let path = |file: &str| folder.join(file).display().to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let options = BotOptions {
+            scene: path("scene.json"),
+            address: format!("{}:secret", listener.local_addr().unwrap()).parse().unwrap(),
+            fps: 60,
+            player: "player".to_string(),
+            sounds: None,
+            save_inputs: Some(folder.join("inputs.json")),
+            width: 64,
+            height: 64,
+        };
+        let game = std::thread::spawn(move || bot(&Opener, &options));
+        let mut line = BufReader::new(listener.accept().unwrap().0);
+        let mut read = |message: Value| {
+            line.get_mut().write_all(format!("{message}\n").as_bytes()).unwrap();
+            let mut text = String::new();
+            line.read_line(&mut text).unwrap();
+            // The first line that comes is the greeting.
+            if text.contains("hello") {
+                text.clear();
+                line.read_line(&mut text).unwrap();
+            }
+            serde_json::from_str::<Value>(&text).unwrap_or_default()
+        };
+        let start = read(json!({"tick": 1, "frames": 1}));
+        assert_eq!(start["state"]["menu.entries"], json!(["go", "leave"]), "{start}");
+        let moved = read(json!({"tick": 2, "frames": 1, "hold": {"down": 1}}));
+        assert_eq!(moved["state"]["menu.chosen"], "leave");
+        let chosen = read(json!({"tick": 3, "frames": 1, "hold": {"yes": 1}}));
+        assert_eq!(
+            chosen["events"][0],
+            json!({"event": "menu_chosen", "entity": "leave", "at": null})
+        );
+        read(json!({"quit": true}));
+        let told = game.join().unwrap().unwrap_or_else(|failure| failure).to_json();
+        let told: Value = serde_json::from_str(&told).unwrap();
+        assert_eq!(told["data"]["tick"], 6, "{told}");
+
+        let scene = std::fs::read_to_string(folder.join("scene.json")).unwrap();
+        let scene = forja_schema::parse_scene(&scene).unwrap();
+        let log = std::fs::read_to_string(folder.join("inputs.json")).unwrap();
+        let log = forja_schema::parse_input_log(&log, &controls_of::<Opener>()).unwrap();
+        let mut replay = forja_core::Replay::new(&Opener, &scene, &log);
+        replay.run_until(u64::MAX);
+        let hash = format!("{:016x}", replay.world().hash().unwrap());
+        assert_eq!(told["data"]["hash"], hash);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

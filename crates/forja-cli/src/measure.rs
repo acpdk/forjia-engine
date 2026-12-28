@@ -86,7 +86,7 @@ pub(crate) fn measure<G: Game>(
         without.insert(name.to_owned(), milliseconds(time(&less)?.0));
     }
     let data = json!({
-        "adapter": renderer.adapter_name(), "tick": replay.world().tick(),
+        "adapter": renderer.adapter_name(), "tick": replay.world().ticks_played(),
         "width": size.0, "height": size.1, "pictures": pictures,
         "milliseconds": {
             "middle": milliseconds(middle), "slowest": milliseconds(slowest),
