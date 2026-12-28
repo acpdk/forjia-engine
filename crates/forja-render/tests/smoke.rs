@@ -179,7 +179,7 @@ fn particles_are_seen_before_the_smoke_but_not_behind_it() {
     let mut seen = |z| {
         let item = cuboid([0.0, 0.0, z], [0.1; 3], [1.0; 3]);
         let emitter = Emitter { effect: "a".to_string(), start: 0 };
-        frame.effects = vec![PlacedEffect { emitter, item, seed: 1 }];
+        frame.effects = vec![PlacedEffect { emitter, item, seed: 1, trail: Vec::new() }];
         at(&renderer.render(&frame, SIDE, SIDE).unwrap(), 0.5, 0.5)
     };
     let ([red, _, blue], [_, green, far_blue]) = (seen(4.0), seen(-4.0));
