@@ -9,7 +9,14 @@ const GREY: [f32; 3] = [0.51; 3];
 
 fn item(z: f32) -> Item {
     let rotation = [0.0, 0.0, 0.0, 1.0];
-    Item { shape: Shape::Box, position: [0.0, 0.0, z], rotation, size: [0.001; 3], color: [1.0; 3] }
+    Item {
+        id: 0,
+        shape: Shape::Box,
+        position: [0.0, 0.0, z],
+        rotation,
+        size: [0.001; 3],
+        color: [1.0; 3],
+    }
 }
 
 /// One still particle, 2 metres wide, in the middle of a picture of 4.

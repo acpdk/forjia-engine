@@ -8,7 +8,7 @@ const SIDE: u32 = 200;
 
 fn cube(position: [f32; 3], size: [f32; 3]) -> Item {
     let rotation = [0.0, 0.0, 0.0, 1.0];
-    Item { shape: Shape::Box, position, rotation, size, color: [1.0; 3] }
+    Item { id: 0, shape: Shape::Box, position, rotation, size, color: [1.0; 3] }
 }
 
 /// A floor and a wall that meet at 0, in even light and from 45 degrees above.

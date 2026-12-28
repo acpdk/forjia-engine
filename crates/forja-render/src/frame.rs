@@ -107,6 +107,8 @@ pub struct PlacedModel {
 /// One thing to draw.
 #[derive(Clone, Copy, Debug)]
 pub struct Item {
+    /// Which thing it is, the same in every picture, to know how it moved. 0 when nobody says.
+    pub id: u64,
     /// What it looks like.
     pub shape: Shape,
     /// Centre, in metres.

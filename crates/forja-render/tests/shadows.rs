@@ -9,7 +9,7 @@ use glam::Quat;
 const SIDE: u32 = 200;
 
 fn item(shape: Shape, position: [f32; 3], size: [f32; 3]) -> Item {
-    Item { shape, position, rotation: Quat::IDENTITY.to_array(), size, color: [1.0; 3] }
+    Item { id: 0, shape, position, rotation: Quat::IDENTITY.to_array(), size, color: [1.0; 3] }
 }
 
 /// A floor whose top is at 0.

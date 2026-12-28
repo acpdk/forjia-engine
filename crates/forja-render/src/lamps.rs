@@ -118,7 +118,7 @@ mod tests {
     fn lamp(position: [f32; 3], reach: f32) -> PlacedLamp {
         let rotation = [0.0, 0.0, 0.0, 1.0];
         let (shape, size, color) = (Shape::Box, [0.0; 3], [1.0; 3]);
-        let item = Item { shape, position, rotation, size, color };
+        let item = Item { id: 0, shape, position, rotation, size, color };
         PlacedLamp { lamp: Lamp { color, reach, shadows: false }, item }
     }
 

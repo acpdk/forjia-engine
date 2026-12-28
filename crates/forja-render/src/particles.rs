@@ -309,6 +309,7 @@ mod tests {
 
     fn placed(seed: u64) -> PlacedEffect {
         let item = Item {
+            id: 0,
             shape: Shape::Box,
             position: [0.0; 3],
             rotation: Quat::IDENTITY.to_array(),

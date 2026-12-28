@@ -3,6 +3,7 @@ use wgpu::util::DeviceExt;
 
 use crate::Item;
 use crate::frame::item_bytes;
+use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
 use crate::view::{Stage, Views};
 
@@ -17,6 +18,7 @@ pub(crate) struct Items {
     room: wgpu::RenderPipeline,
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
+    moved: wgpu::RenderPipeline,
 }
 
 /// The items of one picture, ready to draw.
@@ -25,11 +27,16 @@ pub(crate) struct Prepared {
     /// What `places` has: the boxes and then the round items.
     pub(crate) things: Places,
     boxes: u32,
+    pub(crate) moves: Option<Moves>,
 }
 
 impl Items {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
-        let shader = Stage::compile(device, "items", include_str!("item.wgsl"));
+        let shader = Stage::compile(
+            device,
+            "items",
+            concat!(include_str!("moved.wgsl"), include_str!("item.wgsl")),
+        );
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("items"),
             bind_group_layouts: &[Some(&views.layout)],
@@ -41,15 +48,17 @@ impl Items {
             room: pipeline(Stage::Room),
             depth: pipeline(Stage::Depth),
             shadows: pipeline(Stage::Shadows),
+            moved: pipeline(Stage::Moved),
         }
     }
 
-    pub(crate) fn prepare(device: &wgpu::Device, items: &[Item]) -> Prepared {
+    pub(crate) fn prepare(device: &wgpu::Device, items: &[Item], past: Option<&Past>) -> Prepared {
         let (boxes, round): (Vec<&Item>, Vec<&Item>) =
             items.iter().partition(|item| item.shape == Shape::Box);
-        let mut things = Places::default();
+        let (mut things, mut steps) = (Places::default(), Steps::default());
         for item in boxes.iter().chain(&round) {
             things.push(&item_bytes(item), Ball::around(item), 0);
+            steps.push(past, item, false);
         }
         let boxes = u32::try_from(boxes.len()).unwrap_or(u32::MAX);
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -57,7 +66,7 @@ impl Items {
             contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, things, boxes }
+        Prepared { places, things, boxes, moves: steps.finish(device) }
     }
 
     /// The first group of bindings is already there. Only what is in `sight`.
@@ -65,11 +74,11 @@ impl Items {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
-        Prepared { places, things, boxes }: &Prepared,
+        Prepared { places, things, boxes, moves }: &Prepared,
         sight: &Sight,
     ) {
         let count = things.count();
-        if count == 0 {
+        if count == 0 || (stage == Stage::Moved && moves.is_none()) {
             return;
         }
         pass.set_pipeline(match stage {
@@ -77,12 +86,20 @@ impl Items {
             Stage::Room => &self.room,
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
+            Stage::Moved => &self.moved,
         });
         pass.set_vertex_buffer(0, places.slice(..));
-        for seen in things.seen(0..*boxes, sight) {
+        let seen = |range| match moves.as_ref().filter(|_| stage == Stage::Moved) {
+            Some(moves) => moves.among(things.seen(range, sight)),
+            None => things.seen(range, sight),
+        };
+        if let (Stage::Moved, Some(moves)) = (stage, moves) {
+            pass.set_vertex_buffer(1, moves.buffer.slice(..));
+        }
+        for seen in seen(0..*boxes) {
             pass.draw(0..VERTICES_PER_BOX, seen);
         }
-        for seen in things.seen(*boxes..count, sight) {
+        for seen in seen(*boxes..count) {
             pass.draw(0..VERTICES_PER_ROUND_ITEM, seen);
         }
     }
@@ -100,20 +117,23 @@ fn create_pipeline(
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: None,
+            entry_point: Some(stage.vertex_entry_point()),
             compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: BYTES_PER_ITEM,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Float32x4, 2 => Float32x3, 3 => Float32x3, 4 => Float32
-                ],
-            })],
+            buffers: &[
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: BYTES_PER_ITEM,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3, 1 => Float32x4, 2 => Float32x3, 3 => Float32x3, 4 => Float32
+                    ],
+                }),
+                (stage == Stage::Moved).then_some(Moves::LAYOUT),
+            ],
         },
         primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
         depth_stencil: stage.depth(true),
         multisample: Default::default(),
-        fragment: stage.is_lit().then_some(wgpu::FragmentState {
+        fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),
             compilation_options: Default::default(),

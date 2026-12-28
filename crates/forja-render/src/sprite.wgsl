@@ -11,7 +11,7 @@ struct Sheet {
 @group(2) @binding(1) var<uniform> cells: array<vec4u, 64>;
 
 struct Corner {
-    @builtin(position) clip: vec4f,
+    @builtin(position) @invariant clip: vec4f,
     // Tiles from the top left corner. A sprite is a map of one tile.
     @location(0) tile: vec2f,
     @location(1) tint: vec3f,
@@ -22,9 +22,7 @@ struct Corner {
     @location(6) world: vec3f,
 }
 
-@vertex
-fn vertex(
-    @builtin(vertex_index) index: u32,
+struct Place {
     @location(0) centre: vec3f,
     @location(1) across: vec3f,
     @location(2) up: vec3f,
@@ -33,21 +31,34 @@ fn vertex(
     @location(4) cell: f32,
     @location(5) offset: vec2f,
     @location(6) flip: f32,
-) -> Corner {
+}
+
+fn corner_of(index: u32, place: Place) -> Corner {
     let corner = vec2f(f32(index >> 1), f32(index & 1));
-    let world = centre + across * (corner.x - 0.5) + up * (0.5 - corner.y);
+    let world = place.centre + place.across * (corner.x - 0.5) + place.up * (0.5 - corner.y);
     var out: Corner;
     out.clip = view.view_projection * vec4f(world, 1);
-    out.clip += vec4f(offset * view.sun.w * out.clip.w, 0, 0);
-    let column = select(corner.x, 1 - corner.x, flip > 0);
+    out.clip += vec4f(place.offset * view.sun.w * out.clip.w, 0, 0);
+    let column = select(corner.x, 1 - corner.x, place.flip > 0);
     out.tile = vec2f(column, corner.y) * vec2f(textureDimensions(tiles));
     out.world = world;
-    out.tint = tint;
-    out.cell = cell;
-    out.across = select(1.0, -1.0, flip > 0) * normalize(across);
-    out.up = normalize(up);
-    out.front = normalize(cross(across, up));
+    out.tint = place.tint;
+    out.cell = place.cell;
+    out.across = select(1.0, -1.0, place.flip > 0) * normalize(place.across);
+    out.up = normalize(place.up);
+    out.front = normalize(cross(place.across, place.up));
     return out;
+}
+
+@vertex
+fn vertex(@builtin(vertex_index) index: u32, place: Place) -> Corner {
+    return corner_of(index, place);
+}
+
+@vertex
+fn vertex_moved(@builtin(vertex_index) index: u32, place: Place, step: Step) -> Moved {
+    let corner = corner_of(index, place);
+    return moved_from(corner.clip, corner.world, step);
 }
 
 // The pixel of the image to show. An empty tile shows none.

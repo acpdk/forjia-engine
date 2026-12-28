@@ -158,7 +158,7 @@ mod tests {
 
     fn cube(position: [f32; 3], side: f32) -> Item {
         let rotation = [0.0, 0.0, 0.0, 1.0];
-        Item { shape: Shape::Box, position, rotation, size: [side; 3], color: [1.0; 3] }
+        Item { id: 0, shape: Shape::Box, position, rotation, size: [side; 3], color: [1.0; 3] }
     }
 
     #[test]

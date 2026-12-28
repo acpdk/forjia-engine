@@ -23,8 +23,11 @@ struct View {
     // Metres that a pixel of each shadow map measures.
     shadow_pixels: vec4f,
     // The first number is 1 when things look drawn, and the second the share of the width of the
-    // final picture that is drawn before it is enlarged.
+    // final picture that is drawn before it is enlarged. The others say how much of the picture
+    // everything is moved, to the right and down.
     style: vec4f,
+    // From the scene to the last picture.
+    last: mat4x4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.

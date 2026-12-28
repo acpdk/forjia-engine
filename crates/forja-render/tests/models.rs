@@ -46,7 +46,7 @@ fn placed() -> PlacedModel {
 }
 
 fn cube(position: [f32; 3], side: f32, color: [f32; 3]) -> Item {
-    Item { shape: Shape::Box, position, rotation: NOT_TURNED, size: [side; 3], color }
+    Item { id: 0, shape: Shape::Box, position, rotation: NOT_TURNED, size: [side; 3], color }
 }
 
 fn load(renderer: &mut Renderer, sheet: Model) {

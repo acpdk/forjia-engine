@@ -153,6 +153,10 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
 - `look` can draw the scene smaller and enlarge it, for slow devices: with `"resolution": 0.5` only a
   quarter of the pixels are computed, and its edges stay sharp. 0.67 is hard to tell from the whole
   picture. `texts` keep every pixel, and pixel art goes without it. A menu can let the player choose.
+- `look` with `"steady": true` joins each picture with the ones before, so that edges and thin things
+  do not shake or break up when something moves. It also gives back most of the detail that a low
+  `resolution` loses. Something of what moved fast may be seen for a moment behind it. `capture` joins
+  16 pictures of the same moment, so it takes longer, and shows what is seen when nothing moves.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 
 ## Text

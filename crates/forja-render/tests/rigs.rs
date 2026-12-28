@@ -16,6 +16,7 @@ const BLUE: [u8; 3] = [0, 0, 255];
 
 fn placed(model: &str, animation: Option<ModelAnimation>) -> PlacedModel {
     let item = Item {
+        id: 0,
         shape: Shape::Box,
         position: [0.0; 3],
         rotation: [0.0, 0.0, 0.0, 1.0],

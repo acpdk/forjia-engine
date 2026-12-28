@@ -7,7 +7,7 @@ use forja_schema::{Camera, Fog, Look, Projection, Shape, Sun};
 const SIDE: u32 = 200;
 
 fn item(shape: Shape, position: [f32; 3], size: [f32; 3]) -> Item {
-    Item { shape, position, rotation: [0.0, 0.0, 0.0, 1.0], size, color: [0.5; 3] }
+    Item { id: 0, shape, position, rotation: [0.0, 0.0, 0.0, 1.0], size, color: [0.5; 3] }
 }
 
 /// Seen from +z, 50 pixels a metre at a distance of 5 metres.

@@ -50,6 +50,7 @@ fn sheet(material: Material, degrees: f32) -> [u8; 3] {
     let mut frame = frame();
     let rotation = Quat::from_rotation_x(-degrees.to_radians()).to_array();
     let item = Item {
+        id: 0,
         shape: Shape::Box,
         position: [0.0, 0.0, -3.0],
         rotation,
@@ -117,6 +118,7 @@ fn the_sky_lights_each_side_with_its_colour() {
 fn fog_takes_the_colour_of_the_horizon() {
     let mut frame = frame();
     let item = Item {
+        id: 0,
         shape: Shape::Box,
         position: [0.0, 0.0, -50.0],
         rotation: [0.0, 0.0, 0.0, 1.0],

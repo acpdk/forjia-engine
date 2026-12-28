@@ -50,6 +50,11 @@ pub struct Look {
     /// Smooths the steps at the edges of things. Pixel art keeps them in any case.
     #[serde(default = "yes")]
     pub smooth_edges: bool,
+    /// Joins each picture with the ones before, so that edges and thin things do not shake when the
+    /// camera moves, and a picture with a low `resolution` gets back its detail. Pixel art goes
+    /// without it.
+    #[serde(default)]
+    pub steady: bool,
     /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
@@ -85,6 +90,7 @@ impl Default for Look {
             exposure: one(),
             glow: 0.0,
             smooth_edges: yes(),
+            steady: false,
             contact_shade: yes(),
             tint: white(),
             saturation: one(),
