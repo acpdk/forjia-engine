@@ -1,10 +1,12 @@
 //! Characters in hard places: steep slopes, corners, ceilings, crowds and things that crush them.
 
-use forja_core::{Body, Quat, Vec3, World};
+use forja_core::{Body, Quat, Replay, Simulation, Vec3, World};
 use forja_schema::{Character, Entity, EntityPhysics, Motion, Scene, ScenePhysics, Shape, Space};
 
-use super::characters::{SHAPES, block, body, end, person, ramp, rise, walk_right};
-use super::{Rule, SECOND, SPACES, cube, dynamic, fixed, floor, nothing, play, scene};
+use super::characters::{SHAPES, block, body, end, person, ramp, rise, stairs, walk_right};
+use super::{
+    OneRule, Rule, SECOND, SPACES, cube, dynamic, fixed, floor, idle, nothing, play, scene,
+};
 
 fn climbs(entity: Entity, step: f32, slope: f32) -> Entity {
     let character = Some(Character { step, slope });
@@ -259,6 +261,28 @@ fn a_character_that_falls_fast_does_not_enter_the_corner_of_a_plank() {
                 let away = (away.x.abs() - 0.3).max(away.y.abs() - 0.9);
                 assert!(away >= 0.0, "{degrees} {left} {height}: {away} at {}", world.tick());
             });
+        }
+    }
+}
+
+#[test]
+fn a_saved_character_goes_on_to_the_same_bit() {
+    let game = OneRule(walk_right);
+    for space in SPACES {
+        for shape in SHAPES {
+            let level = scene(space, [stairs(8, 0.2, 0.3), vec![person(shape, 0.0, 0.5)]].concat());
+            let log = idle(300);
+            for tick in [1, 20, 77, 150] {
+                let mut whole = Replay::new(&game, &level, &log);
+                whole.run_until(tick);
+                let save = whole.world().save().unwrap();
+                whole.run_until(300);
+                let resumed = Simulation::resume(&game, &level, &save).unwrap();
+                let mut resumed = Replay::of(resumed, &log);
+                resumed.run_until(300);
+                let bodies = [&whole, &resumed].map(|it| it.world().bodies["person"].clone());
+                assert_eq!(bodies[0], bodies[1], "{space:?} {shape:?} {tick}");
+            }
         }
     }
 }

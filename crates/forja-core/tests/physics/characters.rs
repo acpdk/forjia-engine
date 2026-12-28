@@ -39,7 +39,7 @@ pub(super) fn rise(degrees: f32) -> f32 {
 }
 
 /// `count` steps up from x = 1, each as deep as `depth`.
-fn stairs(count: u8, height: f32, depth: f32) -> Vec<Entity> {
+pub(super) fn stairs(count: u8, height: f32, depth: f32) -> Vec<Entity> {
     let steps = (0..count).map(|index| {
         let index = f32::from(index);
         let left = 1.0 + index * depth;
