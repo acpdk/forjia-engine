@@ -190,6 +190,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   draws, without those that something hides. The picture is the same. It is for scenes with many
   detailed models behind walls or other things, and it is still a test: compare `middle` with
   `skip hidden` in `milliseconds_without`, which `measure` gives, before leaving it on.
+- `look` with `"many_lamps": true`, which needs `"steady": true`, is for scenes with dozens or hundreds
+  of lamps. Up to 512 light one picture and the 128 nearest to the camera may have shadows, less fine
+  the farther they are. Each pixel looks at the shadow of 4 lamps chosen by chance, and joining
+  pictures cleans the noise, of which a little may stay in shadows. With 16 lamps or fewer the
+  picture is better without it. Its time on real graphics cards is not measured yet: `measure` tells it.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 
 ## Text

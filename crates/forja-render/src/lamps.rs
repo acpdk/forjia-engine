@@ -21,13 +21,17 @@ pub(crate) struct LampTiles {
     pub(crate) shadows: Vec<LampShadow>,
     /// Pixels of a side of each of their maps.
     pub(crate) shadow_side: u32,
+    /// Whether [`crate::slots`] shares out the maps, which are drawn before.
+    pub(crate) are_kept: bool,
 }
 
 impl LampTiles {
     /// When there are too many, the furthest from `eye` do not light. Without `matrix`, which goes
-    /// from the scene to the picture, every lamp is in every tile.
+    /// from the scene to the picture, every lamp is in every tile. `kept` has the shadows of each one
+    /// when they are shared out before.
     pub(crate) fn new(
         placed: &[PlacedLamp],
+        kept: Option<&[Option<LampShadow>]>,
         matrix: Option<Mat4>,
         eye: Vec3,
         (width, height): (u32, u32),
@@ -37,15 +41,16 @@ impl LampTiles {
             Some(matrix) => area_of(it, matrix, (width, height)),
             None => Some([0, 0, u32::MAX, u32::MAX]),
         };
-        let seen = |it: &PlacedLamp| Some((area(it)?, it.clone()));
-        let mut lamps: Vec<_> = placed.iter().filter_map(seen).collect();
-        lamps.sort_by(|(_, a), (_, b)| distance(a, eye).total_cmp(&distance(b, eye)));
+        let shadow = |index| kept.and_then(|kept| *kept.get(index)?);
+        let seen = |(index, it): (usize, &PlacedLamp)| Some((area(it)?, it.clone(), shadow(index)));
+        let mut lamps: Vec<_> = placed.iter().enumerate().filter_map(seen).collect();
+        lamps.sort_by(|(_, a, _), (_, b, _)| reach_from(a, eye).total_cmp(&reach_from(b, eye)));
         lamps.truncate(MAX_LAMPS);
 
         let (columns, rows) = size;
         let mut tiles = Vec::new();
         for (row, column) in (0..rows).flat_map(|row| (0..columns).map(move |it| (row, it))) {
-            let reaches = |([left, top, right, bottom], _): &(Area, PlacedLamp)| {
+            let reaches = |([left, top, right, bottom], ..): &(Area, _, _)| {
                 (*left..=*right).contains(&column) && (*top..=*bottom).contains(&row)
             };
             let bits = lamps.iter().rev().fold(0_u128, |bits, lamp| {
@@ -56,28 +61,33 @@ impl LampTiles {
         let shadow_side = side_of(placed.iter().filter(|it| it.lamp.shadows).count());
         let mut shadows = Vec::new();
         let mut numbers = Vec::new();
-        for (_, placed) in &lamps {
-            let [red, green, blue] = placed.lamp.color;
-            let [x, y, z] = placed.item.position;
-            numbers.extend([x, y, z, placed.lamp.reach, red, green, blue]);
-            if placed.lamp.shadows && shadows.len() < MAX_SHADOWS {
-                let shadow = LampShadow::new(placed, shadows.len(), shadow_side);
-                numbers.push(shadow_side as f32);
-                numbers.extend(shadow.numbers);
-                shadows.push(shadow);
-            } else {
-                numbers.extend([0.0; 5]);
-            }
+        for (_, placed, shadow) in &lamps {
+            let asks = kept.is_none() && placed.lamp.shadows && shadows.len() < MAX_SHADOWS;
+            let new = asks.then(|| LampShadow::new(placed, shadows.len(), shadow_side));
+            let shadow = shadow.or(new);
+            numbers.extend(lamp_numbers(placed, shadow));
+            shadows.extend(shadow);
         }
         numbers.resize(MAX_LAMPS.saturating_mul(12), 0.0);
-        Self { lamps: to_bytes(&numbers), size, tiles, shadows, shadow_side }
+        let lamps = to_bytes(&numbers);
+        Self { lamps, size, tiles, shadows, shadow_side, are_kept: kept.is_some() }
     }
 }
 
 /// First and last tiles, left, top, right and bottom.
 type Area = [u32; 4];
 
-fn distance(placed: &PlacedLamp, eye: Vec3) -> f32 {
+/// A lamp as `light.wgsl` reads it.
+pub(crate) fn lamp_numbers(placed: &PlacedLamp, shadow: Option<LampShadow>) -> [f32; 12] {
+    let [red, green, blue] = placed.lamp.color;
+    let [x, y, z] = placed.item.position;
+    let side = shadow.map_or(0.0, |it| it.side as f32);
+    let [across, up, deep, first] = shadow.map_or([0.0; 4], |it| it.numbers);
+    [x, y, z, placed.lamp.reach, red, green, blue, side, across, up, deep, first]
+}
+
+/// How far a place is from where a lamp ends; less than 0 inside.
+pub(crate) fn reach_from(placed: &PlacedLamp, eye: Vec3) -> f32 {
     Vec3::from(placed.item.position).distance(eye) - placed.lamp.reach
 }
 
@@ -127,7 +137,7 @@ mod tests {
         let projection = Projection::Orthographic { height: 2.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let matrix = view_projection(&camera, 2.0);
-        let found = LampTiles::new(lamps, Some(matrix), Vec3::new(0.0, 0.0, 5.0), (128, 64));
+        let found = LampTiles::new(lamps, None, Some(matrix), Vec3::new(0.0, 0.0, 5.0), (128, 64));
         assert_eq!(found.size, (4, 2));
         let tile = |bytes: &[u8]| u128::from_le_bytes(bytes.try_into().unwrap());
         found.tiles.chunks(16).map(tile).collect()

@@ -61,6 +61,11 @@ pub struct Look {
     /// without it.
     #[serde(default)]
     pub steady: bool,
+    /// Lights each point with a few lamps chosen by chance, so that hundreds of them cost the same,
+    /// and up to 128 cast shadows instead of 16. It needs `steady`, which cleans the noise. With
+    /// few lamps the picture is better without it.
+    #[serde(default)]
+    pub many_lamps: bool,
     /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
@@ -107,6 +112,7 @@ impl Default for Look {
             glow: 0.0,
             smooth_edges: yes(),
             steady: false,
+            many_lamps: false,
             contact_shade: yes(),
             mirrors: false,
             tint: white(),
@@ -150,6 +156,14 @@ impl Fog {
 impl Look {
     pub(crate) fn validate(&self, found: &mut Vec<Diagnostic>) {
         check_color("look.tint", self.tint, found);
+        if self.many_lamps && !self.steady {
+            found.push(Diagnostic::new(
+                "bad_look",
+                "look.many_lamps",
+                "it only works with `steady`",
+                "Add `\"steady\": true` to `look`, or leave `many_lamps` out.",
+            ));
+        }
         for (name, value, range) in [
             ("exposure", self.exposure, 0.0..=MAX_EXPOSURE),
             ("glow", self.glow, 0.0..=1.0),

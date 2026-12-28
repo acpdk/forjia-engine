@@ -16,24 +16,28 @@ pub(crate) struct KeptMaps {
 }
 
 /// A map to draw.
-pub(crate) struct Map<'a> {
+#[derive(Clone, Copy)]
+pub(crate) struct Map {
     /// Its left and top pixel in the texture.
     pub(crate) corner: (u32, u32),
+    /// Pixels of a side.
+    pub(crate) side: u32,
     /// From the scene to the map.
     pub(crate) matrix: Mat4,
-    pub(crate) view: &'a wgpu::BindGroup,
 }
 
 impl KeptMaps {
-    /// Those that are not in the texture yet, which the caller must draw, and whether they are all.
-    /// Then nothing else stays in the texture. `mark` gives a number that changes with what a map
-    /// shows.
-    pub(crate) fn changed<'a>(
+    /// Which of `maps` are not in the texture yet, which the caller must draw, and whether they are
+    /// all. Then nothing else stays in the texture. `mark` gives a number that changes with what a
+    /// map shows. `side` is that of every map, or 0 when each has its own; when it changes, nothing
+    /// stays. Without `is_whole` there are more maps, so they are never all.
+    pub(crate) fn changed(
         &self,
         side: u32,
-        maps: Vec<Map<'a>>,
-        mark: impl Fn(&Map<'_>) -> u64,
-    ) -> (Vec<Map<'a>>, bool) {
+        maps: &[Map],
+        is_whole: bool,
+        mark: impl Fn(&Map) -> u64,
+    ) -> (Vec<bool>, bool) {
         if self.side.replace(side) != side {
             self.forget();
         }
@@ -41,13 +45,17 @@ impl KeptMaps {
         let now: Vec<_> = maps.iter().map(|map| (map.corner, mark(map))).collect();
         let is_new = |(corner, mark): &(_, u64)| marks.get(corner) != Some(mark);
         let are_new: Vec<bool> = now.iter().map(is_new).collect();
-        let are_all = are_new.iter().all(|is_new| *is_new);
+        let are_all = is_whole && are_new.iter().all(|is_new| *is_new);
         if are_all && !now.is_empty() {
             marks.clear();
         }
         marks.extend(now);
-        let changed = maps.into_iter().zip(are_new).filter(|(_, is_new)| *is_new);
-        (changed.map(|(map, _)| map).collect(), are_all)
+        (are_new, are_all)
+    }
+
+    /// What the map in a corner shows, if it is known.
+    pub(crate) fn mark_at(&self, corner: (u32, u32)) -> Option<u64> {
+        self.marks.borrow().get(&corner).copied()
     }
 
     pub(crate) fn forget(&self) {
