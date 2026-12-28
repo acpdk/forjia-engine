@@ -24,6 +24,7 @@ mod many;
 mod marks;
 mod material;
 mod mipmaps;
+mod mirrors;
 mod models;
 mod painter;
 mod palette;

@@ -61,3 +61,4 @@
 | E70 | Above 20 metres per second, what is pushed without friction against the wall of a map that changes thickness in every row falls up to a tenth slower | Rapier sweeps against each box of a map on its own | Low | When a game needs it |
 | E71 | Rules can add entities with a map, and more things inside maps, beyond the limits that `check` gives a scene | Counting them in every tick costs time | Low | 0.3 |
 | E72 | In a window that only offers sRGB formats, touch buttons and sticks are drawn much lighter | The graphics card mixes them with other numbers there; no system tried offers only those | Low | 0.3 |
+| E73 | `look.mirrors` only knows what the picture shows. Where something in front hides what should be reflected, a gap in its shape shows the room or the sky; boxes, balls and sprites do not reflect; under glass, the reflections of what is behind it are drawn over it | Only rays against the whole scene would know the rest | Medium | When a game needs it |

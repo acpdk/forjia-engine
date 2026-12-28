@@ -15,6 +15,7 @@ use crate::kept::{Emptier, KeptMaps, Map};
 use crate::labels::{self, Labels};
 use crate::lamp_shadows::LampShadow;
 use crate::letters::Letters;
+use crate::mirrors::{Mirrors, Surfaces};
 use crate::models::Models;
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
@@ -70,6 +71,8 @@ pub(crate) struct Painter {
     slots: Slots,
     reflections: Reflections,
     steady: Steady,
+    /// Made when a scene first has them.
+    mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     palette: Option<Palette>,
@@ -162,6 +165,7 @@ impl Painter {
             slots: Slots::default(),
             reflections,
             steady,
+            mirrors: OnceCell::new(),
             small_size: None,
             palette: None,
         })
@@ -391,13 +395,23 @@ impl Painter {
         let depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
-        let targets = (light, None, &depth);
+        let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
+        // A picture cannot be read while it is drawn.
+        let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
+        let targets = (first.as_ref().unwrap_or(light), None, &depth);
         let lit = (&views.picture, &sight);
-        let goes_on = is_drawn || !things.particles.is_empty();
+        let goes_on = is_drawn || has_mirrors || !things.particles.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
         let mut pass = self.draw_lit(encoder, frame, things, targets, lit, keeps_depth);
         if goes_on {
             drop(pass);
+            if let Some(first) = &first {
+                let surfaces = self.draw_shiny(encoder, things, lit, &depth, eye_size);
+                let mirrors = self.mirrors.get_or_init(|| Mirrors::new(&self.device, &self.views));
+                let view = (&views.picture, views.matrix);
+                let sources = (first, &depth, &surfaces);
+                mirrors.draw(&self.device, encoder, view, sources, light);
+            }
             // Letters and smoke are not crossed by the lines, so they go after them.
             if is_drawn {
                 self.ink.draw(&self.device, encoder, &views.picture, (&depth, light));
@@ -411,6 +425,44 @@ impl Painter {
         let moves =
             things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
         (depth, moves)
+    }
+
+    /// Writes how each pixel shines. `depth` has everything.
+    fn draw_shiny(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        (view, sight): (&wgpu::BindGroup, &Sight),
+        depth: &wgpu::TextureView,
+        size: (u32, u32),
+    ) -> Surfaces {
+        self.models.prepare_shiny(&self.device);
+        let surfaces = Surfaces::new(&self.device, size);
+        let targets = [&surfaces.normals, &surfaces.shares].map(|view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shiny"),
+            color_attachments: &targets,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, view, &[]);
+        self.models.draw(&mut pass, Stage::Shiny, &things.models, sight);
+        drop(pass);
+        surfaces
     }
 
     /// Writes where each pixel of what moved was in the last picture. `depth` has everything.

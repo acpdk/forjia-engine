@@ -29,6 +29,8 @@ pub(crate) enum Stage {
     Shadows,
     /// Where what moved was in the last picture.
     Moved,
+    /// What shines, for what it reflects of the picture.
+    Shiny,
 }
 
 /// The first group of bindings of every shader that draws things: the camera, the sun and the
@@ -175,6 +177,7 @@ impl Stage {
             Self::Room => "fragment_in_room",
             Self::Depth | Self::Shadows => "shadow",
             Self::Moved => "moved",
+            Self::Shiny => "shiny",
         }
     }
 
@@ -194,6 +197,7 @@ impl Stage {
             Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
             Self::Moved => vec![Some(MOVES.into())],
+            Self::Shiny => vec![Some(LIGHT.into()), Some(SHARE.into())],
         }
     }
 
@@ -202,17 +206,24 @@ impl Stage {
         matches!(self, Self::Picture | Self::Room)
     }
 
+    /// Whether it only draws what the picture already shows.
+    fn is_after(self) -> bool {
+        matches!(self, Self::Moved | Self::Shiny)
+    }
+
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {
         let bias = match self {
-            Self::Picture | Self::Room | Self::Depth | Self::Moved => Default::default(),
+            Self::Picture | Self::Room | Self::Depth | Self::Moved | Self::Shiny => {
+                Default::default()
+            }
             // Pushes the shadow into the thing, more where the light grazes it.
             Self::Shadows => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
         };
         Some(wgpu::DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(writes && self != Self::Moved),
+            depth_write_enabled: Some(writes && !self.is_after()),
             // Only the pixels of the picture that show it.
-            depth_compare: Some(if self == Self::Moved {
+            depth_compare: Some(if self.is_after() {
                 wgpu::CompareFunction::Equal
             } else {
                 wgpu::CompareFunction::Less
