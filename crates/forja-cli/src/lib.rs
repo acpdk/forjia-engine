@@ -13,6 +13,7 @@ mod commands;
 mod common;
 mod envelope;
 mod files;
+mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters;
@@ -25,7 +26,6 @@ mod report;
 mod screen;
 mod sound;
 
-use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -34,12 +34,15 @@ use forja_core::Game;
 use forja_platform::run_application;
 
 /// Reads the command line, plays `game` as it asks and prints the answer.
+///
+/// Without arguments it uses the ones of `arguments.txt`, a line for each, in the folder of the
+/// program, and that folder becomes the current one: a person opens a packed game that way.
 pub fn run<G: Game>(game: &G) -> ExitCode {
-    ExitCode::from(run_application(|arguments| answer(game, arguments)))
+    ExitCode::from(run_application(|| answer(game)))
 }
 
-fn answer<G: Game>(game: &G, arguments: Vec<OsString>) -> u8 {
-    let envelope = match commands::Cli::try_parse_from(arguments) {
+fn answer<G: Game>(game: &G) -> u8 {
+    let envelope = match commands::Cli::try_parse_from(launch::command_line()) {
         Ok(cli) => cli.execute(game),
         Err(error) if error.use_stderr() => envelope::Envelope::bad_usage(&error),
         Err(help) => {

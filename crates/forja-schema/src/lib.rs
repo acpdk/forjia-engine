@@ -16,6 +16,7 @@ mod physics;
 mod scene;
 mod shape;
 mod sky;
+mod smoke;
 mod sound_loop;
 mod sounds;
 mod sprites;
@@ -23,11 +24,12 @@ mod sun;
 mod text;
 mod touch;
 mod unique;
+mod values;
 
 pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
-pub use effects::{Effect, Emitter, MAX_PARTICLES};
+pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES};
 pub use forces::Forces;
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
@@ -46,6 +48,7 @@ pub use scene::{
 };
 pub use shape::Shape;
 pub use sky::Sky;
+pub use smoke::Smoke;
 pub use sound_loop::SoundLoop;
 pub use sounds::{
     Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB,
@@ -60,6 +63,7 @@ pub use text::{Label, LabelPlace, Text, TextPlace};
 pub use touch::{
     Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchLabel, TouchMark,
 };
+pub use values::{MAX_VALUE_NUMBER, MAX_VALUE_TEXT, MAX_VALUES, Value};
 
 /// Version of the scene and input log formats this engine reads.
 pub const FORMAT_VERSION: u32 = 1;

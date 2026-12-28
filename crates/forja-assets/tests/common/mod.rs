@@ -98,6 +98,23 @@ impl Glb {
         self.list(kind, 5126, &bytes, 4)
     }
 
+    /// Adds a list of `count` elements of `kind`, 0 but for `values` in the elements at `places`.
+    pub fn sparse(&mut self, kind: &str, count: usize, places: &[u8], values: &[f32]) -> usize {
+        let places = self.bytes("SCALAR", places);
+        let values = self.floats(kind, values);
+        // The new list names the data of both. Each list has a view of the same number, so it takes
+        // one too.
+        let few = self.document["accessors"][places]["count"].clone();
+        let list = json!({"componentType": 5126, "count": count, "type": kind, "sparse": {
+            "count": few, "indices": {"bufferView": places, "componentType": 5121},
+            "values": {"bufferView": values}}});
+        self.document["bufferViews"].as_array_mut().unwrap().push(json!({
+            "buffer": 0, "byteLength": 4}));
+        let lists = self.document["accessors"].as_array_mut().unwrap();
+        lists.push(list);
+        lists.len() - 1
+    }
+
     /// Adds a list of bytes, such as the bones of each corner.
     pub fn bytes(&mut self, kind: &str, values: &[u8]) -> usize {
         self.list(kind, 5121, values, 1)
@@ -170,4 +187,22 @@ pub fn arm() -> Glb {
         animation("Arm|Slide", 1, "translation", moves)
     ]);
     arm
+}
+
+/// The arm with two shapes on its mesh: `mouthOpen` takes the two corners at the bottom left of the
+/// sheet to -x, and an unnamed one takes the whole sheet to +y. Both are of 1 metre.
+/// `Arm|Talk` lasts a second and opens the mouth while the other shape goes from half to nothing.
+pub fn face() -> Glb {
+    let mut face = arm();
+    let open = face.sparse("VEC3", 12, &[0, 3], &[[-1.0, 0.0, 0.0]; 2].concat());
+    let up = face.floats("VEC3", &[0.0, 1.0, 0.0].repeat(12));
+    let primitive = &mut face.document["meshes"][0]["primitives"][0];
+    primitive["targets"] = json!([{"POSITION": open}, {"POSITION": up}]);
+    face.document["meshes"][0]["extras"] = json!({"targetNames": ["mouthOpen"], "other": [1]});
+    let times = face.floats("SCALAR", &[0.0, 1.0]);
+    let weights = face.floats("SCALAR", &[0.0, 0.5, 1.0, 0.0]);
+    let talk = json!({"name": "Arm|Talk", "samplers": [{"input": times, "output": weights}],
+        "channels": [{"sampler": 0, "target": {"node": 0, "path": "weights"}}]});
+    face.document["animations"].as_array_mut().unwrap().push(talk);
+    face
 }

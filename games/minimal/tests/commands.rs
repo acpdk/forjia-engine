@@ -199,3 +199,45 @@ fn check_describes_each_model_and_says_which_file_is_wrong() {
     }
     assert_eq!(played, 0);
 }
+
+#[test]
+fn a_packed_game_starts_without_arguments_from_any_folder() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let folder = folder.join(format!("packed-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join(format!("game{}", std::env::consts::EXE_SUFFIX));
+    // Linux refuses to start a program that is still open to be written, which a copy may be.
+    std::fs::hard_link(env!("CARGO_BIN_EXE_minimal"), &program).unwrap();
+    std::fs::copy(SCENE, folder.join("arena.json")).unwrap();
+    std::fs::copy(WIN, folder.join("win.json")).unwrap();
+    let open = |arguments: &[&str]| {
+        let elsewhere = std::env::temp_dir();
+        let output =
+            Command::new(&program).current_dir(elsewhere).args(arguments).output().unwrap();
+        (output.status.code(), String::from_utf8(output.stdout).unwrap())
+    };
+    let without_file = open(&[]);
+    std::fs::write(folder.join("arguments.txt"), "run\narena.json\n--inputs\nwin.json\n").unwrap();
+    let packed = open(&[]);
+    let given = open(&["schema", "scene"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(without_file.0, Some(2), "{without_file:?}");
+    assert_eq!(packed.0, Some(0), "{packed:?}");
+    assert!(packed.1.contains("Won after"), "{packed:?}");
+    assert!(given.1.contains("JSON Schema"), "{given:?}");
+}
+
+#[test]
+fn run_shows_the_values_of_an_entity() {
+    let scene = std::env::temp_dir().join(format!("forja-values-{}.json", std::process::id()));
+    let mut arena: Value = serde_json::from_str(include_str!("../scenes/arena.json")).unwrap();
+    let values = serde_json::json!({"health": 3, "locked": true, "key": "gold"});
+    let player = arena["entities"].as_array_mut().unwrap();
+    let player = player.iter_mut().find(|entity| entity["id"] == "player").unwrap();
+    player["values"] = values;
+    std::fs::write(&scene, arena.to_string()).unwrap();
+    let (_, answer) = run(&["run", scene.to_str().unwrap(), "--inputs", WIN, "--entity", "player"]);
+    std::fs::remove_file(&scene).unwrap();
+    let shown = &answer["data"]["entities"]["player"]["values"];
+    assert_eq!(*shown, serde_json::json!({"health": 3.0, "locked": true, "key": "gold"}));
+}

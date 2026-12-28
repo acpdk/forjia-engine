@@ -69,6 +69,8 @@ fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnosti
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::{
         EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS,
@@ -242,6 +244,35 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_an_expression_is() {
+        let mut good = scene();
+        good["models"] = json!({"hero": "hero.glb"});
+        good["entities"][0]["model"] = json!("hero");
+        good["entities"][0]["expression"] = json!({"smile": 0.7, "jaw_open": 1});
+        let read = parse_scene(&good.to_string()).unwrap();
+        assert_eq!(read.entities[0].expression["smile"], 0.7);
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        let path = "entities[0].expression";
+        let many: BTreeMap<_, _> = (0..257).map(|it| (format!("s{it}"), 0.5)).collect();
+        for (value, code, place) in [
+            (json!({"Smile": 1}), "bad_name", String::new()),
+            (json!({"smile": 1.1}), "out_of_range", ".smile".to_string()),
+            (json!({"smile": -0.1}), "out_of_range", ".smile".to_string()),
+            (json!(many), "too_many_shapes", String::new()),
+        ] {
+            let mut scene = good.clone();
+            scene["entities"][0]["expression"] = value;
+            assert_eq!(codes(&scene), [(code, format!("{path}{place}"))]);
+        }
+        good["entities"][0].as_object_mut().unwrap().remove("model");
+        assert_eq!(codes(&good), [("expression_without_model", path.to_string())]);
+    }
+
+    #[test]
     fn says_where_each_mistake_of_an_animation_is() {
         let mut good = scene();
         good["models"] = json!({"hero": "hero.glb"});
@@ -282,6 +313,20 @@ mod tests {
         good["entities"][0]["emitter"] = json!({"effect": "fire"});
         let read = parse_scene(&good.to_string()).unwrap();
         assert_eq!(read.effects["fire"].opacity, [1.0, 0.0]);
+        for (image, code, at) in [
+            (json!({"sheet": "b", "animation": "burn"}), "unknown_sheet", "sheet"),
+            (json!({"sheet": "a", "animation": "melt"}), "unknown_animation", "animation"),
+        ] {
+            let mut bad = good.clone();
+            let burn = json!({"burn": {"cells": [0]}});
+            bad["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8], "animations": burn}});
+            bad["effects"]["fire"]["image"] = json!({"sheet": "a", "animation": "burn"});
+            assert!(parse_scene(&bad.to_string()).is_ok());
+            bad["effects"]["fire"]["image"] = image;
+            let found = parse_scene(&bad.to_string()).unwrap_err();
+            let path = format!("effects.fire.image.{at}");
+            assert_eq!((found[0].code, &*found[0].path), (code, &*path));
+        }
         for (field, value, path) in [
             ("count", json!(0), "count"),
             ("count", json!(10_001), "count"),
@@ -294,6 +339,9 @@ mod tests {
             ("opacity", json!([0, 2]), "opacity"),
             ("ragged", json!(1.5), "ragged"),
             ("stretch", json!(0.5), "stretch"),
+            ("drag", json!(-1), "drag"),
+            ("swirl", json!(1001), "swirl"),
+            ("spin", json!([20, 10]), "spin"),
         ] {
             let mut bad = good.clone();
             bad["effects"]["fire"][field] = value;
@@ -340,6 +388,7 @@ mod tests {
             ("look", json!({"saturation": 2.5}), "bad_look", "look.saturation"),
             ("look", json!({"resolution": 0.4}), "bad_look", "look.resolution"),
             ("look", json!({"contrast": 0}), "bad_look", "look.contrast"),
+            ("look", json!({"many_lamps": true}), "bad_look", "look.many_lamps"),
             ("look", json!({"tint": [1, 1, 2]}), "bad_color", "look.tint"),
         ] {
             let found = read(field, value).unwrap_err();
@@ -391,6 +440,46 @@ mod tests {
             assert_eq!(found[0].code, code);
             assert_eq!(found[0].path, format!("entities[0].label.{field}"));
         }
+    }
+
+    #[test]
+    fn says_where_each_mistake_of_a_smoke_is() {
+        let mut good = scene();
+        good["physics"] = json!({"space": "3d"});
+        good["entities"][0]["smoke"] = json!({"volume": 200, "life": 18});
+        let read = parse_scene(&good.to_string()).unwrap();
+        let smoke = read.entities[0].smoke.as_ref().unwrap();
+        assert_eq!((smoke.fill, smoke.visibility, smoke.start), (1.0, 1.0, 0));
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        let at = |field: &str| format!("entities[0].smoke.{field}");
+        let wrong = [("volume", 0.0), ("volume", 1001.0), ("life", 0.0), ("fill", 0.0)];
+        for (field, value) in wrong.into_iter().chain([("visibility", 0.0)]) {
+            let mut bad = good.clone();
+            bad["entities"][0]["smoke"][field] = json!(value);
+            assert_eq!(codes(&bad), [("bad_smoke", at(field))]);
+        }
+        let mut bad = good.clone();
+        bad["entities"][0]["smoke"]["color"] = json!([2, 0, 0]);
+        assert_eq!(codes(&bad), [("bad_color", at("color"))]);
+        for physics in [Value::Null, json!({"space": "2d"})] {
+            let mut bad = good.clone();
+            bad["physics"] = physics;
+            let path = "entities[0].smoke".to_string();
+            assert_eq!(codes(&bad), [("smoke_without_physics", path)]);
+        }
+        let mut entity = good["entities"][0].clone();
+        entity["smoke"]["volume"] = json!(1000);
+        let many = (0..5).map(|index| {
+            let mut entity = entity.clone();
+            entity["id"] = json!(format!("s{index}"));
+            entity
+        });
+        good["entities"] = many.collect();
+        assert_eq!(codes(&good), [("too_much_smoke", "entities".to_string())]);
     }
 
     #[test]

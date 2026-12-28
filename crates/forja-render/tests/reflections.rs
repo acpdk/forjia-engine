@@ -1,6 +1,8 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
+
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedEffect, PlacedLamp, PlacedModel, Renderer};
 use forja_schema::{Camera, Effect, Emitter, Lamp, Projection, Shape, Sky, Sun};
@@ -21,7 +23,7 @@ fn mirror() -> Renderer {
     };
     let vertices = vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)];
     let material = Material { metallic: 1.0, roughness: 0.0, ..Material::default() };
-    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
+    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
     let bounds = [Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)];
     let model =
         Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() };
@@ -43,6 +45,11 @@ fn mirror() -> Renderer {
         ragged: 0.0,
         stretch: 1.0,
         lit: false,
+        drag: 0.0,
+        swirl: 0.0,
+        trail: false,
+        image: None,
+        spin: [0.0; 2],
     };
     let effects = [("spot".to_string(), spot)].into();
     renderer.load(&Art { models, effects, ..Art::default() }).unwrap();
@@ -67,7 +74,12 @@ fn scene(side: Vec3) -> Frame {
     let size = Vec3::splat(0.4) - side.abs() * 0.38;
     Frame {
         items: vec![thing(on_the_wall, Quat::IDENTITY, size, [1.0, 0.0, 0.0])],
-        models: vec![PlacedModel { model: "mirror".to_string(), animation: None, item }],
+        models: vec![PlacedModel {
+            model: "mirror".to_string(),
+            animation: None,
+            expression: BTreeMap::new(),
+            item,
+        }],
         rooms: vec![room(Vec3::ZERO)],
         // In the room only the background lights it.
         sun: Sun { color: [0.0; 3], ambient: [1.0; 3], ..Sun::default() },
@@ -202,6 +214,7 @@ fn a_mirror_shows_the_flames_unless_they_burn_in_the_middle_of_the_room() {
         emitter: Emitter { effect: "spot".to_string(), start },
         item: thing(position, Quat::IDENTITY, Vec3::splat(0.001), [1.0; 3]),
         seed: 1,
+        trail: Vec::new(),
     };
     assert_eq!(spots(&frame).len(), 0);
     frame.effects = vec![effect(square.position.into(), 5)];

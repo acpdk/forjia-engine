@@ -3,6 +3,8 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
+
 use forja_assets::{Font, Material, Mesh, Model, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedLabel, PlacedModel, RenderError, Renderer};
 use forja_schema::{Camera, Label, LabelPlace, Pixels, Projection, Shape, Sun};
@@ -172,7 +174,7 @@ fn before_a_mirror(place: LabelPlace) -> (Art, Frame) {
     };
     let vertices = vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)];
     let material = Material { metallic: 1.0, roughness: 0.0, ..Material::default() };
-    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
+    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
     let bounds = [Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)];
     let model =
         Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() };
@@ -187,7 +189,12 @@ fn before_a_mirror(place: LabelPlace) -> (Art, Frame) {
     let item = Item { size: [2.0, 2.0, 0.1], rotation: Quat::IDENTITY.to_array(), ..item };
     let item = Item { position: [0.0; 3], color: [1.0; 3], ..item };
     let room = Item { position: [0.0, 0.0, 2.0], size: [10.0; 3], ..item };
-    frame.models = vec![PlacedModel { model: "mirror".to_string(), animation: None, item }];
+    frame.models = vec![PlacedModel {
+        model: "mirror".to_string(),
+        animation: None,
+        expression: BTreeMap::new(),
+        item,
+    }];
     frame.rooms = vec![room];
     // In the room only the background lights it.
     frame.background = [1.0; 3];

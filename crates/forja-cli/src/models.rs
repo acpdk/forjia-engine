@@ -15,8 +15,8 @@ const MAX_SCENE_PIECES: usize = 1024;
 /// Models with mistakes reported at once. Reading each may take a second.
 const MAX_BAD_MODELS: usize = 5;
 
-/// Most animations of a model that a message names.
-const MAX_NAMED_ANIMATIONS: usize = 20;
+/// Most animations or shapes of a model that a message names.
+const MAX_NAMED: usize = 20;
 
 /// What the models read so far take.
 #[derive(Default)]
@@ -53,6 +53,8 @@ pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, 
     }
     if found.is_empty() {
         check_animations(scene, &models, &mut found);
+        check_expressions(scene, &models, &mut found);
+        limit(&mut found);
     }
     if found.is_empty() { Ok(models) } else { Err(Envelope::bad_file(path, &found)) }
 }
@@ -68,7 +70,7 @@ fn check_animations(scene: &Scene, models: &BTreeMap<String, Model>, found: &mut
             continue;
         }
         let names = rig.iter().flat_map(|rig| rig.animations()).map(|(name, _)| name);
-        let names: Vec<_> = names.take(MAX_NAMED_ANIMATIONS).collect();
+        let names: Vec<_> = names.take(MAX_NAMED).collect();
         let has = if names.is_empty() { "no animations".to_string() } else { names.join(", ") };
         found.push(Diagnostic::new(
             "unknown_animation",
@@ -77,7 +79,27 @@ fn check_animations(scene: &Scene, models: &BTreeMap<String, Model>, found: &mut
             "Use a name that `check` shows for the model, or remove `animation`.",
         ));
     }
-    limit(found);
+}
+
+/// Finds the entities whose expression names a shape that their model does not have.
+fn check_expressions(scene: &Scene, models: &BTreeMap<String, Model>, found: &mut Vec<Diagnostic>) {
+    for (index, entity) in scene.entities.iter().enumerate() {
+        let Some(name) = entity.model.as_ref().filter(|_| !entity.expression.is_empty()) else {
+            continue;
+        };
+        let rig = models.get(name).and_then(|model| model.rig.as_ref());
+        let shapes = rig.map(Rig::shapes).unwrap_or_default();
+        let unknown = entity.expression.keys().find(|shape| !shapes.contains(shape.as_str()));
+        let Some(unknown) = unknown else { continue };
+        let names: Vec<_> = shapes.into_iter().take(MAX_NAMED).collect();
+        let has = if names.is_empty() { "no shapes".to_string() } else { names.join(", ") };
+        found.push(Diagnostic::new(
+            "unknown_shape",
+            format!("entities[{index}].expression.{unknown}"),
+            format!("the model `{name}` has {has}, and not `{unknown}`"),
+            "Use a name that `check` shows for the model, or remove it.",
+        ));
+    }
 }
 
 impl Total {
@@ -112,6 +134,7 @@ pub(crate) fn describe_models(models: &BTreeMap<String, Model>) -> Value {
             "textures": model.textures.len(),
             "largest_texture_side": sides.max(),
             "animations": model.rig.iter().flat_map(Rig::animations).collect::<BTreeMap<_, _>>(),
+            "shapes": model.rig.as_ref().map(Rig::shapes).unwrap_or_default(),
             "ignored": model.ignored,
         })
     };
@@ -126,8 +149,12 @@ mod tests {
 
     #[test]
     fn all_the_models_of_a_scene_share_the_limits() {
-        let mesh =
-            Mesh { vertices: Vec::new(), indices: Vec::new(), material: Material::default() };
+        let mesh = Mesh {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            material: Material::default(),
+            shifts: Vec::new(),
+        };
         let mut model = Model {
             meshes: vec![mesh; 256],
             textures: Vec::new(),

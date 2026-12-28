@@ -17,6 +17,7 @@ mod material;
 mod model;
 mod patches;
 mod rig;
+mod shapes;
 mod source;
 mod texture;
 mod tree;
@@ -24,8 +25,9 @@ mod tree;
 pub use error::AssetError;
 pub use font::{Font, LETTER_SIDE, Letter, LetterPicture};
 pub use model::{
-    Alpha, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh, Model, Texture,
+    Alpha, Content, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh, Model, Texture,
     TextureUse, Vertex, Wrap,
 };
 pub use patches::{Patch, Patches, Step};
 pub use rig::{Layer, MAX_BONES, Rig};
+pub use shapes::Shift;

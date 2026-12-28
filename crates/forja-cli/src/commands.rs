@@ -435,7 +435,8 @@ mod tests {
         }
     }
 
-    /// Makes the model of `hero` bend from the second tick, 1 tick a second.
+    /// From the second tick, 1 tick a second, makes the model of `hero` bend and shows all of each
+    /// shape that its expression names.
     struct Bender;
 
     impl Game for Bender {
@@ -454,6 +455,9 @@ mod tests {
             let animation = world.bodies.get_mut("hero").and_then(|body| body.animation.as_mut());
             if let Some(animation) = animation.filter(|_| tick >= 2) {
                 animation.play_once("arm_bend", tick);
+            }
+            if let Some(body) = world.bodies.get_mut("hero").filter(|_| tick >= 2) {
+                body.expression.values_mut().for_each(|weight| *weight = 1.0);
             }
         }
         fn status(&self, _: &World<()>) -> Status {
@@ -495,6 +499,36 @@ mod tests {
     }
 
     #[test]
+    fn check_lists_the_shapes_and_capture_shows_the_expression_of_the_rules() {
+        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 4}},
+            "models": {"face": "face.glb"},
+            "entities": [{"id": "hero", "position": [0, 0, 0], "size": [2, 2, 1],
+                          "color": [1, 1, 1], "model": "face", "expression": {"shape_2": 0}}]}"#;
+        let model = crate::common::face().finish();
+        let files = [("face.glb", &model[..])];
+        let found = answer(&Bender, scene, &files, &["check"]).json;
+        let shapes = serde_json::json!(["mouth_open", "shape_2"]);
+        assert_eq!(found["data"]["models"]["face"]["shapes"], shapes, "{found}");
+        let wrong = scene.replace("shape_2", "smile");
+        let found = answer(&Bender, &wrong, &files, &["check"]).json;
+        let found = &found["data"]["diagnostics"][0];
+        assert_eq!(found["code"], "unknown_shape");
+        assert_eq!(found["path"], "entities[0].expression.smile");
+        assert!(found["message"].as_str().unwrap().contains("mouth_open, shape_2"), "{found}");
+        for (tick, is_up) in [("1", false), ("2", false), ("3", true)] {
+            let options = ["capture", "--width", "100", "--height", "100", "--tick", tick];
+            let picture = answer(&Bender, scene, &files, &options).picture;
+            let mut reader = png::Decoder::new(std::io::Cursor::new(picture)).read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
+            assert_eq!([is_white(50, 10), is_white(50, 60)], [is_up, !is_up], "{tick}");
+        }
+    }
+
+    #[test]
     fn measure_says_what_a_picture_takes_with_and_without_its_parts() {
         let options =
             ["measure", "--width", "8", "--height", "8", "--tick", "0", "--pictures", "3"];
@@ -505,7 +539,7 @@ mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 9, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 13, "{answer}");
     }
 
     /// Moves with one axis.
@@ -586,6 +620,59 @@ mod tests {
         // The middle of the cross is half a line down, and half a line is 12.5 pixels.
         let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
         assert_eq!([is_white(50, 12), is_white(50, 50)], [true, false]);
+    }
+
+    #[test]
+    fn capture_shows_the_smoke_that_the_rules_have() {
+        for (start, is_seen) in [(0, true), (1, false)] {
+            let scene = format!(
+                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], "physics": {{"space": "3d"}},
+                "sun": {{"direction": [0, 0, 1], "color": [0, 0, 0], "ambient": [0, 0, 0]}},
+                "camera": {{"position": [0.25, 0.25, 5], "target": [0.25, 0.25, 0],
+                           "projection": {{"kind": "orthographic", "height": 8}}}},
+                "entities": [{{"id": "hero", "position": [0.25, 0.25, 0.25], "size": [9, 9, 1],
+                    "color": [1, 1, 1], "smoke": {{"volume": 1000, "life": 9, "fill": 0.1,
+                    "visibility": 0.1, "start": {start}}}}}]}}"#
+            );
+            let options = ["capture", "--width", "81", "--height", "81", "--tick", "1"];
+            let answer = answer(&Jumper, &scene, &[], &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            // The hero is not drawn: only its smoke, which is black without light.
+            let middle = rgba[(40 * 81 + 40) * 4];
+            assert_eq!((middle < 128, rgba[0]), (is_seen, 255), "{start}: {middle}");
+        }
+    }
+
+    #[test]
+    fn capture_shows_the_trail_of_what_falls() {
+        // The hero falls a metre in five ticks, and its smoke stays still.
+        let scene = |trail: bool| {
+            format!(
+                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
+                "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
+                           "projection": {{"kind": "orthographic", "height": 1}}}},
+                "physics": {{"space": "2d", "gravity": [0, -1000, 0]}},
+                "effects": {{"dark": {{"count": 1000, "life": 0.05, "size": [0.3, 0.3], "trail": {trail},
+                            "color": [[0, 0, 0], [0, 0, 0]], "opacity": [1, 1]}}}},
+                "entities": [{{"id": "hero", "position": [0, 0, 0], "size": [0.1, 0.1, 0.1],
+                              "color": [1, 1, 1], "physics": {{"motion": "dynamic"}},
+                              "emitter": {{"effect": "dark"}}}}]}}"#
+            )
+        };
+        for (trail, expected) in [(true, 0..10), (false, 255..256)] {
+            let options = ["capture", "--width", "9", "--height", "9", "--tick", "5"];
+            let answer = answer(&Jumper, &scene(trail), &[], &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            assert!(expected.contains(&u32::from(rgba[40 * 4])), "{trail}: {}", rgba[40 * 4]);
+        }
     }
 
     #[test]

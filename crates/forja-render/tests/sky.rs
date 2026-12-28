@@ -1,6 +1,8 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
+
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedModel, Renderer};
 use forja_schema::{Camera, Fog, Projection, Shape, Sky, Sun};
@@ -30,7 +32,7 @@ fn draw(material: Material, frame: &Frame) -> Image {
         weights: [0; 4],
     };
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
-    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
+    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
     let bounds = [Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0)];
     let model =
         Model { meshes: vec![mesh], textures: Vec::new(), bounds, rig: None, ignored: Vec::new() };
@@ -57,7 +59,12 @@ fn sheet(material: Material, degrees: f32) -> [u8; 3] {
         size: [2.0; 3],
         color: [1.0; 3],
     };
-    frame.models = vec![PlacedModel { model: "sheet".to_string(), item, animation: None }];
+    frame.models = vec![PlacedModel {
+        model: "sheet".to_string(),
+        item,
+        animation: None,
+        expression: BTreeMap::new(),
+    }];
     pixel(&draw(material, &frame), SIDE / 2, SIDE / 2)
 }
 
@@ -126,6 +133,6 @@ fn fog_takes_the_colour_of_the_horizon() {
         color: [0.0; 3],
     };
     frame.items = vec![item];
-    frame.fog = Some(Fog { visibility: 5.0, color: None, height: None });
+    frame.fog = Some(Fog { visibility: 5.0, color: None, height: None, lit: false });
     assert_eq!(pixel(&draw(Material::default(), &frame), 32, 32), [0, 255, 0]);
 }

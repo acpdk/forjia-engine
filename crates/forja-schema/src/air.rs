@@ -22,7 +22,8 @@ pub struct Fog {
     /// Metres at which almost nothing is seen: 5 % of a thing and 95 % of the fog.
     #[schemars(range(min = MIN_FOG_METRES, max = MAX_COORDINATE))]
     pub visibility: f32,
-    /// Its colour. Without it, the one of the horizon of the `sky`, or `background`, so that far things disappear in it.
+    /// Its colour. Without it, the one of the horizon of the `sky`, or `background`, so that far
+    /// things disappear in it; or white, when it is `lit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: Option<[f32; 3]>,
@@ -31,6 +32,11 @@ pub struct Fog {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = MIN_FOG_METRES, max = MAX_COORDINATE))]
     pub height: Option<f32>,
+    /// The sun, the lamps and the light from all sides light it: it shines around the sun and the
+    /// lamps, shadows make rays in it, and it is dark in the night. It also covers the sky and the
+    /// background, so in the open it looks best with a `height`. In reflections it has no rays.
+    #[serde(default)]
+    pub lit: bool,
 }
 
 /// How the light of the scene becomes a picture, as in a camera. With it, light brighter than white
@@ -55,9 +61,19 @@ pub struct Look {
     /// without it.
     #[serde(default)]
     pub steady: bool,
+    /// Lights each point with a few lamps chosen by chance, so that hundreds of them cost the same,
+    /// and up to 128 cast shadows instead of 16. It needs `steady`, which cleans the noise. With
+    /// few lamps the picture is better without it.
+    #[serde(default)]
+    pub many_lamps: bool,
     /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
+    /// Shiny surfaces of models, such as a polished floor, a puddle or a metal, reflect what the
+    /// picture shows near them. What it does not show comes from the room or the sky, as without
+    /// it. Pixel art goes without it.
+    #[serde(default)]
+    pub mirrors: bool,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
     /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
     #[serde(default = "white")]
@@ -82,6 +98,11 @@ pub struct Look {
     #[serde(default = "one")]
     #[schemars(range(min = MIN_RESOLUTION, max = 1))]
     pub resolution: f32,
+    /// Lets the graphics card choose which triangles of the models to draw, and leaves out what
+    /// something hides. The picture is the same. It is a test: nobody has measured yet when it is
+    /// faster. Models with bones, expressions or see-through parts are drawn as always.
+    #[serde(default)]
+    pub skip_hidden: bool,
 }
 
 impl Default for Look {
@@ -91,12 +112,15 @@ impl Default for Look {
             glow: 0.0,
             smooth_edges: yes(),
             steady: false,
+            many_lamps: false,
             contact_shade: yes(),
+            mirrors: false,
             tint: white(),
             saturation: one(),
             contrast: one(),
             drawn: false,
             resolution: one(),
+            skip_hidden: false,
         }
     }
 }
@@ -132,6 +156,14 @@ impl Fog {
 impl Look {
     pub(crate) fn validate(&self, found: &mut Vec<Diagnostic>) {
         check_color("look.tint", self.tint, found);
+        if self.many_lamps && !self.steady {
+            found.push(Diagnostic::new(
+                "bad_look",
+                "look.many_lamps",
+                "it only works with `steady`",
+                "Add `\"steady\": true` to `look`, or leave `many_lamps` out.",
+            ));
+        }
         for (name, value, range) in [
             ("exposure", self.exposure, 0.0..=MAX_EXPOSURE),
             ("glow", self.glow, 0.0..=1.0),

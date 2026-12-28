@@ -70,9 +70,8 @@ def description(options):
 
 def package(options, program):
     shutil.rmtree(options.out, ignore_errors=True)
-    options.out.mkdir(parents=True)
+    copy_game(options.game, options.arguments, options.out)
     shutil.copy(program, options.out / options.game)
-    copy_game(options.game, options.arguments, options.out / "game")
     (options.out / "Info.plist").write_bytes(plistlib.dumps(description(options)))
     run("codesign", "--force", "--sign", "-", options.out.resolve())
 

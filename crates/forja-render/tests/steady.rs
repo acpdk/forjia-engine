@@ -5,7 +5,9 @@
 #[path = "../../forja-assets/tests/common/mod.rs"]
 mod common;
 
-use common::arm;
+use std::collections::BTreeMap;
+
+use common::{arm, face};
 use forja_assets::{Model, Texture};
 use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
 use forja_schema::{
@@ -39,7 +41,9 @@ fn renderer() -> Renderer {
     let mut renderer = Renderer::new().unwrap();
     let art = Art {
         sheets: [("a".to_string(), SheetArt { sheet, image, relief: None })].into(),
-        models: [("arm".to_string(), Model::from_glb(&arm().finish()).unwrap())].into(),
+        models: [("arm", arm()), ("face", face())]
+            .map(|(name, glb)| (name.to_string(), Model::from_glb(&glb.finish()).unwrap()))
+            .into(),
         ..Art::default()
     };
     renderer.load(&art).unwrap();
@@ -84,9 +88,22 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
     let model = |id, moves: f32, animation: Option<ModelAnimation>| {
         lag(&renderer, move |step| {
             let item = item(id, place(step) * moves, [2.0; 3]);
-            let model =
-                PlacedModel { model: "arm".to_string(), animation: animation.clone(), item };
+            let model = PlacedModel {
+                model: "arm".to_string(),
+                animation: animation.clone(),
+                expression: BTreeMap::new(),
+                item,
+            };
             Frame { models: vec![model], tick: step.into(), tick_seconds: 0.04, ..frame(true) }
+        })
+    };
+    let shaped = |id| {
+        lag(&renderer, |step| {
+            let expression = [("shape_2".to_string(), f32::from(step) * 0.05)].into();
+            let item = item(id, 0.0, [2.0; 3]);
+            let model =
+                PlacedModel { model: "face".to_string(), animation: None, expression, item };
+            Frame { models: vec![model], ..frame(true) }
         })
     };
     let seen_from = |step| {
@@ -101,6 +118,7 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
         ("shape", [1, 0].map(shape)),
         ("sprite", [1, 0].map(sprite)),
         ("model", [1, 0].map(|id| model(id, 1.0, None))),
+        ("expression", [1, 0].map(shaped)),
         ("pose", [1, 0].map(|id| model(id, 0.0, bend()))),
     ] {
         assert!(known * 1.5 < unknown, "{name}: {known} {unknown}");

@@ -4,12 +4,18 @@
 #![forbid(unsafe_code)]
 
 mod art;
+#[cfg(test)]
+#[path = "../tests/ball/mod.rs"]
+mod ball_for_tests;
+mod clusters;
 mod contact;
+mod cull;
 mod detail;
 mod error;
 mod finish;
 mod frame;
 mod grid;
+mod images;
 mod ink;
 mod items;
 mod kept;
@@ -20,30 +26,39 @@ mod letters;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters_for_tests;
+mod many;
 mod marks;
 mod material;
 mod mipmaps;
+mod mirrors;
 mod models;
 mod painter;
 mod palette;
 mod particles;
 mod past;
 mod picture;
+mod pyramid;
 mod reflections;
 mod screen;
+mod shade;
 mod shadows;
 mod sight;
 mod sky;
+mod slots;
+mod smoke;
 mod sprites;
+mod squeeze;
 mod steady;
 mod texts;
 mod view;
+mod volume;
 mod window;
 
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
-    Frame, Image, Item, PlacedEffect, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
+    Frame, Image, Item, MAX_PICTURE_HOLES, PastPlace, PlacedEffect, PlacedHole, PlacedLabel,
+    PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

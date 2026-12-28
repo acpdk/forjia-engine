@@ -59,7 +59,7 @@ A scene names its models and an entity uses one by its name:
 - `color` multiplies the colours of the model; `[1, 1, 1]` leaves them as they are.
 - Materials: base colour, metal and roughness, normals, occlusion, light of their own, and opaque, cut out
   or see-through surfaces. `check` lists in `ignored` what a model has and the engine does not draw, such
-  as morph targets.
+  as lines.
 - Limits of one model: a file of 256 MB, 2 million triangles with 2 million corners between
   them, and 256 textures of 8192 pixels a side that
   take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
@@ -68,6 +68,9 @@ A scene names its models and an entity uses one by its name:
   versions of each part of a model, and draws the simplest ones that look the same from where they are
   seen. A whole castle may be one model. There is nothing to prepare or adjust, and loading takes about
   3 seconds more for each million triangles on a computer with 4 processors.
+- A graphics card of a computer compresses the textures as it loads them, to a quarter of the memory.
+  It does so with those of 512 pixels or more a side, if both sides are a multiple of 4. Those that ask
+  for square pixels, as pixel art does, keep their exact colours.
 - Rules may change `body.model` during the game.
 
 ### Animations
@@ -93,6 +96,27 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   file leaves its entity behind: export it in place and let the rules move the entity.
 - Limits: 1024 bones or moving parts in a model, 4 bones for each corner, 4 million values in its
   animations, and a million bones in one picture, counting each entity.
+
+### Expressions
+
+A model may have other shapes, such as a smile or closed eyes: the shape keys of Blender, or the morph
+targets of glTF. An entity says how much of each is seen, from 0 to 1, and several are added.
+
+```json
+{"id": "hero", "position": [0, 0.9, 0], "size": [0.6, 1.8, 0.6], "color": [1, 1, 1],
+ "model": "hero", "expression": {"mouth_smile_l": 0.8, "mouth_smile_r": 0.8, "jaw_open": 0.2}}
+```
+
+- `check` lists the shapes of each model; a name such as `jawOpen` becomes `jaw_open`. The same name in
+  several parts of a model, such as a head and its eyebrows, moves them all.
+- `body.expression` holds it in the rules, which may change it in every tick, for a face that speaks or
+  blinks. It changes at once, so go from one number to another little by little.
+- The animations of the file change the shapes too. What `expression` names wins over them, and over
+  the weights that the file has at rest.
+- Without bones or animations of its parts, a model fits in the `size` of its entity as any other, and
+  its shapes may leave it.
+- Limits: 1024 shapes in a model, counting those of each part, that move 4 million corners together, and
+  256 names in an expression.
 
 ## Light and shadows
 
@@ -136,6 +160,9 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
 - `fog` hides what is far: at `visibility` metres almost nothing is seen. Without `color` it has the
   one of the horizon of the `sky`, or `background`, and far things disappear in it. With `height` it stays near the ground (`y` = 0)
   and gets thinner upwards. It does not cover the sky or the background, which has no distance.
+- `fog` with `"lit": true` takes the light that crosses it: it shines around the sun and the lamps,
+  shadows make rays in it, and it is dark in the night. Without `color` it is white, and it also covers
+  the sky, so in the open it needs a `height`. A `visibility` of 50 to 100 is enough to see the rays.
 - `look` treats light as a camera does: `exposure` makes everything brighter or darker, `glow` spreads
   light around bright things, and what is brighter than white keeps its shape and colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
@@ -144,6 +171,11 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
   pixel art. `"contact_shade": false` turns it off.
+- `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
+  or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
+  blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
+  camera or hidden, comes from the `room` or the sky, so a scene with both looks best. It costs the
+  most when a large part of the picture shines.
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.
@@ -157,6 +189,15 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   do not shake or break up when something moves. It also gives back most of the detail that a low
   `resolution` loses. Something of what moved fast may be seen for a moment behind it. `capture` joins
   16 pictures of the same moment, so it takes longer, and shows what is seen when nothing moves.
+- `look` with `"skip_hidden": true` lets the graphics card choose which triangles of the models it
+  draws, without those that something hides. The picture is the same. It is for scenes with many
+  detailed models behind walls or other things, and it is still a test: compare `middle` with
+  `skip hidden` in `milliseconds_without`, which `measure` gives, before leaving it on.
+- `look` with `"many_lamps": true`, which needs `"steady": true`, is for scenes with dozens or hundreds
+  of lamps. Up to 512 light one picture and the 128 nearest to the camera may have shadows, less fine
+  the farther they are. Each pixel looks at the shadow of 4 lamps chosen by chance, and joining
+  pictures cleans the noise, of which a little may stay in shadows. With 16 lamps or fewer the
+  picture is better without it. Its time on real graphics cards is not measured yet: `measure` tells it.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 
 ## Text
@@ -202,9 +243,9 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
   "fire": {"count": 40, "life": 0.75, "spread": 3, "speed": [1, 2.4], "gravity": [0, 1, 0],
            "size": [0.5, 0.2], "stretch": 2.4, "ragged": 1,
            "color": [[3, 1.9, 0.6], [2, 0.5, 0.08]], "opacity": [0.7, 0.5]},
-  "smoke": {"count": 60, "life": 4, "spread": 12, "speed": [0.7, 1.2], "size": [0.5, 2],
-            "ragged": 1, "lit": true, "color": [[0.1, 0.1, 0.1], [0.35, 0.35, 0.35]],
-            "opacity": [0.6, 0]}
+  "smoke": {"count": 140, "life": 5, "spread": 10, "speed": [1.2, 2], "drag": 0.5,
+            "gravity": [0.25, 0.5, 0], "swirl": 1.1, "size": [0.35, 1.9], "ragged": 1, "lit": true,
+            "color": [[0.16, 0.16, 0.16], [0.4, 0.4, 0.4]], "opacity": [0.75, 0]}
 },
 "entities": [{"id": "flames", "position": [0, 0.4, 0], "size": [0.4, 0.1, 0.4], "color": [1, 1, 1],
               "emitter": {"effect": "fire"}},
@@ -216,7 +257,13 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
   They are born in the box of the entity, whose shape is not drawn; its model, sprite or map is.
 - With `ragged` a moving noise eats their edges: flames get tongues that are redder at the end, and
   smoke gets curls. `stretch` makes them longer along the way they go, for flames, rain and sparks.
-- With `"lit": true` the sun, the sky and the lamps give their light to smoke, dust or steam.
+- With `"lit": true` the sun, the sky and the lamps give their light to smoke, dust or steam, and
+  each puff gives shade to those behind it.
+- `image` puts a picture on each one: `{"sheet": "fire", "animation": "burn"}`, from the `sheets` of
+  the scene. The animation lasts as long as the particle and each cell melts into the next.
+- `"spin": [90, 180]` turns them, in degrees per second, for leaves or debris.
+- `drag` is the air that slows them, and `swirl` how many metres its turns take them away from their
+  way. With `drag`, `gravity` is also the wind: they end at `gravity` divided by `drag`.
 - They end softly where they meet a solid thing, without a line.
 - `"once": true` makes all of them come out together and end, as in an explosion. Rules start it with
   `body.emitter = Some(Emitter { effect, start: world.tick() })`.
@@ -225,8 +272,35 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
 - They light nothing: a fire needs a `lamp` too. What shines in a `room` reflects them, except the
   nearest to its middle.
 - Particles never change the game, and the same tick always shows the same ones. When the entity moves
-  they move with it.
+  they move with it, or stay behind with `"trail": true`, as the smoke of a train.
 - One picture shows 200,000 particles at most.
+
+## Smoke that fills rooms
+
+The smoke of a grenade or a fire is not an effect but part of the game: it fills the rooms, leaves
+them through their doors, hides players and lets a shot through. An entity gives it with `smoke`:
+
+```json
+{"id": "grenade", "position": [0, 0.1, 0], "size": [0.1, 0.1, 0.1], "color": [1, 1, 1],
+ "physics": {"motion": "dynamic"},
+ "smoke": {"volume": 200, "life": 18, "color": [0.6, 0.6, 0.6]}}
+```
+
+- `volume` is the space that it fills, in cubic metres, and `life` the seconds until nothing is left.
+  It comes out in `fill` seconds, 1 unless it says otherwise, and hides almost everything behind
+  `visibility` metres of it, also 1.
+- The scene needs [physics](#physics) in 3D. What is `fixed` stops the smoke, and so do `kinematic`
+  boxes, such as a door; when it opens, the smoke goes on. People and `dynamic` things do not.
+- Rules start it with `body.smoke = Some(Smoke { start: world.tick(), .. })`. It ends when its entity
+  is removed.
+- `world.pierce_smoke(SmokeHole { from, to, radius, seconds })` opens a hole that closes little by
+  little: from the gun to where `World::cast_ray` says that the shot ends, or with `from` and `to` in
+  the same place for an explosion.
+- `world.seen_through_smoke(from, to)` says how much is seen from one place to another, from 0 to 1,
+  so that a guard does not see through it. `world.smoke_at(point)` says how thick it is there.
+- The sun, the sky and the lamps light it. It casts no shadow on other things.
+- All the smoke of a scene fills 4,000 cubic metres at most.
+- How long it takes on a graphics card has not been measured yet; `measure` tells the time without it.
 
 ## Pixel art
 
@@ -304,6 +378,24 @@ system's for the rest.
 - On Linux the system must have a driver with force feedback for the wheel, such as `hid-logitech`
   or `hid-tmff2`, and let the user write to it. `devices` shows the forces that can be used; when it
   shows none for a wheel with a motor, look there.
+
+## Values of the game
+
+An entity may carry what only the rules understand, such as its health. The engine does not use it.
+
+```json
+{"id": "door", "tags": ["door"], "position": [0, 1, 0], "size": [1, 2, 0.2], "color": [1, 1, 1],
+ "values": {"health": 3, "locked": true, "key": "gold"}}
+```
+
+- In the rules, `body.number("health")`, `body.flag("locked")` and `body.text("key")` read them, and
+  `body.set("health", 2)` changes them or adds one. The readers give nothing for a value that is missing
+  or of another kind.
+- `run --entity door` shows them, and `verify` finds a difference in them.
+- A misspelt name is not a mistake for the engine: a game that needs a value asks for it in `check_scene`,
+  with `entity.values.get("health").and_then(Value::as_number)`.
+- Limits: 64 for each entity, texts of 256 letters, and numbers up to 2^53 - 1. They
+  are those of a scene: the rules may go beyond them.
 
 ## Physics
 
@@ -394,6 +486,20 @@ The sounds of the example were made by a program for this repository and have it
 
 Both builds play the same: the tests compare the same recorded result in each.
 
+### Computers
+
+A player opens a game without writing a command. When its program starts without arguments, it reads
+them from `arguments.txt` in its own folder, one in each line, and finds its files from there:
+
+```text
+play
+scenes/arena.json
+--bindings
+bindings.json
+```
+
+So a package is a folder with the final program, that file, and the scenes, models and sounds.
+
 ### Android
 
 `python3 scripts/package_android.py GAME --id com.example.game --out game.apk -- play SCENE --bindings FILE`
@@ -406,7 +512,7 @@ phone has been tried (E31).
 `python3 scripts/package_ios.py GAME --id com.example.game --out Game.app -- play SCENE --bindings FILE`
 packs a game of `games/` with its files, for iOS 15 or later. It needs a Mac with Xcode and CMake.
 Add `--target aarch64-apple-ios-sim` for a simulated iPhone. The package is not signed by anybody, and a
-real iPhone or iPad refuses it until it has the signature of an Apple account (E74).
+real iPhone or iPad refuses it until it has the signature of an Apple account (E92).
 
 ## Where things are
 
@@ -422,6 +528,7 @@ real iPhone or iPad refuses it until it has the signature of an Apple account (E
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
 | `ios` | How SDL is built for iOS, and the finger that tests a game there |
+| `games/starter` | A project without a game, which ForjIA copies to start a new one |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |
 

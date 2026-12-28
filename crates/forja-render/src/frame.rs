@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use forja_schema::{
     Camera, Emitter, FAR_METRES, Fog, Label, Lamp, Look, ModelAnimation, NEAR_METRES, Projection,
     Shape, Sky, Sprite, Sun, Text,
@@ -35,6 +37,10 @@ pub struct Frame {
     pub rooms: Vec<Item>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
+    /// The smoke that fills rooms.
+    pub smokes: Vec<PlacedSmoke>,
+    /// The holes in it. Only the last [`MAX_PICTURE_HOLES`] are seen.
+    pub smoke_holes: Vec<PlacedHole>,
     /// The letters on things or above them.
     pub labels: Vec<PlacedLabel>,
     /// The letters over the picture, from the lowest to the one on top.
@@ -90,6 +96,54 @@ pub struct PlacedEffect {
     pub item: Item,
     /// Makes the same effect look different in each place.
     pub seed: u64,
+    /// Where the item was, oldest first, for particles that stay behind. It went straight from
+    /// each place to the next. Without any, it was always where it is.
+    pub trail: Vec<PastPlace>,
+}
+
+/// Where an item was after a tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PastPlace {
+    /// The tick that left it there.
+    pub tick: u64,
+    /// Its centre, in metres.
+    pub position: [f32; 3],
+    /// How it was turned: a unit quaternion.
+    pub rotation: [f32; 4],
+}
+
+/// Most holes in the smoke that one picture shows.
+pub const MAX_PICTURE_HOLES: usize = 64;
+
+/// Smoke to draw, as a block of places that do not turn.
+#[derive(Clone, Debug)]
+pub struct PlacedSmoke {
+    /// The lowest corner of the block, in metres.
+    pub corner: [f32; 3],
+    /// Metres of a side of each place.
+    pub side: f32,
+    /// How many places there are along x, y and z.
+    pub size: [u32; 3],
+    /// How full each one is, from 0 to 255, first along x, then y and then z. Nothing is drawn if
+    /// there are more or less than `size` says.
+    pub amounts: Vec<u8>,
+    /// Multiplies the amounts: less than 1 while it fades.
+    pub strength: f32,
+    /// Metres of it behind which almost nothing is seen.
+    pub visibility: f32,
+    /// Linear RGB.
+    pub color: [f32; 3],
+}
+
+/// A hole in the smoke, around a line.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacedHole {
+    /// Where it starts.
+    pub from: [f32; 3],
+    /// Where it ends.
+    pub to: [f32; 3],
+    /// Metres from the line to its edge.
+    pub radius: f32,
 }
 
 /// A model to draw, as large as fits in the size of an item without changing its proportions. One
@@ -100,6 +154,8 @@ pub struct PlacedModel {
     pub model: String,
     /// What it plays. Without it, or when the model has no animation of that name, it is at rest.
     pub animation: Option<ModelAnimation>,
+    /// How much of each of its shapes is seen, from 0 to 1, whatever the animation says.
+    pub expression: BTreeMap<String, f32>,
     /// Where it goes. White leaves the colours of the model as they are.
     pub item: Item,
 }
@@ -149,6 +205,8 @@ impl Frame {
             lamps: Vec::new(),
             rooms: Vec::new(),
             effects: Vec::new(),
+            smokes: Vec::new(),
+            smoke_holes: Vec::new(),
             labels: Vec::new(),
             texts: Vec::new(),
             tick: 0,

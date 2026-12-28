@@ -4,12 +4,15 @@ use std::io;
 use forja_physics::{Physics, Ray, RayHit, Solid};
 use forja_schema::{
     Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
-    Sky, Sprite, Sun, Text,
+    Sky, Smoke, Sprite, Sun, Text, Value,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::Serialize;
+
+use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
+use crate::trails::{Past, Trails};
 
 /// Most events a game keeps; the oldest are forgotten first.
 pub const MAX_EVENTS: usize = 10_000;
@@ -41,10 +44,16 @@ pub struct World<S> {
     /// difference in it moves them.
     #[serde(skip)]
     physics: Option<Physics>,
+    /// Left out of the hash for the same reason.
+    #[serde(skip)]
+    trails: Trails,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
     events_hash: u64,
+    /// A game without smoke has the hash that it had before there was any.
+    #[serde(skip_serializing_if = "Smokes::is_empty")]
+    smokes: Smokes,
 }
 
 /// One entity during the game.
@@ -52,6 +61,10 @@ pub struct World<S> {
 pub struct Body {
     /// Roles the game rules look for.
     pub tags: BTreeSet<String>,
+    /// What only the rules use, such as the health. [`Body::number`], [`Body::flag`] and
+    /// [`Body::text`] read them and [`Body::set`] changes them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, Value>,
     /// Centre, in metres.
     pub position: Vec3,
     /// How it is turned; it must be a unit quaternion. Written as `[x, y, z, w]`, not in degrees.
@@ -67,6 +80,10 @@ pub struct Body {
     /// The animation that the model plays; without it the model is at rest.
     /// [`ModelAnimation::play`] changes it.
     pub animation: Option<ModelAnimation>,
+    /// How much of each shape of the model is seen, from 0 to 1, whatever the animation says. The
+    /// rules may change it in every tick, for a face that speaks or blinks.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
     /// Name of the tile map to draw instead of the shape, from the scene.
@@ -79,6 +96,9 @@ pub struct Body {
     pub lamp: Option<Lamp>,
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
+    /// The smoke that comes out of it. To start it, give it the tick of the world.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smoke: Option<Smoke>,
     /// Metres per second. It only moves an entity with `physics` in a scene with physics.
     pub velocity: Vec3,
     /// Radians per second around each axis; like `velocity`, only for physics.
@@ -107,8 +127,11 @@ impl<S: Serialize> World<S> {
         let physics = scene.physics.as_ref();
         let physics = physics
             .map(|physics| Physics::new(physics, scene.maps.clone(), &mut solids_of(&mut bodies)));
+        let mut trails = Trails::from(scene);
+        trails.record(0, 0.0, &bodies);
         Self {
             tick: 0,
+            trails,
             bodies,
             state,
             camera: scene.camera.clone(),
@@ -123,6 +146,7 @@ impl<S: Serialize> World<S> {
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
+            smokes: Smokes::default(),
         }
     }
 
@@ -162,12 +186,48 @@ impl<S: Serialize> World<S> {
         self.physics.as_ref()?.cast_ray(ray, &ignored)
     }
 
-    /// Ends the tick: the physics move everything.
+    /// The share of what is at `to` that is seen from `from` through the smoke, from 0 to 1. It knows
+    /// nothing of walls: for those there is [`cast_ray`](Self::cast_ray).
+    pub fn seen_through_smoke(&self, from: Vec3, to: Vec3) -> f32 {
+        self.smokes.seen_through((from, to), &self.bodies)
+    }
+
+    /// How thick the smoke is at a point: 0 without any, and 1 deep inside it.
+    pub fn smoke_at(&self, point: Vec3) -> f32 {
+        self.smokes.at(point, &self.bodies)
+    }
+
+    /// Opens a hole in the smoke, for a shot or an explosion. It goes through walls: end it where
+    /// [`cast_ray`](Self::cast_ray) says that the shot does.
+    pub fn pierce_smoke(&mut self, hole: SmokeHole) {
+        self.smokes.pierce(hole);
+    }
+
+    /// The smoke of each entity, to draw it.
+    pub fn smoke_clouds(&self) -> impl Iterator<Item = SmokeCloud> {
+        self.smokes.pictures(&self.bodies)
+    }
+
+    /// The holes in the smoke, as large as they are now.
+    pub fn smoke_holes(&self) -> impl Iterator<Item = SmokeHole> {
+        self.smokes.holes()
+    }
+
+    /// Ends the tick: the physics move everything, and then the smoke.
     pub(crate) fn advance(&mut self, seconds: f32) {
         if let Some(physics) = &mut self.physics {
             physics.step(seconds, &mut solids_of(&mut self.bodies));
         }
+        self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
         self.tick = self.tick.saturating_add(1);
+        self.trails.record(self.tick, seconds, &self.bodies);
+    }
+
+    /// Where the entity `id` was, oldest first, while particles that it left behind may last.
+    /// It went straight from each place to the next, and since the last it has not moved. Nothing
+    /// for an entity whose particles go with it.
+    pub fn trail(&self, id: &str) -> impl Iterator<Item = &Past> {
+        self.trails.of.get(id).into_iter().flatten()
     }
 
     /// Reports that something happened to `entity`. Report it before removing the entity, so that
@@ -252,6 +312,7 @@ impl Default for Body {
     fn default() -> Self {
         Self {
             tags: BTreeSet::new(),
+            values: BTreeMap::new(),
             position: Vec3::ZERO,
             rotation: Quat::IDENTITY,
             shape: Shape::Box,
@@ -261,12 +322,14 @@ impl Default for Body {
             spin: Vec3::ZERO,
             model: None,
             animation: None,
+            expression: BTreeMap::new(),
             sprite: None,
             map: None,
             emitter: None,
             label: None,
             lamp: None,
             room: false,
+            smoke: None,
             physics: None,
         }
     }
@@ -277,6 +340,7 @@ impl From<&Entity> for Body {
         let [x, y, z] = entity.rotation.map(f32::to_radians);
         Self {
             tags: entity.tags.clone(),
+            values: entity.values.clone(),
             position: entity.position.into(),
             rotation: Quat::from_euler(EulerRot::XYZEx, x, y, z),
             shape: entity.shape,
@@ -284,12 +348,14 @@ impl From<&Entity> for Body {
             color: entity.color,
             model: entity.model.clone(),
             animation: entity.animation.clone(),
+            expression: entity.expression.clone(),
             sprite: entity.sprite.clone(),
             map: entity.map.clone(),
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
             room: entity.room,
+            smoke: entity.smoke.clone(),
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
@@ -298,6 +364,28 @@ impl From<&Entity> for Body {
 }
 
 impl Body {
+    /// The number called `name`; nothing when there is none or it is not a number.
+    pub fn number(&self, name: &str) -> Option<f64> {
+        self.values.get(name)?.as_number()
+    }
+
+    /// Whether the value called `name` is `true`; nothing when there is none or it is of another
+    /// kind.
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        self.values.get(name)?.as_flag()
+    }
+
+    /// The text called `name`; nothing when there is none or it is not a text.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.values.get(name)?.as_text()
+    }
+
+    /// Gives the value called `name` a number, a flag or a text. The limits of a scene do not
+    /// apply here.
+    pub fn set(&mut self, name: &str, value: impl Into<Value>) {
+        self.values.insert(name.to_string(), value.into());
+    }
+
     /// Whether the boxes given by `size` share space, as if neither was turned; touching sides do
     /// not count.
     pub fn overlaps(&self, other: &Self) -> bool {
@@ -341,10 +429,54 @@ mod tests {
         Body { position: Vec3::new(x, 0.0, 0.0), ..Body::default() }
     }
 
+    fn world_with_a_coin() -> World<()> {
+        let scene = forja_schema::parse_scene(
+            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
+            "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
+            [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0],
+            "values": {"worth": 5}}]}"#,
+        );
+        World::new(&scene.unwrap(), ())
+    }
+
+    #[test]
+    fn the_values_of_an_entity_reach_the_rules_and_the_replay_check() {
+        let mut world = world_with_a_coin();
+        let before = world.hash().unwrap();
+        assert_eq!(world.bodies["coin"].number("worth"), Some(5.0));
+        world.bodies.get_mut("coin").unwrap().set("worth", 6.0);
+        assert_ne!(world.hash().unwrap(), before, "a value is part of the game");
+        let mut hash_with = |value: Value| {
+            world.bodies.get_mut("coin").unwrap().set("worth", value);
+            world.hash().unwrap()
+        };
+        assert_ne!(hash_with(false.into()), hash_with("".into()), "and so is its kind");
+    }
+
     #[test]
     fn touching_boxes_do_not_overlap() {
         assert!(body(0.0).overlaps(&body(0.99)));
         assert!(!body(0.0).overlaps(&body(1.0)));
+    }
+
+    #[test]
+    fn rules_read_and_change_the_values_of_a_body() {
+        let mut door = body(0.0);
+        door.set("health", 3.0);
+        door.set("locked", true);
+        door.set("key", "gold");
+        assert_eq!((door.number("health"), door.text("key")), (Some(3.0), Some("gold")));
+        assert_eq!(
+            (door.number("key"), door.number("missing"), door.text("health")),
+            (None, None, None)
+        );
+        assert_eq!(
+            [door.flag("locked"), door.flag("missing"), door.flag("key")],
+            [Some(true), None, None]
+        );
+        door.set("health", 2);
+        door.set("key", String::new());
+        assert_eq!((door.number("health"), door.text("key")), (Some(2.0), Some("")));
     }
 
     #[test]
@@ -353,6 +485,7 @@ mod tests {
             let entity = Entity {
                 id: "a".to_string(),
                 tags: BTreeSet::new(),
+                values: BTreeMap::new(),
                 position: [0.0; 3],
                 rotation,
                 shape: Shape::Box,
@@ -360,12 +493,14 @@ mod tests {
                 color: [0.0; 3],
                 model: None,
                 animation: None,
+                expression: BTreeMap::new(),
                 sprite: None,
                 map: None,
                 emitter: None,
                 label: None,
                 lamp: None,
                 room: false,
+                smoke: None,
                 physics: None,
             };
             Body::from(&entity).rotation * point
@@ -395,12 +530,7 @@ mod tests {
 
     #[test]
     fn an_event_keeps_the_place_of_its_entity_and_is_new_for_one_tick() {
-        let scene = forja_schema::parse_scene(
-            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
-            "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
-            [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0]}]}"#,
-        );
-        let mut world = World::new(&scene.unwrap(), ());
+        let mut world = world_with_a_coin();
         world.emit("found", "coin");
         world.bodies.remove("coin");
         world.emit("gone", "coin");

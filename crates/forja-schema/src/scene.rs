@@ -8,9 +8,10 @@ use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
+use crate::values::{MAX_VALUES, check_values};
 use crate::{
     Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Pixels,
-    ScenePhysics, Shape, Sheet, Sky, Sprite, Sun, Text, TileMap,
+    ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
 };
 
 /// Most entities a scene may hold.
@@ -19,6 +20,8 @@ pub const MAX_ENTITIES: usize = 10_000;
 pub const MAX_NAME_LENGTH: usize = 64;
 /// Most models of one scene.
 pub const MAX_MODELS: usize = 256;
+/// Most shapes that an entity may name in its expression.
+pub const MAX_EXPRESSION: usize = 256;
 /// Most tags of one entity.
 pub const MAX_TAGS: usize = 16;
 /// Largest coordinate and size, in metres; beyond it 32-bit floats lose the centimetres.
@@ -164,6 +167,18 @@ pub struct Entity {
     #[serde(default)]
     #[schemars(length(max = MAX_TAGS), inner(regex(pattern = r"^[a-z0-9_-]{1,64}$")))]
     pub tags: BTreeSet<String>,
+    /// What the rules of the game know about it, such as `{"health": 3, "key": "gold"}`: numbers,
+    /// `true` or `false`, and texts, each with a name written like an id. The rules may change them; the engine does not use them.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend(
+        "maxProperties" = MAX_VALUES,
+        "propertyNames" = {"pattern": "^[a-z0-9_-]{1,64}$"}
+    ))]
+    pub values: BTreeMap<String, Value>,
     /// Its centre.
     pub position: [f32; 3],
     /// Degrees it is turned around the x, y and z axes of the level, in that order. Seen from the
@@ -188,6 +203,14 @@ pub struct Entity {
     /// The animation that `model` plays. Without it the model is at rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<ModelAnimation>,
+    /// How much of each shape of `model` is seen, from 0 to 1, whatever the animation says:
+    /// `{"smile": 0.7}`. `check` lists the shapes of each model.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_names"
+    )]
+    pub expression: BTreeMap<String, f32>,
     /// Image to draw instead of the shape. It fills the width and height of `size`, looks at +z
     /// before it turns, and `color` multiplies its colours. What is nearer to the camera hides
     /// the rest, so give a different z to things that cross.
@@ -211,6 +234,10 @@ pub struct Entity {
     /// them and not only the sky. Its model, sprite or map is drawn too, but not its shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub room: bool,
+    /// Smoke that comes out of it and fills the rooms around. Its model, sprite or map is drawn too,
+    /// but not its shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smoke: Option<Smoke>,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
@@ -287,9 +314,11 @@ impl Scene {
         }
         self.check_sprites(&mut found);
         self.check_animations(&mut found);
+        self.check_expressions(&mut found);
         self.check_effects(&mut found);
         self.check_texts(&mut found);
         self.check_physics(&mut found);
+        self.check_smoke(&mut found);
         found
     }
 }
@@ -363,6 +392,7 @@ impl Entity {
                 check_name(&format!("{path}.tags"), tag, found);
             }
         }
+        check_values(&format!("{path}.values"), &self.values, found);
         check_coordinates(&format!("{path}.position"), &self.position, found);
         check_color(&format!("{path}.color"), self.color, found);
         if let Some(lamp) = &self.lamp {

@@ -41,6 +41,7 @@ const GOES_THROUGH = 0.5;
 const MIN_ROUGHNESS = 0.05;
 
 struct Vertex {
+    @builtin(vertex_index) corner: u32,
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
@@ -67,9 +68,12 @@ fn vertex(in: Vertex, place: Place) -> Corner {
 
 fn posed_corner_of(in: Vertex, place: Place, hold: Hold) -> Corner {
     let pose = pose_of(hold, place.first_bone);
+    var position = in.position;
+    var normal = in.normal;
+    shape(&position, &normal, in.corner, place.first_bone);
     var posed = in;
-    posed.position = vec4f(in.position, 1) * pose;
-    posed.normal = turn_normal(in.normal, pose);
+    posed.position = vec4f(position, 1) * pose;
+    posed.normal = turn_normal(normal, pose);
     var out = corner_of(posed, place);
     out.is_figure = 1;
     return out;
@@ -92,7 +96,8 @@ fn vertex_with_bones_moved(in: Vertex, place: Place, hold: Hold, step: Step) -> 
     let at = hold.bones + place.first_bone;
     let pose = last_bones[at.x] * hold.weights.x + last_bones[at.y] * hold.weights.y
         + last_bones[at.z] * hold.weights.z + last_bones[at.w] * hold.weights.w;
-    let last = vec4f(vec4f(in.position, 1) * pose, 1) * rows_of(place);
+    let shaped = last_shape(in.position, in.corner, place.first_bone);
+    let last = vec4f(vec4f(shaped, 1) * pose, 1) * rows_of(place);
     return moved_from(corner.clip, last, step);
 }
 
@@ -114,22 +119,6 @@ fn add_relief(normal: vec3f, relief: vec3f, world: vec3f, uv: vec2f) -> vec3f {
     return normalize(turned + normal * relief.z);
 }
 
-// Highlight of the light: GGX with the height-correlated Smith term, as in the glTF definition.
-fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection: vec3f) -> vec3f {
-    let half_way = normalize(eye + light);
-    let to_light = max(dot(normal, light), 0);
-    let to_eye = max(dot(normal, eye), 0.0001);
-    let to_half = max(dot(normal, half_way), 0);
-    let a = roughness * roughness;
-    let a2 = a * a;
-    let spread = to_half * to_half * (a2 - 1) + 1;
-    let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
-        + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
-    let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
-    let fresnel = reflection + (1 - reflection) * grazing;
-    return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
-}
-
 // How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
 fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
     let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
@@ -145,43 +134,77 @@ fn edge_light(place: vec3f, normal: vec3f, eye: vec3f) -> vec3f {
     return light_around(place, vec3f(0, 1, 0)) * edge * 0.6;
 }
 
-fn seen(in: Corner, is_front: bool) -> Seen {
-    // Textures a little sharper when the picture is enlarged later. As sharp as the large picture
-    // would need, thin lines in them break, unless several pictures, each a little moved, are joined.
+// What a pixel shows of its surface, before any light.
+struct Surface {
+    base: vec4f,
+    // Where it looks, with its relief.
+    normal: vec3f,
+    roughness: f32,
+    // The colour of its light from below, and the share that it reflects seen from the front.
+    matt: vec3f,
+    reflection: vec3f,
+    // How much of the light from all sides arrives.
+    open: f32,
+}
+
+// Textures a little sharper when the picture is enlarged later. As sharp as the large picture would
+// need, thin lines in them break, unless several pictures, each a little moved, are joined.
+fn sharpness() -> f32 {
     let is_joined = any(view.style.zw != vec2f(0));
-    let finer = select(0.5 * log2(view.style.y), log2(view.style.y) - 1.0, is_joined);
+    return select(0.5 * log2(view.style.y), log2(view.style.y) - 1.0, is_joined);
+}
+
+fn surface_of(in: Corner, is_front: bool) -> Surface {
+    let finer = sharpness();
     let metal_rough = textureSampleBias(metal_rough_texture, metal_rough_sampler, in.uv, finer);
-    let relief = textureSampleBias(normal_texture, normal_sampler, in.uv, finer).xyz * 2 - 1;
+    var relief = textureSampleBias(normal_texture, normal_sampler, in.uv, finer).xyz * 2 - 1;
+    // A compressed one only has two numbers.
+    if relief.z == -1 { relief.z = sqrt(max(1 - dot(relief.xy, relief.xy), 0)); }
     let shade = textureSampleBias(occlusion_texture, occlusion_sampler, in.uv, finer).r;
-    let glow = textureSampleBias(emissive_texture, emissive_sampler, in.uv, finer).rgb;
     let base = textureSampleBias(base_texture, base_sampler, in.uv, finer) * material.base_color * in.color;
     let surface_normal = normalize(in.normal);
     // Seen from behind, the pixels go the other way.
     let lean = select(-material.relief, material.relief, is_front);
     let bumped = add_relief(
         surface_normal, relief * vec3f(lean, lean, 1), in.world, in.uv);
+    // In a drawing the relief would break the steps of the light into noise.
+    let normal = select(surface_normal, bumped, material.relief != 0 && view.style.x == 0);
+    let metallic = saturate(material.metallic * metal_rough.b);
+    return Surface(
+        base,
+        select(-normal, normal, is_front),
+        clamp(material.roughness * metal_rough.g, MIN_ROUGHNESS, 1.0),
+        base.rgb * (1 - metallic),
+        mix(vec3f(PLAIN_REFLECTION), base.rgb, metallic),
+        min(mix(1.0, shade, material.occlusion), contact_at(in.clip)));
+}
 
+fn toward_eye(place: vec3f) -> vec3f {
+    return normalize(view.eye.xyz - place * view.eye.w);
+}
+
+fn seen(in: Corner, is_front: bool) -> Seen {
+    let glow = textureSampleBias(emissive_texture, emissive_sampler, in.uv, sharpness()).rgb;
+    let surface = surface_of(in, is_front);
+    let base = surface.base;
     if base.a < material.alpha_cutoff { discard; }
     let alpha = select(1.0, base.a, material.is_see_through > 0);
     if material.is_unlit > 0 {
         return Seen(vec4f(through_fog(base.rgb, in.world), alpha), vec4f(0, 0, 0, alpha));
     }
 
-    // In a drawing the relief would break the steps of the light into noise.
-    var normal = select(surface_normal, bumped, material.relief != 0 && view.style.x == 0);
-    if !is_front { normal = -normal; }
-    let metallic = saturate(material.metallic * metal_rough.b);
-    let roughness = clamp(material.roughness * metal_rough.g, MIN_ROUGHNESS, 1.0);
-    let eye = normalize(view.eye.xyz - in.world * view.eye.w);
+    let normal = surface.normal;
+    let roughness = surface.roughness;
+    let reflection = surface.reflection;
+    let matt = surface.matt;
+    let open = surface.open;
+    let eye = toward_eye(in.world);
     let light = view.sun.xyz;
-    let reflection = mix(vec3f(PLAIN_REFLECTION), base.rgb, metallic);
-    let direct = base.rgb * (1 - metallic) + highlight(normal, eye, light, roughness, reflection);
-    let open = min(mix(1.0, shade, material.occlusion), contact_at(in.clip));
+    let direct = matt + highlight(normal, eye, light, roughness, reflection);
     var ambient = base.rgb * view.ambient.rgb * open;
     let mirror = reflect(-eye, normal);
     let near = reflected(in.world, mirror, roughness);
     let shine = reflected_share(max(dot(normal, eye), 0), roughness, reflection);
-    let matt = base.rgb * (1 - metallic);
     if view.ambient.w > 0 || near.a > 0 {
         let far = select(view.ambient.rgb, sky_from(mirror, roughness), view.ambient.w > 0);
         let mirrored = near.rgb + far * (1 - near.a);
@@ -191,7 +214,10 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let is_thin = material.is_see_through > 0;
     let through = matt * GOES_THROUGH;
     if is_thin { lit += through * sun_on(in.world, -normal); }
-    var left = lamps_near(in.clip);
+    let of_lamps = LitSide(
+        normal, eye, matt, select(vec3f(0), through, is_thin), reflection, roughness);
+    var left = vec4u(0);
+    if are_many() { lit += many_lamps_on(of_lamps, in.world, in.clip); } else { left = lamps_near(in.clip); }
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let ray = lamp_at(index, in.world, normal);
         let sent = matt
@@ -212,6 +238,18 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
 @fragment
 fn fragment_in_room(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     return seen(in, is_front);
+}
+
+// What a shiny surface reflects of the picture is added later, by `mirrors.wgsl`: where it looks and
+// how rough it is, and the share of its reflection that is seen.
+@fragment
+fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
+    let surface = surface_of(in, is_front);
+    if surface.base.a < material.alpha_cutoff { discard; }
+    if material.is_unlit > 0 { return Seen(vec4f(0), vec4f(0)); }
+    let facing = max(dot(surface.normal, toward_eye(in.world)), 0);
+    let share = reflected_share(facing, surface.roughness, surface.reflection) * surface.open;
+    return Seen(vec4f(surface.normal, surface.roughness), vec4f(share * fog_before(in.world).a, 1));
 }
 
 // Leaves out the holes of the surface.

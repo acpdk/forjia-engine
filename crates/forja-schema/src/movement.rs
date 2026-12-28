@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::scene::check_name;
+use crate::scene::{MAX_EXPRESSION, check_name};
 use crate::{Diagnostic, Scene};
 
 /// Fastest an animation plays, in times its own speed.
@@ -191,6 +191,43 @@ impl Scene {
                     "only a model has this kind of animation",
                     "Add `model`, or remove `animation`; a sprite has its own inside `sprite`.",
                 ));
+            }
+        }
+    }
+}
+
+impl Scene {
+    pub(crate) fn check_expressions(&self, found: &mut Vec<Diagnostic>) {
+        for (index, entity) in self.entities.iter().enumerate() {
+            let path = format!("entities[{index}].expression");
+            if entity.expression.len() > MAX_EXPRESSION {
+                found.push(Diagnostic::new(
+                    "too_many_shapes",
+                    path,
+                    format!("an expression has at most {MAX_EXPRESSION} shapes"),
+                    "Leave out the ones at 0.",
+                ));
+                continue;
+            }
+            if entity.model.is_none() && !entity.expression.is_empty() {
+                found.push(Diagnostic::new(
+                    "expression_without_model",
+                    path,
+                    "only a model has shapes",
+                    "Add `model`, or remove `expression`.",
+                ));
+                continue;
+            }
+            for (name, weight) in &entity.expression {
+                check_name(&path, name, found);
+                if !(0.0..=1.0).contains(weight) {
+                    found.push(Diagnostic::new(
+                        "out_of_range",
+                        format!("{path}.{name}"),
+                        "how much of a shape is seen goes from 0 to 1",
+                        "Write 0 for nothing of it and 1 for all of it.",
+                    ));
+                }
             }
         }
     }

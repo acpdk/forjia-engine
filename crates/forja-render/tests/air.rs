@@ -4,6 +4,8 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 #![allow(clippy::disallowed_methods)]
 
+use std::collections::BTreeMap;
+
 use forja_assets::{Material, Mesh, Model, Texture, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
 use forja_schema::{Animation, Camera, Fog, Look, Pixels, Projection, Shape, Sheet, Sprite, Sun};
@@ -34,7 +36,7 @@ fn ahead(items: Vec<Item>, ambient: [f32; 3]) -> Frame {
 }
 
 fn fog(visibility: f32, height: Option<f32>) -> Option<Fog> {
-    Some(Fog { visibility, color: Some(RED), height })
+    Some(Fog { visibility, color: Some(RED), height, lit: false })
 }
 
 fn draw_with(art: &Art, frame: &Frame, side: u32) -> Image {
@@ -89,7 +91,7 @@ fn fog_hides_what_is_far_and_nothing_without_it() {
     }
     // Without a colour it is the one behind everything.
     frame.background = [0.0, 1.0, 0.0];
-    frame.fog = Some(Fog { visibility: 20.0, color: None, height: None });
+    frame.fog = Some(Fog { visibility: 20.0, color: None, height: None, lit: false });
     assert_near(center(&frame), [0.05, 1.0, 0.05], "background");
 }
 
@@ -124,7 +126,7 @@ fn fog_covers_models_and_sprites_too() {
     };
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
     let material = Material { unlit: true, ..Material::default() };
-    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
+    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
     let bounds = [Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0)];
     let model =
         Model { meshes: vec![mesh], textures: Vec::new(), bounds, rig: None, ignored: Vec::new() };
@@ -145,7 +147,12 @@ fn fog_covers_models_and_sprites_too() {
     let sprite =
         Sprite { sheet: "a".to_string(), animation: "still".to_string(), start: 0, flipped: false };
 
-    frame.models = vec![PlacedModel { model: "a".to_string(), animation: None, item }];
+    frame.models = vec![PlacedModel {
+        model: "a".to_string(),
+        animation: None,
+        expression: BTreeMap::new(),
+        item,
+    }];
     let middle = SIDE / 2;
     assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "model");
     frame.models.clear();
@@ -255,7 +262,7 @@ fn a_look_shows_smooth_changes_of_colour_without_bands() {
     let mut wall = wall([0.0, 0.0, -20.0], 9.0);
     wall.rotation = Quat::from_rotation_y(0.6).to_array();
     let mut frame = ahead(vec![wall], [0.3; 3]);
-    frame.fog = Some(Fog { visibility: 100.0, color: Some([0.0; 3]), height: None });
+    frame.fog = Some(Fog { visibility: 100.0, color: Some([0.0; 3]), height: None, lit: false });
     // The largest step between the mean colours of a column and of the next.
     let largest_step = |frame: &Frame| {
         let image = draw_with(&Art::default(), frame, SIDE);

@@ -1,11 +1,13 @@
 use std::ops::Range;
 
-use forja_assets::{Mesh, Patch, Patches, Step};
+use forja_assets::{Mesh, Patches, Step};
 use glam::{Mat4, Vec3};
 
+use crate::clusters::Clusters;
 use crate::sight::{Ball, Sight};
 
 /// How far from its place a surface may be drawn, in pixels, to draw fewer triangles.
+/// `cull.wgsl` has the same.
 const UNSEEN: f32 = 0.5;
 
 /// Which triangles of a mesh to draw, by how large each of its parts is seen.
@@ -23,7 +25,7 @@ pub(crate) struct Placed {
     pub(crate) matrix: Mat4,
     /// Around all of it.
     pub(crate) ball: Ball,
-    /// Whether it has bones. Then nobody knows where each part is, only the whole.
+    /// Whether its bones or shapes move it. Then nobody knows where each part is, only the whole.
     pub(crate) moves: bool,
 }
 
@@ -31,12 +33,20 @@ pub(crate) struct Placed {
 type Choice = (Vec<Range<u32>>, Range<u32>);
 
 impl Detail {
-    /// Also returns the indices of every patch as bytes, for the graphics card.
-    pub(crate) fn new(mesh: &Mesh, mut patches: Patches) -> (Self, Vec<u8>) {
+    /// Also returns the indices of every patch as bytes, for the graphics card. It puts in `clusters`
+    /// those that it can choose from, if any.
+    pub(crate) fn new(
+        mesh: &Mesh,
+        mut patches: Patches,
+        mut clusters: Option<&mut Clusters>,
+    ) -> (Self, Vec<u8>) {
         let (mut drawn, mut bytes) = (Vec::new(), Vec::new());
         let mut start = 0_u32;
-        for Patch { indices, .. } in &mut patches.patches {
-            let indices = std::mem::take(indices);
+        for patch in &mut patches.patches {
+            if let Some(clusters) = &mut clusters {
+                clusters.add(mesh, patch, &patches.steps, start);
+            }
+            let indices = std::mem::take(&mut patch.indices);
             let end = start.saturating_add(u32::try_from(indices.len()).unwrap_or(u32::MAX));
             drawn.push((start..end, ball_around(mesh, &indices)));
             bytes.extend(indices.iter().flat_map(|index| index.to_le_bytes()));
@@ -107,7 +117,7 @@ fn ball_around(mesh: &Mesh, indices: &[u32]) -> Ball {
 
 #[cfg(test)]
 mod tests {
-    use forja_assets::Vertex;
+    use forja_assets::{Patch, Vertex};
     use forja_schema::{Camera, Projection};
 
     use super::*;
@@ -134,7 +144,7 @@ mod tests {
             patch([0, 3, 2], Some(0), None),
         ];
         let steps = vec![Step { middle: Vec3::ZERO, radius: 0.5, mistake: 0.01 }];
-        let (detail, bytes) = Detail::new(&mesh, Patches { patches, steps });
+        let (detail, bytes) = Detail::new(&mesh, Patches { patches, steps }, None);
         assert_eq!(bytes.len(), 9 * 4);
 
         // 100 pixels for each metre that is one metre away, so 1 cm is half a pixel 2 metres away.

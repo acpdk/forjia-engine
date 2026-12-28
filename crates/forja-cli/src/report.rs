@@ -1,7 +1,7 @@
-use forja_core::{Game, Status, World};
+use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, PlacedEffect, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
-    RenderError,
+    Frame, Item, PastPlace, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap,
+    PlacedModel, PlacedSmoke, PlacedSprite, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -57,9 +57,13 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
     frame.texts = world.texts.values().cloned().collect();
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
-    for (id, body) in &world.bodies {
+    frame.smokes = world.smoke_clouds().map(placed_smoke).collect();
+    let holes = world.smoke_holes();
+    let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
+    frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
+    for (name, body) in &world.bodies {
         // FNV-1a of the name.
-        let id = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+        let id = name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
         let item = Item {
@@ -80,19 +84,35 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.rooms.push(item);
         }
         if let Some(emitter) = body.emitter.clone() {
-            frame.effects.push(PlacedEffect { emitter, item, seed: id });
+            let trail = world.trail(name).map(|past| PastPlace {
+                tick: past.tick,
+                position: past.position.into(),
+                rotation: past.rotation.to_array(),
+            });
+            frame.effects.push(PlacedEffect { emitter, item, seed: id, trail: trail.collect() });
         }
         if let Some(model) = body.model.clone() {
-            frame.models.push(PlacedModel { model, animation: body.animation.clone(), item });
+            let (animation, expression) = (body.animation.clone(), body.expression.clone());
+            frame.models.push(PlacedModel { model, animation, expression, item });
         } else if let Some(sprite) = body.sprite.clone() {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {
             frame.maps.push(PlacedMap { map, item });
-        } else if body.emitter.is_none() && body.lamp.is_none() && !body.room {
+        } else if body.emitter.is_none()
+            && body.lamp.is_none()
+            && body.smoke.is_none()
+            && !body.room
+        {
             frame.items.push(item);
         }
     }
     frame
+}
+
+fn placed_smoke(cloud: SmokeCloud) -> PlacedSmoke {
+    let SmokeCloud { corner, side, size, amounts, strength, visibility, color } = cloud;
+    let size = size.map(|places| u32::try_from(places).unwrap_or(u32::MAX));
+    PlacedSmoke { corner: corner.into(), side, size, amounts, strength, visibility, color }
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {
