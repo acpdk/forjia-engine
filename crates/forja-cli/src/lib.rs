@@ -33,6 +33,7 @@ mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
 mod sound;
+mod times;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};

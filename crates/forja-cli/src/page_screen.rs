@@ -1,8 +1,11 @@
 use std::cell::RefCell;
+use std::time::Duration;
 
 use forja_platform::SurfaceHandle;
 use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
+
+use crate::times::{Clock, PictureTimes, Shown};
 
 /// Draws in a page, which has one thread. The newest picture waits until every tick that is due has
 /// been played, so a slow graphics card drops pictures and never ticks.
@@ -11,7 +14,8 @@ pub(crate) struct Screen(RefCell<Drawing>);
 struct Drawing {
     renderer: WindowRenderer,
     next: Option<Picture>,
-    drawn: u64,
+    times: PictureTimes,
+    clock: Clock,
     failure: Option<RenderError>,
 }
 
@@ -23,11 +27,14 @@ pub(crate) struct Picture {
     pub(crate) window: SurfaceHandle,
     /// Of the window, in pixels.
     pub(crate) size: (u32, u32),
+    /// When the devices were read for it.
+    pub(crate) input_at: Duration,
 }
 
 impl Screen {
-    pub(crate) fn start(renderer: WindowRenderer, _: SurfaceHandle) -> Self {
-        Self(RefCell::new(Drawing { renderer, next: None, drawn: 0, failure: None }))
+    pub(crate) fn start(renderer: WindowRenderer, _: SurfaceHandle, clock: Clock) -> Self {
+        let times = PictureTimes::default();
+        Self(RefCell::new(Drawing { renderer, next: None, times, clock, failure: None }))
     }
 
     /// Draws `picture` once and waits for it. The first picture of a scene may take seconds, while the
@@ -61,19 +68,28 @@ impl Screen {
         let drawing = &mut *self.0.borrow_mut();
         let Some(picture) = drawing.next.take() else { return };
         match drawing.renderer.show(&picture.frame, &picture.marks, picture.size) {
-            Ok(is_shown) => drawing.drawn = drawing.drawn.saturating_add(u64::from(is_shown)),
+            Ok(true) => {
+                let (tick, at) = (picture.frame.tick, drawing.clock.now());
+                drawing.times.note(&Shown { tick, input_at: picture.input_at, drawn: None, at });
+            }
+            Ok(false) => {}
             Err(error) => drawing.failure = Some(error),
         }
+    }
+
+    /// Notes that the player could not see the game until now.
+    pub(crate) fn note_hidden(&self) {
+        self.0.borrow_mut().times.stopped();
     }
 
     pub(crate) fn has_failed(&self) -> bool {
         self.0.borrow().failure.is_some()
     }
 
-    /// How many pictures were shown. The last one stays in the page.
-    pub(crate) fn finish(self) -> Result<u64, RenderError> {
+    /// The times of the pictures that were shown. The last one stays in the page.
+    pub(crate) fn finish(self) -> Result<PictureTimes, RenderError> {
         self.draw();
-        let Drawing { drawn, failure, .. } = self.0.into_inner();
-        failure.map_or(Ok(drawn), Err)
+        let Drawing { times, failure, .. } = self.0.into_inner();
+        failure.map_or(Ok(times), Err)
     }
 }

@@ -60,6 +60,12 @@ fn a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal() {
     let answer = answer_of(game);
     assert_eq!(answer["data"]["events"][0]["kind"], "coin_collected", "{answer}");
     assert!(answer["data"]["frames_shown"].as_u64().unwrap() > 0);
+    let pictures = &answer["data"]["pictures"];
+    assert!(pictures["per_second"].as_f64().unwrap() > 1.0, "{answer}");
+    for time in ["between_ms", "draw_ms", "input_to_picture_ms"] {
+        assert!(pictures[time]["middle"].as_f64().unwrap() > 0.0, "{time}: {answer}");
+    }
+    assert!(answer["data"]["rules_ms"]["longest"].as_f64().unwrap() > 0.0, "{answer}");
     let sound = &answer["data"]["sound"];
     assert_eq!(sound["output"]["buffer_frames"], 128, "{answer}");
     assert_eq!(sound["mix"]["played"]["coin_collected"], answer["data"]["events_total"]);

@@ -1,0 +1,237 @@
+//! How regular the pictures of a play are. It reads the clock, and no rule sees it.
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
+use std::cmp::Reverse;
+use std::time::Duration;
+
+#[cfg(target_arch = "wasm32")]
+use forja_platform::Instant;
+use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+
+/// Pictures that a game should show in a second.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PICTURES_PER_SECOND: u32 = 60;
+/// A picture that comes later than this after the one before it is a stutter: at 60 per second, the
+/// place of one was left empty.
+const LATE: Duration = Duration::from_millis(25);
+/// The longest waits, which are listed with their tick.
+const WORST_SHOWN: usize = 5;
+/// Times are counted in steps, so a play of any length takes the same memory. The first ones, up to half a
+/// second, have this many microseconds.
+const STEP_MICROS: u64 = 50;
+/// The others are longer, for pictures that take seconds with a software driver.
+const LONG_STEP_MICROS: u64 = 5_000;
+const HALF_A_SECOND: u64 = 500_000;
+/// Times above the last step, 50 seconds, count as it. The longest one is kept apart, whole.
+const STEPS: usize = 19_900;
+
+/// Tells the time since it was started.
+#[derive(Clone, Copy)]
+pub(crate) struct Clock(Instant);
+
+/// Many times of the same work.
+pub(crate) struct Spread {
+    steps: Vec<u64>,
+    count: u64,
+    longest: Duration,
+}
+
+/// When the pictures of a play were shown and what they took.
+#[derive(Default)]
+pub(crate) struct PictureTimes {
+    between: Spread,
+    draw: Spread,
+    input: Spread,
+    /// Together, all the times between two pictures.
+    watched: Duration,
+    late: u64,
+    /// The longest waits, the longest first, each with the tick that was shown after it.
+    worst: Vec<(Duration, u64)>,
+    last: Option<Duration>,
+    shown: u64,
+}
+
+/// A picture that has just been given to the screen. Times are those of the clock of the play.
+pub(crate) struct Shown {
+    pub(crate) tick: u64,
+    /// When the devices were read for it.
+    pub(crate) input_at: Duration,
+    /// When its drawing began and ended. A browser does not say when it ended.
+    pub(crate) drawn: Option<(Duration, Duration)>,
+    pub(crate) at: Duration,
+}
+
+impl Clock {
+    pub(crate) fn start() -> Self {
+        Self(Instant::now())
+    }
+
+    pub(crate) fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
+impl Default for Spread {
+    fn default() -> Self {
+        Self { steps: vec![0; STEPS], count: 0, longest: Duration::ZERO }
+    }
+}
+
+impl Spread {
+    pub(crate) fn note(&mut self, time: Duration) {
+        let micros = u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+        let short = micros.min(HALF_A_SECOND).div_ceil(STEP_MICROS);
+        let long = micros.saturating_sub(HALF_A_SECOND).div_ceil(LONG_STEP_MICROS);
+        let step = usize::try_from(short.saturating_add(long)).unwrap_or(STEPS);
+        let step = step.min(STEPS.saturating_sub(1));
+        if let Some(count) = self.steps.get_mut(step) {
+            *count = count.saturating_add(1);
+        }
+        self.count = self.count.saturating_add(1);
+        self.longest = self.longest.max(time);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// The time that `percent` of the times do not pass.
+    fn percentile(&self, percent: u64) -> Duration {
+        let wanted = self.count.saturating_mul(percent).div_ceil(100).max(1);
+        let mut seen = 0_u64;
+        let step = self.steps.iter().position(|count| {
+            seen = seen.saturating_add(*count);
+            seen >= wanted
+        });
+        let step_number = step.unwrap_or_default() as u64;
+        let short = HALF_A_SECOND.div_ceil(STEP_MICROS).min(step_number);
+        let long = step_number.saturating_sub(short).saturating_mul(LONG_STEP_MICROS);
+        let end = Duration::from_micros(short.saturating_mul(STEP_MICROS).saturating_add(long));
+        // The last step has no end, and no time passes the longest.
+        if step == Some(STEPS.saturating_sub(1)) { self.longest } else { end.min(self.longest) }
+    }
+
+    /// In milliseconds; null without any.
+    pub(crate) fn describe(&self) -> Value {
+        if self.count == 0 {
+            return Value::Null;
+        }
+        json!({
+            "middle": milliseconds(self.percentile(50)),
+            "percentile_99": milliseconds(self.percentile(99)),
+            "longest": milliseconds(self.longest),
+        })
+    }
+}
+
+impl PictureTimes {
+    pub(crate) fn note(&mut self, picture: &Shown) {
+        self.shown = self.shown.saturating_add(1);
+        self.input.note(picture.at.saturating_sub(picture.input_at));
+        if let Some((start, end)) = picture.drawn {
+            self.draw.note(end.saturating_sub(start));
+        }
+        let Some(last) = self.last.replace(picture.at) else { return };
+        let wait = picture.at.saturating_sub(last);
+        self.between.note(wait);
+        self.watched = self.watched.saturating_add(wait);
+        if wait > LATE {
+            self.late = self.late.saturating_add(1);
+            self.worst.push((wait, picture.tick));
+            self.worst.sort_by_key(|(wait, _)| Reverse(*wait));
+            self.worst.truncate(WORST_SHOWN);
+        }
+    }
+
+    /// The time until the next picture does not count, because the player could not see the game.
+    pub(crate) fn stopped(&mut self) {
+        self.last = None;
+    }
+
+    pub(crate) fn shown(&self) -> u64 {
+        self.shown
+    }
+
+    pub(crate) fn describe(&self) -> Value {
+        let seconds = self.watched.as_secs_f64();
+        let rate = if seconds > 0.0 { self.between.count as f64 / seconds } else { 0.0 };
+        let worst = self.worst.iter();
+        json!({
+            "per_second": (rate * 100.0).round() / 100.0,
+            "between_ms": self.between.describe(),
+            "draw_ms": self.draw.describe(),
+            "input_to_picture_ms": self.input.describe(),
+            "late": self.late,
+            "worst": worst.map(|(wait, tick)| json!({ "tick": tick, "ms": milliseconds(*wait) }))
+                .collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// With two decimals.
+pub(crate) fn milliseconds(time: Duration) -> Value {
+    json!((time.as_secs_f64() * 100_000.0).round() / 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::arithmetic_side_effects)]
+
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    fn show(times: &mut PictureTimes, tick: u64, at: Duration) {
+        let drawn = Some((at - 3 * MS, at - MS));
+        times.note(&Shown { tick, input_at: at - 5 * MS, drawn, at });
+    }
+
+    #[test]
+    fn a_play_says_how_regular_its_pictures_were_and_where_they_were_late() {
+        let mut times = PictureTimes::default();
+        assert_eq!(times.describe()["between_ms"], Value::Null);
+        let mut at = 100 * MS;
+        for tick in 0..200 {
+            at += match tick {
+                50 => 40 * MS,
+                120 => 700 * MS,
+                _ => 16 * MS,
+            };
+            show(&mut times, tick, at);
+        }
+        let told = times.describe();
+        assert_eq!(times.shown(), 200);
+        assert_eq!(told["late"], 2, "{told}");
+        let worst = json!([{"tick": 120, "ms": 700.0}, {"tick": 50, "ms": 40.0}]);
+        assert_eq!(told["worst"], worst);
+        let between = json!({"middle": 16.0, "percentile_99": 40.0, "longest": 700.0});
+        assert_eq!(told["between_ms"], between);
+        assert_eq!(told["draw_ms"]["longest"], 2.0);
+        assert_eq!(told["input_to_picture_ms"]["longest"], 5.0);
+        assert_eq!(told["per_second"], 51.13, "{told}");
+    }
+
+    #[test]
+    fn the_time_that_a_game_is_hidden_is_not_a_stutter() {
+        let mut times = PictureTimes::default();
+        show(&mut times, 1, 100 * MS);
+        times.stopped();
+        show(&mut times, 2, 9_000 * MS);
+        show(&mut times, 3, 9_016 * MS);
+        let told = times.describe();
+        assert_eq!((&told["late"], &told["between_ms"]["longest"]), (&json!(0), &json!(16.0)));
+    }
+
+    #[test]
+    fn long_times_are_told_in_longer_steps_and_the_longest_whole() {
+        let mut times = Spread::default();
+        for time in [3_002, 1_003, 60_000] {
+            times.note(time * MS);
+        }
+        let told = json!({"middle": 3_005.0, "percentile_99": 60_000.0, "longest": 60_000.0});
+        assert_eq!(times.describe(), told);
+    }
+}
