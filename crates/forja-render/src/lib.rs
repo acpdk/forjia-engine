@@ -4,7 +4,12 @@
 #![forbid(unsafe_code)]
 
 mod art;
+#[cfg(test)]
+#[path = "../tests/ball/mod.rs"]
+mod ball_for_tests;
+mod clusters;
 mod contact;
+mod cull;
 mod detail;
 mod error;
 mod finish;
@@ -32,6 +37,7 @@ mod palette;
 mod particles;
 mod past;
 mod picture;
+mod pyramid;
 mod reflections;
 mod screen;
 mod shade;
