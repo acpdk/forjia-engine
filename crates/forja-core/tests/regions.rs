@@ -37,6 +37,33 @@ impl Game for Walk {
     }
 }
 
+/// Enters its level far from every region, and then puts the hero in the first one.
+struct EnterFar;
+
+impl Game for EnterFar {
+    type State = u32;
+    type Action = ();
+    type Axis = ();
+    const ACTIONS: &'static [(&'static str, ())] = &[];
+
+    fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+        Vec::new()
+    }
+    fn start(&self, _: &Scene) -> u32 {
+        0
+    }
+    fn step(&self, world: &mut World<u32>, _: &Input<Self>) {
+        match world.tick() {
+            9 => world.enter("again"),
+            19 => hero(world).position.x = 5.0,
+            _ => {}
+        }
+    }
+    fn status(&self, _: &World<u32>) -> Status {
+        Status::Playing
+    }
+}
+
 /// A row of 40 regions of 10 metres with a floor, a crate, a door and a lost dog, and the hero in the
 /// first one.
 fn scene(physics: bool) -> Scene {
@@ -254,4 +281,55 @@ fn a_level_starts_with_its_regions_as_their_files_say() {
     assert!(world.regions().any(|name| name == "6_0"), "`enter` moved the hero");
     assert_eq!(world.bodies["4_0.door"].position, Vec3::new(43.0, 1.0, 3.0));
     assert_eq!(world.bodies["2_0.door"].values.get("open"), None::<&Value>);
+}
+
+#[test]
+fn what_is_on_the_edge_of_its_region_stays_in_it() {
+    let mut scene = scene(false);
+    let wall = |id: &str, position: [f32; 3]| json!({"id": id, "position": position, "size": [1, 1, 1], "color": [1, 1, 1]});
+    let region = json!({"format": 1, "entities": [
+        wall("right", [5.0, 0.0, 0.0]), wall("near", [0.0, 0.0, 5.0]), wall("left", [-5.0, 0.0, 0.0])]});
+    parse_region(&region.to_string(), "road", &mut scene).unwrap();
+    let regions = scene.regions.as_mut().unwrap();
+    // Far from the origin the middle of a region is not exact.
+    (regions.distance, regions.corner) = (0.0, [99_000.1, 0.0]);
+    let game = Walk(|world| {
+        hero(world).position.x = 99_005.0 + 10.0 * ((world.tick() / 3) % 7) as f32;
+    });
+    let mut simulation = Simulation::new(&game, &scene);
+    for tick in 0..60 {
+        step(&mut simulation, 1);
+        let world = simulation.world();
+        let regions = world.regions().filter(|name| name.ends_with("_0")).count();
+        let ids: Vec<_> = world.bodies.keys().collect();
+        assert_eq!(ids.len(), 1 + 3 * regions, "tick {tick}: {ids:?}");
+        let is_away = |id: &&str| world.body_away(id).is_some();
+        assert_eq!(["0_0.right", "3_0.left"].iter().filter(|id| is_away(id)).count(), 0);
+    }
+}
+
+#[test]
+fn a_save_made_where_no_region_is_keeps_when_the_level_started() {
+    let mut scene = scene(false);
+    scene.entities[0].position[0] = -900.0;
+    let region = json!({"format": 1, "entities": [{"id": "puff", "position": [0, 0, 0],
+        "size": [1, 1, 1], "color": [1, 1, 1], "smoke": {"volume": 9, "life": 5, "start": 40}}]});
+    parse_region(&region.to_string(), "road", &mut scene).unwrap();
+    let others: BTreeMap<String, Scene> = [("again".to_string(), scene.clone())].into();
+    let levels = Levels { first: &scene, others: &others };
+    let game = EnterFar;
+    let mut whole = Simulation::new(&game, levels);
+    let step = |simulation: &mut Simulation<EnterFar>| {
+        assert!(simulation.step(&Input::from(&Default::default())));
+    };
+    (0..15).for_each(|_| step(&mut whole));
+    assert_eq!(whole.world().regions().count(), 0);
+    let mut after = Simulation::resume(&game, levels, &whole.world().save().unwrap()).unwrap();
+    assert_eq!(after.world().hash().unwrap(), whole.world().hash().unwrap());
+    for _ in 0..10 {
+        step(&mut whole);
+        step(&mut after);
+    }
+    assert_eq!(whole.world().bodies["0_0.puff"].smoke.as_ref().unwrap().start, 50);
+    assert_eq!(after.world().hash().unwrap(), whole.world().hash().unwrap());
 }

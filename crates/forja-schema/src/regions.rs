@@ -6,6 +6,7 @@ use std::str::FromStr;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::physics::MAX_SOLID_TILES;
 use crate::scene::{MAX_COORDINATE, MAX_ENTITIES, check_format, check_name};
 use crate::sprites::{MAX_MAP_SIDE, check_legend, check_rows};
 use crate::unique::unique_names;
@@ -15,6 +16,11 @@ const MIN_SIDE: f32 = 1.0;
 const MAX_SIDE: f32 = 10_000.0;
 /// Furthest a region is loaded, in sides of a region. It limits how many there are at once.
 const MAX_DISTANCE: f32 = 16.0;
+/// How far beyond a region a place is still on its edge. It is more than what is lost in rounding at
+/// 100 km from the origin.
+const EDGE_METRES: f32 = 0.02;
+/// Most files of a map.
+const MAX_FILES: usize = 1_024;
 
 /// A map too large to have all of it in the game at once: a grid of squares, the regions, and only
 /// the ones near the player are there.
@@ -24,8 +30,8 @@ pub struct Regions {
     /// Metres of each side of a region.
     #[schemars(range(min = MIN_SIDE, max = MAX_SIDE))]
     pub side: f32,
-    /// A region is there while it is this many metres or less from what `around` says, measured
-    /// along each axis. Use at least what the player sees, and at most 16 times `side`.
+    /// A region comes when it is this many metres or less from what `around` says, measured along
+    /// each axis, and goes away half a `side` farther. Use at least what the player sees, and at most 16 times `side`.
     pub distance: f32,
     /// The entity of this scene that the regions follow. Without it, or once it is removed, they
     /// follow the camera: its `target` when it is orthographic, and its `position` otherwise.
@@ -39,7 +45,7 @@ pub struct Regions {
     #[serde(default)]
     pub corner: [f32; 2],
     /// The file that each character means: `{"v": "village"}` is `regions/village.json`, in a
-    /// folder beside the scene. A space and a `.` are always empty.
+    /// folder beside the scene. A space and a `.` are always empty. At most 1,024.
     #[serde(deserialize_with = "unique_names")]
     pub legend: BTreeMap<String, String>,
     /// The rows of the grid, all with the same number of characters: one for each region. A file
@@ -244,6 +250,11 @@ impl Regions {
             let message = format!("`entities` of the scene has no `{id}`");
             say("unknown_entity", "around", message, "Use the id of the player, or remove it.");
         }
+        if self.legend.len() > MAX_FILES {
+            let message = format!("{} files, the limit is {MAX_FILES}", self.legend.len());
+            say("too_many_regions", "legend", message, "Use the same file in more places.");
+            return;
+        }
         check_legend("regions.legend", self.legend.keys(), found);
         for file in self.legend.values() {
             check_name("regions.legend", file, found);
@@ -262,6 +273,18 @@ impl Grid {
             RegionPlane::Ground => [x, 0.0, (other + along(cell.row)) as f32],
             RegionPlane::Wall => [x, (other - along(cell.row)) as f32, 0.0],
         }
+    }
+
+    /// Whether a place is in a region, or on its edge with another.
+    pub fn is_in(&self, place: [f32; 3], cell: Cell) -> bool {
+        let half = self.side * 0.5 + EDGE_METRES;
+        let [x, y, z] = self.middle_of(cell);
+        let is_near = |from: f32, to: f32| (from - to).abs() <= half;
+        is_near(place[0], x)
+            && match self.plane {
+                RegionPlane::Ground => is_near(place[2], z),
+                RegionPlane::Wall => is_near(place[1], y),
+            }
     }
 
     /// The region where a place is, or the nearest one when it is outside the grid.
@@ -314,7 +337,7 @@ impl Scene {
         }
     }
 
-    /// The names of the files that [`add_region`](Self::add_region) has to be given.
+    /// The names of the files that [`parse_region`](crate::parse_region) has to be given.
     pub fn region_files(&self) -> Vec<String> {
         let files = self.regions.iter().flat_map(|regions| regions.legend.values().cloned());
         files.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
@@ -329,9 +352,8 @@ impl Scene {
         let mut found = Vec::new();
         check_format(region.format, &mut found);
         let Some(mut regions) = self.regions.take() else { return Ok(()) };
-        // The checks of a scene are those of a region when its entities are the only ones.
         let own = std::mem::replace(&mut self.entities, region.entities);
-        found.extend(self.validate());
+        self.check_entities(&mut found);
         let half = regions.side * 0.5;
         for (index, entity) in self.entities.iter().enumerate() {
             let [x, y, z] = entity.position;
@@ -353,20 +375,40 @@ impl Scene {
         if found.is_empty() { Ok(()) } else { Err(found) }
     }
 
-    /// Whether too many entities may be there at once, now that every region is read.
+    /// Whether too many entities, or tiles that collide, may be there at once, now that every region
+    /// is read.
     pub fn check_crowds(&self) -> Option<Diagnostic> {
-        let regions = self.regions.as_ref()?;
-        let (most, cell) = regions.most_near(|entities| entities.len() as u64);
-        let all = most.saturating_add(self.entities.len() as u64);
-        (all > MAX_ENTITIES as u64).then(|| {
+        self.check_crowd("too_many_entities", "entities", MAX_ENTITIES, <[Entity]>::len).or_else(
+            || {
+                let tiles = |entities: &[Entity]| self.solid_tiles(entities);
+                self.check_crowd(
+                    "too_many_solid_tiles",
+                    "tiles that collide",
+                    MAX_SOLID_TILES,
+                    tiles,
+                )
+            },
+        )
+    }
+
+    fn check_crowd(
+        &self,
+        code: &'static str,
+        what: &str,
+        limit: usize,
+        count: impl Fn(&[Entity]) -> usize,
+    ) -> Option<Diagnostic> {
+        let (most, cell) = self.regions.as_ref()?.most_near(|entities| count(entities) as u64);
+        let all = most.saturating_add(count(&self.entities) as u64);
+        (all > limit as u64).then(|| {
             Diagnostic::new(
-                "too_many_entities",
+                code,
                 "regions.distance",
                 format!(
-                    "{all} entities may be there when the player is in the region {cell}; the limit \
-                     is {MAX_ENTITIES}"
+                    "{all} {what} may be there when the player is in the region {cell}; the limit \
+                     is {limit}"
                 ),
-                "Use a smaller `distance`, or fewer entities in the regions around that one.",
+                "Use a smaller `distance`, or fewer in the regions around that one.",
             )
         })
     }
@@ -413,6 +455,9 @@ mod tests {
 
     #[test]
     fn says_where_each_mistake_of_the_regions_is() {
+        let many: BTreeMap<String, String> = (0x4e00..0x4e00 + 1_025)
+            .map(|code| (char::from_u32(code).unwrap().to_string(), format!("f{code}")))
+            .collect();
         let cases = [
             ("side", json!(0.5), "bad_region_side", "side"),
             ("distance", json!(1601), "bad_region_distance", "distance"),
@@ -421,6 +466,7 @@ mod tests {
             ("corner", json!([99_700, 0]), "out_of_range", "corner"),
             ("legend", json!({"v": "../village", "f": "forest"}), "bad_name", "legend"),
             ("legend", json!({"v": "village", "f": "forest", ".": "sea"}), "bad_legend", "legend"),
+            ("legend", json!(many), "too_many_regions", "legend"),
             ("rows", json!(["ffv.", "vv"]), "uneven_rows", "rows[1]"),
             ("rows", json!(["ffx."]), "unknown_tile", "rows[0]"),
             ("rows", json!([]), "bad_map_size", "rows"),
@@ -502,6 +548,28 @@ mod tests {
         assert!(found.message.starts_with("10001 entities"), "with the hero: {}", found.message);
         scene.entities.clear();
         assert_eq!(scene.check_crowds(), None, "the forest is too far to be there too");
+    }
+
+    #[test]
+    fn counts_the_tiles_that_collide_in_all_the_regions_that_are_there_at_once() {
+        let mut scene = scene(|_| ()).unwrap();
+        let whole = json!({"image": "a.png", "cell": [8, 8], "animations": {"a": {"cells": [0]}}});
+        scene.sheets = serde_json::from_value(json!({"s": whole})).unwrap();
+        scene.maps = serde_json::from_value(json!({"m": {"sheet": "s", "legend": {"#": "a"},
+            "rows": vec!["#".repeat(1_000); 400]}}))
+        .unwrap();
+        scene.physics = serde_json::from_value(json!({"space": "3d"})).unwrap();
+        let ground = |motion: Value| {
+            json!({"format": 1, "entities": [{"id": "ground", "position": [0, 0, 0],
+                "size": [100, 100, 1], "color": [1, 1, 1], "map": "m", "physics": motion}]})
+            .to_string()
+        };
+        parse_region(&ground(json!({"motion": "fixed"})), "village", &mut scene).unwrap();
+        let found = scene.check_crowds().map(|it| (it.code, it.message)).unwrap();
+        assert_eq!(found.0, "too_many_solid_tiles");
+        assert!(found.1.starts_with("1200000 tiles that collide"), "{}", found.1);
+        parse_region(&ground(json!(null)), "village", &mut scene).unwrap();
+        assert_eq!(scene.check_crowds(), None);
     }
 
     #[test]

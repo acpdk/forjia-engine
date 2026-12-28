@@ -3,12 +3,12 @@ use std::path::Path;
 
 use forja_core::{Game, Levels};
 use forja_render::Art;
-use forja_schema::{InputLog, MAX_LEVELS, Scene, parse_region};
+use forja_schema::{InputLog, MAX_LEVELS, Scene, parse_region, parse_scene};
 use serde_json::Value;
 
 use crate::art::load_art;
 use crate::envelope::Envelope;
-use crate::files::{read_text, scene_of};
+use crate::files::{check_rules, read_text};
 
 /// Most bytes of all the levels of a game but the first, and of the regions of all: they are in memory
 /// during the whole game.
@@ -23,9 +23,8 @@ pub(crate) struct LevelFiles {
 
 impl LevelFiles {
     pub(crate) fn read<G: Game>(game: &G, path: &str) -> Result<Self, Envelope> {
-        let mut first = scene_of(game, path, &read_text(path)?)?;
         let mut bytes = 0_usize;
-        read_regions(path, &mut first, &mut bytes)?;
+        let first = read_scene(game, path, &read_text(path)?, &mut bytes)?;
         let mut missing: BTreeSet<String> = first.levels.clone();
         let mut read = Self { path: path.to_string(), first, others: BTreeMap::new() };
         while let Some(level) = missing.pop_first() {
@@ -35,8 +34,7 @@ impl LevelFiles {
             if read.others.len() >= MAX_LEVELS || bytes > MAX_BYTES {
                 return Err(too_much(path));
             }
-            let mut scene = scene_of(game, &file, &text)?;
-            read_regions(&file, &mut scene, &mut bytes)?;
+            let scene = read_scene(game, &file, &text, &mut bytes)?;
             let new =
                 scene.levels.iter().filter(|it| **it != level && !read.others.contains_key(*it));
             missing.extend(new.cloned());
@@ -110,6 +108,19 @@ impl LevelFiles {
 /// The file of a region of the scene at `path`.
 fn region_path(path: &str, name: &str) -> String {
     Path::new(path).with_file_name("regions").join(format!("{name}.json")).display().to_string()
+}
+
+/// The scene that `text`, read from `path`, says, with its regions. It adds their size to `bytes`.
+fn read_scene<G: Game>(
+    game: &G,
+    path: &str,
+    text: &str,
+    bytes: &mut usize,
+) -> Result<Scene, Envelope> {
+    let mut scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
+    read_regions(path, &mut scene, bytes)?;
+    check_rules(game, path, &scene)?;
+    Ok(scene)
 }
 
 /// Reads the files of the regions of the scene at `path`, and adds their size to `bytes`.

@@ -53,7 +53,7 @@ impl RegionState {
 
     /// A game without regions has the hash that it had before there were any.
     pub(crate) fn is_empty(&self) -> bool {
-        self.here.is_empty() && self.away.is_empty()
+        self.start == 0 && self.here.is_empty() && self.away.is_empty()
     }
 
     pub(crate) fn here(&self) -> impl Iterator<Item = String> {
@@ -83,8 +83,13 @@ impl RegionState {
                 rows.flat_map(move |row| columns.clone().map(move |column| Cell { column, row }))
             })
         };
-        let kept: BTreeSet<Cell> = cells(regions.distance_away()).collect();
-        let far: Vec<Cell> = self.here.difference(&kept).copied().collect();
+        let kept = grid.near(place, regions.distance_away());
+        let is_far = |cell: &&Cell| {
+            !kept.as_ref().is_some_and(|(columns, rows)| {
+                columns.contains(&cell.column) && rows.contains(&cell.row)
+            })
+        };
+        let far: Vec<Cell> = self.here.iter().filter(is_far).copied().collect();
         for cell in far {
             self.here.remove(&cell);
             self.put_away(regions, cell, bodies);
@@ -146,7 +151,7 @@ impl RegionState {
     fn put_away(&mut self, regions: &Regions, cell: Cell, bodies: &mut BTreeMap<String, Body>) {
         let (grid, mut left) = (regions.grid(), Left::default());
         for (id, original) in self.in_file(regions, cell) {
-            let is_here = |body: &Body| grid.cell_at(body.position.to_array()) == cell;
+            let is_here = |body: &Body| grid.is_in(body.position.to_array(), cell);
             match bodies.get(&id) {
                 Some(body) if is_here(body) => {
                     if let Some(body) = bodies.remove(&id).filter(|body| !is_as(body, &original)) {
@@ -163,9 +168,20 @@ impl RegionState {
 
     /// Entities of regions that are where no region is there now, wherever they came from.
     fn put_away_strays(&mut self, grid: &Grid, bodies: &mut BTreeMap<String, Body>) {
+        // The bodies of a region follow one another, and most of them are in it.
+        let mut last = None;
         let is_stray = |(id, body): (&String, &Body)| {
-            let cell = grid.cell_at(body.position.to_array());
-            (id.contains(SEPARATOR) && !self.here.contains(&cell)).then(|| (id.clone(), cell))
+            let place = body.position.to_array();
+            let cell = grid.cell_at(place);
+            if last == Some(cell) || !id.contains(SEPARATOR) {
+                return None;
+            }
+            if self.here.contains(&cell) {
+                last = Some(cell);
+                return None;
+            }
+            let owner = home_of(id).filter(|home| grid.is_in(place, *home)).unwrap_or(cell);
+            (!self.here.contains(&owner)).then(|| (id.clone(), owner))
         };
         let strays: Vec<(String, Cell)> = bodies.iter().filter_map(is_stray).collect();
         for (id, cell) in strays {
@@ -174,6 +190,11 @@ impl RegionState {
             }
         }
     }
+}
+
+/// The region that the id of an entity says.
+fn home_of(id: &str) -> Option<Cell> {
+    id.split_once(SEPARATOR)?.0.parse().ok()
 }
 
 /// Whether a body is as its file says. What only fell into place counts as such: otherwise every pile

@@ -137,7 +137,6 @@ fn are_within(values: &[f32], least: f32, most: f32) -> bool {
 }
 
 impl Scene {
-    /// Checks the effects and what names them.
     pub(crate) fn check_effects(&self, found: &mut Vec<Diagnostic>) {
         if self.effects.len() > MAX_EFFECTS {
             found.push(Diagnostic::new(
@@ -152,6 +151,9 @@ impl Scene {
             check_name("effects", name, found);
             effect.validate(&format!("effects.{name}"), found);
         }
+    }
+
+    pub(crate) fn check_emitters(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().take(MAX_ENTITIES).enumerate() {
             let Some(emitter) = &entity.emitter else { continue };
             if !self.effects.contains_key(&emitter.effect) {

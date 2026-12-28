@@ -443,27 +443,30 @@ from its middle, and may be in many places:
 - During the game the entity has the name of its region before its id: `3_1.tree` is in column 3 and
   row 1, from 0. `world.bodies` and `ids_with_tag` only have those of the regions that are there, and
   `world.regions()` says which ones are. To count all the coins of a map, count them in the state.
-- A region is there while it is `distance` metres or less from the entity `around`, or from the camera
-  without it. Those nearer than half of it come in the same tick, before anything moves, so who
-  appears in another place finds the floor. The others come one in each tick.
-- A region comes back as it was left: what was moved, changed or removed stays so. Time does not pass
-  in it meanwhile. An entity that walks to another region belongs to that one from then on, and is
+- A region comes when it is `distance` metres or less from the entity `around`, or from the camera
+  without it, and goes away half a `side` farther. Those nearer than half of `distance` come in the same
+  tick, before anything moves, so who appears in another place finds the floor. The others come one in
+  each tick.
+- A region comes back as it was left: what was moved, changed or removed stays so. Nothing moves in it
+  meanwhile, but what counts from a tick goes on: smoke that lasts 10 seconds has ended if the player
+  comes back later. An entity that walks to another region belongs to that one from then on, and is
   never there twice. What fell into place by less than 5 cm counts as not moved.
 - An entity that the rules add stays forever, unless its id has a `.`, such as `3_1.arrow_7`: then it
-  goes away and comes back with the region where it is.
+  goes away and comes back with the region where it is. Give it an id that was never used, because one
+  that is away has its id too: `world.body_away("3_1.arrow_7")` says whether there is one.
 - Put the floor of each region in its own file. What rests on the floor of the next region falls when
   that one goes away.
 - `"plane": "wall"` is for a 2D level seen from the side: columns go along x and rows go down along y.
-- `check` reads every region and says the most entities that may be there at once; `schema region`
-  explains the file, and answers of `run` have the `regions` that are there. Repeating, saved games and
-  levels work as in any other game.
+- `check` reads every region of every level and says the most entities that may be there at once.
+  `schema region` explains the file, and answers of `run` have the `regions` that are there. Repeating,
+  saved games and levels work as in any other game.
 - The camera sees 1,000 metres at most. With a `fog` whose `visibility` is less than `distance`, nobody
   sees a region appear. Give the `ground` of the `sky` the colour of its `horizon`, because it is seen
   where the map ends.
 - Places are exact to 4 mm at 50 km from the origin and to 1 mm at 10 km. Put the origin in the middle of
   the map with `corner`.
 - Limits: 1,024 x 1,024 regions of 1 to 10,000 metres a side, a `distance` of 16 sides, 100 km from the
-  origin, and 10,000 entities there at once. The files count in the 64 MiB of the levels.
+  origin, 1,024 files, and 10,000 entities there at once. The files count in the 64 MiB of the levels.
 
 ## Menus
 

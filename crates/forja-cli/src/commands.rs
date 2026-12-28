@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -243,7 +244,9 @@ fn check<G: Game>(
     let models = describe_models(&art.models);
     let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
         "levels": levels.names().collect::<Vec<_>>(),
-        "regions": levels.first.regions.as_ref().map(describe_regions) });
+        "regions": levels.scenes().filter_map(|(file, scene)| {
+            Some((file, describe_regions(scene.regions.as_ref()?)))
+        }).collect::<BTreeMap<_, _>>() });
     let envelope = Envelope::success("No mistakes found", data);
     let uneven = levels.scenes().flat_map(|(file, scene)| {
         uneven_images(scene).into_iter().map(move |warning| format!("{file}: {warning}"))
@@ -424,22 +427,22 @@ mod tests {
 
     #[test]
     fn a_picture_is_the_same_however_far_from_the_origin() {
-        let picture = |x: f32, z: f32| {
+        let picture = |x: f32, y: f32, z: f32| {
             let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0.2],
-                "camera": {"position": [x + 3.0, 4, z + 9.0], "target": [x, 0, z],
+                "camera": {"position": [x + 3.0, y + 4.0, z + 9.0], "target": [x, y, z],
                            "projection": {"kind": "perspective", "fov_degrees": 50}},
                 "sun": {"direction": [0.6, 0.7, 0.35], "color": [1, 1, 1], "ambient": [0.2, 0.2, 0.2]},
                 "entities": [
-                    {"id": "floor", "position": [x, -1, z], "size": [20, 1, 20], "color": [1, 1, 1]},
-                    {"id": "ball", "position": [x, 0.5, z], "size": [2, 2, 2], "color": [1, 0, 0],
+                    {"id": "floor", "position": [x, y - 1.0, z], "size": [20, 1, 20], "color": [1, 1, 1]},
+                    {"id": "ball", "position": [x, y + 0.5, z], "size": [2, 2, 2], "color": [1, 0, 0],
                      "shape": "ball"}]});
             let options = ["capture", "--width", "64", "--height", "64", "--tick", "1"];
             answer(&Overflowing, &scene.to_string(), &[], &options).picture
         };
-        let near = picture(0.0, 0.0);
+        let near = picture(0.0, 0.0, 0.0);
         assert!(!near.is_empty());
-        for (x, z) in [(90_112.0, 0.0), (-40_960.0, 81_920.0)] {
-            assert!(picture(x, z) == near, "{x} {z}");
+        for (x, y, z) in [(90_112.0, -61_440.0, 0.0), (-40_960.0, 90_112.0, 81_920.0)] {
+            assert!(picture(x, y, z) == near, "{x} {y} {z}");
         }
     }
 
@@ -452,8 +455,10 @@ mod tests {
         type Axis = ();
         const ACTIONS: &'static [(&'static str, ())] = &[];
 
-        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
-            Vec::new()
+        fn check_scene(&self, scene: &Scene) -> Vec<Diagnostic> {
+            let has_box = scene.all_entities().any(|(_, entity)| entity.id == "box");
+            let missing = Diagnostic::new("no_box", "entities", "there is no box", "Add it.");
+            if has_box { Vec::new() } else { vec![missing] }
         }
         fn start(&self, _: &Scene) {}
         fn step(&self, world: &mut World<()>, _: &Input<Self>) {
@@ -486,7 +491,9 @@ mod tests {
         let found = answer(&Rail, &scene, &files, &["check"]).json;
         let regions = json!({"columns": 11, "rows": 1, "files": {"red": 1},
             "most_entities_at_once": 1, "most_entities_around": "0_0"});
-        assert_eq!(found["data"]["regions"], regions, "{found}");
+        let by_scene = found["data"]["regions"].as_object().unwrap();
+        assert!(by_scene.keys().all(|file| file.ends_with(".json")), "{found}");
+        assert_eq!(by_scene.values().collect::<Vec<_>>(), [&regions], "{found}");
 
         let ask = ["run", "--entity", "0_0.box", "--entity", "10_0.box"];
         let found = answer(&Rail, &scene, &files, &ask).json;

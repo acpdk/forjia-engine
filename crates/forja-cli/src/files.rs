@@ -12,17 +12,16 @@ use forja_platform::ControlMap;
 use forja_render::Image;
 use forja_schema::{
     Bindings, Diagnostic, InputLog, MAX_FILE_BYTES, SOUND_RATE, Scene, limit, parse_bindings,
-    parse_input_log, parse_scene, parse_sounds,
+    parse_input_log, parse_sounds,
 };
 use serde_json::Value;
 
 use crate::art::find_missing;
 use crate::envelope::Envelope;
 
-/// The scene that `text`, read from `path`, says.
-pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scene, Envelope> {
-    let scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
-    let mut missing = game.check_scene(&scene);
+/// Whether the scene at `path`, with its regions, has what the rules need.
+pub(crate) fn check_rules<G: Game>(game: &G, path: &str, scene: &Scene) -> Result<(), Envelope> {
+    let mut missing = game.check_scene(scene);
     if !scene.menus.is_empty() && G::MENU_CONTROLS.is_none() {
         missing.push(Diagnostic::new(
             "menus_without_controls",
@@ -31,7 +30,7 @@ pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scen
             "Set `Game::MENU_CONTROLS`, or remove the menus.",
         ));
     }
-    if missing.is_empty() { Ok(scene) } else { Err(Envelope::bad_file(path, &missing)) }
+    if missing.is_empty() { Ok(()) } else { Err(Envelope::bad_file(path, &missing)) }
 }
 
 pub(crate) fn read_inputs<G: Game>(path: &str) -> Result<InputLog, Envelope> {

@@ -233,7 +233,8 @@ impl<S: Serialize> World<S> {
         let before = std::mem::replace(&mut self.bodies, bodies);
         let start = self.tick.saturating_add(1);
         self.bodies.values_mut().for_each(|body| body.start_at(start));
-        self.regions = RegionState::starting_at(start);
+        let state = |_| RegionState::starting_at(start);
+        self.regions = scene.regions.as_ref().map(state).unwrap_or_default();
         self.follow_regions(scene, true);
         before
     }
@@ -331,6 +332,9 @@ impl<S: Serialize> World<S> {
 
     /// Names of the regions of the map that are there now, such as `3_5` for column 3 and row 5. Their
     /// entities are in `bodies` with the name before their id, such as `3_5.door`.
+    ///
+    /// An entity that the rules add with such an id goes away and comes back as the others, so its id
+    /// has to be new in the whole game: look for it in [`body_away`](Self::body_away) too.
     pub fn regions(&self) -> impl Iterator<Item = String> {
         self.regions.here()
     }

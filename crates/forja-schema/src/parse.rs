@@ -21,7 +21,7 @@ pub fn parse_scene(text: &str) -> Result<Scene, Vec<Diagnostic>> {
 /// # Errors
 /// As [`parse_scene`].
 pub fn parse_region(text: &str, name: &str, scene: &mut Scene) -> Result<(), Vec<Diagnostic>> {
-    let region = parse(text, "region")?;
+    let region = parse(text, &as_in_schema("region"))?;
     scene.add_region(name, region).map_err(|mut found| {
         limit(&mut found);
         found
@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(codes(&two)[1], ("unknown_map", format!("{entity}.map")));
         let sheet = good["sheets"]["a"].clone();
         good["sheets"] = (0..=MAX_SHEETS).map(|index| (index.to_string(), sheet.clone())).collect();
-        assert_eq!(codes(&good), [("too_many_sheets_or_maps", "sheets".to_string())]);
+        assert_eq!(codes(&good)[0], ("too_many_sheets_or_maps", "sheets".to_string()));
     }
 
     #[test]

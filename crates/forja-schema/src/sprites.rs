@@ -363,6 +363,9 @@ impl Scene {
             check_name("maps", name, found);
             map.validate(&format!("maps.{name}"), &self.sheets, found);
         }
+    }
+
+    pub(crate) fn check_sprites_of_entities(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().enumerate() {
             let path = format!("entities[{index}]");
             let looks = [entity.model.is_some(), entity.sprite.is_some(), entity.map.is_some()];

@@ -141,6 +141,9 @@ impl Scene {
             check_name("texts", name, found);
             text.validate(&format!("texts.{name}"), &self.fonts, found);
         }
+    }
+
+    pub(crate) fn check_labels(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().enumerate() {
             if let Some(label) = &entity.label {
                 label.validate(&format!("entities[{index}].label"), &self.fonts, found);

@@ -5,7 +5,7 @@ use forja_render::{
     Frame, Item, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
     PlacedSmoke, PlacedSprite, RenderError,
 };
-use forja_schema::{Forces, Regions, SoundLoop};
+use forja_schema::{Fog, Forces, Regions, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -100,16 +100,16 @@ pub(crate) fn describe_regions(regions: &Regions) -> Value {
 
 /// The middle of the picture, from which its places are measured: a multiple of [`ORIGIN_METRES`]
 /// near the camera, and 0 around the origin of the level.
-fn origin_of([x, _, z]: [f32; 3]) -> Vec3 {
+fn origin_of([x, y, z]: [f32; 3], fog: Option<&Fog>) -> Vec3 {
     let nearest = |at: f32| (at / ORIGIN_METRES).round() * ORIGIN_METRES;
-    // The height stays, because a fog depends on it.
-    Vec3::new(nearest(x), 0.0, nearest(z))
+    let has_heights = fog.is_some_and(|fog| fog.height.is_some());
+    Vec3::new(nearest(x), if has_heights { 0.0 } else { nearest(y) }, nearest(z))
 }
 
 /// What the camera sees now.
 pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let mut camera = world.camera.clone();
-    let origin = origin_of(camera.position);
+    let origin = origin_of(camera.position, world.fog.as_ref());
     for place in [&mut camera.position, &mut camera.target] {
         *place = (Vec3::from(*place) - origin).into();
     }
