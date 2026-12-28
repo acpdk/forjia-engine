@@ -23,14 +23,17 @@ from phones import ROOT, problem_of
 GAME = "engine.forja.minimal"
 FINGERS = "engine.forja.fingers"
 OLDEST_IOS = "15.0"
-# Where the engine draws the knob of the stick at its right end, and the ground above the stick, in
+# Where only the knob of the stick at its right end is drawn, and the ground above the stick, in
 # shares of the width of the screen from its lower left corner. The home screen and the one that iOS
 # shows while a game starts are not light in one and dark in the other.
-KNOB = (0.3 + 0.19, 0.3)
+KNOB = (0.3 + 0.24, 0.3)
 GROUND = (0.3, 0.3 + 0.27)
 # The line at the bottom of an iPhone, in shares of the width.
 BOTTOM_MARGIN = 34 / 393
 LIGHT = 150
+ENOUGH_PICTURES = 2
+# The file that tells the finger to leave the game.
+SEEN = "seen"
 SECONDS_TO_PLAY = 600
 
 
@@ -107,6 +110,7 @@ def make_fingers(package, folder):
         "ProductModuleName": "Fingers",
         "SystemAttachmentLifetime": "deleteOnSuccess",
         "TestingEnvironmentVariables": {
+            "SEEN": str(folder / SEEN),
             "DYLD_FRAMEWORK_PATH": f"{places}/Library/Frameworks:{places}/Library/PrivateFrameworks",
             "DYLD_LIBRARY_PATH": f"{places}/usr/lib",
         },
@@ -182,6 +186,8 @@ def watch(fingers, phone, folder):
         shoot(screen, step, folder)  # TRY
         if step in drawn and screen.shows_stick():
             drawn[step].add(hash(screen.middle()))
+        if len(drawn["ready"]) >= ENOUGH_PICTURES:
+            (folder / SEEN).touch()
     return {step: len(pictures) for step, pictures in drawn.items()}
 
 
@@ -202,7 +208,7 @@ def play(phone, package, folder):
         text = answer.read_text().partition("\n")[2]
         print(text, drawn)
         problem = problem_of(json.loads(text) if text else None)
-        if not problem and min(drawn.values()) < 2:
+        if not problem and min(drawn.values()) < ENOUGH_PICTURES:
             problem = "the game and its stick were not seen under the finger"
         return problem
     finally:
@@ -220,7 +226,7 @@ N = iter(range(999))  # TRY
 def shoot(screen, step, folder):  # TRY
     if keep := __import__("os").environ.get("FORJA_KEEP"):  # TRY
         Path(keep).mkdir(exist_ok=True)  # TRY
-        run("sips", "-Z", "900", "-s", "format", "jpeg", folder / "screen.bmp", "--out", f"{keep}/{next(N):03}-{step}-{screen.shows_stick()}.jpg")  # TRY
+        subprocess.Popen(["sips", "-Z", "900", "-s", "format", "jpeg", shutil.copy(folder / "screen.bmp", f"{folder}/{(n := next(N))}.bmp"), "--out", f"{keep}/{n:03}-{step}-{screen.shows_stick()}.jpg"])  # TRY
 
 
 def main():

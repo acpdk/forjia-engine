@@ -7,14 +7,16 @@ final class Fingers: XCTestCase {
     /// screen does, and a finger placed through it lands on whatever is in front.
     let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     let game = XCUIApplication(bundleIdentifier: "engine.forja.minimal")
+    /// `scripts/play_ios.py` makes this file once it has seen the game under the finger.
+    let seen = ProcessInfo.processInfo.environment["SEEN"]!
     /// The part of the screen under the stick that the line at the bottom of an iPhone takes.
     let bottomMargin = 34.0
 
     func testPlay() {
         say("ready")
         XCTAssert(game.wait(for: .runningForeground, timeout: 300), "the game did not start")
-        // The game misses a finger that lands before its window is ready, so it lands again.
-        for _ in 0..<4 {
+        // It takes a while to open its window, and misses a finger that lands before.
+        for _ in 0..<60 where !FileManager.default.fileExists(atPath: seen) {
             pushRight()
         }
         say("left")
@@ -22,7 +24,7 @@ final class Fingers: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         game.activate()
         say("returned")
-        for _ in 0..<40 where game.state == .runningForeground {
+        for _ in 0..<60 where game.state != .notRunning {
             pushRight()
         }
         say("finished")
