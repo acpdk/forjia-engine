@@ -14,9 +14,11 @@ import os
 import plistlib
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
-from phones import ROOT, built_program, copy_game, run
+from phones import ROOT, built_program, copy_game, run, source_of
 
 SDKS = {"aarch64-apple-ios": "iphoneos", "aarch64-apple-ios-sim": "iphonesimulator"}
 CLANG_LIBRARIES = {
@@ -25,6 +27,7 @@ CLANG_LIBRARIES = {
 }
 PLATFORMS = {"iphoneos": "iPhoneOS", "iphonesimulator": "iPhoneSimulator"}
 OLDEST_IOS = "15.0"
+PROBE_ALLOWED = "!is_virtual && !tier1_mac"
 IPHONE, IPAD = 1, 2
 
 
@@ -38,7 +41,25 @@ def build_program(game, target):
     # Rust leaves out the library of clang that says which iOS is running, and SDL asks it.
     resources = run("xcrun", "clang", "--print-resource-dir", stdout=subprocess.PIPE, text=True).stdout
     library = Path(resources.strip(), "lib/darwin", CLANG_LIBRARIES[target])
-    return built_program(game, target, [library], environment)
+    if SDKS[target] == "iphoneos":
+        return built_program(game, target, [library], environment)
+    with tempfile.TemporaryDirectory() as folder:
+        return built_program(game, target, [library], environment, for_simulator(Path(folder)))
+
+
+def for_simulator(folder):
+    """wgpu 31.0.1 asks a simulated iPhone for something that ends the program (E93), so there it is
+    built from a copy that does not, with its own list of versions."""
+    graphics = folder / "wgpu-hal"
+    shutil.copytree(source_of("wgpu-hal"), graphics)
+    adapter = graphics / "src/metal/adapter.rs"
+    code = adapter.read_text()
+    if code.count(PROBE_ALLOWED) != 1:
+        sys.exit("wgpu-hal changed: if it no longer needs `for_simulator`, remove it, and E93")
+    adapter.write_text(code.replace(PROBE_ALLOWED, PROBE_ALLOWED + ' && !cfg!(target_abi = "sim")'))
+    shutil.copy(ROOT / "Cargo.lock", folder)
+    settings = {"patch.crates-io.wgpu-hal.path": graphics, "resolver.lockfile-path": folder / "Cargo.lock"}
+    return [part for name, value in settings.items() for part in ("--config", f'{name}="{value}"')]
 
 
 def description(options):

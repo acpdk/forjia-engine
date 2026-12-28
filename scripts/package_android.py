@@ -11,7 +11,6 @@ target.
 """
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -19,7 +18,7 @@ import tempfile
 import xml.sax.saxutils
 from pathlib import Path
 
-from phones import ROOT, built_program, copy_game, run
+from phones import ROOT, built_program, copy_game, run, source_of
 
 ABIS = {"aarch64-linux-android": "arm64-v8a", "x86_64-linux-android": "x86_64"}
 # Android 9, the first with Vulkan 1.1. The manifest leaves out the devices without it.
@@ -50,10 +49,7 @@ def build_library(game, target):
 
 def sdl_java():
     """SDL's own Java code, of the same version that is linked."""
-    metadata = run("cargo", "metadata", "--format-version=1", "--locked", stdout=subprocess.PIPE)
-    packages = json.loads(metadata.stdout)["packages"]
-    manifest = next(Path(it["manifest_path"]) for it in packages if it["name"] == "sdl3-src")
-    return manifest.parent / "SDL/android-project/app/src/main/java"
+    return source_of("sdl3-src") / "SDL/android-project/app/src/main/java"
 
 
 def package(options, library, folder):

@@ -37,7 +37,10 @@ SECONDS_TO_PLAY = 600
 # A simulated iPhone that has just started answers slowly.
 def run(*command, limit=600, **options):
     command = [str(part) for part in command]
-    return subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=limit, **options).stdout
+    done = subprocess.run(command, capture_output=True, timeout=limit, **options)
+    if done.returncode:
+        raise RuntimeError(f"{' '.join(command)}: {done.stdout} {done.stderr}")
+    return done.stdout
 
 
 def simctl(*command, **options):
@@ -195,7 +198,8 @@ def play(phone, package, folder):
             command = ["xcrun", "simctl", "launch", "--console", phone, GAME]
             game = subprocess.Popen(command, stdout=output, stderr=error_output)
         drawn = watch(fingers, phone, folder)
-        text = answer.read_text()
+        # `simctl` writes a line before what the game does.
+        text = answer.read_text().partition("\n")[2]
         print(text, drawn)
         problem = problem_of(json.loads(text) if text else None)
         if not problem and min(drawn.values()) < 2:

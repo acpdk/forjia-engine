@@ -13,13 +13,22 @@ def run(*command, **options):
     return subprocess.run([str(part) for part in command], check=True, cwd=ROOT, **options)
 
 
-def built_program(game, target, link_arguments, environment):
-    """Builds the final version of `game` for `target`, and says where it is."""
-    command = ["cargo", "rustc", "-p", game, "--bin", game, "--target", target, "--release", "--locked"]
+def built_program(game, target, link_arguments, environment, settings=()):
+    """Builds the final version of `game` for `target`, and says where it is. `settings`
+    are options of Cargo that change what it is made of."""
+    command = ["cargo", "rustc", "-p", game, "--bin", game, "--target", target, "--release"]
+    command += settings or ["--locked"]
     built = run(*command, "--message-format=json-render-diagnostics", "--",
                 *(f"-Clink-arg={it}" for it in link_arguments), env=environment, stdout=subprocess.PIPE)
     programs = [json.loads(line).get("executable") for line in built.stdout.splitlines()]
     return Path([program for program in programs if program][-1])
+
+
+def source_of(crate):
+    """The folder with the code of a dependency, of the version in use."""
+    metadata = run("cargo", "metadata", "--format-version=1", "--locked", stdout=subprocess.PIPE)
+    packages = json.loads(metadata.stdout)["packages"]
+    return next(Path(it["manifest_path"]).parent for it in packages if it["name"] == crate)
 
 
 def copy_game(game, arguments, folder):
