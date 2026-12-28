@@ -84,6 +84,18 @@ def window_in_front():
     return " ".join(line.strip() for line in windows.splitlines() if "mCurrentFocus" in line)
 
 
+def close_messages():
+    """Closes what stopped answering before messages were hidden: its message stays until then.
+    Android starts the bars of the system again, and refuses to stop them in any other way."""
+    for _ in range(SECONDS_TO_CLOSE):
+        found = re.search(r"Not Responding: ([\w.]+)", window_in_front())
+        if not found:
+            return
+        adb("shell", "am", "crash", found[1])
+        time.sleep(1)
+    sys.exit(f"a message about {found[1]} covers the screen")
+
+
 def problem_seen(drawn_after, knobs_drawn):
     """What was wrong on the screen, or nothing."""
     # The launcher shows for a moment before the game is gone, so one change proves nothing.
@@ -103,10 +115,8 @@ def main():
     # On a slow computer the bars of the system may not answer in time, and a message about it would
     # cover the game. Without messages Android closes what does not answer, the game included.
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
-    # A message from before that stays until what it is about ends. Android starts it again.
-    if "Not Responding" in window_in_front():
-        adb("shell", "am", "force-stop", "com.android.systemui")
     adb("install", "-r", sys.argv[1])
+    close_messages()
     adb("logcat", "-c")
     # A processor draws here, and with fewer pixels it has time left for the finger.
     adb("shell", "wm", "size", SCREEN)
