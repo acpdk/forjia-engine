@@ -9,8 +9,9 @@ use serde_json::{Map, json};
 use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::levels::LevelFiles;
+use crate::pace::PICTURES_PER_SECOND;
 use crate::report::{frame_of, render_failure};
-use crate::times::{Clock, PICTURES_PER_SECOND, Spread, milliseconds};
+use crate::times::{Clock, Spread, milliseconds};
 
 /// Pictures that are drawn before measuring, while the driver prepares its shaders.
 const WARM_UP: u32 = 5;
