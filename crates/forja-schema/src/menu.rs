@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::scene::{check_color, check_name};
-use crate::text::{check_letters, check_size};
+use crate::text::{MAX_LETTERS, MAX_SHARE, check_length, check_size, check_style};
 use crate::{Diagnostic, Scene, TextPlace};
 
 /// Most menus of one scene.
@@ -25,10 +25,10 @@ pub struct Menu {
     pub place: TextPlace,
     /// Distance from that place, as in a text.
     #[serde(default)]
-    #[schemars(inner(range(min = -2, max = 2)))]
+    #[schemars(inner(range(min = -MAX_SHARE, max = MAX_SHARE)))]
     pub offset: [f32; 2],
     /// Height of a line.
-    #[schemars(range(min = 0, max = 2))]
+    #[schemars(range(min = 0, max = MAX_SHARE))]
     pub size: f32,
     /// Its colour.
     #[serde(default = "white")]
@@ -42,8 +42,9 @@ pub struct Menu {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(inner(inner(range(min = 0, max = 1))))]
     pub outline: Option<[f32; 3]>,
-    /// What it says over the entries.
+    /// What it says over the entries, in one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_LETTERS))]
     pub title: Option<String>,
     /// What can be chosen, from the top to the bottom.
     #[schemars(length(min = 1, max = MAX_ENTRIES))]
@@ -59,7 +60,8 @@ pub struct Menu {
 pub struct MenuEntry {
     /// The name that the rules know, different in each entry of the menu.
     pub name: String,
-    /// What the player reads.
+    /// What the player reads, in one line.
+    #[schemars(length(max = MAX_LETTERS))]
     pub text: String,
 }
 
@@ -90,19 +92,18 @@ impl Menu {
     fn validate(&self, path: &str, scene: &Scene, found: &mut Vec<Diagnostic>) {
         check_color(&format!("{path}.chosen_color"), self.chosen_color, found);
         check_size(path, (self.size, self.offset), found);
-        for (index, (at, text)) in self.texts().enumerate().take(MAX_ENTRIES) {
-            // What all of them share is said once.
-            let mut mistakes = Vec::new();
-            let colors = (self.color, self.outline);
-            check_letters(path, (text, &self.font, &scene.fonts), colors, &mut mistakes);
-            for mut mistake in mistakes {
-                if mistake.code == "text_too_long" {
-                    mistake.path = format!("{path}.{at}");
-                    found.push(mistake);
-                } else if index == 0 {
-                    found.push(mistake);
-                }
+        check_style(path, (&self.font, &scene.fonts), (self.color, self.outline), found);
+        for (at, text) in self.texts().take(MAX_ENTRIES.saturating_add(1)) {
+            let at = format!("{path}.{at}");
+            if text.contains('\n') {
+                found.push(Diagnostic::new(
+                    "bad_menu",
+                    at.clone(),
+                    "it has more than one line",
+                    "Write it in one line, and what needs more in `texts`.",
+                ));
             }
+            check_length(at, text, found);
         }
         if !(1..=MAX_ENTRIES).contains(&self.entries.len()) {
             found.push(Diagnostic::new(
