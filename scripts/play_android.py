@@ -85,15 +85,14 @@ def window_in_front():
 
 
 def close_messages():
-    """Closes what stopped answering before messages were hidden: its message stays until then.
-    Android starts the bars of the system again, and refuses to stop them in any other way."""
+    """Messages from before they were hidden stay. In each, Enter closes the application that did not
+    answer, and Android starts the bars of the system again."""
     for _ in range(SECONDS_TO_CLOSE):
-        found = re.search(r"Not Responding: ([\w.]+)", window_in_front())
-        if not found:
+        if "Not Responding" not in window_in_front():
             return
-        adb("shell", "am", "crash", found[1])
+        adb("shell", "input", "keyevent", "ENTER")
         time.sleep(1)
-    sys.exit(f"a message about {found[1]} covers the screen")
+    sys.exit("a message of the system covers the screen")
 
 
 def problem_seen(drawn_after, knobs_drawn):
