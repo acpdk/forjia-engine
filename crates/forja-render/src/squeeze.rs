@@ -143,9 +143,11 @@ mod tests {
 
     use super::*;
     use crate::mipmaps::Mipmaps;
+    use crate::turns::Turn;
 
     /// The driver of the tests reads compressed textures; `None` on a device that does not.
-    fn open() -> Option<(wgpu::Device, wgpu::Queue)> {
+    fn open() -> Option<(Turn, wgpu::Device, wgpu::Queue)> {
+        let turn = Turn::to_open();
         let instance = wgpu::Instance::default();
         let adapter = instance.request_adapter(&Default::default());
         let adapter = pollster::block_on(adapter).unwrap();
@@ -154,7 +156,8 @@ mod tests {
             return None;
         }
         let descriptor = wgpu::DeviceDescriptor { required_features, ..Default::default() };
-        Some(pollster::block_on(adapter.request_device(&descriptor)).unwrap())
+        let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).unwrap();
+        Some((turn, device, queue))
     }
 
     /// The numbers from 0 to 255 that a shader reads from a level of `texture`.
@@ -249,7 +252,7 @@ mod tests {
 
     #[test]
     fn a_compressed_texture_looks_the_same_at_every_size() {
-        let Some((device, queue)) = open() else { return };
+        let Some((_turn, device, queue)) = open() else { return };
         let squeezer = Squeezer::new(&device).unwrap();
         // Its last copies are narrower than a block.
         let whole = Mipmaps::new(&device).upload(&device, &queue, &bark(512, 128), false);
@@ -264,7 +267,7 @@ mod tests {
 
     #[test]
     fn small_textures_and_those_without_whole_blocks_keep_their_exact_colours() {
-        let Some((device, queue)) = open() else { return };
+        let Some((_turn, device, queue)) = open() else { return };
         let squeezer = Squeezer::new(&device).unwrap();
         let mipmaps = Mipmaps::new(&device);
         for (width, height, is_squeezed) in [(256, 256, false), (514, 512, false), (4, 512, true)] {
@@ -276,7 +279,7 @@ mod tests {
 
     #[test]
     fn compressed_relief_is_as_steep_from_far_as_from_near() {
-        let Some((device, queue)) = open() else { return };
+        let Some((_turn, device, queue)) = open() else { return };
         // Every other row leans to one side as (0.8, 0.6) and to the other as (-0.28, 0.96), so
         // from far they lean as their sum, (0.52, 1.56).
         let row =

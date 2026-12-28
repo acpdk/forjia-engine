@@ -56,6 +56,8 @@ mod squeeze;
 mod steady;
 mod texts;
 mod things;
+#[cfg(not(target_arch = "wasm32"))]
+mod turns;
 mod view;
 mod volume;
 mod water;
