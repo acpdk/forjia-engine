@@ -140,15 +140,18 @@ impl<'a> Surroundings<'a> {
         let parts = other.as_compound().map(|it| it.shapes());
         let part = parts.and_then(|it| it.get(usize::try_from(contact.subshape2).ok()?));
         let (between, other) = match part {
-            Some((place, shape)) => (*between * *place, &**shape),
+            // `place` and then `between`.
+            Some((place, shape)) => (between.inverse().inv_mul(place), &**shape),
             None => (*between, other),
         };
+        let way = moved(Vec3::ZERO, contact.local_n1);
         let own = self.shape.as_support_map()?.local_support_point(contact.local_n1);
-        let theirs = other.as_support_map()?.support_point(&between, -contact.local_n1);
-        let apart = (theirs - own).dot(contact.local_n1);
+        let theirs = other.as_support_map()?.support_point(&between, vector(-way));
+        let between = moved(Vec3::ZERO, theirs) - moved(Vec3::ZERO, own);
+        let apart = between.dot(way);
         let nearest = contact.points.iter().min_by(|one, other| one.dist.total_cmp(&other.dist));
         let Some(nearest) = nearest else { return Some((apart, own)) };
-        let is_exact = nearest.dist - apart <= (theirs - own).length() * EXACT;
+        let is_exact = nearest.dist - apart <= between.length() * EXACT;
         Some((if is_exact { nearest.dist } else { apart }, nearest.local_p1))
     }
 

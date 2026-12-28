@@ -200,7 +200,7 @@ fn a_character_walks_on_slopes_up_to_its_limit_and_slides_down_steeper_ones() {
                     let (slid, ground) = end(&above, 6, rule);
                     assert!((0.0..GAP).contains(&feet(&slid)), "{context}: {slid:?}");
                     assert_eq!(
-                        ground.expect(&format!("{context} {slid:?}")).entity,
+                        ground.unwrap_or_else(|| panic!("{context} {slid:?}")).entity,
                         "floor",
                         "{context}"
                     );
