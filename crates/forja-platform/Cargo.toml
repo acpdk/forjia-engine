@@ -13,6 +13,24 @@ workspace = true
 [dependencies]
 forja-schema.workspace = true
 raw-window-handle.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sdl3.workspace = true
 sdl3-sys.workspace = true
-serde.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "AudioContext", "AudioContextOptions", "AudioContextState", "AudioDestinationNode", "AudioNode",
+    "AudioWorklet", "AudioWorkletNode", "AudioWorkletNodeOptions", "BaseAudioContext", "Document",
+    "Element", "Gamepad", "GamepadButton", "GamepadMappingType", "HtmlCanvasElement", "HtmlElement",
+    "KeyboardEvent", "Location", "MediaQueryList", "MessageEvent", "MessagePort", "MouseEvent",
+    "Navigator", "Performance", "RequestCache", "RequestInit", "Response", "Touch", "TouchEvent",
+    "TouchList", "UrlSearchParams", "WheelEvent", "Window", "console",
+] }

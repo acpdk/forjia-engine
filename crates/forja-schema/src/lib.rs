@@ -51,8 +51,9 @@ pub use parse::{
     MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,
 };
 pub use physics::{
-    EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY, MAX_OVERLAPS,
-    MAX_SOLID_SIZE, MIN_DENSITY, MIN_SOLID_SIZE, Motion, ScenePhysics, Space,
+    Character, EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY,
+    MAX_OVERLAPS, MAX_SLOPE, MAX_SOLID_SIZE, MAX_STEP, MIN_DENSITY, MIN_SOLID_SIZE, Motion,
+    ScenePhysics, Space,
 };
 pub use scene::{
     Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_MODELS,

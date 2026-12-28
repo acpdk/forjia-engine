@@ -1,5 +1,7 @@
 use forja_assets::Content;
 
+use crate::mistakes::wait_for;
+
 const BYTES_PER_BLOCK: u32 = 16;
 const PIXELS_PER_BLOCK: u32 = 4;
 /// A texture with both sides below this takes little, and is often made of few exact colours.
@@ -69,8 +71,7 @@ impl Squeezer {
         }
         let done = queue.submit([encoder.finish()]);
         // The whole one leaves before the next arrives, or all of them would be there at once.
-        let wait = wgpu::PollType::Wait { submission_index: done, timeout: None };
-        device.poll(wait).ok().map(|_| squeezed)
+        wait_for(device, done).ok().map(|()| squeezed)
     }
 }
 

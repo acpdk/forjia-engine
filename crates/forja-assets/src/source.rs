@@ -1,5 +1,4 @@
-use std::fs::File;
-use std::io::Read;
+use std::io::ErrorKind;
 use std::path::{Component, Path};
 
 use gltf::json::validation::Checked;
@@ -101,27 +100,16 @@ pub(crate) fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
     };
     let path = folder.join(file);
     // A link inside the folder may lead out of it.
-    let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
-    let real = |path: &Path| path.canonicalize().map_err(|error| fail(error.to_string()));
-    let path = real(&path)?;
-    if !path.starts_with(real(folder)?) {
+    if !forja_files::is_inside(folder, &path).map_err(|error| fail(error.to_string()))? {
         return Err(fail("a link that leads out of the folder of the scene".to_string()));
     }
-    if !std::fs::metadata(&path).map_err(|error| fail(error.to_string()))?.is_file() {
-        return Err(fail("not a regular file".to_string()));
-    }
-    let file = File::open(path).map_err(|error| fail(error.to_string()))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| fail(error.to_string()))?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(AssetError::new(
-            format!("{shown} is larger than the limit of {MAX_BYTES} bytes"),
+    forja_files::read(&path, MAX_BYTES).map_err(|error| match error.kind() {
+        ErrorKind::FileTooLarge => AssetError::new(
+            format!("{shown} is {error}"),
             "Export it with fewer triangles or smaller textures.",
-        ));
-    }
-    Ok(bytes)
+        ),
+        _ => fail(error.to_string()),
+    })
 }
 
 /// Finds the mistakes that make the validation or the reader of the `gltf` crate panic or take

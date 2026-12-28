@@ -1,8 +1,10 @@
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser writes no files"))]
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use forja_assets::Font;
@@ -83,19 +85,9 @@ pub(crate) fn read_sounds(path: &str) -> Result<SoundBank, Envelope> {
 
 pub(crate) fn read_text(path: &str) -> Result<String, Envelope> {
     let fail = |reason: String| Envelope::bad_input(format!("{path}: {reason}"), Value::Null);
-    if !fs::metadata(path).map_err(|error| fail(error.to_string()))?.is_file() {
-        return Err(fail("not a regular file".to_string()));
-    }
-    let file = File::open(path).map_err(|error| fail(error.to_string()))?;
-    let mut text = String::new();
-    let read = file
-        .take(MAX_FILE_BYTES.saturating_add(1))
-        .read_to_string(&mut text)
-        .map_err(|error| fail(error.to_string()))?;
-    if read as u64 > MAX_FILE_BYTES {
-        return Err(fail(format!("larger than the limit of {MAX_FILE_BYTES} bytes")));
-    }
-    Ok(text)
+    let bytes = forja_files::read(Path::new(path), MAX_FILE_BYTES);
+    let bytes = bytes.map_err(|error| fail(error.to_string()))?;
+    String::from_utf8(bytes).map_err(|error| fail(error.utf8_error().to_string()))
 }
 
 /// Refuses an output path that would destroy something else.

@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+forja-files.workspace = true
 glam.workspace = true
 gltf.workspace = true
 png.workspace = true

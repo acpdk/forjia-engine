@@ -2,12 +2,10 @@ use crate::error::gpu;
 use forja_schema::TouchMark;
 
 use crate::marks::Marks;
+use crate::mistakes::Watch;
 use crate::painter::{COLOR, Painter};
 use crate::screen::Enlarger;
-use crate::{Art, Frame, Image, RenderError};
-
-/// Largest width or height of a picture, in pixels.
-pub const MAX_IMAGE_SIDE: u32 = 4096;
+use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, RenderError};
 
 const BYTES_PER_PIXEL: u32 = 4;
 
@@ -27,10 +25,11 @@ impl Renderer {
     pub fn new() -> Result<Self, RenderError> {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(Painter::find_adapter(&instance, None))?;
+        let adapter_name = adapter.get_info().name;
         let painter = pollster::block_on(Painter::new(adapter))?;
         let enlarger = Enlarger::new(&painter.device, COLOR.remove_srgb_suffix())?;
         let marks = Marks::new(&painter.device, COLOR.remove_srgb_suffix());
-        Ok(Self { marks, adapter_name: painter.adapter.get_info().name, painter, enlarger })
+        Ok(Self { painter, enlarger, marks, adapter_name })
     }
 
     /// Name of the graphics device, which decides the exact pixels.
@@ -136,7 +135,7 @@ impl Renderer {
             return Err(RenderError::BadSize(width, height));
         }
         self.painter.check_work(frame)?;
-        let scope = self.painter.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let watch = Watch::start(&self.painter.device, wgpu::ErrorFilter::Validation);
         let mut encoder = self.painter.device.create_command_encoder(&Default::default());
         let (small_width, small_height) = self.painter.picture_size((width, height));
         let mut picture = self.painter.create_picture(small_width, small_height);
@@ -147,7 +146,7 @@ impl Renderer {
             picture = large;
         }
         let result = finish(encoder, &picture);
-        self.painter.end(scope, result)
+        self.painter.end(watch, result)
     }
 
     /// Runs `encoder` and gives the bytes of `picture`, which has 4 per pixel.
