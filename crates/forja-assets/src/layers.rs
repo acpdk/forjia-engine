@@ -6,8 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec3;
 
-use crate::patches::in_threads;
-use crate::{Mesh, Vertex};
+use crate::{Mesh, Vertex, in_parallel};
 
 /// Surfaces farther from each other than this share of the model cannot swap.
 const NEAR: f32 = 0.01;
@@ -101,7 +100,7 @@ impl Layers {
             (0..count).step_by(CORNERS).map(move |it| (mesh, it..count.min(it + CORNERS as u32)))
         });
         let corners: Vec<_> = corners.collect();
-        let layers = in_threads(&corners, |(mesh, corners)| {
+        let layers = in_parallel(&corners, |(mesh, corners)| {
             let mut found = Vec::new();
             for corner in corners.clone() {
                 let vertex = &meshes[*mesh].vertices[corner as usize];
@@ -125,9 +124,9 @@ impl Layers {
                     side,
                 }));
             }
-            Some(found)
+            found
         });
-        let layers: Vec<Layer> = layers.into_iter().flatten().flatten().collect();
+        let layers: Vec<Layer> = layers.into_iter().flatten().collect();
         // A piece that goes from one side of another to the other crosses it, as leaves do, and has
         // no order to keep.
         let mut sides: BTreeMap<(u32, u32, Cell), u8> = BTreeMap::new();

@@ -17,7 +17,7 @@ use glam::Vec3;
 use crate::detail::Work;
 use crate::layers::{Bits, Layers};
 use crate::rig::place_corner;
-use crate::{Mesh, Model, Rig, Vertex};
+use crate::{Mesh, Model, Rig, Vertex, in_parallel};
 
 /// Most triangles of a part, more or less.
 const PART: usize = 8_192;
@@ -124,7 +124,7 @@ fn patches(mesh: &Mesh, (shared, gaps): (&[Bits], &[f32]), largest: f32) -> Patc
             &mut parts,
         );
         let on_line = on_lines(&parts, &state.place_of, state.points.len());
-        let halved = in_threads(&parts, |part| {
+        let halved = in_parallel(&parts, |part| {
             let corners: Vec<[u32; 3]> = part.iter().map(|it| it.corners).collect();
             state.halve(&corners, &on_line, largest)
         });
@@ -256,34 +256,5 @@ fn on_lines(parts: &[&[Triangle]], place_of: &[u32], places: usize) -> Vec<bool>
             part_of[place] = index;
         }
     }
-    found
-}
-
-/// Does `work` for each part, in as many threads as there are processors.
-pub(crate) fn in_threads<T: Sync, R: Send>(
-    parts: &[T],
-    work: impl Fn(&T) -> Option<R> + Sync,
-) -> Vec<Option<R>> {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(parts.len());
-    let work = |first: usize| -> Vec<_> {
-        parts
-            .iter()
-            .enumerate()
-            .skip(first)
-            .step_by(threads)
-            .map(|(at, it)| (at, work(it)))
-            .collect()
-    };
-    let mut found: Vec<Option<R>> = parts.iter().map(|_| None).collect();
-    std::thread::scope(|scope| {
-        let work = &work;
-        let others: Vec<_> = (1..threads).map(|it| scope.spawn(move || work(it))).collect();
-        let mine = work(0);
-        // What a thread could not do stays whole, which is only slower.
-        let others = others.into_iter().flat_map(|it| it.join().unwrap_or_default());
-        for (at, result) in mine.into_iter().chain(others) {
-            found[at] = result;
-        }
-    });
     found
 }

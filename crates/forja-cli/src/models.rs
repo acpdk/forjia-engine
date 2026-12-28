@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use forja_assets::{Model, Rig};
+use forja_assets::{Model, Rig, in_parallel};
 use forja_schema::{Diagnostic, Scene, limit};
 use serde_json::{Value, json};
 
@@ -32,9 +33,24 @@ pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, 
     let mut models = BTreeMap::new();
     let mut found = Vec::new();
     let mut total = Total::default();
-    for (name, file) in &scene.models {
+    let files: Vec<_> = scene.models.iter().collect();
+    // One that no longer fits is read again below, where its mistake is told.
+    let (bytes, bad) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let read = in_parallel(&files, |(_, file)| {
+        let is_over = bytes.load(Ordering::Relaxed) > MAX_SCENE_BYTES
+            || bad.load(Ordering::Relaxed) >= MAX_BAD_MODELS;
+        (!is_over).then(|| {
+            let model = Model::load(folder, file);
+            match &model {
+                Ok(model) => drop(bytes.fetch_add(model.graphics_bytes(), Ordering::Relaxed)),
+                Err(_) => drop(bad.fetch_add(1, Ordering::Relaxed)),
+            }
+            model
+        })
+    });
+    for ((name, file), model) in files.into_iter().zip(read) {
         let at = format!("models.{name}");
-        match Model::load(folder, file) {
+        match model.unwrap_or_else(|| Model::load(folder, file)) {
             Ok(model) => {
                 if let Some(limit) = total.add(&model) {
                     let fix = "Use fewer models, or simpler ones with smaller textures.";

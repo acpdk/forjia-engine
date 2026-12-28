@@ -1,9 +1,10 @@
 use std::cell::OnceCell;
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::hash::DefaultHasher;
 use std::ops::Range;
 
-use forja_assets::{Alpha, Layer, Mesh, Model, Patch, Patches, Rig};
+use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig, in_parallel};
 use forja_schema::Shape;
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
@@ -210,9 +211,21 @@ impl Models {
             self.prepare_pipelines(device);
         }
         let mut fields = Fields::default();
-        let mut load = |model: &Model| {
+        let bounces = art.looks.iter().any(|look| look.bounced_light);
+        // The largest first, so that no core is left alone with it at the end.
+        let mut order: Vec<_> = art.models.iter().collect();
+        order.sort_by_key(|(_, model)| Reverse(model.triangles()));
+        let shapes = in_parallel(&order, |(_, model)| {
+            // One that bends has no shape that lasts.
+            let has_field = bounces && model.rig.is_none();
+            let field = has_field.then(|| model.field()).flatten();
+            (model.patches(), field)
+        });
+        let names = order.into_iter().map(|(name, _)| name);
+        let mut shapes: BTreeMap<_, _> = names.zip(shapes).collect();
+        let mut load = |model: &Model, (patches, field): (Vec<Patches>, Option<Field>)| {
             let materials = self.materials.upload(device, queue, model);
-            let parts = model.meshes.iter().zip(model.patches()).zip(materials);
+            let parts = model.meshes.iter().zip(patches).zip(materials);
             let bones = model.rig.as_ref().map(Rig::bones);
             let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
             let at_rest = at_rest.unwrap_or_default();
@@ -230,16 +243,13 @@ impl Models {
                 triangles: model.triangles() as u64,
                 parts,
                 rig: model.rig.clone(),
-                // One that bends has no shape that lasts.
-                field: model
-                    .rig
-                    .is_none()
-                    .then(|| model.field())
-                    .flatten()
-                    .and_then(|it| fields.add(&it)),
+                field: field.and_then(|it| fields.add(&it)),
             })
         };
-        let loaded = art.models.iter().map(|(name, model)| Ok((name.clone(), load(model)?)));
+        let loaded = art.models.iter().map(|(name, model)| {
+            let shape = shapes.remove(name).unwrap_or_default();
+            Ok((name.clone(), load(model, shape)?))
+        });
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
         self.fields = fields;
         self.field_buffer = OnceCell::new();

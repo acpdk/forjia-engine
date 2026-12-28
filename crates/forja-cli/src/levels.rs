@@ -3,7 +3,7 @@ use std::path::Path;
 
 use forja_core::{Game, Levels};
 use forja_render::Art;
-use forja_schema::{InputLog, MAX_LEVELS, Scene};
+use forja_schema::{InputLog, Look, MAX_LEVELS, Scene};
 use serde_json::Value;
 
 use crate::art::load_art;
@@ -61,10 +61,16 @@ impl LevelFiles {
         std::iter::once((self.path.clone(), &self.first)).chain(others)
     }
 
-    /// Reads everything that a level draws.
-    pub(crate) fn load_art(&self, level: Option<&str>) -> Result<Art, Envelope> {
+    /// Reads everything that a level draws, which has `look` now.
+    pub(crate) fn load_art(
+        &self,
+        level: Option<&str>,
+        look: Option<&Look>,
+    ) -> Result<Art, Envelope> {
         let scene = level.and_then(|level| self.others.get(level)).unwrap_or(&self.first);
-        load_art(&self.path_of(level), scene)
+        let mut art = load_art(&self.path_of(level), scene)?;
+        art.looks.extend(look.cloned());
+        Ok(art)
     }
 
     /// The first level in which the inputs are too much work.

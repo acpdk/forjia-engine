@@ -457,10 +457,10 @@ mod tests {
         let plain = Frame::new(camera, [0.5; 3]);
         let look = forja_schema::Look { contact_shade: true, drawn: true, ..Default::default() };
         let asks = Frame { look: Some(look.clone()), ..plain.clone() };
-        let draw = |other_looks: Vec<forja_schema::Look>, frame: &Frame| {
+        let draw = |looks: Vec<forja_schema::Look>, frame: &Frame| {
             let mut renderer = Renderer::new().unwrap();
             let _turn = renderer.turn();
-            renderer.load(&Art { other_looks, ..Art::default() }).unwrap();
+            renderer.load(&Art { looks, ..Art::default() }).unwrap();
             let image = renderer.render(frame, 64, 64).unwrap();
             let painter = &renderer.painter;
             (image, [painter.contact.get().is_some(), painter.ink.get().is_some()])

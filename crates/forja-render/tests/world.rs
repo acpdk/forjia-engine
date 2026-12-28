@@ -139,7 +139,7 @@ fn pictures_one_after_another_have_the_same_light_as_each_alone() {
 }
 
 /// A cube of one metre that gives light, whose sides look outwards.
-fn cube(emissive: [f32; 3]) -> Renderer {
+fn cube(emissive: [f32; 3], looks: Vec<Look>) -> Renderer {
     let mut mesh =
         Mesh { material: Material { emissive, ..Material::default() }, ..Mesh::default() };
     for normal in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
@@ -162,7 +162,8 @@ fn cube(emissive: [f32; 3]) -> Renderer {
     let model =
         Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() };
     let mut renderer = Renderer::new().unwrap();
-    renderer.load(&Art { models: [("cube".to_string(), model)].into(), ..Art::default() }).unwrap();
+    let models = [("cube".to_string(), model)].into();
+    renderer.load(&Art { models, looks, ..Art::default() }).unwrap();
     renderer
 }
 
@@ -182,13 +183,18 @@ fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     }];
     // On the floor, beside the block and far from it.
     let floor_of = |image: &Image| [0.5, 0.9].map(|down| color(image, 0.5, down)[1]);
-    let renderer = cube([0.0; 3]);
+    let bounces = vec![Look { bounced_light: true, ..Look::default() }];
+    let renderer = cube([0.0; 3], bounces.clone());
     let shape = floor_of(&renderer.render(&shape, SIDE, SIDE).unwrap());
     let dark = floor_of(&renderer.render(&model, SIDE, SIDE).unwrap());
     assert!(shape[1] > shape[0] + 10.0, "{shape:?}");
     assert!((0..2).all(|it| (shape[it] - dark[it]).abs() < 8.0), "{shape:?} {dark:?}");
+    // Nothing is prepared for a level that does not say that it may have this light.
+    let unready = cube([0.0; 3], vec![Look::default()]);
+    let unready = floor_of(&unready.render(&model, SIDE, SIDE).unwrap());
+    assert!(unready[0] > dark[0] + 10.0, "{unready:?} {dark:?}");
     model.sky = None;
-    let image = cube([0.0, 1.0, 0.0]).render(&model, SIDE, SIDE).unwrap();
+    let image = cube([0.0, 1.0, 0.0], bounces).render(&model, SIDE, SIDE).unwrap();
     let [red, green, _] = color(&image, 0.5, 0.5);
     assert!(red < green / 4.0 && green > 60.0, "{red} {green}");
 }

@@ -71,7 +71,8 @@ fn renderer() -> Renderer {
     let mut glb = arm();
     glb.document["nodes"][1]["name"] = json!("Shoulder");
     let models = [("arm".to_string(), Model::from_glb(&glb.finish()).unwrap())].into();
-    renderer.load(&Art { models, ..Art::default() }).unwrap();
+    let looks = vec![Look { bounced_light: true, ..Look::default() }];
+    renderer.load(&Art { models, looks, ..Art::default() }).unwrap();
     renderer
 }
 
