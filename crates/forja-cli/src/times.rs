@@ -52,6 +52,8 @@ pub(crate) struct PictureTimes {
     /// How many pictures were each number of ticks after the one before.
     ticks_between: BTreeMap<u64, u64>,
     shown: u64,
+    /// The least share of the width and height that was drawn, the last one, and how often it changed.
+    resolution: Option<(f32, f32, u64)>,
 }
 
 /// A picture that has just been given to the screen. Times are those of the clock of the play.
@@ -61,6 +63,8 @@ pub(crate) struct Shown {
     pub(crate) input_at: Duration,
     /// When its drawing began and ended. A browser does not say when it ended.
     pub(crate) drawn: Option<(Duration, Duration)>,
+    /// The share of the width and height of the window that was drawn, if it may change.
+    pub(crate) resolution: Option<f32>,
     /// When it was given to the screen.
     pub(crate) given_at: Duration,
     /// When the screen could take the next one, which is as regular as what is seen.
@@ -138,6 +142,11 @@ impl PictureTimes {
         if let Some((start, end)) = picture.drawn {
             self.draw.note(end.saturating_sub(start));
         }
+        if let Some(share) = picture.resolution {
+            let (least, last, changes) = self.resolution.unwrap_or((share, share, 0));
+            let changes = changes.saturating_add(u64::from(share != last));
+            self.resolution = Some((least.min(share), share, changes));
+        }
         let Some((last, tick)) = self.last.replace((picture.at, picture.tick)) else { return };
         let ticks = self.ticks_between.entry(picture.tick.saturating_sub(tick)).or_default();
         *ticks = ticks.saturating_add(1);
@@ -171,11 +180,18 @@ impl PictureTimes {
             "ticks_between": self.ticks_between,
             "draw_ms": self.draw.describe(),
             "input_to_picture_ms": self.input.describe(),
+            "resolution": self.resolution.map(|(least, last, changes)| {
+                json!({ "least": hundredths(least), "last": hundredths(last), "changes": changes })
+            }),
             "late": self.late,
             "worst": worst.map(|(wait, tick)| json!({ "tick": tick, "ms": milliseconds(*wait) }))
                 .collect::<Vec<_>>(),
         })
     }
+}
+
+fn hundredths(share: f32) -> f64 {
+    (f64::from(share) * 100.0).round() / 100.0
 }
 
 /// With two decimals.
@@ -193,7 +209,14 @@ mod tests {
 
     fn show(times: &mut PictureTimes, tick: u64, at: Duration) {
         let drawn = Some((at - 3 * MS, at - MS));
-        times.note(&Shown { tick, input_at: at - 5 * MS, drawn, given_at: at, at });
+        times.note(&Shown {
+            tick,
+            input_at: at - 5 * MS,
+            drawn,
+            resolution: Some(if tick < 150 { 1.0 } else { 0.8 }),
+            given_at: at,
+            at,
+        });
     }
 
     #[test]
@@ -217,6 +240,8 @@ mod tests {
         let between = json!({"middle": 16.0, "percentile_99": 40.0, "longest": 700.0});
         assert_eq!(told["between_ms"], between);
         assert_eq!(told["ticks_between"], json!({"1": 199}));
+        let resolution = json!({"least": 0.8, "last": 0.8, "changes": 1});
+        assert_eq!(told["resolution"], resolution);
         assert_eq!(told["draw_ms"]["longest"], 2.0);
         assert_eq!(told["input_to_picture_ms"]["longest"], 5.0);
         assert_eq!(told["per_second"], 51.13, "{told}");

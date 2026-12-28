@@ -55,6 +55,9 @@ pub(crate) struct PlayOptions {
     /// Never cut a picture, which is what happens without it too
     #[arg(long, hide = true)]
     vsync: bool,
+    /// Always draw every pixel, also when the computer cannot show 60 pictures per second with them
+    #[arg(long)]
+    keep_resolution: bool,
     #[arg(long)]
     fullscreen: bool,
     /// Most force of the wheel, and rumble of a gamepad, in percent; start low with a strong wheel
@@ -127,7 +130,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let clock = Clock::start();
-    let screen = Screen::start(renderer, window, clock);
+    let screen = Screen::start(renderer, window, clock, options.keep_resolution);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) = picture_of(&platform, &simulation, clock.now()) {
         screen.warm_up(&picture).await;

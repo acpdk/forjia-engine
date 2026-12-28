@@ -199,7 +199,7 @@ mod tests {
     use super::*;
     use crate::letters_for_tests as letters;
     use crate::screen::Screen;
-    use forja_schema::{Camera, Pixels, Projection, TouchLabel};
+    use forja_schema::{Camera, Look, Pixels, Projection, TouchLabel};
     use wgpu::TextureFormat::{
         Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8UnormSrgb, Rgba16Float,
     };
@@ -264,6 +264,39 @@ mod tests {
                 assert!(near && shown.len() == expected.len(), "{format:?} {width}x{height}");
             }
         }
+    }
+
+    #[test]
+    fn a_limit_draws_less_than_the_scene_asks_for_and_never_more() {
+        let mut renderer = Renderer::new().unwrap();
+        let projection = Projection::Orthographic { height: 4.0 };
+        let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+        let item = crate::Item {
+            id: 0,
+            shape: forja_schema::Shape::Ball,
+            position: [0.5, 0.25, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            size: [2.0; 3],
+            color: [0.8, 0.2, 0.01],
+        };
+        let mut draw = |resolution: Option<f32>, most: f32, pixels: Option<Pixels>| {
+            let look = resolution.map(|resolution| Look { resolution, ..Look::default() });
+            let plain = Frame::new(camera.clone(), [0.02, 0.1, 0.5]);
+            let frame = Frame { items: vec![item], look, ..plain };
+            renderer.load(&Art { pixels, ..Art::default() }).unwrap();
+            renderer.painter.most_resolution = most;
+            renderer.render(&frame, 64, 64).unwrap().rgba
+        };
+        assert_eq!(draw(Some(1.0), 0.5, None), draw(Some(0.5), 1.0, None));
+        assert_eq!(draw(Some(0.5), 0.8, None), draw(Some(0.5), 1.0, None));
+        // Without a look, colours stay as they are written but at the edges.
+        let (small, whole) = (draw(None, 0.5, None), draw(None, 1.0, None));
+        assert_ne!(small, whole);
+        let is_near = |(a, b): &(&u8, &u8)| a.abs_diff(**b) <= 2;
+        let near = small.iter().zip(&whole).filter(is_near).count();
+        assert!(near * 10 > whole.len() * 9, "{near} of {}", whole.len());
+        let pixels = Some(Pixels { width: 32, height: 32, palette: Vec::new() });
+        assert_eq!(draw(None, 0.5, pixels.clone()), draw(None, 1.0, pixels));
     }
 
     #[test]

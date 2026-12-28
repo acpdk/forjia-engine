@@ -29,6 +29,8 @@ mod models;
 mod pace;
 mod play;
 mod report;
+#[cfg(not(target_arch = "wasm32"))]
+mod resolution;
 mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
