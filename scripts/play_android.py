@@ -107,6 +107,9 @@ def is_running():
 
 def main():
     adb("wait-for-device", "shell", BOOT, limit=SECONDS_TO_START)
+    # On a slow computer the bars of the system may not answer in time, and a message about it would
+    # cover the game. Without messages Android closes what does not answer, the game included.
+    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
     adb("install", "-r", sys.argv[1])
     adb("logcat", "-c")
     # A processor draws here, and with fewer pixels it has time left for the finger.
