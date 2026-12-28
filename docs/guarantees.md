@@ -14,6 +14,8 @@
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
 | The values that a game gives its entities, such as the health, are read from the scene, changed by the rules and part of the replay check | `reads_and_writes_each_kind_of_value`, `rules_read_and_change_the_values_of_a_body`, `the_values_of_an_entity_reach_the_rules_and_the_replay_check`, `run_shows_the_values_of_an_entity` |
 | Rules that panic or overflow give an answer, the same in both builds | `rules_that_panic_or_overflow_still_give_an_answer` |
+| A game opens without a command line, from any folder, with the one of its `arguments.txt` | `a_packed_game_starts_without_arguments_from_any_folder` |
+| The project that ForjIA copies loads, repeats and has its controls bound | `every_scene_loads_and_repeats`, `every_control_is_bound` |
 | A mistake in a file never stops the program: it is reported with its place and its fix | `says_where_each_mistake_is`, `rejects_duplicates_unknown_fields_and_trailing_text` |
 | A button or trigger pressed and released within a tick counts for one tick | `a_trigger_pulled_and_released_within_a_tick_counts_for_one_tick`, `a_press_shorter_than_a_tick_counts_for_exactly_one_tick` |
 | A device that is unplugged leaves nothing held, and one at rest does not hide another | `a_pedal_at_rest_never_hides_another_device`, `virtual_wheels_gamepads_and_joysticks_move_the_game_and_leave_nothing_held` |

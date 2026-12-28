@@ -62,7 +62,8 @@ def push_and_look(x, y, side):
     time.sleep(2)
     after = screen()
     touch("UP", x, y)
-    return middle_of(after) != middle_of(before) and is_running(), shows_knob(after)
+    is_drawn = middle_of(after) != middle_of(before) and is_running()
+    return is_drawn, shows_knob(after) and not shows_knob(before)
 
 
 def answer():
@@ -106,6 +107,9 @@ def is_running():
 
 def main():
     adb("wait-for-device", "shell", BOOT, limit=SECONDS_TO_START)
+    # On a slow computer the bars of the system may not answer in time, and a message about it would
+    # cover the game. Without messages Android closes what does not answer, the game included.
+    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
     adb("install", "-r", sys.argv[1])
     adb("logcat", "-c")
     # A processor draws here, and with fewer pixels it has time left for the finger.
@@ -127,7 +131,8 @@ def main():
         in_front.append(window_in_front())
         if drawn_before:
             drawn_after += is_drawn
-        # The picture also changes while the game opens, but only a game that runs shows the stick.
+        # The window also changes while the game loads. Only the stick proves that it plays, and
+        # a game that does not play yet cannot count that it was hidden.
         elif is_drawn and is_knob_drawn:
             drawn_before = 1
             adb("shell", "input", "keyevent", "HOME")
