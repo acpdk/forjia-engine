@@ -32,6 +32,8 @@ fn play(speakers: &str, extra: &[&str]) -> Child {
         .spawn()
         .unwrap();
     xdotool(&[&FIND_WINDOW[..], &["windowfocus", "--sync"]].concat());
+    // A key pressed before the game has read that it has the focus is lost now and then.
+    thread::sleep(HALF_A_SECOND);
     game
 }
 
@@ -63,7 +65,6 @@ fn a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal() {
     assert!(sound["slowest_mix_ms"].as_f64().unwrap() > 0.0, "the speakers asked for sound");
 
     let game = play("none", &[]);
-    thread::sleep(HALF_A_SECOND);
     xdotool(&["key", "Escape"]);
     let answer = answer_of(game);
     assert_eq!(answer["data"]["status"], "playing", "a game without speakers goes on");
