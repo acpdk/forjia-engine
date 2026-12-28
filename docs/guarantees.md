@@ -12,7 +12,7 @@
 | The largest and heaviest entities do not break the physics, and `check` refuses a scene with too many inside each other or too many tiles that collide (exception: E71) | `the_largest_and_heaviest_things_do_not_break_the_physics`, `refuses_too_many_entities_inside_each_other`, `the_tiles_that_collide_have_limits` |
 | An entity that rests does not begin to touch again when the rules change it | `changing_a_resting_thing_does_not_make_it_touch_again` |
 | State that survives from one play to the next is found, with its tick | `finds_the_tick_where_hidden_state_leaks_in`, `finds_an_ending_that_depends_on_the_play_before` |
-| The values that a game gives its entities, such as the health, are read from the scene, changed by the rules and part of the replay check | `reads_and_writes_each_kind_of_value`, `rules_read_and_change_the_values_of_a_body`, `the_values_of_an_entity_reach_the_rules_and_the_replay_check` |
+| The values that a game gives its entities, such as the health, are read from the scene, changed by the rules and part of the replay check | `reads_and_writes_each_kind_of_value`, `rules_read_and_change_the_values_of_a_body`, `the_values_of_an_entity_reach_the_rules_and_the_replay_check`, `run_shows_the_values_of_an_entity` |
 | Rules that panic or overflow give an answer, the same in both builds | `rules_that_panic_or_overflow_still_give_an_answer` |
 | A mistake in a file never stops the program: it is reported with its place and its fix | `says_where_each_mistake_is`, `rejects_duplicates_unknown_fields_and_trailing_text` |
 | A button or trigger pressed and released within a tick counts for one tick | `a_trigger_pulled_and_released_within_a_tick_counts_for_one_tick`, `a_press_shorter_than_a_tick_counts_for_exactly_one_tick` |

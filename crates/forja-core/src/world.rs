@@ -312,26 +312,22 @@ impl From<&Entity> for Body {
 impl Body {
     /// The number called `name`; nothing when there is none or it is not a number.
     pub fn number(&self, name: &str) -> Option<f64> {
-        match self.values.get(name)? {
-            Value::Number(number) => Some(*number),
-            Value::Flag(_) | Value::Text(_) => None,
-        }
+        self.values.get(name)?.as_number()
     }
 
-    /// Whether the value called `name` is `true`; one that is missing or of another kind is not.
-    pub fn flag(&self, name: &str) -> bool {
-        self.values.get(name) == Some(&Value::Flag(true))
+    /// Whether the value called `name` is `true`; nothing when there is none or it is of another
+    /// kind.
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        self.values.get(name)?.as_flag()
     }
 
     /// The text called `name`; nothing when there is none or it is not a text.
     pub fn text(&self, name: &str) -> Option<&str> {
-        match self.values.get(name)? {
-            Value::Text(text) => Some(text),
-            Value::Flag(_) | Value::Number(_) => None,
-        }
+        self.values.get(name)?.as_text()
     }
 
-    /// Gives the value called `name` a number, a flag or a text.
+    /// Gives the value called `name` a number, a flag or a text. The limits of a scene do not
+    /// apply here.
     pub fn set(&mut self, name: &str, value: impl Into<Value>) {
         self.values.insert(name.to_string(), value.into());
     }
@@ -396,6 +392,11 @@ mod tests {
         assert_eq!(world.bodies["coin"].number("worth"), Some(5.0));
         world.bodies.get_mut("coin").unwrap().set("worth", 6.0);
         assert_ne!(world.hash().unwrap(), before, "a value is part of the game");
+        let mut hash_with = |value: Value| {
+            world.bodies.get_mut("coin").unwrap().set("worth", value);
+            world.hash().unwrap()
+        };
+        assert_ne!(hash_with(false.into()), hash_with("".into()), "and so is its kind");
     }
 
     #[test]
@@ -415,9 +416,13 @@ mod tests {
             (door.number("key"), door.number("missing"), door.text("health")),
             (None, None, None)
         );
-        assert!(door.flag("locked") && !door.flag("missing") && !door.flag("health"));
-        door.set("locked", false);
-        assert!(!door.flag("locked"));
+        assert_eq!(
+            [door.flag("locked"), door.flag("missing"), door.flag("key")],
+            [Some(true), None, None]
+        );
+        door.set("health", 2);
+        door.set("key", String::new());
+        assert_eq!((door.number("health"), door.text("key")), (Some(2.0), Some("")));
     }
 
     #[test]

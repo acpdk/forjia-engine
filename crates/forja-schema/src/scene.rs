@@ -168,13 +168,16 @@ pub struct Entity {
     #[schemars(length(max = MAX_TAGS), inner(regex(pattern = r"^[a-z0-9_-]{1,64}$")))]
     pub tags: BTreeSet<String>,
     /// What the rules of the game know about it, such as `{"health": 3, "key": "gold"}`: numbers,
-    /// `true` or `false`, and texts. The rules may change them; the engine does not use them.
+    /// `true` or `false`, and texts, each with a name written like an id. The rules may change them; the engine does not use them.
     #[serde(
         default,
         deserialize_with = "unique_names",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    #[schemars(extend("maxProperties" = MAX_VALUES))]
+    #[schemars(extend(
+        "maxProperties" = MAX_VALUES,
+        "propertyNames" = {"pattern": "^[a-z0-9_-]{1,64}$"}
+    ))]
     pub values: BTreeMap<String, Value>,
     /// Its centre.
     pub position: [f32; 3],

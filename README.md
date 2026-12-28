@@ -349,10 +349,13 @@ An entity may carry what only the rules understand, such as its health. The engi
 ```
 
 - In the rules, `body.number("health")`, `body.flag("locked")` and `body.text("key")` read them, and
-  `body.set("health", 2.0)` changes them or adds one.
+  `body.set("health", 2)` changes them or adds one. The readers give nothing for a value that is missing
+  or of another kind.
 - `run --entity door` shows them, and `verify` finds a difference in them.
-- A misspelt name is not a mistake for the engine: a game that needs a value asks for it in `check_scene`.
-- Limits: 64 for each entity, texts of 256 bytes, and numbers up to 9007199254740992 (2^53).
+- A misspelt name is not a mistake for the engine: a game that needs a value asks for it in `check_scene`,
+  with `entity.values.get("health").and_then(Value::as_number)`.
+- Limits: 64 for each entity, texts of 256 letters, and numbers up to 2^53 - 1. They
+  are those of a scene: the rules may go beyond them.
 
 ## Physics
 
