@@ -340,6 +340,7 @@ mod tests {
             ("look", json!({"saturation": 2.5}), "bad_look", "look.saturation"),
             ("look", json!({"resolution": 0.4}), "bad_look", "look.resolution"),
             ("look", json!({"contrast": 0}), "bad_look", "look.contrast"),
+            ("look", json!({"many_lamps": true}), "bad_look", "look.many_lamps"),
             ("look", json!({"tint": [1, 1, 2]}), "bad_color", "look.tint"),
         ] {
             let found = read(field, value).unwrap_err();

@@ -7,11 +7,14 @@ use wgpu::util::DeviceExt;
 
 use crate::contact::create_shade;
 use crate::frame::{eye_of, to_bytes, view_projection};
+use crate::kept::Map;
 use crate::lamp_shadows::{self, LampShadow};
 use crate::lamps::LampTiles;
+use crate::many::{Grid, ManyLamps};
 use crate::painter::{DEPTH, LIGHT, MOVES};
 use crate::reflections::SHARE;
 use crate::shadows::{MAPS, SIDE, ShadowMap};
+use crate::slots::KeptLamps;
 use crate::steady::moved;
 use crate::volume::create_cells;
 use crate::{Frame, Item, reflections};
@@ -39,6 +42,8 @@ pub(crate) struct Views {
     no_contact: wgpu::TextureView,
     no_reflections: wgpu::TextureView,
     no_volume: wgpu::TextureView,
+    /// Takes the place of the lamps and their cells when they are not many.
+    not_many: [wgpu::Buffer; 2],
     smoothing: wgpu::Sampler,
     /// Made when a scene first has shadows.
     shadows: OnceCell<wgpu::TextureView>,
@@ -60,6 +65,8 @@ pub(crate) struct Eye<'a> {
     pub(crate) shift: [f32; 2],
     /// From the scene to the last picture, without its shift.
     pub(crate) last: Mat4,
+    /// The lamps when they are many, and how many pictures are joined before.
+    pub(crate) many: Option<(&'a KeptLamps, u32)>,
 }
 
 /// The views of one picture.
@@ -94,7 +101,13 @@ pub(crate) struct RoomView {
 }
 
 impl RoomView {
-    pub(crate) fn new(room: &Item, frame: &Frame, sun_map: Option<ShadowMap>) -> Self {
+    /// `kept` has the lamps when they are many.
+    pub(crate) fn new(
+        room: &Item,
+        frame: &Frame,
+        sun_map: Option<ShadowMap>,
+        kept: Option<&KeptLamps>,
+    ) -> Self {
         let camera = Camera {
             position: room.position,
             target: (Vec3::from(room.position) + Vec3::X).into(),
@@ -106,15 +119,23 @@ impl RoomView {
             view_bytes(it, &camera, (false, false, -1.0, 1.0), STILL, (frame, of_sun))
         });
         let size = (reflections::SIDE, reflections::SIDE);
-        let lamps = LampTiles::new(&frame.lamps, None, room.position.into(), size);
+        let lamps = tiles_of(frame, kept, None, room.position.into(), size);
         Self { faces, numbers, lamps, sun_map }
     }
 
-    /// From the scene to every picture that it needs, those of the shadows too.
+    /// From the scene to every picture that it needs, those of the shadows too, but not those that
+    /// are drawn before.
     pub(crate) fn matrices(&self) -> impl Iterator<Item = Mat4> {
         let of_sun = self.sun_map.iter().map(|map| map.matrix);
-        let of_lamps = self.lamps.shadows.iter().flat_map(|it| &it.maps).map(|map| map.matrix);
+        let drawn_here = self.lamps.shadows.iter().filter(|_| !self.lamps.are_kept);
+        let of_lamps = drawn_here.flat_map(|it| &it.maps).map(|map| map.matrix);
         self.faces.into_iter().chain(of_sun).chain(of_lamps)
+    }
+
+    /// The corners of the maps of lamps that are drawn before.
+    pub(crate) fn kept_corners(&self) -> impl Iterator<Item = (u32, u32)> {
+        let kept = self.lamps.shadows.iter().filter(|_| self.lamps.are_kept);
+        kept.flat_map(|it| &it.maps).map(|map| map.corner)
     }
 
     /// Adds to `hasher` the light and where it looks from.
@@ -139,7 +160,7 @@ struct Textures<'a> {
 impl Stage {
     /// Joins a shader with what all of them share.
     pub(crate) fn compile(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
-        let source = [include_str!("light.wgsl"), source].concat();
+        let source = [include_str!("light.wgsl"), include_str!("many.wgsl"), source].concat();
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -209,6 +230,18 @@ impl Views {
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
             ty,
             count: None,
+        };
+        // Not for corners, because every shader has few buffers like these in each stage.
+        let lamps_entry = |binding| wgpu::BindGroupLayoutEntry {
+            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            ..entry(
+                binding,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            )
         };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("view"),
@@ -295,6 +328,8 @@ impl Views {
                         multisampled: false,
                     },
                 ),
+                lamps_entry(MANY_LAMPS),
+                lamps_entry(MANY_LAMPS.saturating_add(1)),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -311,6 +346,7 @@ impl Views {
             no_contact: create_shade(device, wgpu::Extent3d::default()),
             no_reflections: reflections::no_reflections(device),
             no_volume: create_cells(device, true),
+            not_many: many_buffers(device, &ManyLamps::none()),
             smoothing: reflections::create_sampler(device),
             shadows: OnceCell::new(),
             lamp_shadows: OnceCell::new(),
@@ -339,13 +375,13 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        Eye { camera, size, has_grid, resolution, shift, last }: Eye<'_>,
+        Eye { camera, size, has_grid, resolution, shift, last, many }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms): (Option<&wgpu::TextureView>, Option<Rooms<'_>>),
     ) -> Prepared {
-        let matrix = view_projection(camera, size.0 as f32 / size.1 as f32);
-        let matrix = moved(matrix, shift, size);
+        let still = view_projection(camera, size.0 as f32 / size.1 as f32);
+        let matrix = moved(still, shift, size);
         let of_sun = maps.map_or(&[][..], |maps| &maps[..]);
         let (rooms, textures) = rooms.map_or((&[][..], None), |(rooms, it)| (rooms, Some(it)));
         let [reflections, bounces] = textures
@@ -354,8 +390,16 @@ impl Views {
         let [right, down] = shift;
         let shift = [right / size.0 as f32, down / size.1 as f32];
         let numbers = view_bytes(matrix, camera, extras, (shift, last, size), (frame, of_sun));
-        let found = LampTiles::new(&frame.lamps, Some(matrix), camera.position.into(), size);
-        let lights = Lights::new(device, queue, &found, rooms);
+        let eye = Vec3::from(camera.position);
+        let found = tiles_of(frame, many.map(|(kept, _)| kept), Some(matrix), eye, size);
+        let many = many.map(|(kept, picture)| {
+            let is_deep = matches!(camera.projection, Projection::Perspective { .. });
+            ManyLamps::new(kept, &Grid { matrix: still, eye, is_deep }, picture)
+        });
+        let lights = Lights {
+            many: many.map(|it| many_buffers(device, &it)),
+            ..Lights::new(device, queue, &found, rooms)
+        };
         let mut textures = Textures {
             contact: contact.unwrap_or(&self.no_contact),
             reflections,
@@ -399,25 +443,49 @@ impl Views {
         (faces, relight, self.prepare_shadows(device, from, maps, (lamps, &lights)))
     }
 
+    /// The view of each map of lamps that are drawn before the rest.
+    pub(crate) fn prepare_kept(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        maps: &[Map],
+    ) -> Vec<wgpu::BindGroup> {
+        let lights =
+            Lights::new(device, queue, &LampTiles::new(&[], None, None, Vec3::ZERO, (1, 1)), &[]);
+        let view =
+            |map: &Map| self.shadow_view(device, map.matrix, (&frame.camera, frame), &lights);
+        maps.iter().map(view).collect()
+    }
+
+    fn shadow_view(
+        &self,
+        device: &wgpu::Device,
+        matrix: Mat4,
+        (camera, frame): (&Camera, &Frame),
+        lights: &Lights,
+    ) -> wgpu::BindGroup {
+        let numbers = view_bytes(matrix, camera, (false, false, 0.0, 1.0), STILL, (frame, &[]));
+        self.bind(device, &numbers, &self.nothing(), lights)
+    }
+
     fn prepare_shadows(
         &self,
         device: &wgpu::Device,
-        (camera, frame): (&Camera, &Frame),
+        from: (&Camera, &Frame),
         maps: &[ShadowMap],
         (found, lights): (LampTiles, &Lights),
     ) -> ShadowViews {
-        let from = |matrix| {
-            let numbers = view_bytes(matrix, camera, (false, false, 0.0, 1.0), STILL, (frame, &[]));
-            self.bind(device, &numbers, &self.nothing(), lights)
-        };
+        let from = |matrix| self.shadow_view(device, matrix, from, lights);
         let views = |lamp: LampShadow| {
             let views = lamp.maps.iter().map(|map| from(map.matrix)).collect();
             (lamp, views)
         };
+        let to_draw = if found.are_kept { Vec::new() } else { found.shadows };
         ShadowViews {
             sun: maps.iter().map(|map| from(map.matrix)).collect(),
             lamp_side: found.shadow_side,
-            lamps: found.shadows.into_iter().map(views).collect(),
+            lamps: to_draw.into_iter().map(views).collect(),
         }
     }
 
@@ -470,8 +538,11 @@ impl Views {
             wgpu::BindingResource::TextureView(textures.bounces),
             wgpu::BindingResource::TextureView(textures.volume),
         ];
+        let many = lights.many.as_ref().unwrap_or(&self.not_many);
+        let many = (MANY_LAMPS..).zip(many.iter().map(|it| it.as_entire_binding()));
         let entries: Vec<_> = (0..)
             .zip(resources)
+            .chain(many)
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
             .collect();
         let layout = &self.layout;
@@ -484,6 +555,8 @@ struct Lights {
     lamps: wgpu::Buffer,
     tiles: wgpu::TextureView,
     rooms: wgpu::Buffer,
+    /// The lamps when they are many, and their cells.
+    many: Option<[wgpu::Buffer; 2]>,
 }
 
 impl Lights {
@@ -509,8 +582,30 @@ impl Lights {
         };
         let order = wgpu::util::TextureDataOrder::LayerMajor;
         let tiles = device.create_texture_with_data(queue, &descriptor, order, &found.tiles);
-        Self { lamps, tiles: tiles.create_view(&Default::default()), rooms }
+        Self { lamps, tiles: tiles.create_view(&Default::default()), rooms, many: None }
     }
+}
+
+/// The binding of the lamps when they are many. The one of their cells goes after it.
+const MANY_LAMPS: u32 = 14;
+
+fn many_buffers(device: &wgpu::Device, many: &ManyLamps) -> [wgpu::Buffer; 2] {
+    [&many.lamps, &many.cells].map(|contents| {
+        let (label, usage) = (Some("many lamps"), wgpu::BufferUsages::STORAGE);
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage })
+    })
+}
+
+/// The lamps of a frame, or those of `kept` with their shadows.
+fn tiles_of(
+    frame: &Frame,
+    kept: Option<&KeptLamps>,
+    matrix: Option<Mat4>,
+    eye: Vec3,
+    size: (u32, u32),
+) -> LampTiles {
+    let lamps = kept.map_or(&frame.lamps, |kept| &kept.lamps);
+    LampTiles::new(lamps, kept.map(|kept| &kept.shadows[..]), matrix, eye, size)
 }
 
 /// Fog that leaves 5 % of what is behind it, as the exponent of e.

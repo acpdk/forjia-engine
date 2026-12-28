@@ -74,14 +74,15 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 
 ## Step 3: advanced level
 
-In this order, each part measured on real graphics cards before the next one starts.
+In this order, each part measured on real graphics cards before the next one starts. A part built before
+that is off unless the scene asks for it.
 
 | Part | Technique | Why |
 |---|---|---|
 | Geometry | The parts of step 2, much smaller, chosen and discarded by the graphics card, also when something hides them, and drawn into a visibility buffer | DOOM: The Dark Ages uses a visibility buffer with deferred light [5]. It is only worth it if a real card shows that the triangles are what takes the time |
 | Indirect light | The caches of idTech 8: light of the world in a hash table, volumes around the camera, and one ray per pixel at reduced resolution that computes no light | About 2 ms on consoles at 60 pictures per second or more, and nothing baked [6] |
 | Rays for that light | As Lumen without ray hardware: first through the depth of the picture, then a short way through the distance field of each model, then through one distance field of the whole scene | Unreal ships it, and it needs no special hardware [13]; AMD does something similar [7]. The fields are made when a model loads, and only what moved is merged again. **To prove**: idTech 8 feeds its caches with ray hardware, and nobody has shown them with these fields |
-| Many lights with shadows | A few lights chosen at random for each tile, then cleaned over time | Fixed cost with any number of lights. HypeHype runs it on cheap phones, so it can move to the universal level [2] |
+| Many lights with shadows (done as an option of the universal level, not measured yet) | The processor lists up to 64 lamps for each of 16 x 9 x 24 cells in front of the camera. Each pixel computes the light of 16 of them, and looks at the shadow of 4, chosen at random by how much they light it. `steady` cleans it over time. 128 lamps share one atlas, with maps of 256, 128 or 64 pixels a side, and each picture looks at those of about 16 | Fixed cost with any number of lights, as in HypeHype [2]. It chooses for each tile and needs the depth first; here each pixel chooses, so that its neighbours tell `steady` which colours are likely, and cells also serve fog and see-through things |
 | Reflections | The picture itself, then the surroundings, corrected with the indirect light | What DOOM: The Dark Ages falls back to when it traces no rays [6] |
 | Smoke that fills rooms | The rules keep a coarse grid of smoke, and the picture is drawn from it | In Counter-Strike 2 every player sees the same smoke, and it reacts to shots [14]. How Valve does it is not published. In the rules it is deterministic, and an agent can ask whether it hides something |
 | Fine sun shadows | Virtual shadow maps, as Unreal: only the pieces that the picture needs, kept while nothing moves | Only if the cascades are not enough. Each light adds its own cost [15], so other lights keep the shared atlas |

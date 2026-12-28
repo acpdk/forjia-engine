@@ -25,13 +25,17 @@ const INSIDE: f32 = 0.99;
 pub(crate) const SIZE: (u32, u32) = (GRID.0 * FINE, GRID.1 * FINE);
 
 /// The maps of one lamp.
+#[derive(Clone, Copy)]
 pub(crate) struct LampShadow {
     pub(crate) maps: [LampMap; FACES],
     /// Where the maps begin for each axis, and which is the first, as `light.wgsl` reads them.
     pub(crate) numbers: [f32; 4],
+    /// Pixels of a side of each map.
+    pub(crate) side: u32,
 }
 
 /// A picture of the depth that a lamp sees towards one side.
+#[derive(Clone, Copy)]
 pub(crate) struct LampMap {
     pub(crate) matrix: Mat4,
     /// Its left and top pixel in the texture of all the maps.
@@ -71,7 +75,7 @@ impl LampShadow {
             }
         });
         let [x, y, z] = start;
-        Self { maps, numbers: [x, y, z, first as f32] }
+        Self { maps, numbers: [x, y, z, first as f32], side }
     }
 }
 
