@@ -37,7 +37,7 @@ impl SavedGame {
         tick: u64,
     ) -> Result<Replay<'a, G>, Envelope> {
         let mut replay = self.replay(game, levels, inputs)?;
-        let first = replay.world().tick();
+        let first = replay.world().ticks_played();
         if tick < first {
             let summary = format!("tick {tick} is before the saved game, which is at tick {first}");
             return Err(Envelope::bad_input(summary, Value::Null).with_next(
@@ -85,7 +85,7 @@ pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope,
         .save()
         .map_err(|error| Envelope::check_failed(error.to_string(), Value::Null))?;
     write_text(out, &text)?;
-    let reached = replay.world().tick();
+    let reached = replay.world().ticks_played();
     let data = json!({ "file": out.display().to_string(), "tick": reached, "bytes": text.len() });
     let envelope = Envelope::success(format!("Saved the game at tick {reached}"), data)
         .with_next("Give the file to --from, with inputs that start at the next tick.");

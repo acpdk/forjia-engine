@@ -146,7 +146,7 @@ pub(crate) fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope,
         fields.insert("pauses".to_string(), json!(pauses));
         fields.insert("sound".to_string(), sound.describe());
     }
-    let ticks = simulation.world().tick();
+    let ticks = simulation.world().ticks_played();
     let summary = format!("{} after {ticks} ticks", status_name(status));
     let envelope = warn_of_hidden_events(Envelope::success(summary, data), simulation.world());
     Ok(sound.warnings().into_iter().fold(envelope, Envelope::with_warning))
@@ -160,11 +160,11 @@ fn run<G: Game>(
     options: &PlayOptions,
 ) -> Result<u64, Envelope> {
     let mut pauses = 0_u64;
-    let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(simulation.world().tick());
+    let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(simulation.world().ticks_played());
     let start = Instant::now();
     let mut pace = Pace::new(G::TICKS_PER_SECOND);
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
-    while simulation.world().tick() < ticks && ticks_after_the_end > 0 {
+    while simulation.world().ticks_played() < ticks && ticks_after_the_end > 0 {
         wait_for_tick(platform, || pace.left(start.elapsed()));
         if platform.is_hidden() {
             pauses = pauses.saturating_add(1);

@@ -5,14 +5,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::effects::MAX_EFFECTS;
 use crate::levels::MAX_LEVELS;
+use crate::menu::MAX_MENUS;
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Pixels,
-    ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
+    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, Menu, ModelAnimation,
+    Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
 };
 
 /// Most entities a scene may hold.
@@ -119,6 +120,14 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_TEXTS))]
     pub texts: BTreeMap<String, Text>,
+    /// The menus, by name. The rules open them.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_MENUS))]
+    pub menus: BTreeMap<String, Menu>,
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
@@ -323,6 +332,7 @@ impl Scene {
         self.check_expressions(&mut found);
         self.check_effects(&mut found);
         self.check_texts(&mut found);
+        self.check_menus(&mut found);
         self.check_physics(&mut found);
         self.check_smoke(&mut found);
         self.check_levels(&mut found);

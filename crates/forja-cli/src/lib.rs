@@ -19,6 +19,7 @@ mod letters;
 mod levels;
 mod listen;
 mod measure;
+mod menu;
 mod models;
 mod pace;
 mod play;

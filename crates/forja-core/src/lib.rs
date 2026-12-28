@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod levels;
+mod menu;
 mod save;
 mod simulation;
 mod smoke;
@@ -14,6 +15,7 @@ mod world;
 pub use forja_physics::{Ray, RayHit};
 pub use glam::{EulerRot, Quat, Vec3};
 pub use levels::Levels;
+pub use menu::{MenuChoice, MenuControls};
 pub use save::SaveError;
 pub use simulation::{
     Divergence, Game, Input, LEVEL_ENTERED, Replay, Simulation, Status, controls_of,

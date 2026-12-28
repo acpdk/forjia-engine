@@ -71,11 +71,11 @@ impl<S: Serialize + DeserializeOwned> World<S> {
                 "Save the game again with this version of the engine.",
             )]);
         }
-        if world.tick() > MAX_SAVED_TICK {
+        if world.ticks_played() > MAX_SAVED_TICK {
             return Err(vec![Diagnostic::new(
                 "too_many_ticks",
                 "world.tick",
-                format!("tick {}, the limit is {MAX_SAVED_TICK}", world.tick()),
+                format!("tick {}, the limit is {MAX_SAVED_TICK}", world.ticks_played()),
                 "Save the game again: the file is damaged.",
             )]);
         }

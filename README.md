@@ -417,6 +417,27 @@ Each level is a scene. A scene names the ones that the rules can go to from it, 
 - A name that the scene does not have in `levels` ends the game with an error.
 - Limits: 100 levels, and 64 MiB of their files together.
 
+## Menus
+
+A menu is part of the scene, as its texts, and part of the game: an input log plays it.
+
+```json
+"fonts": {"sans": "fonts/sans.ttf"},
+"menus": {"pause": {"font": "sans", "size": 0.08, "title": "Pause", "entries": [
+  {"name": "go_on", "text": "Go on"}, {"name": "again", "text": "Start again"}]}}
+```
+
+- `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
+  that is bound to them works.
+- `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
+  `world.tick()` stands still. An action held since before has to be released first, in the menu and after it.
+- In the first tick after it, `world.menu_choice()` says the menu and the entry; without an entry, the
+  player went back. The rules decide what follows, such as opening another menu or `world.enter`.
+- Input logs, events, `--tick` and saved games count the ticks of menus too: `world.ticks_played()`.
+- The answers have the open menu as `menu`, with its entries and the one that would be chosen. The events
+  `menu_opened`, `menu_moved`, `menu_chosen` and `menu_left` say what happened, and can have a sound.
+- The rules may change `world.menus`, for example to show a number in an entry.
+
 ## Saved games
 
 ```sh

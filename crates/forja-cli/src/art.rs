@@ -71,7 +71,13 @@ fn load_fonts(folder: &Path, scene: &Scene, found: &mut Vec<Diagnostic>) -> BTre
         let label = entity.label.as_ref()?;
         Some((format!("entities[{index}].label"), &label.font, &label.text))
     });
-    for (at, name, text) in texts.chain(labels) {
+    let menus = scene.menus.iter().flat_map(|(name, menu)| {
+        let texts = menu.texts();
+        texts.map(move |(at, text)| (format!("menus.{name}.{at}"), &menu.font, text))
+    });
+    let menus =
+        menus.map(|(at, font, text)| (at.trim_end_matches(".text").to_string(), font, text));
+    for (at, name, text) in texts.chain(labels).chain(menus) {
         let Some(font) = fonts.get(name) else { continue };
         found.extend(find_missing(font, (&at, name, text)));
     }

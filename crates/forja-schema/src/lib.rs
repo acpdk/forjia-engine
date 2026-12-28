@@ -11,6 +11,7 @@ mod forces;
 mod input;
 mod lamp;
 mod levels;
+mod menu;
 mod movement;
 mod parse;
 mod physics;
@@ -38,6 +39,7 @@ pub use input::{
 };
 pub use lamp::Lamp;
 pub use levels::MAX_LEVELS;
+pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use parse::{
     MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,
