@@ -120,6 +120,23 @@ fn a_sprite_shows_its_exact_pixels_and_what_is_behind_its_holes() {
 }
 
 #[test]
+fn a_place_between_two_pixels_of_a_sheet_is_always_of_the_one_after_it() {
+    let art = art(&[]);
+    let mut frame = frame(0.0, 0.0);
+    // Three pixels wide and high for a cell of two: the middle ones fall right between two of them.
+    let mut large = sprite([0.1875, -0.1875, 0.0], "still");
+    large.item = item([0.1875, -0.1875, 0.0], 0.375);
+    frame.sprites = vec![large];
+    let row = |image: &Image, y| [16, 17, 18].map(|x| pixel(image, x, y));
+    let image = small(&art, &frame);
+    let rows = [16, 17, 18].map(|y| row(&image, y));
+    assert_eq!(rows, [[RED, GREEN, GREEN], [BLUE, GREY, GREY], [BLUE, GREY, GREY]]);
+
+    frame.sprites[0].sprite.flipped = true;
+    assert_eq!(row(&small(&art, &frame), 16), [GREEN, GREEN, RED], "flipped");
+}
+
+#[test]
 fn a_sprite_always_takes_whole_pixels_and_does_not_shake_when_the_camera_moves() {
     let art = art(&[]);
     let mut renderer = Renderer::new().unwrap();
