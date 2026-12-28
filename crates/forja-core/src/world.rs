@@ -3,14 +3,16 @@ use std::io;
 
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_schema::{
-    Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, ModelAnimation,
-    Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn, unique_names,
+    Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
+    ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
+    unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
+use crate::menu::{MenuChoice, MenuState};
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
 use crate::trails::{Past, Trails};
@@ -60,6 +62,15 @@ pub struct World<S> {
     events: VecDeque<Event>,
     events_total: u64,
     events_hash: u64,
+    /// The menus of the scene, open or not, by name.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub menus: BTreeMap<String, Menu>,
+    #[serde(default, skip_serializing_if = "MenuState::is_default")]
+    pub(crate) menu: MenuState,
     /// Nothing until the rules enter another one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     level: Option<String>,
@@ -146,7 +157,7 @@ pub struct Body {
 /// Something the rules report, so that a reader knows why the state changed.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Event {
-    /// The tick that shows its result: `capture` it to see what happened.
+    /// The tick played that shows its result: `capture` it to see what happened.
     pub tick: u64,
     /// What happened, such as `coin_collected`.
     pub kind: &'static str,
@@ -192,6 +203,8 @@ impl<S: Serialize> World<S> {
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
+            menus: scene.menus.clone(),
+            menu: MenuState::default(),
             level: None,
             entering: None,
             smokes: Smokes::default(),
@@ -226,6 +239,8 @@ impl<S: Serialize> World<S> {
             wind,
             look,
             texts,
+            menus,
+            menu: _,
             physics,
             smokes,
             soft,
@@ -242,6 +257,9 @@ impl<S: Serialize> World<S> {
         (self.camera, self.background, self.sun) = (camera, background, sun);
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
+        self.menus = menus;
+        // It was of the level left.
+        self.menu.open = None;
         self.level = Some(level);
         let before = std::mem::replace(&mut self.bodies, bodies);
         let start = self.tick.saturating_add(1);
@@ -260,7 +278,35 @@ impl<S: Serialize> World<S> {
         self.random.next_u32()
     }
 
-    /// Ticks simulated so far.
+    /// Opens one of `menus` when this tick ends, with its first entry ready to choose. Until the
+    /// player closes it the rules do not run, nothing moves and [`tick`](Self::tick) stands still.
+    /// The rules find what was chosen in [`menu_choice`](Self::menu_choice).
+    ///
+    /// A level entered in the same tick takes it away without a choice: to open one in the new level,
+    /// do it in [`Game::enter`](crate::Game::enter). When the game ends in this tick, nobody can answer it.
+    pub fn open_menu(&mut self, menu: &str) {
+        assert!(self.menus.contains_key(menu), "the rules open the menu {menu:?}, not in `menus`");
+        self.menu.open(menu);
+        self.emit_at("menu_opened", menu, None);
+    }
+
+    /// The menu that is open and the number of the entry that would be chosen now.
+    pub fn open_menu_entry(&self) -> Option<(&str, usize)> {
+        self.menu.open.as_ref().map(|open| (open.name.as_str(), open.entry))
+    }
+
+    /// How the last menu was closed, only in the first tick after it.
+    pub fn menu_choice(&self) -> Option<&MenuChoice> {
+        self.menu.choice.as_ref()
+    }
+
+    /// Ticks played so far, those of the menus included: the count of the input logs, the events and
+    /// the commands. The rules use [`tick`](Self::tick).
+    pub fn ticks_played(&self) -> u64 {
+        self.tick.saturating_add(self.menu.ticks)
+    }
+
+    /// The clock of the game: ticks simulated so far, without those of the menus.
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -354,7 +400,7 @@ impl<S: Serialize> World<S> {
     }
 
     pub(crate) fn emit_at(&mut self, kind: &'static str, entity: &str, position: Option<Vec3>) {
-        let tick = self.tick.saturating_add(1);
+        let tick = self.ticks_played().saturating_add(1);
         let event = Event { tick, kind, entity: entity.to_string(), position };
         let mut hash = Fnv1a(self.events_hash);
         for bytes in [&event.tick.to_le_bytes()[..], kind.as_bytes(), &[0], entity.as_bytes(), &[0]]
@@ -376,7 +422,8 @@ impl<S: Serialize> World<S> {
 
     /// The events of the last tick played.
     pub fn new_events(&self) -> impl Iterator<Item = &Event> {
-        let older = self.events.partition_point(|event| event.tick < self.tick);
+        let now = self.ticks_played();
+        let older = self.events.partition_point(|event| event.tick < now);
         self.events.range(older..)
     }
 

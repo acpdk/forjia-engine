@@ -290,7 +290,7 @@ fn play<G: Game>(
     replay.run_until(u64::MAX);
     let status = replay.status();
     let data = describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
-    let summary = format!("{} after {} ticks", status_name(status), replay.world().tick());
+    let summary = format!("{} after {} ticks", status_name(status), replay.world().ticks_played());
     let envelope = match expect.map(Status::from) {
         Some(expected) if expected != status => {
             Envelope::check_failed(format!("{summary}; expected {}", status_name(expected)), data)
@@ -332,7 +332,7 @@ fn capture<G: Game>(
         }
         None => Vec::new(),
     };
-    let reached = replay.world().tick();
+    let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     let frame = frame_of::<G>(replay.world());
@@ -351,9 +351,9 @@ fn capture<G: Game>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use forja_core::{Input, World};
+    use forja_core::{Input, MenuControls, World};
     use forja_schema::Diagnostic;
 
     const EMPTY_SCENE: &str = r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera":
@@ -717,6 +717,76 @@ mod tests {
         let found = &found["data"]["diagnostics"][0];
         assert_eq!(found["code"], "missing_letter");
         assert_eq!(found["path"], "touch.move.label.text");
+    }
+
+    /// Opens the menu `start` in its first tick.
+    pub(crate) struct Opener;
+
+    impl Game for Opener {
+        type State = ();
+        type Action = u8;
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, u8)] =
+            &[("up", 0), ("down", 1), ("yes", 2), ("no", 3)];
+        const MENU_CONTROLS: Option<MenuControls<u8>> =
+            Some(MenuControls { previous: 0, next: 1, accept: 2, back: 3 });
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            world.open_menu("start");
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    fn a_menu_is_seen_in_the_answer_and_in_the_picture() {
+        let menu = |last: &str| {
+            let menu = format!(
+                r#""fonts": {{"f": "f.ttf"}}, "menus": {{"start": {{"font": "f", "size": 0.5,
+                "chosen_color": [1, 0, 0], "entries": [{{"name": "go", "text": "+"}},
+                {{"name": "leave", "text": "{last}"}}]}}}}, "entities""#
+            );
+            EMPTY_SCENE.replace("\"entities\"", &menu)
+        };
+        let files = [("f.ttf", &crate::letters::letters()[..])];
+        let told = answer(&Opener, &menu("+"), &files, &["run"]).json;
+        let expected = json!({"name": "start", "chosen": "go", "entries": ["go", "leave"]});
+        assert_eq!(
+            (&told["data"]["menu"], &told["data"]["tick"]),
+            (&expected, &json!(5)),
+            "{told}"
+        );
+
+        let options = ["capture", "--width", "100", "--height", "100", "--tick", "2"];
+        let shown = answer(&Opener, &menu("+"), &files, &options);
+        let decoder = png::Decoder::new(std::io::Cursor::new(shown.picture));
+        let mut reader = decoder.read_info().unwrap();
+        let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut rgba).unwrap();
+        let green = |rows: std::ops::Range<usize>| {
+            let pixels = rows.flat_map(|y| (0..100).map(move |x| (y * 100 + x) * 4));
+            let drawn: Vec<_> = pixels.filter(|at| rgba[*at] == 255).collect();
+            assert!(!drawn.is_empty());
+            drawn.into_iter().map(|at| rgba[at + 1]).max()
+        };
+        assert_eq!([green(0..50), green(50..100)], [Some(0), Some(255)], "red, and then white");
+
+        let found = answer(&Opener, &menu("h"), &files, &["check"]).json;
+        let found = &found["data"]["diagnostics"][0];
+        assert_eq!(
+            (&found["code"], &found["path"]),
+            (&json!("missing_letter"), &json!("menus.start.entries[1].text"))
+        );
+        let titled = menu("+").replace("\"entries\"", "\"title\": \"h\", \"entries\"");
+        let found = answer(&Opener, &titled, &files, &["check"]).json;
+        assert_eq!(found["data"]["diagnostics"][0]["path"], "menus.start.title");
+        let found = answer(&Slider, &menu("+"), &files, &["check"]).json;
+        assert_eq!(found["data"]["diagnostics"][0]["code"], "menus_without_controls");
     }
 
     #[test]

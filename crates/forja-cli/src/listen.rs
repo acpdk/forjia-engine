@@ -34,7 +34,7 @@ pub(crate) fn listen<G: Game>(
     }
     let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds)?, Volumes::default());
     let mut replay = files.from.replay(game, &levels, &inputs)?;
-    let first_tick = replay.world().tick();
+    let first_tick = replay.world().ticks_played();
     let mut samples = Vec::new();
     let (mut silent_events, mut silent_loops) = (BTreeSet::new(), BTreeSet::new());
     let mut fill_until = |samples: &mut Vec<f32>, tick: u64| {
@@ -46,7 +46,7 @@ pub(crate) fn listen<G: Game>(
     };
     while replay.step() {
         let world = replay.world();
-        fill_until(&mut samples, world.tick());
+        fill_until(&mut samples, world.ticks_played());
         play_new_events(&mut mixer, world);
         let loops = replay.sound_loops();
         set_loops(&mut mixer, &loops, world, G::TICK_SECONDS);
@@ -57,7 +57,7 @@ pub(crate) fn listen<G: Game>(
     }
     set_loops(&mut mixer, &[], replay.world(), G::TICK_SECONDS);
     let tail = SECONDS_AFTER_THE_END.saturating_mul(G::TICKS_PER_SECOND.into());
-    fill_until(&mut samples, replay.world().tick().saturating_add(tail));
+    fill_until(&mut samples, replay.world().ticks_played().saturating_add(tail));
     write_wav(out, &samples)?;
 
     let peak = samples.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));

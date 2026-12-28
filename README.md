@@ -67,6 +67,8 @@ bot   {"quit": true}
   `State` of the rules. A field inside another one goes with a dot, so `ui: Ui { screen }` is
   `ui.screen`. The fields of `State` win over the others: give it a `player: Player { dead }` when a
   player who dies can go on.
+- With a menu open, `menu.name`, `menu.entries` and `menu.chosen` say what there is and what would be
+  chosen. The bot moves in it with the actions of `Game::MENU_CONTROLS`, and lets go between two presses.
 - `targets` are the places to go to: every entity with a tag, as `tag:id`. Give a tag to each
   character, item and exit.
 - `audio` measures the mix that `listen` would save.
@@ -242,7 +244,7 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 
 ## Text
 
-Points, warnings and menus are `texts` over the picture, with the fonts of `fonts`:
+Points and warnings are `texts` over the picture, with the fonts of `fonts`:
 
 ```json
 "fonts": {"title": "fonts/title.ttf"},
@@ -517,6 +519,33 @@ Each level is a scene. A scene names the ones that the rules can go to from it, 
 - A name that the scene does not have in `levels` ends the game with an error.
 - Limits: 100 levels, and 64 MiB of their files together.
 
+## Menus
+
+A menu is part of the scene, as its texts, and part of the game: an input log plays it.
+
+```json
+"fonts": {"sans": "fonts/sans.ttf"},
+"menus": {"pause": {"font": "sans", "size": 0.08, "title": "Pause", "entries": [
+  {"name": "go_on", "text": "Go on"}, {"name": "again", "text": "Start again"}]}}
+```
+
+- `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
+  that is bound to them works.
+- `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
+  `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile.
+- One of those actions that is held when the menu opens or closes does nothing until it is released. The
+  others, and the axes, reach the rules as they are: if the button that chooses also jumps, use one action
+  for both, or the player jumps on leaving the menu.
+- In the first tick after it, `world.menu_choice()` says the menu and the entry; without an entry, the
+  player went back. The rules decide what follows, such as opening another menu or `world.enter`.
+- Input logs, events, `--tick` and saved games count the ticks of menus too: `world.ticks_played()`.
+- The answers have the open menu as `menu`, with its entries and the one that would be chosen. The events
+  `menu_opened`, `menu_moved`, `menu_chosen` and `menu_left` say what happened, and can have a sound.
+- To open one in a new level, do it in `Game::enter`: `world.enter` takes away the one opened in its tick.
+  When the game ends in the tick that opens a menu, it is seen but nobody can answer it: end it after the
+  choice.
+- The rules may change `world.menus`, for example to show a number in an entry.
+
 ## Saved games
 
 ```sh
@@ -528,7 +557,7 @@ cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json -
     --expect won
 ```
 
-- A saved game holds everything that `World` does: entities, state, camera, texts, tick and random sequence.
+- A saved game holds everything that `World` does: entities, state, camera, texts, menus, tick and random sequence.
   The scene is still needed, for its models, maps and sounds. The events before it are only counted.
 - It is JSON on one line. An agent may read it, or change it to try a situation without playing until
   there: `world.state` is the state of the game and `world.bodies` its entities.

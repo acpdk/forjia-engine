@@ -434,6 +434,44 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_a_menu_is() {
+        let read = |place: &str, value: Value| {
+            let mut scene = scene();
+            scene["fonts"] = json!({"a": "a.ttf"});
+            let entry = |name: &str| json!({"name": name, "text": name});
+            scene["menus"] = json!({"m": {"font": "a", "size": 0.1, "title": "Pause",
+                "entries": [entry("on"), entry("off")]}});
+            if !place.is_empty() {
+                *scene.pointer_mut("/menus/m").unwrap().pointer_mut(place).unwrap() = value;
+            }
+            parse_scene(&scene.to_string())
+        };
+        assert!(read("", json!(0)).unwrap().menus["m"].can_go_back);
+        let long = "a".repeat(2_001);
+        for (place, value, code, path) in [
+            ("/font", json!("b"), "unknown_font", "menus.m.font"),
+            ("/size", json!(0), "bad_text", "menus.m.size"),
+            ("/entries", json!([]), "bad_menu", "menus.m.entries"),
+            ("/entries/1/name", json!("on"), "duplicate_id", "menus.m.entries[1].name"),
+            ("/entries/1/name", json!("O"), "bad_name", "menus.m.entries[1].name"),
+            ("/entries/1/text", json!(long), "text_too_long", "menus.m.entries[1].text"),
+            ("/title", json!(long), "text_too_long", "menus.m.title"),
+            ("/title", json!("a\nb"), "bad_menu", "menus.m.title"),
+        ] {
+            let found = read(place, value).unwrap_err();
+            let found: Vec<_> = found.iter().map(|it| (it.code, it.path.as_str())).collect();
+            assert_eq!(found, [(code, path)]);
+        }
+        let entry = |index: usize| {
+            let text = if index == 49 { &long } else { "a" };
+            json!({"name": format!("e{index}"), "text": text})
+        };
+        let most: Vec<_> = (0..50).map(entry).collect();
+        let found = read("/entries", json!(most)).unwrap_err();
+        assert_eq!(found[0].path, "menus.m.entries[49].text", "the last one, under a title");
+    }
+
+    #[test]
     fn says_where_each_mistake_of_a_label_is() {
         let read = |change: Value| {
             let mut scene = scene();

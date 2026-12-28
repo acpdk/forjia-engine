@@ -24,7 +24,15 @@ use crate::envelope::Envelope;
 /// The scene that `text`, read from `path`, says.
 pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scene, Envelope> {
     let scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
-    let missing = game.check_scene(&scene);
+    let mut missing = game.check_scene(&scene);
+    if !scene.menus.is_empty() && G::MENU_CONTROLS.is_none() {
+        missing.push(Diagnostic::new(
+            "menus_without_controls",
+            "menus",
+            "the rules do not say which actions move in a menu",
+            "Set `Game::MENU_CONTROLS`, or remove the menus.",
+        ));
+    }
     if missing.is_empty() { Ok(scene) } else { Err(Envelope::bad_file(path, &missing)) }
 }
 
@@ -52,7 +60,7 @@ fn check_labels(bindings: &Bindings, fonts: &BTreeMap<String, Font>) -> Vec<Diag
     let mistakes = labels.filter_map(|(name, label)| {
         let at = format!("touch.{name}.label");
         match fonts.get(&label.font) {
-            Some(font) => find_missing(font, (&at, &label.font, &label.text)),
+            Some(font) => find_missing(font, (&format!("{at}.text"), &label.font, &label.text)),
             None => Some(Diagnostic::new(
                 "unknown_font",
                 format!("{at}.font"),
