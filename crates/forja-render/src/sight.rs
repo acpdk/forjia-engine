@@ -9,6 +9,11 @@ use crate::Item;
 pub(crate) struct Sight {
     /// Its sides, as the direction inwards and how far the centre of the scene is inside.
     sides: [(Vec3, f32); 6],
+    /// How far away a place is, as the direction and where the scene begins; always 1 without
+    /// perspective.
+    away: (Vec3, f32),
+    /// Pixels of one metre that is 1 away.
+    pixels: f32,
 }
 
 /// A ball around a thing.
@@ -19,8 +24,8 @@ pub(crate) struct Ball {
 }
 
 impl Sight {
-    /// `matrix` goes from the scene to the picture.
-    pub(crate) fn new(matrix: Mat4) -> Self {
+    /// `matrix` goes from the scene to a picture with `height` pixels from top to bottom.
+    pub(crate) fn new(matrix: Mat4, height: u32) -> Self {
         let [x, y, z, w] = [0, 1, 2, 3].map(|index| {
             let row = matrix.row(index);
             (row.truncate(), row.w)
@@ -34,7 +39,7 @@ impl Sight {
             let length = inwards.length();
             (inwards / length, start / length)
         });
-        Self { sides }
+        Self { sides, away: w, pixels: y.0.length() * height as f32 / 2.0 }
     }
 
     /// Whether some of the ball may be seen. What is not a number may.
@@ -42,6 +47,14 @@ impl Sight {
         let is_out =
             |(inwards, start): &(Vec3, f32)| inwards.dot(ball.middle) + start < -ball.radius;
         !self.sides.iter().any(is_out)
+    }
+
+    /// Pixels that one metre of the ball takes where it is nearest; without end when the camera is
+    /// inside.
+    pub(crate) fn pixels_of_metre(&self, ball: Ball) -> f32 {
+        let (forwards, start) = self.away;
+        let away = forwards.dot(ball.middle) + start - ball.radius * forwards.length();
+        if away > 0.0 { self.pixels / away } else { f32::INFINITY }
     }
 }
 
@@ -80,6 +93,11 @@ impl Places {
             }
         }
         found
+    }
+
+    /// The ball around a thing.
+    pub(crate) fn ball(&self, place: u32) -> Option<Ball> {
+        self.things.get(place as usize).map(|(ball, _)| *ball)
     }
 
     /// Adds to `hasher` everything in sight.
@@ -123,7 +141,7 @@ mod tests {
         let place =
             |projection| Camera { position: [0.0; 3], target: [0.0, 0.0, -1.0], projection };
         let camera = place(Projection::Perspective { fov_degrees: 90.0 });
-        let sight = Sight::new(view_projection(&camera, 1.0));
+        let sight = Sight::new(view_projection(&camera, 1.0), 100);
         let sees =
             |sight: &Sight, x, y, z| sight.sees(Ball { middle: Vec3::new(x, y, z), radius: 1.0 });
         // The edge is at 45 degrees, so a ball leaves it 1.41 metres beyond.
@@ -136,10 +154,16 @@ mod tests {
         assert!(sees(&sight, 0.0, 0.0, -999.0));
         assert!(!sees(&sight, 0.0, 0.0, -1010.0));
         assert!(sees(&sight, f32::NAN, 0.0, 0.0));
+        // Ten metres away the picture is 20 metres high.
+        let pixels =
+            |sight: &Sight, z, radius| sight.pixels_of_metre(Ball { middle: Vec3::Z * z, radius });
+        assert!((pixels(&sight, -11.0, 1.0) - 5.0).abs() < 0.001);
+        assert_eq!(pixels(&sight, -1.0, 2.0), f32::INFINITY);
 
         let camera = place(Projection::Orthographic { height: 4.0 });
-        let sight = Sight::new(view_projection(&camera, 1.0));
+        let sight = Sight::new(view_projection(&camera, 1.0), 100);
         assert!(sees(&sight, 2.9, -2.9, -10.0));
         assert!(!sees(&sight, 3.1, 0.0, -10.0));
+        assert!((pixels(&sight, -11.0, 1.0) - 25.0).abs() < 0.001);
     }
 }
