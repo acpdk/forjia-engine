@@ -1,0 +1,194 @@
+//! The light that bounces around the camera. Needs a graphics driver, such as Mesa's software one.
+#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+
+use forja_assets::{Material, Mesh, Model, Vertex};
+use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, Renderer};
+use forja_schema::{Camera, Lamp, Look, Projection, Shape, Sky, Sun};
+use glam::{Quat, Vec3};
+
+const SIDE: u32 = 64;
+const EVEN: Sky = Sky { top: [0.5; 3], horizon: [0.5; 3], ground: [0.5; 3] };
+
+fn thing(position: Vec3, size: Vec3, color: [f32; 3]) -> Item {
+    let (position, rotation) = (position.into(), Quat::IDENTITY.to_array());
+    Item { id: 0, shape: Shape::Box, position, rotation, size: size.into(), color }
+}
+
+/// Without the shade of contact, which would hide what these tests look for.
+fn frame(eye: Vec3, target: Vec3, items: Vec<Item>) -> Frame {
+    let projection = Projection::Perspective { fov_degrees: 60.0 };
+    let camera = Camera { position: eye.into(), target: target.into(), projection };
+    let look = Some(Look { bounced_light: true, contact_shade: false, ..Look::default() });
+    let sun = Sun { color: [0.0; 3], ambient: [0.0; 3], shadows: true, ..Sun::default() };
+    Frame { items, look, sun, ..Frame::new(camera, [0.0; 3]) }
+}
+
+fn draw(frame: &Frame) -> Image {
+    Renderer::new().unwrap().render(frame, SIDE, SIDE).unwrap()
+}
+
+/// The mean red, green and blue around a place, from 0 to 1 to the right and down.
+fn color(image: &Image, right: f32, down: f32) -> [f32; 3] {
+    let [x, y] = [right, down].map(|it| (it * SIDE as f32) as usize);
+    let places =
+        (y - 2..y + 2).flat_map(|y| (x - 2..x + 2).map(move |x| (y * SIDE as usize + x) * 4));
+    let sum = places.fold([0.0; 3], |sum, start| {
+        [0, 1, 2].map(|it| sum[it] + f32::from(image.rgba[start + it]) / 16.0)
+    });
+    sum.map(|it| it.round())
+}
+
+/// A house of 8 metres without its front, towards `+Z`, on a large floor.
+fn house(wall: f32) -> Vec<Item> {
+    let side = |place: Vec3, size: Vec3| thing(place, size, [0.8; 3]);
+    vec![
+        side(Vec3::new(0.0, -0.5, 0.0), Vec3::new(300.0, 1.0, 300.0)),
+        side(Vec3::new(-4.0, 2.0, 0.0), Vec3::new(wall, 4.0, 8.0)),
+        side(Vec3::new(4.0, 2.0, 0.0), Vec3::new(wall, 4.0, 8.0)),
+        side(Vec3::new(0.0, 2.0, -4.0), Vec3::new(8.0, 4.0, wall)),
+        side(Vec3::new(0.0, 4.0, 0.0), Vec3::new(8.0 + wall, wall, 8.0 + wall)),
+    ]
+}
+
+/// The same with its front.
+fn closed(wall: f32) -> Vec<Item> {
+    let front = thing(Vec3::new(0.0, 2.0, 4.0), Vec3::new(8.0, 4.0, wall), [0.8; 3]);
+    house(wall).into_iter().chain([front]).collect()
+}
+
+#[test]
+fn a_thing_alone_under_an_even_sky_has_its_light() {
+    let mut frame = frame(Vec3::new(3.0, 2.0, 4.0), Vec3::ZERO, Vec::new());
+    frame.sky = Some(EVEN);
+    frame.items = vec![thing(Vec3::ZERO, Vec3::ONE, [1.0; 3])];
+    let with = draw(&frame);
+    frame.look.as_mut().unwrap().bounced_light = false;
+    let without = draw(&frame);
+    let most = with.rgba.iter().zip(&without.rgba).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(most <= Some(6), "{most:?}");
+}
+
+#[test]
+fn the_sky_and_the_sun_do_not_enter_a_closed_house_even_through_thin_walls() {
+    for wall in [0.5, 0.1] {
+        let inside = Vec3::new(1.0, 2.0, 2.0);
+        let mut frame = frame(inside, Vec3::new(-1.0, 1.0, -4.0), closed(wall));
+        frame.sky = Some(EVEN);
+        frame.sun.color = [3.0; 3];
+        frame.sun.direction = [0.5, 1.0, 0.3];
+        let image = draw(&frame);
+        let lit = image.rgba.chunks(4).filter(|it| it[0] > 40).count();
+        // Thinner than the cells, some light comes through where two of them meet (E85).
+        let most = if wall < 0.25 { image.rgba.len() / 4 / 25 } else { 4 };
+        assert!(lit <= most, "{wall}: {lit}");
+    }
+}
+
+#[test]
+fn light_enters_a_house_and_is_less_far_from_the_door() {
+    let mut frame = frame(Vec3::new(0.0, 2.0, 3.5), Vec3::new(-4.0, 1.5, -1.0), house(0.3));
+    frame.sky = Some(EVEN);
+    let image = draw(&frame);
+    let [near, far] = [0.1, 0.9].map(|x| color(&image, x, 0.5)[1]);
+    assert!(near > far + 10.0 && far > 20.0, "{near} {far}");
+}
+
+#[test]
+fn the_ground_in_the_sun_lights_a_wall_with_its_colour() {
+    let ground = thing(Vec3::new(0.0, -0.5, 0.0), Vec3::new(60.0, 1.0, 60.0), [0.9, 0.1, 0.1]);
+    let wall = thing(Vec3::new(0.0, 3.0, 0.0), Vec3::new(8.0, 6.0, 1.0), [0.8; 3]);
+    let mut frame = frame(Vec3::new(0.0, 3.0, 9.0), Vec3::new(0.0, 3.0, 0.0), vec![ground, wall]);
+    // From behind the ground in front of the wall, which itself is not lit.
+    frame.sun.direction = [1.0, 1.0, -0.01];
+    frame.sun.color = [3.0; 3];
+    let image = draw(&frame);
+    let [red, green, _] = color(&image, 0.5, 0.45);
+    assert!(red > 60.0 && green < red * 0.6, "{red} {green}");
+}
+
+#[test]
+fn a_lamp_lights_what_it_does_not_see() {
+    let mut frame = frame(Vec3::new(0.0, 2.0, 3.0), Vec3::new(3.0, 1.0, -3.0), closed(0.3));
+    // Between the lamp and the wall that is seen.
+    frame.items.push(thing(Vec3::new(0.0, 1.5, -2.0), Vec3::new(0.3, 3.0, 4.0), [0.8, 0.2, 0.2]));
+    let lamp = Lamp { color: [20.0; 3], reach: 12.0, shadows: true };
+    let item = thing(Vec3::new(-2.0, 1.0, -2.5), Vec3::splat(0.1), [1.0; 3]);
+    frame.lamps = vec![PlacedLamp { lamp, item }];
+    let hidden = color(&draw(&frame), 0.6, 0.6);
+    assert!(hidden[0] > 12.0, "{hidden:?}");
+    frame.look.as_mut().unwrap().bounced_light = false;
+    assert_eq!(color(&draw(&frame), 0.6, 0.6), [0.0; 3]);
+}
+
+#[test]
+fn pictures_one_after_another_have_the_same_light_as_each_alone() {
+    let mut start = frame(Vec3::new(0.0, 2.0, 3.0), Vec3::new(-3.0, 1.0, -4.0), house(0.3));
+    start.sky = Some(EVEN);
+    let mut moved = start.clone();
+    moved.camera.position = [0.6, 2.0, 5.0];
+    let mut changed = moved.clone();
+    changed.items.insert(1, thing(Vec3::new(-2.0, 1.0, -2.0), Vec3::ONE, [0.9, 0.0, 0.0]));
+    let mut darker = changed.clone();
+    darker.sky = Some(Sky { top: [0.1; 3], ..EVEN });
+    let renderer = Renderer::new().unwrap();
+    for (place, frame) in [&start, &start, &moved, &changed, &darker, &start].iter().enumerate() {
+        assert!(renderer.render(frame, SIDE, SIDE).unwrap() == draw(frame), "picture {place}");
+    }
+}
+
+/// A cube of one metre that gives light, whose sides look outwards.
+fn cube(emissive: [f32; 3]) -> Renderer {
+    let mut mesh =
+        Mesh { material: Material { emissive, ..Material::default() }, ..Mesh::default() };
+    for normal in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+        let across = normal.any_orthonormal_vector();
+        let up = normal.cross(across);
+        let first = mesh.vertices.len() as u32;
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            mesh.vertices.push(Vertex {
+                position: (normal + across * x + up * y) / 2.0,
+                normal,
+                uv: [0.0; 2],
+                color: [u16::MAX; 4],
+                bones: [0; 4],
+                weights: [0; 4],
+            });
+        }
+        mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|it| first + it));
+    }
+    let bounds = [Vec3::splat(-0.5), Vec3::splat(0.5)];
+    let model =
+        Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() };
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&Art { models: [("cube".to_string(), model)].into(), ..Art::default() }).unwrap();
+    renderer
+}
+
+#[test]
+fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
+    let floor = thing(Vec3::new(0.0, -0.5, 0.0), Vec3::new(60.0, 1.0, 60.0), [0.8; 3]);
+    let block = thing(Vec3::new(0.0, 2.0, 0.0), Vec3::splat(4.0), [1.0; 3]);
+    let mut shape = frame(Vec3::new(5.0, 3.0, 7.0), Vec3::new(1.5, 0.0, 2.5), vec![floor, block]);
+    shape.sky = Some(EVEN);
+    let mut model = shape.clone();
+    let item = model.items.pop().unwrap();
+    model.models = vec![PlacedModel {
+        model: "cube".to_string(),
+        animation: None,
+        expression: BTreeMap::new(),
+        item,
+    }];
+    // On the floor, beside the block and far from it.
+    let floor_of = |image: &Image| [0.5, 0.9].map(|down| color(image, 0.5, down)[1]);
+    let renderer = cube([0.0; 3]);
+    let shape = floor_of(&renderer.render(&shape, SIDE, SIDE).unwrap());
+    let dark = floor_of(&renderer.render(&model, SIDE, SIDE).unwrap());
+    assert!(shape[1] > shape[0] + 10.0, "{shape:?}");
+    assert!((0..2).all(|it| (shape[it] - dark[it]).abs() < 8.0), "{shape:?} {dark:?}");
+    model.sky = None;
+    let image = cube([0.0, 1.0, 0.0]).render(&model, SIDE, SIDE).unwrap();
+    let [red, green, _] = color(&image, 0.5, 0.5);
+    assert!(red < green / 4.0 && green > 60.0, "{red} {green}");
+}
