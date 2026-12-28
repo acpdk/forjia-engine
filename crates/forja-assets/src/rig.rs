@@ -31,6 +31,8 @@ pub(crate) struct Shape {
 /// A place that others may hang from.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Joint {
+    /// Written as the names of a scene; empty when the file gives none.
+    pub(crate) name: String,
     pub(crate) parent: Option<usize>,
     /// Where it rests, seen from its parent.
     pub(crate) rest: Rest,
@@ -156,9 +158,35 @@ impl Rig {
         tracks.map(|track| track.curve.bytes()).fold(0, usize::saturating_add)
     }
 
+    /// The names of what can move it, such as `head`, each one once.
+    pub fn bone_names(&self) -> BTreeSet<&str> {
+        let names = self.joints.iter().map(|joint| joint.name.as_str());
+        names.filter(|name| !name.is_empty()).collect()
+    }
+
+    /// What takes something from where it is beside the bone called `name` at rest to where `layers`
+    /// put it. Nothing without a bone of that name.
+    pub fn carry(&self, name: &str, layers: &[Layer<'_>]) -> Option<Mat4> {
+        let index = self.joints.iter().position(|joint| joint.name == name)?;
+        let place = |layers| self.places(layers).get(index).copied();
+        let rest = place(&[])?;
+        // A bone without size has no place to come back to.
+        (rest.determinant() != 0.0).then(|| Some(place(layers)?.mul_mat4(&rest.inverse())))?
+    }
+
     /// What moves the corners of each bone from where the file has them to where `layers`, mixed
     /// in order, put them. Without layers the model is at rest.
     pub fn pose(&self, layers: &[Layer<'_>]) -> Vec<Mat4> {
+        let places = self.places(layers);
+        let place = |bone: &Bone| {
+            let joint = bone.joint.and_then(|joint| places.get(joint));
+            joint.map_or(bone.to_joint, |joint| joint.mul_mat4(&bone.to_joint))
+        };
+        self.bones.iter().map(place).collect()
+    }
+
+    /// Where `layers` put each joint.
+    fn places(&self, layers: &[Layer<'_>]) -> Vec<Mat4> {
         let rest: Vec<Option<Pose>> = self.joints.iter().map(|joint| joint.rest.pose()).collect();
         let mut layers = layers.iter();
         let mut poses = layers.next().map_or_else(|| rest.clone(), |it| self.play(it, &rest));
@@ -179,11 +207,7 @@ impl Rig {
             let parent = joint.parent.and_then(|parent| places.get(parent));
             places.push(parent.map_or(own, |parent| parent.mul_mat4(&own)));
         }
-        let place = |bone: &Bone| {
-            let joint = bone.joint.and_then(|joint| places.get(joint));
-            joint.map_or(bone.to_joint, |joint| joint.mul_mat4(&bone.to_joint))
-        };
-        self.bones.iter().map(place).collect()
+        places
     }
 
     /// Every joint that can move, as `layer` alone puts it.

@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 mod art;
+#[cfg(not(target_arch = "wasm32"))]
+mod bot;
 mod commands;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/common/mod.rs"]
@@ -17,6 +19,7 @@ mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters;
+mod levels;
 #[cfg(not(target_arch = "wasm32"))]
 mod listen;
 #[cfg(not(target_arch = "wasm32"))]

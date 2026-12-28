@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use forja_platform::SurfaceHandle;
-use forja_render::{Frame, RenderError, WindowRenderer};
+use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
 /// Draws in a page, which has one thread. The newest picture waits until every tick that is due has
@@ -45,6 +45,15 @@ impl Screen {
     /// Shows `picture` at the next [`Self::draw`], instead of one that was not drawn yet.
     pub(crate) fn show(&self, picture: Picture) {
         self.0.borrow_mut().next = Some(picture);
+    }
+
+    /// Loads the art of another level. The picture not drawn yet is forgotten.
+    pub(crate) fn load(&self, art: &Art) {
+        let drawing = &mut *self.0.borrow_mut();
+        drawing.next = None;
+        if let Err(error) = drawing.renderer.load(art) {
+            drawing.failure = Some(error);
+        }
     }
 
     /// Draws the newest picture, if there is one that was not drawn.

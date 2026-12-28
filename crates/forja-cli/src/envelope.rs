@@ -84,6 +84,11 @@ impl Envelope {
         Self { ok, summary: summary.into(), data, warnings: Vec::new(), next: None, outcome }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn summary(&self) -> &str {
+        &self.summary
+    }
+
     pub(crate) fn to_json(&self) -> String {
         json!(self).to_string()
     }

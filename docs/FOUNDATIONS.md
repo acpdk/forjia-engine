@@ -11,8 +11,8 @@ what. How the parts fit is in [architecture.md](architecture.md).
 - **A game looks the same everywhere**, by the rules of [platforms.md](platforms.md).
 - **A person's input waits as little as possible**: no picture, sound or file delays it.
 
-The promises behind these are in [guarantees.md](guarantees.md), each with its tests. What is
-promised but incomplete is in [debt.md](debt.md).
+The promises behind these are in [guarantees.md](guarantees.md) and `guarantees/`, each with its tests. What is
+promised but incomplete is in [debt.md](debt.md) and `debt/`.
 
 ## Security model
 
@@ -36,13 +36,17 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | Check | Where | Covers |
 |---|---|---|
 | Sign-off | `ci-fast` | A person answers for each pull request |
-| `scripts/check_repository.py` | `ci-fast` | Every guarantee names tests that exist, every debt row that is named exists, no code file over 1,500 lines, no hidden character or conflict marker, every text file in UTF-8 |
+| `scripts/check_repository.py` | `ci-fast` | Every guarantee names tests that exist, every debt row that is named exists, each file of `docs/debt/` holds the row it is named after, no code file over 1,500 lines, no hidden character or conflict marker, every text file in UTF-8 |
 | `cargo deny`, `cargo machete` | `ci-fast` | Known vulnerabilities, withdrawn versions, licences, two versions of one crate, unused crates |
 | `scripts/check_crates.py` | `ci-fast`, and `dependencies` every week | No new crate version younger than 7 days; no direct one more than 30 days behind its latest stable release |
 | `rustfmt`, `clippy` and `rustdoc`, with warnings as errors | `ci-fast` | Format, unchecked arithmetic and indexing, ignored errors, functions that make a game differ between computers, documentation |
 | Tests in a development build, and a window played with the keyboard | `ci-fast` | Behaviour on Linux x86-64 |
-| Tests in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
+| Tests in an optimized build, those of the games in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
+| Every test in a final build | `ci-full`, every night | What only the slow link of a final build changes in the engine |
 | Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, the example played on an emulated Android, and the examples in Chrome | `ci-platforms` | The same game on every system |
+
+On a pull request `ci-platforms` leaves out Windows and macOS, which run on `main` after each merge.
+Compiled libraries are cached: only runs outside pull requests save them.
 
 `sh scripts/ci.sh` runs the same steps locally, except the sign-off, the age of
 the crates and the tests of `.github/scripts`.

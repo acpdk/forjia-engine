@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use forja_core::{Game, Replay, Simulation};
-use forja_schema::{InputLog, Scene};
+use forja_schema::InputLog;
 use serde_json::{Value, json};
 
 use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::files::{check_output_path, read_text, write_text};
+use crate::levels::LevelFiles;
 
 /// The saved game that a command goes on from.
 #[derive(Args, Default)]
@@ -23,21 +24,21 @@ impl SavedGame {
     pub(crate) fn replay<'a, G: Game>(
         &self,
         game: &'a G,
-        scene: &Scene,
+        levels: &'a LevelFiles,
         inputs: &'a InputLog,
     ) -> Result<Replay<'a, G>, Envelope> {
-        Ok(Replay::of(self.simulation(game, scene)?, inputs))
+        Ok(Replay::of(self.simulation(game, levels)?, inputs))
     }
 
     /// A play that is already at `tick`, or where the game or the inputs end before it.
     pub(crate) fn replay_until<'a, G: Game>(
         &self,
         game: &'a G,
-        scene: &Scene,
+        levels: &'a LevelFiles,
         inputs: &'a InputLog,
         tick: u64,
     ) -> Result<Replay<'a, G>, Envelope> {
-        let mut replay = self.replay(game, scene, inputs)?;
+        let mut replay = self.replay(game, levels, inputs)?;
         let first = replay.world().tick();
         if tick < first {
             let summary = format!("tick {tick} is before the saved game, which is at tick {first}");
@@ -52,11 +53,11 @@ impl SavedGame {
     pub(crate) fn simulation<'a, G: Game>(
         &self,
         game: &'a G,
-        scene: &Scene,
+        levels: &'a LevelFiles,
     ) -> Result<Simulation<'a, G>, Envelope> {
         match &self.from {
-            None => Ok(Simulation::new(game, scene)),
-            Some(path) => Simulation::resume(game, scene, &read_text(path)?)
+            None => Ok(Simulation::new(game, levels.levels())),
+            Some(path) => Simulation::resume(game, levels.levels(), &read_text(path)?)
                 .map_err(|found| Envelope::bad_file(path, &found)),
         }
     }
@@ -78,9 +79,9 @@ pub(crate) struct SaveOptions {
 pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope, Envelope> {
     let SaveOptions { files, tick, out } = options;
     check_output_path(out, "json")?;
-    refuse_to_replace(files, out)?;
-    let (scene, inputs) = files.read(game)?;
-    let replay = files.from.replay_until(game, &scene, &inputs, tick.unwrap_or(u64::MAX))?;
+    let (levels, inputs) = files.read(game)?;
+    refuse_to_replace(&files.inputs, &levels, out)?;
+    let replay = files.from.replay_until(game, &levels, &inputs, tick.unwrap_or(u64::MAX))?;
     let text = replay
         .world()
         .save()
@@ -97,11 +98,12 @@ pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope,
     })
 }
 
-/// The scene and the inputs are JSON too, and losing them is easy.
-fn refuse_to_replace(files: &Files, out: &Path) -> Result<(), Envelope> {
+/// The scenes and the inputs are JSON too, and losing them is easy.
+fn refuse_to_replace(inputs: &str, levels: &LevelFiles, out: &Path) -> Result<(), Envelope> {
     let Ok(out) = out.canonicalize() else { return Ok(()) };
-    let same = |path: &&String| Path::new(path).canonicalize().is_ok_and(|path| path == out);
-    match [&files.scene, &files.inputs].into_iter().find(same) {
+    let same = |path: &String| Path::new(path).canonicalize().is_ok_and(|path| path == out);
+    let mut read = levels.scenes().map(|(file, _)| file).chain([inputs.to_string()]);
+    match read.find(same) {
         None => Ok(()),
         Some(path) => {
             let summary = format!("--out would replace {path}, which this command reads");

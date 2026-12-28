@@ -292,3 +292,71 @@ fn a_game_goes_on_from_a_file() {
     assert_eq!((code, &answer["data"]["diagnostics"][0]["code"]), (2, &"bad_shape".into()));
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// The arena, which leads to `deep`, the same with another background.
+fn write_levels(folder: &std::path::Path) -> [String; 2] {
+    let arena = std::fs::read_to_string(format!("{}/{SCENE}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let arena: Value = serde_json::from_str(&arena).unwrap();
+    std::fs::create_dir_all(folder.join("models")).unwrap();
+    let coin = format!("{}/scenes/models/coin.glb", env!("CARGO_MANIFEST_DIR"));
+    std::fs::copy(coin, folder.join("models/coin.glb")).unwrap();
+    let write = |name: &str, change: &dyn Fn(&mut Value)| {
+        let mut scene = arena.clone();
+        change(&mut scene);
+        let path = folder.join(name);
+        std::fs::write(&path, scene.to_string()).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let first = write("start.json", &|scene| scene["levels"] = serde_json::json!(["deep"]));
+    let deep = write("deep.json", &|scene| {
+        scene["background"] = serde_json::json!([0, 0.5, 0]);
+        // A name that only the art of this level has.
+        scene["models"] = serde_json::json!({"gem": "models/coin.glb"});
+        for coin in scene["entities"].as_array_mut().unwrap().iter_mut().skip(3) {
+            coin["model"] = "gem".into();
+        }
+    });
+    [first, deep]
+}
+
+#[test]
+fn a_game_goes_through_its_levels() {
+    let folder = std::env::temp_dir().join(format!("forja-levels-{}", std::process::id()));
+    let [first, deep] = write_levels(&folder);
+    let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
+    let (code, answer) = run(&["check", &first, "--bindings", BINDINGS]);
+    assert_eq!((code, &answer["data"]["levels"]), (0, &serde_json::json!(["deep"])), "{answer}");
+
+    let play = ["run", &first, "--inputs", WIN];
+    let (code, answer) = run(&play);
+    assert_eq!(code, 0, "{answer}");
+    assert_eq!(
+        (&answer["data"]["level"], &answer["data"]["status"]),
+        (&"deep".into(), &"playing".into())
+    );
+    let entered = answer["data"]["events"].as_array().unwrap().iter();
+    let entered: Vec<_> = entered.filter(|event| event["kind"] == "level_entered").collect();
+    assert_eq!((entered.len(), &entered[0]["tick"]), (1, &343.into()));
+    assert_eq!(run(&["verify", &first, "--inputs", WIN]).0, 0);
+
+    // The picture right after the change is that of the other level at its start.
+    let picture = |scene: &str, tick: &str| {
+        let out = path("out.png");
+        let command =
+            ["capture", scene, "--inputs", WIN, "--tick", tick, "--width", "64", "--out", &out];
+        let (code, answer) = run(&command);
+        assert_eq!(code, 0, "{answer}");
+        std::fs::read(out).unwrap()
+    };
+    assert_eq!(picture(&first, "343"), picture(&deep, "0"));
+
+    let before = std::fs::read_to_string(&deep).unwrap();
+    assert_eq!(run(&["save", &first, "--inputs", WIN, "--out", &deep]).0, 2);
+    assert_eq!(std::fs::read_to_string(&deep).unwrap(), before, "a save never replaces a level");
+
+    std::fs::write(&deep, "{}").unwrap();
+    let (code, answer) = run(&play);
+    assert_eq!(code, 2);
+    assert!(answer["summary"].as_str().unwrap().contains("deep.json"), "{answer}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
