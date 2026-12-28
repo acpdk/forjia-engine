@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import check_crates
 import check_repository as repository
+import compare_speed
 
 NOW = datetime(2026, 1, 31, tzinfo=timezone.utc)
 TABLE = "# T\n\n| Guarantee | Tests |\n|---|---|\n"
@@ -15,6 +16,19 @@ TABLE = "# T\n\n| Guarantee | Tests |\n|---|---|\n"
 def release(version, days, yanked=False):
     day = NOW - timedelta(days=days)
     return {"vers": version, "yanked": yanked, "pubtime": day.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+class Speed(unittest.TestCase):
+    def test_only_a_change_that_costs_more_is_told(self):
+        def is_slower(now, longest=30.0):
+            before = [{"picture": time, "longest": 30.0, "tick": 0.1} for time in (10.0, 10.2, 14.0)]
+            now = [{"picture": time, "longest": longest, "tick": 0.1} for time in now]
+            return compare_speed.compare(before, now, limit=5)["is_slower"]
+
+        self.assertFalse(is_slower([10.1, 10.1, 19.0]), "one round with bad luck")
+        self.assertTrue(is_slower([11.0, 11.1, 15.2]))
+        self.assertFalse(is_slower([8.0, 8.0, 8.0]))
+        self.assertTrue(is_slower([10.0, 10.2, 14.0], longest=60.0), "a new stutter")
 
 
 class Repository(unittest.TestCase):
