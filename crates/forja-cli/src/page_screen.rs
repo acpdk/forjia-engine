@@ -32,7 +32,7 @@ pub(crate) struct Picture {
 }
 
 impl Screen {
-    pub(crate) fn start(renderer: WindowRenderer, _: SurfaceHandle, clock: Clock) -> Self {
+    pub(crate) fn start(renderer: WindowRenderer, _: SurfaceHandle, clock: Clock, _: bool) -> Self {
         let times = PictureTimes::default();
         Self(RefCell::new(Drawing { renderer, next: None, times, clock, failure: None }))
     }
@@ -74,6 +74,7 @@ impl Screen {
                     tick,
                     input_at: picture.input_at,
                     drawn: None,
+                    resolution: None,
                     given_at: at,
                     at,
                 });
