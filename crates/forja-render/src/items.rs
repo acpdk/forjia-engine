@@ -87,6 +87,7 @@ impl Items {
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
             Stage::Moved => &self.moved,
+            Stage::Shiny => return,
         });
         pass.set_vertex_buffer(0, places.slice(..));
         let seen = |range| match moves.as_ref().filter(|_| stage == Stage::Moved) {

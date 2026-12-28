@@ -64,6 +64,11 @@ pub struct Look {
     /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
+    /// Shiny surfaces of models, such as a polished floor, a puddle or a metal, reflect what the
+    /// picture shows near them. What it does not show comes from the room or the sky, as without
+    /// it. Pixel art goes without it.
+    #[serde(default)]
+    pub mirrors: bool,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
     /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
     #[serde(default = "white")]
@@ -98,6 +103,7 @@ impl Default for Look {
             smooth_edges: yes(),
             steady: false,
             contact_shade: yes(),
+            mirrors: false,
             tint: white(),
             saturation: one(),
             contrast: one(),
