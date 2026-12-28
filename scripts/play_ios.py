@@ -28,11 +28,11 @@ KNOB = (0.3 + 0.19, 0.3)
 # The line at the bottom of an iPhone, in shares of the width.
 BOTTOM_MARGIN = 34 / 393
 LIGHT = 150
-SECONDS_TO_BOOT = 600
 SECONDS_TO_PLAY = 600
 
 
-def run(*command, limit=120, **options):
+# A simulated iPhone that has just started answers slowly.
+def run(*command, limit=600, **options):
     command = [str(part) for part in command]
     return subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=limit, **options).stdout
 
@@ -41,15 +41,22 @@ def simctl(*command, **options):
     return run("xcrun", "simctl", *command, **options)
 
 
+def numbers(version):
+    """Of a version such as `18-5`."""
+    return [int(part) for part in version.split("-")]
+
+
 def simulated_iphone():
-    """The first iPhone of the newest iOS that is installed."""
+    """The first iPhone of the newest iOS installed that this Xcode knows how to test."""
+    newest_known = run("xcrun", "--sdk", "iphonesimulator", "--show-sdk-version", text=True)
+    newest_known = numbers(newest_known.strip().replace(".", "-"))
     systems = json.loads(simctl("list", "devices", "available", "-j"))["devices"]
     phones = [
-        ([int(part) for part in system.rsplit("iOS-", 1)[1].split("-")], device["udid"], device["name"])
+        (numbers(system.rsplit("iOS-", 1)[1]), device["udid"], device["name"])
         for system, devices in systems.items() if "iOS-" in system
         for device in devices if device["name"].startswith("iPhone")
     ]
-    newest = max(system for system, *_ in phones)
+    newest = max(system for system, *_ in phones if system <= newest_known)
     found = next(phone for phone in phones if phone[0] == newest)
     print("playing on", found[2], "with iOS", ".".join(map(str, found[0])))
     return found[1]
@@ -79,7 +86,7 @@ def make_fingers(package, folder):
     run("xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk, "-target",
         f"arm64-apple-ios{OLDEST_IOS}-simulator", "-swift-version", "5", "-parse-as-library",
         "-module-name", "Fingers", "-emit-library", "-Xlinker", "-bundle", "-F", frameworks,
-        "-I", libraries, "-L", libraries, "-o", test / "Fingers", ROOT / "ios/Fingers.swift", limit=300)
+        "-I", libraries, "-L", libraries, "-o", test / "Fingers", ROOT / "ios/Fingers.swift")
     for part in (test, runner):
         run("codesign", "--force", "--sign", "-", part)
 
@@ -164,7 +171,7 @@ def play(phone, package, folder):
     answer, errors = folder / "answer.json", folder / "errors.txt"
     drawn = {"ready": 0, "returned": 0}
     pictures = 0
-    if fingers.wait_for("ready", 300):
+    if fingers.wait_for("ready", SECONDS_TO_PLAY):
         simctl("launch", f"--stdout={answer}", f"--stderr={errors}", phone, GAME)
         before = None
         end = time.monotonic() + SECONDS_TO_PLAY
@@ -210,7 +217,7 @@ def problem_of(found, drawn):
 def main():
     package = Path(sys.argv[1]).resolve()
     phone = simulated_iphone()
-    simctl("bootstatus", phone, "-b", limit=SECONDS_TO_BOOT)
+    simctl("bootstatus", phone, "-b")
     simctl("install", phone, package)
     with tempfile.TemporaryDirectory() as folder:
         problem = play(phone, package, Path(folder).resolve())
