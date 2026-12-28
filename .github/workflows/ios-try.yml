@@ -8,14 +8,14 @@ concurrency:
   group: ios-try
   cancel-in-progress: true
 jobs:
-  ios:
-    strategy:
-      fail-fast: false
-      matrix:
-        system: [macos-26]
-    runs-on: ${{ matrix.system }}
+  try0:
+    runs-on: macos-26
     timeout-minutes: 45
+    outputs:
+      started: ${{ steps.go.outputs.started }}
     steps:
+      - id: go
+        run: echo started=yes >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -24,13 +24,13 @@ jobs:
           path: |
             target
             ~/.cargo/registry
-          key: ios-try-${{ matrix.system }}-${{ github.sha }}
-          restore-keys: ios-try-${{ matrix.system }}-
+          key: ios-try-macos-26-${{ github.sha }}
+          restore-keys: ios-try-macos-26-
       - run: FORJA_KEEP="$PWD/seen" sh scripts/ci.sh ios
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: seen-${{ matrix.system }}
+          name: seen
           path: seen
       - if: always()
         uses: actions/cache/save@v4
@@ -38,4 +38,169 @@ jobs:
           path: |
             target
             ~/.cargo/registry
-          key: ios-try-${{ matrix.system }}-${{ github.sha }}
+          key: ios-try-macos-26-${{ github.sha }}
+  try1:
+    runs-on: macos-26
+    needs: [try0]
+    if: always() && needs.try0.outputs.started != 'yes'
+    timeout-minutes: 45
+    outputs:
+      started: ${{ steps.go.outputs.started }}
+    steps:
+      - id: go
+        run: echo started=yes >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+          restore-keys: ios-try-macos-26-
+      - run: FORJA_KEEP="$PWD/seen" sh scripts/ci.sh ios
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seen
+          path: seen
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+  try2:
+    runs-on: macos-26
+    needs: [try0, try1]
+    if: always() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes'
+    timeout-minutes: 45
+    outputs:
+      started: ${{ steps.go.outputs.started }}
+    steps:
+      - id: go
+        run: echo started=yes >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+          restore-keys: ios-try-macos-26-
+      - run: FORJA_KEEP="$PWD/seen" sh scripts/ci.sh ios
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seen
+          path: seen
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+  try3:
+    runs-on: macos-26
+    needs: [try0, try1, try2]
+    if: always() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes'
+    timeout-minutes: 45
+    outputs:
+      started: ${{ steps.go.outputs.started }}
+    steps:
+      - id: go
+        run: echo started=yes >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+          restore-keys: ios-try-macos-26-
+      - run: FORJA_KEEP="$PWD/seen" sh scripts/ci.sh ios
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seen
+          path: seen
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+  try4:
+    runs-on: macos-26
+    needs: [try0, try1, try2, try3]
+    if: always() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes' && needs.try3.outputs.started != 'yes'
+    timeout-minutes: 45
+    outputs:
+      started: ${{ steps.go.outputs.started }}
+    steps:
+      - id: go
+        run: echo started=yes >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+          restore-keys: ios-try-macos-26-
+      - run: FORJA_KEEP="$PWD/seen" sh scripts/ci.sh ios
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seen
+          path: seen
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+  try5:
+    runs-on: macos-26
+    needs: [try0, try1, try2, try3, try4]
+    if: always() && needs.try0.outputs.started != 'yes' && needs.try1.outputs.started != 'yes' && needs.try2.outputs.started != 'yes' && needs.try3.outputs.started != 'yes' && needs.try4.outputs.started != 'yes'
+    timeout-minutes: 45
+    outputs:
+      started: ${{ steps.go.outputs.started }}
+    steps:
+      - id: go
+        run: echo started=yes >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
+          restore-keys: ios-try-macos-26-
+      - run: FORJA_KEEP="$PWD/seen" sh scripts/ci.sh ios
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seen
+          path: seen
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ios-try-macos-26-${{ github.sha }}
