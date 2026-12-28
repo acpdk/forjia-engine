@@ -1,3 +1,4 @@
+use forja_pieces::Piece;
 use forja_schema::{EntityPhysics, Shape, TileMap};
 use glam::{Quat, Vec3};
 use serde::Serialize;
@@ -10,6 +11,8 @@ pub struct Solid<'a> {
     pub settings: &'a EntityPhysics,
     /// What it collides with, unless it has a map.
     pub shape: Shape,
+    /// The piece that it is, with the shape that it collides with instead.
+    pub piece: Option<&'a Piece>,
     /// Name of the tile map it collides with instead.
     pub map: Option<&'a str>,
     /// Full width, height and depth, in metres.
@@ -46,6 +49,18 @@ pub struct RayHit {
     pub normal: Vec3,
 }
 
+/// How a solid was hit during a step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    /// The solid that hit it.
+    pub by: String,
+    /// Where, in metres.
+    pub point: Vec3,
+    /// How much it changed the velocity of the solid, or would have if nothing held it, in metres
+    /// per second.
+    pub push: Vec3,
+}
+
 /// Largest number an entity may have, far beyond any level and small enough to be squared.
 const MAX_NUMBER: f32 = 1e9;
 
@@ -74,7 +89,9 @@ impl Solid<'_> {
         if let (Some(name), None) = (self.map, map) {
             panic!("the rules broke {}.map: the scene has no map `{name}`", self.id);
         }
-        let found = self.settings.mistakes(self.id, self.shape, self.size.to_array(), map);
+        // A piece has any shape in its box.
+        let shape = if self.piece.is_some() { Shape::Box } else { self.shape };
+        let found = self.settings.mistakes(self.id, shape, self.size.to_array(), map);
         if let Some(first) = found.first() {
             assert!(found.is_empty(), "the rules broke {}: {}", first.path, first.message);
         }

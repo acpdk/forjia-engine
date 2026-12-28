@@ -5,11 +5,13 @@
 
 #![forbid(unsafe_code)]
 
+mod breaking;
 mod simulation;
 mod smoke;
 mod world;
 
 pub use forja_physics::{Ray, RayHit};
+pub use forja_pieces::{Cut, Piece};
 pub use glam::{EulerRot, Quat, Vec3};
 pub use simulation::{
     Divergence, Game, Input, Replay, Simulation, Status, controls_of, first_divergence,

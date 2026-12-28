@@ -451,6 +451,7 @@ name = "forja-core"
 version = "0.1.0"
 dependencies = [
  "forja-physics",
+ "forja-pieces",
  "forja-schema",
  "glam 0.34.3",
  "postcard",
@@ -464,10 +465,22 @@ dependencies = [
 name = "forja-physics"
 version = "0.1.0"
 dependencies = [
+ "forja-pieces",
  "forja-schema",
  "glam 0.34.3",
  "rapier2d",
  "rapier3d",
+ "serde",
+]
+
+[[package]]
+name = "forja-pieces"
+version = "0.1.0"
+dependencies = [
+ "forja-schema",
+ "glam 0.34.3",
+ "rand_core",
+ "rand_pcg",
  "serde",
 ]
 
@@ -487,6 +500,7 @@ name = "forja-render"
 version = "0.1.0"
 dependencies = [
  "forja-assets",
+ "forja-pieces",
  "forja-schema",
  "glam 0.34.3",
  "half",

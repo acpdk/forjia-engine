@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
+use forja_pieces::{Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
 use glam::{Quat, Vec3};
 
@@ -11,12 +12,12 @@ use super::rapier::{
     ActiveCollisionTypes, ActiveEvents, ActiveHooks, CoefficientCombineRule, Collider,
     ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, ContactModificationContext,
     ContactPair, EventHandler, Group, InteractionGroups, InteractionTestMode, PhysicsHooks,
-    PhysicsWorld, Pose, QueryFilter, Real, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
-    SoftBodySet, SoftBodyTearEvent, Vector,
+    PhysicsWorld, Pose, QueryFilter, Real, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+    RigidBodySet, SoftBodySet, SoftBodyTearEvent, Vector,
 };
-use super::{collider, moved, rapier, rotation, spin, spun, turned, vector};
+use super::{collider, moved, piece_collider, rapier, rotation, spin, spun, turned, vector};
 use crate::tiles::Tiles;
-use crate::{Ray, RayHit, Solid};
+use crate::{Hit, Ray, RayHit, Solid};
 
 pub(crate) struct Engine {
     world: PhysicsWorld,
@@ -36,6 +37,7 @@ struct Member {
     body: RigidBodyHandle,
     collider: ColliderHandle,
     shape: Shape,
+    piece: Option<(Cut, u32)>,
     map: Option<String>,
     size: Vec3,
     settings: EntityPhysics,
@@ -110,6 +112,43 @@ impl Engine {
         let others = contacts.chain(overlaps).map(|(one, two)| if one == own { two } else { one });
         let names: BTreeSet<&str> = others.filter_map(|other| self.name_of(other)).collect();
         names.into_iter().collect()
+    }
+
+    pub(crate) fn hit(&self, id: &str) -> Option<Hit> {
+        let own = self.members.get(id)?.collider;
+        let hits = self.world.narrow_phase.contact_pairs_with(own);
+        let hits = hits.filter_map(|pair| self.hit_of(pair, own));
+        hits.max_by(|a, b| a.push.length().total_cmp(&b.push.length()))
+    }
+
+    /// What `pair` did to one of its two solids.
+    fn hit_of(&self, pair: &ContactPair, own: ColliderHandle) -> Option<Hit> {
+        let is_first = pair.collider1 == own;
+        let other = if is_first { pair.collider2 } else { pair.collider1 };
+        let by = self.name_of(other)?.to_string();
+        let (own, other) = (self.world.colliders.get(own)?, self.world.colliders.get(other)?);
+        let contacts = pair.manifolds().iter().flat_map(|manifold| &manifold.points);
+        let (mut sum, mut whole) = (Vector::ZERO, 0.0);
+        for contact in contacts {
+            let point = if is_first { contact.local_p1 } else { contact.local_p2 };
+            sum += point * contact.data.impulse;
+            whole += contact.data.impulse;
+        }
+        if whole <= 0.0 {
+            return None;
+        }
+        // The impulse pushes the second one.
+        let impulse = pair.total_impulse() * if is_first { -1.0 } else { 1.0 };
+        let is_held = |it: &Collider| {
+            let body = it.parent().and_then(|body| self.world.bodies.get(body));
+            !body.is_some_and(RigidBody::is_dynamic)
+        };
+        // What nothing moves gives back the whole hit, and two free solids would share it.
+        let shared = if is_held(own) { other.mass() } else { 0.0 };
+        let push = impulse / (own.mass() + shared);
+        let point = own.position().transform_point(sum / whole);
+        let zero = Vec3::ZERO;
+        Some(Hit { by, point: moved(zero, point), push: moved(zero, push) })
     }
 
     pub(crate) fn began_touching(&self) -> &[(String, String)] {
@@ -221,7 +260,10 @@ impl Engine {
         let tiles = map.map(|map| Tiles::new(map, solid.size));
         let collider = match &tiles {
             Some(tiles) => tiles_collider(tiles, solid.size),
-            None => collider(solid.shape, solid.size),
+            None => solid
+                .piece
+                .and_then(piece_collider)
+                .unwrap_or_else(|| collider(solid.shape, solid.size)),
         };
         let collider = collider
             .sensor(settings.sensor)
@@ -244,6 +286,7 @@ impl Engine {
             body,
             collider,
             shape: solid.shape,
+            piece: solid.piece.map(name_of_piece),
             map: solid.map.map(str::to_string),
             size: solid.size,
             settings: settings.clone(),
@@ -317,10 +360,16 @@ fn look_ahead(settings: &EntityPhysics) -> Real {
 impl Member {
     fn is_like(&self, solid: &Solid) -> bool {
         self.shape == solid.shape
+            && self.piece == solid.piece.map(name_of_piece)
             && self.map.as_deref() == solid.map
             && self.size == solid.size
             && self.settings == *solid.settings
     }
+}
+
+/// What decides the shape of a piece.
+fn name_of_piece(piece: &Piece) -> (Cut, u32) {
+    (piece.cut, piece.number)
 }
 
 /// Both names in alphabetical order.

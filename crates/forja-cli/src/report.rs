@@ -1,7 +1,7 @@
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
     Frame, Item, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
-    PlacedSmoke, PlacedSprite, RenderError,
+    PlacedPiece, PlacedSmoke, PlacedSprite, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -89,6 +89,8 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         if let Some(model) = body.model.clone() {
             let (animation, expression) = (body.animation.clone(), body.expression.clone());
             frame.models.push(PlacedModel { model, animation, expression, item });
+        } else if let Some(piece) = body.piece {
+            frame.pieces.push(PlacedPiece { piece, item });
         } else if let Some(sprite) = body.sprite.clone() {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {

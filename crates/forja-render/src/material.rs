@@ -94,6 +94,14 @@ impl Materials {
         materials.map(|material| self.bind(device, material, &uploaded, &white)).collect()
     }
 
+    /// How a mesh without a material looks.
+    pub(crate) fn plain(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::BindGroup {
+        let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
+        let white = self.mipmaps.upload(device, queue, &white, false);
+        let white = white.create_view(&Default::default());
+        self.bind(device, &Material::default(), &Uploaded::new(), &white)
+    }
+
     fn bind(
         &self,
         device: &wgpu::Device,

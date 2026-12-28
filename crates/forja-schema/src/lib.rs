@@ -5,6 +5,7 @@
 
 mod air;
 mod bindings;
+mod breaks;
 mod diagnostic;
 mod effects;
 mod forces;
@@ -28,6 +29,9 @@ mod values;
 
 pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
+pub use breaks::{
+    Breaks, MAX_HIT_SPEED, MAX_PIECE_SECONDS, MAX_PIECES, MAX_SCENE_PIECES, MIN_HIT_SPEED,
+};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use effects::{Effect, Emitter, MAX_PARTICLES};
 pub use forces::Forces;

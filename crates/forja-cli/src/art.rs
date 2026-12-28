@@ -43,6 +43,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
     if found.is_empty() {
         Ok(Art {
             models,
+            breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
             sheets,
             maps: scene.maps.clone(),
             effects: scene.effects.clone(),

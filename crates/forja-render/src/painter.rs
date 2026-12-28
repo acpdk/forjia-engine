@@ -194,7 +194,7 @@ impl Painter {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         self.forget_all();
-        let result = self.models.load(&self.device, &self.queue, &art.models);
+        let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(art);
         self.letters.load(&art.fonts);
@@ -308,9 +308,10 @@ impl Painter {
         let new_cull = || Cull::new(&self.device, &self.views, self.models.materials());
         let skips_hidden = frame.look.as_ref().is_some_and(|look| look.skip_hidden);
         let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
+        let broken = self.models.broken_in(&self.device, &self.queue, frame);
         let things = Things {
             items: Items::prepare(&self.device, &shapes, past),
-            models: self.models.prepare(&self.device, frame, past, cull),
+            models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             sprites: self.sprites.prepare(&self.device, frame, grid.as_ref(), past),
             labels: self.labels.prepare(
                 &self.device,
@@ -370,6 +371,7 @@ impl Painter {
         if is_steady {
             self.steady.remember(Past::new(frame, things.models.poses, matrix));
         }
+        self.models.keep_broken(broken);
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
         self.finish.apply(
             &self.device,

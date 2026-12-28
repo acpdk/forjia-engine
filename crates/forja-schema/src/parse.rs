@@ -74,7 +74,7 @@ mod tests {
     use super::*;
     use crate::{
         EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS,
-        MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion, Shape,
+        MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion, Shape,
     };
     use serde_json::{Value, json};
 
@@ -423,6 +423,56 @@ mod tests {
             assert_eq!(found[0].code, code);
             assert_eq!(found[0].path, format!("entities[0].label.{field}"));
         }
+    }
+
+    #[test]
+    fn says_why_something_cannot_break() {
+        let mut good = scene();
+        good["physics"] = json!({"space": "3d"});
+        good["entities"][0]["physics"] = json!({"motion": "fixed"});
+        good["entities"][0]["breaks"] = json!({});
+        let read = parse_scene(&good.to_string()).unwrap();
+        let breaks = read.entities[0].breaks.as_ref().unwrap();
+        assert_eq!((breaks.pieces, breaks.hit_speed, breaks.lasts), (12, None, None));
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+        let codes = |field: &str, value: Value| -> Vec<_> {
+            let mut bad = good.clone();
+            bad["entities"][0][field] = value;
+            let found = parse_scene(&bad.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        for (field, value) in [
+            ("pieces", json!(1)),
+            ("pieces", json!(MAX_PIECES + 1)),
+            ("hit_speed", json!(0.1)),
+            ("hit_speed", json!(500)),
+            ("lasts", json!(-1)),
+            ("lasts", json!(3601)),
+        ] {
+            let path = format!("entities[0].breaks.{field}");
+            assert_eq!(codes("breaks", json!({field: value})), [("out_of_range", path)]);
+        }
+        let at = |code: &'static str, field: &str| [(code, format!("entities[0].{field}"))];
+        assert_eq!(codes("physics", Value::Null), at("breaks_without_physics", "breaks"));
+        let smoke = json!({"volume": 9, "life": 9});
+        assert_eq!(codes("smoke", smoke), at("only_shapes_break", "breaks"));
+        assert_eq!(codes("room", json!(true)), at("only_shapes_break", "breaks"));
+        assert_eq!(codes("size", json!([2000, 1, 1])), at("too_large_to_break", "size"));
+
+        let count = (MAX_SCENE_PIECES / MAX_PIECES) as usize;
+        let many = |count: usize| {
+            let entities = (0..count).map(|index| {
+                let mut entity = good["entities"][0].clone();
+                (entity["id"], entity["position"][0]) = (json!(format!("a{index}")), json!(index));
+                entity["breaks"]["pieces"] = json!(MAX_PIECES);
+                entity
+            });
+            let mut scene = good.clone();
+            scene["entities"] = entities.collect();
+            parse_scene(&scene.to_string())
+        };
+        assert!(many(count).is_ok());
+        assert_eq!(many(count + 1).unwrap_err()[0].code, "too_many_pieces");
     }
 
     #[test]

@@ -3,10 +3,12 @@ use std::collections::BTreeMap;
 use std::hash::DefaultHasher;
 use std::ops::Range;
 
-use forja_assets::{Alpha, Layer, Mesh, Model, Patches, Rig};
+use forja_assets::{Alpha, Layer, Mesh, Model, Patch, Patches, Rig};
+use forja_schema::Shape;
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::broken::{Broken, Shards};
 use crate::clusters::Clusters;
 use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed};
@@ -17,7 +19,7 @@ use crate::material::Materials;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::view::{Stage, Views};
-use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError, cull};
+use crate::{Art, Frame, Item, PlacedLamp, PlacedModel, RenderError, cull};
 
 /// Most triangles of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
@@ -32,6 +34,16 @@ const BYTES_PER_BONE: usize = 48;
 /// Numbers that a shift takes in `place.wgsl`.
 const SHIFT_NUMBERS: usize = 5;
 
+/// For what only its bones move.
+const STILL: Item = Item {
+    id: 0,
+    shape: Shape::Box,
+    position: [0.0; 3],
+    rotation: [0.0, 0.0, 0.0, 1.0],
+    size: [1.0; 3],
+    color: [1.0; 3],
+};
+
 /// Draws models that were loaded before.
 pub(crate) struct Models {
     materials: Materials,
@@ -40,11 +52,14 @@ pub(crate) struct Models {
     layout: wgpu::PipelineLayout,
     /// Neither these nor the shader until the first model is loaded: they take a while, and a game
     /// may have none.
-    pipelines: BTreeMap<(Stage, Look), wgpu::RenderPipeline>,
+    pipelines: OnceCell<BTreeMap<(Stage, Look), wgpu::RenderPipeline>>,
     shader: OnceCell<wgpu::ShaderModule>,
     /// Those of [`Stage::Shiny`], from the first picture that needs them.
     of_shiny: OnceCell<BTreeMap<Look, wgpu::RenderPipeline>>,
     loaded: BTreeMap<String, Loaded>,
+    shards: Shards<Loaded>,
+    /// How the shapes that break look.
+    plain: OnceCell<wgpu::BindGroup>,
 }
 
 /// What needs a pipeline of its own.
@@ -55,7 +70,7 @@ struct Look {
     has_bones: bool,
 }
 
-struct Loaded {
+pub(crate) struct Loaded {
     bounds: [Vec3; 2],
     /// Middle and half the size of the box around what each bone moves, before it does.
     held: Vec<Option<[Vec3; 2]>>,
@@ -134,10 +149,12 @@ impl Models {
             bones_layout,
             shifts_layout,
             layout,
-            pipelines: BTreeMap::new(),
+            pipelines: OnceCell::new(),
             shader: OnceCell::new(),
             of_shiny: OnceCell::new(),
             loaded: BTreeMap::new(),
+            shards: Shards::default(),
+            plain: OnceCell::new(),
         }
     }
 
@@ -164,6 +181,18 @@ impl Models {
             .collect()
     }
 
+    /// Has to be called before drawing any other stage.
+    fn prepare_pipelines(&self, device: &wgpu::Device) {
+        self.pipelines.get_or_init(|| {
+            let stages = [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved];
+            let of_stage = |stage| {
+                let pipelines = self.create_pipelines(device, stage).into_iter();
+                pipelines.map(move |(look, it)| ((stage, look), it))
+            };
+            stages.into_iter().flat_map(of_stage).collect()
+        });
+    }
+
     /// Has to be called before drawing [`Stage::Shiny`].
     pub(crate) fn prepare_shiny(&self, device: &wgpu::Device) {
         self.of_shiny.get_or_init(|| self.create_pipelines(device, Stage::Shiny));
@@ -173,13 +202,10 @@ impl Models {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        models: &BTreeMap<String, Model>,
+        art: &Art,
     ) -> Result<(), RenderError> {
-        if self.pipelines.is_empty() && !models.is_empty() {
-            for stage in [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved] {
-                let pipelines = self.create_pipelines(device, stage).into_iter();
-                self.pipelines.extend(pipelines.map(|(look, it)| ((stage, look), it)));
-            }
+        if !art.models.is_empty() || art.breaks {
+            self.prepare_pipelines(device);
         }
         let load = |model: &Model| {
             let materials = self.materials.upload(device, queue, model);
@@ -203,14 +229,48 @@ impl Models {
                 rig: model.rig.clone(),
             })
         };
-        let loaded = models.iter().map(|(name, model)| Ok((name.clone(), load(model)?)));
+        let loaded = art.models.iter().map(|(name, model)| Ok((name.clone(), load(model)?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
         Ok(())
     }
 
+    /// What broke in `frame`, with its triangles in the graphics card.
+    pub(crate) fn broken_in(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+    ) -> Vec<Broken<Loaded>> {
+        if !frame.pieces.is_empty() {
+            self.prepare_pipelines(device);
+        }
+        self.shards.take(frame, |mesh| {
+            let material = self.plain.get_or_init(|| self.materials.plain(device, queue));
+            let indices = mesh.indices.clone();
+            let whole = Patch { indices, made_by: None, replaced_by: None };
+            let patches = Patches { patches: vec![whole], steps: Vec::new() };
+            let gpu = (device, queue, &self.shifts_layout);
+            // Each piece has a bone, but only whoever draws them knows how many there are.
+            let part = Part::new(gpu, (mesh, patches), material.clone(), (Some(0), &[]));
+            Loaded {
+                bounds: [Vec3::ZERO; 2],
+                reaches: Vec::new(),
+                held: Vec::new(),
+                triangles: (mesh.indices.len() / 3) as u64,
+                parts: vec![part],
+                rig: None,
+            }
+        })
+    }
+
+    /// Keeps the triangles of what broke for the next picture.
+    pub(crate) fn keep_broken(&self, broken: Vec<Broken<Loaded>>) {
+        self.shards.keep(broken);
+    }
+
     /// Refuses a picture that would keep the graphics card busy for too long.
     pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
-        let (mut triangles, mut parts, mut bones) = (0_u64, 0_u64, 0_u64);
+        let (mut triangles, mut parts, mut bones) = (0_u64, 0_u64, frame.pieces.len() as u64);
         for loaded in frame.models.iter().filter_map(|it| self.loaded.get(&it.model)) {
             triangles = triangles.saturating_add(loaded.triangles);
             parts = parts.saturating_add(loaded.parts.len() as u64);
@@ -263,13 +323,13 @@ impl Models {
         })
     }
 
-    pub(crate) fn prepare(
-        &self,
+    pub(crate) fn prepare<'a>(
+        &'a self,
         device: &wgpu::Device,
-        frame: &Frame,
+        (frame, broken): (&Frame, &'a [Broken<Loaded>]),
         past: Option<&Past>,
         cull: Option<&Cull>,
-    ) -> Prepared<'_> {
+    ) -> Prepared<'a> {
         let mut by_model: BTreeMap<&str, Vec<&PlacedModel>> = BTreeMap::new();
         for placed in &frame.models {
             by_model.entry(&placed.model).or_default().push(placed);
@@ -320,6 +380,24 @@ impl Models {
                 next = after;
             }
             solid.push((loaded, first..next));
+        }
+        for Broken { id, color, pose, ball, shard } in broken {
+            let mut bytes = row_bytes(Mat4::IDENTITY, *color);
+            bytes.extend(bone_count.to_le_bytes());
+            bone_count = bone_count.saturating_add(u32::try_from(pose.len()).unwrap_or(u32::MAX));
+            let pose = pose_bytes(pose, &[]);
+            let last = past.and_then(|past| past.pose(*id, &pose)).unwrap_or(&pose);
+            let bends = last != pose;
+            last_bones.extend(last);
+            bones.extend(&pose);
+            things.push(&bytes, *ball, mark_of((id, &pose)));
+            steps.push(None, &STILL, bends);
+            matrices.push(Mat4::IDENTITY);
+            are_moving.push(true);
+            poses.push((*id, pose));
+            let after = next.saturating_add(1);
+            solid.push((&shard.loaded, next..after));
+            next = after;
         }
         see_through.sort_by(|a, b| b.0.total_cmp(&a.0));
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -407,7 +485,7 @@ impl Models {
             for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
                 let pipeline = match stage {
                     Stage::Shiny => self.of_shiny.get().and_then(|it| it.get(&part.look)),
-                    _ => self.pipelines.get(&(stage, part.look)),
+                    _ => self.pipelines.get().and_then(|it| it.get(&(stage, part.look))),
                 };
                 let Some(pipeline) = pipeline else { continue };
                 pass.set_pipeline(pipeline);
@@ -570,8 +648,10 @@ impl Part {
 
 /// The three rows that move a point of the model to its place, and the colour that multiplies it.
 fn place_bytes(placed: &PlacedModel, loaded: &Loaded) -> Vec<u8> {
-    let place = place_of(placed, loaded);
-    let [r, g, b] = placed.item.color;
+    row_bytes(place_of(placed, loaded), placed.item.color)
+}
+
+fn row_bytes(place: Mat4, [r, g, b]: [f32; 3]) -> Vec<u8> {
     let rows = [place.row(0), place.row(1), place.row(2)].map(|row| row.to_array());
     to_bytes(&[rows.as_flattened(), &[r, g, b, 1.0]].concat())
 }

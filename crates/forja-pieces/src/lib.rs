@@ -1,0 +1,302 @@
+//! Cuts a box, a ball or a capsule into pieces that together fill it.
+//!
+//! A [`Cut`] is a few numbers, and its pieces are computed from them. The rules, the physics and
+//! the picture each compute the ones they need, so a game only keeps and compares the numbers.
+//!
+//! Each piece is what is nearer to one point than to the others: a Voronoi cell. It has flat sides
+//! and no hollows, which is what physics need to be fast.
+
+#![forbid(unsafe_code)]
+
+mod cell;
+
+use forja_schema::{MIN_SOLID_SIZE, Shape};
+use glam::Vec3;
+use rand_core::{Rng, SeedableRng};
+use rand_pcg::Pcg32;
+use serde::{Deserialize, Serialize};
+
+pub use cell::{Cell, Face};
+
+/// Points tried for each piece; the one farthest from the others is used, so that few pieces are thin.
+const TRIES: usize = 6;
+/// How much larger pieces are across the whole than where it was hit, about.
+const FINER: f32 = 10.0;
+/// Flat sides along each side of the cube that a round shape is made from. Odd, so that one looks
+/// along each axis.
+const ROUND_SIDES: i32 = 7;
+/// How far out those sides are, as a share of the radius: some of the round shape is outside them and
+/// some of them is outside it.
+const ROUND_REACH: f32 = 0.985;
+
+/// How a shape is cut into pieces. The same numbers always give the same pieces.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cut {
+    /// The shape before it broke.
+    pub shape: Shape,
+    /// Its full width, height and depth, in metres.
+    pub size: Vec3,
+    /// Whether every cut goes along z, for what only moves in x and y.
+    pub is_flat: bool,
+    /// How many pieces to make.
+    pub pieces: u32,
+    /// Changes where the cuts are.
+    pub seed: u32,
+    /// Where it was hit, measured from its centre before it turns. Pieces are smaller there. Without
+    /// it they are alike everywhere.
+    pub hit: Option<Vec3>,
+}
+
+/// One piece of something that broke.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Piece {
+    /// What it is a piece of.
+    pub cut: Cut,
+    /// Which one, from 0. It does not change when other pieces are removed.
+    pub number: u32,
+    /// Seconds until it is removed; without them it stays.
+    pub seconds_left: Option<f32>,
+}
+
+impl Piece {
+    /// Its shape, measured from the centre of what broke; see [`Cut::cell`].
+    pub fn cell(&self) -> Option<Cell> {
+        self.cut.cell(self.number)
+    }
+
+    /// How large it is drawn, from 0 to 1: it shrinks before it is removed.
+    pub fn scale(&self) -> f32 {
+        /// Seconds that it takes.
+        const SHRINKS: f32 = 0.5;
+        self.seconds_left.map_or(1.0, |left| (left / SHRINKS).clamp(0.0, 1.0))
+    }
+}
+
+impl Cut {
+    /// The piece `number`, measured from the centre of the whole. Nothing when there is no such
+    /// piece or it is smaller than anything that collides.
+    pub fn cell(&self, number: u32) -> Option<Cell> {
+        let points = self.points();
+        let own = *points.get(number as usize)?;
+        let mut cell = Cell::cuboid(self.size, self.shape == Shape::Box);
+        for other in points.iter().filter(|other| **other != own) {
+            let normal = (other - own).normalize();
+            cell.cut(normal, normal.dot(own.midpoint(*other)), false);
+        }
+        if self.shape != Shape::Box {
+            for direction in round_directions() {
+                cell.cut(direction, self.reach(direction), true);
+            }
+        }
+        let [low, high] = cell.bounds()?;
+        ((high - low).max_element() >= MIN_SOLID_SIZE && cell.middle().is_some()).then_some(cell)
+    }
+
+    /// Where the surface looks at a corner of an outer face of a piece, or `flat` for the others.
+    pub fn normal_at(&self, corner: Vec3, face: &Face) -> Vec3 {
+        if self.shape == Shape::Box || !face.is_outside {
+            return face.normal;
+        }
+        let half = self.straight_half();
+        let axis = Vec3::new(0.0, corner.y.clamp(-half, half), 0.0);
+        (corner - axis).normalize_or(face.normal)
+    }
+
+    /// Half the height of the straight side of a capsule.
+    fn straight_half(&self) -> f32 {
+        ((self.size.y - self.size.x) / 2.0).max(0.0)
+    }
+
+    /// How far the round shape goes in a direction.
+    fn reach(&self, direction: Vec3) -> f32 {
+        self.size.x / 2.0 * ROUND_REACH + self.straight_half() * direction.y.abs()
+    }
+
+    fn contains(&self, point: Vec3) -> bool {
+        let half = self.straight_half();
+        let axis = Vec3::new(0.0, point.y.clamp(-half, half), 0.0);
+        self.shape == Shape::Box || point.distance(axis) < self.size.x / 2.0
+    }
+
+    /// The point of the shape nearest to another, more or less.
+    fn nearest_inside(&self, point: Vec3) -> Vec3 {
+        let point = point.clamp(-self.size / 2.0, self.size / 2.0);
+        let point = if self.is_flat { point.with_z(0.0) } else { point };
+        if self.contains(point) {
+            return point;
+        }
+        let half = self.straight_half();
+        let axis = Vec3::new(0.0, point.y.clamp(-half, half), 0.0);
+        axis + (point - axis).clamp_length_max(self.size.x / 2.0)
+    }
+
+    /// The point of each piece.
+    fn points(&self) -> Vec<Vec3> {
+        let mut random = Pcg32::seed_from_u64(u64::from(self.seed));
+        let mut points: Vec<Vec3> = Vec::new();
+        let hit = self.hit.filter(|it| it.is_finite()).map(|it| self.nearest_inside(it));
+        let finest = self.size.length() / FINER;
+        for _ in 0..self.pieces {
+            let mut best = (f32::NEG_INFINITY, Vec3::ZERO);
+            for _ in 0..TRIES {
+                let mut point = self.point_inside(&mut random);
+                let mut needs = 1.0;
+                if let Some(hit) = hit {
+                    // Closer to the hit, points may be closer to each other.
+                    point = hit + (point - hit) * share(&mut random);
+                    needs = finest + hit.distance(point);
+                }
+                let gaps = points.iter().map(|it| it.distance(point));
+                let gap = gaps.fold(f32::INFINITY, f32::min) / needs;
+                if gap > best.0 {
+                    best = (gap, point);
+                }
+            }
+            points.push(best.1);
+        }
+        points
+    }
+
+    fn point_inside(&self, random: &mut Pcg32) -> Vec3 {
+        /// More than half of the box of a ball is inside it, so this many tries hardly ever fail.
+        const TRIES: usize = 16;
+        let mut point = Vec3::ZERO;
+        for _ in 0..TRIES {
+            point = Vec3::from([0; 3].map(|_| share(random) - 0.5)) * self.size;
+            if self.is_flat {
+                point.z = 0.0;
+            }
+            if self.contains(point) {
+                break;
+            }
+        }
+        point
+    }
+}
+
+/// From 0 to almost 1.
+fn share(random: &mut Pcg32) -> f32 {
+    /// As many as a 32-bit float tells apart.
+    const STEPS: u32 = 1 << 24;
+    (random.next_u32() % STEPS) as f32 / STEPS as f32
+}
+
+/// Directions to every side, about as far from each other. They come from a cube because the sines
+/// of the usual ball are not the same on every system.
+fn round_directions() -> impl Iterator<Item = Vec3> {
+    let last = ROUND_SIDES / 2;
+    let steps = move || -last..=last;
+    let all = steps().flat_map(move |x| steps().flat_map(move |y| steps().map(move |z| [x, y, z])));
+    let outer = all.filter(move |it| it.iter().any(|side| side.abs() == last));
+    outer.map(|side| Vec3::from(side.map(|it| it as f32)).normalize())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::arithmetic_side_effects, clippy::unwrap_used)]
+
+    use super::*;
+
+    fn cut(shape: Shape, size: [f32; 3], pieces: u32, seed: u32) -> Cut {
+        Cut { shape, size: size.into(), is_flat: false, pieces, seed, hit: None }
+    }
+
+    fn cells(cut: &Cut) -> Vec<Cell> {
+        (0..cut.pieces).filter_map(|number| cut.cell(number)).collect()
+    }
+
+    const SHAPES: [(Shape, [f32; 3]); 5] = [
+        (Shape::Box, [1.0, 1.0, 1.0]),
+        (Shape::Box, [4.0, 0.2, 0.3]),
+        (Shape::Box, [2.0, 2.0, 0.01]),
+        (Shape::Ball, [2.0, 2.0, 2.0]),
+        (Shape::Capsule, [1.0, 3.0, 1.0]),
+    ];
+
+    #[test]
+    fn the_pieces_fill_the_shape_once() {
+        use std::f32::consts::PI;
+        let volumes = [1.0, 0.24, 0.04, PI * 4.0 / 3.0, PI * (0.25 * 2.0 + 1.0 / 6.0)];
+        for ((shape, size), volume) in SHAPES.into_iter().zip(volumes) {
+            for seed in 0..8 {
+                for hit in [None, Some(Vec3::from(size) / 2.0)] {
+                    for is_flat in [false, true] {
+                        let cut = Cut { hit, is_flat, ..cut(shape, size, 24, seed) };
+                        let cells = cells(&cut);
+                        let sum: f32 = cells.iter().map(Cell::volume).sum();
+                        // The sides of a round shape are flat.
+                        let error = if shape == Shape::Box { 1e-3 } else { 0.03 };
+                        assert!((sum / volume - 1.0).abs() < error, "{cut:?}: {sum}, not {volume}");
+                        assert!(cells.len() >= 20, "{cut:?}: {}", cells.len());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_piece_is_closed_and_has_no_hollows() {
+        for (shape, size) in SHAPES {
+            for seed in 0..20 {
+                for cell in cells(&cut(shape, size, 24, seed)) {
+                    let mut sides = Vec::new();
+                    for face in &cell.faces {
+                        let next = face.corners.iter().cycle().skip(1);
+                        sides.extend(face.corners.iter().zip(next).map(|(a, b)| (*a, *b)));
+                        for point in cell.points() {
+                            let out = face.normal.dot(point - *face.corners.first().unwrap());
+                            assert!(out < 1e-3, "{shape:?} {seed}: {out}");
+                        }
+                    }
+                    for (a, b) in &sides {
+                        let back = sides.iter().filter(|it| **it == (*b, *a)).count();
+                        assert_eq!(back, 1, "{shape:?} {seed}: a side has another face behind");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pieces_are_smaller_where_it_was_hit() {
+        let whole = cut(Shape::Box, [2.0, 2.0, 0.05], 40, 0);
+        let corner = Vec3::new(1.0, 1.0, 0.0);
+        let near = |cut: &Cut| {
+            let cells = cells(cut);
+            cells.iter().filter(|it| it.middle().unwrap().distance(corner) < 0.7).count()
+        };
+        let sum = |hit| -> usize { (0..10).map(|seed| near(&Cut { seed, hit, ..whole })).sum() };
+        assert!(sum(Some(corner)) > sum(None) * 2, "{} {}", sum(Some(corner)), sum(None));
+    }
+
+    #[test]
+    fn flat_cuts_go_along_z() {
+        let cut = Cut { is_flat: true, ..cut(Shape::Box, [2.0, 1.0, 3.0], 12, 5) };
+        for face in cells(&cut).iter().flat_map(|cell| &cell.faces) {
+            assert!(face.is_outside || face.normal.z == 0.0, "{face:?}");
+        }
+    }
+
+    #[test]
+    fn dust_is_left_out() {
+        assert!(cells(&cut(Shape::Box, [0.01, 0.01, 0.01], 64, 1)).is_empty());
+        assert_eq!(cut(Shape::Box, [1.0; 3], 2, 1).cell(2), None);
+    }
+
+    #[test]
+    fn the_same_numbers_give_the_same_bits_on_every_system() {
+        let cell = cut(Shape::Ball, [2.0; 3], 12, 7).cell(3).unwrap();
+        let bits = cell.middle().unwrap().to_array().map(f32::to_bits);
+        assert_eq!(bits, [0x3f04_7702, 0x3dd0_dcd3, 0x3f0a_2163], "{bits:x?}");
+    }
+
+    #[test]
+    fn a_piece_shrinks_only_at_its_end() {
+        let piece = |seconds_left| {
+            Piece { cut: cut(Shape::Box, [1.0; 3], 2, 0), number: 0, seconds_left }.scale()
+        };
+        assert_eq!([None, Some(9.0), Some(0.25), Some(-1.0)].map(piece), [1.0, 1.0, 0.5, 0.0]);
+    }
+}

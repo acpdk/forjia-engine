@@ -7,6 +7,7 @@ mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
 mod ball_for_tests;
+mod broken;
 mod clusters;
 mod contact;
 mod cull;
@@ -56,7 +57,7 @@ pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp,
-    PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
+    PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

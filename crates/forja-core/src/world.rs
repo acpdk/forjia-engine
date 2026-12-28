@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
 use forja_physics::{Physics, Ray, RayHit, Solid};
+use forja_pieces::Piece;
 use forja_schema::{
-    Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene, Shape,
-    Sky, Smoke, Sprite, Sun, Text, Value,
+    Breaks, Camera, Emitter, Entity, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Scene,
+    Shape, Sky, Smoke, Sprite, Sun, Text, Value,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -38,11 +39,11 @@ pub struct World<S> {
     pub look: Option<Look>,
     /// The letters over the picture, by name.
     pub texts: BTreeMap<String, Text>,
-    random: Pcg32,
+    pub(crate) random: Pcg32,
     /// Left out of the hash: it only depends on what `bodies` were in each tick, and any
     /// difference in it moves them.
     #[serde(skip)]
-    physics: Option<Physics>,
+    pub(crate) physics: Option<Physics>,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -101,6 +102,13 @@ pub struct Body {
     pub spin: Vec3,
     /// How it collides, if it does.
     pub physics: Option<EntityPhysics>,
+    /// How it breaks. [`World::break_apart`] breaks it, and so does a hit when `hit_speed` says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breaks: Option<Breaks>,
+    /// Which piece it is of something that broke. It is drawn and collides with the shape of the
+    /// piece, and `size` is the box around it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece: Option<Piece>,
 }
 
 /// Something the rules report, so that a reader knows why the state changed.
@@ -206,11 +214,13 @@ impl<S: Serialize> World<S> {
         self.smokes.holes()
     }
 
-    /// Ends the tick: the physics move everything, and then the smoke.
+    /// Ends the tick: the physics move everything, what was hit breaks, and then the smoke moves.
     pub(crate) fn advance(&mut self, seconds: f32) {
         if let Some(physics) = &mut self.physics {
             physics.step(seconds, &mut solids_of(&mut self.bodies));
         }
+        self.remove_old_pieces(seconds);
+        self.break_what_was_hit();
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
         self.tick = self.tick.saturating_add(1);
     }
@@ -269,6 +279,7 @@ fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
             id,
             settings: body.physics.as_ref()?,
             shape: body.shape,
+            piece: body.piece.as_ref(),
             map: body.map.as_deref(),
             size: body.size,
             position: &mut body.position,
@@ -316,6 +327,8 @@ impl Default for Body {
             room: false,
             smoke: None,
             physics: None,
+            breaks: None,
+            piece: None,
         }
     }
 }
@@ -344,6 +357,8 @@ impl From<&Entity> for Body {
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             physics: entity.physics.clone(),
+            breaks: entity.breaks.clone(),
+            piece: None,
         }
     }
 }
@@ -487,6 +502,7 @@ mod tests {
                 room: false,
                 smoke: None,
                 physics: None,
+                breaks: None,
             };
             Body::from(&entity).rotation * point
         };
