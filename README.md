@@ -59,7 +59,7 @@ A scene names its models and an entity uses one by its name:
 - `color` multiplies the colours of the model; `[1, 1, 1]` leaves them as they are.
 - Materials: base colour, metal and roughness, normals, occlusion, light of their own, and opaque, cut out
   or see-through surfaces. `check` lists in `ignored` what a model has and the engine does not draw, such
-  as morph targets.
+  as lines.
 - Limits of one model: a file of 256 MB, 2 million triangles with 2 million corners between
   them, and 256 textures of 8192 pixels a side that
   take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
@@ -93,6 +93,27 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   file leaves its entity behind: export it in place and let the rules move the entity.
 - Limits: 1024 bones or moving parts in a model, 4 bones for each corner, 4 million values in its
   animations, and a million bones in one picture, counting each entity.
+
+### Expressions
+
+A model may have other shapes, such as a smile or closed eyes: the shape keys of Blender, or the morph
+targets of glTF. An entity says how much of each is seen, from 0 to 1, and several are added.
+
+```json
+{"id": "hero", "position": [0, 0.9, 0], "size": [0.6, 1.8, 0.6], "color": [1, 1, 1],
+ "model": "hero", "expression": {"mouth_smile_l": 0.8, "mouth_smile_r": 0.8, "jaw_open": 0.2}}
+```
+
+- `check` lists the shapes of each model; a name such as `jawOpen` becomes `jaw_open`. The same name in
+  several parts of a model, such as a head and its eyebrows, moves them all.
+- `body.expression` holds it in the rules, which may change it in every tick, for a face that speaks or
+  blinks. It changes at once, so go from one number to another little by little.
+- The animations of the file change the shapes too. What `expression` names wins over them, and over
+  the weights that the file has at rest.
+- Without bones or animations of its parts, a model fits in the `size` of its entity as any other, and
+  its shapes may leave it.
+- Limits: 1024 shapes in a model, counting those of each part, that move 4 million corners together, and
+  256 names in an expression.
 
 ## Light and shadows
 

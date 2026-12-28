@@ -22,7 +22,7 @@ fn sheet(place: impl Fn(f32, f32) -> Vertex) -> Mesh {
     let squares = (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| y * (SIDE + 1) + x));
     let row = SIDE + 1;
     let indices = squares.flat_map(|a| [a, a + 1, a + row + 1, a, a + row + 1, a + row]).collect();
-    Mesh { vertices, indices, material: Material::default() }
+    Mesh { vertices, indices, material: Material::default(), shifts: Vec::new() }
 }
 
 fn flat(height: f32) -> Mesh {
@@ -221,7 +221,12 @@ fn a_corner_with_too_many_triangles_does_not_take_forever() {
     let vertices =
         std::iter::once(corner(Vec3::ZERO, Vec3::Z, [0.0; 2])).chain((0..=count).map(rim));
     let indices = (1..=count).flat_map(|it| [0, it + 1, it]).collect();
-    let mesh = Mesh { vertices: vertices.collect(), indices, material: Material::default() };
+    let mesh = Mesh {
+        vertices: vertices.collect(),
+        indices,
+        material: Material::default(),
+        shifts: Vec::new(),
+    };
     model(vec![mesh]).patches();
 }
 
@@ -240,7 +245,12 @@ fn ball(side: u32) -> Mesh {
     });
     let squares = (0..side).flat_map(|y| (0..side).map(move |x| y * row + x));
     let indices = squares.flat_map(|a| [a, a + row, a + row + 1, a, a + row + 1, a + 1]).collect();
-    Mesh { vertices: vertices.collect(), indices, material: Material::default() }
+    Mesh {
+        vertices: vertices.collect(),
+        indices,
+        material: Material::default(),
+        shifts: Vec::new(),
+    }
 }
 
 /// Whether every side of a triangle is, the other way, the side of another one.

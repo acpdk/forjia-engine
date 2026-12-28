@@ -1,6 +1,8 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
+
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
 use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, RenderError, Renderer};
 use forja_schema::{Camera, Lamp, Projection, Shape, Sun};
@@ -21,7 +23,7 @@ fn sheet(material: Material, textures: Vec<Texture>) -> Model {
         weights: [u16::MAX, 0, 0, 0],
     };
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
-    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material };
+    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
     let bounds = [Vec3::new(50.0, 0.0, 0.0), Vec3::new(52.0, 2.0, 0.0)];
     Model { meshes: vec![mesh], textures, rig: None, bounds, ignored: Vec::new() }
 }
@@ -42,7 +44,12 @@ fn first_texture() -> Option<TextureUse> {
 
 /// A sheet named `sheet` that fills the middle half of the picture.
 fn placed() -> PlacedModel {
-    PlacedModel { model: "sheet".to_string(), animation: None, item: cube([0.0; 3], 2.0, [1.0; 3]) }
+    PlacedModel {
+        model: "sheet".to_string(),
+        animation: None,
+        expression: BTreeMap::new(),
+        item: cube([0.0; 3], 2.0, [1.0; 3]),
+    }
 }
 
 fn cube(position: [f32; 3], side: f32, color: [f32; 3]) -> Item {
@@ -329,7 +336,12 @@ fn ball(side: u32) -> Model {
     });
     let squares = (0..side).flat_map(|y| (0..side).map(move |x| y * row + x));
     let indices = squares.flat_map(|a| [a, a + row, a + row + 1, a, a + row + 1, a + 1]).collect();
-    let mesh = Mesh { vertices: vertices.collect(), indices, material: Material::default() };
+    let mesh = Mesh {
+        vertices: vertices.collect(),
+        indices,
+        material: Material::default(),
+        shifts: Vec::new(),
+    };
     let bounds = [Vec3::NEG_ONE, Vec3::ONE];
     Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() }
 }

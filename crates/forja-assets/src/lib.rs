@@ -17,6 +17,7 @@ mod material;
 mod model;
 mod patches;
 mod rig;
+mod shapes;
 mod source;
 mod texture;
 mod tree;
@@ -29,3 +30,4 @@ pub use model::{
 };
 pub use patches::{Patch, Patches, Step};
 pub use rig::{Layer, MAX_BONES, Rig};
+pub use shapes::Shift;
