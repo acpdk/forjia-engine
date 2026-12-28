@@ -13,6 +13,7 @@ use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
+use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
@@ -59,6 +60,9 @@ pub struct World<S> {
     /// Left out of the hash for the same reason.
     #[serde(skip)]
     pub(crate) trails: Trails,
+    /// Left out of the hash because no rule sees it.
+    #[serde(skip)]
+    pub(crate) looks: Looks,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -196,6 +200,7 @@ impl<S: Serialize> World<S> {
         Self {
             tick: 0,
             trails: Trails::from(scene),
+            looks: Looks::from(scene),
             bodies: bodies.collect(),
             state,
             camera: scene.camera.clone(),
@@ -253,6 +258,7 @@ impl<S: Serialize> World<S> {
             smokes,
             soft,
             trails,
+            looks: _,
             state: (),
             tick: _,
             random: _,
@@ -273,6 +279,12 @@ impl<S: Serialize> World<S> {
         let start = self.tick.saturating_add(1);
         self.bodies.values_mut().for_each(|body| body.start_at(start));
         before
+    }
+
+    /// What the rules turned on in [`look`](Self::look) that was neither in the `look` nor in the
+    /// `other_looks` of the scene, with the first tick. A picture may have stopped for a moment then.
+    pub fn late_effects(&self) -> &BTreeMap<&'static str, u64> {
+        &self.looks.late
     }
 
     /// Ids of the entities with `tag`, in order.

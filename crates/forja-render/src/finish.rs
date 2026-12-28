@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use forja_schema::Look;
 use wgpu::util::DeviceExt;
 
@@ -18,7 +20,8 @@ pub(crate) struct Finish {
     grow: wgpu::RenderPipeline,
     finish: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
-    small: Small,
+    /// Made when a picture first needs it, because most have as many pixels as what shows them.
+    small: OnceCell<Small>,
     sampler: wgpu::Sampler,
     /// Takes the place of the spread light when there is none.
     nothing: wgpu::TextureView,
@@ -39,46 +42,75 @@ pub(crate) fn share_of(side: u32, resolution: f32) -> u32 {
     ((side as f32 * resolution).round() as u32).clamp(1, side.max(1))
 }
 
+impl Small {
+    fn new(device: &wgpu::Device) -> Self {
+        let shader = with_bands(device, "finish", include_str!("finish.wgsl"));
+        let enlarge = with_bands(device, "enlarge", include_str!("enlarge.wgsl"));
+        let edges = device.create_shader_module(wgpu::include_wgsl!("edges.wgsl"));
+        let pipeline = |shader, entry_point, format, constants: &[_]| {
+            create_pipeline(device, (shader, entry_point, constants), format, None)
+        };
+        Self {
+            finish: pipeline(&shader, "finish", LIGHT, &[]),
+            edges: pipeline(&edges, "fragment", LIGHT, &[]),
+            enlarge: pipeline(&enlarge, "enlarge", LIGHT, &[]),
+            sharpen: pipeline(&enlarge, "sharpen", COLOR, &[]),
+            sharpen_light: pipeline(&enlarge, "sharpen", COLOR, &[("IS_LIGHT", 1.0)]),
+        }
+    }
+}
+
+fn with_bands(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+    let bands = include_str!("bands.wgsl");
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(format!("{bands}{source}").into()),
+    })
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    (shader, entry_point, constants): (&wgpu::ShaderModule, &str, &[(&str, f64)]),
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(entry_point),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: None,
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 impl Finish {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let bands = include_str!("bands.wgsl");
-        let with_bands = |label, source: &str| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(format!("{bands}{source}").into()),
-            })
-        };
-        let shader = with_bands("finish", include_str!("finish.wgsl"));
-        let enlarge = with_bands("enlarge", include_str!("enlarge.wgsl"));
+        let shader = with_bands(device, "finish", include_str!("finish.wgsl"));
         let edges = device.create_shader_module(wgpu::include_wgsl!("edges.wgsl"));
-        let pipeline =
-            |shader: &wgpu::ShaderModule, entry_point, format, constants: &[(&str, f64)], blend| {
-                let write_mask = wgpu::ColorWrites::ALL;
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(entry_point),
-                    layout: None,
-                    vertex: wgpu::VertexState {
-                        module: shader,
-                        entry_point: None,
-                        compilation_options: Default::default(),
-                        buffers: &[],
-                    },
-                    primitive: Default::default(),
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: shader,
-                        entry_point: Some(entry_point),
-                        compilation_options: wgpu::PipelineCompilationOptions {
-                            constants,
-                            ..Default::default()
-                        },
-                        targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask })],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
+        let pipeline = |shader, entry_point, format, constants: &[_], blend| {
+            create_pipeline(device, (shader, entry_point, constants), format, blend)
+        };
         let component = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Constant,
             dst_factor: wgpu::BlendFactor::OneMinusConstant,
@@ -97,13 +129,7 @@ impl Finish {
             grow: pipeline(&shader, "grow", LIGHT, &[], Some(mix)),
             finish: pipeline(&shader, "finish", COLOR, &[], None),
             edges: pipeline(&edges, "fragment", COLOR, &[], None),
-            small: Small {
-                finish: pipeline(&shader, "finish", LIGHT, &[], None),
-                edges: pipeline(&edges, "fragment", LIGHT, &[], None),
-                enlarge: pipeline(&enlarge, "enlarge", LIGHT, &[], None),
-                sharpen: pipeline(&enlarge, "sharpen", COLOR, &[], None),
-                sharpen_light: pipeline(&enlarge, "sharpen", COLOR, &[("IS_LIGHT", 1.0)], None),
-            },
+            small: OnceCell::new(),
             sampler,
             nothing: create_step(device, LIGHT, (1, 1)),
         }
@@ -144,23 +170,26 @@ impl Finish {
         ];
         let target = picture.create_view(&Default::default());
         let is_smooth = !keeps_pixels && look.is_some_and(|look| look.smooth_edges);
+        let small_steps = || self.small.get_or_init(|| Small::new(device));
         if is_steady {
+            let steps = small_steps();
             let soft = create_step(device, LIGHT, full);
-            fill(device, encoder, &self.small.finish, &entries, (&soft, 0.0));
+            fill(device, encoder, &steps.finish, &entries, (&soft, 0.0));
             let source = [(0, wgpu::BindingResource::TextureView(&soft))];
-            return fill(device, encoder, &self.small.sharpen_light, &source, (&target, 0.0));
+            return fill(device, encoder, &steps.sharpen_light, &source, (&target, 0.0));
         }
         if size != full {
+            let steps = small_steps();
             let mut small = create_step(device, LIGHT, size);
-            fill(device, encoder, &self.small.finish, &entries, (&small, 0.0));
+            fill(device, encoder, &steps.finish, &entries, (&small, 0.0));
             if is_smooth {
                 let smooth = create_step(device, LIGHT, size);
-                fill(device, encoder, &self.small.edges, &self.source(&small), (&smooth, 0.0));
+                fill(device, encoder, &steps.edges, &self.source(&small), (&smooth, 0.0));
                 small = smooth;
             }
             let large = create_step(device, LIGHT, full);
             for (pipeline, source, target) in
-                [(&self.small.enlarge, &small, &large), (&self.small.sharpen, &large, &target)]
+                [(&steps.enlarge, &small, &large), (&steps.sharpen, &large, &target)]
             {
                 let source = [(0, wgpu::BindingResource::TextureView(source))];
                 fill(device, encoder, pipeline, &source, (target, 0.0));
