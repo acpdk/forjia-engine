@@ -79,3 +79,9 @@ codegen-units = 1
 strip = "symbols"
 # An overflow stops the game in both builds, so they never play differently.
 overflow-checks = true
+
+# The tests of the engine: the speed and checks of a final game, without its slow link.
+[profile.optimized]
+inherits = "release"
+lto = "off"
+codegen-units = 16
