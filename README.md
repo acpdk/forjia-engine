@@ -404,7 +404,7 @@ Each level is a scene. A scene names the ones that the rules can go to from it, 
   the state of the game, the count of ticks, the random sequence and the events. What its scene says that
   starts at a tick starts counting then.
 - `Game::enter` prepares the new level. It sees the entities of the one before, to bring what goes on, such
-  as the health of the player.
+  as the health of the player. What touches is found after it, so in it nothing touches and no ray hits.
 - `world.level()` is the level entered last. Answers have it as `level`, and each change is an event
   `level_entered`, which can have a sound.
 - The commands take the first scene, and read and check every level that it leads to. One input log goes

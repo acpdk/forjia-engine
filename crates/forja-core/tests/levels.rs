@@ -136,3 +136,60 @@ fn rules_cannot_enter_a_level_that_the_scene_does_not_name() {
     let mut replay = Replay::new(&game, Levels { first: &first, others: &others }, &inputs);
     replay.run_until(u64::MAX);
 }
+
+/// Comes back through the other door of a level: `enter` takes the hero away from the first one.
+struct Doors;
+
+impl Game for Doors {
+    type State = Vec<(String, String)>;
+    type Action = ();
+    type Axis = ();
+    const ACTIONS: &'static [(&'static str, ())] = &[];
+
+    fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+        Vec::new()
+    }
+    fn start(&self, _: &Scene) -> Self::State {
+        Vec::new()
+    }
+    fn step(&self, world: &mut World<Self::State>, _: &Input<Self>) {
+        if world.tick() == 0 {
+            world.enter("house");
+        }
+        let began = world.began_touching().to_vec();
+        world.state.extend(began);
+    }
+    fn enter(&self, world: &mut World<Self::State>, _: &Scene, _: &BTreeMap<String, Body>) {
+        world.bodies.get_mut("hero").unwrap().position = Vec3::new(9.0, 0.0, 0.0);
+    }
+    fn status(&self, _: &World<Self::State>) -> Status {
+        Status::Playing
+    }
+}
+
+#[test]
+fn what_enter_moves_touches_only_where_it_leaves_it() {
+    let house = |levels: &[&str], x: f32| {
+        let door = |id: &str, x: f32| {
+            json!({"id": id, "position": [x, 0, 0], "size": [1, 1, 1], "color": [1, 1, 1],
+                "physics": {"motion": "fixed", "sensor": true}})
+        };
+        let mut hero = door("hero", x);
+        hero["physics"] = json!({"motion": "kinematic"});
+        let text = json!({"format": 1, "seed": 7, "background": [0, 0, 0], "levels": levels,
+            "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
+                "projection": {"kind": "perspective", "fov_degrees": 60}},
+            "physics": {"space": "3d"},
+            "entities": [hero, door("house", 0.0), door("way_back", 9.0)]});
+        parse_scene(&text.to_string()).unwrap()
+    };
+    let (first, others) = (house(&["house"], 5.0), [("house".to_string(), house(&[], 0.0))].into());
+    let inputs = idle(9);
+    let mut replay = Replay::new(&Doors, Levels { first: &first, others: &others }, &inputs);
+    replay.step();
+    let entered = replay.world().new_events().next().unwrap().position;
+    assert_eq!(entered, None, "it happened to the level, not to the entity with its name");
+    assert_eq!(replay.world().touching("hero"), ["way_back"]);
+    replay.run_until(u64::MAX);
+    assert_eq!(replay.world().state, [("hero".to_string(), "way_back".to_string())]);
+}

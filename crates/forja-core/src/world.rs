@@ -130,14 +130,23 @@ pub struct Event {
 
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
+        let mut world = Self::without_physics(scene, state);
+        world.start_physics(scene);
+        world
+    }
+
+    /// Finds what touches where the bodies are now.
+    pub(crate) fn start_physics(&mut self, scene: &Scene) {
+        self.physics = scene.physics.as_ref().map(|settings| {
+            Physics::new(settings, scene.maps.clone(), &mut solids_of(&mut self.bodies))
+        });
+    }
+
+    fn without_physics(scene: &Scene, state: S) -> Self {
         let bodies = scene.entities.iter().map(|entity| (entity.id.clone(), Body::from(entity)));
-        let mut bodies = bodies.collect();
-        let physics = scene.physics.as_ref();
-        let physics = physics
-            .map(|physics| Physics::new(physics, scene.maps.clone(), &mut solids_of(&mut bodies)));
         Self {
             tick: 0,
-            bodies,
+            bodies: bodies.collect(),
             state,
             camera: scene.camera.clone(),
             background: scene.background,
@@ -147,7 +156,7 @@ impl<S: Serialize> World<S> {
             look: scene.look.clone(),
             texts: scene.texts.clone(),
             random: Pcg32::seed_from_u64(scene.seed),
-            physics,
+            physics: None,
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
@@ -171,6 +180,7 @@ impl<S: Serialize> World<S> {
     }
 
     /// Puts the scene of `level` in the place of this one, and gives back the entities that were there.
+    /// Its physics wait for [`start_physics`](Self::start_physics).
     pub(crate) fn change_level(&mut self, level: String, scene: &Scene) -> BTreeMap<String, Body> {
         // Every field is named, so that a new one cannot be forgotten.
         let World {
@@ -192,7 +202,7 @@ impl<S: Serialize> World<S> {
             events_hash: _,
             level: _,
             entering: _,
-        } = World::new(scene, ());
+        } = World::without_physics(scene, ());
         (self.camera, self.background, self.sun) = (camera, background, sun);
         (self.sky, self.fog, self.look, self.texts) = (sky, fog, look, texts);
         (self.physics, self.smokes, self.level) = (physics, smokes, Some(level));
@@ -281,12 +291,12 @@ impl<S: Serialize> World<S> {
     /// Reports that something happened to `entity`. Report it before removing the entity, so that
     /// the event, and its sound, have a place.
     pub fn emit(&mut self, kind: &'static str, entity: &str) {
-        let event = Event {
-            tick: self.tick.saturating_add(1),
-            kind,
-            entity: entity.to_string(),
-            position: self.bodies.get(entity).map(|body| body.position),
-        };
+        self.emit_at(kind, entity, self.bodies.get(entity).map(|body| body.position));
+    }
+
+    pub(crate) fn emit_at(&mut self, kind: &'static str, entity: &str, position: Option<Vec3>) {
+        let tick = self.tick.saturating_add(1);
+        let event = Event { tick, kind, entity: entity.to_string(), position };
         let mut hash = Fnv1a(self.events_hash);
         for bytes in [&event.tick.to_le_bytes()[..], kind.as_bytes(), &[0], entity.as_bytes(), &[0]]
         {

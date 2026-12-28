@@ -34,7 +34,8 @@ pub trait Game {
     fn step(&self, world: &mut World<Self::State>, input: &Input<Self>);
     /// Prepares a level that the rules entered with [`World::enter`], before anything moves in it.
     /// `world` already is the new one, with the state that the game had. `before` are the entities
-    /// of the one left, such as a player whose health goes on.
+    /// of the one left, such as a player whose health goes on. What touches is found afterwards, so
+    /// until then nothing does and no ray hits. It cannot enter another level.
     fn enter(
         &self,
         _world: &mut World<Self::State>,
@@ -182,9 +183,11 @@ impl<'a, G: Game> Simulation<'a, G> {
     fn enter(&mut self, level: String) {
         let scene = self.levels.next(self.world.level(), &level);
         let before = self.world.change_level(level.clone(), scene);
-        self.world.emit(LEVEL_ENTERED, &level);
+        // An entity may have the name of the level.
+        self.world.emit_at(LEVEL_ENTERED, &level, None);
         self.game.enter(&mut self.world, scene, &before);
         assert!(self.world.entering.is_none(), "`Game::enter` cannot enter another level");
+        self.world.start_physics(scene);
         self.world.end_tick();
     }
 }
