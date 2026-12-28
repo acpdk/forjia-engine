@@ -4,7 +4,9 @@
 #[path = "../../forja-assets/tests/common/mod.rs"]
 mod common;
 
-use common::{Glb, arm};
+use std::collections::BTreeMap;
+
+use common::{Glb, arm, face};
 use forja_assets::Model;
 use forja_render::{Art, Frame, Image, Item, PlacedModel, RenderError, Renderer};
 use forja_schema::{Camera, Look, ModelAnimation, Projection, Shape, Sun};
@@ -23,7 +25,7 @@ fn placed(model: &str, animation: Option<ModelAnimation>) -> PlacedModel {
         size: [2.0; 3],
         color: [1.0; 3],
     };
-    PlacedModel { model: model.to_string(), animation, item }
+    PlacedModel { model: model.to_string(), animation, expression: BTreeMap::new(), item }
 }
 
 fn renderer(models: &[(&str, &Glb)]) -> Renderer {
@@ -159,6 +161,81 @@ fn the_shadow_has_the_pose_of_the_model() {
     assert_eq!(look(None), [true, false]);
     let bend = ModelAnimation { once: true, ..ModelAnimation::new("arm_bend", 0) };
     assert_eq!(look(Some(bend)), [false, true]);
+}
+
+/// The face of the tests with `weight` of the shape that takes it a metre up.
+fn raised(weight: f32) -> PlacedModel {
+    PlacedModel { expression: [("shape_2".to_string(), weight)].into(), ..placed("face", None) }
+}
+
+#[test]
+fn a_model_and_its_shadow_have_the_shape_of_its_expression() {
+    let renderer = renderer(&[("face", &face())]);
+    // The sheet goes from the row 25 to the 75, and up to 25 rows higher.
+    let look = |face: PlacedModel| {
+        let image = draw(&renderer, vec![face], 0).unwrap();
+        [10, 20, 60, 70].map(|y| pixel(&image, 50, y) == WHITE)
+    };
+    assert_eq!(look(raised(0.0)), [false, false, true, true]);
+    assert_eq!(look(raised(1.0)), [true, true, false, false]);
+    let mut talks = raised(0.0);
+    talks.animation = Some(ModelAnimation::new("arm_talk", 0));
+    assert_eq!(look(talks.clone()), [false, false, true, true], "the expression wins");
+    talks.expression.clear();
+    assert_eq!(look(talks), [false, true, true, false], "half of it at the start");
+
+    // A wall one metre behind, where the shadow falls one metre to the left.
+    let shadow = |weight| {
+        let face = raised(weight);
+        let wall = Item { position: [0.0, 0.0, -1.5], size: [8.0, 8.0, 1.0], ..face.item };
+        let mut frame = frame(vec![face], 0);
+        frame.items = vec![wall];
+        frame.sun.direction = [1.0, 0.0, 1.0];
+        frame.sun.shadows = true;
+        let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+        let light = pixel(&image, 90, 50)[0];
+        [10, 60].map(|y| pixel(&image, 25, y)[0] < light - 30)
+    };
+    assert_eq!(shadow(0.0), [false, true]);
+    assert_eq!(shadow(1.0), [true, false]);
+}
+
+#[test]
+fn a_shape_is_added_before_the_bones_move_its_corners() {
+    let renderer = renderer(&[("face", &face())]);
+    // Bent, the top of the sheet is at the left, and what goes up in it goes to the left.
+    let look = |weight| {
+        let bend = ModelAnimation { once: true, ..ModelAnimation::new("arm_bend", 0) };
+        let mut face = raised(weight);
+        face.animation = Some(bend);
+        face.item.size = [1.0; 3];
+        let image = draw(&renderer, vec![face], 50).unwrap();
+        [38, 25].map(|x| pixel(&image, x, 50) == WHITE)
+    };
+    assert_eq!(look(0.0), [true, false]);
+    assert!(look(1.0)[1]);
+}
+
+#[test]
+fn a_model_is_seen_where_its_expression_takes_it() {
+    let mut glb = face();
+    let far = glb.floats("VEC3", &[-7.0, 0.0, 0.0].repeat(12));
+    glb.document["meshes"][0]["primitives"][0]["targets"] =
+        json!([{"POSITION": far}, {"POSITION": far}]);
+    glb.document["animations"] = json!([]);
+    let mut still = Glb { document: glb.document.clone(), data: glb.data.clone() };
+    still.document["skins"] = json!([]);
+    still.document["nodes"] = json!([{"mesh": 0}, {}, {}]);
+    let renderer = renderer(&[("bones", &glb), ("still", &still)]);
+    let look = |model: &str, weight, x: f32| {
+        let mut face = PlacedModel { model: model.to_string(), ..raised(weight) };
+        face.item.position[0] = x;
+        pixel(&draw(&renderer, vec![face], 0).unwrap(), 50, 50)
+    };
+    for model in ["bones", "still"] {
+        assert_eq!([look(model, 0.0, 0.0), look(model, 0.0, 7.0)], [WHITE, BLUE], "{model}");
+        assert_eq!([look(model, 1.0, 0.0), look(model, 1.0, 7.0)], [BLUE, WHITE], "{model}");
+    }
 }
 
 #[test]

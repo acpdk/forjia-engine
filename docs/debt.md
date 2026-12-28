@@ -26,7 +26,7 @@
 | E23 | Rules that put thousands of dynamic entities in the same place during the game exhaust the time and the memory | Every pair that touches is kept; a scene that starts like that is refused, but the rules are trusted | Medium | 0.3 |
 | E24 | Further than 10 km from the centre small entities sink into the floor and jitter | Positions are 32-bit floats | Low | When a game needs it |
 | E25 | A scene where solid metal of 1 km starts inside things of 1 cm can stop the game with an error that names the entity: 35 of 40,000 scenes made at random from the extremes | Such masses do not fit together in 32-bit floats | Low | When a game needs it |
-| E26 | Morph targets, such as the expressions of a face, are left out, and `check` lists them in `ignored` | Bones first | Medium | 0.3 |
+| E26 | From far, a model has fewer triangles chosen with its shapes at rest, so an expression may lose some of its detail. A corner costs as much with one shape as with all those that may move it | A face is small on the screen when it has few triangles | Low | When a game needs it |
 | E27 | Every model of the scene is loaded before the game starts, and textures are not compressed in the graphics card | The scenes are small; a 2048 x 2048 texture takes 21 MB | Medium | 0.3 |
 | E28 | Metal reflects the sky but not the things around it, and without a sky an even light | They need more passes over the picture | Medium | 0.3 |
 | E29 | See-through triangles of one model are not sorted between them | Sorting is by entity, which is enough for glass and leaves | Low | 0.3 |

@@ -84,6 +84,7 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         color: [1.0; 3],
         model: None,
         animation: None,
+        expression: Default::default(),
         sprite: None,
         map: None,
         emitter: None,

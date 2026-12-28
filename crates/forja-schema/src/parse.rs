@@ -69,6 +69,8 @@ fn bad_shape(path: String, error: &serde_json::Error, schema: &str) -> Diagnosti
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::{
         EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS,
@@ -239,6 +241,35 @@ mod tests {
                 (code, &*format!("entities[0].lamp.{field}"))
             );
         }
+    }
+
+    #[test]
+    fn says_where_each_mistake_of_an_expression_is() {
+        let mut good = scene();
+        good["models"] = json!({"hero": "hero.glb"});
+        good["entities"][0]["model"] = json!("hero");
+        good["entities"][0]["expression"] = json!({"smile": 0.7, "jaw_open": 1});
+        let read = parse_scene(&good.to_string()).unwrap();
+        assert_eq!(read.entities[0].expression["smile"], 0.7);
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        let path = "entities[0].expression";
+        let many: BTreeMap<_, _> = (0..257).map(|it| (format!("s{it}"), 0.5)).collect();
+        for (value, code, place) in [
+            (json!({"Smile": 1}), "bad_name", String::new()),
+            (json!({"smile": 1.1}), "out_of_range", ".smile".to_string()),
+            (json!({"smile": -0.1}), "out_of_range", ".smile".to_string()),
+            (json!(many), "too_many_shapes", String::new()),
+        ] {
+            let mut scene = good.clone();
+            scene["entities"][0]["expression"] = value;
+            assert_eq!(codes(&scene), [(code, format!("{path}{place}"))]);
+        }
+        good["entities"][0].as_object_mut().unwrap().remove("model");
+        assert_eq!(codes(&good), [("expression_without_model", path.to_string())]);
     }
 
     #[test]

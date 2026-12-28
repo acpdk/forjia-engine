@@ -23,7 +23,7 @@ pub(crate) struct Placed {
     pub(crate) matrix: Mat4,
     /// Around all of it.
     pub(crate) ball: Ball,
-    /// Whether it has bones. Then nobody knows where each part is, only the whole.
+    /// Whether its bones or shapes move it. Then nobody knows where each part is, only the whole.
     pub(crate) moves: bool,
 }
 

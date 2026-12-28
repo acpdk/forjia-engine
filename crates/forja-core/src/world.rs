@@ -67,6 +67,10 @@ pub struct Body {
     /// The animation that the model plays; without it the model is at rest.
     /// [`ModelAnimation::play`] changes it.
     pub animation: Option<ModelAnimation>,
+    /// How much of each shape of the model is seen, from 0 to 1, whatever the animation says. The
+    /// rules may change it in every tick, for a face that speaks or blinks.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
     /// Name of the tile map to draw instead of the shape, from the scene.
@@ -261,6 +265,7 @@ impl Default for Body {
             spin: Vec3::ZERO,
             model: None,
             animation: None,
+            expression: BTreeMap::new(),
             sprite: None,
             map: None,
             emitter: None,
@@ -284,6 +289,7 @@ impl From<&Entity> for Body {
             color: entity.color,
             model: entity.model.clone(),
             animation: entity.animation.clone(),
+            expression: entity.expression.clone(),
             sprite: entity.sprite.clone(),
             map: entity.map.clone(),
             emitter: entity.emitter.clone(),
@@ -360,6 +366,7 @@ mod tests {
                 color: [0.0; 3],
                 model: None,
                 animation: None,
+                expression: BTreeMap::new(),
                 sprite: None,
                 map: None,
                 emitter: None,

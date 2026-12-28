@@ -41,6 +41,7 @@ const GOES_THROUGH = 0.5;
 const MIN_ROUGHNESS = 0.05;
 
 struct Vertex {
+    @builtin(vertex_index) corner: u32,
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
@@ -67,9 +68,12 @@ fn vertex(in: Vertex, place: Place) -> Corner {
 
 fn posed_corner_of(in: Vertex, place: Place, hold: Hold) -> Corner {
     let pose = pose_of(hold, place.first_bone);
+    var position = in.position;
+    var normal = in.normal;
+    shape(&position, &normal, in.corner, place.first_bone);
     var posed = in;
-    posed.position = vec4f(in.position, 1) * pose;
-    posed.normal = turn_normal(in.normal, pose);
+    posed.position = vec4f(position, 1) * pose;
+    posed.normal = turn_normal(normal, pose);
     var out = corner_of(posed, place);
     out.is_figure = 1;
     return out;
@@ -92,7 +96,8 @@ fn vertex_with_bones_moved(in: Vertex, place: Place, hold: Hold, step: Step) -> 
     let at = hold.bones + place.first_bone;
     let pose = last_bones[at.x] * hold.weights.x + last_bones[at.y] * hold.weights.y
         + last_bones[at.z] * hold.weights.z + last_bones[at.w] * hold.weights.w;
-    let last = vec4f(vec4f(in.position, 1) * pose, 1) * rows_of(place);
+    let shaped = last_shape(in.position, in.corner, place.first_bone);
+    let last = vec4f(vec4f(shaped, 1) * pose, 1) * rows_of(place);
     return moved_from(corner.clip, last, step);
 }
 
