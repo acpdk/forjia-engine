@@ -5,9 +5,11 @@
 
 mod air;
 mod bindings;
+mod cloth;
 mod diagnostic;
 mod effects;
 mod forces;
+mod hair;
 mod input;
 mod lamp;
 mod levels;
@@ -18,6 +20,7 @@ mod scene;
 mod shape;
 mod sky;
 mod smoke;
+mod soft;
 mod sound_loop;
 mod sounds;
 mod sprites;
@@ -30,12 +33,14 @@ mod water;
 
 pub use air::{Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
+pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES};
 pub use forces::Forces;
+pub use hair::{Cover, HAIR_LOCKS, Hair};
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
-    PHYSICS_WORK,
+    PHYSICS_WORK, SOFT_WORK,
 };
 pub use lamp::Lamp;
 pub use levels::MAX_LEVELS;
@@ -54,6 +59,7 @@ pub use scene::{
 pub use shape::Shape;
 pub use sky::Sky;
 pub use smoke::Smoke;
+pub use soft::{MAX_SOFT, Wind, Worn};
 pub use sound_loop::SoundLoop;
 pub use sounds::{
     Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB,

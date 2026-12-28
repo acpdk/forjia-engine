@@ -15,18 +15,31 @@ pub(crate) struct Past {
     items: BTreeMap<u64, Item>,
     /// The bones of each model as the shader reads them.
     poses: BTreeMap<u64, Vec<u8>>,
+    /// The points of each cloth and hair.
+    points: BTreeMap<u64, Vec<Vec3>>,
     /// From the scene to that picture, without its shift.
     pub(crate) matrix: Mat4,
 }
 
 impl Past {
-    pub(crate) fn new(frame: &Frame, poses: Vec<(u64, Vec<u8>)>, matrix: Mat4) -> Self {
+    pub(crate) fn new(
+        frame: &Frame,
+        poses: Vec<(u64, Vec<u8>)>,
+        points: impl IntoIterator<Item = (u64, Vec<Vec3>)>,
+        matrix: Mat4,
+    ) -> Self {
         let models = frame.models.iter().map(|it| it.item);
         let sprites = frame.sprites.iter().map(|it| it.item);
         let maps = frame.maps.iter().map(|it| it.item);
         let all = frame.items.iter().copied().chain(models).chain(sprites).chain(maps);
         let named = all.filter(|it| it.id != 0).map(|it| (it.id, it));
-        Self { items: named.collect(), poses: poses.into_iter().collect(), matrix }
+        let points = points.into_iter().filter(|(id, _)| *id != 0).collect();
+        Self { items: named.collect(), poses: poses.into_iter().collect(), points, matrix }
+    }
+
+    /// Where the points of the cloth or hair `id` were, if it has as many now.
+    pub(crate) fn points(&self, id: u64, now: &[Vec3]) -> Option<&[Vec3]> {
+        self.points.get(&id).map(Vec::as_slice).filter(|points| points.len() == now.len())
     }
 
     /// The bones that the model `id` had, if it has as many now.

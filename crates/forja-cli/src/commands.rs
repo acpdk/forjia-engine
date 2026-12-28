@@ -547,6 +547,53 @@ mod tests {
     }
 
     #[test]
+    fn capture_shows_cloth_and_hair_and_check_knows_their_bones() {
+        // Both are white and cover the middle; without them the hero is out of the picture.
+        let scene = |soft: &str| {
+            format!(
+                r#"{{"format": 1, "seed": 1, "background": [0, 0, 0],
+                "sun": {{"direction": [0, 0, 1], "color": [2, 2, 2], "ambient": [1, 1, 1]}},
+                "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
+                           "projection": {{"kind": "orthographic", "height": 4}}}},
+                "models": {{"arm": "arm.glb"}},
+                "entities": [{{"id": "hero", "position": [50, 0, 0], "size": [2, 2, 1],
+                              "color": [1, 1, 1], "model": "arm"}},
+                             {{"id": "soft", "position": [0, 0, 0], "size": [1, 1, 1],
+                              "color": [1, 1, 1]{soft}}}]}}"#
+            )
+        };
+        let mut glb = crate::common::arm();
+        glb.document["nodes"][1]["name"] = serde_json::json!("Shoulder");
+        let model = glb.finish();
+        let files = [("arm.glb", &model[..])];
+        for soft in [r#", "cloth": {}"#, r#", "hair": {"length": 0.2, "cover": "all"}"#] {
+            let options = ["capture", "--width", "41", "--height", "41", "--tick", "1"];
+            let answer = answer(&Jumper, &scene(soft), &files, &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            let middle = rgba[(20 * 41 + 20) * 4];
+            assert!(middle > 100 && rgba[0] == 0, "{soft}: {middle}");
+        }
+        let cape = scene(r#", "cloth": {}, "worn": {"by": "hero", "bone": "shoulder"}"#);
+        let found = answer(&Jumper, &cape, &files, &["check"]).json;
+        assert_eq!(found["data"]["models"]["arm"]["bones"], serde_json::json!(["shoulder"]));
+        let run = answer(&Jumper, &cape, &files, &["run", "--entity", "soft"]).json;
+        let soft = &run["data"]["entities"]["soft"]["soft"];
+        assert!(soft["stretch"].as_f64().unwrap() < 0.1, "{run}");
+        let wrong = cape.replace(r#""shoulder""#, r#""tail""#);
+        let found = answer(&Jumper, &wrong, &files, &["check"]).json;
+        let found = &found["data"]["diagnostics"][0];
+        assert_eq!(
+            (&found["code"], &found["path"]),
+            (&"unknown_bone".into(), &"entities[1].worn.bone".into())
+        );
+        assert!(found["message"].as_str().unwrap().contains("shoulder"), "{found}");
+    }
+
+    #[test]
     fn check_lists_the_shapes_and_capture_shows_the_expression_of_the_rules() {
         let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
@@ -587,7 +634,7 @@ mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 15, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 17, "{answer}");
     }
 
     /// Moves with one axis.

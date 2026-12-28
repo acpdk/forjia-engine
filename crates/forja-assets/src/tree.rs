@@ -177,7 +177,8 @@ impl<'a> RigBuilder<'a> {
         for ((index, part), _) in needed.filter(|(_, is_needed)| *is_needed) {
             places.insert(index, joints.len());
             let parent = part.parent.and_then(|parent| places.get(&parent)).copied();
-            joints.push(Joint { parent, rest: part.rest() });
+            let name = plain_name(part.node.name().unwrap_or_default());
+            joints.push(Joint { name, parent, rest: part.rest() });
         }
         if joints.len() > MAX_BONES {
             return Err(too_many_bones());
