@@ -338,6 +338,7 @@ mod tests {
             ("look", json!({"exposure": 101}), "bad_look", "look.exposure"),
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
             ("look", json!({"saturation": 2.5}), "bad_look", "look.saturation"),
+            ("look", json!({"resolution": 0.4}), "bad_look", "look.resolution"),
             ("look", json!({"contrast": 0}), "bad_look", "look.contrast"),
             ("look", json!({"tint": [1, 1, 2]}), "bad_color", "look.tint"),
         ] {

@@ -8,8 +8,8 @@ card. These rules decide what `forja-render` may use. Every change to it follows
 - **The same**: geometry, lights, shadows, materials, effects and colours. The rules of the game also
   give the same result.
 - **Different**: the resolution in pixels, the pictures per second, and how much of the level fits at
-  the sides, which depends on the shape of the screen. A slow device never turns an effect off. Lowering
-  the resolution by itself is not done yet ([debt](debt.md) E34).
+  the sides, which depends on the shape of the screen. A slow device never turns an effect off. Rules
+  can lower the resolution (`look.resolution`); lowering it by itself is not done yet ([debt](debt.md) E34).
 - **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
   needs a small tolerance. No test makes it yet (E2).
 

@@ -262,6 +262,9 @@ fn a_look_shows_smooth_changes_of_colour_without_bands() {
     frame.look = Some(Look { smooth_edges: false, contact_shade: false, ..Look::default() });
     let step = largest_step(&frame);
     assert!(step < 0.5, "{step}");
+    frame.look.as_mut().unwrap().resolution = 0.5;
+    let step = largest_step(&frame);
+    assert!(step < 0.6, "enlarged: {step}");
 }
 
 #[test]

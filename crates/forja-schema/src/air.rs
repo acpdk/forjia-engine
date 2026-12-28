@@ -10,6 +10,8 @@ const MAX_EXPOSURE: f32 = 100.0;
 const MAX_SATURATION: f32 = 2.0;
 const MIN_CONTRAST: f32 = 0.5;
 const MAX_CONTRAST: f32 = 2.0;
+/// Least share of the width and height that is drawn before it is enlarged.
+const MIN_RESOLUTION: f32 = 0.5;
 /// Shortest distance that a fog may let see, and least height it may have, in metres.
 const MIN_FOG_METRES: f32 = 0.1;
 
@@ -69,6 +71,12 @@ pub struct Look {
     /// around what is in front, and models with bones have a bright edge. It looks best with plain colours.
     #[serde(default)]
     pub drawn: bool,
+    /// The share of the width and height at which the scene is drawn before it is enlarged and
+    /// sharpened: 0.5 draws a quarter of the pixels, for slow devices. Texts over the picture keep
+    /// every pixel. Pixel art goes without it.
+    #[serde(default = "one")]
+    #[schemars(range(min = MIN_RESOLUTION, max = 1))]
+    pub resolution: f32,
 }
 
 impl Default for Look {
@@ -82,6 +90,7 @@ impl Default for Look {
             saturation: one(),
             contrast: one(),
             drawn: false,
+            resolution: one(),
         }
     }
 }
@@ -122,6 +131,7 @@ impl Look {
             ("glow", self.glow, 0.0..=1.0),
             ("saturation", self.saturation, 0.0..=MAX_SATURATION),
             ("contrast", self.contrast, MIN_CONTRAST..=MAX_CONTRAST),
+            ("resolution", self.resolution, MIN_RESOLUTION..=1.0),
         ] {
             if !range.contains(&value) {
                 found.push(Diagnostic::new(

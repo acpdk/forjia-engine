@@ -66,7 +66,8 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Particles (done) | The place of each one is computed from the tick, a number of its entity and its own number. Their ragged edge is noise computed in each pixel, their light is computed at their four corners, and they fade out near solid things | Nothing to keep or save: `capture` shows any tick, and it is the same everywhere. The rules never read them |
 | Simple fog (done) | Thicker with distance, and thinner upwards, computed exactly for each pixel | It needs no more passes; the fog of step 3 is lit |
 | Edges (done) | One pass over the finished picture, as FXAA 3.11 of NVIDIA [19] | It is cheap, works with any way of drawing, and one picture alone is already smooth, so that `capture` shows what the player sees |
-| Edges in movement, and size | Temporal smoothing and enlargement, starting from Arm ASR | MIT licence, made from FSR 2 for phones [4]. It has to be translated to WGSL |
+| Size (done) | The scene drawn smaller, with its edges smoothed, and enlarged along its edges and sharpened, as FSR 1 [25]. Smooth changes and texts come after, with every pixel | One picture alone is already right, so that `capture` shows what the player sees, and it works with any way of drawing. Textures are half as much sharper as FSR 1 advises: with all of it, thin lines broke |
+| Edges in movement, and a sharper size | Temporal smoothing and enlargement, starting from Arm ASR | MIT licence, made from FSR 2 for phones [4]. It has to be translated to WGSL, and to know how each thing moved |
 | Text and icons, over the picture and on things (done) | Distance fields | Valve's method: one small texture stays sharp at any size [11]. Each letter is 128 pixels a side and is made when it is first seen, from the exact outline. Icons are the letters of a font of icons |
 | Drawn look, as an option (done) | Light falls in two steps, a bright edge on the figures, and dark lines where the depth of the picture jumps | Team Fortress 2 passes light through a table and lights the edges, so that a player tells each figure at a glance [12]. Two fixed steps need no table to prepare. The lines cost the same whatever the scene has. It needs less detailed models than realism |
 
@@ -131,3 +132,4 @@ game needs it.
 22. Michael Garland and Paul Heckbert, [Surface Simplification Using Quadric Error Metrics](https://www.cs.cmu.edu/~garland/Papers/quadrics.pdf), SIGGRAPH 1997. How seams and layers are kept is of this engine.
 23. Paolo Cignoni and others, [Batched Multi Triangulation](https://vcg.isti.cnr.it/Publications/2005/CGGMPS05/), IEEE Visualization 2005.
 24. Brian Karis and others, [Nanite, a Deep Dive](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf), SIGGRAPH 2021.
+25. AMD, [FidelityFX Super Resolution 1](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-spatial/), 2021. Its code is under the MIT licence.

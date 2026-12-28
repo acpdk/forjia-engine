@@ -5,7 +5,7 @@ use glam::Mat4;
 
 use crate::contact::{Contact, create_shade};
 use crate::error::gpu;
-use crate::finish::Finish;
+use crate::finish::{self, Finish};
 use crate::grid::Grid;
 use crate::ink::Ink;
 use crate::items::Items;
@@ -226,7 +226,14 @@ impl Painter {
         frame: &Frame,
         picture: &wgpu::Texture,
     ) {
-        let (width, height) = (picture.width(), picture.height());
+        let resolution = match (&frame.look, self.small_size) {
+            (Some(look), None) => look.resolution,
+            _ => 1.0,
+        };
+        let (width, height) = (
+            finish::share_of(picture.width(), resolution),
+            finish::share_of(picture.height(), resolution),
+        );
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
         let depth = self.create_texture(DEPTH, usage, &[], width, height);
         let light = self.create_texture(LIGHT, usage, &[], width, height);
@@ -262,7 +269,7 @@ impl Painter {
         let reflected = (!rooms.is_empty())
             .then(|| [self.reflections.view(&self.device), self.reflections.bounces(&self.device)]);
         let maps = maps_of(&camera, aspect);
-        let seen = (&camera, (width, height), grid.is_some());
+        let seen = (&camera, (width, height), grid.is_some(), resolution);
         let has_contact =
             self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
         let half = wgpu::Extent3d {
@@ -312,7 +319,7 @@ impl Painter {
             &self.device,
             encoder,
             look,
-            (&light, picture),
+            (&light, (width, height), picture),
             self.small_size.is_some(),
         );
     }

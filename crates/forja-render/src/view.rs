@@ -77,8 +77,9 @@ impl RoomView {
             projection: Projection::Perspective { fov_degrees: 90.0 },
         };
         let faces = reflections::faces_of(room);
-        let numbers = faces
-            .map(|it| view_bytes(it, &camera, (false, false, -1.0), frame, sun_map.as_slice()));
+        let numbers = faces.map(|it| {
+            view_bytes(it, &camera, (false, false, -1.0, 1.0), frame, sun_map.as_slice())
+        });
         let size = (reflections::SIDE, reflections::SIDE);
         let lamps = LampTiles::new(&frame.lamps, None, room.position.into(), size);
         Self { faces, numbers, lamps, sun_map }
@@ -286,7 +287,7 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (camera, size, has_grid): (&Camera, (u32, u32), bool),
+        (camera, size, has_grid, resolution): (&Camera, (u32, u32), bool, f32),
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms): (Option<&wgpu::TextureView>, Option<Rooms<'_>>),
@@ -296,7 +297,7 @@ impl Views {
         let (rooms, textures) = rooms.map_or((&[][..], None), |(rooms, it)| (rooms, Some(it)));
         let [reflections, bounces] = textures
             .map_or([&self.no_reflections; 2], |[reflections, bounces]| [reflections, bounces]);
-        let extras = (has_grid, contact.is_some(), rooms.len() as f32);
+        let extras = (has_grid, contact.is_some(), rooms.len() as f32, resolution);
         let numbers = view_bytes(matrix, camera, extras, frame, of_sun);
         let found = LampTiles::new(&frame.lamps, Some(matrix), camera.position.into(), size);
         let lights = Lights::new(device, queue, &found, rooms);
@@ -342,7 +343,7 @@ impl Views {
         (found, lights): (LampTiles, &Lights),
     ) -> ShadowViews {
         let from = |matrix| {
-            let numbers = view_bytes(matrix, camera, (false, false, 0.0), frame, &[]);
+            let numbers = view_bytes(matrix, camera, (false, false, 0.0, 1.0), frame, &[]);
             self.bind(device, &numbers, &self.nothing(), lights)
         };
         let views = |lamp: LampShadow| {
@@ -453,7 +454,7 @@ const NEARLY_HIDDEN: f32 = 3.0;
 fn view_bytes(
     matrix: Mat4,
     camera: &Camera,
-    (has_grid, has_contact, rooms): (bool, bool, f32),
+    (has_grid, has_contact, rooms, resolution): (bool, bool, f32, f32),
     Frame { sun, sky, fog, background, lamps, look, .. }: &Frame,
     maps: &[ShadowMap],
 ) -> Vec<u8> {
@@ -480,7 +481,7 @@ fn view_bytes(
         (0..MAPS).flat_map(|it| map(it).map_or(Mat4::IDENTITY, |map| map.matrix).to_cols_array()),
     );
     numbers.extend((0..MAPS).map(|it| map(it).map_or(0.0, |map| map.pixel)));
-    numbers.extend([is(look.as_ref().is_some_and(|look| look.drawn)), 0.0, 0.0, 0.0]);
+    numbers.extend([is(look.as_ref().is_some_and(|look| look.drawn)), resolution, 0.0, 0.0]);
     to_bytes(&numbers)
 }
 
