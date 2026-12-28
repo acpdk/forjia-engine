@@ -37,7 +37,8 @@ Follow the rules in [AGENTS.md](AGENTS.md) and [docs/FOUNDATIONS.md](docs/FOUNDA
 
 Windows and macOS only run after a merge. If a change can behave differently there, such as one in
 `forja-render` or `forja-platform`, whoever has write access runs `ci-platforms` by hand on its
-branch before merging. If `main` fails after a merge, revert that change first and fix it later.
+branch before merging; a change from a fork is first reviewed and pushed to a branch here. If `main`
+fails after a merge, revert that change first and fix it later.
 
 Pull requests are squash-merged: the title becomes the commit's title, and every commit message,
 sign-offs included, its body. Titles follow [Conventional Commits](https://www.conventionalcommits.org).

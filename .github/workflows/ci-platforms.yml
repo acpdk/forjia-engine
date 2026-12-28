@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-platforms-${{ github.ref }}
+  # Every merge has its own run, so that a failure on main names the change that caused it.
+  group: ci-platforms-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -36,6 +37,8 @@ jobs:
       # Pull requests read what main compiled and save nothing, so none can change what others run.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # rust-cache does not look at these files, and SDL is built with the packages it finds.
+          prefix-key: v0-rust-${{ hashFiles('Cargo.toml', 'scripts/ci.sh', 'scripts/install-linux-packages.sh') }}
           shared-key: native
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Same as `sh scripts/ci.sh native`
@@ -50,6 +53,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v0-rust-${{ hashFiles('Cargo.toml', 'scripts/ci.sh', 'scripts/install-linux-packages.sh') }}
           shared-key: cross
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Same as `sh scripts/ci.sh cross`
@@ -66,6 +70,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v0-rust-${{ hashFiles('Cargo.toml', 'scripts/ci.sh', 'scripts/install-linux-packages.sh') }}
           shared-key: android
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Let the emulator use the processor directly

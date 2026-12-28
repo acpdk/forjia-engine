@@ -15,13 +15,13 @@ fast)
     xvfb-run -a cargo test -p minimal --test window --locked -- --ignored
     ;;
 full)
-    # The engine without the slow link of a final build, and every game as players get it.
+    # Everything without the slow link of a final build, and then every game as players get it.
     cargo test --workspace --profile optimized --locked
     set --
     for game in games/*/; do
         set -- "$@" --package "$(basename "$game")"
     done
-    cargo test "$@" --release --locked
+    cargo test "$@" --release --locked --test "*"
     ;;
 final)
     # Every test in a final build: about 14 minutes of compiling, so only every night.
