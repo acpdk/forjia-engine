@@ -1,8 +1,11 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+mod ball;
+
 use std::collections::BTreeMap;
 
+use ball::ball;
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
 use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, RenderError, Renderer};
 use forja_schema::{Camera, Lamp, Projection, Shape, Sun};
@@ -321,29 +324,6 @@ fn a_far_texture_shows_the_average_of_its_colours() {
 fn hidden_colours_do_not_darken_the_edges() {
     let leaves = |x: u32, _| if x.is_multiple_of(2) { [0; 4] } else { [255; 4] };
     assert_eq!(far(64, Alpha::Mask(0.4), leaves), [255; 3]);
-}
-
-/// A ball of `side` x `side` x 2 triangles.
-fn ball(side: u32) -> Model {
-    let row = side + 1;
-    let corners = (0..=side).flat_map(|y| (0..=side).map(move |x| (x, y)));
-    let vertices = corners.map(|(x, y)| {
-        let (turn, up) = (x as f32 / side as f32, y as f32 / side as f32);
-        let around = Quat::from_rotation_y((turn % 1.0) * std::f32::consts::TAU);
-        let normal = around * Quat::from_rotation_x(up * std::f32::consts::PI) * Vec3::Y;
-        let (bones, weights) = ([0; 4], [u16::MAX, 0, 0, 0]);
-        Vertex { position: normal, normal, uv: [turn, up], color: [u16::MAX; 4], bones, weights }
-    });
-    let squares = (0..side).flat_map(|y| (0..side).map(move |x| y * row + x));
-    let indices = squares.flat_map(|a| [a, a + row, a + row + 1, a, a + row + 1, a + 1]).collect();
-    let mesh = Mesh {
-        vertices: vertices.collect(),
-        indices,
-        material: Material::default(),
-        shifts: Vec::new(),
-    };
-    let bounds = [Vec3::NEG_ONE, Vec3::ONE];
-    Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() }
 }
 
 #[test]

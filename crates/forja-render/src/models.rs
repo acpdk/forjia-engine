@@ -6,6 +6,8 @@ use forja_assets::{Alpha, Layer, Mesh, Model, Patches, Rig};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::clusters::Clusters;
+use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed};
 use crate::error::gpu;
 use crate::frame::to_bytes;
@@ -14,7 +16,7 @@ use crate::material::Materials;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::view::{Stage, Views};
-use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError};
+use crate::{Frame, Item, PlacedLamp, PlacedModel, RenderError, cull};
 
 /// Most triangles of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
@@ -70,6 +72,8 @@ struct Part {
     shifts: wgpu::BindGroup,
     indices: wgpu::Buffer,
     detail: Detail,
+    /// What the graphics card may choose from, in what has no bones and is not seen through.
+    cut: Option<Cut>,
 }
 
 /// The models of one picture, ready to draw.
@@ -87,6 +91,8 @@ pub(crate) struct Prepared<'a> {
     /// Whether each model may not be as it is at rest.
     are_moving: Vec<bool>,
     pub(crate) moves: Option<Moves>,
+    /// When the graphics card chooses what to draw.
+    choices: Option<Choices<'a>>,
     /// The bones of each model that says which one it is.
     pub(crate) poses: Vec<(u64, Vec<u8>)>,
 }
@@ -236,6 +242,7 @@ impl Models {
         device: &wgpu::Device,
         frame: &Frame,
         past: Option<&Past>,
+        cull: Option<&Cull>,
     ) -> Prepared<'_> {
         let mut by_model: BTreeMap<&str, Vec<&PlacedModel>> = BTreeMap::new();
         for placed in &frame.models {
@@ -292,7 +299,7 @@ impl Models {
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("places of the models"),
             contents: &things.bytes,
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
         });
         let [bones, last_bones] = [bones, last_bones].map(|contents| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -309,6 +316,11 @@ impl Models {
                 wgpu::BindGroupEntry { binding: 1, resource: last_bones.as_entire_binding() },
             ],
         });
+        let moves = steps.finish(device);
+        let choices = cull.and_then(|cull| {
+            let meshes = solid.iter().flat_map(|(loaded, places)| loaded.meshes_in(places));
+            cull.prepare(device, meshes, (&places, moves.as_ref().map(|it| &it.buffer)))
+        });
         let see_through = see_through.into_iter().map(|(_, loaded, place)| (loaded, place));
         Prepared {
             places,
@@ -318,19 +330,26 @@ impl Models {
             things,
             matrices,
             are_moving,
-            moves: steps.finish(device),
+            moves,
+            choices,
             poses,
         }
     }
 
-    /// The first group of bindings is already there. See-through parts cast no shadow. Only what
-    /// is in `sight`.
+    pub(crate) fn materials(&self) -> &wgpu::BindGroupLayout {
+        self.materials.layout()
+    }
+
+    /// The first group of bindings is already there. Only what is in `sight`, and nothing that the
+    /// graphics card chooses. See-through parts go apart, because what is behind them has to be there;
+    /// they cast no shadow.
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
         prepared: &Prepared<'_>,
         sight: &Sight,
+        is_see_through: bool,
     ) {
         let moves = prepared.moves.as_ref().filter(|_| stage == Stage::Moved);
         if prepared.solid.is_empty() || (stage == Stage::Moved && moves.is_none()) {
@@ -341,33 +360,37 @@ impl Models {
         if let Some(moves) = moves {
             pass.set_vertex_buffer(3, moves.buffer.slice(..));
         }
-        let lists = [(&prepared.solid, false), (&prepared.see_through, true)];
-        for (list, is_see_through) in lists.into_iter().filter(|(_, it)| stage.is_lit() || !it) {
-            for (loaded, places) in list {
-                let mut seen = prepared.things.seen(places.clone(), sight);
-                if let Some(moves) = moves {
-                    seen = moves.among(seen);
+        let is_chosen = |part: &Part| {
+            part.cut.is_some() && prepared.choices.is_some() && Cull::STAGES.contains(&stage)
+        };
+        let list = if is_see_through { &prepared.see_through } else { &prepared.solid };
+        for (loaded, places) in list {
+            if loaded.parts.iter().all(is_chosen) {
+                continue;
+            }
+            let mut seen = prepared.things.seen(places.clone(), sight);
+            if let Some(moves) = moves {
+                seen = moves.among(seen);
+            }
+            if seen.is_empty() {
+                continue;
+            }
+            let seen: Vec<_> =
+                seen.into_iter().flatten().filter_map(|it| prepared.whole(it)).collect();
+            let parts = loaded.parts.iter().filter(|part| !is_chosen(part));
+            for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
+                let Some(pipeline) = self.pipelines.get(&(stage, part.look)) else { continue };
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(1, &part.material, &[]);
+                pass.set_bind_group(3, &part.shifts, &[]);
+                pass.set_vertex_buffer(0, part.vertices.slice(..));
+                if let Some(holds) = &part.holds {
+                    pass.set_vertex_buffer(2, holds.slice(..));
                 }
-                if seen.is_empty() {
-                    continue;
-                }
-                let seen: Vec<_> =
-                    seen.into_iter().flatten().filter_map(|it| prepared.whole(it)).collect();
-                let parts = loaded.parts.iter();
-                for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
-                    let Some(pipeline) = self.pipelines.get(&(stage, part.look)) else { continue };
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(1, &part.material, &[]);
-                    pass.set_bind_group(3, &part.shifts, &[]);
-                    pass.set_vertex_buffer(0, part.vertices.slice(..));
-                    if let Some(holds) = &part.holds {
-                        pass.set_vertex_buffer(2, holds.slice(..));
-                    }
-                    pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    for (indices, places) in part.detail.choose(&seen, sight) {
-                        for indices in indices {
-                            pass.draw_indexed(indices, 0, places.clone());
-                        }
+                pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                for (indices, places) in part.detail.choose(&seen, sight) {
+                    for indices in indices {
+                        pass.draw_indexed(indices, 0, places.clone());
                     }
                 }
             }
@@ -376,6 +399,12 @@ impl Models {
 }
 
 impl Prepared<'_> {
+    /// What the graphics card may choose from in `sight`, when it does.
+    pub(crate) fn choices(&self, sight: &Sight) -> Option<Seen<'_>> {
+        let are_seen = |places| !self.things.seen(places, sight).is_empty();
+        self.choices.as_ref().map(|choices| choices.seen(are_seen))
+    }
+
     fn whole(&self, place: u32) -> Option<Placed> {
         let matrix = *self.matrices.get(place as usize)?;
         let moves = *self.are_moving.get(place as usize)?;
@@ -393,6 +422,20 @@ impl Loaded {
     fn moves(&self, placed: &PlacedModel) -> bool {
         let changes = placed.animation.is_some() || !placed.expression.is_empty();
         self.rig.as_ref().is_some_and(|rig| rig.has_bones() || changes)
+    }
+
+    /// The meshes that the graphics card may choose from.
+    fn meshes_in(&self, places: &Range<u32>) -> impl Iterator<Item = cull::Mesh<'_>> {
+        self.parts.iter().filter_map(|part| {
+            Some(cull::Mesh {
+                cut: part.cut.as_ref()?,
+                vertices: &part.vertices,
+                indices: &part.indices,
+                material: &part.material,
+                is_double_sided: part.look.is_double_sided,
+                places: places.clone(),
+            })
+        })
     }
 
     /// The ball around the model. One that moves may leave its shape at rest, but hardly the ball
@@ -445,7 +488,11 @@ impl Part {
         // Its parts are looked for where its shapes at rest have them.
         let shaped = (!mesh.shifts.is_empty())
             .then(|| Mesh { vertices: mesh.shaped(at_rest), ..Mesh::default() });
-        let (detail, indices) = Detail::new(shaped.as_ref().unwrap_or(mesh), patches);
+        let is_see_through = mesh.material.alpha == Alpha::Blend;
+        let is_still = bones.is_none() && mesh.shifts.is_empty();
+        let mut clusters = (is_still && !is_see_through).then(Clusters::default);
+        let of_parts = shaped.as_ref().unwrap_or(mesh);
+        let (detail, indices) = Detail::new(of_parts, patches, clusters.as_mut());
         let mut vertices = Vec::new();
         for vertex in &mesh.vertices {
             let numbers = vertex.position.to_array().into_iter().chain(vertex.normal.to_array());
@@ -466,7 +513,7 @@ impl Part {
         let holds = mesh.vertices.iter().flat_map(|it| it.bones.into_iter().chain(it.weights));
         let holds = bones.map(|_| holds.flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
         let look = Look {
-            is_see_through: mesh.material.alpha == Alpha::Blend,
+            is_see_through,
             is_double_sided: mesh.material.double_sided,
             has_bones: bones.is_some(),
         };
@@ -477,14 +524,16 @@ impl Part {
             layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: shifts.as_entire_binding() }],
         });
+        let storage = wgpu::BufferUsages::STORAGE;
         Self {
             shifts,
             look,
             material,
-            vertices: buffer(&vertices, wgpu::BufferUsages::VERTEX),
+            vertices: buffer(&vertices, wgpu::BufferUsages::VERTEX | storage),
             holds: holds.map(|holds| buffer(&holds, wgpu::BufferUsages::VERTEX)),
-            indices: buffer(&indices, wgpu::BufferUsages::INDEX),
+            indices: buffer(&indices, wgpu::BufferUsages::INDEX | storage),
             detail,
+            cut: clusters.map(|it| Cut::new(&it, buffer(&it.bytes, storage))),
         }
     }
 }
