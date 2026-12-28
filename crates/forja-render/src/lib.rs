@@ -45,6 +45,7 @@ mod sky;
 mod slots;
 mod smoke;
 mod sprites;
+mod squeeze;
 mod steady;
 mod texts;
 mod view;

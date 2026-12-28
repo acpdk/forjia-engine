@@ -47,7 +47,7 @@ impl Mipmaps {
         queue: &wgpu::Queue,
         texture: &Texture,
         is_color: bool,
-    ) -> wgpu::TextureView {
+    ) -> wgpu::Texture {
         let size = wgpu::Extent3d {
             width: texture.width,
             height: texture.height,
@@ -64,7 +64,8 @@ impl Mipmaps {
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
+            // How its bytes are read to compress them.
+            view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
             texture_binding_view_dimension: None,
         });
         let layout = wgpu::TexelCopyBufferLayout {
@@ -78,7 +79,7 @@ impl Mipmaps {
             self.shrink(device, &mut encoder, &target, (level, is_color));
         }
         queue.submit([encoder.finish()]);
-        target.create_view(&Default::default())
+        target
     }
 
     /// Fills a level with the one above it at half the size.

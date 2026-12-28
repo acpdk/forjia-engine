@@ -125,6 +125,17 @@ pub struct TextureUse {
     pub is_pixelated: bool,
 }
 
+/// What the pixels of a texture are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Content {
+    /// sRGB colours, and how opaque they are.
+    Color,
+    /// A plain number in each channel, such as how rough it is.
+    Numbers,
+    /// Where a surface looks.
+    Relief,
+}
+
 /// What a texture shows beyond its edges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wrap {
@@ -194,8 +205,8 @@ impl Model {
         })
     }
 
-    /// Memory it takes in the graphics card. A texture used both as a colour and as numbers is there
-    /// twice, and its smaller copies add a third. One that is not used counts as if it were.
+    /// Memory it takes in a graphics card that cannot compress its textures. One used both as a
+    /// colour and as numbers is there twice, and its smaller copies add a third. One that is not used counts as if it were.
     pub fn graphics_bytes(&self) -> usize {
         let vertex = if self.rig.is_some() { size_of::<Vertex>() } else { BYTES_PER_STILL_VERTEX };
         let meshes = self.meshes.iter().map(|mesh| {
@@ -206,11 +217,11 @@ impl Model {
             vertices.saturating_add(size_of_val(&mesh.indices[..]).saturating_mul(2))
         });
         let uses = self.meshes.iter().flat_map(|mesh| mesh.material.textures());
-        let uses = uses.filter_map(|(texture, is_color)| Some((texture?.index, is_color)));
+        let uses = uses.filter_map(|(texture, content)| Some((texture?.index, content)));
         let mut uses: BTreeSet<_> = uses.collect();
         for index in 0..self.textures.len() {
-            if !uses.contains(&(index, true)) {
-                uses.insert((index, false));
+            if !uses.iter().any(|(used, _)| *used == index) {
+                uses.insert((index, Content::Numbers));
             }
         }
         let textures = uses.iter().filter_map(|(index, _)| self.textures.get(*index));

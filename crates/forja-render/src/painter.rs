@@ -130,8 +130,18 @@ impl Painter {
 
     /// Opens the device and prepares everything it draws with, which may take seconds.
     pub(crate) async fn new(adapter: wgpu::Adapter) -> Result<Self, RenderError> {
-        let (device, queue) =
-            adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(gpu)?;
+        // A software one has no memory of its own to save, and reads them slower.
+        let is_software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+        let optional = if is_software {
+            wgpu::Features::empty()
+        } else {
+            wgpu::Features::TEXTURE_COMPRESSION_BC
+        };
+        let descriptor = wgpu::DeviceDescriptor {
+            required_features: adapter.features() & optional,
+            ..Default::default()
+        };
+        let (device, queue) = adapter.request_device(&descriptor).await.map_err(gpu)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let views = Views::new(&device);
         let sky = SkyPainter::new(&device, &views);
