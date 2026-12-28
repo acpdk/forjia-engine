@@ -127,7 +127,8 @@ def main():
         in_front.append(window_in_front())
         if drawn_before:
             drawn_after += is_drawn
-        elif is_drawn:
+        # The picture also changes while the game opens, but only a game that runs shows the stick.
+        elif is_drawn and is_knob_drawn:
             drawn_before = 1
             adb("shell", "input", "keyevent", "HOME")
             time.sleep(3)
