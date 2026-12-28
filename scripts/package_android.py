@@ -11,7 +11,6 @@ target.
 """
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -19,19 +18,15 @@ import tempfile
 import xml.sax.saxutils
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from phones import ROOT, built_program, copy_game, run, source_of
+
 ABIS = {"aarch64-linux-android": "arm64-v8a", "x86_64-linux-android": "x86_64"}
 # Android 9, the first with Vulkan 1.1. The manifest leaves out the devices without it.
 OLDEST_API = 28
 TARGET_API = 35
-CODE = shutil.ignore_patterns("src", "tests", "Cargo.toml", "*.md")
 # Android only replaces a game by one with the same key, so it is kept between builds.
 TEST_KEY = ROOT / "target/android-test.keystore"
 TEST_PASSWORD = "android"
-
-
-def run(*command, **options):
-    return subprocess.run([str(part) for part in command], check=True, cwd=ROOT, **options)
 
 
 def build_library(game, target):
@@ -49,20 +44,12 @@ def build_library(game, target):
     }
     # SDL has some C++, whose library Android does not provide. Some devices have pages of 16 KB.
     link = ["-shared", "-lc++_static", "-lc++abi", "-Wl,--no-undefined,-z,max-page-size=16384"]
-    command = ["cargo", "rustc", "-p", game, "--bin", game, "--target", target]
-    messages = ["--message-format=json-render-diagnostics"]
-    built = run(*command, "--release", "--locked", *messages, "--",
-                *(f"-Clink-arg={it}" for it in link), env=environment, stdout=subprocess.PIPE)
-    programs = [json.loads(line).get("executable") for line in built.stdout.splitlines()]
-    return Path([program for program in programs if program][-1])
+    return built_program(game, target, link, environment)
 
 
 def sdl_java():
     """SDL's own Java code, of the same version that is linked."""
-    metadata = run("cargo", "metadata", "--format-version=1", "--locked", stdout=subprocess.PIPE)
-    packages = json.loads(metadata.stdout)["packages"]
-    manifest = next(Path(it["manifest_path"]) for it in packages if it["name"] == "sdl3-src")
-    return manifest.parent / "SDL/android-project/app/src/main/java"
+    return source_of("sdl3-src") / "SDL/android-project/app/src/main/java"
 
 
 def package(options, library, folder):
@@ -70,9 +57,7 @@ def package(options, library, folder):
     tools = max((home / "build-tools").glob("[0-9]*.0.0"), key=lambda it: int(it.name.split(".")[0]))
     system = home / f"platforms/android-{TARGET_API}/android.jar"
 
-    assets = folder / "assets/game"
-    shutil.copytree(ROOT / "games" / options.game, assets, ignore=CODE)
-    (assets / "arguments.txt").write_text("".join(f"{it}\n" for it in options.arguments))
+    copy_game(options.game, options.arguments, folder / "assets/game")
     manifest = (ROOT / "android/AndroidManifest.xml").read_text()
     title = xml.sax.saxutils.escape(options.game, {'"': "&quot;"})
     (folder / "AndroidManifest.xml").write_text(manifest.replace("GAME_NAME", title))

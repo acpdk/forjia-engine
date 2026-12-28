@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|web|crates
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -55,6 +55,19 @@ android)
         -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 4200
     python3 scripts/play_android.py "$package"
     ;;
+ios)
+    # Needs a Mac with Xcode, CMake and a simulated iPhone.
+    rustup target add aarch64-apple-ios-sim
+    package=$(mktemp -d)/minimal.app
+    python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$package" \
+        --target aarch64-apple-ios-sim \
+        -- play scenes/arena.json --bindings bindings.json --sounds sounds.json
+    python3 scripts/play_ios.py "$package"
+    # Nothing plays the one for real phones.
+    rustup target add aarch64-apple-ios
+    python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$package" \
+        -- play scenes/arena.json --bindings bindings.json
+    ;;
 web)
     # Needs Chrome, the `wasm-bindgen` program of the version in Cargo.lock and what `fast` needs.
     target=wasm32-unknown-unknown
@@ -69,7 +82,7 @@ crates)
     cargo machete
     ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|web|crates" >&2
+    echo "usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates" >&2
     exit 2
     ;;
 esac

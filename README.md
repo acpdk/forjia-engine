@@ -729,6 +729,13 @@ packs a game of `games/` with its files, for Android 9 or later. It needs Linux 
 the Android SDK and NDK, and a JDK. The package is signed for tests, not for a store (E50), and no real
 phone has been tried (E31).
 
+### iPhone and iPad
+
+`python3 scripts/package_ios.py GAME --id com.example.game --out Game.app -- play SCENE --bindings FILE`
+packs a game of `games/` with its files, for iOS 15 or later. It needs a Mac with Xcode and CMake.
+Add `--target aarch64-apple-ios-sim` for a simulated iPhone. The package is not signed by anybody, and a
+real iPhone or iPad refuses it until it has the signature of an Apple account (E92).
+
 ### Browsers
 
 `python3 scripts/package_web.py games/GAME --out FOLDER -- play SCENE --bindings FILE [--sounds FILE]`
@@ -766,6 +773,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
+| `ios` | How SDL is built for iOS, and the finger that tests a game there |
 | `web` | The page of a game in a browser, and its thread for the speakers |
 | `games/starter` | A project without a game, which ForjIA copies to start a new one |
 | `games/minimal` | The example: collect the coins, avoid the guard |

@@ -40,6 +40,8 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use forja_core::Game;
+#[cfg(not(target_arch = "wasm32"))]
+use forja_platform::run_application;
 
 /// Reads the command line, plays `game` as it asks and prints the answer.
 ///
@@ -50,14 +52,19 @@ use forja_core::Game;
 /// package, and gives the answer to the page after this function has returned.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run<G: Game>(game: &'static G) -> ExitCode {
+    ExitCode::from(run_application(|| answer(game)))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn answer<G: Game>(game: &G) -> u8 {
     let envelope = match commands::Cli::try_parse_from(launch::command_line()) {
         Ok(cli) => cli.execute(game),
         Err(error) if error.use_stderr() => envelope::Envelope::bad_usage(&error),
         Err(help) => {
-            return print(&help.to_string(), ExitCode::SUCCESS);
+            return print(&help.to_string(), 0);
         }
     };
-    print(&envelope.to_json(), ExitCode::from(envelope.exit_code()))
+    print(&envelope.to_json(), envelope.exit_code())
 }
 
 /// Reads the command line, plays `game` as it asks and gives the answer to the page, which is after
@@ -87,10 +94,10 @@ pub fn run<G: Game>(game: &'static G) -> ExitCode {
 
 /// A reader that closed the output early gets the exit code of a failure, not a panic.
 #[cfg(not(target_arch = "wasm32"))]
-fn print(text: &str, code: ExitCode) -> ExitCode {
+fn print(text: &str, code: u8) -> u8 {
     let mut output = io::stdout().lock();
     match writeln!(output, "{text}").and_then(|()| output.flush()) {
         Ok(()) => code,
-        Err(_) => ExitCode::FAILURE,
+        Err(_) => 1,
     }
 }

@@ -132,6 +132,11 @@ impl Things<'_> {
     }
 }
 
+/// Those of WebGPU, except what passes from one vertex shader to its fragment shader: an iPhone with
+/// an A10 or older, and a simulated one, take one value less.
+const LIMITS: wgpu::Limits =
+    wgpu::Limits { max_inter_stage_shader_variables: 15, ..wgpu::Limits::defaults() };
+
 impl Painter {
     /// Finds the best graphics device, or a software one when there is no other. With a surface,
     /// one that can show pictures on it.
@@ -164,6 +169,7 @@ impl Painter {
         };
         let descriptor = wgpu::DeviceDescriptor {
             required_features: adapter.features() & optional,
+            required_limits: LIMITS,
             ..Default::default()
         };
         let (device, queue) = adapter.request_device(&descriptor).await.map_err(gpu)?;

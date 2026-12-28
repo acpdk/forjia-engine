@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from phones import problem_of
+
 GAME = "engine.forja.minimal"
 SCREEN = "540x1200"
 DOTS_PER_INCH = "210"
@@ -82,22 +84,24 @@ def window_in_front():
     return " ".join(line.strip() for line in windows.splitlines() if "mCurrentFocus" in line)
 
 
-def problem_of(found, drawn_after, knobs_drawn):
-    """What is wrong with the answer of the game, or nothing."""
-    if not (found and found["ok"] and found["data"]["frames_shown"] > 0):
-        return "the game did not play"
-    data = found["data"]
-    if not data["state"]["coins"]:
-        return "the finger did not reach the first coin"
-    if data["pauses"] != 1:
-        return "the game did not stop while another application was in front"
+def close_messages():
+    """Messages from before they were hidden stay. In each, Enter closes the application that did not
+    answer, and Android starts the bars of the system again."""
+    for _ in range(SECONDS_TO_CLOSE):
+        if "Not Responding" not in window_in_front():
+            return
+        adb("shell", "input", "keyevent", "ENTER")
+        time.sleep(1)
+    sys.exit("a message of the system covers the screen")
+
+
+def problem_seen(drawn_after, knobs_drawn):
+    """What was wrong on the screen, or nothing."""
     # The launcher shows for a moment before the game is gone, so one change proves nothing.
     if drawn_after < 2:
         return "the game did not draw again after another application was in front"
     if not knobs_drawn:
         return "the stick was not drawn under the finger"
-    if not (data["sound"] and data["sound"]["slowest_mix_ms"] > 0):
-        return "the speakers never asked for sound"
     return None
 
 
@@ -111,6 +115,7 @@ def main():
     # cover the game. Without messages Android closes what does not answer, the game included.
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
     adb("install", "-r", sys.argv[1])
+    close_messages()
     adb("logcat", "-c")
     # A processor draws here, and with fewer pixels it has time left for the finger.
     adb("shell", "wm", "size", SCREEN)
@@ -140,7 +145,7 @@ def main():
             start()
             time.sleep(SECONDS_TO_SHOW)
     print(json.dumps(found, indent=2))
-    problem = problem_of(found, drawn_after, knobs_drawn)
+    problem = problem_of(found) or problem_seen(drawn_after, knobs_drawn)
     if problem:
         print("in front after each push:", *in_front, sep="\n")
         print(adb("shell", f"run-as {GAME} cat files/errors.txt || true"))

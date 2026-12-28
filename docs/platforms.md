@@ -20,7 +20,7 @@ not a poorer picture.
 
 | Level | May use | For |
 |---|---|---|
-| Universal | The default limits of WebGPU and no optional feature, except compressed textures (rule 5) | Computers and phones |
+| Universal | The default limits of WebGPU, with 15 values between shaders instead of 16, and no optional feature, except compressed textures (rule 5) | Computers and phones |
 | Advanced | Also optional features of wgpu that exist in Vulkan, DirectX 12 and Metal | Computers with a capable graphics card. Phones are not promised |
 
 Only the universal level exists. The advanced one has no code, and a scene has no field to choose it.
@@ -59,7 +59,7 @@ Windows x86-64 and macOS ARM64 run on `main` after each merge, not on pull reque
 | Windows ARM64 | DirectX 12 or Vulkan | Code checked |
 | macOS x86-64 | Metal | Code checked |
 | Android ARM64, from Android 9 | Vulkan with the default limits of WebGPU, which leaves out some older phones | Code checked; the example is packaged and played on an emulated phone with an x86-64 processor |
-| iOS ARM64 | Metal | Code checked |
+| iOS ARM64, from iOS 15 | Metal | The example is packaged for real phones, and played on a simulated iPhone |
 | Browsers with WebGPU | WebGPU | The examples give the same answer as on Linux, and the minimal one is played in Chrome with keys, a finger and sound, with a software driver; its picture is compared with that of Linux |
 | Consoles | One for each console | Nothing |
 

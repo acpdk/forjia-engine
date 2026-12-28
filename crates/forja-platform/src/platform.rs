@@ -105,7 +105,8 @@ impl Platform {
         }
         let mut builder = video.window(&options.title, options.size.0, options.size.1);
         builder.resizable().high_pixel_density();
-        if options.fullscreen {
+        // Without it iOS draws its clock over the game.
+        if options.fullscreen || cfg!(target_os = "ios") {
             builder.fullscreen();
         }
         if !cfg!(target_os = "android") {
