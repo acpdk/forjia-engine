@@ -20,6 +20,7 @@ mod letters;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters_for_tests;
+mod many;
 mod marks;
 mod material;
 mod mipmaps;
@@ -35,6 +36,7 @@ mod screen;
 mod shadows;
 mod sight;
 mod sky;
+mod slots;
 mod sprites;
 mod squeeze;
 mod steady;

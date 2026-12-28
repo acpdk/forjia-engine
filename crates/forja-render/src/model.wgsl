@@ -119,22 +119,6 @@ fn add_relief(normal: vec3f, relief: vec3f, world: vec3f, uv: vec2f) -> vec3f {
     return normalize(turned + normal * relief.z);
 }
 
-// Highlight of the light: GGX with the height-correlated Smith term, as in the glTF definition.
-fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection: vec3f) -> vec3f {
-    let half_way = normalize(eye + light);
-    let to_light = max(dot(normal, light), 0);
-    let to_eye = max(dot(normal, eye), 0.0001);
-    let to_half = max(dot(normal, half_way), 0);
-    let a = roughness * roughness;
-    let a2 = a * a;
-    let spread = to_half * to_half * (a2 - 1) + 1;
-    let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
-        + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
-    let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
-    let fresnel = reflection + (1 - reflection) * grazing;
-    return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
-}
-
 // How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
 fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
     let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
@@ -230,7 +214,10 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let is_thin = material.is_see_through > 0;
     let through = matt * GOES_THROUGH;
     if is_thin { lit += through * sun_on(in.world, -normal); }
-    var left = lamps_near(in.clip);
+    let of_lamps = LitSide(
+        normal, eye, matt, select(vec3f(0), through, is_thin), reflection, roughness);
+    var left = vec4u(0);
+    if are_many() { lit += many_lamps_on(of_lamps, in.world, in.clip); } else { left = lamps_near(in.clip); }
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let ray = lamp_at(index, in.world, normal);
         let sent = matt
