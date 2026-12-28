@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
 # The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates
+# `native`, `android` and `web` leave the scenes that `check_pictures.py` compares in `target/pictures/`.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -36,6 +37,7 @@ wheel)
 native)
     # Every test that needs no screen, on the system that runs it.
     cargo test --workspace --locked
+    python3 scripts/check_pictures.py draw target/pictures/this
     ;;
 cross)
     # To check does not link, so SDL is not compiled, which would need the C tools of each system.
@@ -54,6 +56,7 @@ android)
         --target x86_64-linux-android --debug \
         -- play scenes/arena.json --bindings bindings.json --sounds sounds.json --ticks 4200
     python3 scripts/play_android.py "$package"
+    python3 scripts/draw_android.py target/pictures/android
     ;;
 ios)
     # Needs a Mac with Xcode, CMake and a simulated iPhone.
@@ -74,7 +77,7 @@ web)
     rustup target add "$target"
     cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files \
         --target "$target" --locked -- -D warnings
-    python3 scripts/check_web.py
+    python3 scripts/check_web.py target/pictures
     ;;
 crates)
     # Needs cargo-deny and cargo-machete, and the network for the list of vulnerabilities.

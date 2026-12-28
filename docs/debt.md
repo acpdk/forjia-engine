@@ -5,7 +5,7 @@ requests never edit the same lines. Take an id that no file, row or open pull re
 
 | Id | What | Why | Severity | Removed in |
 |---|---|---|---|---|
-| E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and only those of Linux and Chrome are compared, with one small scene | No computer with a graphics card in CI | High | 0.2 |
+| E2 | Pictures are only tested with software drivers and the virtual graphics card of a macOS server, and only five scenes are compared, at 480 x 270 | No computer with a graphics card in CI | High | 0.2 |
 | E3 | The parsers have no fuzzing, and the logic has no mutation testing | First skeleton | Medium | 0.2 |
 | E4 | No record of who audited each dependency (`cargo vet`) | There are about 230 crates to audit; vulnerabilities, licences and age are checked | Medium | 0.3 |
 | E5 | `capture` opens the graphics device again for every picture | One picture per command is enough today | Low | 0.3 |

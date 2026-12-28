@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "seed": 1,
+  "background": [0.05, 0.08, 0.2],
+  "camera": {"position": [0, 0, 10], "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 9}},
+  "pixels": {
+    "width": 240,
+    "height": 135,
+    "palette": ["#0b0d1a", "#1d2b53", "#2e4a7a", "#5a3b3b", "#96544a", "#c9785a", "#285a3c", "#3c823c",
+                "#f0c496", "#ffd23c", "#ff8426", "#e8e8f0"]
+  },
+  "sun": {"direction": [0.6, 0.5, 0.7], "color": [0.8, 0.75, 0.65], "ambient": [0.3, 0.32, 0.4]},
+  "sheets": {
+    "tiles": {
+      "image": "tiles.png",
+      "relief": "relief.png",
+      "cell": [16, 16],
+      "animations": {"wall": {"cells": [0]}, "grass": {"cells": [1]}, "walk": {"cells": [2, 3], "ticks": 8}}
+    },
+    "flat": {"image": "tiles.png", "cell": [16, 16], "animations": {"stand": {"cells": [2]}}}
+  },
+  "maps": {
+    "ground": {
+      "sheet": "tiles",
+      "legend": {"#": "wall", "g": "grass"},
+      "rows": ["#..............#", "#..............#", "#......gg......#", "#.....####.....#",
+               "#..gg......gg..#", "#.####....####.#", "#gggggggggggggg#", "################"]
+    }
+  },
+  "effects": {
+    "sparks": {"count": 40, "life": 1.5, "spread": 40, "speed": [2, 4], "gravity": [0, -5, 0],
+               "size": [0.15, 0.08], "color": [[1, 0.8, 0.2], [1, 0.3, 0.1]]}
+  },
+  "fonts": {"letters": "letters.ttf"},
+  "texts": {"points": {"text": "+ OoO", "font": "letters", "place": "top", "offset": [0, 0.05], "size": 0.1,
+                       "color": [1, 0.9, 0.5], "outline": [0, 0, 0]}},
+  "entities": [
+    {"id": "ground", "position": [0, -0.5, 0], "size": [16, 8, 0.1], "color": [1, 1, 1], "map": "ground"},
+    {"id": "hero", "position": [-3.3, -2, 1], "size": [1, 1, 0.1], "color": [1, 1, 1],
+     "sprite": {"sheet": "tiles", "animation": "walk"}},
+    {"id": "enemy", "position": [3.7, -2.03, 1], "size": [1, 1, 0.1], "color": [1, 0.5, 0.5],
+     "sprite": {"sheet": "flat", "animation": "stand", "flipped": true}},
+    {"id": "fountain", "position": [0, 1.2, 1], "size": [0.2, 0.2, 0.2], "color": [1, 1, 1],
+     "emitter": {"effect": "sparks"}}
+  ]
+}
