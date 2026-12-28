@@ -2,6 +2,7 @@
 //! player.
 #![cfg(target_os = "linux")]
 #![allow(
+    clippy::arithmetic_side_effects,
     clippy::disallowed_methods,
     clippy::disallowed_types,
     clippy::indexing_slicing,
