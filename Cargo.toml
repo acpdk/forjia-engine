@@ -72,6 +72,10 @@ opt-level = 3
 [profile.dev.build-override]
 opt-level = 0
 
+# Moving cloth and hair is work on every point, many times in each tick.
+[profile.dev.package.forja-core]
+opt-level = 3
+
 # Final game: slow to compile, as fast and small as possible.
 [profile.release]
 lto = "fat"

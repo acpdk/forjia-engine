@@ -72,6 +72,8 @@ textures of 3D models keep theirs: without them, a large texture in a small pict
 | Size (done) | The scene drawn smaller, with its edges smoothed, and enlarged along its edges and sharpened, as FSR 1 [25]. Smooth changes and texts come after, with every pixel | One picture alone is already right, so that `capture` shows what the player sees, and it works with any way of drawing. Textures are half as much sharper as FSR 1 advises: with all of it, thin lines broke |
 | Edges in movement, and a sharper size, as an option (done) | Each picture is moved by a part of a pixel and joined with the ones before, in the final size, as FSR 2 and Arm ASR [4], in one pass. What moved is drawn once more to know where each pixel was | It gives back most of what a small size loses. `capture` joins 16 pictures of the same moment. It is written for this engine: Arm ASR has many more passes, to keep more thin detail in movement |
 | Text and icons, over the picture and on things (done) | Distance fields | Valve's method: one small texture stays sharp at any size [11]. Each letter is 128 pixels a side and is made when it is first seen, from the exact outline. Icons are the letters of a font of icons |
+| Cloth (done) | The rules keep a sheet of up to 600 squares, with threads that pull with extended position based dynamics in many small steps [29]. The picture puts smooth curves through its points. A weave that fades out from far, light that goes through it, and the sheen of velvet [30] | It is deterministic, `capture` shows any tick, and the rules can ask how it is. Small steps need no number to adjust: a cloth stretches the same with any length of a tick |
+| Hair and fur by strands (done) | The rules move 128 locks of 12 points in the same way. The graphics card grows up to 100,000 hairs that follow the three nearest locks, as ribbons that look at the camera, with the light of Marschner in the short formulas of Karis [31][32]. Hair shades itself by how deep it is behind the first hair that the sun finds [33]. From far there are fewer and wider hairs | An agent describes it with a length and a colour, and there is no texture of hair to paint or to place. The cost follows the pixels that it covers. It needs no compute shader or optional feature. Hair by strands was left out before, for few games need it; an engine that aims at realistic people does |
 | Drawn look, as an option (done) | Light falls in two steps, a bright edge on the figures, and dark lines where the depth of the picture jumps | Team Fortress 2 passes light through a table and lights the edges, so that a player tells each figure at a glance [12]. Two fixed steps need no table to prepare. The lines cost the same whatever the scene has. It needs less detailed models than realism |
 
 ## Step 3: advanced level
@@ -110,7 +112,7 @@ and those measures decide whether it stays, and with how many cells, probes and 
 | Light with surfels | They know nothing of what the camera has not seen yet [8] |
 | More roughness where the surface or its relief curves within a pixel, against shine that sparkles [10] | Tried in the reference scene with the camera moving: it took away 2 % of the flicker, and curved metal shone far more than in a picture 16 times larger |
 | MSAA | It multiplies the memory of deferred drawing |
-| Hair by strands, tessellation | Much work for few games. Look again when a game needs them |
+| Tessellation | Much work for few games. Look again when a game needs them |
 
 ## Sources
 
@@ -142,3 +144,8 @@ and those measures decide whether it stays, and with how many cells, probes and 
 26. Electronic Arts, [Physically based and unified volumetric rendering in Frostbite](https://www.ea.com/frostbite/news/physically-based-unified-volumetric-rendering-in-frostbite), 2015. It builds on the volumetric fog of Bart Wronski, 2014.
 27. Microsoft, [BC7 format mode reference](https://learn.microsoft.com/en-us/windows/win32/direct3d11/bc7-format-mode-reference). The decoder that a graphics card follows.
 28. Zander Majercik and others, [Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields](https://jcgt.org/published/0008/02/01/), JCGT 2019.
+29. Miles Macklin and others, [Small Steps in Physics Simulation](https://mmacklin.com/smallsteps.pdf), SCA 2019. The threads and what holds them are of this engine.
+30. Alejandro Conty Estevez and Christopher Kulla, [Production Friendly Microfacet Sheen BRDF](https://blog.selfshadow.com/publications/s2017-shading-course/imageworks/s2017_pbs_imageworks_sheen.pdf), SIGGRAPH 2017.
+31. Stephen Marschner and others, [Light Scattering from Human Hair Fibers](https://www.graphics.stanford.edu/papers/hair/hair-sg03final.pdf), SIGGRAPH 2003.
+32. Brian Karis, [Physically Based Hair Shading in Unreal](https://blog.selfshadow.com/publications/s2016-shading-course/karis/s2016_pbs_epic_hair.pptx), SIGGRAPH 2016.
+33. Colin Barré-Brisebois and Marc Bouchard, [Approximating Translucency for a Fast, Cheap and Convincing Subsurface Scattering Look](https://www.gdcvault.com/play/1014538/Approximating-Translucency-for-a-Fast), GDC 2011. Here the depth comes from the shadow map.

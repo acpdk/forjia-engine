@@ -48,11 +48,13 @@ fn scene(x: f32, levels: &[&str]) -> Scene {
     let text = json!({"format": 1, "seed": 7, "background": [x / 10.0, 0, 0], "levels": levels,
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
+        "wind": {"direction": [1, 0, 0], "speed": x, "gusts": 0},
         "physics": {"space": "3d"}, "effects": {"dust": {"count": 5, "life": 1, "trail": true, "size": [0.1, 0.1], "color": [[1, 1, 1], [1, 1, 1]]}},
         "entities": [
             {"id": "hero", "position": [x, 3, 0], "size": [1, 1, 1], "color": [1, 1, 1],
              "physics": {"motion": "dynamic"}, "emitter": {"effect": "dust", "start": 5},
              "smoke": {"volume": 5, "life": 1}},
+            {"id": "flag", "position": [x, 5, 0], "size": [1, 1, 0.1], "color": [1, 1, 1], "cloth": {}},
             {"id": "floor", "position": [0, 0, 0], "size": [20, 1, 20], "color": [1, 1, 1],
              "physics": {"motion": "fixed"}}]});
     parse_scene(&text.to_string()).unwrap()
@@ -80,6 +82,7 @@ fn a_level_starts_as_its_scene_says_and_the_state_goes_on() {
     stayed.run_until(100);
     assert!(replay.step());
 
+    let cloth = |world: &World<u32>| world.soft_thing("flag").unwrap().points.to_vec();
     let world = replay.world();
     assert_eq!((world.tick(), world.level()), (100, Some("cave")));
     assert_eq!(world.state, stayed.world().state, "nothing else changed it");
@@ -94,13 +97,15 @@ fn a_level_starts_as_its_scene_says_and_the_state_goes_on() {
 
     let trail: Vec<_> = world.trail("hero").map(|it| (it.tick, it.position.x)).collect();
     assert_eq!(trail, [(100, 2.0)], "its smoke does not come from the level left");
+    assert!(cloth(world).iter().all(|point| point.x > 1.4), "it hangs where the new one is");
 
-    // The second level, on its own, does the same with its physics and its smoke.
+    // The second level, on its own, does the same with its physics, its smoke, its wind and its cloth.
     let mut alone = Replay::new(&still, &others["cave"], &inputs);
     replay.run_until(150);
     alone.run_until(50);
     let place = |world: &World<u32>| world.bodies["hero"].position;
     assert_eq!(place(replay.world()), place(alone.world()));
+    assert_eq!(cloth(replay.world()), cloth(alone.world()));
     let point = place(alone.world());
     assert!(alone.world().smoke_at(point) > 0.0);
     assert_eq!(replay.world().smoke_at(point), alone.world().smoke_at(point));

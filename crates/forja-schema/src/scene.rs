@@ -11,8 +11,9 @@ use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Diagnostic, Effect, Emitter, EntityPhysics, Fog, Label, Lamp, Look, ModelAnimation, Pixels,
-    ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value,
+    Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look,
+    ModelAnimation, Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap,
+    Value, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -60,6 +61,9 @@ pub struct Scene {
     /// Air that hides what is far. Without it everything is clear.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog: Option<Fog>,
+    /// Air that moves cloth and hair. Without it the air is still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<Wind>,
     /// How bright the picture is and how light spreads in it. Without it, light is shown as it is
     /// and what is brighter than white is cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,6 +248,15 @@ pub struct Entity {
     /// but not its shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smoke: Option<Smoke>,
+    /// Cloth to draw instead of the shape, which hangs and moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloth: Option<Cloth>,
+    /// Hair that grows from it. Its model, sprite or map is drawn too, but not its shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair: Option<Hair>,
+    /// Who wears its cloth or its hair, as a cape or on the head: it goes where they go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worn: Option<Worn>,
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
@@ -325,6 +338,7 @@ impl Scene {
         self.check_texts(&mut found);
         self.check_physics(&mut found);
         self.check_smoke(&mut found);
+        self.check_soft(&mut found);
         self.check_levels(&mut found);
         found
     }

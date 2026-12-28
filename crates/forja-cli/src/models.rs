@@ -15,7 +15,7 @@ const MAX_SCENE_PIECES: usize = 1024;
 /// Models with mistakes reported at once. Reading each may take a second.
 const MAX_BAD_MODELS: usize = 5;
 
-/// Most animations or shapes of a model that a message names.
+/// Most animations, shapes or bones of a model that a message names.
 const MAX_NAMED: usize = 20;
 
 /// What the models read so far take.
@@ -54,6 +54,7 @@ pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, 
     if found.is_empty() {
         check_animations(scene, &models, &mut found);
         check_expressions(scene, &models, &mut found);
+        check_bones(scene, &models, &mut found);
         limit(&mut found);
     }
     if found.is_empty() { Ok(models) } else { Err(Envelope::bad_file(path, &found)) }
@@ -102,6 +103,31 @@ fn check_expressions(scene: &Scene, models: &BTreeMap<String, Model>, found: &mu
     }
 }
 
+/// Finds the cloth and hair worn on a bone that the model of who wears them does not have.
+fn check_bones(scene: &Scene, models: &BTreeMap<String, Model>, found: &mut Vec<Diagnostic>) {
+    for (index, entity) in scene.entities.iter().enumerate() {
+        let worn = entity.worn.as_ref();
+        let Some((worn, bone)) = worn.and_then(|worn| Some((worn, worn.bone.as_ref()?))) else {
+            continue;
+        };
+        let wearer = scene.entities.iter().find(|it| it.id == worn.by);
+        let Some(name) = wearer.and_then(|it| it.model.as_ref()) else { continue };
+        let rig = models.get(name).and_then(|model| model.rig.as_ref());
+        let bones = rig.map(Rig::bone_names).unwrap_or_default();
+        if bones.contains(bone.as_str()) {
+            continue;
+        }
+        let names: Vec<_> = bones.into_iter().take(MAX_NAMED).collect();
+        let has = if names.is_empty() { "no bones".to_string() } else { names.join(", ") };
+        found.push(Diagnostic::new(
+            "unknown_bone",
+            format!("entities[{index}].worn.bone"),
+            format!("the model `{name}` has {has}, and not `{bone}`"),
+            "Use a name that `check` shows for the model, or remove `bone`.",
+        ));
+    }
+}
+
 impl Total {
     /// Counts a model and says which limit it goes above.
     fn add(&mut self, model: &Model) -> Option<String> {
@@ -135,6 +161,7 @@ pub(crate) fn describe_models(models: &BTreeMap<String, Model>) -> Value {
             "largest_texture_side": sides.max(),
             "animations": model.rig.iter().flat_map(Rig::animations).collect::<BTreeMap<_, _>>(),
             "shapes": model.rig.as_ref().map(Rig::shapes).unwrap_or_default(),
+            "bones": model.rig.as_ref().map(Rig::bone_names).unwrap_or_default(),
             "ignored": model.ignored,
         })
     };

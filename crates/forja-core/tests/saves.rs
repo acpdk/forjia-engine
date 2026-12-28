@@ -271,3 +271,39 @@ fn what_begins_to_touch_after_saving_is_noticed_once() {
         assert_eq!(touches(read, 120 - tick), whole, "saved at {tick}");
     }
 }
+
+#[test]
+fn cloth_and_hair_go_on_as_they_were_and_damaged_ones_hang_again() {
+    let entity = |id: &str, extra: serde_json::Value| {
+        let mut entity = json!({"id": id, "position": [0, 5, 0], "size": [0.2, 0.2, 0.2],
+            "color": [1, 1, 1]});
+        entity.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        entity
+    };
+    let scene = json!({"format": 1, "seed": 7, "background": [0, 0, 0],
+        "wind": {"direction": [1, 0, 0], "speed": 6},
+        "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
+            "projection": {"kind": "perspective", "fov_degrees": 60}},
+        "entities": [entity("hero", json!({})),
+            entity("cape", json!({"cloth": {}, "worn": {"by": "hero"}})),
+            entity("wig", json!({"hair": {"length": 0.3}, "worn": {"by": "hero"}}))]});
+    let scene = parse_scene(&scene.to_string()).unwrap();
+    let game = OneRule(|world| world.bodies.get_mut("hero").unwrap().position.x += 0.02);
+    let (save, _) = saved(&game, &scene, 20);
+    let (_, whole) = saved(&game, &scene, 40);
+    let rest = idle(20);
+    let mut replay = Replay::of(Simulation::resume(&game, &scene, &save).unwrap(), &rest);
+    replay.run_until(u64::MAX);
+    assert_eq!(replay.world().hash().unwrap(), whole);
+
+    let mut damaged: serde_json::Value = serde_json::from_str(&save).unwrap();
+    for id in ["cape", "wig"] {
+        let threads = &mut damaged["world"]["soft"]["things"][id]["threads"];
+        threads["points"].as_array_mut().unwrap().truncate(3);
+    }
+    let read = Simulation::resume(&game, &scene, &damaged.to_string()).unwrap();
+    assert!(read.world().soft_thing("cape").is_none());
+    let mut replay = Replay::of(read, &rest);
+    replay.step();
+    assert!(["cape", "wig"].iter().all(|id| replay.world().soft_thing(id).is_some()));
+}
