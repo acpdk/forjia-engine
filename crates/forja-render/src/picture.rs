@@ -5,16 +5,20 @@ use crate::marks::Marks;
 use crate::mistakes::Watch;
 use crate::painter::{COLOR, Painter};
 use crate::screen::Enlarger;
+use crate::turns::{self, Closed, Closing, Turn};
 use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, RenderError};
 
 const BYTES_PER_PIXEL: u32 = 4;
 
 /// Draws pictures without a window.
 pub struct Renderer {
+    /// Everything below closes in a turn, which the last field ends.
+    closing: Closing,
     painter: Painter,
     enlarger: Enlarger,
     marks: Marks,
     adapter_name: String,
+    _closed: Closed,
 }
 
 impl Renderer {
@@ -23,13 +27,26 @@ impl Renderer {
     /// # Errors
     /// [`RenderError::NoAdapter`] without a driver, [`RenderError::Gpu`] when it refuses to start.
     pub fn new() -> Result<Self, RenderError> {
+        let _turn = Turn::to_open();
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(Painter::find_adapter(&instance, None))?;
-        let adapter_name = adapter.get_info().name;
+        let adapter_info = adapter.get_info();
         let painter = pollster::block_on(Painter::new(adapter))?;
         let enlarger = Enlarger::new(&painter.device, COLOR.remove_srgb_suffix())?;
         let marks = Marks::new(&painter.device, COLOR.remove_srgb_suffix());
-        Ok(Self { painter, enlarger, marks, adapter_name })
+        let takes_turns = turns::are_needed(&adapter_info);
+        Ok(Self {
+            closing: Closing(takes_turns),
+            painter,
+            enlarger,
+            marks,
+            adapter_name: adapter_info.name,
+            _closed: Closed(takes_turns),
+        })
+    }
+
+    fn turn(&self) -> Turn {
+        Turn::take(self.closing.0)
     }
 
     /// Name of the graphics device, which decides the exact pixels.
@@ -42,6 +59,7 @@ impl Renderer {
     /// # Errors
     /// [`RenderError::Gpu`] when they do not fit in the graphics card.
     pub fn load(&mut self, art: &Art) -> Result<(), RenderError> {
+        let _turn = self.turn();
         self.painter.load(art)
     }
 
@@ -135,6 +153,7 @@ impl Renderer {
             return Err(RenderError::BadSize(width, height));
         }
         self.painter.check_work(frame)?;
+        let _turn = self.turn();
         let watch = Watch::start(&self.painter.device, wgpu::ErrorFilter::Validation);
         let mut encoder = self.painter.device.create_command_encoder(&Default::default());
         let (small_width, small_height) = self.painter.picture_size((width, height));
@@ -226,6 +245,7 @@ mod tests {
     #[test]
     fn a_window_shows_the_colours_of_the_picture_whatever_its_format() {
         let mut renderer = Renderer::new().unwrap();
+        let _turn = renderer.turn();
         let projection = Projection::Orthographic { height: 4.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let item = crate::Item {
@@ -276,6 +296,7 @@ mod tests {
     #[test]
     fn touch_marks_are_drawn_over_the_picture_in_their_place() {
         let renderer = Renderer::new().unwrap();
+        let _turn = renderer.turn();
         let projection = Projection::Orthographic { height: 4.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let (width, height) = (400, 300);
@@ -316,6 +337,7 @@ mod tests {
     fn touch_marks_say_what_they_do_in_a_window_and_in_a_picture() {
         let font = forja_assets::Font::read(letters::letters()).unwrap();
         let mut renderer = Renderer::new().unwrap();
+        let _turn = renderer.turn();
         let fonts = [("font".to_string(), font)].into();
         renderer.load(&Art { fonts, ..Art::default() }).unwrap();
         let projection = Projection::Orthographic { height: 4.0 };
@@ -379,6 +401,7 @@ mod tests {
     #[test]
     fn what_something_hides_is_not_drawn_and_what_appears_is() {
         let mut renderer = Renderer::new().unwrap();
+        let _turn = renderer.turn();
         let models = [("ball".to_string(), crate::ball_for_tests::ball(64))].into();
         renderer.load(&Art { models, ..Art::default() }).unwrap();
         let projection = Projection::Perspective { fov_degrees: 60.0 };
