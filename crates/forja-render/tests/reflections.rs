@@ -45,6 +45,11 @@ fn mirror() -> Renderer {
         ragged: 0.0,
         stretch: 1.0,
         lit: false,
+        drag: 0.0,
+        swirl: 0.0,
+        trail: false,
+        image: None,
+        spin: [0.0; 2],
     };
     let effects = [("spot".to_string(), spot)].into();
     renderer.load(&Art { models, effects, ..Art::default() }).unwrap();
@@ -209,6 +214,7 @@ fn a_mirror_shows_the_flames_unless_they_burn_in_the_middle_of_the_room() {
         emitter: Emitter { effect: "spot".to_string(), start },
         item: thing(position, Quat::IDENTITY, Vec3::splat(0.001), [1.0; 3]),
         seed: 1,
+        trail: Vec::new(),
     };
     assert_eq!(spots(&frame).len(), 0);
     frame.effects = vec![effect(square.position.into(), 5)];

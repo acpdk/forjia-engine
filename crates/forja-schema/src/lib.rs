@@ -33,7 +33,7 @@ pub use breaks::{
     Breaks, MAX_HIT_SPEED, MAX_PIECE_SECONDS, MAX_PIECES, MAX_SCENE_PIECES, MIN_HIT_SPEED,
 };
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
-pub use effects::{Effect, Emitter, MAX_PARTICLES};
+pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES};
 pub use forces::Forces;
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
