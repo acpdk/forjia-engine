@@ -1,6 +1,7 @@
 //! A person plays: the only commands that read the clock and the devices.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+use std::sync::Arc;
 use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{thread, time::Instant};
@@ -13,6 +14,8 @@ use forja_render::{Art, WindowRenderer};
 use forja_schema::{Forces, Look};
 use serde_json::{Value, json};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ahead::Ahead;
 use crate::envelope::Envelope;
 use crate::files::read_bindings;
 use crate::levels::LevelFiles;
@@ -109,11 +112,11 @@ impl PlayOptions {
 
 /// Opens a window and plays until the game ends or the player closes it.
 pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
-    let levels = LevelFiles::read(game, &options.scene)?;
+    let levels = Arc::new(LevelFiles::read(game, &options.scene)?);
     let mut simulation = options.from.simulation(game, &levels)?;
     let art = {
         let world = simulation.world();
-        art_of(&levels, (world.level(), world.look.as_ref()), options)?
+        art_of(&levels, None, (world.level(), world.look.as_ref()), options)?
     };
     let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
@@ -144,11 +147,24 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
         screen.warm_up(&picture).await;
     }
     platform.show_window().map_err(platform_failure)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let ahead = {
+        let levels = Arc::clone(&levels);
+        Ahead::start(move |level| levels.prepare_art(level).ok())
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    ahead.prepare(&levels.scene(simulation.world().level()).levels);
     let mut show_level = |level: Option<&str>, look: Option<&Look>| {
-        let art = art_of(&levels, (level, look), options)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let ready = level.and_then(|level| ahead.take(level));
+        #[cfg(target_arch = "wasm32")]
+        let ready = None;
+        let art = art_of(&levels, ready, (level, look), options)?;
         read_bindings::<G>(&options.bindings, &art.fonts)?;
         #[cfg(not(target_arch = "wasm32"))]
         screen.load(art);
+        #[cfg(not(target_arch = "wasm32"))]
+        ahead.prepare(&levels.scene(level).levels);
         #[cfg(target_arch = "wasm32")]
         screen.load(&art);
         Ok(())
@@ -236,14 +252,21 @@ async fn run<G: Game>(
     Ok((pauses, rules))
 }
 
-/// What `level` draws with.
+/// What `level` draws with, which `ready` has if it was loaded before.
 #[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a page has no such option"))]
 fn art_of(
     levels: &LevelFiles,
+    ready: Option<Art>,
     (level, look): (Option<&str>, Option<&Look>),
     options: &PlayOptions,
 ) -> Result<Art, Envelope> {
-    let art = levels.load_art(level, look)?;
+    let art = match ready {
+        Some(mut art) => {
+            art.looks.extend(look.cloned());
+            art
+        }
+        None => levels.load_art(level, look)?,
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let art = if options.keep_resolution { art } else { ready_to_enlarge(art) };
     Ok(art)

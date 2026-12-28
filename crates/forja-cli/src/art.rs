@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use forja_assets::{Font, Texture};
-use forja_render::{Art, SheetArt};
+use forja_render::{Art, Shapes, SheetArt};
 use forja_schema::{Diagnostic, Entity, Projection, Scene, Sheet, limit};
 
 use crate::envelope::Envelope;
@@ -50,6 +50,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             fonts,
             pixels: scene.pixels.clone(),
             looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
+            shapes: Shapes::default(),
         })
     } else {
         Err(Envelope::bad_file(path, &found))

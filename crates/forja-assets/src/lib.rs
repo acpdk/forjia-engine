@@ -34,4 +34,4 @@ pub use model::{
 pub use patches::{Patch, Patches, Step};
 pub use rig::{Layer, MAX_BONES, Rig};
 pub use shapes::Shift;
-pub use work::in_parallel;
+pub use work::{in_parallel, in_the_background};
