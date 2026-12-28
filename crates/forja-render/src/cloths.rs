@@ -1,0 +1,308 @@
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use glam::{Mat4, Vec3};
+use wgpu::util::DeviceExt;
+
+use crate::PlacedCloth;
+use crate::frame::to_bytes;
+use crate::past::Past;
+use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::view::{LatePipeline, Stage, Views};
+
+/// Squares drawn along each side of a square of the cloth, so that its folds are round.
+const FINER: usize = 3;
+const BYTES_PER_VERTEX: u64 = 44;
+const BYTES_PER_CLOTH: u64 = 24;
+
+/// Draws cloth.
+pub(crate) struct Cloths {
+    layout: wgpu::PipelineLayout,
+    /// Made when a scene first has cloth.
+    pipelines: OnceCell<BTreeMap<Stage, LatePipeline>>,
+}
+
+/// The cloth of one picture, ready to draw.
+#[derive(Default)]
+pub(crate) struct Prepared {
+    /// Its corners, their triangles and what each cloth is made of.
+    buffers: Option<[wgpu::Buffer; 3]>,
+    pub(crate) things: Places,
+    /// The triangles of each cloth, and whether it moved since the last picture.
+    cloths: Vec<(Range<u32>, bool)>,
+    /// The corners of each one, to know in the next picture how they moved.
+    pub(crate) points: Vec<(u64, Vec<Vec3>)>,
+}
+
+impl Prepared {
+    pub(crate) fn have_moved(&self) -> bool {
+        self.cloths.iter().any(|(_, has_moved)| *has_moved)
+    }
+}
+
+impl Cloths {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("cloths"),
+            bind_group_layouts: &[Some(&views.layout)],
+            immediate_size: 0,
+        });
+        Self { layout, pipelines: OnceCell::new() }
+    }
+
+    /// `carry` says what takes each cloth from its points to where it is drawn.
+    pub(crate) fn prepare(
+        &self,
+        device: &wgpu::Device,
+        cloths: &[PlacedCloth],
+        past: Option<&Past>,
+        carry: impl Fn(&PlacedCloth) -> Mat4,
+    ) -> Prepared {
+        let mut prepared = Prepared::default();
+        let (mut vertices, mut indices, mut corners) = (Vec::new(), Vec::new(), 0_usize);
+        for cloth in cloths {
+            let Some(grid) = Grid::smooth(cloth, &carry(cloth)) else { continue };
+            let last = past.and_then(|past| past.points(cloth.item.id, &grid.points));
+            let has_moved = last.is_some_and(|last| last != grid.points);
+            vertices.extend(grid.vertices(last.unwrap_or(&grid.points)));
+            let start = indices.len();
+            let first = corners;
+            corners = corners.saturating_add(grid.points.len());
+            indices.extend(grid.triangles().map(|corner| corner.saturating_add(first)));
+            let material = &cloth.cloth;
+            let [r, g, b] = cloth.item.color;
+            let numbers = [r, g, b, material.shine, material.fuzz, material.thinness];
+            let bits: Vec<[u32; 3]> =
+                grid.points.iter().map(|it| it.to_array().map(f32::to_bits)).collect();
+            prepared.things.push(&to_bytes(&numbers), Ball::of(&grid.points), mark_of(bits));
+            let [start, end] =
+                [start, indices.len()].map(|index| u32::try_from(index).unwrap_or(u32::MAX));
+            prepared.cloths.push((start..end, has_moved));
+            prepared.points.push((cloth.item.id, grid.points));
+        }
+        if prepared.cloths.is_empty() {
+            return prepared;
+        }
+        self.pipelines.get_or_init(|| self.create_pipelines(device));
+        let index = |index: usize| u32::try_from(index).unwrap_or(u32::MAX).to_le_bytes();
+        let indices: Vec<u8> = indices.into_iter().flat_map(index).collect();
+        let (vertex, triangle) = (wgpu::BufferUsages::VERTEX, wgpu::BufferUsages::INDEX);
+        let contents =
+            [(&vertices, vertex), (&indices, triangle), (&prepared.things.bytes, vertex)];
+        prepared.buffers = Some(contents.map(|(contents, usage)| {
+            let label = Some("cloths");
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage })
+        }));
+        prepared
+    }
+
+    /// The first group of bindings is already there. Only what is in `sight`.
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        prepared: &Prepared,
+        sight: &Sight,
+    ) {
+        let pipeline = self.pipelines.get().and_then(|it| it.get(&stage));
+        let Some((pipeline, buffers)) = pipeline.zip(prepared.buffers.as_ref()) else { return };
+        let [vertices, indices, cloths] = buffers;
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.set_vertex_buffer(1, cloths.slice(..));
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        for place in prepared.things.seen(0..prepared.things.count(), sight).into_iter().flatten() {
+            let Some((triangles, has_moved)) = prepared.cloths.get(place as usize) else {
+                continue;
+            };
+            if stage != Stage::Moved || *has_moved {
+                pass.draw_indexed(triangles.clone(), 0, place..place.saturating_add(1));
+            }
+        }
+    }
+
+    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, LatePipeline> {
+        let shader = Stage::compile(
+            device,
+            "cloths",
+            concat!(include_str!("moved.wgsl"), include_str!("cloth.wgsl")),
+        );
+        let stages = [
+            Stage::Picture,
+            Stage::Around,
+            Stage::Room,
+            Stage::Depth,
+            Stage::Shadows,
+            Stage::Moved,
+        ];
+        let late = |stage| {
+            let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+        };
+        stages.map(|stage| (stage, late(stage))).into()
+    }
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    stage: Stage,
+) -> wgpu::RenderPipeline {
+    let targets = stage.targets(None);
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("cloths"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(stage.vertex_entry_point()),
+            compilation_options: stage.options(),
+            buffers: &[
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: BYTES_PER_VERTEX,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2
+                    ],
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: BYTES_PER_CLOTH,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x2],
+                }),
+            ],
+        },
+        // Both sides are seen.
+        primitive: Default::default(),
+        depth_stencil: stage.depth(true),
+        multisample: Default::default(),
+        fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(stage.entry_point()),
+            compilation_options: stage.options(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The corners of what is drawn of a cloth, in rows.
+struct Grid {
+    points: Vec<Vec3>,
+    row: usize,
+}
+
+impl Grid {
+    /// Puts smooth curves through the points of `cloth`, once `carry` moves them.
+    fn smooth(cloth: &PlacedCloth, carry: &Mat4) -> Option<Self> {
+        if cloth.row < 2 || cloth.points.len() < cloth.row.saturating_mul(2) {
+            return None;
+        }
+        let points: Vec<Vec3> =
+            cloth.points.iter().map(|it| carry.transform_point3(Vec3::from(*it))).collect();
+        let rows = points.chunks_exact(cloth.row).map(curve);
+        let rows: Vec<Vec<Vec3>> = rows.collect();
+        let row = rows.first()?.len();
+        let columns = (0..row).map(|column| {
+            curve(&rows.iter().filter_map(|row| row.get(column)).copied().collect::<Vec<_>>())
+        });
+        let columns: Vec<Vec<Vec3>> = columns.collect();
+        let count = columns.first()?.len();
+        let across = |index| columns.iter().filter_map(move |column| column.get(index)).copied();
+        Some(Self { points: (0..count).flat_map(across).collect(), row })
+    }
+
+    /// Place, normal, place in the last picture and metres along the cloth of each corner.
+    fn vertices(&self, last: &[Vec3]) -> Vec<u8> {
+        let rows: Vec<&[Vec3]> = self.points.chunks_exact(self.row).collect();
+        let at = |row: usize, column: usize| rows.get(row)?.get(column).copied();
+        let beside = |index: usize, count: usize| {
+            [index.saturating_sub(1), index.saturating_add(1).min(count.saturating_sub(1))]
+        };
+        // How far each column and each row is, as the first row and the first column go.
+        let along = |points: Vec<Vec3>| {
+            let steps = points.windows(2).map(|pair| match pair {
+                [from, to] => from.distance(*to),
+                _ => 0.0,
+            });
+            let far = steps.scan(0.0_f32, |far, step| {
+                *far += step;
+                Some(*far)
+            });
+            std::iter::once(0.0).chain(far).collect::<Vec<f32>>()
+        };
+        let far_across = along(rows.first().map(|row| row.to_vec()).unwrap_or_default());
+        let far_down = along(rows.iter().filter_map(|row| row.first()).copied().collect());
+        let places = far_down.iter().enumerate().flat_map(|(row, down)| {
+            far_across.iter().enumerate().map(move |(column, across)| (row, column, *across, *down))
+        });
+        let vertex = |((row, column, across, down), last): ((usize, usize, f32, f32), &Vec3)| {
+            let ([left, right], [above, below]) =
+                (beside(column, self.row), beside(row, rows.len()));
+            let side = at(row, right)? - at(row, left)?;
+            let fall = at(below, column)? - at(above, column)?;
+            let normal = fall.cross(side).normalize_or(Vec3::Z);
+            let [place, normal, last] = [at(row, column)?, normal, *last].map(|it| it.to_array());
+            Some(to_bytes(&[&place[..], &normal, &last, &[across, down]].concat()))
+        };
+        places.zip(last).filter_map(vertex).flatten().collect()
+    }
+
+    fn triangles(&self) -> impl Iterator<Item = usize> + use<> {
+        let row = self.row;
+        let rows = self.points.len().checked_div(row).unwrap_or_default();
+        (1..rows).flat_map(move |lower| {
+            let (below, above) =
+                (lower.saturating_mul(row), lower.saturating_sub(1).saturating_mul(row));
+            (1..row).flat_map(move |right| {
+                let left = right.saturating_sub(1);
+                let [a, b] = [left, right].map(|column| above.saturating_add(column));
+                let [c, d] = [left, right].map(|column| below.saturating_add(column));
+                [a, c, d, a, d, b]
+            })
+        })
+    }
+}
+
+/// A curve through all of `points`, with [`FINER`] steps between each two.
+fn curve(points: &[Vec3]) -> Vec<Vec3> {
+    let at = |index: usize| points.get(index).or(points.last()).copied().unwrap_or_default();
+    let between = |index: usize| {
+        let (from, to) = (at(index), at(index.saturating_add(1)));
+        // Beyond the ends the curve goes on straight.
+        let before = index.checked_sub(1).map_or(from * 2.0 - to, at);
+        let next = index.saturating_add(2);
+        let after = if next < points.len() { at(next) } else { to * 2.0 - from };
+        (0..FINER).map(move |step| {
+            let part = step as f32 / FINER as f32;
+            let (one, two) = ((to - before) / 2.0, (after - from) / 2.0);
+            let bend = from * 2.0 - to * 2.0 + one + two;
+            let lean = (to - from) * 3.0 - one * 2.0 - two;
+            ((bend * part + lean) * part + one) * part + from
+        })
+    };
+    let last = points.len().saturating_sub(1);
+    (0..last).flat_map(between).chain(points.last().copied()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_curve_goes_through_its_points_without_corners() {
+        let points = [[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [3.0, 0.0]];
+        let points = points.map(|[x, y]| Vec3::new(x, y, 0.0));
+        let found = curve(&points);
+        assert_eq!(found.len(), 3 * FINER + 1);
+        for (index, point) in points.iter().enumerate() {
+            assert!(found[index * FINER].distance(*point) < 1e-6);
+        }
+        let straight = curve(&[Vec3::ZERO, Vec3::X, Vec3::X * 2.0]);
+        for (index, point) in straight.iter().enumerate() {
+            assert!(point.distance(Vec3::X * index as f32 / FINER as f32) < 1e-6, "{point}");
+        }
+    }
+}

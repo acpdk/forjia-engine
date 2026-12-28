@@ -16,6 +16,8 @@ pub const MAX_ENTITY_TICKS: u64 = 100_000_000;
 
 /// An entity with physics counts as this many; measured with piles that fall.
 pub const PHYSICS_WORK: u64 = 10;
+/// The same for one with cloth or hair.
+pub const SOFT_WORK: u64 = 1_000;
 
 /// Largest value of an axis; a stick goes from -1 to 1, a mouse counts further.
 pub const MAX_AXIS: f32 = 10_000.0;
@@ -113,6 +115,8 @@ impl InputLog {
     pub fn check_work(&self, scene: &Scene) -> Option<Diagnostic> {
         let solids = scene.entities.iter().filter(|entity| entity.physics.is_some()).count() as u64;
         let extra = solids.saturating_mul(PHYSICS_WORK.saturating_sub(1));
+        let soft = scene.entities.iter().filter(|it| it.cloth.is_some() || it.hair.is_some());
+        let extra = extra.saturating_add((soft.count() as u64).saturating_mul(SOFT_WORK));
         let entities = (scene.entities.len() as u64).saturating_add(extra);
         (entities.saturating_mul(self.ticks) > MAX_ENTITY_TICKS).then(|| {
             Diagnostic::new(
@@ -120,7 +124,7 @@ impl InputLog {
                 "ticks",
                 format!(
                     "{entities} entities for {} ticks pass the limit of {MAX_ENTITY_TICKS}; one with \
-                     physics counts as {PHYSICS_WORK}",
+                     physics counts as {PHYSICS_WORK}, and one with cloth or hair as {SOFT_WORK}",
                     self.ticks
                 ),
                 format!(

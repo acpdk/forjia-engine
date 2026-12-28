@@ -413,6 +413,7 @@ mod tests {
             sun: None,
             sky: None,
             fog: None,
+            wind: None,
             look: None,
             sheets: Default::default(),
             maps: Default::default(),
