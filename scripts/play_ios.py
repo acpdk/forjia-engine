@@ -70,7 +70,7 @@ def make_fingers(package, folder):
     runner = folder / "Fingers-Runner.app"
     shutil.copytree(developer / "Library/Xcode/Agents/XCTRunner.app", runner, symlinks=True)
     about = plistlib.loads((runner / "Info.plist").read_bytes())
-    about |= {"CFBundleIdentifier": FINGERS, "CFBundleName": "Fingers"}
+    about |= {"CFBundleExecutable": "XCTRunner", "CFBundleIdentifier": FINGERS, "CFBundleName": "Fingers"}
     (runner / "Info.plist").write_bytes(plistlib.dumps(about))
 
     test = runner / "PlugIns/Fingers.xctest"
