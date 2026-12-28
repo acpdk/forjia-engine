@@ -9,7 +9,7 @@ use clap::Args;
 use forja_audio::Volumes;
 use forja_core::{Game, Input, Simulation};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
-use forja_render::WindowRenderer;
+use forja_render::{Art, WindowRenderer};
 use forja_schema::{Forces, Look};
 use serde_json::{Value, json};
 
@@ -20,6 +20,8 @@ use crate::pace::Pace;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pace::fits_ticks;
 use crate::report::{describe, frame_of, render_failure, status_name, with_warnings};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::resolution::ready_to_enlarge;
 use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
@@ -58,6 +60,9 @@ pub(crate) struct PlayOptions {
     /// Never cut a picture, which is what happens without it too
     #[arg(long, hide = true)]
     vsync: bool,
+    /// Always draw every pixel, also when the computer cannot show 60 pictures per second with them
+    #[arg(long)]
+    keep_resolution: bool,
     #[arg(long)]
     fullscreen: bool,
     /// Most force of the wheel, and rumble of a gamepad, in percent; start low with a strong wheel
@@ -108,7 +113,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     let mut simulation = options.from.simulation(game, &levels)?;
     let art = {
         let world = simulation.world();
-        levels.load_art(world.level(), world.look.as_ref())?
+        art_of(&levels, (world.level(), world.look.as_ref()), options)?
     };
     let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
@@ -133,14 +138,14 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let clock = Clock::start();
-    let screen = Screen::start(renderer, window, clock);
+    let screen = Screen::start(renderer, window, clock, options.keep_resolution);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) = picture_of(&platform, &simulation, clock.now()) {
         screen.warm_up(&picture).await;
     }
     platform.show_window().map_err(platform_failure)?;
     let mut show_level = |level: Option<&str>, look: Option<&Look>| {
-        let art = levels.load_art(level, look)?;
+        let art = art_of(&levels, (level, look), options)?;
         read_bindings::<G>(&options.bindings, &art.fonts)?;
         #[cfg(not(target_arch = "wasm32"))]
         screen.load(art);
@@ -229,6 +234,19 @@ async fn run<G: Game>(
         }
     }
     Ok((pauses, rules))
+}
+
+/// What `level` draws with.
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a page has no such option"))]
+fn art_of(
+    levels: &LevelFiles,
+    (level, look): (Option<&str>, Option<&Look>),
+    options: &PlayOptions,
+) -> Result<Art, Envelope> {
+    let art = levels.load_art(level, look)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let art = if options.keep_resolution { art } else { ready_to_enlarge(art) };
+    Ok(art)
 }
 
 /// The game as it is now. A phone has no place to draw since a moment before it says that the game is

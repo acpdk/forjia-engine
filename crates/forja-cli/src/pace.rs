@@ -143,6 +143,11 @@ impl PicturePace {
     }
 }
 
+/// Time that a picture has to be drawn, so that none is missing.
+pub(crate) fn budget(screen_rate: Option<f64>) -> Duration {
+    step_of(screen_rate, false)
+}
+
 /// Whether pictures `screen_rate` apart always go on by the same number of ticks, or nearly.
 pub(crate) fn fits_ticks(screen_rate: Option<f64>, ticks_per_second: u32) -> bool {
     let ticks = step_of(screen_rate, false).as_secs_f64() * f64::from(ticks_per_second);
