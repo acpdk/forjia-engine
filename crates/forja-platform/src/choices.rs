@@ -14,7 +14,8 @@ pub struct WindowBox {
 /// What the player points at and chooses among some boxes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pointed {
-    /// The last box that the mouse or a finger went to, by its number.
+    /// The box that the player chooses, by its number, or the last one that the mouse or a finger
+    /// went to.
     pub at: Option<usize>,
     /// Whether they were pressed and let go in it, so that the player chooses it.
     pub is_chosen: bool,
@@ -50,7 +51,7 @@ impl Choices {
     pub(crate) fn press(&mut self, pointer: Pointer, at: [f32; 2]) -> bool {
         let Some(index) = self.find(at) else { return false };
         self.pressed.insert(pointer, index);
-        self.pointed.at = Some(index);
+        self.go_to(index);
         true
     }
 
@@ -60,15 +61,16 @@ impl Choices {
         if *self.rest.get_or_insert(at) != at
             && let Some(index) = self.find(at)
         {
-            self.pointed.at = Some(index);
+            self.go_to(index);
         }
     }
 
     /// It is let go. Outside of the box in which it was pressed, the player thought better of it.
     pub(crate) fn lift(&mut self, pointer: Pointer, at: [f32; 2]) {
         let pressed = self.pressed.remove(&pointer);
-        if pressed.is_some() && pressed == self.find(at) {
-            self.pointed = Pointed { at: pressed, is_chosen: true };
+        if let Some(index) = self.find(at).filter(|index| pressed == Some(*index)) {
+            self.go_to(index);
+            self.pointed.is_chosen = true;
         }
     }
 
@@ -84,6 +86,13 @@ impl Choices {
     /// What happened since the last time.
     pub(crate) fn take(&mut self) -> Pointed {
         std::mem::take(&mut self.pointed)
+    }
+
+    fn go_to(&mut self, index: usize) {
+        // What comes after a choice in the same tick does not change it.
+        if !self.pointed.is_chosen {
+            self.pointed.at = Some(index);
+        }
     }
 
     fn find(&self, [x, y]: [f32; 2]) -> Option<usize> {
@@ -171,5 +180,17 @@ mod tests {
         assert_eq!(choices.take(), pointed(0, false));
         choices.hover([0.1, 0.3]);
         assert_eq!(choices.take(), Pointed::default());
+    }
+
+    #[test]
+    fn what_was_chosen_stays_chosen_until_it_is_taken() {
+        let mut choices = choices();
+        choices.hover([0.1, 0.1]);
+        choices.press(MOUSE, [0.5, 0.3]);
+        choices.lift(MOUSE, [0.5, 0.3]);
+        choices.hover([0.5, 0.6]);
+        choices.press(FINGER, [0.5, 0.6]);
+        choices.lift(FINGER, [0.5, 0.6]);
+        assert_eq!(choices.take(), pointed(0, true));
     }
 }
