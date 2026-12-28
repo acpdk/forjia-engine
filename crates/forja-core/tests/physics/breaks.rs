@@ -190,3 +190,36 @@ fn whatever_breaks_can_be_simulated() {
         }
     }
 }
+
+#[test]
+fn the_pieces_of_a_thin_sheet_fall() {
+    let rule = |world: &mut World<()>| {
+        world.break_apart("sheet", None);
+    };
+    let sheet = Entity { size: [12.0, 12.0, 0.01], ..cube("sheet", [0.0; 3], dynamic()) };
+    let breaks = Some(Breaks { pieces: 2, ..Breaks::default() });
+    let sheet = Entity { breaks, ..sheet };
+    for seed in 0..10 {
+        let scene = Scene { seed, ..scene(Space::Full, vec![sheet.clone()]) };
+        let speeds = at_the_end(&scene, SECOND, rule, |world| {
+            pieces(world).iter().map(|it| it.velocity.y).collect::<Vec<_>>()
+        });
+        assert!(speeds.len() == 2 && speeds.iter().all(|it| *it < -5.0), "{seed}: {speeds:?}");
+    }
+}
+
+#[test]
+fn a_bounce_counts_twice_and_what_the_rules_move_does_not_break_what_is_fixed() {
+    let falls = |bounce: f32| {
+        // It gets to the floor at 3.2 metres per second.
+        let thing = cube("box", [0.0, 1.0, 0.0], EntityPhysics { bounce, ..dynamic() });
+        let scene = scene(Space::Full, vec![floor(), breakable(thing, Some(5.0))]);
+        at_the_end(&scene, SECOND, nothing, |world| pieces(world).len())
+    };
+    assert_eq!([falls(0.0), falls(1.0)], [0, 12]);
+    let rule = |world: &mut World<()>| world.bodies.get_mut("door").unwrap().velocity.x = 20.0;
+    let window = breakable(cube("window", [0.0; 3], fixed()), Some(1.0));
+    let door = cube("door", [-2.0, 0.0, 0.0], EntityPhysics::new(Motion::Kinematic));
+    let scene = weightless(Space::Full, vec![window, door]);
+    assert_eq!(at_the_end(&scene, SECOND, rule, |world| pieces(world).len()), 0);
+}

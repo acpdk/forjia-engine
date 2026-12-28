@@ -96,7 +96,9 @@ impl Cell {
     /// Its corners, each one once and without those that are almost in the same place.
     pub fn points(&self) -> Vec<Vec3> {
         let Some([low, high]) = self.bounds() else { return Vec::new() };
-        let same = low.distance(high) * SAME * 100.0;
+        let whole = low.distance(high);
+        // Both sides of a thin sheet stay apart.
+        let same = (whole * 1e-3).min((high - low).min_element() * 0.1).max(whole * 1e-6);
         let mut points: Vec<Vec3> = Vec::new();
         for corner in self.corners() {
             if points.iter().all(|it| it.distance(corner) > same) {
