@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use forja_audio::{CHANNELS, Mixer, Volumes};
-use forja_core::{Game, Replay};
+use forja_core::Game;
 use forja_schema::SOUND_RATE;
 use serde_json::{Value, json};
 
@@ -33,12 +33,13 @@ pub(crate) fn listen<G: Game>(
             .with_next("Use a shorter input log that has the sounds to check."));
     }
     let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds)?, Volumes::default());
-    let mut replay = Replay::new(game, &scene, &inputs);
+    let mut replay = files.from.replay(game, &scene, &inputs)?;
+    let first_tick = replay.world().tick();
     let mut samples = Vec::new();
     let (mut silent_events, mut silent_loops) = (BTreeSet::new(), BTreeSet::new());
     let mut fill_until = |samples: &mut Vec<f32>, tick: u64| {
         let filled = samples.len();
-        samples.resize(samples_at(tick, G::TICKS_PER_SECOND), 0.0);
+        samples.resize(samples_at(tick.saturating_sub(first_tick), G::TICKS_PER_SECOND), 0.0);
         if let Some(new) = samples.get_mut(filled..) {
             voices.fill(new);
         }
@@ -74,7 +75,7 @@ pub(crate) fn listen<G: Game>(
     Ok(warnings(&mixer, peak).into_iter().fold(envelope, Envelope::with_warning))
 }
 
-/// Samples of both channels from the start of the game to the end of `tick`.
+/// Samples of both channels in `tick` ticks.
 pub(crate) fn samples_at(tick: u64, ticks_per_second: u32) -> usize {
     let frames = tick.saturating_mul(SOUND_RATE.into()).checked_div(ticks_per_second.into());
     usize::try_from(frames.unwrap_or(0)).unwrap_or(usize::MAX).saturating_mul(CHANNELS)
@@ -153,6 +154,7 @@ mod tests {
                 "entities": []}"#,
             ),
             inputs: write("inputs.json", br#"{"format": 1, "ticks": 500, "spans": []}"#),
+            from: Default::default(),
         };
         let sounds = write(
             "sounds.json",

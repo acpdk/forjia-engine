@@ -37,7 +37,9 @@ pub use input::{
 };
 pub use lamp::Lamp;
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
-pub use parse::{MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_scene, parse_sounds};
+pub use parse::{
+    MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,
+};
 pub use physics::{
     EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY, MAX_OVERLAPS,
     MAX_SOLID_SIZE, MIN_DENSITY, MIN_SOLID_SIZE, Motion, ScenePhysics, Space,
@@ -63,6 +65,7 @@ pub use text::{Label, LabelPlace, Text, TextPlace};
 pub use touch::{
     Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchLabel, TouchMark,
 };
+pub use unique::unique_names;
 pub use values::{MAX_VALUE_NUMBER, MAX_VALUE_TEXT, MAX_VALUES, Value};
 
 /// Version of the scene and input log formats this engine reads.
