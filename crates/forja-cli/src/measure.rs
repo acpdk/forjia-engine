@@ -58,8 +58,7 @@ pub(crate) fn measure<G: Game>(
 ) -> Result<Envelope, Envelope> {
     let (scene, inputs) = files.read(game)?;
     let art = load_art(&files.scene, &scene)?;
-    let mut replay = files.from.replay(game, &scene, &inputs)?;
-    replay.run_until(tick);
+    let replay = files.from.replay_until(game, &scene, &inputs, tick)?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     let frame = frame_of::<G>(replay.world());

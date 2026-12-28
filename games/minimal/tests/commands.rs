@@ -246,6 +246,14 @@ fn a_game_goes_on_from_a_file() {
     let from_saved = picture("from.png", &["--from", &saved, "--inputs", &rest]);
     assert_eq!(from_saved, picture("whole.png", &["--inputs", WIN]));
 
+    let early = ["save", SCENE, "--tick", "100", "--out", &path("early.json")];
+    let (code, answer) = run(&[&early[..], &["--from", &saved, "--inputs", &rest]].concat());
+    assert_eq!(code, 2, "the saved game is past that tick: {answer}");
+    assert_eq!(whole["warnings"], serde_json::json!([]));
+    let late = ["run", SCENE, "--from", &saved, "--inputs", &rest];
+    let warnings = &run(&late).1["warnings"];
+    assert_eq!(*warnings, serde_json::json!(["1 earlier event(s) are not shown"]));
+
     let sound = ["listen", SCENE, "--sounds", "sounds.json", "--out", &path("rest.wav")];
     let (_, heard) = run(&[&sound[..], &["--from", &saved, "--inputs", &rest]].concat());
     let seconds = heard["data"]["seconds"].as_f64().unwrap();

@@ -17,7 +17,7 @@ use crate::measure::measure;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live, watch_devices};
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
-use crate::save::{From as SavedGame, SaveOptions, save};
+use crate::save::{SaveOptions, SavedGame, save};
 
 #[derive(Parser)]
 #[command(about = "Play and check this game. Every answer is one JSON object.")]
@@ -291,8 +291,7 @@ fn capture<G: Game>(
         }
         None => Vec::new(),
     };
-    let mut replay = files.from.replay(game, &scene, &inputs)?;
-    replay.run_until(tick);
+    let replay = files.from.replay_until(game, &scene, &inputs, tick)?;
     let reached = replay.world().tick();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;

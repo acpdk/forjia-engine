@@ -11,13 +11,13 @@ use crate::files::{check_output_path, read_text, write_text};
 
 /// The saved game that a command goes on from.
 #[derive(Args, Default)]
-pub(crate) struct From {
+pub(crate) struct SavedGame {
     /// Go on from this file of `save` instead of the start; tick 0 of the inputs is its next tick
     #[arg(long)]
     from: Option<String>,
 }
 
-impl From {
+impl SavedGame {
     pub(crate) fn replay<'a, G: Game>(
         &self,
         game: &'a G,
@@ -25,6 +25,26 @@ impl From {
         inputs: &'a InputLog,
     ) -> Result<Replay<'a, G>, Envelope> {
         Ok(Replay::of(self.simulation(game, scene)?, inputs))
+    }
+
+    /// A play that is already at `tick`, or where the game or the inputs end before it.
+    pub(crate) fn replay_until<'a, G: Game>(
+        &self,
+        game: &'a G,
+        scene: &Scene,
+        inputs: &'a InputLog,
+        tick: u64,
+    ) -> Result<Replay<'a, G>, Envelope> {
+        let mut replay = self.replay(game, scene, inputs)?;
+        let first = replay.world().tick();
+        if tick < first {
+            let summary = format!("tick {tick} is before the saved game, which is at tick {first}");
+            return Err(Envelope::bad_input(summary, Value::Null).with_next(
+                "Give --tick counted from the start of the game, or leave out --from.",
+            ));
+        }
+        replay.run_until(tick);
+        Ok(replay)
     }
 
     pub(crate) fn simulation<'a, G: Game>(
@@ -58,8 +78,7 @@ pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope,
     check_output_path(out, "json")?;
     refuse_to_replace(files, out)?;
     let (scene, inputs) = files.read(game)?;
-    let mut replay = files.from.replay(game, &scene, &inputs)?;
-    replay.run_until(tick.unwrap_or(u64::MAX));
+    let replay = files.from.replay_until(game, &scene, &inputs, tick.unwrap_or(u64::MAX))?;
     let text = replay
         .world()
         .save()

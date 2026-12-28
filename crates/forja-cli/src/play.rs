@@ -17,7 +17,7 @@ use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_scene};
 use crate::pace::Pace;
 use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
-use crate::save::From as SavedGame;
+use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
 

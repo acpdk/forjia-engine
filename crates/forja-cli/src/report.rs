@@ -43,7 +43,7 @@ pub(crate) fn warn_of_hidden_events<S: Serialize>(
     envelope: Envelope,
     world: &World<S>,
 ) -> Envelope {
-    match world.events_total().saturating_sub(EVENTS_SHOWN as u64) {
+    match world.events_total().saturating_sub(world.events().len().min(EVENTS_SHOWN) as u64) {
         0 => envelope,
         hidden => envelope.with_warning(format!("{hidden} earlier event(s) are not shown")),
     }
