@@ -118,7 +118,13 @@ impl Engine {
     }
 
     pub(crate) fn hit(&self, id: &str) -> Option<Hit> {
-        let own = self.members.get(id)?.collider;
+        let member = self.members.get(id)?;
+        let body = self.world.bodies.get(member.body)?;
+        // Rapier still has the last push of what sleeps, but nothing hits it now.
+        if body.is_dynamic() && body.is_sleeping() {
+            return None;
+        }
+        let own = member.collider;
         let hits = self.world.narrow_phase.contact_pairs_with(own);
         let hits = hits.filter_map(|pair| self.hit_of(pair, own));
         hits.max_by(|a, b| a.push.length().total_cmp(&b.push.length()))
@@ -128,7 +134,7 @@ impl Engine {
     fn hit_of(&self, pair: &ContactPair, own: ColliderHandle) -> Option<Hit> {
         let is_first = pair.collider1 == own;
         let other = if is_first { pair.collider2 } else { pair.collider1 };
-        let by = self.name_of(other)?.to_string();
+        let by = self.name_of(other)?;
         let (own, other) = (self.world.colliders.get(own)?, self.world.colliders.get(other)?);
         let contacts = pair.manifolds().iter().flat_map(|manifold| &manifold.points);
         let zero = Vec3::ZERO;
@@ -151,7 +157,7 @@ impl Engine {
         let shared = if is_held(own) { other.mass() } else { 0.0 };
         let push = impulse / (own.mass() + shared);
         let point = own.position().transform_point(vector(sum / whole));
-        Some(Hit { by, point: moved(zero, point), push })
+        Some(Hit { by: by.to_string(), point: moved(zero, point), push })
     }
 
     pub(crate) fn began_touching(&self) -> &[(String, String)] {
