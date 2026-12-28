@@ -203,6 +203,7 @@ impl Painter {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         self.forget_all();
+        self.steady.forget();
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(&self.device, &self.queue, art);
