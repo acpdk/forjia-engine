@@ -28,6 +28,10 @@ struct View {
     style: vec4f,
     // From the scene to the last picture.
     last: mat4x4f,
+    // For the light in the fog: 0 when it has only its colour, 1 when `cells_of_fog` have it, and -1
+    // when only the light from all sides is known; how many metres away the cells end; and the
+    // pixels of the picture.
+    air: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.
@@ -56,7 +60,8 @@ const SHADOW_SIDE = 1024.0;
 const SHADOW_MARGIN = 3.0;
 
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
-fn sun_at(place: vec3f, normal: vec3f) -> f32 {
+// The edge of the shadow is softer with more pixels of its map around.
+fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
     for (var index = 0u; index < u32(view.sun_color.w); index++) {
         // Away from the surface, so that it does not shade itself.
         let raised = place + normal * view.shadow_pixels[index] * 1.5;
@@ -65,28 +70,83 @@ fn sun_at(place: vec3f, normal: vec3f) -> f32 {
         let corner = vec2f(f32(index % 2), f32(index / 2));
         let middle = (vec2f(seen.x, -seen.y) * 0.5 + 0.5 + corner) / 2;
         var light = 0.0;
-        for (var x = -1; x <= 1; x++) {
-            for (var y = -1; y <= 1; y++) {
+        for (var x = -around; x <= around; x++) {
+            for (var y = -around; y <= around; y++) {
                 let at = middle + vec2f(f32(x), f32(y)) / (2 * SHADOW_SIDE);
                 light += textureSampleCompareLevel(shadows, shadow_sampler, at, seen.z);
             }
         }
-        return light / 9;
+        let side = f32(2 * around + 1);
+        return light / (side * side);
     }
     return 1.0;
 }
 
-// `color`, seen through the fog between `place` and the camera.
-fn through_fog(color: vec3f, place: vec3f) -> vec3f {
-    if view.place.w == 0 { return color; }
+// What a pixel of the picture looks at.
+struct Column {
+    start: vec3f,
+    toward: vec3f,
+}
+
+// At a place of the picture, from -1 to 1.
+fn column_at(corner: vec2f) -> Column {
+    // The rows of the matrix are the right, the top and, with perspective, the front.
+    let rows = transpose(view.view_projection);
+    let right = rows[0].xyz / dot(rows[0].xyz, rows[0].xyz);
+    let up = rows[1].xyz / dot(rows[1].xyz, rows[1].xyz);
+    if view.eye.w > 0 {
+        return Column(view.place.xyz, normalize(rows[3].xyz + right * corner.x + up * corner.y));
+    }
+    let middle = (view.view_projection * vec4f(view.place.xyz, 1)).xy;
+    let away = corner - middle;
+    return Column(view.place.xyz + right * away.x + up * away.y, -view.eye.xyz);
+}
+
+// The light of the fog, as `volume.wgsl` writes it.
+@group(0) @binding(11) var cells_of_fog: texture_3d<f32>;
+
+// Where the cells end that are a part of all, in metres. They are longer the farther they are.
+fn cell_end(part: f32) -> f32 {
+    return view.air.y * part * part;
+}
+
+// The colour of all the fog between the camera and a place at the end of `ray`.
+fn color_of_fog(place: vec3f, ray: vec3f) -> vec3f {
+    if view.air.x == 0 { return view.fog.rgb; }
+    if view.air.x < 0 {
+        let sky = (sky_from(vec3f(0, 1, 0), 1) + sky_from(vec3f(0, -1, 0), 1)) / 2;
+        return view.fog.rgb * select(view.ambient.rgb, sky, view.ambient.w > 0);
+    }
+    let clip = view.view_projection * vec4f(place, 1);
+    let at = vec2f(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
+    // Each cell has the colour of the fog up to its end.
+    let deep = sqrt(length(ray) / view.air.y) - 0.5 / f32(textureDimensions(cells_of_fog).z);
+    return textureSampleLevel(cells_of_fog, reflection_sampler, vec3f(at, deep), 0).rgb;
+}
+
+// How much of what is behind the fog between `place` and the end of `ray` is seen.
+fn seen_through(place: vec3f, ray: vec3f) -> f32 {
+    // The fog between two heights, which has an exact answer.
+    let low = clamp(place.y * view.fog.w, -20, 20);
+    let high = clamp((place.y + ray.y) * view.fog.w, -20, 20);
+    let mean = select((exp(-low) - exp(-high)) / (ray.y * view.fog.w), exp(-(low + high) / 2), abs(high - low) < 0.01);
+    return exp(-view.place.w * length(ray) * mean);
+}
+
+// The fog between `place` and the camera: the light that it adds, and how much of what is behind it
+// is seen.
+fn fog_before(place: vec3f) -> vec4f {
+    if view.place.w == 0 { return vec4f(0, 0, 0, 1); }
     let toward = view.place.xyz - place;
     // Without perspective the camera is a plane.
     let ray = select(view.eye.xyz * dot(toward, view.eye.xyz), toward, view.eye.w > 0);
-    // The fog between two heights, which has an exact answer.
-    let low = clamp(place.y * view.fog.w, -20, 20);
-    let rise = clamp((place.y + ray.y) * view.fog.w, -20, 20) - low;
-    let mean = select(exp(-low) * (1 - exp(-rise)) / rise, exp(-low - rise / 2), abs(rise) < 0.01);
-    return mix(view.fog.rgb, color, exp(-view.place.w * length(ray) * mean));
+    let seen = seen_through(place, ray);
+    return vec4f(color_of_fog(place, ray) * (1 - seen), seen);
+}
+
+fn through_fog(color: vec3f, place: vec3f) -> vec3f {
+    let fog = fog_before(place);
+    return fog.rgb + color * fog.a;
 }
 
 // Light of the sky that comes from around a direction: from it alone with a `width` of 0, and from
@@ -255,7 +315,7 @@ struct Seen {
 
 fn seen_in_room(light: vec4f, share: vec3f, place: vec3f) -> Seen {
     // The fog hides it too.
-    let clear = through_fog(share, place) - through_fog(vec3f(0), place);
+    let clear = share * fog_before(place).a;
     return Seen(light, vec4f(clear, light.a));
 }
 
@@ -275,7 +335,7 @@ fn unshaded(light: f32) -> f32 {
 fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
     let facing = dot(normal, view.sun.xyz);
     if facing <= 0 { return vec3f(0); }
-    return view.sun_color.rgb * faced(facing) * unshaded(sun_at(place, normal));
+    return view.sun_color.rgb * faced(facing) * unshaded(sun_at(place, normal, 1));
 }
 
 // Light that arrives at a surface that looks at a direction, and where it comes from.
@@ -318,17 +378,22 @@ fn lamp_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     return light / 9;
 }
 
+// The part of a lamp that arrives so far. It spreads as real light, and ends softly at its reach.
+fn lamp_share(lamp: Lamp, distance: f32, nearest: f32) -> f32 {
+    let part = saturate(distance / lamp.reach);
+    let end = 1 - part * part * part * part;
+    return end * end / max(distance * distance, nearest * nearest);
+}
+
 fn lamp_at(index: u32, place: vec3f, normal: vec3f) -> Ray {
     let lamp = lamps[index];
     let away = lamp.place - place;
     let distance = length(away);
-    // It spreads as real light, and ends softly at its reach.
-    let part = saturate(distance / lamp.reach);
-    let end = 1 - part * part * part * part;
+    let share = lamp_share(lamp, distance, 0.1);
     let toward = away / max(distance, 0.0001);
     let facing = dot(normal, toward);
-    if facing <= 0 || end <= 0 { return Ray(vec3f(0), toward); }
-    let light = lamp.color.rgb * end * end * faced(facing) / max(distance * distance, 0.01);
+    if facing <= 0 || share <= 0 { return Ray(vec3f(0), toward); }
+    let light = lamp.color.rgb * share * faced(facing);
     return Ray(light * unshaded(lamp_shadow(lamp, -away, normal)), toward);
 }
 

@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::hash::{DefaultHasher, Hash};
 
-use forja_schema::{Camera, Projection};
+use forja_schema::{Camera, FAR_METRES, Projection};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -13,6 +13,7 @@ use crate::painter::{DEPTH, LIGHT, MOVES};
 use crate::reflections::SHARE;
 use crate::shadows::{MAPS, SIDE, ShadowMap};
 use crate::steady::moved;
+use crate::volume::create_cells;
 use crate::{Frame, Item, reflections};
 
 /// What is drawn: the picture, what the middle of a room sees, only how far each thing is, or what
@@ -37,10 +38,13 @@ pub(crate) struct Views {
     /// Takes the place of the contact shade.
     no_contact: wgpu::TextureView,
     no_reflections: wgpu::TextureView,
+    no_volume: wgpu::TextureView,
     smoothing: wgpu::Sampler,
     /// Made when a scene first has shadows.
     shadows: OnceCell<wgpu::TextureView>,
     lamp_shadows: OnceCell<wgpu::TextureView>,
+    /// Made when a scene first has a lit fog.
+    volume: OnceCell<wgpu::TextureView>,
 }
 
 /// From where and how a picture is seen.
@@ -63,6 +67,8 @@ pub(crate) struct Prepared {
     pub(crate) picture: wgpu::BindGroup,
     /// From the scene to the picture.
     pub(crate) matrix: Mat4,
+    /// The same without the light in the fog, to compute it. Only when it is lit.
+    pub(crate) volume: Option<wgpu::BindGroup>,
     /// The camera without contact shade, to measure it.
     pub(crate) depth: wgpu::BindGroup,
     pub(crate) shadows: ShadowViews,
@@ -127,6 +133,7 @@ struct Textures<'a> {
     lamp_shadows: &'a wgpu::TextureView,
     reflections: &'a wgpu::TextureView,
     bounces: &'a wgpu::TextureView,
+    volume: &'a wgpu::TextureView,
 }
 
 impl Stage {
@@ -199,7 +206,7 @@ impl Views {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
             ty,
             count: None,
         };
@@ -280,6 +287,14 @@ impl Views {
                         multisampled: false,
                     },
                 ),
+                entry(
+                    11,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -295,9 +310,11 @@ impl Views {
             no_shadows: create_map(device, (1, 1)),
             no_contact: create_shade(device, wgpu::Extent3d::default()),
             no_reflections: reflections::no_reflections(device),
+            no_volume: create_cells(device, true),
             smoothing: reflections::create_sampler(device),
             shadows: OnceCell::new(),
             lamp_shadows: OnceCell::new(),
+            volume: OnceCell::new(),
         }
     }
 
@@ -305,6 +322,11 @@ impl Views {
     pub(crate) fn shadows(&self, device: &wgpu::Device) -> &wgpu::TextureView {
         let side = SIDE.saturating_mul(2);
         self.shadows.get_or_init(|| create_map(device, (side, side)))
+    }
+
+    /// Where the light in the fog is written.
+    pub(crate) fn volume(&self, device: &wgpu::Device) -> &wgpu::TextureView {
+        self.volume.get_or_init(|| create_cells(device, false))
     }
 
     /// Where the shadows of the lamps are drawn.
@@ -331,17 +353,26 @@ impl Views {
         let extras = (has_grid, contact.is_some(), rooms.len() as f32, resolution);
         let [right, down] = shift;
         let shift = [right / size.0 as f32, down / size.1 as f32];
-        let numbers = view_bytes(matrix, camera, extras, (shift, last), (frame, of_sun));
+        let numbers = view_bytes(matrix, camera, extras, (shift, last, size), (frame, of_sun));
         let found = LampTiles::new(&frame.lamps, Some(matrix), camera.position.into(), size);
         let lights = Lights::new(device, queue, &found, rooms);
-        let textures = Textures {
+        let mut textures = Textures {
             contact: contact.unwrap_or(&self.no_contact),
             reflections,
             bounces,
             ..self.shadows_of(device, maps.is_some(), &found)
         };
+        let volume = frame
+            .fog
+            .as_ref()
+            .is_some_and(|fog| fog.lit)
+            .then(|| self.bind(device, &numbers, &textures, &lights));
+        if volume.is_some() {
+            textures.volume = self.volume(device);
+        }
         Prepared {
             matrix,
+            volume,
             picture: self.bind(device, &numbers, &textures, &lights),
             depth: self.bind(device, &numbers, &self.nothing(), &lights),
             shadows: self.prepare_shadows(device, (camera, frame), of_sun, (found, &lights)),
@@ -397,6 +428,7 @@ impl Views {
             lamp_shadows: &self.no_shadows,
             reflections: &self.no_reflections,
             bounces: &self.no_reflections,
+            volume: &self.no_volume,
         }
     }
 
@@ -436,6 +468,7 @@ impl Views {
             wgpu::BindingResource::TextureView(textures.reflections),
             wgpu::BindingResource::Sampler(&self.smoothing),
             wgpu::BindingResource::TextureView(textures.bounces),
+            wgpu::BindingResource::TextureView(textures.volume),
         ];
         let entries: Vec<_> = (0..)
             .zip(resources)
@@ -483,15 +516,19 @@ impl Lights {
 /// Fog that leaves 5 % of what is behind it, as the exponent of e.
 const NEARLY_HIDDEN: f32 = 3.0;
 
-/// How much a view that no other follows is moved, and what the last one saw.
-const STILL: ([f32; 2], Mat4) = ([0.0; 2], Mat4::ZERO);
+/// How much a view that no other follows is moved, what the last one saw, and its pixels, which
+/// only the light in the fog needs.
+const STILL: ([f32; 2], Mat4, (u32, u32)) = ([0.0; 2], Mat4::ZERO, (0, 0));
+
+/// How far the cells of the light in the fog go, for each metre that it lets see.
+const CELLS_REACH: f32 = 1.5;
 
 /// The shader's `View`.
 fn view_bytes(
     matrix: Mat4,
     camera: &Camera,
     (has_grid, has_contact, rooms, resolution): (bool, bool, f32, f32),
-    (shift, last): ([f32; 2], Mat4),
+    (shift, last, (width, height)): ([f32; 2], Mat4, (u32, u32)),
     (frame, maps): (&Frame, &[ShadowMap]),
 ) -> Vec<u8> {
     let Frame { sun, sky, fog, background, lamps, look, .. } = frame;
@@ -501,14 +538,15 @@ fn view_bytes(
     numbers.extend(eye_of(camera));
     let thickness = fog.as_ref().map_or(0.0, |fog| NEARLY_HIDDEN / fog.visibility);
     let thinning = fog.as_ref().and_then(|fog| fog.height).map_or(0.0, f32::recip);
-    let fog_color = fog.as_ref().and_then(|fog| fog.color);
+    let is_lit = fog.as_ref().is_some_and(|fog| fog.lit);
+    let fog_color = fog.as_ref().and_then(|fog| fog.color.or(fog.lit.then_some([1.0; 3])));
     let fog_color = fog_color.or(sky.as_ref().map(|sky| sky.horizon)).unwrap_or(*background);
     numbers.extend(Vec3::from(camera.position).extend(thickness).to_array());
     numbers.extend(Vec3::from(fog_color).extend(thinning).to_array());
     numbers.extend(direction.extend(f32::from(u8::from(has_grid))).to_array());
     numbers.extend(color.extend(maps.len() as f32).to_array());
     numbers.extend(ambient.extend(f32::from(u8::from(sky.is_some()))).to_array());
-    let colors = sky.as_ref().map_or([[0.0; 3]; 3], |sky| [sky.top, sky.horizon, sky.ground]);
+    let colors = sky.as_ref().map_or([*background; 3], |sky| [sky.top, sky.horizon, sky.ground]);
     let is = |it| f32::from(u8::from(it));
     for (color, last) in colors.into_iter().zip([is(!lamps.is_empty()), is(has_contact), rooms]) {
         numbers.extend(Vec3::from(color).extend(last).to_array());
@@ -521,6 +559,10 @@ fn view_bytes(
     numbers.extend([is(look.as_ref().is_some_and(|look| look.drawn)), resolution]);
     numbers.extend(shift);
     numbers.extend(last.to_cols_array());
+    // A room has no cells.
+    let lit = if width == 0 { -1.0 } else { 1.0 };
+    let reach = fog.as_ref().map_or(1.0, |fog| (fog.visibility * CELLS_REACH).min(FAR_METRES));
+    numbers.extend([if is_lit { lit } else { 0.0 }, reach, width as f32, height as f32]);
     to_bytes(&numbers)
 }
 

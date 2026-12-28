@@ -61,7 +61,7 @@ fn in_a_drawing_a_line_goes_around_what_is_in_front_and_not_on_flat_things() {
     let [wall, beside, line, after, middle] = around(&near);
     assert!(line + 40 < middle, "{line} {middle}");
     assert!(wall.abs_diff(beside) <= 1 && after.abs_diff(middle) <= 1, "it is on what is in front");
-    near.fog = Some(Fog { visibility: 5.0, color: Some([0.5; 3]), height: None });
+    near.fog = Some(Fog { visibility: 5.0, color: Some([0.5; 3]), height: None, lit: false });
     let [_, _, line, _, middle] = around(&near);
     assert!(line + 12 > middle, "the fog hides it: {line} {middle}");
 

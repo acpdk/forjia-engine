@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use forja_schema::Camera;
@@ -25,6 +26,7 @@ use crate::sprites::Sprites;
 use crate::steady::{self, Fresh, Steady};
 use crate::texts::Texts;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views};
+use crate::volume::Volume;
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -47,6 +49,8 @@ pub(crate) struct Painter {
     pub(crate) adapter: wgpu::Adapter,
     views: Views,
     sky: SkyPainter,
+    /// Made when a scene first has a lit fog, because it takes a while.
+    volume: OnceCell<Volume>,
     items: Items,
     models: Models,
     sprites: Sprites,
@@ -137,6 +141,7 @@ impl Painter {
             adapter,
             views,
             sky,
+            volume: OnceCell::new(),
             items,
             models,
             sprites,
@@ -354,6 +359,10 @@ impl Painter {
             self.draw_contact(encoder, things, (&views, &sight), (half, contact));
         }
         self.draw_shadows(encoder, things, (maps.map_or(&[], |maps| &maps[..]), &views.shadows));
+        if let Some(view) = &views.volume {
+            let volume = self.volume.get_or_init(|| Volume::new(&self.device, &self.views));
+            volume.light(&self.device, encoder, view, self.views.volume(&self.device));
+        }
         let depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
@@ -451,7 +460,8 @@ impl Painter {
             ..Default::default()
         });
         pass.set_bind_group(0, view, &[]);
-        if frame.sky.is_some() {
+        let is_covered = !is_room && frame.fog.as_ref().is_some_and(|fog| fog.lit);
+        if frame.sky.is_some() || is_covered {
             self.sky.draw(&mut pass, is_room);
         }
         let stage = if is_room { Stage::Room } else { Stage::Picture };

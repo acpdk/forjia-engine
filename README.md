@@ -136,6 +136,9 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
 - `fog` hides what is far: at `visibility` metres almost nothing is seen. Without `color` it has the
   one of the horizon of the `sky`, or `background`, and far things disappear in it. With `height` it stays near the ground (`y` = 0)
   and gets thinner upwards. It does not cover the sky or the background, which has no distance.
+- `fog` with `"lit": true` takes the light that crosses it: it shines around the sun and the lamps,
+  shadows make rays in it, and it is dark in the night. Without `color` it is white, and it also covers
+  the sky, so in the open it needs a `height`. A `visibility` of 50 to 100 is enough to see the rays.
 - `look` treats light as a camera does: `exposure` makes everything brighter or darker, `glow` spreads
   light around bright things, and what is brighter than white keeps its shape and colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,

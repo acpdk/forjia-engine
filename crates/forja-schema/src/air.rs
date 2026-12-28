@@ -22,7 +22,8 @@ pub struct Fog {
     /// Metres at which almost nothing is seen: 5 % of a thing and 95 % of the fog.
     #[schemars(range(min = MIN_FOG_METRES, max = MAX_COORDINATE))]
     pub visibility: f32,
-    /// Its colour. Without it, the one of the horizon of the `sky`, or `background`, so that far things disappear in it.
+    /// Its colour. Without it, the one of the horizon of the `sky`, or `background`, so that far
+    /// things disappear in it; or white, when it is `lit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: Option<[f32; 3]>,
@@ -31,6 +32,11 @@ pub struct Fog {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = MIN_FOG_METRES, max = MAX_COORDINATE))]
     pub height: Option<f32>,
+    /// The sun, the lamps and the light from all sides light it: it shines around the sun and the
+    /// lamps, shadows make rays in it, and it is dark in the night. It also covers the sky and the
+    /// background, so in the open it looks best with a `height`. In reflections it has no rays.
+    #[serde(default)]
+    pub lit: bool,
 }
 
 /// How the light of the scene becomes a picture, as in a camera. With it, light brighter than white

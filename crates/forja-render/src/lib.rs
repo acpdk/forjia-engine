@@ -38,6 +38,7 @@ mod sprites;
 mod steady;
 mod texts;
 mod view;
+mod volume;
 mod window;
 
 pub use art::{Art, SheetArt};
