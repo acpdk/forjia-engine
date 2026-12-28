@@ -40,12 +40,14 @@ impl WindowRenderer {
         let instance = wgpu::Instance::default();
         let open_surface = opener(&instance, window);
         let surface = open_surface()?;
-        let painter = pollster::block_on(Painter::new(&instance, Some(&surface)))?;
+        let adapter = pollster::block_on(Painter::find_adapter(&instance, Some(&surface)))?;
+        // Asked before the long work, in which a phone may take the surface away.
         let refused = || RenderError::NoAdapter("it cannot draw in this window".to_string());
-        let offered = surface.get_capabilities(&painter.adapter).formats;
+        let offered = surface.get_capabilities(&adapter).formats;
         let format = Screen::choose_format(&offered).ok_or_else(refused)?;
+        let mut config = surface.get_default_config(&adapter, 1, 1).ok_or_else(refused)?;
+        let painter = pollster::block_on(Painter::new(adapter))?;
         let screen = Screen::new(&painter, format)?;
-        let mut config = surface.get_default_config(&painter.adapter, 1, 1).ok_or_else(refused)?;
         config.format = format;
         config.desired_maximum_frame_latency = PICTURES_WAITING;
         config.present_mode = if wait_for_screen {
