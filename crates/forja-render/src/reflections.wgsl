@@ -14,15 +14,6 @@ fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
     return vec4f(vec2f(f32(index & 1), f32(index >> 1)) * 4 - 1, 0, 1);
 }
 
-// The direction of a pixel: the way back of `fold`.
-fn unfold(pixel: vec4f, side: f32) -> vec3f {
-    let at = (pixel.xy - 0.5) / (side - 1) * 2 - 1;
-    let height = 1 - abs(at.x) - abs(at.y);
-    let turned = (1 - abs(at.yx)) * select(vec2f(-1), vec2f(1), at >= vec2f(0));
-    let flat = select(turned, at, height >= 0);
-    return normalize(vec3f(flat.x, height, flat.y));
-}
-
 @fragment
 fn finest(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     // The scene is seen through a mirror in a cube, so its first axis goes the other way.

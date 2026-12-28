@@ -112,7 +112,8 @@ fn the_picture_is_the_same_when_the_graphics_card_leaves_out_what_is_hidden() {
     compare(perspective.clone(), bare.clone(), "perspective");
     compare(Projection::Orthographic { height: 5.0 }, bare, "orthographic");
     compare(perspective.clone(), Look::default(), "with contact shade");
-    compare(perspective, Look { mirrors: true, ..Look::default() }, "with mirrors");
+    compare(perspective.clone(), Look { mirrors: true, ..Look::default() }, "with mirrors");
+    compare(perspective, Look { bounced_light: true, ..Look::default() }, "with bounced light");
 }
 
 #[test]
