@@ -266,6 +266,33 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
   they move with it.
 - One picture shows 200,000 particles at most.
 
+## Smoke that fills rooms
+
+The smoke of a grenade or a fire is not an effect but part of the game: it fills the rooms, leaves
+them through their doors, hides players and lets a shot through. An entity gives it with `smoke`:
+
+```json
+{"id": "grenade", "position": [0, 0.1, 0], "size": [0.1, 0.1, 0.1], "color": [1, 1, 1],
+ "physics": {"motion": "dynamic"},
+ "smoke": {"volume": 200, "life": 18, "color": [0.6, 0.6, 0.6]}}
+```
+
+- `volume` is the space that it fills, in cubic metres, and `life` the seconds until nothing is left.
+  It comes out in `fill` seconds, 1 unless it says otherwise, and hides almost everything behind
+  `visibility` metres of it, also 1.
+- The scene needs [physics](#physics) in 3D. What is `fixed` stops the smoke, and so do `kinematic`
+  boxes, such as a door; when it opens, the smoke goes on. People and `dynamic` things do not.
+- Rules start it with `body.smoke = Some(Smoke { start: world.tick(), .. })`. It ends when its entity
+  is removed.
+- `world.pierce_smoke(SmokeHole { from, to, radius, seconds })` opens a hole that closes little by
+  little: from the gun to where `World::cast_ray` says that the shot ends, or with `from` and `to` in
+  the same place for an explosion.
+- `world.seen_through_smoke(from, to)` says how much is seen from one place to another, from 0 to 1,
+  so that a guard does not see through it. `world.smoke_at(point)` says how thick it is there.
+- The sun, the sky and the lamps light it. It casts no shadow on other things.
+- All the smoke of a scene fills 4,000 cubic metres at most.
+- How long it takes on a graphics card has not been measured yet; `measure` tells the time without it.
+
 ## Pixel art
 
 A scene becomes pixel art with `pixels`, the size of a small picture. Everything is drawn there, 3D

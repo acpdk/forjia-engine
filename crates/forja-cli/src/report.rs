@@ -1,7 +1,7 @@
-use forja_core::{Game, Status, World};
+use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, PlacedEffect, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedSprite,
-    RenderError,
+    Frame, Item, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
+    PlacedSmoke, PlacedSprite, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -57,6 +57,10 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
     frame.texts = world.texts.values().cloned().collect();
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
+    frame.smokes = world.smoke_clouds().map(placed_smoke).collect();
+    let holes = world.smoke_holes();
+    let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
+    frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
     for (id, body) in &world.bodies {
         // FNV-1a of the name.
         let id = id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
@@ -89,11 +93,21 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {
             frame.maps.push(PlacedMap { map, item });
-        } else if body.emitter.is_none() && body.lamp.is_none() && !body.room {
+        } else if body.emitter.is_none()
+            && body.lamp.is_none()
+            && body.smoke.is_none()
+            && !body.room
+        {
             frame.items.push(item);
         }
     }
     frame
+}
+
+fn placed_smoke(cloud: SmokeCloud) -> PlacedSmoke {
+    let SmokeCloud { corner, side, size, amounts, strength, visibility, color } = cloud;
+    let size = size.map(|places| u32::try_from(places).unwrap_or(u32::MAX));
+    PlacedSmoke { corner: corner.into(), side, size, amounts, strength, visibility, color }
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {

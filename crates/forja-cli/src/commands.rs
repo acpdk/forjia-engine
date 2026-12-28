@@ -539,7 +539,7 @@ mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 12, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 13, "{answer}");
     }
 
     /// Moves with one axis.
@@ -620,6 +620,31 @@ mod tests {
         // The middle of the cross is half a line down, and half a line is 12.5 pixels.
         let is_white = |x: usize, y: usize| rgba[(y * 100 + x) * 4] == 255;
         assert_eq!([is_white(50, 12), is_white(50, 50)], [true, false]);
+    }
+
+    #[test]
+    fn capture_shows_the_smoke_that_the_rules_have() {
+        for (start, is_seen) in [(0, true), (1, false)] {
+            let scene = format!(
+                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], "physics": {{"space": "3d"}},
+                "sun": {{"direction": [0, 0, 1], "color": [0, 0, 0], "ambient": [0, 0, 0]}},
+                "camera": {{"position": [0.25, 0.25, 5], "target": [0.25, 0.25, 0],
+                           "projection": {{"kind": "orthographic", "height": 8}}}},
+                "entities": [{{"id": "hero", "position": [0.25, 0.25, 0.25], "size": [9, 9, 1],
+                    "color": [1, 1, 1], "smoke": {{"volume": 1000, "life": 9, "fill": 0.1,
+                    "visibility": 0.1, "start": {start}}}}}]}}"#
+            );
+            let options = ["capture", "--width", "81", "--height", "81", "--tick", "1"];
+            let answer = answer(&Jumper, &scene, &[], &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            // The hero is not drawn: only its smoke, which is black without light.
+            let middle = rgba[(40 * 81 + 40) * 4];
+            assert_eq!((middle < 128, rgba[0]), (is_seen, 255), "{start}: {middle}");
+        }
     }
 
     #[test]
