@@ -43,7 +43,7 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | Tests in a development build, and a window played with the keyboard | `ci-fast` | Behaviour on Linux x86-64 |
 | Tests in an optimized build, those of the games in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
 | Every test in a final build | `ci-full`, every night | What only the slow link of a final build changes in the engine |
-| Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, and the example played on an emulated Android | `ci-platforms` | The same game on every system |
+| Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, the example played on an emulated Android, and the examples in Chrome | `ci-platforms` | The same game on every system |
 
 On a pull request `ci-platforms` leaves out Windows and macOS, which run on `main` after each merge.
 Compiled libraries are cached: only runs outside pull requests save them.

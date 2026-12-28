@@ -3,12 +3,18 @@
 #[path = "engine.rs"]
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod engine;
+#[path = "surroundings.rs"]
+#[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
+mod surroundings;
+#[path = "walker.rs"]
+#[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
+mod walker;
 
 use forja_pieces::Cell;
 use forja_schema::Shape;
 use glam::{Quat, Vec3};
 use rapier::{AngVector, ColliderBuilder, Rotation, Vector};
-use rapier2d::prelude as rapier;
+use rapier2d::{parry, prelude as rapier};
 
 pub(crate) use engine::Engine;
 
@@ -45,6 +51,11 @@ fn spin(from: Vec3) -> AngVector {
 
 fn spun(spin: AngVector) -> Vec3 {
     Vec3::new(0.0, 0.0, spin)
+}
+
+/// The way along two walls at once: in 2D there is none.
+fn crease(_: Vec3, _: Vec3) -> Vec3 {
+    Vec3::ZERO
 }
 
 fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {

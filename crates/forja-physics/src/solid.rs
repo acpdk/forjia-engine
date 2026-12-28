@@ -66,6 +66,15 @@ pub struct Hit {
     pub speed: f32,
 }
 
+/// What an entity stands on.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Ground {
+    /// The entity under its feet.
+    pub entity: String,
+    /// Direction the ground faces: straight up when it is flat.
+    pub normal: Vec3,
+}
+
 /// Largest number an entity may have, far beyond any level and small enough to be squared.
 const MAX_NUMBER: f32 = 1e9;
 

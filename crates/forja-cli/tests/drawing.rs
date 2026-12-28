@@ -21,7 +21,7 @@ fn drawing_goes_on_after_the_window_is_given_again() {
     };
     let window = platform.open_window(&options).unwrap();
     assert_eq!(platform.surface().unwrap(), window);
-    let mut renderer = WindowRenderer::new(window.clone(), false).unwrap();
+    let mut renderer = pollster::block_on(WindowRenderer::open(window.clone(), false)).unwrap();
     let projection = Projection::Orthographic { height: 1.0 };
     let camera = Camera { position: [0.0, 0.0, 1.0], target: [0.0; 3], projection };
     let frame = Frame::new(camera, [0.5; 3]);

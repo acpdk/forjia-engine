@@ -1,3 +1,5 @@
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser writes no files"))]
+
 use std::path::{Path, PathBuf};
 
 use clap::Args;

@@ -292,3 +292,37 @@ fn what_rests_does_not_break_by_its_own_weight() {
     let scene = Scene { physics: Some(strong), ..scene };
     assert_eq!(at_the_end(&scene, SECOND, nothing, |world| pieces(world).len()), 0);
 }
+
+#[test]
+fn a_character_that_walks_or_steps_on_a_thing_does_not_break_it() {
+    for space in SPACES {
+        for physics in [fixed(), dynamic()] {
+            // In one it pushes the crate, and in the other it gets on it and stays.
+            for (at, rule) in [([-2.0, 0.0], characters::walk_right as Rule), ([0.0, 1.4], nothing)]
+            {
+                let person = characters::person(Shape::Capsule, at[0], at[1]);
+                let case = cube("crate", [0.0, 0.5, 0.0], physics.clone());
+                let scene = scene(space, vec![floor(), breakable(case, Some(1.0)), person]);
+                at_the_end(&scene, 3 * SECOND, rule, |world| {
+                    assert!(world.bodies.contains_key("crate"), "{space:?} {physics:?} {at:?}");
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn a_character_breaks_into_pieces_that_fall() {
+    for space in SPACES {
+        let person = breakable(characters::person(Shape::Capsule, 0.0, 2.0), None);
+        let rule = |world: &mut World<()>| {
+            if world.tick() == 0 {
+                world.break_apart("person", None);
+            }
+        };
+        at_the_end(&scene(space, vec![floor(), person]), 3 * SECOND, rule, |world| {
+            let found = pieces(world);
+            assert!(found.len() > 5 && found.iter().all(|it| it.position.y < 1.0), "{space:?}");
+        });
+    }
+}

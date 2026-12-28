@@ -12,7 +12,7 @@
   `forja-cli` read the clock. `verify` finds state that survives
   from one play to the next.
 - **Only `forja-render` names wgpu, only `forja-audio` names Kira, only `forja-physics` names
-  Rapier. Only `forja-platform` names SDL and contains `unsafe`**, each block with a `SAFETY`
+  Rapier. Only `forja-platform` names SDL or the page of a browser and contains `unsafe`**, each block with a `SAFETY`
   comment.
 - **A game looks the same everywhere**: `forja-render` follows [docs/platforms.md](docs/platforms.md).
   Nothing of one maker, and no optional feature of wgpu in the universal level.

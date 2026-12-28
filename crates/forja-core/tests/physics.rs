@@ -3,6 +3,10 @@
 
 #[path = "physics/breaks.rs"]
 mod breaks;
+#[path = "physics/character_limits.rs"]
+mod character_limits;
+#[path = "physics/characters.rs"]
+mod characters;
 #[path = "physics/tiles.rs"]
 mod tiles;
 

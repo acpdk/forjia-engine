@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod art;
+#[cfg(not(target_arch = "wasm32"))]
 mod bot;
 mod commands;
 #[cfg(test)]
@@ -19,16 +20,20 @@ mod launch;
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters;
 mod levels;
+#[cfg(not(target_arch = "wasm32"))]
 mod listen;
+#[cfg(not(target_arch = "wasm32"))]
 mod measure;
 mod models;
 mod pace;
 mod play;
 mod report;
 mod save;
+#[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
 mod sound;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -39,7 +44,11 @@ use forja_core::Game;
 ///
 /// Without arguments it uses the ones of `arguments.txt`, a line for each, in the folder of the
 /// program, and that folder becomes the current one: a person opens a packed game that way.
-pub fn run<G: Game>(game: &G) -> ExitCode {
+///
+/// In a browser it takes them from the address of the page, or from the `arguments.txt` of the
+/// package, and gives the answer to the page after this function has returned.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run<G: Game>(game: &'static G) -> ExitCode {
     let envelope = match commands::Cli::try_parse_from(launch::command_line()) {
         Ok(cli) => cli.execute(game),
         Err(error) if error.use_stderr() => envelope::Envelope::bad_usage(&error),
@@ -47,10 +56,36 @@ pub fn run<G: Game>(game: &G) -> ExitCode {
             return print(&help.to_string(), ExitCode::SUCCESS);
         }
     };
-    print(&envelope.to_json(), envelope.exit_code())
+    print(&envelope.to_json(), ExitCode::from(envelope.exit_code()))
+}
+
+/// Reads the command line, plays `game` as it asks and gives the answer to the page, which is after
+/// this function has returned: the page only lives while nobody holds its thread.
+#[cfg(target_arch = "wasm32")]
+pub fn run<G: Game>(game: &'static G) -> ExitCode {
+    use forja_platform::page;
+
+    // Nothing catches a panic here, so its answer is the last thing that the game does.
+    std::panic::set_hook(Box::new(|panic| {
+        page::warn(&panic.to_string());
+        let failure = envelope::Envelope::panicked(panic.payload());
+        page::answer(&failure.to_json(), failure.exit_code());
+    }));
+    page::start(async move {
+        let answer = match launch::bring_files().await {
+            Err(failure) => failure,
+            Ok(()) => match commands::Cli::try_parse_from(launch::command_line()) {
+                Ok(cli) => cli.answer(game).await,
+                Err(error) => envelope::Envelope::bad_usage(&error),
+            },
+        };
+        page::answer(&answer.to_json(), answer.exit_code());
+    });
+    ExitCode::SUCCESS
 }
 
 /// A reader that closed the output early gets the exit code of a failure, not a panic.
+#[cfg(not(target_arch = "wasm32"))]
 fn print(text: &str, code: ExitCode) -> ExitCode {
     let mut output = io::stdout().lock();
     match writeln!(output, "{text}").and_then(|()| output.flush()) {

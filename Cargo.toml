@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 forja-schema = { path = "crates/forja-schema" }
 forja-assets = { path = "crates/forja-assets" }
+forja-files = { path = "crates/forja-files" }
 forja-core = { path = "crates/forja-core" }
 forja-audio = { path = "crates/forja-audio" }
 forja-pieces = { path = "crates/forja-pieces" }
@@ -25,6 +26,7 @@ glam = { version = "0.34.3", default-features = false, features = ["std", "scala
 gltf = { version = "1.4", default-features = false, features = ["KHR_materials_emissive_strength", "KHR_materials_unlit", "extras", "names"] }
 half = "2.7"
 hound = "3.5"
+js-sys = "0.3"
 kira = { version = "0.12.6", default-features = false, features = ["flac"] }
 png = "0.18"
 pollster = "1"
@@ -42,7 +44,10 @@ sdl3 = { version = "0.23", features = ["build-from-source-static", "raw-window-h
 sdl3-sys = "0.7"
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 zune-jpeg = "0.5"
-wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "dx12", "wgsl"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = "0.3"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "dx12", "webgpu", "wgsl"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

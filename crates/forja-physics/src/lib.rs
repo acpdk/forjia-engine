@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
 
-pub use solid::{Hit, Ray, RayHit, Solid};
+pub use solid::{Ground, Hit, Ray, RayHit, Solid};
 
 /// Everything the physics remember between steps.
 pub struct Physics(Engine);
@@ -102,5 +102,10 @@ impl Physics {
     /// The first solid on the way of `ray` that is not a sensor and not `ignored`.
     pub fn cast_ray(&self, ray: &Ray, ignored: &dyn Fn(&str) -> bool) -> Option<RayHit> {
         in_either_space!(&self.0, engine => engine.cast_ray(ray, ignored))
+    }
+
+    /// What `id` stands on: nothing when it is in the air or on a slope too steep for it.
+    pub fn ground_under(&self, id: &str) -> Option<Ground> {
+        in_either_space!(&self.0, engine => engine.ground_under(id))
     }
 }
