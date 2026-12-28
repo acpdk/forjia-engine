@@ -2,8 +2,8 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
-use forja_render::{Art, Frame, Image, Item, PlacedModel, RenderError, Renderer};
-use forja_schema::{Camera, Projection, Shape};
+use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, RenderError, Renderer};
+use forja_schema::{Camera, Lamp, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 100;
@@ -155,6 +155,33 @@ fn see_through_models_are_mixed_from_far_to_near() {
     assert_eq!(first, second);
     let [r, g, _] = pixel(&first, 50, 50);
     assert!(r > g && g > 0);
+}
+
+#[test]
+fn light_goes_through_a_see_through_surface_and_no_other() {
+    let projection = Projection::Orthographic { height: 4.0 };
+    let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+    let mut renderer = Renderer::new().unwrap();
+    let mut center = |alpha, lamp_z: Option<f32>, sun_z: f32, sun: f32| {
+        load(&mut renderer, sheet(Material { alpha, ..Material::default() }, Vec::new()));
+        let direction = [0.0, 0.0, sun_z];
+        let sun = Sun { direction, color: [sun; 3], ambient: [0.0; 3], shadows: false };
+        let lamp = Lamp { color: [0.5, 0.0, 0.0], reach: 10.0, shadows: false };
+        let at = |z| PlacedLamp { lamp: lamp.clone(), item: cube([0.0, 0.0, z], 0.1, [1.0; 3]) };
+        let (lamps, models) = (lamp_z.map(at).into_iter().collect(), vec![placed()]);
+        let frame = Frame { sun, lamps, models, ..Frame::new(camera.clone(), [0.0; 3]) };
+        pixel(&renderer.render(&frame, SIDE, SIDE).unwrap(), 50, 50)
+    };
+    let (front, behind) = (Some(1.0), Some(-1.0));
+    let (lit, through) =
+        (center(Alpha::Blend, front, 1.0, 0.0), center(Alpha::Blend, behind, 1.0, 0.0));
+    assert!(through[0] > 60 && through[0] < lit[0], "{through:?} {lit:?}");
+    assert_eq!(through[1..], [0, 0]);
+    assert_eq!(center(Alpha::Opaque, behind, 1.0, 0.0), [0; 3]);
+    let (lit, through) =
+        (center(Alpha::Blend, None, 1.0, 0.5), center(Alpha::Blend, None, -1.0, 0.5));
+    assert!(through[0] > 60 && through[0] < lit[0], "{through:?} {lit:?}");
+    assert_eq!(center(Alpha::Opaque, None, -1.0, 0.5), [0; 3]);
 }
 
 #[test]

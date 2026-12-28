@@ -34,6 +34,9 @@ struct Corner {
 
 // Light a surface that is not metal reflects when seen from the front.
 const PLAIN_REFLECTION = 0.04;
+// The share of the light on the other side of a see-through surface that comes out of this one, as in
+// the glass of a lantern.
+const GOES_THROUGH = 0.5;
 // A smaller one makes a highlight too small to see.
 const MIN_ROUGHNESS = 0.05;
 
@@ -161,12 +164,16 @@ fn seen(in: Corner, is_front: bool) -> Seen {
         ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
     }
     var lit = ambient + direct * sun_on(in.world, normal);
+    let is_thin = material.is_see_through > 0;
+    let through = matt * GOES_THROUGH;
+    if is_thin { lit += through * sun_on(in.world, -normal); }
     var left = lamps_near(in.clip);
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let ray = lamp_at(index, in.world, normal);
-        let sent = base.rgb * (1 - metallic)
+        let sent = matt
             + highlight(normal, eye, ray.toward, roughness, reflection);
         lit += sent * ray.light;
+        if is_thin { lit += through * lamp_at(index, in.world, -normal).light; }
     }
     if view.style.x * in.is_figure > 0 { lit += edge_light(in.world, normal, eye); }
     let whole = lit + glow * material.emissive.rgb * in.tint;

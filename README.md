@@ -107,8 +107,10 @@ propeller. `check` lists their names and seconds; a name such as `Armature|Walk`
   nearest to the camera. Rules change `body.lamp`, to make a fire shake. Without `model`, `sprite` or
   `map`, the entity itself is not drawn.
 - `"shadows": true` in a `lamp` makes things stop its light, except what is inside the box of its
-  entity, such as the glass of a lantern. Each one draws the scene around it six times more, so give
-  them to the few that matter: up to 16 in one picture, finer when the level has 4 or fewer.
+  entity, such as the glass of a lantern. Half of the light behind a see-through surface goes
+  through it, so the glass around a lamp shines with its own colour. Each lamp with shadows draws
+  the scene around it six times more, so give them to the few that matter: up to 16 in one picture,
+  finer when the level has 4 or fewer.
 
 - `"room": true` in an entity makes its box a room: light bounces between the things inside, with
   their colours, and metal and all that shines reflects them. Give one to each room, a box as large
