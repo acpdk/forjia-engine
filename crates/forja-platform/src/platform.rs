@@ -113,7 +113,8 @@ impl Platform {
         Ok(platform)
     }
 
-    /// Opens the window. It stays open until the program ends, so call this once.
+    /// Opens the window. It stays open until the program ends, so call this once. Nobody sees it
+    /// until [`show_window`](Self::show_window), except on a phone.
     ///
     /// # Errors
     /// Without a screen, or when the window is already open.
@@ -132,12 +133,26 @@ impl Platform {
         if options.fullscreen {
             builder.fullscreen();
         }
+        if !cfg!(target_os = "android") {
+            builder.hidden();
+        }
         let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
         self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
         self.close_on_escape = options.close_on_escape;
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
         SurfaceHandle::new(window).map_err(failure)
+    }
+
+    /// Shows the window, when the game is ready to play. So nothing that the player does is lost in
+    /// a window that does not answer yet.
+    ///
+    /// # Errors
+    /// Without a window, or when the system refuses.
+    pub fn show_window(&self) -> Result<(), PlatformError> {
+        let window =
+            self.window.ok_or_else(|| PlatformError("the window is not open".to_string()))?;
+        if window.clone().show() { Ok(()) } else { Err(failure(sdl3::get_error())) }
     }
 
     /// Where to draw now. Only a phone changes it, after the game was hidden.
