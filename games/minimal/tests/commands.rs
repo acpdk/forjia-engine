@@ -226,3 +226,18 @@ fn a_packed_game_starts_without_arguments_from_any_folder() {
     assert!(packed.1.contains("Won after"), "{packed:?}");
     assert!(given.1.contains("JSON Schema"), "{given:?}");
 }
+
+#[test]
+fn run_shows_the_values_of_an_entity() {
+    let scene = std::env::temp_dir().join(format!("forja-values-{}.json", std::process::id()));
+    let mut arena: Value = serde_json::from_str(include_str!("../scenes/arena.json")).unwrap();
+    let values = serde_json::json!({"health": 3, "locked": true, "key": "gold"});
+    let player = arena["entities"].as_array_mut().unwrap();
+    let player = player.iter_mut().find(|entity| entity["id"] == "player").unwrap();
+    player["values"] = values;
+    std::fs::write(&scene, arena.to_string()).unwrap();
+    let (_, answer) = run(&["run", scene.to_str().unwrap(), "--inputs", WIN, "--entity", "player"]);
+    std::fs::remove_file(&scene).unwrap();
+    let shown = &answer["data"]["entities"]["player"]["values"];
+    assert_eq!(*shown, serde_json::json!({"health": 3.0, "locked": true, "key": "gold"}));
+}
