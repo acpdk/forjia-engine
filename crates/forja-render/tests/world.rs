@@ -1,6 +1,8 @@
 //! The light that bounces around the camera. Needs a graphics driver, such as Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
+
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, Renderer};
 use forja_schema::{Camera, Lamp, Look, Projection, Shape, Sky, Sun};
@@ -172,7 +174,12 @@ fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     shape.sky = Some(EVEN);
     let mut model = shape.clone();
     let item = model.items.pop().unwrap();
-    model.models = vec![PlacedModel { model: "cube".to_string(), animation: None, item }];
+    model.models = vec![PlacedModel {
+        model: "cube".to_string(),
+        animation: None,
+        expression: BTreeMap::new(),
+        item,
+    }];
     // On the floor, beside the block and far from it.
     let floor_of = |image: &Image| [0.5, 0.9].map(|down| color(image, 0.5, down)[1]);
     let renderer = cube([0.0; 3]);

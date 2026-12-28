@@ -9,7 +9,7 @@ use crate::frame::to_bytes;
 use crate::grid::Grid;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, mark_of};
-use crate::view::{Stage, Views};
+use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;
@@ -22,7 +22,8 @@ const CELLS: usize = forja_schema::MAX_ANIMATIONS;
 /// Draws the sprites and tile maps that were loaded before.
 pub(crate) struct Sprites {
     picture: wgpu::RenderPipeline,
-    room: wgpu::RenderPipeline,
+    around: LatePipeline,
+    room: LatePipeline,
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
     moved: wgpu::RenderPipeline,
@@ -69,14 +70,29 @@ struct Batch<'a> {
 impl Sprites {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
         let layouts = Layouts::new(device);
-        let [picture, room, depth, shadows, moved] =
-            [Stage::Picture, Stage::Room, Stage::Depth, Stage::Shadows, Stage::Moved]
-                .map(|stage| create_pipeline(device, views, &layouts, stage));
+        let shader = Stage::compile(
+            device,
+            "sprites",
+            concat!(include_str!("moved.wgsl"), include_str!("sprite.wgsl")),
+        );
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sprites"),
+            bind_group_layouts: &[Some(&views.layout), Some(&layouts.sheet), Some(&layouts.tiles)],
+            immediate_size: 0,
+        });
+        let [picture, depth, shadows, moved] =
+            [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved]
+                .map(|stage| create_pipeline(device, &layout, &shader, stage));
+        let late = |stage| {
+            let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+        };
         let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
         let one_tile = bind_tiles(device, &layouts, &tile, &[]);
         Self {
             picture,
-            room,
+            around: late(Stage::Around),
+            room: late(Stage::Room),
             depth,
             shadows,
             moved,
@@ -209,6 +225,7 @@ impl Sprites {
         }
         pass.set_pipeline(match stage {
             Stage::Picture => &self.picture,
+            Stage::Around => &self.around,
             Stage::Room => &self.room,
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
@@ -356,28 +373,18 @@ impl Layouts {
 
 fn create_pipeline(
     device: &wgpu::Device,
-    views: &Views,
-    layouts: &Layouts,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
     stage: Stage,
 ) -> wgpu::RenderPipeline {
-    let shader = Stage::compile(
-        device,
-        "sprites",
-        concat!(include_str!("moved.wgsl"), include_str!("sprite.wgsl")),
-    );
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("sprites"),
-        bind_group_layouts: &[Some(&views.layout), Some(&layouts.sheet), Some(&layouts.tiles)],
-        immediate_size: 0,
-    });
     let targets = stage.targets(None);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprites"),
-        layout: Some(&layout),
+        layout: Some(layout),
         vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: Some(stage.vertex_entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             buffers: &[
             Some(wgpu::VertexBufferLayout {
                 array_stride: BYTES_PER_PLACE,
@@ -397,9 +404,9 @@ fn create_pipeline(
         depth_stencil: stage.depth(true),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
+            module: shader,
             entry_point: Some(stage.entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             targets: &targets,
         }),
         multiview_mask: None,

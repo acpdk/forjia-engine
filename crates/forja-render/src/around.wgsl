@@ -14,6 +14,10 @@ const PROBE_SIGHT = 2.0;
 // How far a probe may move to each side to be out of things, as a part of the same distance.
 const PROBE_STEP = 0.35;
 
+// Whether the light is computed at all. Without it, the pipelines of `Stage` leave this code out, so
+// that no game waits for what it does not ask for.
+override KNOWS_AROUND: bool = true;
+
 // The lowest corner of each box and the side of its cells, which is 0 when there are none.
 @group(0) @binding(12) var<uniform> levels: array<vec4f, LEVELS>;
 // Two squares for each probe: the light on a surface that looks at each side, with where the
@@ -89,7 +93,7 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
 // known, from the finest box that has it.
 fn arriving(place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
-    if levels[0].w == 0 { return sum; }
+    if !KNOWS_AROUND || levels[0].w == 0 { return sum; }
     for (var level = 0; level < LEVELS && sum.a < 0.999; level++) {
         sum += arriving_in(level, place, normal) * (1 - sum.a);
     }
@@ -99,10 +103,9 @@ fn arriving(place: vec3f, normal: vec3f) -> vec4f {
 // What a surface reflects of the sky where no room says it: all of it in the open, and less where
 // things leave less light from there. A rough one reflects the light of the things too.
 fn mirrored_sky(place: vec3f, toward: vec3f, roughness: f32) -> vec3f {
-    if view.ambient.w == 0 && levels[0].w == 0 { return view.ambient.rgb; }
     let has_sky = view.ambient.w > 0;
     let sky = select(view.ambient.rgb, sky_from(toward, roughness), has_sky);
-    if levels[0].w == 0 { return sky; }
+    if !KNOWS_AROUND || levels[0].w == 0 { return sky; }
     let around = arriving(place, toward);
     let open = select(view.ambient.rgb, sky_from(toward, 1), has_sky);
     let bright = vec3f(0.2126, 0.7152, 0.0722);

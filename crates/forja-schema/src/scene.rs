@@ -19,6 +19,8 @@ pub const MAX_ENTITIES: usize = 10_000;
 pub const MAX_NAME_LENGTH: usize = 64;
 /// Most models of one scene.
 pub const MAX_MODELS: usize = 256;
+/// Most shapes that an entity may name in its expression.
+pub const MAX_EXPRESSION: usize = 256;
 /// Most tags of one entity.
 pub const MAX_TAGS: usize = 16;
 /// Largest coordinate and size, in metres; beyond it 32-bit floats lose the centimetres.
@@ -188,6 +190,14 @@ pub struct Entity {
     /// The animation that `model` plays. Without it the model is at rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<ModelAnimation>,
+    /// How much of each shape of `model` is seen, from 0 to 1, whatever the animation says:
+    /// `{"smile": 0.7}`. `check` lists the shapes of each model.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_names"
+    )]
+    pub expression: BTreeMap<String, f32>,
     /// Image to draw instead of the shape. It fills the width and height of `size`, looks at +z
     /// before it turns, and `color` multiplies its colours. What is nearer to the camera hides
     /// the rest, so give a different z to things that cross.
@@ -287,6 +297,7 @@ impl Scene {
         }
         self.check_sprites(&mut found);
         self.check_animations(&mut found);
+        self.check_expressions(&mut found);
         self.check_effects(&mut found);
         self.check_texts(&mut found);
         self.check_physics(&mut found);

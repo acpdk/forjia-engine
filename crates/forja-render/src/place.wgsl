@@ -7,6 +7,14 @@
 // The ones that they had in the last picture.
 @group(2) @binding(1) var<storage, read> last_bones: array<mat3x4f>;
 
+// What the shapes of these triangles do, such as a smile: how many bones the model has, where what
+// moves each corner starts and, after the last one, five numbers for each corner that a shape moves.
+// Only a 0 when they have no shapes.
+@group(3) @binding(0) var<storage, read> shifts: array<u32>;
+
+// Numbers that a shift takes in `shifts`.
+const SHIFT_NUMBERS = 5u;
+
 struct Place {
     @location(4) row_x: vec4f,
     @location(5) row_y: vec4f,
@@ -24,6 +32,59 @@ struct Hold {
 
 fn rows_of(place: Place) -> mat3x4f {
     return mat3x4f(place.row_x, place.row_y, place.row_z);
+}
+
+// What the shift at `at` adds to the position and the normal of a corner, and its shape.
+struct Shift {
+    position: vec3f,
+    normal: vec3f,
+    shape: u32,
+}
+
+fn shift_at(at: u32) -> Shift {
+    let normal_and_shape = shifts[at + 4];
+    let z = unpack2x16snorm(normal_and_shape).x;
+    return Shift(
+        bitcast<vec3f>(vec3u(shifts[at], shifts[at + 1], shifts[at + 2])),
+        vec3f(unpack2x16snorm(shifts[at + 3]), z) * 2,
+        normal_and_shape >> 16);
+}
+
+// Where the shifts of a corner start and end; both are the same without any.
+fn shifts_of(corner: u32) -> vec2u {
+    if shifts[0] == 0 { return vec2u(0); }
+    return vec2u(shifts[corner + 1], shifts[corner + 2]);
+}
+
+// Where the weights of the shapes start in `bones`: after the bones of their entity, in the order of
+// its numbers.
+fn weight_place(first_bone: u32, shape: u32) -> vec3u {
+    return vec3u(first_bone + shifts[0] + shape / 12, shape % 12 / 4, shape % 4);
+}
+
+// Moves a corner and its normal as the shapes that are seen say.
+fn shape(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, corner: u32, first_bone: u32) {
+    let places = shifts_of(corner);
+    for (var at = places.x; at < places.y; at += SHIFT_NUMBERS) {
+        let shift = shift_at(at);
+        let place = weight_place(first_bone, shift.shape);
+        let weight = bones[place.x][place.y][place.z];
+        *position += shift.position * weight;
+        *normal += shift.normal * weight;
+    }
+    if places.x < places.y { *normal = normalize(*normal); }
+}
+
+// Where a corner was in the last picture before its bones moved it.
+fn last_shape(position: vec3f, corner: u32, first_bone: u32) -> vec3f {
+    var shaped = position;
+    let places = shifts_of(corner);
+    for (var at = places.x; at < places.y; at += SHIFT_NUMBERS) {
+        let shift = shift_at(at);
+        let place = weight_place(first_bone, shift.shape);
+        shaped += shift.position * last_bones[place.x][place.y][place.z];
+    }
+    return shaped;
 }
 
 // The rows that move a corner to its pose in the model.

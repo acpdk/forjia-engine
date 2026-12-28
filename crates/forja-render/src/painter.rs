@@ -68,7 +68,8 @@ pub(crate) struct Painter {
     emptier: Emptier,
     sun_maps: KeptMaps,
     lamp_maps: KeptMaps,
-    reflections: Reflections,
+    /// Made when a scene first has a room.
+    reflections: OnceCell<Reflections>,
     steady: Steady,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
@@ -136,7 +137,6 @@ impl Painter {
         let labels = Labels::new(&device, &views);
         let texts = Texts::new(&device, COLOR);
         let emptier = Emptier::new(&device);
-        let reflections = Reflections::new(&device, &views);
         let steady = Steady::new(&device);
         scope.pop().await.map_or(Ok(()), |error| Err(gpu(error)))?;
         Ok(Self {
@@ -160,7 +160,7 @@ impl Painter {
             emptier,
             sun_maps: KeptMaps::default(),
             lamp_maps: KeptMaps::default(),
-            reflections,
+            reflections: OnceCell::new(),
             steady,
             small_size: None,
             palette: None,
@@ -188,7 +188,9 @@ impl Painter {
     pub(crate) fn forget(&self) {
         self.sun_maps.forget();
         self.lamp_maps.forget();
-        self.reflections.forget();
+        if let Some(reflections) = self.reflections.get() {
+            reflections.forget();
+        }
         if let Some(world) = self.world.get() {
             world.forget();
         }
@@ -303,8 +305,9 @@ impl Painter {
                 boxes.as_ref().and_then(|boxes| shadows::map_of_room(&frame.sun, room, boxes));
             self.draw_room(encoder, frame, &things, (index, room, RoomView::new(room, frame, map)));
         }
-        let reflected = (!rooms.is_empty())
-            .then(|| [self.reflections.view(&self.device), self.reflections.bounces(&self.device)]);
+        let reflected = (!rooms.is_empty()).then(|| {
+            [self.reflections().view(&self.device), self.reflections().bounces(&self.device)]
+        });
         let maps = maps_of(&camera, aspect);
         let world = self.light_world(encoder, frame, &shapes);
         let rooms = reflected.as_ref().map(|reflected| (&rooms[..], reflected));
@@ -351,7 +354,9 @@ impl Painter {
         frame: &Frame,
         shapes: &[Item],
     ) -> Option<Around> {
-        frame.look.as_ref().filter(|look| look.bounced_light)?;
+        if Stage::of_picture(frame) != Stage::Around {
+            return None;
+        }
         let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
         let things = shapes.iter().map(Thing::of_shape).chain(self.models.things(frame)).collect();
         let things = (things, self.models.fields(&self.device));
@@ -413,7 +418,7 @@ impl Painter {
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
-        self.labels.draw(&mut pass, Stage::Picture, &things.labels);
+        self.labels.draw(&mut pass, Stage::of_picture(frame), &things.labels);
         self.particles.draw(&self.device, &mut pass, &things.particles, &depth);
         drop(pass);
         let moves =
@@ -497,9 +502,13 @@ impl Painter {
         if frame.sky.is_some() || is_covered {
             self.sky.draw(&mut pass, is_room);
         }
-        let stage = if is_room { Stage::Room } else { Stage::Picture };
+        let stage = if is_room { Stage::Room } else { Stage::of_picture(frame) };
         self.draw_all(&mut pass, stage, things, sight);
         pass
+    }
+
+    fn reflections(&self) -> &Reflections {
+        self.reflections.get_or_init(|| Reflections::new(&self.device, &self.views))
     }
 
     /// Draws what is seen from the middle of a room, if it changed.
@@ -520,36 +529,37 @@ impl Painter {
             things.labels.mark(&sight, &mut hasher);
             things.particles.mark(&sight, &mut hasher);
         }
-        if !self.reflections.has_changed(index, hasher.finish()) {
+        let reflections = self.reflections();
+        if !reflections.has_changed(index, hasher.finish()) {
             return;
         }
         let (matrices, sun_map) = (room.faces, room.sun_map);
-        let bounces = self.reflections.bounces_of(&self.device, index);
+        let bounces = reflections.bounces_of(&self.device, index);
         let of_room = (item, &bounces);
         let (faces, relight, shadows) =
             self.views.prepare_room(&self.device, &self.queue, frame, of_room, room);
         self.draw_shadows(encoder, things, (sun_map.as_slice(), &shadows));
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
-            let [light, share, depth] = self.reflections.side(&self.device, face);
+            let [light, share, depth] = reflections.side(&self.device, face);
             let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
             let mut pass = self.draw_lit(encoder, frame, things, targets, (view, &sight), true);
             self.labels.draw(&mut pass, Stage::Room, &things.labels);
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
-        self.reflections.bounce(&self.device, encoder, (index, item, false));
-        self.reflections.relight(&self.device, encoder, &relight);
-        self.reflections.bounce(&self.device, encoder, (index, item, true));
+        reflections.bounce(&self.device, encoder, (index, item, false));
+        reflections.relight(&self.device, encoder, &relight);
+        reflections.bounce(&self.device, encoder, (index, item, true));
         // Flames are seen in the reflections, but the light of a fire comes from its lamp.
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
             if things.particles.are_seen(&Sight::new(matrix, reflections::SIDE)) {
-                let [light, depth] = self.reflections.relit_side(&self.device, face);
+                let [light, depth] = reflections.relit_side(&self.device, face);
                 let mut pass = begin_again(encoder, &light, &depth);
                 pass.set_bind_group(0, view, &[]);
                 self.particles.draw(&self.device, &mut pass, &things.particles, &depth);
             }
         }
-        self.reflections.join(&self.device, encoder, index);
+        reflections.join(&self.device, encoder, index);
     }
 
     /// Measures in `target`, of `size`, the light from all sides that reaches each place.
