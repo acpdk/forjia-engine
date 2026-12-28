@@ -192,7 +192,7 @@ impl Painter {
         self.forget_all();
         let result = self.models.load(&self.device, &self.queue, &art.models);
         self.sprites.load(&self.device, &self.queue, art);
-        self.particles.load(art);
+        self.particles.load(&self.device, &self.queue, art);
         self.letters.load(&art.fonts);
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());

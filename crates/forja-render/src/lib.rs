@@ -10,6 +10,7 @@ mod error;
 mod finish;
 mod frame;
 mod grid;
+mod images;
 mod ink;
 mod items;
 mod kept;
@@ -33,6 +34,7 @@ mod past;
 mod picture;
 mod reflections;
 mod screen;
+mod shade;
 mod shadows;
 mod sight;
 mod sky;
@@ -49,8 +51,8 @@ mod window;
 pub use art::{Art, SheetArt};
 pub use error::RenderError;
 pub use frame::{
-    Frame, Image, Item, MAX_PICTURE_HOLES, PlacedEffect, PlacedHole, PlacedLabel, PlacedLamp,
-    PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
+    Frame, Image, Item, MAX_PICTURE_HOLES, PastPlace, PlacedEffect, PlacedHole, PlacedLabel,
+    PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite,
 };
 pub use picture::{MAX_IMAGE_SIDE, Renderer};
 pub use window::WindowRenderer;

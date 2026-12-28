@@ -239,9 +239,9 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
   "fire": {"count": 40, "life": 0.75, "spread": 3, "speed": [1, 2.4], "gravity": [0, 1, 0],
            "size": [0.5, 0.2], "stretch": 2.4, "ragged": 1,
            "color": [[3, 1.9, 0.6], [2, 0.5, 0.08]], "opacity": [0.7, 0.5]},
-  "smoke": {"count": 60, "life": 4, "spread": 12, "speed": [0.7, 1.2], "size": [0.5, 2],
-            "ragged": 1, "lit": true, "color": [[0.1, 0.1, 0.1], [0.35, 0.35, 0.35]],
-            "opacity": [0.6, 0]}
+  "smoke": {"count": 140, "life": 5, "spread": 10, "speed": [1.2, 2], "drag": 0.5,
+            "gravity": [0.25, 0.5, 0], "swirl": 1.1, "size": [0.35, 1.9], "ragged": 1, "lit": true,
+            "color": [[0.16, 0.16, 0.16], [0.4, 0.4, 0.4]], "opacity": [0.75, 0]}
 },
 "entities": [{"id": "flames", "position": [0, 0.4, 0], "size": [0.4, 0.1, 0.4], "color": [1, 1, 1],
               "emitter": {"effect": "fire"}},
@@ -253,7 +253,13 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
   They are born in the box of the entity, whose shape is not drawn; its model, sprite or map is.
 - With `ragged` a moving noise eats their edges: flames get tongues that are redder at the end, and
   smoke gets curls. `stretch` makes them longer along the way they go, for flames, rain and sparks.
-- With `"lit": true` the sun, the sky and the lamps give their light to smoke, dust or steam.
+- With `"lit": true` the sun, the sky and the lamps give their light to smoke, dust or steam, and
+  each puff gives shade to those behind it.
+- `image` puts a picture on each one: `{"sheet": "fire", "animation": "burn"}`, from the `sheets` of
+  the scene. The animation lasts as long as the particle and each cell melts into the next.
+- `"spin": [90, 180]` turns them, in degrees per second, for leaves or debris.
+- `drag` is the air that slows them, and `swirl` how many metres its turns take them away from their
+  way. With `drag`, `gravity` is also the wind: they end at `gravity` divided by `drag`.
 - They end softly where they meet a solid thing, without a line.
 - `"once": true` makes all of them come out together and end, as in an explosion. Rules start it with
   `body.emitter = Some(Emitter { effect, start: world.tick() })`.
@@ -262,7 +268,7 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
 - They light nothing: a fire needs a `lamp` too. What shines in a `room` reflects them, except the
   nearest to its middle.
 - Particles never change the game, and the same tick always shows the same ones. When the entity moves
-  they move with it.
+  they move with it, or stay behind with `"trail": true`, as the smoke of a train.
 - One picture shows 200,000 particles at most.
 
 ## Smoke that fills rooms

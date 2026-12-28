@@ -12,6 +12,7 @@ use rand_pcg::Pcg32;
 use serde::Serialize;
 
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
+use crate::trails::{Past, Trails};
 
 /// Most events a game keeps; the oldest are forgotten first.
 pub const MAX_EVENTS: usize = 10_000;
@@ -43,6 +44,9 @@ pub struct World<S> {
     /// difference in it moves them.
     #[serde(skip)]
     physics: Option<Physics>,
+    /// Left out of the hash for the same reason.
+    #[serde(skip)]
+    trails: Trails,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -119,8 +123,11 @@ impl<S: Serialize> World<S> {
         let physics = scene.physics.as_ref();
         let physics = physics
             .map(|physics| Physics::new(physics, scene.maps.clone(), &mut solids_of(&mut bodies)));
+        let mut trails = Trails::from(scene);
+        trails.record(0, 0.0, &bodies);
         Self {
             tick: 0,
+            trails,
             bodies,
             state,
             camera: scene.camera.clone(),
@@ -209,6 +216,14 @@ impl<S: Serialize> World<S> {
         }
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
         self.tick = self.tick.saturating_add(1);
+        self.trails.record(self.tick, seconds, &self.bodies);
+    }
+
+    /// Where the entity `id` was, oldest first, while particles that it left behind may last.
+    /// It went straight from each place to the next, and since the last it has not moved. Nothing
+    /// for an entity whose particles go with it.
+    pub fn trail(&self, id: &str) -> impl Iterator<Item = &Past> {
+        self.trails.of.get(id).into_iter().flatten()
     }
 
     /// Reports that something happened to `entity`. Report it before removing the entity, so that
