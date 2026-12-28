@@ -36,6 +36,7 @@ mod shadows;
 mod sight;
 mod sky;
 mod sprites;
+mod squeeze;
 mod steady;
 mod texts;
 mod view;
