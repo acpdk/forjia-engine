@@ -162,6 +162,16 @@ impl Platform {
         self.window.map_or((0, 0), Window::size_in_pixels)
     }
 
+    /// How many pictures the screen of the window shows in a second, if the system knows.
+    pub fn screen_rate(&self) -> Option<f64> {
+        let mode = self.window?.get_display().ok()?.get_mode().ok()?;
+        let [above, below] =
+            [mode.refresh_rate_numerator, mode.refresh_rate_denominator].map(f64::from);
+        // The exact number, such as 60000 / 1001, or else the rounded one.
+        let rate = if below > 0.0 { above / below } else { mode.refresh_rate.into() };
+        (rate > 0.0).then_some(rate)
+    }
+
     /// The touch buttons and sticks to draw in the window. A phone always shows them; a computer,
     /// since the first finger.
     pub fn touch_marks(&self) -> Vec<TouchMark> {

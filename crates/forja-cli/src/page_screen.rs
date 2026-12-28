@@ -70,7 +70,13 @@ impl Screen {
         match drawing.renderer.show(&picture.frame, &picture.marks, picture.size) {
             Ok(true) => {
                 let (tick, at) = (picture.frame.tick, drawing.clock.now());
-                drawing.times.note(&Shown { tick, input_at: picture.input_at, drawn: None, at });
+                drawing.times.note(&Shown {
+                    tick,
+                    input_at: picture.input_at,
+                    drawn: None,
+                    given_at: at,
+                    at,
+                });
             }
             Ok(false) => {}
             Err(error) => drawing.failure = Some(error),
