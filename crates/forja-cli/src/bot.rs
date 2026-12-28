@@ -52,9 +52,9 @@ pub(crate) struct BotOptions {
     #[arg(long)]
     save_inputs: Option<PathBuf>,
     /// Size of the pictures that the bot asks for
-    #[arg(long, default_value_t = 1280, value_parser = clap::value_parser!(u32).range(1..=16384))]
+    #[arg(long, default_value_t = 960, value_parser = clap::value_parser!(u32).range(1..=16384))]
     width: u32,
-    #[arg(long, default_value_t = 720, value_parser = clap::value_parser!(u32).range(1..=16384))]
+    #[arg(long, default_value_t = 540, value_parser = clap::value_parser!(u32).range(1..=16384))]
     height: u32,
 }
 

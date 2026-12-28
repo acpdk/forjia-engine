@@ -99,18 +99,37 @@ fn a_bot_plays_step_by_step_and_its_input_log_plays_the_same() {
     assert!(last["targets"].get("coin:coin_1").is_none());
     let heard = bot.step(&json!({"tick": 10, "frames": 30}))["audio"].clone();
     assert!(heard["audible_s"].as_f64().unwrap() > 0.0, "{heard}");
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let picture = folder.join("bot-picture.png");
+    let shown = bot.step(&json!({"tick": 11, "frames": 0, "capture": picture}));
+    assert_eq!(shown["captured"], json!(picture));
 
     bot.send(&json!({"quit": true}));
     let (code, played) = bot.finish();
     assert_eq!((code, &played["data"]["inputs"]), (0, &json!(inputs)), "{played}");
+    assert_eq!(played["warnings"], json!([]), "{played}");
     let again = Command::new(env!("CARGO_BIN_EXE_minimal"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args(["run", SCENE, "--inputs", inputs])
         .output()
         .unwrap();
-    std::fs::remove_file(inputs).unwrap();
     let again: Value = serde_json::from_slice(&again.stdout).unwrap();
     assert_eq!(again["data"]["hash"], played["data"]["hash"]);
+
+    let tick = played["data"]["tick"].to_string();
+    // The picture that the bot asked for is the one that `capture` makes of that tick.
+    let same = folder.join("bot-picture-again.png");
+    let saved = Command::new(env!("CARGO_BIN_EXE_minimal"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["capture", SCENE, "--inputs", inputs, "--tick", &tick])
+        .args(["--out", same.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(saved.status.success(), "{}", String::from_utf8_lossy(&saved.stdout));
+    assert_eq!(std::fs::read(&picture).unwrap(), std::fs::read(&same).unwrap());
+    for file in [picture, same, inputs.into()] {
+        std::fs::remove_file(file).unwrap();
+    }
 }
 
 #[test]
