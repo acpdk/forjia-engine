@@ -1,0 +1,21 @@
+[package]
+name = "starter"
+description = "A project without a game: ForjIA copies it to start a new one"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# ForjIA writes another Cargo.toml for each game, with this same name for its rules.
+[lib]
+name = "rules"
+
+[lints]
+workspace = true
+
+[dependencies]
+forja-cli.workspace = true
+forja-core.workspace = true
+forja-schema.workspace = true
+serde.workspace = true

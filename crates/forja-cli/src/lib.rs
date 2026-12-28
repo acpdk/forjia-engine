@@ -13,6 +13,7 @@ mod commands;
 mod common;
 mod envelope;
 mod files;
+mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters;
@@ -32,8 +33,11 @@ use clap::Parser;
 use forja_core::Game;
 
 /// Reads the command line, plays `game` as it asks and prints the answer.
+///
+/// Without arguments it uses the ones of `arguments.txt`, a line for each, in the folder of the
+/// program, and that folder becomes the current one: a person opens a packed game that way.
 pub fn run<G: Game>(game: &G) -> ExitCode {
-    let envelope = match commands::Cli::try_parse() {
+    let envelope = match commands::Cli::try_parse_from(launch::command_line()) {
         Ok(cli) => cli.execute(game),
         Err(error) if error.use_stderr() => envelope::Envelope::bad_usage(&error),
         Err(help) => {

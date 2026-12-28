@@ -47,6 +47,7 @@ commands.
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
+| ForjIA copies `games/starter` to start a project, and the project asks for this repository at one commit | CI compiles the starter with the engine, so both always fit; a game changes of engine only when somebody asks |
 | One model format, GLB, with its textures inside | One file cannot lose its parts. Khronos defines it, and Blender and the generators of 3D models export it |
 | A model is scaled evenly to fit in the `size` of its entity | The size that the rules use is the one that is seen, whatever unit the model was made in |
 | The rules say which animation plays and since which tick; the pose is computed only to draw it | The state stays small and exact, any tick can be captured, and `run` plays without the models |
