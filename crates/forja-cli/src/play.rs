@@ -297,7 +297,6 @@ fn art_of(
 
 /// The game as it is now. A phone has no place to draw since a moment before it says that the game is
 /// hidden.
-#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a page has no such option"))]
 fn picture_of<G: Game>(
     platform: &Platform,
     simulation: &Simulation<'_, G>,
