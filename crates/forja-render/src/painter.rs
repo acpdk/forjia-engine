@@ -987,7 +987,9 @@ impl Painter {
         });
         let kept = Maps { all: &self.sun_maps, still: &self.still_sun_maps };
         let kept = (kept, self.views.shadows(&self.device), side);
-        self.draw_maps(encoder, things, kept, (maps.collect(), views.sun.iter().collect()));
+        if self.draw_maps(encoder, things, kept, (maps.collect(), views.sun.iter().collect())) {
+            self.views.fill_casters(&self.device, encoder);
+        }
     }
 
     /// Draws what each lamp sees to its six sides, all in one texture.
@@ -1008,18 +1010,21 @@ impl Painter {
     }
 
     /// Draws in `target` the maps that show something else than what `kept` has, each with its view.
+    /// Returns whether there was any.
     fn draw_maps(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
         (kept, target, side): (Maps<'_>, &wgpu::TextureView, u32),
         (maps, views): (Vec<Map>, Vec<&wgpu::BindGroup>),
-    ) {
+    ) -> bool {
         let mark = |map: &Map| things.mark(map.matrix);
         let (are_new, are_all) = kept.all.changed(side, &maps, true, mark);
         let changed = maps.into_iter().zip(views).zip(are_new).filter(|(_, is_new)| *is_new);
-        let changed = changed.map(|(it, _)| it).collect();
+        let changed: Vec<_> = changed.map(|(it, _)| it).collect();
+        let is_any = !changed.is_empty();
         self.draw_changed(encoder, things, (target, kept.still, are_all), changed);
+        is_any
     }
 
     /// Draws the maps of the lamps whose turn it is, when they are many, if they show something else.

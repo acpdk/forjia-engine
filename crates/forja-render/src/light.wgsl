@@ -59,6 +59,137 @@ const SHADOW_SIDE = 1024.0;
 // Pixels at the edge of a map that are not used, because the smoothing reads the neighbours.
 const SHADOW_MARGIN = 3.0;
 
+// Reads the depths of the maps as they are.
+@group(0) @binding(16) var depth_sampler: sampler;
+// The depth of what is highest and lowest around each block of 8 x 8 pixels of the maps of the sun.
+@group(0) @binding(17) var casters: texture_2d<f32>;
+// Half the width of the sun, seen from the ground, as metres for each metre away: the edge of a
+// shadow grows so with the distance to what casts it.
+const SUN_WIDTH = 0.00465;
+// Pixels of a map from the middle of the softest edge to its end, and of the hardest.
+const SOFTEST = 12.0;
+const HARDEST = 1.5;
+// How much farther than the edge the pixels count, because they count less and less.
+const WIDER = 1.2;
+// Pixels of a side of the blocks of `casters`.
+const CASTER_BLOCK = 8.0;
+
+// A place in a map of the sun.
+struct Spot {
+    // In pixels of the four maps.
+    at: vec2f,
+    depth: f32,
+    // Metres of all the depth of the map.
+    deep: f32,
+    // Depth that a surface through this place may gain for each pixel aside.
+    slope: f32,
+}
+
+// The pixels of a map are read in blocks of 2 x 2, or in larger ones that leave some out when the edge
+// is wide. The blocks are always the same ones of the scene, and count less the nearer they are to
+// `radius`, so the edge has no steps nor noise, and nothing shakes when the camera moves.
+fn step_for(radius: f32) -> f32 {
+    return select(select(1.0, 2.0, radius > 3), 4.0, radius > 6);
+}
+
+// How deep a pixel must be to hide `spot`, so many pixels aside.
+fn hiding(spot: Spot, aside: f32) -> f32 {
+    return spot.depth - max(aside - HARDEST, 0) * spot.slope;
+}
+
+// The mean depth of what is before `spot` in so many pixels around, and how much of them it takes.
+fn depth_before(spot: Spot, radius: f32) -> vec2f {
+    // Fewer than those that make the edge, because only the mean of them is seen.
+    let step = step_for(radius * 1.5);
+    let block = 2 * step;
+    var sum = vec3f(0);
+    let first = floor((spot.at - radius) / block);
+    let last = floor((spot.at + radius) / block);
+    for (var y = first.y; y <= last.y; y += 1) {
+        for (var x = first.x; x <= last.x; x += 1) {
+            let middle = (vec2f(x, y) + 0.5) * block;
+            let aside = length(middle - spot.at);
+            let weight = max(radius + step - aside, 0);
+            if weight == 0 { continue; }
+            let depths = textureGather(shadows, depth_sampler, middle / (2 * SHADOW_SIDE));
+            let is_before = vec4f(depths < vec4f(hiding(spot, aside + step)));
+            sum += vec3f(dot(depths, is_before), dot(vec4f(1), is_before), 4) * weight;
+        }
+    }
+    return vec2f(sum.x / max(sum.y, 0.0001), sum.y / sum.z);
+}
+
+// The share of the sun, which has the size of `radius` pixels in the map, that `spot` sees.
+fn seen_sun(spot: Spot, radius: f32) -> f32 {
+    let step = step_for(radius);
+    let block = 2 * step;
+    var sum = vec2f(0, 0.000001);
+    let reach = radius * WIDER + 0.25 * step;
+    let share = 1 / (reach * reach);
+    // Blocks that leave nothing out may be anywhere, and so fewer are enough.
+    let fixed = floor((spot.at - reach) / block) * block;
+    let first = select(fixed, floor(spot.at - reach + 0.5), step == 1);
+    let last = spot.at + reach - select(0, 0.5, step == 1);
+    for (var y = first.y; y < last.y; y += block) {
+        for (var x = first.x; x < last.x; x += block) {
+            let middle = vec2f(x, y) + step;
+            let aside = middle - spot.at;
+            let across = aside.xxxx + vec4f(-0.5, 0.5, 0.5, -0.5) * step;
+            let down = aside.yyyy + vec4f(0.5, 0.5, -0.5, -0.5) * step;
+            let weights = max(vec4f(1) - (across * across + down * down) * share, vec4f(0));
+            if all(weights == vec4f(0)) { continue; }
+            let depth = hiding(spot, length(aside));
+            let place = middle / (2 * SHADOW_SIDE);
+            let light = textureGatherCompare(shadows, shadow_sampler, place, depth);
+            sum += vec2f(dot(light, weights), dot(vec4f(1), weights));
+        }
+    }
+    return sum.x / sum.y;
+}
+
+// How much of the sun reaches a surface that looks at `normal`: 0 in the shadow, 1 outside. The edge
+// of the shadow is hard where things touch and softer the farther what casts it is, as in
+// [35] of docs/graphics.md.
+fn sun_seen_from(place: vec3f, normal: vec3f) -> f32 {
+    for (var index = 0u; index < u32(view.sun_color.w); index++) {
+        let pixel = view.shadow_pixels[index];
+        // Away from the surface, so that it does not shade itself.
+        let raised = place + normal * pixel * 1.5;
+        let map = view.shadow_maps[index];
+        let seen = (map * vec4f(raised, 1)).xyz;
+        // Pixels to the edge of the map, beyond which there is another one.
+        let left = (1 - max(abs(seen.x), abs(seen.y))) * SHADOW_SIDE / 2;
+        // With room for the softest edge, unless it is the last map.
+        let is_last = index + 1 == u32(view.sun_color.w);
+        if left < select(SOFTEST * WIDER + 2, SHADOW_MARGIN, is_last) { continue; }
+        let corner = vec2f(f32(index % 2), f32(index / 2));
+        let at = (vec2f(seen.x, -seen.y) * 0.5 + 0.5 + corner) * SHADOW_SIDE;
+        let deep = 1 / length(vec3f(map[0].z, map[1].z, map[2].z));
+        let facing = max(dot(normal, view.sun.xyz), 0.1);
+        let slope = sqrt(1 - min(facing * facing, 1)) / facing * pixel / deep;
+        let spot = Spot(at, seen.z, deep, slope);
+        let wide = SUN_WIDTH * deep / pixel;
+        let most = min(SOFTEST, (left - 2) / WIDER);
+        var radius = HARDEST;
+        let around = at / CASTER_BLOCK - 0.5;
+        // Exactly between the four blocks, because the cards round the place in their own way.
+        let place = (floor(around) + 1) / (2 * SHADOW_SIDE / CASTER_BLOCK);
+        let lowest = textureGather(1, casters, depth_sampler, place);
+        if all(lowest < vec4f(hiding(spot, SOFTEST + 4))) { return 0.0; }
+        let part = fract(around);
+        let four = textureGather(0, casters, depth_sampler, place);
+        let highest = mix(mix(four.w, four.z, part.x), mix(four.x, four.y, part.x), part.y);
+        // No block has something that may shade so softly.
+        let search = min((seen.z - highest) * wide, most);
+        if search > HARDEST {
+            let before = depth_before(spot, search);
+            if before.y > 0 { radius = clamp((seen.z - before.x) * wide, HARDEST, search); }
+        }
+        return seen_sun(spot, radius);
+    }
+    return 1.0;
+}
+
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
 // The edge of the shadow is softer with more pixels of its map around.
 fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
@@ -346,7 +477,7 @@ fn unshaded(light: f32) -> f32 {
 fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
     let facing = dot(normal, view.sun.xyz);
     if facing <= 0 { return vec3f(0); }
-    return view.sun_color.rgb * faced(facing) * unshaded(sun_at(place, normal, 1));
+    return view.sun_color.rgb * faced(facing) * unshaded(sun_seen_from(place, normal));
 }
 
 // Light that arrives at a surface that looks at a direction, and where it comes from.

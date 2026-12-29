@@ -6,4 +6,5 @@
 | Models prepare nothing for the light that bounces in a level that never turns it on | `a_model_stops_the_light_as_its_shape_does_and_gives_its_own` |
 | When something changes, the light that bounces goes evenly to the one of a picture alone, which takes as long at any rate of pictures | `the_light_goes_little_by_little_to_the_one_of_a_picture_alone`, `a_round_takes_as_long_at_any_rate_and_no_picture_has_much_of_it`, `a_ramp_is_even_and_ends_at_the_new_light` |
 | The shadows of what does not move are the same whether they are kept or drawn again, and change at once when it moves | `the_shadows_of_what_is_still_are_the_same_as_when_all_are_drawn_again`, `the_shadows_stay_the_same_while_the_camera_moves`, `what_stays_becomes_still_and_what_moves_stops_being_it_at_once` |
+| The edge of a shadow of the sun is softer the farther what casts it is, as wide as the real one, and does not change when the camera moves | `the_edge_of_a_shadow_is_softer_the_farther_what_casts_it_is`, `soft_edges_do_not_shake_when_the_camera_moves` |
 | Work shared between the cores of the processor gives the same, in the same order | `work_in_parallel_keeps_its_order` |

@@ -8,6 +8,7 @@ mod art;
 #[path = "../tests/ball/mod.rs"]
 mod ball_for_tests;
 mod broken;
+mod casters;
 mod cloths;
 mod clusters;
 mod contact;

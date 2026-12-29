@@ -231,7 +231,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   shadows. Without `sun`, white light comes from above and nothing casts a shadow.
 - Everything casts and receives shadows, in 2D too, except see-through surfaces, which cast none, and
   sprites without `relief`, which keep their own colours. `"shadows": false` turns them off.
-- There is nothing to adjust: the engine fits the shadows to what the camera sees.
+- There is nothing to adjust: the engine fits the shadows to what the camera sees, and their edges are
+  softer the farther what casts them is, as those of the real sun.
 - Rules may move `world.sun`, for a day that passes.
 - Any entity gives light with `lamp`: `"lamp": {"color": [9, 3.6, 1.1], "reach": 14}`. `color` is its
   light one metre away, and at `reach` metres nothing is left. Up to 128 light one picture, the

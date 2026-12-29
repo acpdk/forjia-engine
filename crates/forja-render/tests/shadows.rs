@@ -122,3 +122,68 @@ fn a_sprite_casts_the_shadow_of_its_drawing() {
     assert!(at(&image, -0.5, -1.5) < light - 60, "under the solid half");
     assert_eq!(at(&image, 0.5, -1.5), light, "under the hole");
 }
+
+/// How many metres the edge of a shadow takes to go from dark to light, cast by the end of a long board
+/// that is so high.
+fn edge_from(height: f32) -> f32 {
+    let board = item(Shape::Box, [-4.0, height, 0.0], [8.0, 0.1, 8.0]);
+    let mut frame = from_above(sun([1.0, 1.0, 0.0]), vec![floor(60.0), board]);
+    // It shows 1 metre around where the end of the shadow falls, without the board between.
+    frame.camera.position = [-height, 0.5, 0.005];
+    frame.camera.target = [-height, 0.0, 0.0];
+    frame.camera.projection = Projection::Orthographic { height: 1.0 };
+    let image = draw(&Art::default(), &frame);
+    let row = image.rgba.chunks((image.width * 4) as usize).nth(image.height as usize / 2).unwrap();
+    let row: Vec<u8> = row.chunks(4).map(|it| it[0]).collect();
+    assert!(row.is_sorted(), "from the shadow to the light: {row:?}");
+    let (dark, light) = (row[0], row[row.len() - 1]);
+    assert!(light > dark + 60, "{light} {dark}");
+    let between = row.iter().filter(|it| **it > dark && **it < light).count();
+    between as f32 / image.width as f32
+}
+
+#[test]
+fn the_edge_of_a_shadow_is_softer_the_farther_what_casts_it_is() {
+    let [near, middle, far] = [1.0, 2.5, 6.0].map(edge_from);
+    // The sun is 0.0093 metres wide for each metre away, and twice so on a floor half way to it.
+    assert!(near < middle && middle * 2.0 < far, "{near} {middle} {far}");
+    let right = 6.0 * std::f32::consts::SQRT_2 * 0.0093 * std::f32::consts::SQRT_2;
+    assert!((far / right - 1.0).abs() < 0.2, "{far} {right}");
+}
+
+#[test]
+fn soft_edges_do_not_shake_when_the_camera_moves() {
+    let leaves = (0..90_u8).map(|index| {
+        let index = f32::from(index);
+        let part = |by: f32| (index * by).fract() * 8.0 - 4.0;
+        let place = [part(0.618) + 6.0, 4.0 + (index * 0.37).fract() * 4.0, part(0.755)];
+        item(Shape::Box, place, [0.5, 0.02, 0.3])
+    });
+    let mut frame = from_above(sun([1.0, 1.0, 0.0]), vec![floor(60.0)]);
+    frame.items.extend(leaves);
+    frame.camera.projection = Projection::Orthographic { height: 4.0 };
+    let from = |by: f32| {
+        let mut frame = frame.clone();
+        frame.camera.position = [by, 1.0, 0.01];
+        frame.camera.target = [by, 0.0, 0.0];
+        draw(&Art::default(), &frame)
+    };
+    let first = from(0.0);
+    let pixel = 4.0 / first.height as f32;
+    let light = first.rgba.iter().step_by(4).max().unwrap();
+    let soft = first.rgba.iter().step_by(4).filter(|it| *it + 10 < *light).count();
+    assert!(soft > first.rgba.len() / 40, "there are shadows: {soft}");
+    for step in [1_u8, 2, 5, 11, 17] {
+        let moved = from(f32::from(step) * pixel);
+        let width = first.width as usize * 4;
+        let by = usize::from(step) * 4;
+        let rows = first.rgba.chunks(width).zip(moved.rgba.chunks(width));
+        let pairs = rows.flat_map(|(before, after)| before[by..].iter().zip(&after[..width - by]));
+        let apart: Vec<u8> = pairs.map(|(a, b)| a.abs_diff(*b)).collect();
+        // A pixel of the map at the border of a leaf may be in or out of it by a rounding.
+        let (most, many) =
+            (apart.iter().max().unwrap(), apart.iter().filter(|it| **it > 2).count());
+        let is_steady = *most <= 6 && many * 200 < apart.len();
+        assert!(is_steady, "{step} pixels to the right: {most} at most, {many} more than 2");
+    }
+}

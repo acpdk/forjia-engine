@@ -5,6 +5,7 @@ use forja_schema::{Camera, FAR_METRES, Projection};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::casters::{self, Casters};
 use crate::contact::create_shade;
 use crate::finish::create_step;
 use crate::frame::{eye_of, to_bytes, view_projection};
@@ -51,6 +52,7 @@ pub(crate) type LatePipeline =
 pub(crate) struct Views {
     pub(crate) layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    depths: wgpu::Sampler,
     /// Takes the place of the maps when there are none, and while they are drawn.
     no_shadows: wgpu::TextureView,
     /// Takes the place of the contact shade.
@@ -63,6 +65,9 @@ pub(crate) struct Views {
     smoothing: wgpu::Sampler,
     /// Made when a scene first has shadows.
     shadows: OnceCell<wgpu::TextureView>,
+    /// What is highest in `shadows`, and what fills it.
+    casters: OnceCell<(wgpu::TextureView, Casters)>,
+    no_casters: wgpu::TextureView,
     lamp_shadows: OnceCell<wgpu::TextureView>,
     /// Made when a scene first has a lit fog.
     volume: OnceCell<wgpu::TextureView>,
@@ -198,6 +203,7 @@ impl WorldView {
 /// The textures that a view reads.
 struct Textures<'a> {
     shadows: &'a wgpu::TextureView,
+    casters: &'a wgpu::TextureView,
     contact: &'a wgpu::TextureView,
     lamp_shadows: &'a wgpu::TextureView,
     reflections: &'a wgpu::TextureView,
@@ -422,6 +428,15 @@ impl Views {
                 ),
                 lamps_entry(MANY_LAMPS),
                 lamps_entry(MANY_LAMPS.saturating_add(1)),
+                entry(DEPTHS, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering)),
+                entry(
+                    CASTERS,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -434,6 +449,7 @@ impl Views {
         Self {
             layout,
             sampler,
+            depths: device.create_sampler(&wgpu::SamplerDescriptor::default()),
             no_shadows: create_map(device, (1, 1)),
             no_contact: create_shade(device, wgpu::Extent3d::default()),
             no_reflections: reflections::no_reflections(device),
@@ -442,6 +458,8 @@ impl Views {
             not_many: many_buffers(device, &ManyLamps::none()),
             smoothing: reflections::create_sampler(device),
             shadows: OnceCell::new(),
+            casters: OnceCell::new(),
+            no_casters: casters::create(device, 1),
             lamp_shadows: OnceCell::new(),
             volume: OnceCell::new(),
         }
@@ -456,6 +474,19 @@ impl Views {
     pub(crate) fn shadows(&self, device: &wgpu::Device) -> &wgpu::TextureView {
         let side = SIDE.saturating_mul(2);
         self.shadows.get_or_init(|| create_map(device, (side, side)))
+    }
+
+    fn casters(&self, device: &wgpu::Device) -> &(wgpu::TextureView, Casters) {
+        self.casters.get_or_init(|| {
+            let target = casters::create(device, casters::sides());
+            let casters = Casters::new(device, self.shadows(device), &self.depths, &target);
+            (target, casters)
+        })
+    }
+
+    /// Finds what is highest in the shadows, once they are drawn.
+    pub(crate) fn fill_casters(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        self.casters(device).1.fill(encoder);
     }
 
     /// Where the light in the fog is written.
@@ -605,6 +636,7 @@ impl Views {
     fn nothing(&self) -> Textures<'_> {
         Textures {
             shadows: &self.no_shadows,
+            casters: &self.no_casters,
             contact: &self.no_contact,
             lamp_shadows: &self.no_shadows,
             reflections: &self.no_reflections,
@@ -618,6 +650,7 @@ impl Views {
         let nothing = self.nothing();
         Textures {
             shadows: if has_sun { self.shadows(device) } else { nothing.shadows },
+            casters: if has_sun { &self.casters(device).0 } else { nothing.casters },
             lamp_shadows: if lamps.shadows.is_empty() {
                 nothing.lamp_shadows
             } else {
@@ -660,6 +693,10 @@ impl Views {
         let entries: Vec<_> = (0..)
             .zip(resources)
             .chain(many)
+            .chain([
+                (DEPTHS, wgpu::BindingResource::Sampler(&self.depths)),
+                (CASTERS, wgpu::BindingResource::TextureView(textures.casters)),
+            ])
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
             .collect();
         let layout = &self.layout;
@@ -705,6 +742,10 @@ impl Lights {
 
 /// The binding of the lamps when they are many. The one of their cells goes after it.
 const MANY_LAMPS: u32 = 14;
+/// Where the shaders find what reads the depths of the maps as they are.
+const DEPTHS: u32 = 16;
+/// Where they find what is highest in the maps of the sun.
+const CASTERS: u32 = 17;
 
 fn many_buffers(device: &wgpu::Device, many: &ManyLamps) -> [wgpu::Buffer; 2] {
     [&many.lamps, &many.cells].map(|contents| {

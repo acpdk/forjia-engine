@@ -3,11 +3,15 @@ use glam::camera::rh::view;
 use glam::{Mat4, Vec3, Vec4};
 
 use crate::Item;
+use crate::casters::BLOCK;
 
 /// Shadow maps of one picture, each for a part of the depth that the camera sees.
 pub(crate) const MAPS: usize = 4;
 /// Pixels of a side of each map, as in `light.wgsl`.
 pub(crate) const SIDE: u32 = 1_024;
+/// The maps move by so many of their pixels, because `light.wgsl` reads them in blocks, which must
+/// have the same pixels of the scene in every picture.
+const STEP: f32 = BLOCK as f32;
 /// How much the parts grow with the distance: 0 gives all the same depth, 1 the same size on
 /// screen.
 const GROWTH: f32 = 0.8;
@@ -133,9 +137,11 @@ impl Eye {
 fn look_from(sun: Vec3, middle: Vec3, radius: f32, (lowest, highest): (f32, f32)) -> ShadowMap {
     let across = sun.any_orthonormal_vector();
     let up = sun.cross(across);
+    // With room for what the middle moves.
+    let radius = radius * SIDE as f32 / (SIDE as f32 - 2.0 * STEP);
     let pixel = 2.0 * radius / SIDE as f32;
-    // Moves by whole pixels, so that the edges of the shadows do not shake.
-    let start = |axis: Vec3| (middle.dot(axis) / pixel).floor();
+    // Moves by whole blocks, so that the edges of the shadows do not shake.
+    let start = |axis: Vec3| (middle.dot(axis) / pixel / STEP).round() * STEP;
     let row = |axis: Vec3| (axis / radius).extend(-start(axis) * pixel / radius);
     let depth = highest - lowest;
     let away = (-sun / depth).extend(highest / depth);
