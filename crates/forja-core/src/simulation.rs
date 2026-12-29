@@ -133,9 +133,9 @@ pub const LEVEL_ENTERED: &str = "level_entered";
 
 /// A game being played, one tick at a time.
 pub struct Simulation<'a, G: Game> {
-    game: &'a G,
-    levels: Levels<'a>,
-    world: World<G::State>,
+    pub(crate) game: &'a G,
+    pub(crate) levels: Levels<'a>,
+    pub(crate) world: World<G::State>,
 }
 
 impl<'a, G: Game> Simulation<'a, G> {
@@ -195,11 +195,21 @@ impl<'a, G: Game> Simulation<'a, G> {
 
     /// Plays one tick. Returns false, and changes nothing, once the game has ended.
     pub fn step(&mut self, input: &Input<G>) -> bool {
+        self.step_with(input, |_| ())
+    }
+
+    /// The same with something done after the rules and before the physics.
+    pub(crate) fn step_with(
+        &mut self,
+        input: &Input<G>,
+        between: impl FnOnce(&mut World<G::State>),
+    ) -> bool {
         let goes_on = self.status() == Status::Playing;
         if goes_on && self.world.menu.open.is_some() {
             self.step_menu(input);
         } else if goes_on {
             self.step_rules(input);
+            between(&mut self.world);
             match self.world.entering.take() {
                 None => self.world.advance(G::TICK_SECONDS),
                 Some(level) => self.enter(level),

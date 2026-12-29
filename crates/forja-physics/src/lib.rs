@@ -38,6 +38,14 @@ macro_rules! in_either_space {
 }
 
 impl Physics {
+    /// Another one that goes on exactly as this one would.
+    pub fn fork(&self) -> Self {
+        Self(match &self.0 {
+            Engine::Flat(engine) => Engine::Flat(Box::new(engine.fork())),
+            Engine::Full(engine) => Engine::Full(Box::new(engine.fork())),
+        })
+    }
+
     /// Starts with `solids` where they are, and finds which ones touch. `maps` are the ones that
     /// they can name.
     pub fn new(

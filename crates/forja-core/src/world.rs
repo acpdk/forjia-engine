@@ -18,6 +18,7 @@ use crate::menu::{MenuChoice, MenuState};
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
 use crate::trails::{Past, Trails};
+use crate::watched::{Bodies, Watched};
 
 /// Most events a game keeps; the oldest are forgotten first.
 pub const MAX_EVENTS: usize = 10_000;
@@ -28,12 +29,11 @@ const EARTH: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct World<S> {
-    tick: u64,
+    pub(crate) tick: u64,
     /// Every entity by id, always visited in the same order.
-    #[serde(deserialize_with = "unique_names")]
-    pub bodies: BTreeMap<String, Body>,
+    pub bodies: Bodies,
     /// The game's own state.
-    pub state: S,
+    pub state: Watched<S>,
     /// Point of view.
     pub camera: Camera,
     /// Colour behind everything.
@@ -190,7 +190,7 @@ impl<S: Serialize> World<S> {
     /// Finds what touches where the bodies are now, and hangs the cloth and the hair there.
     pub(crate) fn start_physics(&mut self, scene: &Scene) {
         self.physics = scene.physics.as_ref().map(|settings| {
-            Physics::new(settings, scene.maps.clone(), &mut solids_of(&mut self.bodies))
+            Physics::new(settings, scene.maps.clone(), &mut solids_of(self.bodies.unwatched()))
         });
         self.soft.start(&self.bodies);
     }
@@ -201,8 +201,8 @@ impl<S: Serialize> World<S> {
             tick: 0,
             trails: Trails::from(scene),
             looks: Looks::from(scene),
-            bodies: bodies.collect(),
-            state,
+            bodies: Bodies::from(bodies.collect::<BTreeMap<_, _>>()),
+            state: Watched::from(state),
             camera: scene.camera.clone(),
             background: scene.background,
             sun: scene.sun.clone().unwrap_or_default(),
@@ -259,7 +259,7 @@ impl<S: Serialize> World<S> {
             soft,
             trails,
             looks: _,
-            state: (),
+            state: _,
             tick: _,
             random: _,
             events: _,
@@ -275,9 +275,9 @@ impl<S: Serialize> World<S> {
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
-        let before = std::mem::replace(&mut self.bodies, bodies);
+        let before = std::mem::replace(self.bodies.unwatched(), bodies.into_map());
         let start = self.tick.saturating_add(1);
-        self.bodies.values_mut().for_each(|body| body.start_at(start));
+        self.bodies.unwatched().values_mut().for_each(|body| body.start_at(start));
         before
     }
 
@@ -394,14 +394,15 @@ impl<S: Serialize> World<S> {
     /// Ends the tick: the physics move everything, what was hit breaks, and then the smoke, the
     /// cloth and the hair move.
     pub(crate) fn advance(&mut self, seconds: f32) {
+        self.bodies.rules_ended();
         self.soft.start(&self.bodies);
         if let Some(physics) = &mut self.physics {
-            physics.step(seconds, &mut solids_of(&mut self.bodies));
+            physics.step(seconds, &mut solids_of(self.bodies.unwatched()));
         }
         self.remove_old_pieces(seconds);
         self.break_what_was_hit();
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
-        self.soft.advance((self.tick, seconds), &mut self.bodies, self.wind.as_ref());
+        self.soft.advance((self.tick, seconds), self.bodies.unwatched(), self.wind.as_ref());
         self.end_tick(seconds);
     }
 
@@ -463,6 +464,40 @@ impl<S: Serialize> World<S> {
     /// When the game's own state cannot be serialized.
     pub fn hash(&self) -> Result<u64, HashError> {
         postcard::to_io(self, Fnv1a::default()).map(|hash| hash.0).map_err(HashError)
+    }
+}
+
+impl<S: Serialize + serde::de::DeserializeOwned> World<S> {
+    /// Another one that goes on exactly as this one would, without the past events.
+    pub(crate) fn fork(&self) -> Option<Self> {
+        // Not postcard: it cannot read back a state with `skip_serializing_if`.
+        let state = serde_json::to_string(&self.state).ok()?;
+        Some(Self {
+            tick: self.tick,
+            bodies: Bodies::from(BTreeMap::clone(&self.bodies)),
+            state: serde_json::from_str(&state).ok()?,
+            camera: self.camera.clone(),
+            background: self.background,
+            sun: self.sun.clone(),
+            sky: self.sky.clone(),
+            fog: self.fog.clone(),
+            wind: self.wind.clone(),
+            look: self.look.clone(),
+            texts: self.texts.clone(),
+            random: self.random.clone(),
+            physics: self.physics.as_ref().map(Physics::fork),
+            trails: self.trails.clone(),
+            looks: self.looks.clone(),
+            events: VecDeque::new(),
+            events_total: self.events_total,
+            events_hash: self.events_hash,
+            menus: self.menus.clone(),
+            menu: self.menu.clone(),
+            level: self.level.clone(),
+            entering: None,
+            smokes: self.smokes.clone(),
+            soft: self.soft.clone(),
+        })
     }
 }
 

@@ -16,6 +16,7 @@ pub(crate) struct Block {
 }
 
 /// The tiles of one map with the size of one entity.
+#[derive(Clone)]
 pub(crate) struct Tiles {
     size: Vec3,
     tile: Vec3,

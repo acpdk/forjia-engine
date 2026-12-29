@@ -2229,6 +2229,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "why"
+version = "0.1.0"
+dependencies = [
+ "forja-core",
+ "forja-schema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wide"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

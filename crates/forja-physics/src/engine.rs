@@ -40,6 +40,7 @@ pub(crate) struct Engine {
 const MAX_SPEED: Real = 400.0;
 
 /// What Rapier knows of a solid, to notice what the rules change.
+#[derive(Clone)]
 struct Member {
     body: RigidBodyHandle,
     collider: ColliderHandle,
@@ -56,6 +57,34 @@ struct Member {
 }
 
 impl Engine {
+    /// Another one that goes on exactly as this one would.
+    pub(crate) fn fork(&self) -> Self {
+        let world = PhysicsWorld {
+            gravity: self.world.gravity,
+            integration_parameters: self.world.integration_parameters,
+            islands: self.world.islands.clone(),
+            broad_phase: self.world.broad_phase.clone(),
+            narrow_phase: self.world.narrow_phase.clone(),
+            bodies: self.world.bodies.clone(),
+            colliders: self.world.colliders.clone(),
+            impulse_joints: self.world.impulse_joints.clone(),
+            multibody_joints: self.world.multibody_joints.clone(),
+            soft_bodies: self.world.soft_bodies.clone(),
+            ..PhysicsWorld::default()
+        };
+        Self {
+            world,
+            gravity: self.gravity,
+            maps: self.maps.clone(),
+            members: self.members.clone(),
+            names: self.names.clone(),
+            tiles: self.tiles.clone(),
+            began_touching: self.began_touching.clone(),
+            cells: self.cells.clone(),
+            touched_before: self.touched_before.clone(),
+        }
+    }
+
     pub(crate) fn new(
         gravity: Vec3,
         maps: BTreeMap<String, TileMap>,
@@ -471,7 +500,7 @@ fn tiles_collider(tiles: &Tiles, size: Vec3) -> ColliderBuilder {
 }
 
 /// The tiles of every solid that has a map, by the number of its collider.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct AllTiles(BTreeMap<u32, Tiles>);
 
 impl PhysicsHooks for AllTiles {
