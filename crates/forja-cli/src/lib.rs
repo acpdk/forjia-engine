@@ -32,6 +32,7 @@ mod pace;
 #[cfg(target_arch = "wasm32")]
 mod page_capture;
 mod play;
+mod promises;
 mod report;
 #[cfg(not(target_arch = "wasm32"))]
 mod resolution;
