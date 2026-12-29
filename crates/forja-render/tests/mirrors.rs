@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedModel, Renderer};
-use forja_schema::{Camera, Look, Pixels, Projection, Shape, Sun};
+use forja_schema::{Camera, Colors, Look, Pixels, Projection, Shape, Sun};
 use glam::{Quat, Vec3, camera};
 
 const SIDE: u32 = 200;
@@ -47,7 +47,10 @@ fn item(position: Vec3, size: f32, color: [f32; 3]) -> Item {
 fn frame(floor: &str, mirrors: bool) -> Frame {
     let projection = Projection::Perspective { fov_degrees: 50.0 };
     let camera = Camera { position: EYE.into(), target: [0.0; 3], projection };
-    let look = Look { mirrors, contact_shade: false, smooth_edges: false, ..Look::default() };
+    // Vivid colours take away what every surface reflects, so that a mirror has only what it shows.
+    let colors = Some(Colors::Vivid);
+    let look =
+        Look { mirrors, colors, contact_shade: false, smooth_edges: false, ..Look::default() };
     Frame {
         items: vec![item(THING, 1.0, [0.5, 0.0, 0.0])],
         models: vec![PlacedModel {

@@ -4,7 +4,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_render::{Art, Frame, Item, Renderer};
-use forja_schema::{AutoExposure, Camera, Look, Pixels, Projection, Shape, Sun};
+use forja_schema::{AutoExposure, Camera, Colors, Look, Pixels, Projection, Shape, Sun};
 use glam::Quat;
 
 const SIDE: u32 = 96;
@@ -149,6 +149,10 @@ fn it_works_with_pixel_art_a_steady_look_and_few_pixels() {
         change(frame.look.as_mut().unwrap());
         assert_near(alone(&renderer, &frame), near_grey, 1.0, &format!("{:?}", frame.look));
     }
+    // Pixel art has vivid colours unless it asks for others.
+    let mut vivid = wall(0.06, None, auto());
+    vivid.look.as_mut().unwrap().colors = Some(Colors::Vivid);
+    let near_grey = alone(&renderer, &vivid);
     let pixels = Some(Pixels { width: SIDE / 4, height: SIDE / 4, palette: Vec::new() });
     renderer.load(&Art { pixels, ..Art::default() }).unwrap();
     assert_near(alone(&renderer, &wall(0.06, None, auto())), near_grey, 1.0, "pixel art");

@@ -1,6 +1,6 @@
 use std::cell::OnceCell;
 
-use forja_schema::Look;
+use forja_schema::{Colors, Look};
 use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
@@ -155,7 +155,14 @@ impl Finish {
         let numbers = look.map_or([[0.0; 4]; 3], |look| {
             let [red, green, blue] = look.tint;
             let first = [1.0, look.exposure, look.glow, 1.0];
-            [first, [red, green, blue, look.contrast], [look.saturation, hides_bands, 0.0, 0.0]]
+            // Pixel art and drawings are made of the exact colours that somebody chose.
+            let usual = if keeps_pixels || look.drawn { Colors::Vivid } else { Colors::Natural };
+            let is_natural = f32::from(look.colors.unwrap_or(usual) == Colors::Natural);
+            [
+                first,
+                [red, green, blue, look.contrast],
+                [look.saturation, hides_bands, is_natural, 0.0],
+            ]
         });
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("look"),

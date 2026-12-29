@@ -1,8 +1,8 @@
-use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
+use forja_core::{Game, Ripple, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
     Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedCoat, PlacedEffect, PlacedHair, PlacedHole,
-    PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedPuppet, PlacedSmoke,
-    PlacedSprite, PlacedWater, RenderError,
+    PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedPuppet, PlacedRipple,
+    PlacedSmoke, PlacedSprite, PlacedWater, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -41,6 +41,29 @@ pub(crate) fn describe<S: Serialize>(
         "events_total": world.events_total(),
         "entities": entities,
     }))
+}
+
+/// The particles of each entity in the order of [`frame_of`], to check them without looking at the
+/// picture, and a warning for each effect that nobody has.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn describe_effects<S>(
+    world: &World<S>,
+    shown: &[Option<(usize, f32)>],
+) -> (Vec<Value>, Vec<String>) {
+    let emitters = world.bodies.iter().filter_map(|(id, body)| Some((id, body.emitter.as_ref()?)));
+    let (mut described, mut unknown) = (Vec::new(), Vec::new());
+    for ((id, emitter), shown) in emitters.zip(shown) {
+        let effect = &emitter.effect;
+        match shown {
+            Some((particles, covers)) => described.push(json!({
+                "entity": id, "effect": effect, "particles": particles,
+                "covers": (f64::from(*covers) * 1000.0).round() / 1000.0,
+            })),
+            None => unknown
+                .push(format!("`{id}` shows nothing: `effects` of the scene has no `{effect}`")),
+        }
+    }
+    (described, unknown)
 }
 
 /// The menu that is open, to choose in it without a picture.
@@ -83,6 +106,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
+    frame.wind = world.wind.clone();
     frame.texts = world.texts.values().cloned().collect();
     if let Some((name, entry)) = world.open_menu_entry() {
         frame
@@ -90,6 +114,8 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             .extend(world.menus.get(name).map(|menu| lines_of(menu, entry)).unwrap_or_default());
     }
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
+    frame.ripples =
+        world.ripples().map(|it| placed_ripple(it, world.tick(), G::TICK_SECONDS)).collect();
     frame.smokes = world.smoke_clouds().map(placed_smoke).collect();
     let holes = world.smoke_holes();
     let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
@@ -186,6 +212,12 @@ pub(crate) fn number_of(name: &str) -> u64 {
     name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
+}
+
+fn placed_ripple(ripple: &Ripple, tick: u64, tick_seconds: f32) -> PlacedRipple {
+    let Ripple { tick: start, position, flow, radius, height } = *ripple;
+    let age = tick.saturating_sub(start) as f32 * tick_seconds;
+    PlacedRipple { position: (position + flow * age).into(), radius, height, age }
 }
 
 fn placed_smoke(cloud: SmokeCloud) -> PlacedSmoke {
