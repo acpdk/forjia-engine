@@ -22,6 +22,8 @@ use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, OnBone, PlacedLamp, PlacedModel, RenderError, cull};
 
+/// Triangles that take as long as to ask for one thing more. It is a guess: no card has measured it.
+const TRIANGLES_OF_WORK: u64 = 1_000;
 /// Most triangles of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
 /// Most materials of the models in one picture, counting each entity.
@@ -108,7 +110,7 @@ pub(crate) struct Prepared<'a> {
     /// One by one from the farthest to the nearest, so that each shows what is behind.
     see_through: Vec<(&'a Loaded, Range<u32>)>,
     /// What `places` has.
-    things: Places,
+    pub(crate) things: Places,
     /// What moves a point of each model to its place.
     matrices: Vec<Mat4>,
     /// Whether each model may not be as it is at rest.
@@ -403,6 +405,7 @@ impl Models {
                     ball = loaded.ball_of_pose(placed, &pose, &weights);
                 }
                 things.push(&bytes, ball, mark);
+                things.set_work(loaded.work());
                 steps.push(past, &placed.item, bends);
                 matrices.push(place_of(placed, loaded));
                 are_moving.push(loaded.moves(placed));
@@ -424,6 +427,7 @@ impl Models {
             last_bones.extend(last);
             bones.extend(&pose);
             things.push(&bytes, *ball, mark_of((id, &pose)));
+            things.set_work(shard.loaded.work());
             steps.push(None, &STILL, bends);
             matrices.push(Mat4::IDENTITY);
             are_moving.push(true);
@@ -570,6 +574,11 @@ impl Prepared<'_> {
 }
 
 impl Loaded {
+    /// How much work it is to draw it, where a box is 1.
+    fn work(&self) -> u32 {
+        u32::try_from(self.triangles / TRIANGLES_OF_WORK).unwrap_or(u32::MAX).saturating_add(1)
+    }
+
     /// Whether its bones or its shapes may take it from where it is at rest.
     fn moves(&self, placed: &PlacedModel) -> bool {
         let changes = placed.animation.is_some() || !placed.expression.is_empty();

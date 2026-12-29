@@ -44,6 +44,7 @@ mod past;
 mod picture;
 mod pyramid;
 mod reflections;
+mod rounds;
 mod screen;
 mod shade;
 mod shadows;
@@ -53,7 +54,13 @@ mod slots;
 mod smoke;
 mod sprites;
 mod squeeze;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(dead_code, reason = "a browser does not say these times")
+)]
+mod stages;
 mod steady;
+mod still;
 mod texts;
 mod things;
 #[cfg(not(target_arch = "wasm32"))]

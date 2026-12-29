@@ -28,13 +28,14 @@ commands.
 | Decision | Why |
 |---|---|
 | Scenes and inputs are JSON with a schema | Every model writes it, and each mistake has a place, a cause and a fix |
+| What a game promises is a text file with a few conditions, checked by `run` in every tick, not code | The end of a play hides most mistakes of the rules; a file needs no compiling, says what broke without running a debugger, and cannot repeat a mistake of the rules by calling them |
 | No editor | Nobody would use it; the commands do its work |
 | Fixed ticks, all state in `World`, ordered maps | The same files always give the same game, so a failure can be repeated and located |
 | 120 ticks per second unless the game says otherwise | An input waits for the next tick: 8.3 ms at most, against 16.7 ms at 60 |
 | Window and input use SDL3, not winit | One library covers window, controllers, wheels and force feedback; winit has no controllers |
 | SDL is built from source and linked into the game | The game does not depend on the version the player has |
 | `play` reads the devices right before each tick, and draws on another thread | A slow picture never delays the input or the rules. An older picture that was not drawn in time is dropped |
-| `play` shows 60 pictures per second and none is torn, unless `--tear` asks for it | What stays equally long looks smoother than what is sometimes faster |
+| `play` shows 60 pictures per second, or more if the game or `--fps` asks for them, and none is torn, unless `--tear` asks for it | What stays equally long looks smoother than what is sometimes faster |
 | A picture is chosen and drawn as late as is safe, by what the last 5 seconds left free, and never more than one ahead | Waiting for the screen would otherwise show input up to one refresh older |
 | A device that does not reach 60 pictures per second draws fewer pixels by itself, never less light or fewer things | The game looks the same everywhere, and a stutter is seen more than a softer edge |
 | The ticks move by 0.5% at most to be ready just before each picture | Every picture then goes on by the same number of ticks, with input that is new. Nothing in the game changes: only when each tick is played |

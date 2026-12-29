@@ -1,18 +1,19 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use forja_core::{Game, Status, controls_of, first_difference};
+use forja_core::{Game, MAX_TICKS_PER_SECOND, Status, controls_of, first_difference};
 use forja_render::Art;
-use forja_schema::{Bindings, InputLog, Scene, Sounds, TouchMark};
+use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
 use crate::envelope::Envelope;
-use crate::files::{read_bindings, read_inputs, read_sounds};
+use crate::files::{read_bindings, read_inputs, read_promises, read_sounds};
 use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
-use crate::report::{describe, status_name, with_warnings};
+use crate::promises::Watch;
+use crate::report::{describe, status_name, unwritable_state, with_warnings};
 use crate::save::{SaveOptions, SavedGame};
 
 #[cfg(target_arch = "wasm32")]
@@ -26,6 +27,7 @@ use {
     crate::listen::listen,
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
+    crate::pretend::measure_presses,
     crate::report::{frame_of, render_failure},
     crate::save::save,
     forja_render::Renderer,
@@ -61,6 +63,9 @@ enum Command {
         /// Exit with 1 unless the game ends like this
         #[arg(long)]
         expect: Option<Ending>,
+        /// Exit with 1 when the game breaks something that this file promises, in any tick
+        #[arg(long)]
+        promises: Option<String>,
         /// Show this entity in the answer; may be repeated
         #[arg(long)]
         entity: Vec<String>,
@@ -104,6 +109,13 @@ enum Command {
         /// How many times the picture of `--tick` is drawn
         #[arg(long, requires = "tick", default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10_000))]
         pictures: u32,
+        /// Play the log at its real pace on a pretended screen that shows this many pictures in a second,
+        /// and tell how long a press takes until it is seen
+        #[arg(long, conflicts_with = "tick", value_parser = clap::value_parser!(u32).range(1..=1000))]
+        screen: Option<u32>,
+        /// The same as in `play`, on the screen of `--screen`
+        #[arg(long, requires = "screen", value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_TICKS_PER_SECOND)))]
+        fps: Option<u32>,
     },
     /// Play an input log and save what the player hears, without speakers
     Listen {
@@ -144,6 +156,7 @@ enum Format {
     Input,
     Bindings,
     Sounds,
+    Promises,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -168,7 +181,9 @@ impl Cli {
             Command::Check { scene, inputs, bindings, sounds } => {
                 check(game, &scene, inputs.as_deref(), bindings.as_deref(), sounds.as_deref())
             }
-            Command::Run { files, expect, entity } => play(game, &files, expect, &entity),
+            Command::Run { files, expect, promises, entity } => {
+                play(game, &files, expect, promises.as_deref(), &entity)
+            }
             Command::Verify { files } => verify(game, &files),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Capture { files, tick, out, width, height, bindings } => {
@@ -181,11 +196,12 @@ impl Cli {
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
-            Command::Measure { files, tick, width, height, pictures } => {
+            Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
-                match tick {
-                    Some(tick) => measure(game, &files, tick, size, pictures),
-                    None => measure_play(game, &files, size),
+                match (tick, screen) {
+                    (Some(tick), _) => measure(game, &files, tick, size, pictures),
+                    (None, Some(rate)) => measure_presses(game, &files, size, (rate, fps)),
+                    (None, None) => measure_play(game, &files, size),
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -232,6 +248,7 @@ fn schema<G: Game>(format: Format) -> Envelope {
         Format::Input => schemars::schema_for!(InputLog),
         Format::Bindings => schemars::schema_for!(Bindings),
         Format::Sounds => schemars::schema_for!(Sounds),
+        Format::Promises => schemars::schema_for!(Promises),
     };
     let controls = controls_of::<G>();
     let data = json!({
@@ -290,6 +307,7 @@ fn play<G: Game>(
     game: &G,
     files: &Files,
     expect: Option<Ending>,
+    promises: Option<&str>,
     shown: &[String],
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
@@ -301,18 +319,36 @@ fn play<G: Game>(
     if let Some(id) = shown.iter().find(|id| !is_known(id)) {
         return Err(Envelope::bad_input(format!("the scene has no entity `{id}`"), Value::Null));
     }
-    replay.run_until(u64::MAX);
+    let promises = promises.map(read_promises).transpose()?;
+    let mut watch = promises.as_ref().map(Watch::new);
+    if let Some(watch) = &mut watch {
+        let mut goes_on = true;
+        while goes_on {
+            watch.look(replay.world()).map_err(|error| unwritable_state(&error))?;
+            goes_on = replay.step();
+        }
+    } else {
+        replay.run_until(u64::MAX);
+    }
     let status = replay.status();
-    let data = describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
+    let mut data =
+        describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
+    if let (Some(watch), Some(fields)) = (&watch, data.as_object_mut()) {
+        fields.insert("promises".into(), watch.describe());
+    }
     let summary = format!("{} after {} ticks", status_name(status), replay.world().ticks_played());
-    let envelope = match expect.map(Status::from) {
-        Some(expected) if expected != status => {
+    let broken = watch.as_ref().and_then(Watch::first_broken);
+    let envelope = match (expect.map(Status::from), broken) {
+        (_, Some((tick, broken))) => Envelope::check_failed(format!("{summary}; {broken}"), data)
+            .with_next(format!("Use `capture` with `--tick {tick}` to see it.")),
+        (Some(expected), None) if expected != status => {
             Envelope::check_failed(format!("{summary}; expected {}", status_name(expected)), data)
                 .with_next("Use `capture` at the tick of the last event to see what happened.")
         }
         _ => Envelope::success(summary, data),
     };
-    Ok(with_warnings(envelope, replay.world()))
+    let unused = watch.iter().flat_map(Watch::never_checked);
+    Ok(with_warnings(unused.fold(envelope, Envelope::with_warning), replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
@@ -682,6 +718,8 @@ pub(crate) mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
+        let on_card = &of["milliseconds_on_card"];
+        assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
         assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 18, "{answer}");
     }
 
@@ -695,6 +733,19 @@ pub(crate) mod tests {
         assert!(of["draw_ms"]["longest"].as_f64() >= of["draw_ms"]["middle"].as_f64(), "{of}");
         assert_eq!(of["worst"]["ms"], of["draw_ms"]["longest"]);
         assert!(of["rules_ms"]["middle"].is_number(), "{of}");
+    }
+
+    #[test]
+    fn measure_says_how_long_a_press_takes_to_be_seen_without_a_window() {
+        let options = ["measure", "--width", "8", "--height", "8", "--screen", "60"];
+        let answer = answer(&Jumper, EMPTY_SCENE, &[], &options).json;
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["data"]["tick"], 5, "{answer}");
+        let presses = &answer["data"]["pictures"]["presses"];
+        assert!(presses["count"].as_u64().unwrap() > 0, "{answer}");
+        let stages = ["to_read_ms", "to_drawing_ms", "to_picture_ms", "to_screen_ms"];
+        let times = stages.map(|stage| presses[stage]["longest"].as_f64().unwrap());
+        assert!(times.is_sorted() && times[3] > 0.0, "{answer}");
     }
 
     /// Moves with one axis.

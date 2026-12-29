@@ -11,9 +11,13 @@ use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
-/// A picture that comes later than this after the one before it is a stutter: at 60 per second, the
+/// A picture that comes this many times later than it should after the one before it is a stutter: the
 /// place of one was left empty.
-const LATE: Duration = Duration::from_millis(25);
+const LATE: f64 = 1.5;
+/// A picture that stays this much longer or shorter than the one before it is uneven, which players begin to
+/// notice (<https://arxiv.org/abs/2306.01691>) long before a stutter. On a fast screen, where that is a whole
+/// picture, half of one.
+const UNEVEN: Duration = Duration::from_millis(4);
 /// The longest waits, which are listed with their tick.
 const WORST_SHOWN: usize = 5;
 /// Times are counted in steps, so a play of any length takes the same memory. The first ones, up to half a
@@ -36,12 +40,34 @@ pub(crate) struct Spread {
     longest: Duration,
 }
 
+/// A key, button or finger that went down. Times are those of the clock of the play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Press {
+    pub(crate) at: Duration,
+    /// When the devices were read for the tick that uses it.
+    pub(crate) read_at: Duration,
+}
+
+/// How long after a press each thing happened.
+#[derive(Default)]
+struct PressTimes {
+    read: Spread,
+    drawing: Spread,
+    picture: Spread,
+    screen: Spread,
+}
+
 /// When the pictures of a play were shown and what they took.
 #[derive(Default)]
 pub(crate) struct PictureTimes {
     between: Spread,
+    /// How much each of those times differs from the one before it.
+    change: Spread,
+    uneven: u64,
+    last_wait: Option<Duration>,
     draw: Spread,
     input: Spread,
+    presses: PressTimes,
     /// Together, all the times between two pictures.
     watched: Duration,
     late: u64,
@@ -61,6 +87,10 @@ pub(crate) struct Shown {
     pub(crate) tick: u64,
     /// When the devices were read for it.
     pub(crate) input_at: Duration,
+    /// Those that no picture showed before.
+    pub(crate) presses: Vec<Press>,
+    /// The longest time that should pass between it and the one before.
+    pub(crate) apart: Duration,
     /// When its drawing began and ended. A browser does not say when it ended.
     pub(crate) drawn: Option<(Duration, Duration)>,
     /// The share of the width and height of the window that was drawn, if it may change.
@@ -135,10 +165,36 @@ impl Spread {
     }
 }
 
+impl PressTimes {
+    fn note(&mut self, press: &Press, picture: &Shown) {
+        let after = |moment: Duration| moment.saturating_sub(press.at);
+        self.read.note(after(press.read_at));
+        self.picture.note(after(picture.given_at));
+        // A browser says neither when it draws nor when the screen takes the picture.
+        if let Some((begun, _)) = picture.drawn {
+            self.drawing.note(after(begun));
+            self.screen.note(after(picture.at));
+        }
+    }
+
+    fn describe(&self) -> Value {
+        json!({
+            "count": self.picture.count,
+            "to_read_ms": self.read.describe(),
+            "to_drawing_ms": self.drawing.describe(),
+            "to_picture_ms": self.picture.describe(),
+            "to_screen_ms": self.screen.describe(),
+        })
+    }
+}
+
 impl PictureTimes {
     pub(crate) fn note(&mut self, picture: &Shown) {
         self.shown = self.shown.saturating_add(1);
         self.input.note(picture.given_at.saturating_sub(picture.input_at));
+        for press in &picture.presses {
+            self.presses.note(press, picture);
+        }
         if let Some((start, end)) = picture.drawn {
             self.draw.note(end.saturating_sub(start));
         }
@@ -153,7 +209,13 @@ impl PictureTimes {
         let wait = picture.at.saturating_sub(last);
         self.between.note(wait);
         self.watched = self.watched.saturating_add(wait);
-        if wait > LATE {
+        if let Some(before) = self.last_wait.replace(wait) {
+            let change = wait.abs_diff(before);
+            self.change.note(change);
+            let is_uneven = change > UNEVEN.min(picture.apart.mul_f64(0.5));
+            self.uneven = self.uneven.saturating_add(u64::from(is_uneven));
+        }
+        if wait > picture.apart.mul_f64(LATE) {
             self.late = self.late.saturating_add(1);
             self.worst.push((wait, picture.tick));
             self.worst.sort_by_key(|(wait, _)| Reverse(*wait));
@@ -163,7 +225,14 @@ impl PictureTimes {
 
     /// The time until the next picture does not count, because the player could not see the game.
     pub(crate) fn stopped(&mut self) {
-        self.last = None;
+        (self.last, self.last_wait) = (None, None);
+    }
+
+    /// The middle time from a press until the screen takes its picture.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn press_to_screen(&self) -> Option<Duration> {
+        let times = &self.presses.screen;
+        (times.count > 0).then(|| times.percentile(50))
     }
 
     pub(crate) fn shown(&self) -> u64 {
@@ -177,9 +246,12 @@ impl PictureTimes {
         json!({
             "per_second": (rate * 100.0).round() / 100.0,
             "between_ms": self.between.describe(),
+            "change_ms": self.change.describe(),
+            "uneven": self.uneven,
             "ticks_between": self.ticks_between,
             "draw_ms": self.draw.describe(),
             "input_to_picture_ms": self.input.describe(),
+            "presses": self.presses.describe(),
             "resolution": self.resolution.map(|(least, last, changes)| {
                 json!({ "least": hundredths(least), "last": hundredths(last), "changes": changes })
             }),
@@ -212,6 +284,8 @@ mod tests {
         times.note(&Shown {
             tick,
             input_at: at - 5 * MS,
+            presses: Vec::new(),
+            apart: 16 * MS,
             drawn,
             resolution: Some(if tick < 150 { 1.0 } else { 0.8 }),
             given_at: at,
@@ -240,11 +314,65 @@ mod tests {
         let between = json!({"middle": 16.0, "percentile_99": 40.0, "longest": 700.0});
         assert_eq!(told["between_ms"], between);
         assert_eq!(told["ticks_between"], json!({"1": 199}));
+        let change = json!({"middle": 0.0, "percentile_99": 684.0, "longest": 684.0});
+        assert_eq!((&told["change_ms"], &told["uneven"]), (&change, &json!(4)), "to each and back");
         let resolution = json!({"least": 0.8, "last": 0.8, "changes": 1});
         assert_eq!(told["resolution"], resolution);
         assert_eq!(told["draw_ms"]["longest"], 2.0);
         assert_eq!(told["input_to_picture_ms"]["longest"], 5.0);
         assert_eq!(told["per_second"], 51.13, "{told}");
+    }
+
+    #[test]
+    fn uneven_pictures_are_told_at_any_rate_though_none_is_late() {
+        // Pictures `apart` milliseconds, each one `more` later and the next as much sooner.
+        let uneven = |apart: u32, more: u32| {
+            let (mut times, mut at) = (PictureTimes::default(), 100 * MS);
+            for picture in 0..100 {
+                at += if picture % 2 == 0 { (apart + more) * MS } else { (apart - more) * MS };
+                times.note(&Shown {
+                    tick: picture,
+                    input_at: at,
+                    presses: Vec::new(),
+                    apart: apart * MS,
+                    drawn: None,
+                    resolution: None,
+                    given_at: at,
+                    at,
+                });
+            }
+            let told = times.describe();
+            assert_eq!(told["late"], 0, "{told}");
+            told["uneven"].as_u64().unwrap()
+        };
+        assert_eq!([uneven(16, 2), uneven(16, 3)], [0, 98]);
+        assert_eq!([uneven(4, 0), uneven(4, 1), uneven(5, 2)], [0, 0, 98]);
+    }
+
+    #[test]
+    fn a_play_says_how_long_after_each_press_its_picture_came() {
+        let mut times = PictureTimes::default();
+        assert_eq!(times.describe()["presses"]["to_picture_ms"], Value::Null);
+        let mut picture = Shown {
+            tick: 1,
+            input_at: 108 * MS,
+            presses: [100, 104].map(|at| Press { at: at * MS, read_at: 108 * MS }).to_vec(),
+            apart: 16 * MS,
+            drawn: Some((110 * MS, 113 * MS)),
+            resolution: None,
+            given_at: 114 * MS,
+            at: 120 * MS,
+        };
+        times.note(&picture);
+        let of = |middle, longest| json!({"middle": middle, "percentile_99": longest, "longest": longest});
+        let told = json!({
+            "count": 2, "to_read_ms": of(4.0, 8.0), "to_drawing_ms": of(6.0, 10.0),
+            "to_picture_ms": of(10.0, 14.0), "to_screen_ms": of(16.0, 20.0),
+        });
+        assert_eq!(times.describe()["presses"], told);
+        picture.presses.clear();
+        times.note(&picture);
+        assert_eq!(times.describe()["presses"], told, "a picture without presses adds nothing");
     }
 
     #[test]

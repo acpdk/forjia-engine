@@ -55,7 +55,7 @@ impl WindowRenderer {
         let offered = surface.get_capabilities(&adapter).formats;
         let format = Screen::choose_format(&offered).ok_or_else(refused)?;
         let mut config = surface.get_default_config(&adapter, 1, 1).ok_or_else(refused)?;
-        let painter = Painter::new(adapter).await?;
+        let painter = Painter::new(adapter, false).await?;
         let screen = Screen::new(&painter, format)?;
         config.format = format;
         config.desired_maximum_frame_latency = PICTURES_WAITING;
@@ -100,8 +100,7 @@ impl WindowRenderer {
     /// The share of the width and height at which `frame` asks to be drawn. Nothing if its pixels should
     /// stay as they are: in pixel art, and in a look without smooth edges.
     pub fn resolution(&self, frame: &Frame) -> Option<f32> {
-        let is_smooth = frame.look.as_ref().is_none_or(|look| look.smooth_edges);
-        self.painter.resolution(frame).filter(|_| is_smooth)
+        self.painter.resolution_that_may_change(frame)
     }
 
     /// Draws the next frames at `most` of the width and height or at what they ask for, if it is less, and
