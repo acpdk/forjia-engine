@@ -3,6 +3,8 @@
 | Guarantee | Tests |
 |---|---|
 | A game does not wait for effects that its scene does not name, and those it names do not stop the picture later | `effects_are_prepared_when_a_scene_asks_for_them_or_says_that_it_will`, `says_which_effects_the_rules_turned_on_without_the_scene_saying_so` |
+| An exposure that follows the light is the same with any number of pictures per second, stays between its limits, and one picture alone is already used to its light | `the_exposure_follows_the_time_of_the_game_and_not_the_number_of_pictures`, `dark_and_bright_places_come_near_a_middle_grey_and_no_further_than_asked`, `the_first_picture_of_a_level_or_after_going_back_is_already_used_to_its_light` |
+| A small lamp or a small dark corner does not change that exposure | `a_small_lamp_and_a_small_dark_corner_do_not_change_the_exposure` |
 | Models prepare nothing for the light that bounces in a level that never turns it on | `a_model_stops_the_light_as_its_shape_does_and_gives_its_own` |
 | When something changes, the light that bounces goes evenly to the one of a picture alone, which takes as long at any rate of pictures | `the_light_goes_little_by_little_to_the_one_of_a_picture_alone`, `a_round_takes_as_long_at_any_rate_and_no_picture_has_much_of_it`, `a_ramp_is_even_and_ends_at_the_new_light` |
 | The shadows of what does not move are the same whether they are kept or drawn again, and change at once when it moves | `the_shadows_of_what_is_still_are_the_same_as_when_all_are_drawn_again`, `the_shadows_stay_the_same_while_the_camera_moves`, `what_stays_becomes_still_and_what_moves_stops_being_it_at_once` |
