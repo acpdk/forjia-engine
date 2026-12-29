@@ -312,8 +312,9 @@ impl Painter {
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
         self.forget_last();
-        self.coats.load(&self.device, art);
-        let result = self.models.load(&self.device, &self.queue, art);
+        let images = self.models.load_coat_images(&self.device, &self.queue, art);
+        self.coats.load(&self.device, art, &images);
+        let result = self.models.load(&self.device, &self.queue, art, &images);
         self.sprites.load(&self.device, &self.queue, art);
         self.flat_shadows.load(art);
         self.puppets.load(&self.device, (&self.views, &self.sprites), art);

@@ -65,9 +65,7 @@ impl Materials {
         queue: &wgpu::Queue,
         model: &Model,
     ) -> Vec<wgpu::BindGroup> {
-        let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
-        let white = self.mipmaps.upload(device, queue, &white, Kind::Data);
-        let white = white.create_view(&Default::default());
+        let white = self.white(device, queue).create_view(&Default::default());
         let textures = || model.meshes.iter().flat_map(|mesh| mesh.material.textures());
         // Pixel art keeps its exact colours.
         let pixelated = textures().filter_map(|(texture, _)| texture.filter(|it| it.is_pixelated));
@@ -77,15 +75,11 @@ impl Materials {
             let Some(index) = texture.map(|it| it.index) else { continue };
             if let Some(image) = model.textures.get(index) {
                 uploaded.entry((index, content)).or_insert_with(|| {
+                    let may_lose = !pixelated.contains(&index);
                     let kind = if content == Content::Color { Kind::Color } else { Kind::Data };
-                    let whole = self.mipmaps.upload(device, queue, image, kind);
-                    let squeezed = if pixelated.contains(&index) {
-                        None
-                    } else {
-                        let squeezer = self.squeezer.get_or_init(|| Squeezer::new(device));
-                        squeezer.squeeze(device, queue, &whole, content)
-                    };
-                    squeezed.unwrap_or(whole).create_view(&Default::default())
+                    let gpu = (device, queue);
+                    let texture = self.upload_image(gpu, image, (kind, content), may_lose);
+                    texture.create_view(&Default::default())
                 });
             }
         }
@@ -93,11 +87,30 @@ impl Materials {
         materials.map(|material| self.bind(device, material, &uploaded, &white)).collect()
     }
 
+    /// Uploads one image, which takes less memory when it `may_lose` a little of its colours.
+    pub(crate) fn upload_image(
+        &self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        image: &Texture,
+        (kind, content): (Kind, Content),
+        may_lose: bool,
+    ) -> wgpu::Texture {
+        let whole = self.mipmaps.upload(device, queue, image, kind);
+        let squeezer = || self.squeezer.get_or_init(|| Squeezer::new(device));
+        let squeezed =
+            may_lose.then(|| squeezer().squeeze(device, queue, &whole, content)).flatten();
+        squeezed.unwrap_or(whole)
+    }
+
+    /// The image of what has none.
+    pub(crate) fn white(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+        let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
+        self.mipmaps.upload(device, queue, &white, Kind::Data)
+    }
+
     /// How a mesh without a material looks.
     pub(crate) fn plain(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::BindGroup {
-        let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
-        let white = self.mipmaps.upload(device, queue, &white, Kind::Data);
-        let white = white.create_view(&Default::default());
+        let white = self.white(device, queue).create_view(&Default::default());
         self.bind(device, &Material::default(), &Uploaded::new(), &white)
     }
 
@@ -115,7 +128,10 @@ impl Materials {
         });
         let bound = material.textures().map(|(texture, content)| {
             let view = texture.and_then(|it| uploaded.get(&(it.index, content)));
-            (view.unwrap_or(white), create_sampler(device, texture))
+            (
+                view.unwrap_or(white),
+                create_sampler(device, texture, texture.is_some_and(|it| it.is_pixelated)),
+            )
         });
         let images = bound.iter().flat_map(|(view, sampler)| {
             [wgpu::BindingResource::TextureView(view), wgpu::BindingResource::Sampler(sampler)]
@@ -148,13 +164,16 @@ fn numbers_of(material: &Material) -> Vec<u8> {
     to_bytes(&[material.base_color, [r, g, b, 0.0], surface, rules].concat())
 }
 
-fn create_sampler(device: &wgpu::Device, texture: Option<TextureUse>) -> wgpu::Sampler {
+pub(crate) fn create_sampler(
+    device: &wgpu::Device,
+    texture: Option<TextureUse>,
+    is_pixelated: bool,
+) -> wgpu::Sampler {
     let mode = |wrap| match wrap {
         Wrap::Repeat => wgpu::AddressMode::Repeat,
         Wrap::Mirror => wgpu::AddressMode::MirrorRepeat,
         Wrap::Clamp => wgpu::AddressMode::ClampToEdge,
     };
-    let is_pixelated = texture.is_some_and(|it| it.is_pixelated);
     device.create_sampler(&wgpu::SamplerDescriptor {
         address_mode_u: texture.map_or_else(Default::default, |it| mode(it.wrap_u)),
         address_mode_v: texture.map_or_else(Default::default, |it| mode(it.wrap_v)),

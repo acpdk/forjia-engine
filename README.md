@@ -375,9 +375,15 @@ fn surface(at: At, plain: Surface) -> Surface {
   value for each whole place.
 - `numbers` are what each entity may have different, one number or lists of 2 to 4. The rules change them
   in every tick: `body.material.as_mut().unwrap().set("heat", 9.0)`.
+- `images` are up to 16 PNG or JPEG files of the same size that the function reads by their names, such as
+  `"images": {"moss": {"file": "moss.png"}, "bumps": {"file": "bumps.png", "holds": "numbers"}}`.
+  `image_at(moss, soft, at.uv * 4)` is a pixel of one, which repeats beyond its edges; `pixelated` in place
+  of `soft` keeps the squares of pixel art. `out.normal = relief_at(at, image_at(bumps, soft, at.uv))`
+  gives the surface the relief of an image, with its green up as in glTF.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
-  does not have. Call `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or Chrome refuses them.
+  does not have. Call `image_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or
+  Chrome refuses them. Inside, `image_at_level(moss, soft, at.uv, 0)` reads an image.
 - A `shape` that does not `break` or a `model` can have a material. On a model it covers all its parts,
   and only the parts that its file makes see-through show what is behind when `opacity` is less than 1.
   `own` does not follow the bones: on a model that moves them, place marks with `uv`.

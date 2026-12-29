@@ -131,3 +131,28 @@ fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     let share = reflected_share(facing, roughness, reflection_of(surface)) * open;
     return Seen(vec4f(surface.normal, roughness), vec4f(share * fog_before(in.world).a, 1));
 }
+
+// Turns the relief of the texture to the surface, whose directions come from how the place and
+// the UV change between pixels, so models need no tangents.
+fn add_relief(normal: vec3f, relief: vec3f, world: vec3f, uv: vec2f) -> vec3f {
+    let across = dpdx(world);
+    let down = dpdy(world);
+    let uv_across = dpdx(uv);
+    let uv_down = dpdy(uv);
+    let a = cross(normal, down);
+    let b = cross(across, normal);
+    let tangent = a * uv_across.x + b * uv_down.x;
+    let bitangent = a * uv_across.y + b * uv_down.y;
+    let longest = max(dot(tangent, tangent), dot(bitangent, bitangent));
+    if longest <= 0 { return normal; }
+    // The green of glTF points up the image, and V goes down.
+    let turned = (tangent * relief.x - bitangent * relief.y) * inverseSqrt(longest);
+    return normalize(turned + normal * relief.z);
+}
+
+// Textures a little sharper when the picture is enlarged later. As sharp as the large picture would
+// need, thin lines in them break, unless several pictures, each a little moved, are joined.
+fn sharpness() -> f32 {
+    let is_joined = any(view.style.zw != vec2f(0));
+    return select(0.5 * log2(view.style.y), log2(view.style.y) - 1.0, is_joined);
+}
