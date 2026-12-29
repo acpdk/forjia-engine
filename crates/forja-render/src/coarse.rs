@@ -65,7 +65,19 @@ impl Coarse {
             depth_compare: Some(wgpu::CompareFunction::Always),
             ..it
         });
-        let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        // As particles do, its alpha says how much of what is behind is left.
+        let blend = Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::SrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::SrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+        });
         Self {
             shrink: create("shrink", writes, &[]),
             join: create("fragment", Stage::Picture.depth(false), &Stage::Picture.targets(blend)),
@@ -136,7 +148,7 @@ impl Coarse {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Store,
                 },
             })],

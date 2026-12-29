@@ -28,6 +28,16 @@ const CLIMBS: f32 = 2.2;
 /// Most particles of one picture.
 pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 
+/// The alpha of the picture ends with the share of light that particles let through: `steady.wgsl` keeps
+/// less of the last picture where that is little.
+const LEAVES: wgpu::BlendState = wgpu::BlendState {
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    ..wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+};
 /// Particles that a core of the processor computes at a time.
 const BATCH: u32 = 2048;
 /// The number that sorts the particles has their place in its lowest bits, then how near they are, then
@@ -238,7 +248,7 @@ impl Particles {
     }
 
     /// How many particles each effect of `frame` has alive, and the share of a picture with this `aspect`
-    /// that they cover if nothing hides them. Nothing for one that was not loaded.
+    /// that they cover if nothing hides them, less if they are seen through. Nothing for one that was not loaded.
     pub(crate) fn count(&self, frame: &Frame, aspect: f32) -> Vec<Option<(usize, f32)>> {
         let matrix = view_projection(&frame.camera, aspect);
         let of = |placed: &PlacedEffect| {
@@ -249,7 +259,7 @@ impl Particles {
                 let all = 0..it.layer.effect.count;
                 all.filter_map(|index| particle(&it.layer.effect, &it.placed, index, it.moment))
             });
-            let shares = born.map(|it| it.share_of(matrix, aspect).0);
+            let shares = born.map(|it| it.share_of(matrix, aspect).0 * it.color[3].clamp(0.0, 1.0));
             let (count, seen_through) = shares.fold((0_usize, 1.0), |(count, left), share| {
                 (count.saturating_add(1), left * (1.0 - share))
             });
@@ -760,7 +770,7 @@ fn create_pipeline(
             module: &shader,
             entry_point: Some(stage.entry_point()),
             compilation_options: Default::default(),
-            targets: &stage.targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
+            targets: &stage.targets(Some(LEAVES)),
         }),
         multiview_mask: None,
         cache: None,

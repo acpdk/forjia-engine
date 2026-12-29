@@ -366,8 +366,9 @@ The engine already has the usual ones: `fire`, `smoke`, `sparks`, `dust`, `splas
   `body.emitter = Some(Emitter { effect: "explosion".to_string(), start: world.tick() })`.
 - They light nothing: give the entity a `lamp`, and take it away when an explosion ends.
 - To check them without looking at the picture, `capture` answers with `effects`: for each entity, its
-  `particles` alive at that tick and the share of the picture that it `covers` from 0 to 1, walls apart. It
-  warns when the rules start an effect that the scene does not have.
+  `particles` alive at that tick and about what share of the picture it `covers`, from 0 to 1. What is
+  seen through counts less, and walls do not count. It warns when the rules start an effect that the
+  scene does not have.
 
 For anything else, describe your own in `effects`:
 

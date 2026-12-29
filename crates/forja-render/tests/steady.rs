@@ -9,9 +9,12 @@ use std::collections::BTreeMap;
 
 use common::{arm, face};
 use forja_assets::{Model, Texture};
-use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
+use forja_render::{
+    Art, Frame, Image, Item, PlacedEffect, PlacedModel, PlacedSprite, Renderer, SheetArt,
+};
 use forja_schema::{
-    Animation, Camera, Look, ModelAnimation, Pixels, Projection, Shape, Sheet, Sprite, Sun,
+    Animation, Camera, Emitter, Look, ModelAnimation, Pixels, Projection, ReadyEffect, Shape,
+    Sheet, Sprite, Sun,
 };
 use glam::Quat;
 
@@ -144,6 +147,29 @@ fn a_line_thinner_than_a_pixel_stays_whole() {
     assert!(weakest(false, 0.0) < 5);
     assert!(weakest(true, 0.0) > 20);
     assert!(weakest(true, 0.05) > 20);
+}
+
+#[test]
+fn flames_are_not_blurred_with_those_of_before() {
+    let mut renderer = renderer();
+    let ready_effects = [ReadyEffect::Fire].into();
+    renderer.load(&Art { ready_effects, ..Art::default() }).unwrap();
+    let emitter = Emitter { effect: "fire".to_string(), start: 0 };
+    let item = Item { position: [0.0, -1.5, 0.0], ..item(1, 0.0, [1.5, 0.1, 1.5]) };
+    let effects = vec![PlacedEffect { item, seed: 7, emitter, trail: Vec::new() }];
+    let fire = |step: u16| Frame {
+        tick: step.into(),
+        tick_seconds: 1.0 / 60.0,
+        effects: effects.clone(),
+        ..frame(true)
+    };
+    let changes = |a, b| {
+        let [a, b] = [a, b].map(|step| renderer.render(&fire(step), SIDE, SIDE).unwrap());
+        difference(&a, &b)
+    };
+    let (late, change) = (lag(&renderer, fire), changes(18, 19));
+    // Half more than what changes from one picture to the next, and not more than two.
+    assert!(late < change * 1.5, "{late} {change}");
 }
 
 #[test]
