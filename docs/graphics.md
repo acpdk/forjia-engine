@@ -46,7 +46,9 @@ Done.
 | 3D models drawn into the same small picture | Dead Cells turns its 3D characters into sprites before the game ships [3]; here the engine does it while playing. A model is easier for an agent to animate than hundreds of drawings |
 | Colours limited to a palette, as the last step, choosing the one that looks nearest in Oklab | One small table changes the whole look |
 
-No smoothing of edges or temporal effects in this style, and no mipmaps for sprites and tiles. The
+No smoothing of edges or temporal effects in this style, and no mipmaps for sprites and tiles. A sheet with
+`smooth` is a drawing and not pixel art: each cell is a layer of its own with mipmaps, so that none takes the
+colour of its neighbours, and its colours are multiplied by their opacity before they are made smaller. The
 textures of 3D models keep theirs: without them, a large texture in a small picture flickers.
 
 ## Step 2: modern 3D, universal level

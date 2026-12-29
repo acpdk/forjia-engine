@@ -56,6 +56,7 @@ mod sight;
 mod sky;
 mod slots;
 mod smoke;
+mod sprite_drawers;
 mod sprite_sheets;
 mod sprites;
 mod squeeze;

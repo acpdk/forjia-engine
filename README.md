@@ -545,6 +545,7 @@ is behind. Both also work in pixel art, for example for a soft light, and nothin
 - For shadows, see [shadows in a flat level](#shadows-in-a-flat-level).
 - What hides things as a whole costs less than what is mixed with what is behind: use `smooth`, `opacity` and
   other layers where they are seen.
+- An image casts a shadow when it hides at least half of the light: with `blend` `over` and an `opacity` from 0.5.
 - Limits: a smooth sheet shows up to 256 different cells.
 
 ## Shadows in a flat level

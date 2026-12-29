@@ -1,4 +1,7 @@
 // What the shaders of images in pixels, `sprite.wgsl`, and of smooth ones, `sprite_smooth.wgsl`, share.
+// Whether it is a map. A sprite has one tile, which does not have to be looked for.
+override HAS_TILES: bool = true;
+
 struct Sheet {
     cell: vec2u,
     columns: u32,
@@ -83,6 +86,7 @@ struct Spot {
 
 fn spot_of(in: Corner) -> Spot {
     let at = in.tile + BETWEEN / vec2f(sheet.cell);
+    if !HAS_TILES { return Spot(vec2u(0), at, i32(in.cell)); }
     let place = vec2u(clamp(at, vec2f(0), vec2f(textureDimensions(tiles) - 1)));
     var cell = i32(in.cell);
     if in.cell < 0 {
