@@ -20,7 +20,7 @@ use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, OnBone, PlacedLamp, PlacedModel, RenderError, cull};
+use crate::{Art, Frame, Item, OnBone, PlacedLamp, PlacedModel, RenderError, cull, tiles};
 
 /// Triangles that take as long as to ask for one thing more. It is a guess: no card has measured it.
 const TRIANGLES_OF_WORK: u64 = 1_000;
@@ -30,7 +30,7 @@ pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
 pub(crate) const MAX_PICTURE_PARTS: u64 = 100_000;
 /// Most bones of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_BONES: u64 = 1_000_000;
-const BYTES_PER_VERTEX: u64 = 40;
+pub(crate) const BYTES_PER_VERTEX: u64 = 40;
 const BYTES_PER_PLACE: u64 = 68;
 const BYTES_PER_HOLD: u64 = 16;
 const BYTES_PER_BONE: usize = 48;
@@ -91,6 +91,8 @@ struct Part {
     look: Look,
     /// How a surface made by a program is drawn, in the stages where it is seen.
     made: BTreeMap<Stage, LatePipeline>,
+    /// The same, to keep what the program says.
+    surface: Option<tiles::Surface>,
     material: wgpu::BindGroup,
     vertices: wgpu::Buffer,
     /// The bones that each corner follows, in a model that has them.
@@ -214,6 +216,9 @@ impl Models {
         if !art.models.is_empty() || art.breaks {
             self.prepare_pipelines(device);
         }
+        if let Some(tiles) = self.materials.tiles_there_are() {
+            tiles.forget();
+        }
         let mut fields = Fields::default();
         let mut shapes = art.shapes();
         let mut load = |model: &Model, (patches, field): (Vec<Patches>, Option<Field>)| {
@@ -222,11 +227,16 @@ impl Models {
             let bones = model.rig.as_ref().map(Rig::bones);
             let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
             let at_rest = at_rest.unwrap_or_default();
-            let part = |((mesh, patches), material)| {
+            let part = |((mesh, patches), (material, name))| {
                 let gpu = (device, queue, &self.shifts_layout);
                 let mut part = Part::new(gpu, (mesh, patches), material, (bones, &at_rest));
                 if let Some(made) = &mesh.material.made {
-                    part.made = made_pipelines(device, &self.layout, made, part.look);
+                    let shader = made_shader(device, made);
+                    part.made = made_pipelines(device, &self.layout, &shader, part.look);
+                    let tiles = self.materials.tiles(device);
+                    let of = (name, mesh.material.occlusion_strength);
+                    let surface = tiles::Surface::new((device, tiles), &shader, mesh, of);
+                    part.surface = Some(surface);
                     // The clusters have their own shader, which does not know the program.
                     part.cut = None;
                 }
@@ -486,6 +496,29 @@ impl Models {
         }
     }
 
+    /// Keeps what the programs of the surfaces that `eye` sees say. Returns whether there are any.
+    pub(crate) fn update_tiles(
+        &self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        encoder: &mut wgpu::CommandEncoder,
+        prepared: &Prepared<'_>,
+        eye: &tiles::Eye<'_>,
+    ) -> bool {
+        let Some(tiles) = self.materials.tiles_there_are() else { return false };
+        let mut seen = Vec::new();
+        for (loaded, places) in &prepared.solid {
+            for part in &loaded.parts {
+                let Some(surface) = &part.surface else { continue };
+                let places = prepared.things.seen(places.clone(), eye.sight).into_iter().flatten();
+                let places = places.filter_map(|it| prepared.matrices.get(it as usize).copied());
+                let (material, vertices) = (&part.material, &part.vertices);
+                seen.push(tiles::Seen { surface, material, vertices, places: places.collect() });
+            }
+        }
+        tiles.update(gpu, encoder, &seen, eye);
+        !seen.is_empty()
+    }
+
     /// What a bone does to what it carries, from where that is with the model at rest. Nothing
     /// without a bone.
     pub(crate) fn carry(&self, frame: &Frame, on: Option<&OnBone>) -> Mat4 {
@@ -698,6 +731,7 @@ impl Part {
         let storage = wgpu::BufferUsages::STORAGE;
         Self {
             made: BTreeMap::new(),
+            surface: None,
             shifts,
             look,
             material,
@@ -820,13 +854,7 @@ fn pose_bytes(bones: &[Mat4], weights: &[f32]) -> Vec<u8> {
     bytes
 }
 
-/// The pipelines of a surface made by a program. The other stages only need its triangles.
-fn made_pipelines(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    made: &str,
-    look: Look,
-) -> BTreeMap<Stage, LatePipeline> {
+fn made_shader(device: &wgpu::Device, made: &str) -> wgpu::ShaderModule {
     let source = [
         include_str!("moved.wgsl"),
         include_str!("place.wgsl"),
@@ -834,7 +862,16 @@ fn made_pipelines(
         include_str!("made.wgsl"),
         made,
     ];
-    let shader = Stage::compile(device, "made", &source.concat());
+    Stage::compile(device, "made", &source.concat())
+}
+
+/// The pipelines of a surface made by a program. The other stages only need its triangles.
+fn made_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    look: Look,
+) -> BTreeMap<Stage, LatePipeline> {
     let stages = [Stage::Picture, Stage::Around, Stage::Room, Stage::Shiny];
     let pipelines = stages.map(|stage| {
         let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());

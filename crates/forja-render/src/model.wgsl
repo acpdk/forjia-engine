@@ -8,6 +8,8 @@ struct Material {
     alpha_cutoff: f32,
     is_see_through: f32,
     is_unlit: f32,
+    // The number of a surface made by a program.
+    made: f32,
 }
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_texture: texture_2d<f32>;

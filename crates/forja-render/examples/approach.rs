@@ -103,6 +103,23 @@ fn main() {
         "{file}: {count} triangles, {bytes:.1} MB; made or read in {read:.2} s, cut in {parts:.2} s, to the card in {loaded:.2} s"
     );
 
+    // As a game does: from afar, and then suddenly against it.
+    let mut times = Vec::new();
+    let mut images = Vec::new();
+    for far in [vec![14.0; 3], vec![0.55; 40]].concat() {
+        let start = Instant::now();
+        let image = renderer.render_next(&frame(far), 960, 540).unwrap();
+        times.push(start.elapsed().as_secs_f32() * 1000.0);
+        images.push(shrink(&image, 2));
+    }
+    let end = shrink(&renderer.render(&frame(0.55), 960, 540).unwrap(), 2);
+    let at = [3, 4, 5, 7, 10, 15, 25, 42];
+    let list = |it: &dyn Fn(usize) -> String| at.map(it).join(" ");
+    println!(
+        "  suddenly against it, pictures 1 2 3 5 8 13 23 40: {} ms, {} of 255 from the last one",
+        list(&|it| format!("{:.0}", times[it])),
+        list(&|it| format!("{:.1}", difference(&images[it], &end)))
+    );
     for (name, far) in [("against it", 0.55), ("near", 1.3), ("far", 5.0), ("farther", 20.0)] {
         if quick {
             break;
@@ -142,7 +159,7 @@ fn main() {
     let mut local = Vec::new();
     let mut far = 14.0;
     while far > 0.6 {
-        let image = shrink(&renderer.render(&frame(far), 480, 270).unwrap(), 1);
+        let image = shrink(&renderer.render_next(&frame(far), 480, 270).unwrap(), 1);
         if let Some(last) = last.replace(image.clone()) {
             changes.push((far, difference(&last, &image)));
             let (last, image) = (squares(&last), squares(&image));

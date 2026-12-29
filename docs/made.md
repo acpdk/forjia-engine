@@ -86,9 +86,14 @@ The rest is for whoever works on the engine: an agent that writes things does no
 - **Triangles**: space is halved only where the distance says that there may be a surface, down to a cell
   that gives about 500,000 triangles (`?triangles=N` changes it). The engine then groups them in patches
   with several levels, as with any model.
-- **Relief of each pixel**: the graph is written as WGSL with its exact slopes, so the light sees the
-  surface of the program and not that of the triangles. No image is stored: only a noise of 2 MB that
-  all share.
+- **Relief**: the graph is written as WGSL with its exact slopes, so the light sees the surface of the
+  program and not that of the triangles. All programs share a noise of 2 MB.
+- **Tiles**: what the program says is kept, so that it is not asked again in every pixel of every picture.
+  `tiles.rs` cuts the space of the model in cubes, with texels about as wide as the pixels, and draws the
+  surface of each cube once. All things share 104 MB of tiles, and those that nobody sees leave their place.
+  When there is no room everything gets a little coarser. After a sudden move, a picture draws only some of
+  the missing ones, the coarsest first, and each one appears little by little. The few pixels that no tile
+  shows, deep in folds, still ask the program.
 - **Detail that is too small**: the compiler knows how fast each value changes, so noise that no longer
   fits in the pixel fades, thresholds widen, and what is lost becomes roughness. When a cell of the
   triangles is smaller than a pixel, the colour comes from the vertices and the program does not run.
@@ -106,24 +111,30 @@ Haven, with images of 4096.
 | | `rock.made` | Scan |
 |---|---|---|
 | On disk | 2.5 KB | 43 MB |
-| In memory, images not compressed | 13 MB, and 2 MB for all | 273 MB |
-| Ready to draw | 4.7 s | 2.3 s |
-| Picture of 960 by 540, filling the screen | 423 ms | 174 ms |
-| Whole on the screen | 272 ms | 87 ms |
-| Far, at 5 times its size | 41 ms | 35 ms |
+| In memory, images not compressed | 13 MB, and 106 MB for all | 273 MB |
+| Ready to draw | 4.9 s | 2.3 s |
+| Picture of 960 by 540, filling the screen | 114 ms (472 ms without tiles) | 167 ms |
+| Whole on the screen | 87 ms (274 ms) | 82 ms |
+| Far, at 5 times its size | 34 ms (40 ms) | 31 ms |
+| Slowest picture after going suddenly from afar to fill the screen | 395 ms | 182 ms |
 | Largest change in one picture while coming nearer, against those around it | 1.25 times | 1.31 times |
 
+- Filling the screen, the wall takes 189 ms, and 463 ms without tiles; the trunk 131 ms and 291 ms; the
+  amphora 131 ms and 338 ms.
+- After that sudden move, the picture is as slow as without tiles or faster, and blurred at first: it is
+  whole after some 20 pictures, a third of a second.
+- Against the program in every pixel, tiles are as near to a picture with 16 times as many pixels, but up to a
+  quarter softer from very near.
 - The middles of triangles are under 0.8 mm from the true surface in half of the rock, and under 3.5 mm
   in 99%. With 71,000 triangles: 1.5 mm and 9 mm.
-- A pixel near the thing costs from 1,700 to 8,400 operations and from 7 to 56 reads of the noise. This is
-  the limit of the idea today: a thing that fills the screen costs more than one with images.
+- A texel of a tile costs from 1,700 to 8,400 operations and from 7 to 56 reads of the noise, but only once.
 - Three agents that had never seen the format, each with the guide of one format, made a trunk, an amphora
   and a wall. A judge that did not know which was which gave 6.3 of 10 to programs, 6.5 to drawings, 5.2 to
   lists of steps, and 8.8 to scans. Programs could say colours of parts, bricks that are missing and curved
   handles, which the others could not. `outline` and `tube` came from the drawings. It is a small test.
 
-Still to measure on real cards: milliseconds of each picture, and the time drivers take to compile
-these long shaders.
+Still to measure on real cards: milliseconds of each picture, those after a sudden move, and the time
+drivers take to compile these long shaders.
 
 ## What was known and what is not
 

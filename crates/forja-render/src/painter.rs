@@ -9,7 +9,7 @@ use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
 use crate::finish::{self, Finish, create_step};
-use crate::frame::view_projection;
+use crate::frame::{eye_of, view_projection};
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
 use crate::ink::Ink;
@@ -40,7 +40,7 @@ use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
 use crate::world::{Around, World};
-use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
+use crate::{Art, Frame, Item, RenderError, items, models, sprites, tiles, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// `screen.rs` also reads the bytes of a picture as they are.
@@ -498,6 +498,18 @@ impl Painter {
         let rooms = reflected.as_ref().map(|reflected| (&rooms[..], reflected));
         let size = (width, height);
         let full = (picture.width(), picture.height());
+        let eye = tiles::Eye {
+            sight: &Sight::new(matrix, height),
+            eye: eye_of(&camera),
+            // As `sharpness` in `model.wgsl`.
+            finer: if is_steady { resolution / 2.0 } else { resolution.sqrt() },
+            is_alone,
+            pixels: width.saturating_mul(height),
+        };
+        let gpu = (&self.device, &self.queue);
+        if self.models.update_tiles(gpu, encoder, &things.models, &eye) {
+            self.end_stage(encoder, "tiles");
+        }
         let mut joined = None;
         let last = past.map_or(matrix, |past| past.matrix);
         for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {

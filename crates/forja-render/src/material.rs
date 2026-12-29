@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 use crate::frame::to_bytes;
 use crate::mipmaps::Mipmaps;
 use crate::squeeze::Squeezer;
+use crate::tiles::Tiles;
 
 const TEXTURES_PER_MATERIAL: usize = 5;
 /// Sharpness of a floor seen from the side: samples along the direction it is squeezed in.
@@ -22,6 +23,9 @@ pub(crate) struct Materials {
     /// Takes its place in surfaces that need none.
     no_noises: wgpu::TextureView,
     noise_sampler: wgpu::Sampler,
+    /// They wait for the first program too, and these take their place.
+    tiles: OnceCell<Tiles>,
+    no_tiles: (wgpu::TextureView, wgpu::Buffer),
 }
 
 /// The textures of one model already in the graphics card, by place and by what they are.
@@ -54,7 +58,13 @@ impl Materials {
             view_dimension: wgpu::TextureViewDimension::D3,
             multisampled: false,
         };
-        entries.extend([entry(11, noise), entry(12, sampler)]);
+        let table = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let of_programs = [noise, sampler, image, image, sampler, table];
+        entries.extend((11..).zip(of_programs).map(|(at, ty)| entry(at, ty)));
         let descriptor =
             wgpu::BindGroupLayoutDescriptor { label: Some("material"), entries: &entries };
         Self {
@@ -62,6 +72,8 @@ impl Materials {
             mipmaps: Mipmaps::new(device),
             squeezer: OnceCell::new(),
             noises: OnceCell::new(),
+            tiles: OnceCell::new(),
+            no_tiles: no_tiles(device),
             no_noises: noise_texture(device, 1).create_view(&Default::default()),
             noise_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u: wgpu::AddressMode::Repeat,
@@ -93,17 +105,27 @@ impl Materials {
         })
     }
 
+    /// Where what the programs say is kept.
+    pub(crate) fn tiles(&self, device: &wgpu::Device) -> &Tiles {
+        self.tiles.get_or_init(|| Tiles::new(device, &self.layout))
+    }
+
+    pub(crate) fn tiles_there_are(&self) -> Option<&Tiles> {
+        self.tiles.get()
+    }
+
     pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
         &self.layout
     }
 
-    /// Uploads every material of `model`, in the order of its meshes.
+    /// Uploads every material of `model`, in the order of its meshes, each with the number that its
+    /// tiles have, or 0.
     pub(crate) fn upload(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: &Model,
-    ) -> Vec<wgpu::BindGroup> {
+    ) -> Vec<(wgpu::BindGroup, u32)> {
         let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
         let white = self.mipmaps.upload(device, queue, &white, false);
         let white = white.create_view(&Default::default());
@@ -130,7 +152,11 @@ impl Materials {
             }
         }
         let materials = model.meshes.iter().map(|mesh| &mesh.material);
-        materials.map(|material| self.bind((device, queue), material, &uploaded, &white)).collect()
+        let named = materials.map(|material| {
+            let name = material.made.as_ref().map_or(0, |_| self.tiles(device).name());
+            (self.bind((device, queue), (material, name), &uploaded, &white), name)
+        });
+        named.collect()
     }
 
     /// How a mesh without a material looks.
@@ -138,19 +164,19 @@ impl Materials {
         let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
         let white = self.mipmaps.upload(device, queue, &white, false);
         let white = white.create_view(&Default::default());
-        self.bind((device, queue), &Material::default(), &Uploaded::new(), &white)
+        self.bind((device, queue), (&Material::default(), 0), &Uploaded::new(), &white)
     }
 
     fn bind(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
-        material: &Material,
+        (material, name): (&Material, u32),
         uploaded: &Uploaded,
         white: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("material"),
-            contents: &numbers_of(material),
+            contents: &numbers_of(material, name),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let bound = material.textures().map(|(texture, content)| {
@@ -164,9 +190,16 @@ impl Materials {
             Some(_) => self.noises(device, queue),
             None => &self.no_noises,
         };
+        let (none, no_table) = &self.no_tiles;
+        let tiles = material.made.as_ref().map(|_| self.tiles(device));
+        let views = tiles.map_or([none; 2], |it| [&it.color_view, &it.look_view]);
         let noises = [
             wgpu::BindingResource::TextureView(noises),
             wgpu::BindingResource::Sampler(&self.noise_sampler),
+            wgpu::BindingResource::TextureView(views[0]),
+            wgpu::BindingResource::TextureView(views[1]),
+            wgpu::BindingResource::Sampler(tiles.map_or(&self.noise_sampler, |it| &it.sampler)),
+            tiles.map_or(no_table, |it| &it.table).as_entire_binding(),
         ];
         let resources = [numbers.as_entire_binding()].into_iter().chain(images).chain(noises);
         let entries: Vec<_> = (0..)
@@ -179,6 +212,27 @@ impl Materials {
             entries: &entries,
         })
     }
+}
+
+fn no_tiles(device: &wgpu::Device) -> (wgpu::TextureView, wgpu::Buffer) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("no tiles"),
+        texture_binding_view_dimension: None,
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let table = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("no tiles"),
+        size: 16,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    (texture.create_view(&Default::default()), table)
 }
 
 fn noise_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
@@ -196,7 +250,7 @@ fn noise_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
 }
 
 /// The numbers of the shader's `Material`.
-fn numbers_of(material: &Material) -> Vec<u8> {
+fn numbers_of(material: &Material, name: u32) -> Vec<u8> {
     let (cutoff, is_see_through) = match material.alpha {
         Alpha::Opaque => (0.0, false),
         Alpha::Mask(cutoff) => (cutoff, false),
@@ -206,7 +260,7 @@ fn numbers_of(material: &Material) -> Vec<u8> {
     let [r, g, b] = material.emissive;
     let as_number = |is_true| f32::from(u8::from(is_true));
     let surface = [material.metallic, material.roughness, relief, material.occlusion_strength];
-    let rules = [cutoff, as_number(is_see_through), as_number(material.unlit), 0.0];
+    let rules = [cutoff, as_number(is_see_through), as_number(material.unlit), name as f32];
     to_bytes(&[material.base_color, [r, g, b, 0.0], surface, rules].concat())
 }
 
