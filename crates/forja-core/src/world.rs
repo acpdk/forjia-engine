@@ -123,6 +123,10 @@ pub struct Body {
     pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
+    /// The drawn character with bones to draw instead of the shape. `animation` says what it does, and
+    /// [`World::bone`] where its bones are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
     /// The particles that come out of it. To start them, give them the tick of the world.
@@ -518,6 +522,7 @@ impl Default for Body {
             animation: None,
             expression: BTreeMap::new(),
             sprite: None,
+            puppet: None,
             map: None,
             emitter: None,
             label: None,
@@ -565,6 +570,7 @@ impl From<&Entity> for Body {
             animation: entity.animation.clone(),
             expression: entity.expression.clone(),
             sprite: entity.sprite.clone(),
+            puppet: entity.puppet.clone(),
             map: entity.map.clone(),
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
@@ -716,6 +722,7 @@ mod tests {
                 animation: None,
                 expression: BTreeMap::new(),
                 sprite: None,
+                puppet: None,
                 map: None,
                 emitter: None,
                 label: None,

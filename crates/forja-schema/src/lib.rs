@@ -19,6 +19,7 @@ mod movement;
 mod parse;
 mod physics;
 mod promises;
+mod puppets;
 mod scene;
 mod shape;
 mod sky;
@@ -62,6 +63,10 @@ pub use physics::{
     ScenePhysics, Space,
 };
 pub use promises::{Changes, MAX_PROMISES, Promise, Promises};
+pub use puppets::{
+    Actor, MAX_PART_BONES, MAX_PARTS, MAX_POSES, MAX_PUPPET_BONES, MAX_PUPPETS, Part, Pose, Puppet,
+    PuppetAnimation, PuppetBone, Way,
+};
 pub use scene::{
     Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_MODELS,
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,
