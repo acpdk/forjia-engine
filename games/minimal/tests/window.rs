@@ -65,6 +65,11 @@ fn a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal() {
     for time in ["between_ms", "draw_ms", "input_to_picture_ms"] {
         assert!(pictures[time]["middle"].as_f64().unwrap() > 0.0, "{time}: {answer}");
     }
+    let presses = &pictures["presses"];
+    assert!(presses["count"].as_u64().unwrap() > 0, "the key was pressed: {answer}");
+    let stages = ["to_read_ms", "to_drawing_ms", "to_picture_ms", "to_screen_ms"];
+    let stages = stages.map(|stage| presses[stage]["longest"].as_f64().unwrap());
+    assert!(stages.is_sorted() && stages[2] > 0.0, "{answer}");
     assert!(answer["data"]["rules_ms"]["longest"].as_f64().unwrap() > 0.0, "{answer}");
     let sound = &answer["data"]["sound"];
     assert_eq!(sound["output"]["buffer_frames"], 128, "{answer}");

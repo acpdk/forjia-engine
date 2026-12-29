@@ -26,6 +26,8 @@ mod state;
 mod surface;
 #[cfg(not(target_arch = "wasm32"))]
 mod threads;
+#[cfg(not(target_arch = "wasm32"))]
+mod time;
 mod touch;
 #[cfg(target_arch = "wasm32")]
 mod web;

@@ -13,8 +13,8 @@ use forja_core::{Game, controls_of};
 use forja_platform::ControlMap;
 use forja_render::Image;
 use forja_schema::{
-    Bindings, Diagnostic, InputLog, MAX_FILE_BYTES, SOUND_RATE, Scene, limit, parse_bindings,
-    parse_input_log, parse_scene, parse_sounds,
+    Bindings, Diagnostic, InputLog, MAX_FILE_BYTES, Promises, SOUND_RATE, Scene, limit,
+    parse_bindings, parse_input_log, parse_promises, parse_scene, parse_sounds,
 };
 use serde_json::Value;
 
@@ -39,6 +39,10 @@ pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scen
 pub(crate) fn read_inputs<G: Game>(path: &str) -> Result<InputLog, Envelope> {
     parse_input_log(&read_text(path)?, &controls_of::<G>())
         .map_err(|found| Envelope::bad_file(path, &found))
+}
+
+pub(crate) fn read_promises(path: &str) -> Result<Promises, Envelope> {
+    parse_promises(&read_text(path)?).map_err(|found| Envelope::bad_file(path, &found))
 }
 
 /// Reads bindings, and finds every control and every letter of `fonts` that they name.

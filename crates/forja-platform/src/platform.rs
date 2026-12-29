@@ -42,8 +42,12 @@ pub struct Platform {
     close_on_escape: bool,
     is_closing: bool,
     has_focus: bool,
+    /// When SDL knew of the oldest press that nobody asked for yet, by its own clock.
+    pressed_at: Option<u64>,
 }
 
+/// Frames that the speakers ask for each time unless somebody chooses: 2.7 ms.
+const BUFFER_FRAMES: u32 = 128;
 /// SDL's name for the screen system of each platform.
 const DRIVERS_WITH_WINDOWS: &[&str] = if cfg!(target_os = "windows") {
     &["windows"]
@@ -83,6 +87,7 @@ impl Platform {
             window: None,
             close_on_escape: false,
             is_closing: false,
+            pressed_at: None,
         };
         platform.poll();
         Ok(platform)
@@ -149,13 +154,13 @@ impl Platform {
         self.touch = touch;
     }
 
-    /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time if the system
-    /// allows it.
+    /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time, or 128,
+    /// if the system allows it.
     ///
     /// # Errors
     /// When the computer has no sound system.
-    pub fn speakers(&self, buffer_frames: u32) -> Result<Speakers, PlatformError> {
-        Speakers::find(&self.sdl, buffer_frames)
+    pub fn speakers(&self, buffer_frames: Option<u32>) -> Result<Speakers, PlatformError> {
+        Speakers::find(&self.sdl, buffer_frames.unwrap_or(BUFFER_FRAMES))
     }
 
     /// Width and height of the window in pixels, or 0 without one.
@@ -212,6 +217,12 @@ impl Platform {
         &mut self.controls
     }
 
+    /// How long ago the oldest key, button or finger was pressed of those since the last call.
+    pub fn take_press(&mut self) -> Option<Duration> {
+        let pressed_at = self.pressed_at.take()?;
+        Some(Duration::from_nanos(crate::time::nanoseconds().saturating_sub(pressed_at)))
+    }
+
     /// Makes the player feel `forces` on every device that can, until the next call. Without one
     /// a wheel stops by itself in half a second. They also stop while another window is in use.
     pub fn feel(&mut self, forces: &Forces) {
@@ -239,6 +250,9 @@ impl Platform {
     }
 
     fn handle(&mut self, event: Event) {
+        if is_press(&event) {
+            self.pressed_at.get_or_insert(event.get_timestamp());
+        }
         match event {
             Event::Window { win_event: WindowEvent::FocusLost, .. } => {
                 self.has_focus = false;
@@ -356,6 +370,18 @@ impl Platform {
         if let Some(control) = Control::mouse_button(number) {
             self.controls.press(KEYBOARD_AND_MOUSE, control, is_down);
         }
+    }
+}
+
+fn is_press(event: &Event) -> bool {
+    match event {
+        Event::KeyDown { repeat, .. } => !repeat,
+        Event::JoyHatMotion { state, .. } => *state != HatState::Centered,
+        Event::GamepadButtonDown { .. }
+        | Event::JoyButtonDown { .. }
+        | Event::MouseButtonDown { .. }
+        | Event::FingerDown { .. } => true,
+        _ => false,
     }
 }
 

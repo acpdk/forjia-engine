@@ -32,6 +32,9 @@ mod pace;
 #[cfg(target_arch = "wasm32")]
 mod page_capture;
 mod play;
+#[cfg(not(target_arch = "wasm32"))]
+mod pretend;
+mod promises;
 mod report;
 #[cfg(not(target_arch = "wasm32"))]
 mod resolution;
@@ -39,6 +42,8 @@ mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
 mod sound;
+#[cfg_attr(target_arch = "wasm32", path = "page_speaking.rs")]
+mod speaking;
 mod times;
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -78,7 +78,7 @@ web)
     # Needs Chrome, the `wasm-bindgen` program of the version in Cargo.lock and what `fast` needs.
     target=wasm32-unknown-unknown
     rustup target add "$target"
-    cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files \
+    cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files -p forja-station \
         --target "$target" --locked -- -D warnings
     python3 scripts/check_web.py target/pictures
     ;;
