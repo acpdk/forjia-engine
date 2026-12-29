@@ -414,6 +414,7 @@ name = "forja-assets"
 version = "0.1.0"
 dependencies = [
  "forja-files",
+ "forja-work",
  "glam 0.34.3",
  "gltf",
  "png",
@@ -488,6 +489,7 @@ name = "forja-pieces"
 version = "0.1.0"
 dependencies = [
  "forja-schema",
+ "forja-work",
  "glam 0.34.3",
  "rand_core",
  "rand_pcg",
@@ -534,6 +536,10 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
 ]
+
+[[package]]
+name = "forja-work"
+version = "0.1.0"
 
 [[package]]
 name = "futures-core"
