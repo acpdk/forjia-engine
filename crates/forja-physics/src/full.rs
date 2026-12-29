@@ -1,5 +1,8 @@
 //! 3D: every direction.
 
+#[path = "calm.rs"]
+#[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
+mod calm;
 #[path = "engine.rs"]
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod engine;
