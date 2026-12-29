@@ -15,13 +15,16 @@
 #![allow(clippy::disallowed_methods, reason = "nothing here goes back to the simulation")]
 
 mod bank;
+mod echo;
 mod far;
 mod limiter;
 mod loops;
 mod mixer;
 mod place;
+mod rooms;
 
 pub use bank::{MAX_SOUND_SECONDS, SoundBank};
 pub use far::{FarMixer, Orders, Station};
 pub use loops::MAX_LOOP_VOICES;
 pub use mixer::{CHANNELS, MAX_VOICES, Mixer, Voices, Volumes};
+pub use rooms::RoomBox;
