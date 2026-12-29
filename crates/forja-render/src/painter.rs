@@ -4,6 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use forja_schema::{Camera, Look};
 use glam::Mat4;
 
+use crate::adapt::Adapt;
 use crate::cloths::{self, Cloths};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
@@ -82,6 +83,7 @@ pub(crate) struct Painter {
     /// Made when a scene first asks for them.
     pub(crate) contact: OnceCell<Contact>,
     pub(crate) ink: OnceCell<Ink>,
+    adapt: Adapt,
     finish: Finish,
     pub(crate) letters: Letters,
     labels: Labels,
@@ -201,6 +203,7 @@ impl Painter {
         let hairs = Hairs::new(&device, &views);
         let sprites = Sprites::new(&device, &queue, &views);
         let particles = Particles::new(&device, &views);
+        let adapt = Adapt::new(&device);
         let finish = Finish::new(&device);
         let labels = Labels::new(&device, &views);
         let texts = Texts::new(&device, COLOR);
@@ -225,6 +228,7 @@ impl Painter {
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
             ink: OnceCell::new(),
+            adapt,
             finish,
             letters: Letters::default(),
             labels,
@@ -249,7 +253,7 @@ impl Painter {
         let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
-        self.steady.forget();
+        self.forget_last();
         let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(&self.device, &self.queue, art);
@@ -285,6 +289,12 @@ impl Painter {
         self.slots.forget();
     }
 
+    /// The next picture has nothing of those before.
+    fn forget_last(&self) {
+        self.steady.forget();
+        self.adapt.forget();
+    }
+
     /// The result of a picture, or the mistake in `watch`. After either error nobody knows what is
     /// in what is kept.
     pub(crate) fn end<T>(
@@ -295,7 +305,7 @@ impl Painter {
         let result = watch.end().and(result);
         if result.is_err() {
             self.forget_all();
-            self.steady.forget();
+            self.forget_last();
         }
         result
     }
@@ -365,7 +375,7 @@ impl Painter {
             let frame = Frame { look: Some(look), ..frame.clone() };
             self.draw_things(encoder, &frame, &hidden, true);
         }
-        self.steady.forget();
+        self.forget_last();
     }
 
     fn draw_texts(
@@ -500,10 +510,17 @@ impl Painter {
         }
         self.models.keep_broken(broken);
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
+        if is_alone {
+            self.adapt.forget();
+        }
+        let exposure = self.adapt.follow(&self.device, encoder, frame, light.0);
+        if exposure.is_some() {
+            self.end_stage(encoder, "auto exposure");
+        }
         self.finish.apply(
             &self.device,
             encoder,
-            frame.look.as_ref(),
+            (frame.look.as_ref(), exposure.as_ref()),
             (light.0, light.1, picture),
             (self.small_size.is_some(), is_steady),
         );
