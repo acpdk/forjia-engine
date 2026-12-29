@@ -537,6 +537,10 @@ impl World {
                     latest.unready |= 1 << level;
                 }
             }
+            // Until then it has the new light that comes straight with the old one that bounced.
+            if *job == Job::LightUp {
+                latest.unready |= 1 << level;
+            }
             if *job == Job::Bounce {
                 latest.unready &= !(1 << level);
             }

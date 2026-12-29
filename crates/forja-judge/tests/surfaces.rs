@@ -93,7 +93,7 @@ fn surfaces() {
         "alone" => {
             for what in what.split(',') {
                 let s = std::time::Instant::now();
-                let i = r.render(&at(&f, what, 0.5), w, h).unwrap();
+                let i = r.render(&at(&f, what, var("T", "0.5").parse().unwrap()), w, h).unwrap();
                 save(&format!("{tag}-{what}"), &i);
                 if let Ok(to) = std::env::var("DUMP") {
                     let all = r.surface_pieces();
