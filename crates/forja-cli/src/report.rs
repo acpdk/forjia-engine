@@ -89,7 +89,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let holes = world.smoke_holes();
     let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
     frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
-    for (name, body) in &world.bodies {
+    for (name, body) in world.bodies.iter() {
         let id = number_of(name);
         let item = Item {
             id,

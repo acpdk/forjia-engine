@@ -26,7 +26,7 @@ impl Game for Traveller {
         0
     }
     fn step(&self, world: &mut World<u32>, _: &Input<Self>) {
-        world.state = world.state.wrapping_mul(3).wrapping_add(world.random_u32());
+        *world.state = world.state.wrapping_mul(3).wrapping_add(world.random_u32());
         let now = world.tick();
         for (_, level) in self.0.iter().filter(|(tick, _)| *tick == now) {
             world.bodies.get_mut("hero").unwrap().set("health", 7);
@@ -85,7 +85,7 @@ fn a_level_starts_as_its_scene_says_and_the_state_goes_on() {
     let cloth = |world: &World<u32>| world.soft_thing("flag").unwrap().points.to_vec();
     let world = replay.world();
     assert_eq!((world.tick(), world.level()), (100, Some("cave")));
-    assert_eq!(world.state, stayed.world().state, "nothing else changed it");
+    assert_eq!(*world.state, *stayed.world().state, "nothing else changed it");
     assert_eq!(world.background, others["cave"].background);
     let hero = &world.bodies["hero"];
     assert_eq!((hero.position, hero.velocity), (Vec3::new(2.0, 3.0, 0.0), Vec3::ZERO));
@@ -199,5 +199,5 @@ fn what_enter_moves_touches_only_where_it_leaves_it() {
     assert_eq!(entered, None, "it happened to the level, not to the entity with its name");
     assert_eq!(replay.world().touching("hero"), ["way_back"]);
     replay.run_until(u64::MAX);
-    assert_eq!(replay.world().state, [("hero".to_string(), "way_back".to_string())]);
+    assert_eq!(*replay.world().state, [("hero".to_string(), "way_back".to_string())]);
 }

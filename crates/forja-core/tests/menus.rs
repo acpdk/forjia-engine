@@ -113,7 +113,7 @@ fn a_menu_is_played_from_the_inputs_and_tells_the_rules_what_was_chosen() {
     // The menu lasted 30 ticks, so what came at 41 is the tick 11 of the game. The jump that chose
     // is not one of the player until it is released.
     assert_eq!((world.ticks_played(), world.tick()), (80, 50));
-    assert_eq!(world.state, (vec![25], vec![(11, "again".to_string())]));
+    assert_eq!(*world.state, (vec![25], vec![(11, "again".to_string())]));
     assert_eq!(first_divergence(&Pausing, &scene, &inputs).unwrap(), None);
 
     let still = log(50, &[]);
@@ -198,7 +198,7 @@ impl<const HAS_CONTROLS: bool> Game for Opener<HAS_CONTROLS> {
         0
     }
     fn step(&self, world: &mut World<u32>, input: &Input<Self>) {
-        world.state += u32::from(input.is_held(()));
+        *world.state += u32::from(input.is_held(()));
         if world.tick() == 0 {
             world.open_menu("pause");
             self.0(world);
@@ -219,7 +219,7 @@ fn a_menu_opened_while_leaving_the_level_stops_nothing() {
     let mut replay = Replay::new(&game, levels, &inputs);
     replay.run_until(u64::MAX);
     let world = replay.world();
-    assert_eq!((world.open_menu_entry(), world.tick(), world.state), (None, 9, 9));
+    assert_eq!((world.open_menu_entry(), world.tick(), *world.state), (None, 9, 9));
 }
 
 #[test]

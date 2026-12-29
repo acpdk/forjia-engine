@@ -450,17 +450,17 @@ mod tests {
 
     #[test]
     fn finds_the_tick_where_hidden_state_leaks_in() {
-        let pure = Leaky::with_rule(|_, world| world.state = world.random_u32() as f32);
+        let pure = Leaky::with_rule(|_, world| *world.state = world.random_u32() as f32);
         assert_eq!(divergence(&pure), None);
-        let state = Leaky::with_rule(|kept, world| world.state = count(kept) as f32);
+        let state = Leaky::with_rule(|kept, world| *world.state = count(kept) as f32);
         assert_eq!(divergence(&state), Some(1));
         let high_score = Leaky::with_rule(|kept, world| {
             kept.set(kept.get().max(world.random_u32()));
-            world.state = kept.get() as f32;
+            *world.state = kept.get() as f32;
         });
         assert_eq!(divergence(&high_score), Some(1));
         let not_finite = Leaky::with_rule(|kept, world| {
-            world.state = if count(kept) < 50 { f32::NAN } else { f32::INFINITY };
+            *world.state = if count(kept) < 50 { f32::NAN } else { f32::INFINITY };
         });
         assert_eq!(divergence(&not_finite), Some(1));
         let event = Leaky::with_rule(|kept, world| world.emit("counted", &count(kept).to_string()));
@@ -501,7 +501,7 @@ mod tests {
 
     #[test]
     fn stops_at_the_end_of_the_log_and_depends_on_the_seed() {
-        let game = Leaky::with_rule(|_, world| world.state = world.random_u32() as f32);
+        let game = Leaky::with_rule(|_, world| *world.state = world.random_u32() as f32);
         let log = log(3);
         let play = |seed| {
             let scene = scene(seed);
@@ -531,7 +531,7 @@ mod tests {
             }
             fn step(&self, world: &mut World<Vec<(u64, f32)>>, input: &Input<Self>) {
                 if input.is_held(()) {
-                    world.state.push((world.tick(), input.axis(())));
+                    { let tick = world.tick(); world.state.push((tick, input.axis(()))); }
                 }
             }
             fn status(&self, _: &World<Vec<(u64, f32)>>) -> Status {
@@ -550,7 +550,7 @@ mod tests {
         let mut simulation = Replay::new(&Recorder, &scene, &log);
         simulation.run_until(u64::MAX);
         assert_eq!(
-            simulation.world().state,
+            *simulation.world().state,
             [(0, 0.5), (1, 0.5), (5, -1.0), (6, 0.0), (7, 0.0), (19, 1.0)]
         );
     }
