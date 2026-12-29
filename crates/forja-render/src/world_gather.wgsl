@@ -6,6 +6,8 @@ struct Lit {
     back: u32,
     front_once: u32,
     back_once: u32,
+    front_again: u32,
+    back_again: u32,
 }
 @group(1) @binding(3) var<storage, read> lit: array<Lit>;
 @group(1) @binding(4) var written: texture_storage_2d<rgba16float, write>;
@@ -95,8 +97,9 @@ fn light_from(cell: i32, toward: vec3f) -> vec3f {
     }
     let surface = lit[cell];
     let is_back = dot(unpack4x8snorm(surface.normal).xyz, toward) > 0;
-    if box.z == 0 && cell / CELLS_OF_LEVEL == i32(box.x) {
-        return unpack_light(select(surface.front_once, surface.back_once, is_back));
+    if box.z != 1 && cell / CELLS_OF_LEVEL == i32(box.x) {
+        if box.z == 0 { return unpack_light(select(surface.front_once, surface.back_once, is_back)); }
+        return unpack_light(select(surface.front_again, surface.back_again, is_back));
     }
     return unpack_light(select(surface.front, surface.back, is_back));
 }
@@ -112,6 +115,10 @@ var<workgroup> any_moved: u32;
 // For 128 rays and then for 32: the first, the second, and 16 rays with their weights.
 @group(1) @binding(7) var<storage, read> mixing: array<u32>;
 const THIN = 16;
+// Most of the light that a bounce may give back of the one before.
+const MOST_BACK = 0.7;
+var<workgroup> first_light: array<vec3f, 64>;
+var<workgroup> back: vec3f;
 var<workgroup> parts: array<vec3f, 64>;
 var<workgroup> mixed: array<vec3f, THIN>;
 var<workgroup> differs: atomic<u32>;
@@ -147,6 +154,10 @@ fn gather(
             atomicStore(&memory[M_PLACE + own], u32(place + 1) | u32(rays) << 8);
         }
         if recall(M_SKY) != 0 { atomicStore(&is_new, 1u); }
+        let stamp = recall(M_STAMP);
+        if box.z == 1 && (recall(M_PROBE_NEW + own) == stamp || recall(M_PROBE_AGAIN + own) == stamp) {
+            atomicStore(&is_new, 1u);
+        }
         if is_whole != 0 { atomicStore(&is_new, 1u); atomicStore(&is_moved, 1u); atomicStore(&differs, 1u); }
         let seen_new = recall(M_SEEN_NEW + own);
         if !is_first && seen_new / 2 == recall(M_STAMP) {
@@ -178,7 +189,8 @@ fn gather(
             }
             let cell = select(i32(word >> 12), -1, (word >> 12) == NOTHING);
             if cell >= 0 {
-                let mask = select(M_BIT, M_BIT_ONCE, is_first && cell / CELLS_OF_LEVEL == level);
+                let is_own = cell / CELLS_OF_LEVEL == level;
+                let mask = select(select(M_BIT, M_BIT_AGAIN, is_own && box.z == 2), M_BIT_ONCE, is_own && is_first);
                 if is_marked(mask, cell) { atomicStore(&is_new, 1u); }
             }
             rays[ray] = toward;
@@ -213,6 +225,25 @@ fn gather(
     for (var number = 0; number < THIN; number++) {
         light += mixed[number] * bitcast<f32>(mixing[table + lane * THIN + number]);
     }
+    if box.z == 1 {
+        // After some bounces each one gives back the same part of the one before, so the last two say what
+        // all those that follow add.
+        let one = unpack_light(recall(M_ONCE + own * 128 + lane));
+        let two = unpack_light(recall(M_AGAIN + own * 64 + lane));
+        parts[index] = light - two;
+        first_light[index] = two - one;
+        workgroupBarrier();
+        if lane == 0 {
+            var before = vec3f(0);
+            var last = vec3f(0);
+            for (var pixel = 0; pixel < 64; pixel++) {
+                before += first_light[pixel];
+                last += parts[pixel];
+            }
+            back = clamp(last / max(before, vec3f(1e-6)), vec3f(0), vec3f(MOST_BACK));
+        }
+        light = two + (light - two) / (1 - workgroupUniformLoad(&back));
+    }
     var seen = vec2f(0);
     if has_moved && place >= 0 {
         for (var number = 0; number < 16; number++) {
@@ -239,6 +270,16 @@ fn gather(
             atomicStore(&memory[M_PROBE_NEW + own], recall(M_STAMP));
             count_new();
         }
+    }
+    if box.z == 2 {
+        let at = M_AGAIN + own * 64 + i32(index);
+        let packed = pack_light(known.rgb);
+        // The one before says whether it sees things from another place.
+        if !is_close(packed, recall(at)) || recall(M_PROBE_NEW + own) == recall(M_STAMP) { atomicStore(&differs, 1u); }
+        workgroupBarrier();
+        if atomicLoad(&differs) == 0 { return; }
+        atomicStore(&memory[at], packed);
+        if index == 0 { atomicStore(&memory[M_PROBE_AGAIN + own], recall(M_STAMP)); }
     }
     textureStore(written, probe_square(probe, level, 0) + corner, known);
     // How far things are does not change with the light.

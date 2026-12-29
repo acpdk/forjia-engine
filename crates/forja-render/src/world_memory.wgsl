@@ -18,6 +18,11 @@ const M_SKY = 189;
 const M_BOX = 256;
 const MOST_BOXES = 128;
 const M_GROUP = 3118336;
+// The light of each probe after two bounces, the cells whose light changed with one, and which probes
+// changed with two.
+const M_AGAIN = 3118976;
+const M_BIT_AGAIN = 3774336;
+const M_PROBE_AGAIN = 3794816;
 // One bit for each cell whose light changed: straight from the lamps, and with what bounced.
 const M_BIT_ONCE = 5376;
 const M_BIT = 25856;

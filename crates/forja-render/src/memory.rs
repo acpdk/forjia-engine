@@ -10,7 +10,7 @@ use crate::world::{LEVELS, Level};
 use crate::{Frame, PlacedLamp};
 
 /// As in `world_memory.wgsl`.
-const WORDS: u64 = 3_118_976;
+const WORDS: u64 = 3_805_056;
 const GROUPS: u64 = 3_118_336;
 const IN_GROUP: usize = 8;
 const MOST_BOXES: usize = 128;
@@ -24,6 +24,8 @@ pub(crate) struct Memory {
     pub(crate) mixing: wgpu::Buffer,
     /// The light after it bounced once.
     pub(crate) once: wgpu::TextureView,
+    /// And after twice.
+    pub(crate) again: wgpu::TextureView,
     close: f32,
     margin: f32,
     stamp: u32,
@@ -42,7 +44,7 @@ struct Slot {
 pub(crate) type Blocks = [[bool; 256]; LEVELS];
 
 impl Memory {
-    pub(crate) fn new(device: &wgpu::Device, once: wgpu::TextureView) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, [once, again]: [wgpu::TextureView; 2]) -> Self {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("memory"),
             size: WORDS * 4,
@@ -63,7 +65,19 @@ impl Memory {
         let margin =
             std::env::var("FORJA_MARGIN").ok().and_then(|it| it.parse().ok()).unwrap_or(5.0);
         let (slots, lamps) = Default::default();
-        Self { buffer, mixing, once, close, margin, stamp: 0, slots, levels: None, lamps, sky: 0 }
+        Self {
+            buffer,
+            mixing,
+            once,
+            again,
+            close,
+            margin,
+            stamp: 0,
+            slots,
+            levels: None,
+            lamps,
+            sky: 0,
+        }
     }
 
     /// Everything is new.

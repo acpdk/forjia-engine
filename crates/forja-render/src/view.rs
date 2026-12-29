@@ -556,8 +556,8 @@ impl Views {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         WorldView { numbers, lamps }: WorldView,
-        worlds: [&Around; 2],
-    ) -> [wgpu::BindGroup; 2] {
+        worlds: [&Around; 3],
+    ) -> [wgpu::BindGroup; 3] {
         let lights = Lights::new(device, queue, &lamps, &[]);
         worlds.map(|world| {
             self.bind(device, &numbers, &Textures { world, ..self.nothing() }, &lights)

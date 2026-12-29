@@ -64,6 +64,8 @@ fn scene(has_models: bool) -> Frame {
     }
     f.sky = Some(Sky { top: [0.3, 0.4, 0.6], horizon: [0.5; 3], ground: [0.2; 3] });
     f.sun.color = [3.; 3];
+    // Their maps would hide what the light takes.
+    f.sun.shadows = std::env::var("IMAGE").is_ok();
     f.sun.direction = [0.3, 1., 0.8];
     f.look = Some(Look { bounced_light: true, contact_shade: false, ..Look::default() });
     f.tick_seconds = 1. / 60.;
