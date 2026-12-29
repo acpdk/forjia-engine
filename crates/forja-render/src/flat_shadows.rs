@@ -16,6 +16,7 @@ use crate::frame::to_bytes;
 use crate::grid::Grid;
 use crate::lamps::{MAX_LAMPS, reach_from};
 use crate::outlines::{Outline, Outlines};
+use crate::paints::casts_shadow;
 use crate::{Art, Frame, Item, PlacedLamp};
 
 /// Sides of the square that the light of a lamp is cut in.
@@ -162,7 +163,7 @@ impl FlatShadows {
         for (number, placed) in (1_u32..).zip(&frame.sprites) {
             let half = Vec3::from(placed.item.size).xy().length() / 2.0;
             let away = Vec3::from(placed.item.position).xy().distance(light);
-            if !placed.blocks_light || away > lamp.reach + half {
+            if !placed.blocks_light || !casts_shadow(&placed.paint) || away > lamp.reach + half {
                 continue;
             }
             let sprite = &placed.sprite;
@@ -177,7 +178,8 @@ impl FlatShadows {
         }
         let first = number_of_map(frame, 0);
         for (number, placed) in (first..).zip(&frame.maps) {
-            let map = self.maps.get(&placed.map).filter(|_| placed.blocks_light);
+            let is_there = placed.blocks_light && casts_shadow(&placed.paint);
+            let map = self.maps.get(&placed.map).filter(|_| is_there);
             let Some((map, outlines)) = map.and_then(|it| Some((it, self.sheets.get(&it.sheet)?)))
             else {
                 continue;

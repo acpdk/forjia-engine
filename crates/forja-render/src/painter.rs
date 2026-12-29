@@ -22,6 +22,7 @@ use crate::letters::Letters;
 use crate::mirrors::{Mirrors, Surfaces};
 use crate::mistakes::Watch;
 use crate::models::Models;
+use crate::order::{Order, Part};
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
@@ -142,6 +143,12 @@ impl Things<'_> {
             || self.sprites.moves.is_some()
             || self.cloths.have_moved()
             || self.hairs.have_moved()
+    }
+
+    /// When everything that is mixed with what is behind it is drawn.
+    fn order(&self, sight: &Sight) -> Order {
+        let is_seen = |index| self.sprites.is_seen(index, sight);
+        Order::new(&self.sprites.turns, is_seen, &self.labels.turns, &self.particles.turns)
     }
 
     /// How much work is all that is still in a map.
@@ -641,8 +648,19 @@ impl Painter {
             || !things.particles.is_empty()
             || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
-        let mut pass =
-            self.draw_lit(encoder, frame, things, targets, lit, (keeps_depth, Some(from)));
+        let order = things.order(&sight);
+        // What is out of layer 0 goes behind or over everything, so no depth hides it.
+        let is_layered = !order.behind.is_empty() || !order.front.is_empty();
+        let no_depth = is_layered.then(|| self.draw_no_depth(encoder, eye_size));
+        let stage = Stage::of_picture(frame);
+        let is_begun = !order.behind.is_empty();
+        if let Some(no_depth) = no_depth.as_ref().filter(|_| is_begun) {
+            let mut pass =
+                self.begin_picture(encoder, frame, (targets.0, no_depth, &views.picture));
+            self.draw_parts(&mut pass, stage, things, (&order.behind, no_depth));
+        }
+        let extras = (keeps_depth, Some(from), is_begun);
+        let mut pass = self.draw_lit(encoder, frame, things, targets, lit, extras);
         if goes_on {
             drop(pass);
             self.end_stage(encoder, "things");
@@ -669,21 +687,72 @@ impl Painter {
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
-        let stage = Stage::of_picture(frame);
-        let (labels, particles) = (&things.labels, &things.particles);
-        let [far_labels, near_labels] = labels.around_smoke();
-        let [far_particles, near_particles] = particles.around_smoke();
-        self.labels.draw(&mut pass, stage, (labels, far_labels));
-        self.particles.draw(&self.device, &mut pass, (particles, far_particles), &depth);
-        self.smoke.draw(&self.device, &mut pass, &things.smoke, &depth);
-        self.labels.draw(&mut pass, stage, (labels, near_labels));
-        self.particles.draw(&self.device, &mut pass, (particles, near_particles), &depth);
+        self.draw_parts(&mut pass, stage, things, (&order.among, &depth));
+        if let Some(no_depth) = no_depth.as_ref().filter(|_| !order.front.is_empty()) {
+            drop(pass);
+            pass = begin_again(encoder, light, no_depth);
+            pass.set_bind_group(0, &views.picture, &[]);
+            self.draw_parts(&mut pass, stage, things, (&order.front, no_depth));
+        }
         drop(pass);
         // Without what goes over the others, the same pass draws both.
         self.end_stage(encoder, if goes_on { "smoke, particles and labels" } else { "things" });
         let moves =
             things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
         (depth, moves)
+    }
+
+    /// Draws what is mixed with what is behind, in its order. `depth` is that of the pass.
+    fn draw_parts(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        things: &Things<'_>,
+        (parts, depth): (&[Part], &wgpu::TextureView),
+    ) {
+        for part in parts {
+            match part {
+                Part::Images(some) => {
+                    self.sprites.draw_painted(pass, stage, (&things.sprites, some.clone()));
+                }
+                Part::Labels(some) => self.labels.draw(pass, stage, (&things.labels, some.clone())),
+                Part::Particles(some) => {
+                    let some = (&things.particles, some.clone());
+                    self.particles.draw(&self.device, pass, some, depth);
+                }
+                Part::Smoke => self.smoke.draw(&self.device, pass, &things.smoke, depth),
+            }
+        }
+    }
+
+    /// The depth of a picture with nothing in it.
+    fn draw_no_depth(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        (width, height): (u32, u32),
+    ) -> wgpu::TextureView {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth = self.create_texture(DEPTH, usage, &[], width, height);
+        let depth = depth.create_view(&Default::default());
+        drop(begin_maps(encoder, &depth, wgpu::LoadOp::Clear(1.0)));
+        depth
+    }
+
+    /// Draws the background, before what goes behind everything.
+    fn begin_picture<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        frame: &Frame,
+        (light, no_depth, view): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::BindGroup),
+    ) -> wgpu::RenderPass<'a> {
+        let [r, g, b] = frame.background.map(f64::from);
+        let load = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
+        let mut pass = begin_over(encoder, light, no_depth, load);
+        pass.set_bind_group(0, view, &[]);
+        if has_sky(frame, false) {
+            self.sky.draw(&mut pass, false);
+        }
+        pass
     }
 
     /// Writes how each pixel shines. `depth` has everything.
@@ -763,7 +832,7 @@ impl Painter {
 
     /// Draws everything but letters and particles with its light, on the sky. With a second target, as the
     /// middle of a room sees it. With `keeps_depth` the depth can be read later. With an `eye` the
-    /// graphics card may choose what to draw.
+    /// graphics card may choose what to draw. With `is_begun` the light has already what is behind.
     fn draw_lit(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -771,23 +840,21 @@ impl Painter {
         things: &Things<'_>,
         (light, share, depth): (&wgpu::TextureView, Option<&wgpu::TextureView>, &wgpu::TextureView),
         (view, sight): (&wgpu::BindGroup, &Sight),
-        (keeps_depth, eye): (bool, Option<cull::Eye<'_>>),
+        (keeps_depth, eye, is_begun): (bool, Option<cull::Eye<'_>>, bool),
     ) -> wgpu::RenderPass<'static> {
         let [r, g, b] = frame.background.map(f64::from);
-        let target = |view, color| {
+        let target = |view, load| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(color),
-                    store: wgpu::StoreOp::Store,
-                },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })
         };
         let chosen = self.choose(encoder, things, eye);
-        let mut targets = vec![target(light, wgpu::Color { r, g, b, a: 1.0 })];
-        targets.extend(share.map(|share| target(share, wgpu::Color::BLACK)));
+        let behind = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
+        let mut targets = vec![target(light, if is_begun { wgpu::LoadOp::Load } else { behind })];
+        targets.extend(share.map(|share| target(share, wgpu::LoadOp::Clear(wgpu::Color::BLACK))));
         let is_room = share.is_some();
         let store = if keeps_depth || chosen.is_some() {
             wgpu::StoreOp::Store
@@ -807,8 +874,7 @@ impl Painter {
             })
             .forget_lifetime();
         pass.set_bind_group(0, view, &[]);
-        let is_covered = !is_room && frame.fog.as_ref().is_some_and(|fog| fog.lit);
-        if frame.sky.is_some() || is_covered {
+        if !is_begun && has_sky(frame, is_room) {
             self.sky.draw(&mut pass, is_room);
         }
         let stage = if is_room { Stage::Room } else { Stage::of_picture(frame) };
@@ -907,7 +973,7 @@ impl Painter {
             let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
             let mut pass =
-                self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None));
+                self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None, false));
             self.labels.draw(&mut pass, Stage::Room, (&things.labels, things.labels.all()));
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
@@ -1171,6 +1237,12 @@ struct Chosen<'a> {
     eye: cull::Eye<'a>,
 }
 
+/// Whether something is seen behind all things, besides one colour.
+fn has_sky(frame: &Frame, is_room: bool) -> bool {
+    let is_covered = !is_room && frame.fog.as_ref().is_some_and(|fog| fog.lit);
+    frame.sky.is_some() || is_covered
+}
+
 /// Goes on drawing over what `light` and `depth` have. The pass has to end before anything else is
 /// written down in `encoder`.
 fn go_on(
@@ -1217,13 +1289,22 @@ fn begin_again<'a>(
     light: &wgpu::TextureView,
     depth: &wgpu::TextureView,
 ) -> wgpu::RenderPass<'a> {
+    begin_over(encoder, light, depth, wgpu::LoadOp::Load)
+}
+
+fn begin_over<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    light: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("particles"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: light,
             depth_slice: None,
             resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth,

@@ -99,6 +99,22 @@ fn the_nearest_particle_is_on_top_and_solid_things_hide_them() {
     }
 }
 
+#[test]
+fn the_highest_layer_is_on_top_of_what_is_nearer() {
+    let effects = [("red", puff([1.0, 0.0, 0.0], false)), ("blue", puff([0.0, 0.0, 1.0], false))];
+    let mut frame = frame(&[("red", -1.0), ("blue", 0.0)]);
+    frame.effects[0].layer = 1;
+    let red = draw(&effects, &frame).unwrap()[0];
+    assert!(red[0] > 250 && red[2] < 30, "{red:?}");
+    frame.items = vec![Item { size: [9.0, 9.0, 0.1], color: [0.0; 3], ..item(2.0) }];
+    assert!(draw(&effects, &frame).unwrap()[0][0] > 250, "over what is solid");
+    frame.effects[0].layer = -1;
+    assert_eq!(draw(&effects, &frame).unwrap()[0], [0; 3], "behind what is solid");
+    frame.items.clear();
+    let blue = draw(&effects, &frame).unwrap()[0];
+    assert!(blue[2] > 250 && blue[0] < 30, "{blue:?}");
+}
+
 /// The picture of one effect in the middle.
 fn picture(effect: Effect, change: impl Fn(&mut Frame)) -> Vec<[u8; 3]> {
     let mut frame = frame(&[("a", 0.0)]);

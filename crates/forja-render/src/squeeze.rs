@@ -142,7 +142,7 @@ mod tests {
     use forja_assets::Texture;
 
     use super::*;
-    use crate::mipmaps::Mipmaps;
+    use crate::mipmaps::{Kind, Mipmaps};
     use crate::turns::Turn;
 
     /// The driver of the tests reads compressed textures; `None` on a device that does not.
@@ -255,7 +255,7 @@ mod tests {
         let Some((_turn, device, queue)) = open() else { return };
         let squeezer = Squeezer::new(&device).unwrap();
         // Its last copies are narrower than a block.
-        let whole = Mipmaps::new(&device).upload(&device, &queue, &bark(512, 128), false);
+        let whole = Mipmaps::new(&device).upload(&device, &queue, &bark(512, 128), Kind::Data);
         let squeezed = squeezer.squeeze(&device, &queue, &whole, Content::Numbers).unwrap();
         assert_eq!(squeezed.mip_level_count(), 10);
         for level in 0..10 {
@@ -271,7 +271,7 @@ mod tests {
         let squeezer = Squeezer::new(&device).unwrap();
         let mipmaps = Mipmaps::new(&device);
         for (width, height, is_squeezed) in [(256, 256, false), (514, 512, false), (4, 512, true)] {
-            let whole = mipmaps.upload(&device, &queue, &bark(width, height), true);
+            let whole = mipmaps.upload(&device, &queue, &bark(width, height), Kind::Color);
             let squeezed = squeezer.squeeze(&device, &queue, &whole, Content::Color);
             assert_eq!(squeezed.is_some(), is_squeezed, "{width} x {height}");
         }
@@ -286,7 +286,7 @@ mod tests {
             |y: u32| if y.is_multiple_of(2) { [230, 128, 204, 255] } else { [92, 128, 250, 255] };
         let rgba = (0..512).flat_map(|y| (0..512).flat_map(move |_| row(y))).collect();
         let relief = Texture { width: 512, height: 512, rgba };
-        let whole = Mipmaps::new(&device).upload(&device, &queue, &relief, false);
+        let whole = Mipmaps::new(&device).upload(&device, &queue, &relief, Kind::Data);
         let squeezer = Squeezer::new(&device).unwrap();
         let squeezed = squeezer.squeeze(&device, &queue, &whole, Content::Relief).unwrap();
         let near = read(&device, &queue, &squeezed, 0);

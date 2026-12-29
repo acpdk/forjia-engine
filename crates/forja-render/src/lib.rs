@@ -37,8 +37,10 @@ mod mipmaps;
 mod mirrors;
 mod mistakes;
 mod models;
+mod order;
 mod outlines;
 mod painter;
+mod paints;
 mod palette;
 mod particles;
 mod past;
@@ -54,6 +56,7 @@ mod sight;
 mod sky;
 mod slots;
 mod smoke;
+mod sprite_sheets;
 mod sprites;
 mod squeeze;
 #[cfg_attr(

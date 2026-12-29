@@ -27,7 +27,7 @@ pub struct Lamp {
     /// Whether the entities with `blocks_light` stop its light, for a level seen from one side or
     /// from above along z: their shadow goes away from the lamp across x and y, whatever the z of
     /// each thing. It needs no `shadows`, which is for the depth of a 3D level and costs more. The
-    /// shadow is seen on what receives light: shapes, models, and sheets with `relief`.
+    /// shadow is seen on what receives light: shapes, models, and sheets with `relief` or `lit`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flat_shadows: bool,
     /// Width in metres of what gives the light, for `flat_shadows`. 0 gives sharp edges, as pixel art
