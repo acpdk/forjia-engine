@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, Renderer};
-use forja_schema::{Camera, Lamp, Look, Projection, Shape, Sky, Sun};
+use forja_schema::{Camera, Fog, Lamp, Look, Projection, Shape, Sky, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 64;
@@ -106,6 +106,24 @@ fn the_ground_in_the_sun_lights_a_wall_with_its_colour() {
     let image = draw(&frame);
     let [red, green, _] = color(&image, 0.5, 0.45);
     assert!(red > 60.0 && green < red * 0.6, "{red} {green}");
+}
+
+/// Fog reads the probes that light no surface, which send fewer rays, and those beside one inside a
+/// thing.
+#[test]
+fn the_air_is_lit_evenly_far_from_things_and_near_them() {
+    let mut frame = frame(Vec3::new(0.0, 3.0, 14.0), Vec3::new(0.0, 5.0, 0.0), house(0.3));
+    let cube = |index: f32| {
+        let place =
+            Vec3::new(index * 1.7 - 7.0, 5.0 + (index * 2.3) % 4.0, 3.0 + index * 1.3 % 5.0);
+        thing(place, Vec3::splat(0.1 + 0.1 * index), [0.5; 3])
+    };
+    frame.items.extend((0..9_u8).map(|index| cube(index.into())));
+    frame.sky = Some(EVEN);
+    frame.fog = Some(Fog { visibility: 10.0, color: None, height: None, lit: true });
+    let image = draw(&frame);
+    let reds = [0.1, 0.3, 0.5, 0.7, 0.9].map(|right| color(&image, right, 0.05)[0]);
+    assert!(reds.iter().all(|red| (red - 168.0).abs() < 8.0), "{reds:?}");
 }
 
 #[test]
