@@ -556,7 +556,10 @@ impl Painter {
         let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
         let shapes = shapes.iter().copied().chain(frame.boxes_of_pieces());
         let shapes = shapes.map(|item| Thing::of_shape(&item));
-        let things = shapes.chain(self.models.things(frame)).collect();
+        let things: Vec<Thing> = shapes.chain(self.models.things(frame)).collect();
+        self.surfaces
+            .get_or_init(|| Surfaces2::new(&self.device, &self.views))
+            .see(&things, is_alone);
         let things = (things, self.models.fields(&self.device));
         Some(world.light(
             (&self.device, &self.queue),

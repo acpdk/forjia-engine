@@ -79,8 +79,13 @@ struct Ask {
     endless: u32,
     // Goes up while anything that gives or stops light changes.
     change: u32,
-    space: vec3u,
+    // How many boxes of `moving`.
+    movers: u32,
+    space: vec2u,
     moved: array<vec4f, 64>,
+    // Things that moved a moment ago. The memory is of places, so they have none and get the light of
+    // the probes.
+    moving: array<vec4f, 256>,
 }
 @group(1) @binding(6) var<uniform> ask: Ask;
 @group(1) @binding(7) var depths: texture_depth_2d;
@@ -158,6 +163,14 @@ fn normal_of(place: vec3f, seen: vec3f, near: f32) -> vec3f {
     return normal;
 }
 
+fn is_moving(place: vec3f) -> bool {
+    var is_in = false;
+    for (var index = 0u; index < ask.movers; index++) {
+        is_in |= all(place > ask.moving[index * 2].xyz) && all(place < ask.moving[index * 2 + 1].xyz);
+    }
+    return is_in;
+}
+
 fn spot_at(pixel: vec2i) -> Spot {
     let middle = seen_at(pixel);
     let across = step_along(pixel, vec2i(1, 0), middle.xyz);
@@ -212,7 +225,7 @@ fn want(@builtin(global_invocation_id) id: vec3u) {
     }
     if any(pixel >= vec2i(textureDimensions(depths))) { return; }
     let spot = spot_at(pixel);
-    if spot.away > FAR * 0.9 { return; }
+    if spot.away > FAR * 0.9 || is_moving(spot.place) { return; }
     let side = side_for(spot.away);
     // Those that `show` joins, not only the one that has the place.
     let at = spot.place / side - 0.5;
@@ -689,7 +702,7 @@ fn show(@builtin(global_invocation_id) id: vec3u) {
     // What has no memory yet has the light of the probes.
     let known = saturate(sum.a * 20);
     // The others get it from the probes.
-    textureStore(written, pixel, vec4f(light, select(-1000.0, spot.away, known >= 1)));
+    textureStore(written, pixel, vec4f(light, select(-1000.0, spot.away, known >= 1 && !is_moving(spot.place))));
 }
 
 // To compare: every pixel sends 1024 rays through the same cells, with nothing kept.

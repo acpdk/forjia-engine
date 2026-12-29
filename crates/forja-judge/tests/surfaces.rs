@@ -66,6 +66,17 @@ fn at(f: &Frame, what: &str, t: f32) -> Frame {
             g.camera.position[2] += t * 5.;
             g.camera.target[2] += t * 5.;
         }
+        // Forty statues and chests of thousands of triangles.
+        "models" | "modelcube" => {
+            for i in 0..40 {
+                let (k, a) = (i as f32, i as f32 * 2.4);
+                let r = 1. + k * 0.11;
+                let model = ["bust", "chest", "barrel"][i % 3];
+                let item = Item { size: [1.; 3], ..b([a.cos() * r, 0., a.sin() * r - 0.5], [1.; 3], [1.; 3]) };
+                g.models.push(PlacedModel { model: model.into(), animation: None, expression: Default::default(), item });
+            }
+            if what == "modelcube" { g.items.push(b([-1.5 + t, 0.4, 1.8], [0.5; 3], [0.8, 0.2, 0.2])); }
+        }
         "sun" => g.sun.direction[0] += t * 0.5,
         "lamp" => g.lamps.push(PlacedLamp {
             lamp: Lamp { color: [12., 5., 2.], reach: 8., shadows: true },
@@ -88,7 +99,17 @@ fn surfaces() {
     let (what, tag) = (var("WHAT", "none"), var("TAG", "x"));
     let (w, h) = (var("W", "640").parse().unwrap(), var("H", "360").parse().unwrap());
     let f = scene();
-    let r = Renderer::new().unwrap();
+    let mut r = Renderer::new().unwrap();
+    let mut models: std::collections::BTreeMap<String, forja_assets::Model> = Default::default();
+    if what.contains("model") {
+        let folder = "/mnt/project-files/graficos/referencia/glb/";
+        for (name, file) in [("bust", "marble_bust_01"), ("chest", "treasure_chest"), ("barrel", "wine_barrel_01")] {
+            let bytes = std::fs::read(format!("{folder}{file}.glb")).unwrap();
+            models.insert(name.into(), forja_assets::Model::from_glb(&bytes).unwrap());
+        }
+        let looks = vec![f.look.clone().unwrap()];
+        r.load(&Art { models: models.clone(), looks, ..Art::default() }).unwrap();
+    }
     match &var("DO", "alone")[..] {
         "alone" => {
             for what in what.split(',') {
@@ -107,7 +128,6 @@ fn surfaces() {
             for what in what.split(',') {
                 let t: f32 = var("T", "0.5").parse().unwrap();
                 let g = at(&f, what, t);
-                let models = Default::default();
                 let paths = var("PATHS", "256").parse().unwrap();
                 let right = forja_judge::Judge::new(&g, &models).picture(w, h, paths);
                 let rgba = right.light.iter().flat_map(|it| {

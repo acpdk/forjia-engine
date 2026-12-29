@@ -1,15 +1,17 @@
 //! EXPERIMENT: surfaces with memory. See `surface.wgsl`. These variables change it:
-//! `FORJA_SURFACES` is 0 for none, 1 for the memory and 2 for the light that it should end in;
+//! `FORJA_SURFACES` is 0 for none, as without it, 1 for the memory and 2 for the light that it should end in;
 //! `FORJA_PIECES` is how many are computed in a picture, `FORJA_PIXELS` how large each one is, and
 //! `FORJA_AGAIN` how many of the 64 rays are traced again each time.
 #![allow(clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
+use crate::things::Thing;
 use crate::view::{Stage, Views};
 use crate::world::World;
 
@@ -18,6 +20,9 @@ const PIECES: u64 = 65_536;
 const PIECE_BYTES: u64 = 320;
 const TABLE_WORDS: u64 = 16 + PIECES * 6;
 const MOST_MOVED: usize = 32;
+const MOST_MOVING: usize = 128;
+/// Pictures after which what stopped has a memory: the cells know it by then.
+const STOPPED: u32 = 15;
 
 pub(crate) struct Memories {
     layout: wgpu::BindGroupLayout,
@@ -36,6 +41,8 @@ pub(crate) struct Memories {
     joined: wgpu::Buffer,
     is_empty: Cell<bool>,
     moved: RefCell<Vec<[Vec3; 2]>>,
+    /// For how many pictures each thing has been as it is, with the box around it.
+    ages: RefCell<HashMap<Vec<u8>, (u32, [Vec3; 2])>>,
 }
 
 /// What a picture needs before its views are made.
@@ -142,7 +149,25 @@ impl Memories {
             joined: buffer(12, wgpu::BufferUsages::INDIRECT),
             is_empty: Cell::new(true),
             moved: RefCell::default(),
+            ages: RefCell::default(),
         }
+    }
+
+    /// Says what the scene has in this picture.
+    pub(crate) fn see(&self, things: &[Thing], is_alone: bool) {
+        let mut ages = self.ages.borrow_mut();
+        let first = if is_alone || self.is_empty.get() { STOPPED } else { 0 };
+        *ages = things
+            .iter()
+            .map(|it| {
+                let age = ages.get(&it.bytes).map_or(first, |(age, _)| age.saturating_add(1));
+                (it.bytes.clone(), (age, it.bounds))
+            })
+            .collect();
+    }
+
+    fn moving(&self) -> Vec<[Vec3; 2]> {
+        self.ages.borrow().values().filter(|it| it.0 < STOPPED).map(|it| it.1).collect()
     }
 
     pub(crate) fn forget(&self) {
@@ -160,7 +185,7 @@ impl Memories {
         world: &World,
         (width, height): (u32, u32),
     ) -> Option<Begun> {
-        if setting("FORJA_SURFACES", 1) == 0 {
+        if setting("FORJA_SURFACES", 0) == 0 {
             return None;
         }
         let mut latest = world.latest.borrow_mut();
@@ -200,7 +225,7 @@ impl Memories {
         }
         // The counts of the last picture, but not how many pieces were seen.
         encoder.clear_buffer(&self.table, 0, Some(40));
-        let moved = joined(std::mem::take(&mut *self.moved.borrow_mut()));
+        let moved = joined(std::mem::take(&mut *self.moved.borrow_mut()), MOST_MOVED);
         if std::mem::take(&mut world.latest.borrow_mut().is_new) || !moved.is_empty() {
             self.change.set(self.change.get().wrapping_add(1));
         }
@@ -209,16 +234,21 @@ impl Memories {
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .collect();
-        bytes.extend((setting("FORJA_PIXELS", 12) as f32).to_le_bytes());
+        bytes.extend((setting("FORJA_PIXELS", 24) as f32).to_le_bytes());
         bytes.extend(
             [u32::from(is_empty), setting("FORJA_AGAIN", 16), setting("FORJA_ENDLESS", 1)]
                 .into_iter()
                 .flat_map(u32::to_le_bytes),
         );
-        bytes.extend([self.change.get(), 0, 0, 0, 0, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes));
+        let moving = joined(self.moving(), MOST_MOVING);
+        bytes.extend([self.change.get(), moving.len() as u32, 0, 0].into_iter().flat_map(u32::to_le_bytes));
         let mut boxes: Vec<f32> =
             moved.iter().flatten().flat_map(|it| it.extend(0.0).to_array()).collect();
         boxes.resize(MOST_MOVED * 8, 0.0);
+        boxes.extend(moving.iter().flat_map(|[low, high]| {
+            [*low - 0.02, *high + 0.02].map(|it| it.extend(0.0).to_array())
+        }).flatten());
+        boxes.resize((MOST_MOVED + MOST_MOVING) * 8, 0.0);
         bytes.extend(to_bytes(&boxes));
         let ask = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ask"),
@@ -258,7 +288,7 @@ impl Memories {
                 Err(groups) => pass.dispatch_workgroups_indirect(groups, 0),
             }
         };
-        if setting("FORJA_SURFACES", 1) == 2 {
+        if setting("FORJA_SURFACES", 0) == 2 {
             run(encoder, &self.exact, of_cells, Ok([width, height]));
             return;
         }
@@ -297,10 +327,10 @@ impl Memories {
     }
 }
 
-/// At most [`MOST_MOVED`] boxes around all of `boxes`.
-fn joined(mut boxes: Vec<[Vec3; 2]>) -> Vec<[Vec3; 2]> {
+/// At most `most` boxes around all of `boxes`.
+fn joined(mut boxes: Vec<[Vec3; 2]>, most: usize) -> Vec<[Vec3; 2]> {
     boxes.sort_by(|a, b| a[0].x.total_cmp(&b[0].x));
-    let share = boxes.len().div_ceil(MOST_MOVED).max(1);
+    let share = boxes.len().div_ceil(most).max(1);
     let around = |all: &[[Vec3; 2]]| {
         let empty = [Vec3::INFINITY, Vec3::NEG_INFINITY];
         all.iter().fold(empty, |sum, it| [sum[0].min(it[0]), sum[1].max(it[1])])
