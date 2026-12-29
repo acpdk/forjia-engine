@@ -39,6 +39,9 @@ mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod pretend;
 mod promises;
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+mod quick;
 mod report;
 #[cfg(not(target_arch = "wasm32"))]
 mod resolution;

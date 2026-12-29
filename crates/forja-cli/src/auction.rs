@@ -278,6 +278,7 @@ struct Quick {
 
 struct Chooser {
     ladder: Ladder,
+    four: crate::quick::Resolution,
     way: String,
     engine: Resolution,
     quick: Quick,
@@ -339,6 +340,11 @@ fn live<G: Game>(
     let mut choosers: Vec<Chooser> = ways
         .iter()
         .map(|way| Chooser {
+            four: if *way == "four-effects" {
+                crate::quick::Resolution::sparing()
+            } else {
+                Default::default()
+            },
             ladder: Ladder::new(if *way == "pixels" { &PIXELS } else { &STEPS }),
             way: (*way).to_string(),
             engine: Resolution::default(),
@@ -359,6 +365,11 @@ fn live<G: Game>(
             match it.way.as_str() {
                 "whole" => {}
                 "engine" => it.share = it.engine.share(1.0),
+                way if way.starts_with("four") => {
+                    let least = if options.mirrors { [0, 1, 1, 2] } else { [0, 1, 1, 0] };
+                    it.share = it.four.share(1.0);
+                    it.bid = if it.four.spares() { least } else { [0; 4] };
+                }
                 "pixels" | "ladder" => {
                     let step = it.ladder.step();
                     let mirrors = if options.mirrors { step.effects } else { 0 };
@@ -384,6 +395,9 @@ fn live<G: Game>(
             if it.way == "engine" {
                 let budget = Duration::from_secs_f64(options.budget / 1000.0);
                 it.engine.note(Duration::from_secs_f64(time / 1000.0), budget, 1.0);
+            } else if it.way.starts_with("four") {
+                let budget = Duration::from_secs_f64(options.budget / 1000.0);
+                it.four.note(Duration::from_secs_f64(time / 1000.0), budget, 1.0);
             } else if it.way == "pixels" || it.way == "ladder" {
                 it.ladder.note(time, options.budget, u64::from(index));
             } else if it.way != "whole" {

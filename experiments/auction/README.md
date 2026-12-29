@@ -4,8 +4,10 @@ Not for `main`. The question: light, shadows, reflections and sharpness compete 
 milliseconds there are, and what improves the picture most for each one wins. Is it better than
 `resolution.rs` (PR 82), which only lowers the sharpness?
 
-**Answer: the auction, no. What it taught, yes.** The same bids always win, so one fixed order for every game is
-as good as asking again in each picture: first a little work of the effects, and only then pixels.
+**Answer: no.** The same bids always win, so one fixed order for every game is as good as asking again in each
+picture: first a little work of the effects, and only then pixels. And over the rule of the last 4 pictures, which the
+experiment of the rehearsals left ready, that order adds nothing that can be measured here (see "Over the rule of the last 4 pictures"). It is worth another look only if
+a graphics card shows that sparing the effects saves more than a tenth of a picture.
 
 No graphics card was used. All times are of llvmpipe on 4 processors, so what each effect costs will be
 different on a real one, and no picture was drawn in 16.7 ms.
@@ -66,6 +68,29 @@ The night was cut there because other programs began to run. With the same way t
 mistake, and knowing the place adds nothing. The best way to choose is between this one and `ladder.rs`: as quick to
 come back, but with fewer changes.
 
+## Over the rule of the last 4 pictures
+
+`quick.rs` is `resolution.rs` with the patch of the rehearsals (`resolucion-antes-del-tiron.patch`), and may also spare the effects first
+(`four-effects`). Four walks of 330 pictures that count. The rule without the effects drew each walk twice, to know the noise.
+
+| Walk, budget against the middle whole picture | Rule: late, mistake | With the effects first |
+|---|---|---|
+| Day, 0.94 | 10.3 and 11.2 %, 136 and 136 | 11.2 %, 129 |
+| Night, 1.02 | 7.9 and 7.9 %, 53 and 58 | 5.5 %, 57 |
+| Day, 1.45 | 1.5 and 1.5 %, 83 and 80 | 1.5 %, 84 |
+| Night, 1.31 | 1.5 and 1.5 %, 43 and 41 | 1.8 %, 40 |
+| Middle of the four | 5.4 %, 78.7 | 5.0 %, 77.5 |
+
+The difference is no more than the noise. The effects alone were enough in 0 to 14 % of the pictures: with a camera that moves, much of a
+picture here is work of the processor, so they save less than in the first table.
+
+`simulate.rs` plays recorded times again with other savings. When the effects save 4 % of a picture they change little.
+With 11 %, the mistake goes down 7 to 36 %; with 20 %, 13 to 59 %; with 30 %, 29 to 70 %; the late pictures stay equal or go down.
+It takes the mistakes of the first table, and it promised more than the live walks gave.
+
+So the number to look for on a graphics card is what contact shade, mirrors and the edges of shadows take there. The
+measure prepared for it already gives the first two (`milliseconds_on_card`).
+
 ## What is seen
 
 - A change of size makes the same picture jump by 25 to 160; a change of the effects alone, by 0.4 to 11.
@@ -124,3 +149,6 @@ The scenes are those of the reference courtyard, whose models are CC0 and are no
     PROGRAM auction SCENE --inputs INPUTS --cameras A,B,C --frames 360 --mirrors --live FOLDER/x.json --budget MS > live.jsonl
     python3 live.py live.jsonl MS -v
     PROGRAM auction SCENE --inputs INPUTS --cameras A,B,C --frames 2400 --mirrors --shakes
+    PROGRAM auction ... --live FOLDER/x.json --budget MS --ways whole,four,four-effects,four-again
+
+`simulate.rs` is a program of its own: it needs `serde_json`, and `quick.rs` beside it without `ready_to_enlarge`, its two `use` and its tests.
