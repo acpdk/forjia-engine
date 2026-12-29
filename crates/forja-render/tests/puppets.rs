@@ -325,7 +325,7 @@ fn a_puppet_is_dark_in_the_shadow_of_a_flat_level() {
         art.sheets.values_mut().for_each(|it| it.sheet.lit = true);
         let mut renderer = Renderer::new().unwrap();
         renderer.load(&art).unwrap();
-        let mut light = |blocks_light| {
+        let light = |blocks_light| {
             let wall = PlacedSprite { blocks_light, ..wall.clone() };
             let (lamps, sprites) = (vec![lamp.clone()], vec![wall]);
             let puppet = placed(name, [0.9, 0.0, 0.0], 0.8);
