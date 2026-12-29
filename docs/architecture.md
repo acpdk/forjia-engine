@@ -18,7 +18,8 @@ bot: a program that holds controls ◄──► the same step, one JSON line eac
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`, `schema ← platform`,
+Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,
+`schema ← puppets ← core`, `puppets ← render`, `schema ← platform`,
 `schema ← audio`, `files ← assets ← render`, `files ← audio`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
 commands.

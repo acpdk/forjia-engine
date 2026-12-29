@@ -42,6 +42,7 @@ Done.
 | Keep positions exact in the rules, and round the camera and the sprites to the small grid only when drawing | Without it, sprites shake when the camera moves |
 | Sprites, tile maps and animations by frames, from PNG sheets described in text | An agent writes and checks them |
 | Optional relief (normal map) for each sprite, lit by the lights of the scene | Dead Cells lights its scenery like this [3] |
+| Drawn characters of parts that hang from bones and bend at the joints, with poses written in text | A few poses give a movement that is smooth at any speed, where drawing each frame needs dozens of images that look the same; an agent writes the angles and reads where each bone is |
 | 3D models drawn into the same small picture | Dead Cells turns its 3D characters into sprites before the game ships [3]; here the engine does it while playing. A model is easier for an agent to animate than hundreds of drawings |
 | Colours limited to a palette, as the last step, choosing the one that looks nearest in Oklab | One small table changes the whole look |
 

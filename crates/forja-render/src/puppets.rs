@@ -471,7 +471,7 @@ fn seen_of<'a>(art: &SheetArt, drawings: impl Iterator<Item = &'a String>) -> [V
     }
     // A smaller drawing also shows a little of what is around each pixel.
     let size = UVec2::from(sheet.cell);
-    let more = if sheet.smooth { (size / 32).max(UVec2::splat(2)) } else { UVec2::ONE };
+    let more = if sheet.smooth { size.map(|it| (it / 32).max(2)) } else { UVec2::ONE };
     let high = high.saturating_add(more).min(size);
     [low.saturating_sub(more), high].map(|it| it.as_vec2() / size.as_vec2())
 }

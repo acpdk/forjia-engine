@@ -4,8 +4,8 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws boxes, balls, capsules, 3D models with textures and animations, and pixel art, moves
-things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
+**State: early.** It draws boxes, balls, capsules, 3D models with textures and animations, pixel art
+and drawn characters with bones, moves things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
 ForjIA cannot use it yet. What comes next is in
 [docs/roadmap.md](docs/roadmap.md).
 
@@ -545,6 +545,54 @@ is behind. Both also work in pixel art, for example for a soft light, and nothin
   other layers where they are seen.
 - Limits: a smooth sheet shows up to 256 different cells.
 
+## Drawn characters with bones
+
+A puppet is a character made of drawings that hang from bones. An arm, a tail or a cape is one drawing that
+bends, a few poses make an animation, and the engine finds what goes between them. A sheet has the drawings,
+in pixel art or `smooth`, each one alone with a clear background.
+
+```json
+"sheets": {"fox": {"image": "art/fox.png", "smooth": true, "cell": [256, 256],
+  "animations": {"body": {"cells": [0]}, "leg": {"cells": [1]}, "eye": {"cells": [2]}, "eye_closed": {"cells": [3]}}}},
+"puppets": {"fox": {
+  "sheet": "fox", "height": 390,
+  "bones": {"hip": {"at": [0, 118]},
+            "thigh": {"at": [-9, 116], "of": "hip"}, "shin": {"at": [-9, 62], "of": "thigh"}},
+  "parts": [{"name": "leg", "drawing": "leg", "at": [-9, 64], "bones": ["thigh", "shin"]},
+            {"name": "body", "drawing": "body", "at": [0, 164], "bones": ["hip"]},
+            {"name": "eye", "drawing": "eye", "at": [34, 272], "bones": ["hip"]}],
+  "animations": {"walk": {"ticks": 96, "poses": [
+    {"tick": 0, "turn": {"thigh": 28, "shin": -4}, "move": {"hip": [0, -5]}},
+    {"tick": 48, "turn": {"thigh": -22, "shin": -14}, "drawing": {"eye": "eye_closed"}},
+    {"tick": 72, "turn": {"thigh": 14, "shin": -52}, "move": {"hip": [0, 2]}, "drawing": {"eye": "eye"}}]}}}},
+"entities": [
+  {"id": "hero", "position": [0, 0.8, 0], "size": [0.7, 1.6, 0.2], "color": [1, 1, 1],
+   "puppet": {"name": "fox"}, "animation": {"name": "walk"}}
+]
+```
+
+- Everything is in pixels of the drawings, from the middle of its feet: x to the right and y up. `at` is always
+  measured from the feet with the puppet at rest: for a bone it is the joint around which it turns, and for a
+  part the middle of its cell. `turn` is in degrees, counter-clockwise, and moves all that hangs from the bone.
+- `height` in pixels takes the height of `size` in metres, with the feet at the bottom of the box.
+- `parts` go from the one behind to the one in front. A part with several bones, each one hanging from the one
+  before, bends at their joints without getting thinner. `bend` says how softly: few pixels for an elbow and
+  many for a tail. The two arms may be the same drawing, with a darker `color` for the one behind.
+- A pose only names what changes; each bone goes on by itself to the next pose that names it, and at the end
+  to the first one. `way` is `smooth`, `straight` for what turns evenly, or `hold` to change at once.
+- `animation` of the entity works as that of [models](#animations): `body.animation` plays, mixes and repeats
+  in the same way. Without it the puppet is at rest.
+- `body.puppet` has `flipped`, to look to the other side, and `turn`, with degrees added to a bone, to aim or
+  to look at something. They change in any tick.
+- Rules read where a bone is: `world.bone("hero", "hand")` gives its `position` in metres and the `right` of
+  its bone, to put a sword or a spark there or to know what a blow reaches. `run --entity hero` shows them all,
+  so a movement is checked without a picture.
+- Give a different z or layer to puppets that cross, or their parts mix.
+- A sheet in pixels costs less than a `smooth` one. What is clear around a drawing costs nothing, but where
+  many drawings are over each other each one costs its own.
+- Limits: 64 puppets in a scene, and in each one 64 bones, 64 parts, 8 bones to a part and 256 poses to an
+  animation.
+
 ## Controls
 
 A game names what a player does: actions, such as `jump`, and axes, such as `steer`. `bindings.json`
@@ -901,6 +949,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
+| `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |

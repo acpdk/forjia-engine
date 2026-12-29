@@ -419,7 +419,6 @@ mod tests {
             look: None,
             other_looks: Vec::new(),
             sheets: Default::default(),
-            puppets: BTreeMap::new(),
             maps: Default::default(),
             puppets: Default::default(),
             effects: Default::default(),
