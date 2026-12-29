@@ -15,7 +15,6 @@ import plistlib
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from phones import ROOT, built_program, copy_game, run, source_of
@@ -52,17 +51,15 @@ def for_simulator():
     source = source_of("wgpu-hal")
     folder = ROOT / "target/for-simulator"
     graphics = folder / source.name
-    # The next game uses the same copy, so that Cargo does not compile it again.
-    if not graphics.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=folder) as unfinished:
-            copy = shutil.copytree(source, Path(unfinished, source.name))
-            adapter = copy / "src/metal/adapter.rs"
-            code = adapter.read_text()
-            if code.count(PROBE_ALLOWED) != 1:
-                sys.exit("wgpu-hal changed: if it no longer needs `for_simulator`, remove it, and E93")
-            adapter.write_text(code.replace(PROBE_ALLOWED, PROBE_ALLOWED + ' && !cfg!(target_abi = "sim")'))
-            copy.rename(graphics)
+    # Always whole, because the cache of CI brings `target` back without some files. Every file keeps its
+    # date, so Cargo does not compile the copy again for the next game.
+    shutil.copytree(source, graphics, dirs_exist_ok=True)
+    adapter = "src/metal/adapter.rs"
+    code = (source / adapter).read_text()
+    if code.count(PROBE_ALLOWED) != 1:
+        sys.exit("wgpu-hal changed: if it no longer needs `for_simulator`, remove it, and E93")
+    (graphics / adapter).write_text(code.replace(PROBE_ALLOWED, PROBE_ALLOWED + ' && !cfg!(target_abi = "sim")'))
+    shutil.copystat(source / adapter, graphics / adapter)
     shutil.copy(ROOT / "Cargo.lock", folder)
     settings = {"patch.crates-io.wgpu-hal.path": graphics, "resolver.lockfile-path": folder / "Cargo.lock"}
     return [part for name, value in settings.items() for part in ("--config", f'{name}="{value}"')]
