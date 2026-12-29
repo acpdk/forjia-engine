@@ -700,6 +700,9 @@ mod tests {
         scene["entities"][0]["model"] = json!("glass");
         let found = parse_scene(&scene.to_string()).unwrap_err();
         assert_eq!(found[0].code, "model_that_sees_behind");
+        scene["materials"] = json!({"clear": {"file": "clear.wgsl", "reads_grid": true}});
+        let found = parse_scene(&scene.to_string()).unwrap_err();
+        assert_eq!((found.len(), found[0].code), (1, "model_that_reads_a_grid"));
     }
 
     #[test]

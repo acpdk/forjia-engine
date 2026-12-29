@@ -62,6 +62,10 @@ pub struct Material {
     /// `behind_at(picture_at(place))`. It costs more, only shapes can have it, and they leave no shadow.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sees_behind: bool,
+    /// Whether it reads the numbers that the rules give each place of a thing in `body.grid`, with
+    /// `grid_at(place)`, such as how thick smoke is there. Only shapes can have it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_grid: bool,
 }
 
 /// How a material moves the corners of things.
@@ -275,6 +279,14 @@ impl Scene {
                     &at,
                     "only a `shape` can have a material with `sees_behind`",
                     "Give the material to a `shape` in the place of the glass or the water.",
+                ));
+            }
+            if material.reads_grid && entity.model.is_some() {
+                found.push(Diagnostic::new(
+                    "model_that_reads_a_grid",
+                    &at,
+                    "only a `shape` can have a material with `reads_grid`",
+                    "Give the material to a `shape`, or put its numbers in an image.",
                 ));
             }
         }

@@ -26,7 +26,7 @@ fn item(position: [f32; 3], size: [f32; 3], color: [f32; 3]) -> Item {
 
 fn pane(position: [f32; 3], size: [f32; 3]) -> PlacedCoat {
     let coat = Coat { name: "own".to_string(), numbers: BTreeMap::new() };
-    PlacedCoat { coat, item: item(position, size, [1.0; 3]) }
+    PlacedCoat { coat, item: item(position, size, [1.0; 3]), grid: None }
 }
 
 /// Two metres of the scene, seen from the front, with a white wall far behind.
@@ -41,7 +41,7 @@ fn frame(coats: Vec<PlacedCoat>) -> Frame {
 fn material(body: &str) -> MaterialArt {
     let source = format!("fn surface(at: At, plain: Surface) -> Surface {{\n    {body}\n}}\n");
     let (numbers, images) = (BTreeMap::new(), BTreeMap::new());
-    MaterialArt { source, numbers, images, corners: None, sees_behind: true }
+    MaterialArt { source, numbers, images, corners: None, sees_behind: true, reads_grid: false }
 }
 
 fn draw(material: MaterialArt, frame: &Frame) -> Image {

@@ -55,6 +55,7 @@ fn art(body: &str) -> Art {
                 images: BTreeMap::new(),
                 corners: None,
                 sees_behind: false,
+                reads_grid: false,
             },
         )]
         .into(),

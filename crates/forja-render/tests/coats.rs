@@ -25,6 +25,7 @@ fn material(body: &str) -> MaterialArt {
         images: BTreeMap::new(),
         corners: None,
         sees_behind: false,
+        reads_grid: false,
     }
 }
 
@@ -37,7 +38,11 @@ fn coat(numbers: &[(&str, MaterialNumber)]) -> Coat {
 fn frame(things: &[(Coat, Item)]) -> Frame {
     let projection = Projection::Orthographic { height: 2.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
-    let coats = things.iter().map(|(coat, item)| PlacedCoat { coat: coat.clone(), item: *item });
+    let coats = things.iter().map(|(coat, item)| PlacedCoat {
+        coat: coat.clone(),
+        item: *item,
+        grid: None,
+    });
     Frame { coats: coats.collect(), ..Frame::new(camera, [0.0; 3]) }
 }
 
@@ -237,6 +242,7 @@ fn says_the_line_of_each_mistake() {
             images: BTreeMap::new(),
             corners: None,
             sees_behind: false,
+            reads_grid: false,
         }
         .check()
         .unwrap_err()

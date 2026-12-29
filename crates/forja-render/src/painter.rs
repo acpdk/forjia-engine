@@ -511,9 +511,13 @@ impl Painter {
         let may_be_coarse = self.small_size.is_none() && height >= COARSE_FROM && !are_mixed;
         let mut things = Things {
             items: Items::prepare(&self.device, &shapes, past),
-            coats: self.coats.prepare(&self.device, frame, past),
-            behind: self.coats.prepare_behind(&self.device, frame, &Sight::new(matrix, height)),
-            films: self.coats.prepare_films(&self.device, frame),
+            coats: self.coats.prepare((&self.device, &self.queue), frame, past),
+            behind: self.coats.prepare_behind(
+                (&self.device, &self.queue),
+                frame,
+                &Sight::new(matrix, height),
+            ),
+            films: self.coats.prepare_films((&self.device, &self.queue), frame),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
                 self.models.carry(frame, cloth.on.as_ref())
