@@ -4,13 +4,12 @@ use std::hash::DefaultHasher;
 use std::ops::Range;
 
 use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig};
-use forja_schema::{MaterialCorners, MaterialNumber, Shape};
+use forja_schema::{MaterialNumber, Shape};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::broken::{Broken, Shards};
 use crate::clusters::Clusters;
-use crate::coat_images::CoatImages;
 use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed};
 use crate::frame::to_bytes;
@@ -77,8 +76,6 @@ struct LoadedCoat {
     pipelines: BTreeMap<(Stage, Look), LatePipeline>,
     numbers: BTreeMap<String, MaterialNumber>,
     has_holes: bool,
-    images: CoatImages,
-    corners: Option<MaterialCorners>,
 }
 
 /// The models of one kind and one material in a picture.
@@ -166,20 +163,19 @@ impl Models {
             count: None,
         };
         let of_coats = wgpu::BindGroupLayoutEntry {
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            visibility: wgpu::ShaderStages::FRAGMENT,
             ..list(coats::BINDING_OF_MODELS)
         };
-        let lists = [list(0), list(1)];
-        let images = CoatImages::layout(coats::BINDING_OF_MODELS + 1);
-        let with_coats: Vec<_> = lists.into_iter().chain([of_coats]).chain(images).collect();
+        let lists = [list(0), list(1), of_coats];
         let [coats_layout, bones_layout, shifts_layout] =
-            [("coats of models", &with_coats[..]), ("bones", &lists[..]), ("shifts", &lists[..1])]
-                .map(|(label, entries)| {
+            [("coats of models", &lists[..]), ("bones", &lists[..2]), ("shifts", &lists[..1])].map(
+                |(label, entries)| {
                     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                         label: Some(label),
                         entries,
                     })
-                });
+                },
+            );
         let [layout, layout_with_coats] = [&bones_layout, &coats_layout].map(|bones| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("models"),
@@ -223,12 +219,7 @@ impl Models {
     }
 
     /// Prepares the materials of the game for the models that are already loaded.
-    fn load_coats(
-        &mut self,
-        device: &wgpu::Device,
-        art: &Art,
-        images: &BTreeMap<String, CoatImages>,
-    ) {
+    fn load_coats(&mut self, device: &wgpu::Device, art: &Art) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |(name, material): (&String, &MaterialArt)| {
             let models = art.coated_models.iter().filter(|(_, it)| it == name);
@@ -237,28 +228,16 @@ impl Models {
                 parts.flat_map(|loaded| &loaded.parts).map(|part| part.look).collect();
             // A model that takes the material later waits for it then.
             let shader =
-                Stage::compile_whole(device, "material of the game", material.shader_of_models());
+                Stage::compile(device, "material of the game", &material.shader_of_models());
             let pipelines =
                 pipelines_of(device, &self.layout_with_coats, &shader, |stage, look| {
                     let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
                     looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
                 });
             let (numbers, has_holes) = (material.numbers.clone(), material.has_holes());
-            let (images, corners) = (images.get(name)?.clone(), material.corners);
-            Some((name.clone(), LoadedCoat { pipelines, numbers, has_holes, images, corners }))
+            (name.clone(), LoadedCoat { pipelines, numbers, has_holes })
         };
-        self.coats = art.materials.iter().filter_map(load).collect();
-    }
-
-    /// Uploads the images of the materials of the game, by the name of each material.
-    pub(crate) fn load_coat_images(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        art: &Art,
-    ) -> BTreeMap<String, CoatImages> {
-        let load = |it| CoatImages::load(device, queue, &self.materials, it);
-        art.materials.iter().map(|(name, it)| (name.clone(), load(it))).collect()
+        self.coats = art.materials.iter().map(load).collect();
     }
 
     pub(crate) fn load(
@@ -266,7 +245,6 @@ impl Models {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         art: &Art,
-        images: &BTreeMap<String, CoatImages>,
     ) -> Result<(), RenderError> {
         if !art.models.is_empty() || art.breaks {
             self.prepare_pipelines(device);
@@ -301,7 +279,7 @@ impl Models {
             .iter()
             .map(|(name, model)| Ok((name.clone(), load(model, shapes.take(name))?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
-        self.load_coats(device, art, images);
+        self.load_coats(device, art);
         self.fields = fields;
         self.field_buffer = OnceCell::new();
         Ok(())
@@ -433,7 +411,6 @@ impl Models {
             by_model.entry((placed.model.as_str(), coat)).or_default().push(placed);
         }
         let seconds = coats::seconds_of(frame);
-        let ago = coats::ago_of(past, seconds);
         let (mut things, mut steps) = (Places::default(), Steps::default());
         let mut poses = Vec::new();
         let (mut matrices, mut are_moving) = (Vec::new(), Vec::new());
@@ -472,12 +449,8 @@ impl Models {
                     ball = loaded.ball_of_pose(placed, &pose, &weights);
                 }
                 if let (Some(of_coat), Some(coat)) = (loaded_coat, &placed.coat) {
-                    let corners = of_coat.corners.as_ref();
-                    let numbers_of = (&of_coat.numbers, corners);
-                    let own = coats::coat_bytes((coat, &placed.item), numbers_of, seconds);
-                    ball.radius += corners.map_or(0.0, |it| it.reach);
-                    bends |= corners.is_some() && ago != 0.0;
-                    if of_coat.has_holes || corners.is_some() {
+                    let own = coats::coat_bytes((coat, &placed.item), &of_coat.numbers, seconds);
+                    if of_coat.has_holes {
                         mark = mark_of((mark, &own));
                     }
                     numbers.extend(own);
@@ -494,8 +467,7 @@ impl Models {
                 }
                 next = after;
             }
-            let coat =
-                loaded_coat.map(|it| (it, coats::create_coats(device, (first, ago), &numbers)));
+            let coat = loaded_coat.map(|it| (it, coats::create_coats(device, first, &numbers)));
             solid.push((loaded, first..next, coat));
         }
         for Broken { id, color, pose, ball, shard } in broken {
@@ -530,13 +502,21 @@ impl Models {
                 usage: wgpu::BufferUsages::STORAGE,
             })
         });
-        let both = [&bones, &last_bones].map(|it| it.as_entire_binding());
-        let solid = solid.into_iter().map(|(loaded, places, coat)| {
-            let coat = coat.map(|(loaded, coats)| {
-                let resources = both.iter().cloned().chain([coats.as_entire_binding()]);
-                let resources = resources.chain(loaded.images.resources());
-                PreparedCoat { loaded, bones: coats::bind(device, &self.coats_layout, resources) }
+        let bind = |coats: Option<&wgpu::Buffer>| {
+            let buffers = [Some(&bones), Some(&last_bones), coats].into_iter().flatten();
+            let entries = (0..).zip(buffers).map(|(binding, buffer)| wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
             });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bones"),
+                layout: if coats.is_some() { &self.coats_layout } else { &self.bones_layout },
+                entries: &entries.collect::<Vec<_>>(),
+            })
+        };
+        let solid = solid.into_iter().map(|(loaded, places, coat)| {
+            let coat =
+                coat.map(|(loaded, coats)| PreparedCoat { loaded, bones: bind(Some(&coats)) });
             Group { loaded, places, coat }
         });
         let solid: Vec<_> = solid.collect();
@@ -553,7 +533,7 @@ impl Models {
         let see_through = see_through.collect();
         Prepared {
             places,
-            bones: coats::bind(device, &self.bones_layout, both.into_iter()),
+            bones: bind(None),
             solid,
             see_through,
             things,

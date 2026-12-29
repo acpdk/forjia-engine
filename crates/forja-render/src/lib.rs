@@ -8,12 +8,10 @@ mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
 mod ball_for_tests;
-mod bends;
 mod broken;
 mod cloths;
 mod clusters;
 mod coarse;
-mod coat_images;
 mod coats;
 mod contact;
 mod cull;
@@ -88,7 +86,7 @@ mod window;
 mod world;
 
 pub use art::{Art, Shapes, SheetArt};
-pub use coats::{ImageArt, MaterialArt, MaterialMistake};
+pub use coats::{MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,

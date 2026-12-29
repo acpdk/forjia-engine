@@ -2,9 +2,6 @@
 
 | Guarantee | Tests |
 |---|---|
-| The images of a material are read as colours or as plain numbers, also beside those of a model | `a_material_reads_its_images_on_shapes_and_as_colours_or_numbers`, `a_material_joins_its_images_with_those_of_the_model` |
 | `check` says the line of a mistake in the material of a game, without a graphics card | `says_the_line_of_each_mistake`, `says_which_material_is_wrong_and_in_which_line` |
 | A material that changes nothing looks like the plain shape or model | `a_material_that_changes_nothing_looks_like_a_plain_shape`, `a_material_that_changes_nothing_leaves_the_model_as_it_is` |
 | A shape whose material is missing is drawn plain, and wrong numbers from the rules are ignored | `a_thing_whose_material_is_not_loaded_is_drawn_plain`, `each_thing_has_its_own_numbers` |
-| A material moves corners no further than it says, with their light, their shadow and no trail | `a_material_moves_corners_of_shapes_and_models_as_far_as_it_says`, `a_bent_surface_looks_where_it_leans`, `the_shadow_of_what_bends_with_the_time_goes_with_it`, `what_bends_leaves_no_trail_in_joined_pictures` |
-| A material that takes light as the game says is the same as a real one if it says the same, with the sun, lamps and many lamps, and may light the shadow and the side that looks away | `a_material_that_takes_light_as_a_real_surface_looks_the_same`, `a_material_says_what_light_does_in_the_shadow_and_on_the_other_side`, `a_mistake_in_the_light_of_a_material_is_said` |

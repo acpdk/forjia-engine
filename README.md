@@ -375,41 +375,9 @@ fn surface(at: At, plain: Surface) -> Surface {
   value for each whole place.
 - `numbers` are what each entity may have different, one number or lists of 2 to 4. The rules change them
   in every tick: `body.material.as_mut().unwrap().set("heat", 9.0)`.
-- `images` are up to 16 PNG or JPEG files of the same size that the function reads by their names, such as
-  `"images": {"moss": {"file": "moss.png"}, "bumps": {"file": "bumps.png", "holds": "numbers"}}`.
-  `image_at(moss, soft, at.uv * 4)` is a pixel of one, which repeats beyond its edges; `pixelated` in place
-  of `soft` keeps the squares of pixel art. `out.normal = relief_at(at, image_at(bumps, soft, at.uv))`
-  gives the surface the relief of an image, with its green up as in glTF.
-- `"corners": {"cells": 64, "reach": 0.3}` makes the same file move the corners of things, as waves, grass
-  or a flag, with a second function:
-
-  ```wgsl
-  fn corner(at: At) -> vec3f {
-      return at.own + vec3f(0, sin(at.own.x * 4 + at.seconds * 2) * 0.3, 0);
-  }
-  ```
-
-  It says where the corner at `own` goes, at most `reach` metres away. The engine finds where the bent
-  surface looks, and its shadow bends too. `cells` are the squares along the longest side of a shape; a
-  model keeps its corners. In the other function `own` is the place after it moved, and `uv` that before.
-  Where a box has an edge, the same `own` must move the same, or it opens. What it hits does not bend.
-- The engine lights a surface as a real one. With a third function in the file it takes the light of the
-  sun and of each lamp as the game says: in steps as in a drawing, or soft as skin and wax:
-
-  ```wgsl
-  fn light(at: At, facing: f32, clear: f32) -> vec3f {
-      return vec3f(smoothstep(0.4, 0.45, facing * clear));
-  }
-  ```
-
-  It gives the share of that light that arrives, in red, green and blue. `facing` is 1 where the surface
-  looks at the light, 0 at its side and -1 where it looks away, and `clear` is what is not in the shadow,
-  from 0 to 1. A real surface is `vec3f(max(facing, 0) * clear)`. `light_from(at, direction)`, also in
-  `surface`, is the light that comes from all sides on what looks there, for a bright edge in `glow`.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
-  does not have. Call `image_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or
-  Chrome refuses them. Inside, `image_at_level(moss, soft, at.uv, 0)` reads an image.
+  does not have. Call `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or Chrome refuses them.
 - A `shape` that does not `break` or a `model` can have a material. On a model it covers all its parts,
   and only the parts that its file makes see-through show what is behind when `opacity` is less than 1.
   `own` does not follow the bones: on a model that moves them, place marks with `uv`.
