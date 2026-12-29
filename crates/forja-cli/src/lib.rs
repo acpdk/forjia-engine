@@ -17,6 +17,8 @@ mod commands;
 mod common;
 mod envelope;
 mod files;
+#[cfg(test)]
+mod forecast;
 mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
