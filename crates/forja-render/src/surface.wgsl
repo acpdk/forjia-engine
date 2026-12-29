@@ -7,6 +7,8 @@ struct Lit {
     back: u32,
     front_once: u32,
     back_once: u32,
+    front_again: u32,
+    back_again: u32,
 }
 @group(1) @binding(3) var<storage, read> lit: array<Lit>;
 
@@ -327,22 +329,15 @@ var<workgroup> near_count: i32;
 var<workgroup> own: u32;
 var<workgroup> beginning: vec3f;
 var<workgroup> lights: array<vec3f, RAYS>;
-// The part of it that bounced once more, and how much what each ray met sends back.
-var<workgroup> bounced_part: array<vec3f, RAYS>;
-var<workgroup> sent_back: array<vec3f, RAYS>;
+// What the last bounce that the cells know added, and the one before.
+var<workgroup> last_part: array<vec3f, RAYS>;
+var<workgroup> part_before: array<vec3f, RAYS>;
 
-// The cells know two bounces. Those that are missing are each one a share of the one before, which
-// is what the things around send back, so that their sum has an exact answer.
-fn with_all_bounces(sum: vec3f, once_more: vec3f, share: vec3f) -> vec3f {
-    // After a few bounces the light comes from all the place, so its colour is not that of what is near.
-    let grey = dot(share, vec3f(0.2126, 0.7152, 0.0722));
-    let part = min(mix(vec3f(grey), share, 0.25), vec3f(0.9));
-    return sum + select(vec3f(0), once_more * part / (1 - part), ask.endless != 0);
-}
-
-fn color_of_cell(cell: i32) -> vec3f {
-    let thing = 65535 - (cells[cell] & 65535);
-    return skin_at(thing, middle_of(cell)).color;
+// As in `world_gather.wgsl`: each bounce gives back the same part of the one before, so the last two say
+// what all those that follow add.
+fn with_all_bounces(sum: vec3f, last: vec3f, before: vec3f) -> vec3f {
+    let back = clamp(last / max(before, vec3f(1e-6)), vec3f(0), vec3f(0.7));
+    return max(sum + select(vec3f(0), last * back / (1 - back), ask.endless != 0), vec3f(0));
 }
 var<workgroup> is_bad: atomic<u32>;
 var<workgroup> own_level: i32;
@@ -597,16 +592,17 @@ fn refresh(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         if (word >> 12) != NOTHING { cell = cell_now(word >> 12); }
     }
     if cell < 0 {
-        bounced_part[ray] = vec3f(0);
-        sent_back[ray] = vec3f(0);
+        last_part[ray] = vec3f(0);
+        part_before[ray] = vec3f(0);
         lights[ray] = select(view.ambient.rgb, sky_from(toward, 0.2), view.ambient.w > 0);
     } else {
         if !is_ready(cell / CELLS_OF_LEVEL) { atomicStore(&is_bad, 1u); }
         let surface = lit[cell];
         let is_back = (word & BACK) != 0;
         lights[ray] = unpack_light(select(surface.front, surface.back, is_back));
-        bounced_part[ray] = max(lights[ray] - unpack_light(select(surface.front_once, surface.back_once, is_back)), vec3f(0));
-        sent_back[ray] = color_of_cell(cell);
+        let again = unpack_light(select(surface.front_again, surface.back_again, is_back));
+        last_part[ray] = lights[ray] - again;
+        part_before[ray] = again - unpack_light(select(surface.front_once, surface.back_once, is_back));
     }
     workgroupBarrier();
     if index == 0 && atomicLoad(&is_bad) == 0 {
@@ -617,14 +613,14 @@ fn refresh(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         var share = vec3f(0);
         for (var other = 0; other < RAYS; other++) {
             sum += lights[other];
-            more += bounced_part[other];
-            share += sent_back[other];
+            more += last_part[other];
+            share += part_before[other];
             let toward = ray_of(other, pieces[slot].pattern, normal);
             let up = dot(toward, normal);
             turned += dot(lights[other], vec3f(0.2126, 0.7152, 0.0722)) * (toward - normal * up) / max(up, 0.3);
             near += 1 / max(unpack_far(pieces[slot].rays[other]), 0.02);
         }
-        pieces[slot].light = pack_light(with_all_bounces(sum, more, share / f32(RAYS)) / f32(RAYS));
+        pieces[slot].light = pack_light(with_all_bounces(sum, more, share) / f32(RAYS));
         pieces[slot].near = f32(RAYS) / near;
         let bright = max(dot(sum, vec3f(0.2126, 0.7152, 0.0722)), 0.000001);
         pieces[slot].turned = pack4x8snorm(vec4f(clamp(turned / bright / 2, vec3f(-1), vec3f(1)), 0));
@@ -740,18 +736,19 @@ fn exact(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i
         let is_back = (word & BACK) != 0;
         let all_light = unpack_light(select(surface.front, surface.back, is_back));
         sum += all_light;
-        more_sum += max(all_light - unpack_light(select(surface.front_once, surface.back_once, is_back)), vec3f(0));
-        share += color_of_cell(cell);
+        let again = unpack_light(select(surface.front_again, surface.back_again, is_back));
+        more_sum += all_light - again;
+        share += again - unpack_light(select(surface.front_once, surface.back_once, is_back));
     }
     lights[index] = sum / 16;
-    bounced_part[index] = more_sum / 16;
-    sent_back[index] = share / 16;
+    last_part[index] = more_sum / 16;
+    part_before[index] = share / 16;
     workgroupBarrier();
     if index == 0 {
         var all = vec3f(0);
         var once_more = vec3f(0);
         var part = vec3f(0);
-        for (var other = 0; other < RAYS; other++) { all += lights[other]; once_more += bounced_part[other]; part += sent_back[other]; }
-        textureStore(written, pixel, vec4f(with_all_bounces(all, once_more, part / f32(RAYS)) / f32(RAYS), spot.away));
+        for (var other = 0; other < RAYS; other++) { all += lights[other]; once_more += last_part[other]; part += part_before[other]; }
+        textureStore(written, pixel, vec4f(with_all_bounces(all, once_more, part) / f32(RAYS), spot.away));
     }
 }

@@ -36,7 +36,7 @@ const JOBS_ACROSS: u32 = 256;
 const MAX_THINGS: usize = 65_535;
 const CELLS_PER_LEVEL: u64 = 64 * 32 * 64;
 const BYTES_PER_CELL: u64 = 4;
-const BYTES_PER_LIT: u64 = 20;
+const BYTES_PER_LIT: u64 = 28;
 
 /// The light that arrives from all sides around the camera, in any scene: the sun, the sky and the
 /// lamps, as things stop it and send it to each other. What did not change is not computed again, and
@@ -109,6 +109,7 @@ struct Work {
     target: usize,
     dark: wgpu::BindGroup,
     lit_once: wgpu::BindGroup,
+    lit_again: wgpu::BindGroup,
     things: wgpu::Buffer,
     fields: wgpu::Buffer,
     /// The blocks to write of each box that changed, and how many there are.
@@ -128,6 +129,9 @@ enum Job {
     GatherOnce,
     Bounce,
     /// After it bounced twice.
+    GatherAgain,
+    BounceAgain,
+    /// After three times, with what all those that follow would add.
     Gather,
 }
 
@@ -310,11 +314,14 @@ impl World {
             gather: step(
                 &gather,
                 "gather",
-                &[(0, Read), (3, Read), (4, Picture), (5, Number), (6, Write)],
+                &[(0, Read), (3, Read), (4, Picture), (5, Number), (6, Write), (7, Read)],
             ),
             wipe: step(&fill, "wipe", &[(0, Write), (1, Read), (2, Read), (3, Read)]),
-            memory: RefCell::new(Memory::new(device, create_probes(device))),
             latest: RefCell::default(),
+            memory: RefCell::new(Memory::new(
+                device,
+                [create_probes(device), create_probes(device)],
+            )),
             state: RefCell::default(),
         }
     }
@@ -373,6 +380,7 @@ impl World {
                 }
             });
             encoder.clear_buffer(&self.memory.borrow().buffer, 5376 * 4, Some(40960 * 4));
+            encoder.clear_buffer(&self.memory.borrow().buffer, 3_774_336 * 4, Some(20480 * 4));
             self.keep(encoder, target, &changes);
             state.work = Some(self.start(
                 (device, queue),
@@ -440,11 +448,15 @@ impl World {
         let other = if target == 0 { second } else { first };
         let around = |probes: &wgpu::TextureView| (numbers.clone(), probes.clone());
         // What gathers the light reads none from the probes, and may not have there what it writes.
-        let [dark, lit_once] = views.bind_world(
+        let [dark, lit_once, lit_again] = views.bind_world(
             device,
             queue,
             view,
-            [&around(other), &around(&self.memory.borrow().once)],
+            [
+                &around(other),
+                &around(&self.memory.borrow().once),
+                &around(&self.memory.borrow().again),
+            ],
         );
         let blocks = std::array::from_fn(|index| {
             let level = levels.get(index).filter(|_| changes.get(index) == Some(&Change::All))?;
@@ -472,10 +484,22 @@ impl World {
         });
         let things: Vec<u8> = things.iter().flat_map(|it| it.bytes.iter().copied()).collect();
         let things = if things.is_empty() { vec![0; 112] } else { things };
-        let jobs = [Job::Fill, Job::LightUp, Job::GatherOnce, Job::Bounce, Job::Gather];
+        let jobs = [
+            Job::Fill,
+            Job::LightUp,
+            Job::GatherOnce,
+            Job::Bounce,
+            Job::GatherAgain,
+            Job::BounceAgain,
+            Job::Gather,
+        ];
         let steps = (0..LEVELS).rev().flat_map(|level| {
             jobs.into_iter().flat_map(move |job| {
-                let slices = if matches!(job, Job::GatherOnce | Job::Gather) { SLICES } else { 1 };
+                let slices = if matches!(job, Job::GatherOnce | Job::GatherAgain | Job::Gather) {
+                    SLICES
+                } else {
+                    1
+                };
                 (0..slices).map(move |slice| (job, level, slice))
             })
         });
@@ -490,6 +514,7 @@ impl World {
             target,
             dark,
             lit_once,
+            lit_again,
             things: buffer("things", &things, storage),
             fields: fields.clone(),
             blocks,
@@ -541,7 +566,7 @@ impl World {
             if *job == Job::LightUp {
                 latest.unready |= 1 << level;
             }
-            if *job == Job::Bounce {
+            if *job == Job::BounceAgain {
                 latest.unready &= !(1 << level);
             }
         }
@@ -559,10 +584,14 @@ impl World {
         let deep = deep / SLICES;
         for (job, level, slice) in steps {
             let number = u32::try_from(level).unwrap_or(0);
-            let is_last = u32::from(job == Job::Gather);
+            let pass_number = match job {
+                Job::Gather | Job::BounceAgain => 1,
+                Job::GatherAgain => 2,
+                _ => 0,
+            };
             let number = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("box"),
-                contents: &[number, slice.saturating_mul(deep), is_last, 0]
+                contents: &[number, slice.saturating_mul(deep), pass_number, 0]
                     .map(u32::to_le_bytes)
                     .concat(),
                 usage: wgpu::BufferUsages::UNIFORM,
@@ -580,10 +609,10 @@ impl World {
                 ]
             };
             let of_probes = || {
-                let written = wgpu::BindingResource::TextureView(if is_last == 0 {
-                    &memory.once
-                } else {
-                    probes
+                let written = wgpu::BindingResource::TextureView(match job {
+                    Job::Gather => probes,
+                    Job::GatherAgain => &memory.again,
+                    _ => &memory.once,
                 });
                 [
                     (0, cells.clone()),
@@ -591,6 +620,7 @@ impl World {
                     (4, written),
                     number.clone(),
                     (6, memory.buffer.as_entire_binding()),
+                    (7, memory.mixing.as_entire_binding()),
                 ]
             };
             let pass = &mut pass;
@@ -623,7 +653,11 @@ impl World {
                     let groups = CELLS.map(|it| it.div_ceil(4));
                     self.bounce.run(device, pass, &work.lit_once, &of_light(), groups);
                 }
-                Job::GatherOnce | Job::Gather => {
+                Job::BounceAgain => {
+                    let groups = CELLS.map(|it| it.div_ceil(4));
+                    self.bounce.run(device, pass, &work.lit_again, &of_light(), groups);
+                }
+                Job::GatherOnce | Job::GatherAgain | Job::Gather => {
                     self.gather.run(device, pass, &work.dark, &of_probes(), [across, up, deep]);
                 }
             }

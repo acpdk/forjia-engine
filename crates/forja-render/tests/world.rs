@@ -243,7 +243,8 @@ fn cube(emissive: [f32; 3], looks: Vec<Look>) -> Renderer {
 #[test]
 fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     let floor = thing(Vec3::new(0.0, -0.5, 0.0), Vec3::new(60.0, 1.0, 60.0), [0.8; 3]);
-    let block = thing(Vec3::new(0.0, 2.0, 0.0), Vec3::splat(4.0), [1.0; 3]);
+    // A white one would send back almost all the light that it stops.
+    let block = thing(Vec3::new(0.0, 2.0, 0.0), Vec3::splat(4.0), [0.2; 3]);
     let mut shape = frame(Vec3::new(5.0, 3.0, 7.0), Vec3::new(1.5, 0.0, 2.5), vec![floor, block]);
     shape.sky = Some(EVEN);
     let mut model = shape.clone();

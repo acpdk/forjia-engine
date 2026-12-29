@@ -8,6 +8,9 @@ struct Lit {
     // Only what came straight.
     front_once: u32,
     back_once: u32,
+    // With what bounced once.
+    front_again: u32,
+    back_again: u32,
 }
 @group(1) @binding(3) var<storage, read_write> lit: array<Lit>;
 // The box to light.
@@ -98,7 +101,7 @@ fn light_up(
     if order == 0 {
         let block = block_of(cell_index(cell, level));
         let is_new = (recall(M_CHANGED + block / 32) >> u32(block % 32) & 1) != 0;
-        let due = recall(M_WHOLE + level) != 0 || is_new || meets(kept, M_CHANGED) || meets_lamp(vec3i(group), level);
+        let due = recall(M_WHOLE + level) != 0 || recall(M_SKY) != 0 || is_new || meets(kept, M_CHANGED) || meets_lamp(vec3i(group), level);
         is_due = u32(due);
         if due { atomicStore(&memory[M_CELLS_NEW + own], recall(M_STAMP)); count(0); }
     }
@@ -124,7 +127,7 @@ fn light_up(
 
 // Whether a probe that lights this group of cells is new, in its box or in the larger ones where it
 // is near an edge.
-fn has_new_probe(group: vec3i, first: i32) -> bool {
+fn has_new_probe(group: vec3i, first: i32, probes_new: i32) -> bool {
     let middle = levels[first].xyz + (vec3f(group) + 0.5) * 4 * levels[first].w;
     let stamp = recall(M_STAMP);
     for (var level = first; level < LEVELS; level++) {
@@ -132,7 +135,7 @@ fn has_new_probe(group: vec3i, first: i32) -> bool {
         for (var index = 0; index < 27; index++) {
             let probe = at + vec3i(index % 3, index / 3 % 3, index / 9) - 1;
             if any(probe < vec3i(0)) || any(probe >= PROBES) { continue; }
-            if recall(M_PROBE_NEW + place_in(probe, level)) == stamp { return true; }
+            if recall(probes_new + place_in(probe, level)) == stamp { return true; }
         }
         if all(at > vec3i(1)) && all(at < PROBES - 2) { return false; }
     }
@@ -158,7 +161,7 @@ fn bounce(
     let cell = vec3i(id);
     if order == 0 {
         let is_new = recall(M_CELLS_NEW + place_in(vec3i(group), level)) == recall(M_STAMP);
-        is_due = u32(is_new || has_new_probe(vec3i(group), level));
+        is_due = u32(is_new || has_new_probe(vec3i(group), level, select(M_PROBE_NEW, M_PROBE_AGAIN, box.z == 1)));
         if is_due != 0 { count(4); }
     }
     if workgroupUniformLoad(&is_due) == 0 { return; }
@@ -169,7 +172,13 @@ fn bounce(
     let before = lit[index];
     let front = pack_light(unpack_light(before.front_once) + color * arrived(surface.place, surface.normal, level));
     let back = pack_light(unpack_light(before.back_once) + color * arrived(surface.place, -surface.normal, level));
-    if !is_close(front, before.front) || !is_close(back, before.back) {
+    if box.z == 0 {
+        if !is_close(front, before.front_again) || !is_close(back, before.back_again) {
+            lit[index].front_again = front;
+            lit[index].back_again = back;
+            mark(M_BIT_AGAIN, index);
+        }
+    } else if !is_close(front, before.front) || !is_close(back, before.back) {
         lit[index].front = front;
         lit[index].back = back;
         mark(M_BIT, index);
