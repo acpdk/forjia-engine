@@ -36,6 +36,8 @@ LIGHT = 150
 SAFE_HEIGHT = 2
 LAST_COIN = [5, 0, 0]
 SECONDS_TO_PLAY = 900
+# Seconds that Xcode looks for the phone. On a slow Mac its usual 30 are not enough.
+FINDS_PHONE = 300
 
 
 # A simulated iPhone that has just started answers slowly.
@@ -168,7 +170,7 @@ class Fingers:
         self.step = None
         self.lines = []
         command = ["xcodebuild", "test-without-building", "-xctestrun", settings, "-destination",
-                   f"id={phone}"]
+                   f"id={phone}", "-destination-timeout", FINDS_PHONE]
         self.process = subprocess.Popen([str(it) for it in command], stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, text=True)
         threading.Thread(target=self._listen, daemon=True).start()
