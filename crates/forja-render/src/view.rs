@@ -287,8 +287,9 @@ impl Stage {
             Self::Picture | Self::Around | Self::Room | Self::Depth | Self::Moved | Self::Shiny => {
                 Default::default()
             }
-            // Pushes the shadow into the thing, more where the light grazes it.
-            Self::Shadows => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            // Pushes the shadow into the thing, more where the light grazes it. With more, it would go
+            // through thin walls.
+            Self::Shadows => wgpu::DepthBiasState { constant: 2, slope_scale: 0.5, clamp: 0.0 },
         };
         Some(wgpu::DepthStencilState {
             format: DEPTH,

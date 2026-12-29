@@ -187,3 +187,21 @@ fn soft_edges_do_not_shake_when_the_camera_moves() {
         assert!(is_steady, "{step} pixels to the right: {most} at most, {many} more than 2");
     }
 }
+
+#[test]
+fn little_sun_gets_into_a_closed_house_with_thin_walls() {
+    let wall = |position, size| item(Shape::Box, position, size);
+    let mut items = vec![floor(300.0), wall([0.0, 4.0, 0.0], [8.1, 0.1, 8.1])];
+    for side in [-4.0, 4.0] {
+        items.push(wall([side, 2.0, 0.0], [0.1, 4.0, 8.1]));
+        items.push(wall([0.0, 2.0, side], [8.1, 4.0, 0.1]));
+    }
+    let projection = Projection::Perspective { fov_degrees: 75.0 };
+    let camera = Camera { position: [2.5, 1.7, 2.5], target: [-3.0, 1.4, -3.0], projection };
+    let sun = Sun { ambient: [0.0; 3], ..sun([1.0, 2.0, 2.5]) };
+    let image = draw(&Art::default(), &Frame { items, sun, ..Frame::new(camera, [0.0; 3]) });
+    let light: usize = image.rgba.iter().step_by(4).map(|it| usize::from(*it)).sum();
+    // The mean of all the picture. In a world this large, a pixel of the maps is as wide as a wall.
+    let mean = light as f32 / (SIDE * SIDE) as f32;
+    assert!(mean < 0.05, "{mean}");
+}
