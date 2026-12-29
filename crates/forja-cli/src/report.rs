@@ -43,6 +43,29 @@ pub(crate) fn describe<S: Serialize>(
     }))
 }
 
+/// The particles of each entity in the order of [`frame_of`], to check them without looking at the
+/// picture, and a warning for each effect that nobody has.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn describe_effects<S>(
+    world: &World<S>,
+    shown: &[Option<(usize, f32)>],
+) -> (Vec<Value>, Vec<String>) {
+    let emitters = world.bodies.iter().filter_map(|(id, body)| Some((id, body.emitter.as_ref()?)));
+    let (mut described, mut unknown) = (Vec::new(), Vec::new());
+    for ((id, emitter), shown) in emitters.zip(shown) {
+        let effect = &emitter.effect;
+        match shown {
+            Some((particles, covers)) => described.push(json!({
+                "entity": id, "effect": effect, "particles": particles,
+                "covers": (f64::from(*covers) * 1000.0).round() / 1000.0,
+            })),
+            None => unknown
+                .push(format!("`{id}` shows nothing: `effects` of the scene has no `{effect}`")),
+        }
+    }
+    (described, unknown)
+}
+
 /// The menu that is open, to choose in it without a picture.
 pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Value {
     let entries = world.menus.get(name).map(|menu| &menu.entries);
@@ -83,6 +106,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
+    frame.wind = world.wind.clone();
     frame.texts = world.texts.values().cloned().collect();
     if let Some((name, entry)) = world.open_menu_entry() {
         frame

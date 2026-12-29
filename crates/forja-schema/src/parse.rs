@@ -476,6 +476,28 @@ mod tests {
     }
 
     #[test]
+    fn an_effect_names_those_that_it_shows_with_it() {
+        let mut good = scene();
+        let puff = json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [1, 1, 1]]});
+        good["effects"] = json!({"fire": puff, "smoke": puff, "embers": puff});
+        good["effects"]["fire"]["with"] = json!(["smoke", "embers"]);
+        assert!(parse_scene(&good.to_string()).is_ok());
+        for (effect, with, code) in [
+            ("fire", json!(["ash"]), "unknown_effect"),
+            ("smoke", json!(["fire"]), "effect_with_others"),
+        ] {
+            let mut bad = good.clone();
+            bad["effects"][effect]["with"] = with;
+            let found = parse_scene(&bad.to_string()).unwrap_err();
+            let place = format!("effects.{effect}.with[0]");
+            assert!(found.iter().any(|it| it.code == code && it.path == place), "{found:?}");
+        }
+        good["effects"]["embers"]["once"] = json!(true);
+        good["effects"]["embers"]["begun"] = json!(true);
+        assert_eq!(parse_scene(&good.to_string()).unwrap_err()[0].path, "effects.embers.begun");
+    }
+
+    #[test]
     fn says_where_each_mistake_of_an_effect_is() {
         let effect =
             json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [50, 0, 0]]});
@@ -513,6 +535,8 @@ mod tests {
             ("drag", json!(-1), "drag"),
             ("swirl", json!(1001), "swirl"),
             ("spin", json!([20, 10]), "spin"),
+            ("wind", json!(1.5), "wind"),
+            ("within", json!(1.5), "within"),
         ] {
             let mut bad = good.clone();
             bad["effects"]["fire"][field] = value;

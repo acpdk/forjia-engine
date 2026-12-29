@@ -11,12 +11,14 @@ mod ball_for_tests;
 mod broken;
 mod cloths;
 mod clusters;
+mod coarse;
 mod coats;
 mod contact;
 mod cull;
 mod detail;
 mod error;
 mod finish;
+mod flames;
 mod flat_shadows;
 mod frame;
 mod grid;
@@ -28,6 +30,7 @@ mod kept;
 mod labels;
 mod lamp_shadows;
 mod lamps;
+mod layers;
 mod letters;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]

@@ -49,6 +49,8 @@ use crate::world::{Around, World};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Lowest picture where large particles may have a quarter of the pixels. In a lower one that is too few.
+const COARSE_FROM: u32 = 64;
 /// `screen.rs` also reads the bytes of a picture as they are.
 const PICTURE_VIEWS: [wgpu::TextureFormat; 1] = [wgpu::TextureFormat::Rgba8Unorm];
 
@@ -315,7 +317,7 @@ impl Painter {
         self.sprites.load(&self.device, &self.queue, art);
         self.flat_shadows.load(art);
         self.puppets.load(&self.device, (&self.views, &self.sprites), art);
-        self.particles.load(&self.device, &self.queue, art);
+        self.particles.load(&self.device, &self.queue, (art, &self.views));
         self.letters.load(&art.fonts);
         if !art.fonts.is_empty() {
             self.labels.get_ready();
@@ -371,6 +373,11 @@ impl Painter {
             self.forget_last();
         }
         result
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn count_particles(&self, frame: &Frame, aspect: f32) -> Vec<Option<(usize, f32)>> {
+        self.particles.count(frame, aspect)
     }
 
     /// Refuses a picture that would take too long.
@@ -491,6 +498,12 @@ impl Painter {
         let aspect = width as f32 / height as f32;
         let matrix = view_projection(&camera, aspect);
         let broken = self.models.broken_in(&self.device, &self.queue, frame);
+        let sprites = self.sprites.prepare((&self.device, &self.queue), frame, grid.as_ref(), past);
+        let puppets =
+            self.puppets.prepare(&self.device, (frame, &self.sprites), grid.as_ref(), past);
+        // Drawings in the layer of the particles go between them, one by one.
+        let are_mixed = sprites.turns.iter().chain(&puppets.turns).any(|it| it.layer == 0);
+        let may_be_coarse = self.small_size.is_none() && height >= COARSE_FROM && !are_mixed;
         let mut things = Things {
             items: Items::prepare(&self.device, &shapes, past),
             coats: self.coats.prepare(&self.device, frame, past),
@@ -505,20 +518,19 @@ impl Painter {
                 (&Sight::new(matrix, height), is_steady),
                 |hair| self.models.carry(frame, hair.on.as_ref()),
             ),
-            sprites: self.sprites.prepare((&self.device, &self.queue), frame, grid.as_ref(), past),
-            puppets: self.puppets.prepare(
-                &self.device,
-                (frame, &self.sprites),
-                grid.as_ref(),
-                past,
-            ),
+            sprites,
+            puppets,
             labels: self.labels.prepare(
                 &self.device,
                 &self.letters,
                 frame,
                 (&camera, grid.as_ref(), self.small_size.is_some()),
             ),
-            particles: self.particles.prepare(&self.device, frame),
+            particles: self.particles.prepare(
+                &self.device,
+                frame,
+                may_be_coarse.then_some((matrix, aspect)),
+            ),
             smoke: self.smoke.prepare(&self.device, &self.queue, frame),
         };
         self.find_still(frame, &mut things);
@@ -713,6 +725,7 @@ impl Painter {
             || !things.particles.is_empty()
             || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
+        let mut coarse = None;
         let order = things.order(&sight);
         // What is out of layer 0 goes behind or over everything, so no depth hides it.
         let is_layered = !order.behind.is_empty() || !order.front.is_empty();
@@ -722,7 +735,7 @@ impl Painter {
         if let Some(no_depth) = no_depth.as_ref().filter(|_| is_begun) {
             let mut pass =
                 self.begin_picture(encoder, frame, (targets.0, no_depth, &views.picture));
-            self.draw_parts(&mut pass, stage, things, (&order.behind, no_depth));
+            self.draw_parts(&mut pass, stage, things, (&order.behind, no_depth), None);
         }
         let extras = (keeps_depth, Some(from), is_begun);
         let mut pass = self.draw_lit(encoder, frame, things, targets, lit, extras);
@@ -749,15 +762,24 @@ impl Painter {
                 ink.draw(&self.device, encoder, &views.picture, (&depth, light));
                 self.end_stage(encoder, "drawn lines");
             }
+            let whole = (&depth, eye_size);
+            coarse = self.particles.draw_coarse(
+                &self.device,
+                encoder,
+                (&views.picture, stage),
+                &things.particles,
+                whole,
+            );
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
-        self.draw_parts(&mut pass, stage, things, (&order.among, &depth));
+        let among = (order.among.as_slice(), &depth);
+        self.draw_parts(&mut pass, stage, things, among, coarse.as_ref());
         if let Some(no_depth) = no_depth.as_ref().filter(|_| !order.front.is_empty()) {
             drop(pass);
             pass = begin_again(encoder, light, no_depth);
             pass.set_bind_group(0, &views.picture, &[]);
-            self.draw_parts(&mut pass, stage, things, (&order.front, no_depth));
+            self.draw_parts(&mut pass, stage, things, (&order.front, no_depth), None);
         }
         drop(pass);
         // Without what goes over the others, the same pass draws both.
@@ -774,6 +796,7 @@ impl Painter {
         stage: Stage,
         things: &Things<'_>,
         (parts, depth): (&[Part], &wgpu::TextureView),
+        coarse: Option<&particles::Drawn>,
     ) {
         for part in parts {
             match part {
@@ -787,7 +810,7 @@ impl Painter {
                 Part::Labels(some) => self.labels.draw(pass, stage, (&things.labels, some.clone())),
                 Part::Particles(some) => {
                     let some = (&things.particles, some.clone());
-                    self.particles.draw(&self.device, (pass, stage), some, depth);
+                    self.particles.draw_part(&self.device, (pass, stage), some, depth, coarse);
                 }
                 Part::Smoke => self.smoke.draw(&self.device, pass, &things.smoke, depth),
             }

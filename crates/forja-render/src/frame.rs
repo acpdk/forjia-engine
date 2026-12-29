@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use forja_pieces::Piece;
 use forja_schema::{
     Actor, Camera, Cloth, Coat, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
-    NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, TileChanges, Water,
+    NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, TileChanges, Water, Wind,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -48,6 +48,8 @@ pub struct Frame {
     pub ripples: Vec<PlacedRipple>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
+    /// The air that moves, for the particles that follow it.
+    pub wind: Option<Wind>,
     /// The smoke that fills rooms.
     pub smokes: Vec<PlacedSmoke>,
     /// The holes in it. Only the last [`MAX_PICTURE_HOLES`] are seen.
@@ -340,6 +342,7 @@ impl Frame {
             waters: Vec::new(),
             ripples: Vec::new(),
             effects: Vec::new(),
+            wind: None,
             smokes: Vec::new(),
             smoke_holes: Vec::new(),
             cloths: Vec::new(),

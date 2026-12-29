@@ -47,7 +47,7 @@ pub use breaks::{
 };
 pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
-pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES};
+pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES, Matter};
 pub use forces::Forces;
 pub use hair::{Cover, HAIR_LOCKS, Hair};
 pub use input::{
