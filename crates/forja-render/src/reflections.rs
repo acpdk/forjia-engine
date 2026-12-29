@@ -15,6 +15,9 @@ use crate::view::{Stage, Views};
 pub(crate) const SHARE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Most rooms with reflections in one picture, as in `light.wgsl`.
 pub(crate) const MAX_ROOMS: usize = 8;
+/// How many times light bounces in a room before it reaches what is seen. `judge` says that with 2, two
+/// rooms of light colours lost a sixth of all their light.
+pub(crate) const BOUNCED_TIMES: usize = 6;
 /// Pixels of a side of what a room sees to each side, and of the square that joins them, as in
 /// `reflections.wgsl`.
 pub(crate) const SIDE: u32 = 256;

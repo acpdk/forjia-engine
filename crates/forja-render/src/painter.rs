@@ -912,8 +912,10 @@ impl Painter {
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
         reflections.bounce(&self.device, encoder, (index, item, false));
-        reflections.relight(&self.device, encoder, &relight);
-        reflections.bounce(&self.device, encoder, (index, item, true));
+        for _ in 1..reflections::BOUNCED_TIMES {
+            reflections.relight(&self.device, encoder, &relight);
+            reflections.bounce(&self.device, encoder, (index, item, true));
+        }
         // Flames are seen in the reflections, but the light of a fire comes from its lamp.
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
             if things.particles.are_seen(&Sight::new(matrix, reflections::SIDE)) {
