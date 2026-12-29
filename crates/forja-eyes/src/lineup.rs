@@ -38,10 +38,12 @@ fn volume(thing: &Thing) -> f32 {
 
 fn groups_of(things: &[Thing], beside: &BTreeMap<usize, usize>) -> Vec<Group> {
     let bounds: Vec<[Vec3; 2]> = things.iter().map(Thing::bounds).collect();
-    let drawn: Vec<usize> =
-        (0..things.len()).filter(|it| !things[*it].triangles.is_empty() && !things[*it].moves).collect();
+    let drawn: Vec<usize> = (0..things.len())
+        .filter(|it| !things[*it].triangles.is_empty() && !things[*it].moves)
+        .collect();
     let touch = |a: usize, b: usize| {
-        let is_near = (bounds[a][0] - NEAR).cmple(bounds[b][1]).all() && (bounds[b][0] - NEAR).cmple(bounds[a][1]).all();
+        let is_near = (bounds[a][0] - NEAR).cmple(bounds[b][1]).all()
+            && (bounds[b][0] - NEAR).cmple(bounds[a][1]).all();
         is_near || beside.get(&a) == Some(&b) || beside.get(&b) == Some(&a)
     };
     let mut waiting = vec![drawn];
@@ -51,7 +53,8 @@ fn groups_of(things: &[Thing], beside: &BTreeMap<usize, usize>) -> Vec<Group> {
             let mut group = vec![first];
             let mut next = 0;
             while next < group.len() {
-                let (joins, rest): (Vec<usize>, Vec<usize>) = open.iter().copied().partition(|it| touch(group[next], *it));
+                let (joins, rest): (Vec<usize>, Vec<usize>) =
+                    open.iter().copied().partition(|it| touch(group[next], *it));
                 group.extend(joins);
                 open = rest;
                 next += 1;
@@ -65,7 +68,10 @@ fn groups_of(things: &[Thing], beside: &BTreeMap<usize, usize>) -> Vec<Group> {
                 waiting.push(group);
                 continue;
             }
-            let leader = group.iter().copied().max_by(|a, b| volume(&things[*a]).total_cmp(&volume(&things[*b])));
+            let leader = group
+                .iter()
+                .copied()
+                .max_by(|a, b| volume(&things[*a]).total_cmp(&volume(&things[*b])));
             group.sort_unstable();
             found.push(Group { leader: leader.unwrap_or(first), members: group });
         }
@@ -79,9 +85,16 @@ fn groups_of(things: &[Thing], beside: &BTreeMap<usize, usize>) -> Vec<Group> {
 
 /// The groups of a level side by side, in one or more pictures. With `only_marked`, only the ones with
 /// something that breaks a rule, framed in red, and beside each one another of its kind.
-pub fn line_up(frame: &Frame, ids: &BTreeMap<u64, usize>, things: &[Thing], seen: &Seen, only_marked: bool) -> Vec<Lineup> {
+pub fn line_up(
+    frame: &Frame,
+    ids: &BTreeMap<u64, usize>,
+    things: &[Thing],
+    seen: &Seen,
+    only_marked: bool,
+) -> Vec<Lineup> {
     let groups = groups_of(things, &seen.beside);
-    let marked = |it: &Group| it.members.iter().any(|it| seen.breaks.iter().any(|found| found.0 == *it));
+    let marked =
+        |it: &Group| it.members.iter().any(|it| seen.breaks.iter().any(|found| found.0 == *it));
     let alike = |a: &Group, b: &Group| things[a.leader].kind() == things[b.leader].kind();
     let single = |it: &Group| it.members.len() == 1;
     let look = |it: &Group| {
@@ -99,7 +112,11 @@ pub fn line_up(frame: &Frame, ids: &BTreeMap<u64, usize>, things: &[Thing], seen
         let mut shown: Vec<&Group> = Vec::new();
         for it in &groups {
             // One that is the same as another and touches nothing shows nothing new.
-            if single(it) && shown.iter().any(|other| single(other) && alike(it, other) && look(it) == look(other)) {
+            if single(it)
+                && shown
+                    .iter()
+                    .any(|other| single(other) && alike(it, other) && look(it) == look(other))
+            {
                 continue;
             }
             shown.push(it);
@@ -137,7 +154,14 @@ impl View {
     }
 }
 
-fn pages(frame: &Frame, ids: &BTreeMap<u64, usize>, things: &[Thing], seen: &Seen, rows: Vec<Vec<(&Group, bool)>>, tall: f32) -> Vec<Lineup> {
+fn pages(
+    frame: &Frame,
+    ids: &BTreeMap<u64, usize>,
+    things: &[Thing],
+    seen: &Seen,
+    rows: Vec<Vec<(&Group, bool)>>,
+    tall: f32,
+) -> Vec<Lineup> {
     let back = Vec3::new(0.55, 0.45, 0.85).normalize();
     let right = Vec3::Y.cross(back).normalize();
     let up = back.cross(right);
@@ -160,7 +184,9 @@ fn pages(frame: &Frame, ids: &BTreeMap<u64, usize>, things: &[Thing], seen: &See
         let most = sizes.iter().map(|it| it[1] - it[0]).fold(Vec2::splat(0.05), Vec2::max);
         let scale = ((tall - 16.0) / most.y).min((tall * 1.5 - 16.0) / most.x);
         for ((group, is_marked), [low, high]) in row.into_iter().zip(sizes) {
-            let name = (things[group.leader].id.len() + if group.members.len() > 1 { 3 } else { 0 }) as f32 * 12.0;
+            let name = (things[group.leader].id.len() + if group.members.len() > 1 { 3 } else { 0 })
+                as f32
+                * 12.0;
             let side = Vec2::new((most.x * scale + 16.0).max(name + 10.0), most.y * scale + 16.0);
             if x + side.x > WIDTH as f32 {
                 (x, y, deep) = (0.0, y + deep, 0.0);
@@ -170,7 +196,14 @@ fn pages(frame: &Frame, ids: &BTreeMap<u64, usize>, things: &[Thing], seen: &See
                 tiles.clear();
                 (x, y, deep) = (0.0, 0.0, 0.0);
             }
-            tiles.push(Tile { group, at: Vec2::new(x, y), side, scale, middle: (low + high) / 2.0, is_marked });
+            tiles.push(Tile {
+                group,
+                at: Vec2::new(x, y),
+                side,
+                scale,
+                middle: (low + high) / 2.0,
+                is_marked,
+            });
             x += side.x;
             deep = deep.max(side.y + LETTERS as f32);
         }
@@ -216,13 +249,15 @@ fn page(
             let leader = view.turn * things[tile.group.leader].place;
             let deep = deep - view.back * leader.dot(view.back);
             Item {
-                position: ((view.right * pixel.x - view.up * pixel.y) * PIXEL + deep * grow).to_array(),
+                position: ((view.right * pixel.x - view.up * pixel.y) * PIXEL + deep * grow)
+                    .to_array(),
                 rotation: (view.turn * Quat::from_array(item.rotation)).to_array(),
                 size: (Vec3::from(item.size) * grow).to_array(),
                 ..*item
             }
         };
-        let is_in = |item: &Item| ids.get(&item.id).is_some_and(|it| tile.group.members.contains(it));
+        let is_in =
+            |item: &Item| ids.get(&item.id).is_some_and(|it| tile.group.members.contains(it));
         frame.items.extend(whole.items.iter().filter(|it| is_in(it)).map(place));
         for model in whole.models.iter().filter(|it| is_in(&it.item)) {
             let mut model = model.clone();
@@ -233,11 +268,20 @@ fn page(
         let end = (tile.at + tile.side).as_ivec2();
         let count = tile.group.members.len();
         let more = if count > 1 { format!("+{}", count - 1) } else { String::new() };
-        marks.push(([corner.x, corner.y, end.x, end.y], format!("{}{more}", things[tile.group.leader].id), false));
+        marks.push((
+            [corner.x, corner.y, end.x, end.y],
+            format!("{}{more}", things[tile.group.leader].id),
+            false,
+        ));
         if tile.is_marked {
-            for it in seen.breaks.iter().map(|it| it.0).filter(|it| tile.group.members.contains(it)) {
+            for it in seen.breaks.iter().map(|it| it.0).filter(|it| tile.group.members.contains(it))
+            {
                 let [low, high] = flat(tile.group, &[it]).map(|it| to_pixel(it).as_ivec2());
-                marks.push(([low.x - 4, low.y - 4, high.x + 4, high.y + 4], things[it].id.clone(), true));
+                marks.push((
+                    [low.x - 4, low.y - 4, high.x + 4, high.y + 4],
+                    things[it].id.clone(),
+                    true,
+                ));
             }
         }
     }

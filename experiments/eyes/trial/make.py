@@ -23,9 +23,9 @@ esac
 exec {program} "$@"
 """
 plan = {}
-dice = random.Random(41)
+dice = random.Random(43)
 for level in sys.argv[4:]:
-    for arm, times in (("today", 2), ("text", 2), ("lineup", 2), ("both", 1)):
+    for arm, times in (("today", 2), ("text", 2), ("lineup", 2), ("both", 2)):
         for n in range(times):
             name = f"{dice.randrange(10**6):06d}"
             plan[name] = [level, arm, n]

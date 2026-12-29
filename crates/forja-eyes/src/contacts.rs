@@ -11,8 +11,7 @@ const FAR: f32 = 100.0;
 /// From how far inside a ray starts, to notice what is a little sunk.
 const LIFT: f32 = 0.12;
 
-const SIDES: [Vec3; 6] =
-    [Vec3::NEG_Y, Vec3::Y, Vec3::NEG_X, Vec3::X, Vec3::NEG_Z, Vec3::Z];
+const SIDES: [Vec3; 6] = [Vec3::NEG_Y, Vec3::Y, Vec3::NEG_X, Vec3::X, Vec3::NEG_Z, Vec3::Z];
 
 /// How one thing is with the others.
 #[derive(Clone, Debug, Default)]
@@ -36,14 +35,22 @@ fn points_of(thing: &Thing) -> Vec<(Vec3, Vec3)> {
     let normal = |[a, b, c]: &[Vec3; 3]| (*b - *a).cross(*c - *a).normalize_or_zero();
     if thing.model.is_none() && thing.triangles.len() == 12 {
         let face = |side: Vec3| {
-            let (u, v) = if side.x != 0.0 { (Vec3::Y, Vec3::Z) } else if side.y != 0.0 { (Vec3::X, Vec3::Z) } else { (Vec3::X, Vec3::Y) };
+            let (u, v) = if side.x != 0.0 {
+                (Vec3::Y, Vec3::Z)
+            } else if side.y != 0.0 {
+                (Vec3::X, Vec3::Z)
+            } else {
+                (Vec3::X, Vec3::Y)
+            };
             let steps = |axis: Vec3| {
                 let count = ((axis * thing.size).length() / 0.15).ceil().clamp(5.0, 9.0) as u32;
                 // Not the edge itself, where the neighbour begins.
                 (0..count).map(move |it| (it as f32 / (count - 1) as f32 - 0.5) * 0.992)
             };
-            let points = steps(u).flat_map(move |a| steps(v).map(move |b| side / 2.0 + u * a + v * b));
-            points.map(move |it| (thing.place + thing.turn * (it * thing.size), thing.turn * side))
+            let points =
+                steps(u).flat_map(move |a| steps(v).map(move |b| side / 2.0 + u * a + v * b));
+            points
+                .map(move |it| (thing.place + thing.turn * (it * thing.size), thing.turn * side))
                 .collect::<Vec<_>>()
         };
         return SIDES.into_iter().flat_map(face).collect();
@@ -53,7 +60,8 @@ fn points_of(thing: &Thing) -> Vec<(Vec3, Vec3)> {
     let mut found: Vec<_> = all.step_by(step).collect();
     // What it stands on is touched by its lowest points, which a few of many triangles may miss.
     for side in SIDES {
-        let mut ends: Vec<_> = thing.triangles.iter().flat_map(|it| it.map(|p| (p, normal(it)))).collect();
+        let mut ends: Vec<_> =
+            thing.triangles.iter().flat_map(|it| it.map(|p| (p, normal(it)))).collect();
         let kept = 40.min(ends.len());
         if kept > 0 {
             ends.select_nth_unstable_by(kept - 1, |a, b| b.0.dot(side).total_cmp(&a.0.dot(side)));
@@ -112,7 +120,9 @@ fn look(space: &Space, things: &[Thing], own: usize, thing: &Thing) -> Contacts 
     for side in SIDES {
         let lift = (extent.dot(side.abs()) * 0.45).min(LIFT);
         let mut best: Option<(usize, f32)> = None;
-        for (point, normal) in points.iter().filter(|it| it.1.dot(side) > 0.3 || thing.model.is_some()) {
+        for (point, normal) in
+            points.iter().filter(|it| it.1.dot(side) > 0.3 || thing.model.is_some())
+        {
             if normal.dot(side) < -0.2 {
                 continue;
             }

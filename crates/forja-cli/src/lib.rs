@@ -19,8 +19,6 @@ mod envelope;
 mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod judge;
-#[cfg(not(target_arch = "wasm32"))]
-mod see;
 mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
@@ -45,6 +43,8 @@ mod resolution;
 mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
+#[cfg(not(target_arch = "wasm32"))]
+mod see;
 mod sound;
 #[cfg_attr(target_arch = "wasm32", path = "page_speaking.rs")]
 mod speaking;

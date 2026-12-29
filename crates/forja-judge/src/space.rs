@@ -62,7 +62,8 @@ impl Space {
         accepts: impl Fn(usize) -> bool,
     ) -> Option<Meeting> {
         let owner = |triangle: u32| self.owners[triangle as usize] as usize;
-        let touch = self.tree.touch::<false>(start, toward, far, |it| accepts(owner(it.triangle)))?;
+        let touch =
+            self.tree.touch::<false>(start, toward, far, |it| accepts(owner(it.triangle)))?;
         Some(Meeting {
             thing: owner(touch.triangle),
             distance: touch.distance,

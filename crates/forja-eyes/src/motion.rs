@@ -54,8 +54,11 @@ pub(crate) fn tell(things: &[Thing], walks: &[Walk], seconds: f32) -> (Vec<Strin
         let Some(own) = things.iter().position(|it| it.id == walk.id) else { continue };
         let thing = &things[own];
         let mut wrong = Vec::new();
-        let steps: Vec<(&Moment, &Moment)> = walk.moments.iter().zip(walk.moments.iter().skip(1)).collect();
-        let speed = |(a, b): &(&Moment, &Moment)| a.place.distance(b.place) / ((b.tick - a.tick) as f32 * seconds);
+        let steps: Vec<(&Moment, &Moment)> =
+            walk.moments.iter().zip(walk.moments.iter().skip(1)).collect();
+        let speed = |(a, b): &(&Moment, &Moment)| {
+            a.place.distance(b.place) / ((b.tick - a.tick) as f32 * seconds)
+        };
         let mut speeds: Vec<f32> = steps.iter().map(speed).collect();
         speeds.sort_by(f32::total_cmp);
         let usual = speeds.get(speeds.len() / 2).copied().unwrap_or_default();
@@ -63,13 +66,17 @@ pub(crate) fn tell(things: &[Thing], walks: &[Walk], seconds: f32) -> (Vec<Strin
             wrong.push(format!("jumps {:.2} m at tick {}", a.place.distance(b.place), b.tick));
         }
         // How it looks while it goes.
-        let off: Vec<(u64, f32)> = steps.iter().filter_map(|(a, b)| {
-            let way = b.place - a.place;
-            let flat = Vec3::new(way.x, 0.0, way.z);
-            let front = b.turn * Vec3::Z;
-            let between = Vec3::new(front.x, 0.0, front.z).angle_between(flat).to_degrees();
-            (flat.length() > 0.3 * way.length() && way.length() > 0.001).then_some((b.tick, between))
-        }).collect();
+        let off: Vec<(u64, f32)> = steps
+            .iter()
+            .filter_map(|(a, b)| {
+                let way = b.place - a.place;
+                let flat = Vec3::new(way.x, 0.0, way.z);
+                let front = b.turn * Vec3::Z;
+                let between = Vec3::new(front.x, 0.0, front.z).angle_between(flat).to_degrees();
+                (flat.length() > 0.3 * way.length() && way.length() > 0.001)
+                    .then_some((b.tick, between))
+            })
+            .collect();
         let mut angles: Vec<f32> = off.iter().map(|it| it.1).collect();
         angles.sort_by(f32::total_cmp);
         let looks = angles.get(angles.len() / 2).copied().unwrap_or_default();
@@ -96,14 +103,27 @@ pub(crate) fn tell(things: &[Thing], walks: &[Walk], seconds: f32) -> (Vec<Strin
             let start = m.place - Vec3::Y * (half - lift);
             space.first(start, Vec3::NEG_Y, 50.0, |_| true).map(|it| it.distance - lift)
         };
-        let gaps: Vec<(u64, f32)> = walk.moments.iter().map(|m| (m.tick, gap(m).unwrap_or(f32::INFINITY))).collect();
+        let gaps: Vec<(u64, f32)> =
+            walk.moments.iter().map(|m| (m.tick, gap(m).unwrap_or(f32::INFINITY))).collect();
         let rises = steps.iter().any(|(a, b)| (b.place.y - a.place.y).abs() > 0.001);
         if !rises {
-            for span in spans(gaps.iter().map(|it| (it.0, (it.1 > 0.03).then_some(it.1)))).into_iter().take(2) {
-                wrong.push(format!("floats up to {:.2} m over the ground at ticks {}-{}", span.most, span.from, span.to));
+            for span in spans(gaps.iter().map(|it| (it.0, (it.1 > 0.03).then_some(it.1))))
+                .into_iter()
+                .take(2)
+            {
+                wrong.push(format!(
+                    "floats up to {:.2} m over the ground at ticks {}-{}",
+                    span.most, span.from, span.to
+                ));
             }
-            for span in spans(gaps.iter().map(|it| (it.0, (it.1 < -0.03).then_some(-it.1)))).into_iter().take(2) {
-                wrong.push(format!("is up to {:.2} m in the ground at ticks {}-{}", span.most, span.from, span.to));
+            for span in spans(gaps.iter().map(|it| (it.0, (it.1 < -0.03).then_some(-it.1))))
+                .into_iter()
+                .take(2)
+            {
+                wrong.push(format!(
+                    "is up to {:.2} m in the ground at ticks {}-{}",
+                    span.most, span.from, span.to
+                ));
             }
         }
         // Who it meets.
@@ -113,7 +133,11 @@ pub(crate) fn tell(things: &[Thing], walks: &[Walk], seconds: f32) -> (Vec<Strin
             let marks = walk.moments.iter().zip(&other.moments).map(|(a, b)| {
                 let by = a.place - b.place;
                 let flat = Vec3::new(by.x, 0.0, by.z).length();
-                (a.tick, (flat < room && by.y.abs() < (thing.size.y + it.size.y) * 0.45).then_some(room - flat))
+                (
+                    a.tick,
+                    (flat < room && by.y.abs() < (thing.size.y + it.size.y) * 0.45)
+                        .then_some(room - flat),
+                )
             });
             for span in spans(marks).into_iter().take(1) {
                 wrong.push(format!("goes through {} at ticks {}-{}", other.id, span.from, span.to));
@@ -123,10 +147,18 @@ pub(crate) fn tell(things: &[Thing], walks: &[Walk], seconds: f32) -> (Vec<Strin
         let plays = animation.map(|it| format!(", plays {it}")).unwrap_or_default();
         let ends = walk.moments.iter().map(|it| it.place);
         let [low, high] = crate::thing::around(ends);
-        let line = format!("{}: {usual:.2} m/s{plays}, looks {looks:.0} degrees from its way, between {} and {}", walk.id, crate::rules::metres(low), crate::rules::metres(high));
+        let line = format!(
+            "{}: {usual:.2} m/s{plays}, looks {looks:.0} degrees from its way, between {} and {}",
+            walk.id,
+            crate::rules::metres(low),
+            crate::rules::metres(high)
+        );
         told.push(line);
         if animation.is_some_and(|it| it.contains("idle")) && usual > 0.1 {
-            wrong.push(format!("moves at {usual:.1} m/s while it plays {}", animation.unwrap_or_default()));
+            wrong.push(format!(
+                "moves at {usual:.1} m/s while it plays {}",
+                animation.unwrap_or_default()
+            ));
         }
         breaks.extend(wrong.into_iter().map(|why| Break { thing: own, why, mend: None }));
     }
@@ -140,11 +172,14 @@ fn depth_in(space: &Space, other: usize, thing: &Thing, moment: &Moment) -> Opti
     let side = thing.size.x.min(thing.size.z) * 0.3;
     for y in [-0.35, -0.2, 0.0, 0.2, 0.4] {
         for (x, z) in [(0.0, 0.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-            let point = moment.place + moment.turn * Vec3::new(x * side, y * thing.size.y, z * side);
+            let point =
+                moment.place + moment.turn * Vec3::new(x * side, y * thing.size.y, z * side);
             let mut leaves = 0;
             let mut depth = f32::INFINITY;
             for way in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
-                if let Some(hit) = space.first(point, way, 50.0, |it| it == other).filter(|it| it.leaves) {
+                if let Some(hit) =
+                    space.first(point, way, 50.0, |it| it == other).filter(|it| it.leaves)
+                {
                     leaves += 1;
                     depth = depth.min(hit.distance);
                 }

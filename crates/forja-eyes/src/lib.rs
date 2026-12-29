@@ -10,8 +10,8 @@
 )]
 
 mod contacts;
-mod lineup;
 mod letters;
+mod lineup;
 mod motion;
 mod rules;
 mod tell;

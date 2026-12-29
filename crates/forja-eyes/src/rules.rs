@@ -139,9 +139,8 @@ fn beside(things: &[Thing], own: &[usize], theirs: &[usize]) -> Option<Beside> {
     }
     let mut left: Vec<usize> = own.to_vec();
     let mut slots: Vec<Slot> = Vec::new();
-    let is_enough = |count: usize| {
-        count >= 3 || (count == 2 && (theirs.len() == 2 || own.len() <= 8))
-    };
+    let is_enough =
+        |count: usize| count >= 3 || (count == 2 && (theirs.len() == 2 || own.len() <= 8));
     loop {
         let open: Vec<&(usize, usize, Vec3)> =
             pairs.iter().filter(|it| left.contains(&it.0)).collect();
@@ -185,11 +184,14 @@ fn tell_beside(
 ) {
     let places: Vec<String> = found.slots.iter().take(6).map(|it| metres(it.place)).collect();
     let more = if found.slots.len() > 6 { ", ..." } else { "" };
-    let share = if found.alone.is_empty() { "all".to_string() } else {
+    let share = if found.alone.is_empty() {
+        "all".to_string()
+    } else {
         let count: usize = found.slots.iter().map(|it| it.taken.len()).sum();
         format!("{count}")
     };
-    let line = format!("{share} beside a {other}, at {}{more} from its centre", places.join(" or "));
+    let line =
+        format!("{share} beside a {other}, at {}{more} from its centre", places.join(" or "));
     rules.told.entry(kind.into()).or_default().push(line);
 
     let mut taken: Vec<(usize, usize)> = Vec::new();
@@ -200,7 +202,8 @@ fn tell_beside(
         }
         let turn = |(a, b): &(usize, usize)| things[*b].turn.inverse() * things[*a].turn;
         let angle = |a: Quat, b: Quat| a.angle_between(b).to_degrees();
-        let same = |it: Quat| slot.taken.iter().filter(|other| angle(turn(other), it) < SAME_TURN).count();
+        let same =
+            |it: Quat| slot.taken.iter().filter(|other| angle(turn(other), it) < SAME_TURN).count();
         let Some(usual) = slot.taken.iter().map(turn).max_by_key(|it| same(*it)) else { continue };
         if same(usual) < 3 || (same(usual) as f32) < MOST * slot.taken.len() as f32 {
             continue;
@@ -209,7 +212,10 @@ fn tell_beside(
             turned[pair.0] = true;
             let off = angle(turn(pair), usual);
             if off >= SAME_TURN {
-                let kin = things[slot.taken.iter().find(|it| angle(turn(it), usual) < 1.0).unwrap_or(pair).0].id.clone();
+                let kin = things
+                    [slot.taken.iter().find(|it| angle(turn(it), usual) < 1.0).unwrap_or(pair).0]
+                    .id
+                    .clone();
                 rules.breaks.push(Break {
                     thing: pair.0,
                     why: format!("is turned {off:.0} degrees from how {kin} and {} more are beside their {other}", same(usual) - 1),
@@ -220,7 +226,9 @@ fn tell_beside(
     }
     let mut late: Vec<usize> = Vec::new();
     for a in &found.alone {
-        let free = theirs.iter().flat_map(|b| found.slots.iter().enumerate().map(move |(index, slot)| (index, *b, slot.place)));
+        let free = theirs.iter().flat_map(|b| {
+            found.slots.iter().enumerate().map(move |(index, slot)| (index, *b, slot.place))
+        });
         let free = free.filter(|(index, b, _)| !taken.contains(&(*index, *b)));
         let place = |b: usize, place: Vec3| things[b].place + things[b].turn * place;
         let nearest = free.map(|(index, b, slot)| (index, b, things[*a].place - place(b, slot)));
@@ -231,8 +239,15 @@ fn tell_beside(
                 rules.beside.insert(*a, b);
                 let kin = found.slots[index].taken.len();
                 let id = &things[b].id;
-                moved.push(Shift { thing: *a, beside: Some(b), by,
-                    why: format!("is {} from its place beside {id}, which {kin} others keep", way(by)) });
+                moved.push(Shift {
+                    thing: *a,
+                    beside: Some(b),
+                    by,
+                    why: format!(
+                        "is {} from its place beside {id}, which {kin} others keep",
+                        way(by)
+                    ),
+                });
             }
             None => late.push(*a),
         }
@@ -247,13 +262,22 @@ fn tell_beside(
     }
     let alike = |n: usize| theirs.iter().filter(|b| count(**b) == n).count();
     // Several with as few are the ends of a row or another variety.
-    for b in theirs.iter().filter(|b| count(**b) < usual && alike(count(**b)) < if count(**b) == 0 { 2 } else { 3 }) {
-        let is_common = |it: &&(usize, &Slot)| it.1.taken.len() as f32 >= MOST * theirs.len() as f32;
+    for b in theirs
+        .iter()
+        .filter(|b| count(**b) < usual && alike(count(**b)) < if count(**b) == 0 { 2 } else { 3 })
+    {
+        let is_common =
+            |it: &&(usize, &Slot)| it.1.taken.len() as f32 >= MOST * theirs.len() as f32;
         let slots: Vec<(usize, &Slot)> = found.slots.iter().enumerate().collect();
         let free = slots.iter().filter(is_common).filter(|it| !taken.contains(&(it.0, *b)));
-        let free: Vec<String> = free.map(|it| metres(things[*b].place + things[*b].turn * it.1.place)).collect();
+        let free: Vec<String> =
+            free.map(|it| metres(things[*b].place + things[*b].turn * it.1.place)).collect();
         let mend = (!free.is_empty()).then(|| format!("add a {kind} at {}", free.join(" and ")));
-        rules.breaks.push(Break { thing: *b, why: format!("has {} {kind} beside it and the others {usual}", count(*b)), mend });
+        rules.breaks.push(Break {
+            thing: *b,
+            why: format!("has {} {kind} beside it and the others {usual}", count(*b)),
+            mend,
+        });
     }
 }
 
@@ -264,15 +288,22 @@ fn blame(things: &[Thing], moved: Vec<Shift>, rules: &mut Rules) {
     for index in 0..moved.len() {
         let Some(b) = moved[index].beside.filter(|_| !done[index]) else { continue };
         let alike: Vec<usize> = (0..moved.len())
-            .filter(|it| moved[*it].beside == Some(b) && moved[*it].by.distance(moved[index].by) < 0.02)
+            .filter(|it| {
+                moved[*it].beside == Some(b) && moved[*it].by.distance(moved[index].by) < 0.02
+            })
             .collect();
         let all = rules.beside.values().filter(|it| **it == b).count();
         if alike.len() >= 2 && alike.len() * 2 > all {
             let by = -moved[index].by;
-            let names: Vec<&str> = alike.iter().map(|it| things[moved[*it].thing].id.as_str()).collect();
+            let names: Vec<&str> =
+                alike.iter().map(|it| things[moved[*it].thing].id.as_str()).collect();
             rules.breaks.push(Break {
                 thing: b,
-                why: format!("is {} from its place: {} are where it should have them", way(by), names.join(", ")),
+                why: format!(
+                    "is {} from its place: {} are where it should have them",
+                    way(by),
+                    names.join(", ")
+                ),
                 mend: Some(format!("position {}", metres(things[b].place - by))),
             });
             alike.iter().for_each(|it| done[*it] = true);
@@ -307,7 +338,8 @@ fn twins(things: &[Thing], own: &[usize], rules: &mut Rules) {
         for b in &own[n + 1..] {
             let (one, two) = (&things[*a], &things[*b]);
             let near = one.size.min(two.size).min_element() * 0.3;
-            if one.place.distance(two.place) < near.max(0.01) && one.size.distance(two.size) < 0.05 {
+            if one.place.distance(two.place) < near.max(0.01) && one.size.distance(two.size) < 0.05
+            {
                 rules.breaks.push(Break {
                     thing: *b,
                     why: format!("is in the same place as {}", one.id),
@@ -321,7 +353,8 @@ fn twins(things: &[Thing], own: &[usize], rules: &mut Rules) {
 /// What nearly all of a kind have, or each one shares with its neighbours.
 fn traits(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules) {
     let size = |it: &Thing| format!("{:.2} x {:.2} x {:.2}", it.size.x, it.size.y, it.size.z);
-    let mut all: Vec<(&'static str, Vec<String>)> = vec![("size", own.iter().map(|it| size(&things[*it])).collect())];
+    let mut all: Vec<(&'static str, Vec<String>)> =
+        vec![("size", own.iter().map(|it| size(&things[*it])).collect())];
     let names: std::collections::BTreeSet<&'static str> =
         own.iter().flat_map(|it| things[*it].traits.iter().map(|it| it.0)).collect();
     for name in names {
@@ -343,10 +376,14 @@ fn traits(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules) {
         if many >= 3 && many as f32 >= MOST * own.len() as f32 {
             same.push(format!("{name} {usual} ({many} of {})", own.len()));
             // Three of the same are another variety, not a mistake.
-            for (value, thing) in values.iter().zip(own).filter(|it| it.0 != usual && count(it.0) < 3) {
-                rules.breaks.push(Break { thing: *thing,
+            for (value, thing) in
+                values.iter().zip(own).filter(|it| it.0 != usual && count(it.0) < 3)
+            {
+                rules.breaks.push(Break {
+                    thing: *thing,
                     why: format!("has {name} {value} and {many} others {usual}"),
-                    mend: Some(format!("{name} {usual}")) });
+                    mend: Some(format!("{name} {usual}")),
+                });
             }
             continue;
         }
@@ -358,22 +395,31 @@ fn traits(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules) {
             same.push(format!("{name} varies"));
             continue;
         }
-        same.push(format!("{name} is one of {}", distinct.into_iter().cloned().collect::<Vec<_>>().join(" or ")));
+        same.push(format!(
+            "{name} is one of {}",
+            distinct.into_iter().cloned().collect::<Vec<_>>().join(" or ")
+        ));
         let near = |n: usize| {
             let far = |it: &usize| things[own[*it]].place.distance(things[own[n]].place);
             let mut others: Vec<usize> = (0..own.len()).filter(|it| *it != n).collect();
             others.sort_by(|a, b| far(a).total_cmp(&far(b)));
             [others[0], others[1]]
         };
-        let fits: Vec<bool> = (0..own.len()).map(|n| near(n).iter().any(|it| values[*it] == values[n])).collect();
+        let fits: Vec<bool> =
+            (0..own.len()).map(|n| near(n).iter().any(|it| values[*it] == values[n])).collect();
         let lone = fits.iter().filter(|it| !**it).count();
         if lone * 8 <= own.len() {
             for n in (0..own.len()).filter(|it| !fits[*it]) {
                 let [a, b] = near(n);
                 if values[a] == values[b] {
-                    rules.breaks.push(Break { thing: own[n],
-                        why: format!("has {name} {} and its neighbours, such as {}, {}", values[n], things[own[a]].id, values[a]),
-                        mend: Some(format!("{name} {}", values[a])) });
+                    rules.breaks.push(Break {
+                        thing: own[n],
+                        why: format!(
+                            "has {name} {} and its neighbours, such as {}, {}",
+                            values[n], things[own[a]].id, values[a]
+                        ),
+                        mend: Some(format!("{name} {}", values[a])),
+                    });
                 }
             }
         }
@@ -387,11 +433,17 @@ fn odd_size(things: &[Thing], own: &[usize], rules: &mut Rules) {
     }
     for a in own {
         let others = own.iter().filter(|it| *it != a).map(|it| things[*it].size.max_element());
-        let (low, high) = others.fold((f32::INFINITY, 0.0_f32), |(a, b), it| (a.min(it), b.max(it)));
+        let (low, high) =
+            others.fold((f32::INFINITY, 0.0_f32), |(a, b), it| (a.min(it), b.max(it)));
         let size = things[*a].size.max_element();
         if size > high * 1.4 || size < low / 1.4 {
-            rules.breaks.push(Break { thing: *a,
-                why: format!("measures {size:.2} at most and the others between {low:.2} and {high:.2}"), mend: None });
+            rules.breaks.push(Break {
+                thing: *a,
+                why: format!(
+                    "measures {size:.2} at most and the others between {low:.2} and {high:.2}"
+                ),
+                mend: None,
+            });
         }
     }
 }
@@ -404,19 +456,33 @@ fn row(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules, moved: &m
     let place = |it: usize| things[it].place;
     let mut steps: Vec<Vec3> = Vec::new();
     for a in own {
-        let mut near: Vec<Vec3> = own.iter().filter(|it| *it != a).map(|it| place(*it) - place(*a)).collect();
+        let mut near: Vec<Vec3> =
+            own.iter().filter(|it| *it != a).map(|it| place(*it) - place(*a)).collect();
         near.sort_by(|a, b| a.length().total_cmp(&b.length()));
-        let is_ahead = |it: &Vec3| it.x > 0.01 || (it.x.abs() <= 0.01 && (it.z > 0.01 || (it.z.abs() <= 0.01 && it.y > 0.0)));
+        let is_ahead = |it: &Vec3| {
+            it.x > 0.01
+                || (it.x.abs() <= 0.01 && (it.z > 0.01 || (it.z.abs() <= 0.01 && it.y > 0.0)))
+        };
         steps.extend(near.into_iter().take(8).filter(|it| it.length() > 0.05 && is_ahead(it)));
     }
-    let at = |spot: Vec3, room: f32| own.iter().copied().find(|it| place(*it).distance(spot) < room);
+    let at =
+        |spot: Vec3, room: f32| own.iter().copied().find(|it| place(*it).distance(spot) < room);
     let votes = |step: Vec3| steps.iter().filter(|it| it.distance(step) < SAME).count();
-    let Some(step) = steps.iter().copied().max_by_key(|it| (votes(*it), -(it.length() * 1000.0) as i64)) else { return };
+    let Some(step) =
+        steps.iter().copied().max_by_key(|it| (votes(*it), -(it.length() * 1000.0) as i64))
+    else {
+        return;
+    };
     if votes(step) * 2 < own.len() || votes(step) < 4 {
         return;
     }
-    rules.told.entry(kind.into()).or_default().push(format!("in rows with a step of {}", metres(step)));
-    let is_in_row = |it: usize| at(place(it) + step, SAME).is_some() || at(place(it) - step, SAME).is_some();
+    rules
+        .told
+        .entry(kind.into())
+        .or_default()
+        .push(format!("in rows with a step of {}", metres(step)));
+    let is_in_row =
+        |it: usize| at(place(it) + step, SAME).is_some() || at(place(it) - step, SAME).is_some();
     let room = (step.length() * 0.45).min(ASTRAY);
     for a in own {
         for side in [step, -step] {
@@ -426,11 +492,21 @@ fn row(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules, moved: &m
             }
             let goes_on = at(spot + side, SAME).is_some();
             let near = own.iter().copied().filter(|it| place(*it).distance(spot) < room);
-            match near.min_by(|a, b| place(*a).distance(spot).total_cmp(&place(*b).distance(spot))) {
+            match near.min_by(|a, b| place(*a).distance(spot).total_cmp(&place(*b).distance(spot)))
+            {
                 Some(near) if !is_in_row(near) => {
                     if !moved.iter().any(|it| it.thing == near) {
                         let by = place(near) - spot;
-                        moved.push(Shift { thing: near, beside: None, by, why: format!("is {} from its place in the row, one step from {}", way(by), things[*a].id) });
+                        moved.push(Shift {
+                            thing: near,
+                            beside: None,
+                            by,
+                            why: format!(
+                                "is {} from its place in the row, one step from {}",
+                                way(by),
+                                things[*a].id
+                            ),
+                        });
                     }
                 }
                 None if goes_on && side == step => rules.breaks.push(Break {
@@ -445,12 +521,24 @@ fn row(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules, moved: &m
 }
 
 /// Where the things of a kind look: at one point, or to the same side.
-fn facing(things: &[Thing], kind: &str, own: &[usize], kinds: &Kinds<'_>, turned: &[bool], rules: &mut Rules) {
+fn facing(
+    things: &[Thing],
+    kind: &str,
+    own: &[usize],
+    kinds: &Kinds<'_>,
+    turned: &[bool],
+    rules: &mut Rules,
+) {
     let gap = |a: f32, b: f32| ((a - b + 540.0).rem_euclid(360.0) - 180.0).abs();
-    let varied = own.iter().any(|it| gap(things[*it].heading(), things[own[0]].heading()) > SAME_TURN);
+    let varied =
+        own.iter().any(|it| gap(things[*it].heading(), things[own[0]].heading()) > SAME_TURN);
     if !varied {
         if things[own[0]].heading().abs() > SAME_TURN {
-            rules.told.entry(kind.into()).or_default().push(format!("all look to {:.0} degrees", things[own[0]].heading()));
+            rules
+                .told
+                .entry(kind.into())
+                .or_default()
+                .push(format!("all look to {:.0} degrees", things[own[0]].heading()));
         }
         return;
     }
@@ -459,30 +547,69 @@ fn facing(things: &[Thing], kind: &str, own: &[usize], kinds: &Kinds<'_>, turned
         (Vec3::new(way.x, 0.0, way.z).length() > 0.5).then(|| way.x.atan2(way.z).to_degrees())
     };
     let middle = own.iter().map(|it| things[*it].place).sum::<Vec3>() / own.len() as f32;
-    let single = kinds.iter().filter(|it| it.1.len() == 1).map(|it| (format!("{}, {}", things[it.1[0]].id, metres(things[it.1[0]].place)), things[it.1[0]].place));
-    let points = std::iter::once((format!("their middle, {}", metres(middle)), middle)).chain(single);
-    let fits = |point: Vec3, behind: f32| own.iter().filter(|it| toward(**it, point).is_some_and(|to| gap(to + behind, things[**it].heading()) < SAME_TURN)).count();
-    let best = points.flat_map(|(name, point)| [(name.clone(), point, 0.0), (name, point, 180.0)]).max_by_key(|it| fits(it.1, it.2));
+    let single = kinds.iter().filter(|it| it.1.len() == 1).map(|it| {
+        (
+            format!("{}, {}", things[it.1[0]].id, metres(things[it.1[0]].place)),
+            things[it.1[0]].place,
+        )
+    });
+    let points =
+        std::iter::once((format!("their middle, {}", metres(middle)), middle)).chain(single);
+    let fits = |point: Vec3, behind: f32| {
+        own.iter()
+            .filter(|it| {
+                toward(**it, point)
+                    .is_some_and(|to| gap(to + behind, things[**it].heading()) < SAME_TURN)
+            })
+            .count()
+    };
+    let best = points
+        .flat_map(|(name, point)| [(name.clone(), point, 0.0), (name, point, 180.0)])
+        .max_by_key(|it| fits(it.1, it.2));
     let is_rule = |count: usize| count >= 3 && count as f32 >= MOST * own.len() as f32;
     let mut say = |it: usize, right: f32, rule: &str| {
         let off = gap(right, things[it].heading());
         if off >= SAME_TURN && !turned[it] {
-            rules.breaks.push(Break { thing: it, why: format!("looks to {:.0} degrees, {off:.0} away from {rule}", things[it].heading()),
-                mend: Some(format!("rotation {}", degrees(Quat::from_rotation_y((right - things[it].heading()).to_radians()) * things[it].turn))) });
+            rules.breaks.push(Break {
+                thing: it,
+                why: format!(
+                    "looks to {:.0} degrees, {off:.0} away from {rule}",
+                    things[it].heading()
+                ),
+                mend: Some(format!(
+                    "rotation {}",
+                    degrees(
+                        Quat::from_rotation_y((right - things[it].heading()).to_radians())
+                            * things[it].turn
+                    )
+                )),
+            });
         }
     };
-    let same = |to: f32| own.iter().filter(|it| gap(things[**it].heading(), to) < SAME_TURN).count();
-    let usual = own.iter().map(|it| things[*it].heading()).max_by_key(|it| same(*it)).unwrap_or_default();
-    if let Some((name, point, behind)) = best.filter(|it| is_rule(fits(it.1, it.2)) && fits(it.1, it.2) > same(usual)) {
+    let same =
+        |to: f32| own.iter().filter(|it| gap(things[**it].heading(), to) < SAME_TURN).count();
+    let usual =
+        own.iter().map(|it| things[*it].heading()).max_by_key(|it| same(*it)).unwrap_or_default();
+    if let Some((name, point, behind)) =
+        best.filter(|it| is_rule(fits(it.1, it.2)) && fits(it.1, it.2) > same(usual))
+    {
         let how = if behind > 0.0 { "with their back to" } else { "at" };
         for it in own {
             if let Some(to) = toward(*it, point) {
                 say(*it, to + behind, "its rule");
             }
         }
-        rules.told.entry(kind.into()).or_default().push(format!("{} look {how} {name}", fits(point, behind)));
+        rules
+            .told
+            .entry(kind.into())
+            .or_default()
+            .push(format!("{} look {how} {name}", fits(point, behind)));
     } else if is_rule(same(usual)) {
         own.iter().for_each(|it| say(*it, usual, "the others"));
-        rules.told.entry(kind.into()).or_default().push(format!("{} look to {usual:.0} degrees", same(usual)));
+        rules
+            .told
+            .entry(kind.into())
+            .or_default()
+            .push(format!("{} look to {usual:.0} degrees", same(usual)));
     }
 }

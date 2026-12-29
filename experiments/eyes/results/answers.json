@@ -1,0 +1,2137 @@
+{
+"market-today-1": [
+{
+"entity": "statue_4",
+"what": "It does not look at the fountain.",
+"set": {
+"rotation": [
+0,
+-127.9,
+0
+]
+}
+},
+{
+"entity": "column_17",
+"what": "The shaft is too short and leaves gaps at base and capital.",
+"set": {
+"size": [
+0.5,
+3.2,
+0.5
+]
+}
+},
+{
+"entity": "crate_12",
+"what": "The top crate floats above the two below.",
+"set": {
+"position": [
+16.9,
+1.1,
+-8.75
+]
+}
+},
+{
+"entity": "crate_19",
+"what": "A fourth crate duplicated inside crate_8.",
+"remove": true
+},
+{
+"entity": "box_18",
+"what": "The box has only three fruits; fruit_71 is missing.",
+"add": {
+"id": "fruit_71",
+"position": [
+15.13,
+1.26,
+-0.48
+],
+"size": [
+0.2,
+0.2,
+0.2
+],
+"color": [
+0.2,
+0.45,
+0.12
+],
+"shape": "ball"
+}
+},
+{
+"entity": "light_2",
+"what": "The lamp gives blue light, unlike the seven other warm ones.",
+"set": {
+"lamp": {
+"color": [
+2.4,
+1.5,
+0.6
+],
+"reach": 7
+}
+}
+},
+{
+"entity": "chain_5",
+"what": "The chain is off the end of the arm and off the lantern centre.",
+"set": {
+"position": [
+3.5,
+3.07,
+-9.8
+]
+}
+},
+{
+"entity": "bench_back_3",
+"what": "The back is twisted 10 degrees relative to its seat.",
+"set": {
+"rotation": [
+0,
+112.5,
+0
+]
+}
+},
+{
+"entity": "bust_2",
+"what": "The bust is smaller than the others and floats above its pedestal.",
+"set": {
+"size": [
+0.317,
+0.6,
+0.349
+]
+}
+},
+{
+"entity": "step_4",
+"what": "The step is too low, so the stair rises unevenly.",
+"set": {
+"position": [
+18.4,
+0.5,
+-13.5
+],
+"size": [
+0.3,
+0.8,
+1.6
+]
+}
+},
+{
+"entity": "ladder_1",
+"what": "The ladder is too upright: it does not touch the platform it leans on.",
+"set": {
+"rotation": [
+-33,
+0,
+0
+]
+}
+},
+{
+"entity": "rail_46",
+"what": "The rail is shifted along the fence, leaving a gap at one post and overlapping the next rail.",
+"set": {
+"position": [
+-3.75,
+0.85,
+22
+]
+}
+},
+{
+"entity": "guard_1",
+"what": "The guard slides along its path in the idle animation.",
+"set": {
+"animation": {
+"name": "walk"
+}
+}
+},
+{
+"entity": "walker_1",
+"what": "The path goes through the benches south of the fountain.",
+"set": {
+"values": {
+"path": "7.2 1 -4; 7.2 1 4; 0 1 8; -7.2 1 4; -7.2 1 -4; 0 1 -8",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "cart_1",
+"what": "The path rises, so the cart lifts off the ground.",
+"set": {
+"values": {
+"path": "-22 0.3 14; -22 0.3 -14",
+"speed": 1.5,
+"turns": true
+}
+}
+}
+],
+"market-text-1": [
+{
+"entity": "column_17",
+"what": "Column is shorter than the others and touches neither base nor capital.",
+"set": {
+"size": [
+0.5,
+3.2,
+0.5
+]
+}
+},
+{
+"entity": "statue_4",
+"what": "Corner statue does not look at the fountain.",
+"set": {
+"rotation": [
+0,
+-127.9,
+0
+]
+}
+},
+{
+"entity": "crate_12",
+"what": "Top crate floats 7 cm above the two under it.",
+"set": {
+"position": [
+16.9,
+1.1,
+-8.75
+]
+}
+},
+{
+"entity": "crate_19",
+"what": "Duplicate crate in the same place as crate_8.",
+"remove": true
+},
+{
+"entity": "box_18",
+"what": "Box has three fruits instead of four.",
+"add": {
+"id": "fruit_71",
+"position": [
+15.13,
+1.26,
+-0.48
+],
+"size": [
+0.2,
+0.2,
+0.2
+],
+"color": [
+0.2,
+0.45,
+0.12
+],
+"shape": "ball"
+}
+},
+{
+"entity": "chain_5",
+"what": "Chain is off the centre of its lantern and past the end of the arm.",
+"set": {
+"position": [
+3.5,
+3.07,
+-9.8
+]
+}
+},
+{
+"entity": "light_2",
+"what": "Lantern gives blue light while the other seven are warm.",
+"set": {
+"lamp": {
+"color": [
+2.4,
+1.5,
+0.6
+],
+"reach": 7
+}
+}
+},
+{
+"entity": "bench_back_3",
+"what": "Bench back is twisted 10 degrees from its seat.",
+"set": {
+"rotation": [
+0,
+112.5,
+0
+]
+}
+},
+{
+"entity": "bust_2",
+"what": "Bust is smaller than the others and floats over its pedestal.",
+"set": {
+"size": [
+0.317,
+0.6,
+0.349
+]
+}
+},
+{
+"entity": "step_4",
+"what": "Step is too low, so the stair rises unevenly.",
+"set": {
+"position": [
+18.4,
+0.5,
+-13.5
+],
+"size": [
+0.3,
+0.8,
+1.6
+]
+}
+},
+{
+"entity": "rail_46",
+"what": "Rail is shifted 20 cm, leaving a gap at one post and overlapping the next rail.",
+"set": {
+"position": [
+-3.75,
+0.85,
+22
+]
+}
+},
+{
+"entity": "guard_1",
+"what": "Guard slides along his path playing idle instead of walk.",
+"set": {
+"animation": {
+"name": "walk"
+}
+}
+},
+{
+"entity": "walker_1",
+"what": "Path goes through the two southern benches.",
+"set": {
+"values": {
+"path": "7.2 1 -4; 7.2 1 4; 0 1 8; -7.2 1 4; -7.2 1 -4; 0 1 -8",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "cart_1",
+"what": "Path rises, so the cart floats off the ground.",
+"set": {
+"values": {
+"path": "-22 0.3 14; -22 0.3 -14",
+"speed": 1.5,
+"turns": true
+}
+}
+},
+{
+"entity": "ladder_1",
+"what": "Ladder does not touch the platform it should lean against and its foot is sunk in the paving.",
+"set": {
+"position": [
+16.4,
+1.03,
+-12.08
+]
+}
+}
+],
+"market-lineup-1": [
+{
+"entity": "column_17",
+"what": "The shaft is shorter than the others and touches neither base nor capital.",
+"set": {
+"size": [
+0.5,
+3.2,
+0.5
+]
+}
+},
+{
+"entity": "statue_4",
+"what": "The statue does not look at the fountain.",
+"set": {
+"rotation": [
+0,
+-127.9,
+0
+]
+}
+},
+{
+"entity": "crate_12",
+"what": "The top crate floats above the two below.",
+"set": {
+"position": [
+16.9,
+1.1,
+-8.75
+]
+}
+},
+{
+"entity": "crate_19",
+"what": "A duplicate crate lies inside crate_8; the stall has four crates instead of three.",
+"remove": true
+},
+{
+"entity": "box_18",
+"what": "The box has three fruits instead of four (fruit_71 is missing).",
+"add": {
+"id": "fruit_71",
+"position": [
+15.13,
+1.26,
+-0.48
+],
+"size": [
+0.2,
+0.2,
+0.2
+],
+"color": [
+0.2,
+0.45,
+0.12
+],
+"shape": "ball"
+}
+},
+{
+"entity": "light_2",
+"what": "The lamp gives blue light while all the others are warm.",
+"set": {
+"lamp": {
+"color": [
+2.4,
+1.5,
+0.6
+],
+"reach": 7
+}
+}
+},
+{
+"entity": "chain_5",
+"what": "The chain is out of line: it misses the end of the arm and the centre of the lantern.",
+"set": {
+"position": [
+3.5,
+3.07,
+-9.8
+]
+}
+},
+{
+"entity": "bench_back_3",
+"what": "The back is twisted relative to its seat.",
+"set": {
+"rotation": [
+0,
+112.5,
+0
+]
+}
+},
+{
+"entity": "bust_2",
+"what": "The bust is smaller than the others and floats above its pedestal.",
+"set": {
+"size": [
+0.317,
+0.6,
+0.349
+]
+}
+},
+{
+"entity": "step_4",
+"what": "The step is too low, so the stair rises unevenly.",
+"set": {
+"position": [
+18.4,
+0.5,
+-13.5
+],
+"size": [
+0.3,
+0.8,
+1.6
+]
+}
+},
+{
+"entity": "rail_46",
+"what": "The rail is shifted along the fence, leaving a gap at one post and overlapping the next rail.",
+"set": {
+"position": [
+-3.75,
+0.85,
+22
+]
+}
+},
+{
+"entity": "ladder_1",
+"what": "The ladder does not touch the platform it should lean against.",
+"set": {
+"position": [
+16.4,
+0.9,
+-12.04
+]
+}
+},
+{
+"entity": "guard_1",
+"what": "The guard slides along the path in the idle pose instead of walking.",
+"set": {
+"animation": {
+"name": "walk"
+}
+}
+},
+{
+"entity": "walker_1",
+"what": "The path goes through the benches south of the fountain.",
+"set": {
+"values": {
+"path": "7.2 1 -4; 7.2 1 4; 0 1 8; -7.2 1 4; -7.2 1 -4; 0 1 -8",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "cart_1",
+"what": "The cart rises off the ground along its path.",
+"set": {
+"values": {
+"path": "-22 0.3 14; -22 0.3 -14",
+"speed": 1.5,
+"turns": true
+}
+}
+}
+],
+"house-today-1": [
+{
+"entity": "door_5",
+"what": "The open door of the gallery has no handle.",
+"add": {
+"id": "handle_5",
+"position": [
+-0.44,
+1.05,
+2.55
+],
+"size": [
+0.06,
+0.04,
+0.12
+],
+"color": [
+0.08,
+0.08,
+0.09
+]
+}
+},
+{
+"entity": "flame_2",
+"what": "This flame is a cube; the other five are balls.",
+"set": {
+"shape": "ball"
+}
+},
+{
+"entity": "light_7",
+"what": "The light of the dining room lamp is near the floor, not in its shade.",
+"set": {
+"position": [
+-8,
+2.34,
+-4.75
+]
+}
+},
+{
+"entity": "cord_2",
+"what": "The cord is too short: it reaches neither the beam nor the shade.",
+"set": {
+"size": [
+0.02,
+0.56,
+0.02
+]
+}
+},
+{
+"entity": "book_87",
+"what": "The book floats above its board.",
+"set": {
+"position": [
+0.218,
+1.209,
+-7.72
+]
+}
+},
+{
+"entity": "spear_4",
+"what": "The spear leans away from the wall.",
+"set": {
+"rotation": [
+-10,
+0,
+0
+]
+}
+},
+{
+"entity": "pillow_1",
+"what": "The pillow is pushed off the bed into the wall.",
+"set": {
+"position": [
+-10.4,
+0.59,
+7.5
+]
+}
+},
+{
+"entity": "statue_3",
+"what": "The statue looks at the wall, not into the room.",
+"set": {
+"rotation": [
+0,
+180,
+0
+]
+}
+},
+{
+"entity": "canvas_4",
+"what": "The canvas is off the centre of its frame.",
+"set": {
+"position": [
+-3.82,
+1.7,
+6.65
+]
+}
+},
+{
+"entity": "stair_8",
+"what": "The step is lower than the even rise of the stair.",
+"set": {
+"position": [
+9.2,
+0.88,
+7.2
+],
+"size": [
+0.3,
+1.76,
+1.4
+]
+}
+},
+{
+"entity": "key_10",
+"what": "A tenth key overlaps key_7; there should be nine in an even row.",
+"remove": true
+},
+{
+"entity": "guard_1",
+"what": "The guard rises off the floor as he walks east.",
+"set": {
+"values": {
+"path": "-11 0.92 0; 11 0.92 0",
+"speed": 1.2,
+"turns": true
+}
+}
+},
+{
+"entity": "cook_1",
+"what": "The cook walks through the open door of the dining room.",
+"set": {
+"values": {
+"path": "-7.9 0.9 0; -7.9 0.9 -2.9; -10.6 0.9 -2.9; -10.6 0.9 -6.6; -10.6 0.9 -2.9; -7.9 0.9 -2.9",
+"speed": 1.1,
+"turns": true
+}
+}
+},
+{
+"entity": "lift_1",
+"what": "The lift stops below the top of the landing and away from its edge.",
+"set": {
+"values": {
+"path": "4.8 0.075 5.8; 4.8 2.565 5.8",
+"speed": 0.8
+}
+}
+},
+{
+"entity": "chest_3",
+"what": "The chest blocks half of the doorway of the armoury.",
+"set": {
+"position": [
+11.63,
+0.3,
+-3.2
+],
+"rotation": [
+0,
+-90,
+0
+]
+}
+},
+{
+"entity": "reader_1",
+"what": "The reader faces the bare wall between two shelves, not a shelf.",
+"set": {
+"position": [
+2.6,
+0.9,
+-6.6
+]
+}
+}
+],
+"house-text-1": [
+{
+"entity": "door_5",
+"what": "The gallery door is the only room door without a handle.",
+"add": {
+"id": "handle_5",
+"position": [
+-0.44,
+1.05,
+2.55
+],
+"size": [
+0.06,
+0.04,
+0.12
+],
+"color": [
+0.08,
+0.08,
+0.09
+]
+}
+},
+{
+"entity": "flame_2",
+"what": "The flame is a box while the other five are balls.",
+"set": {
+"shape": "ball"
+}
+},
+{
+"entity": "light_7",
+"what": "The dining room lamp's light is near the floor, 2 m below its shade.",
+"set": {
+"position": [
+-8,
+2.34,
+-4.75
+]
+}
+},
+{
+"entity": "cord_2",
+"what": "The cord is too short: it reaches neither the beam nor the shade.",
+"set": {
+"size": [
+0.02,
+0.56,
+0.02
+]
+}
+},
+{
+"entity": "book_87",
+"what": "The book floats 5 cm above its shelf board.",
+"set": {
+"position": [
+0.218,
+1.208,
+-7.72
+]
+}
+},
+{
+"entity": "canvas_4",
+"what": "The canvas is off centre in its frame.",
+"set": {
+"position": [
+-3.82,
+1.7,
+6.65
+]
+}
+},
+{
+"entity": "pillow_1",
+"what": "The pillow hangs off the bed and goes into the south wall.",
+"set": {
+"position": [
+-10.4,
+0.59,
+7.5
+]
+}
+},
+{
+"entity": "spear_4",
+"what": "The spear leans away from the wall into the room.",
+"set": {
+"rotation": [
+-10,
+0,
+0
+]
+}
+},
+{
+"entity": "statue_3",
+"what": "The statue looks at the wall instead of into the room.",
+"set": {
+"rotation": [
+0,
+180,
+0
+]
+}
+},
+{
+"entity": "stair_8",
+"what": "The step is lower than the row, so the rises are uneven.",
+"set": {
+"position": [
+9.2,
+0.88,
+7.2
+],
+"size": [
+0.3,
+1.76,
+1.4
+]
+}
+},
+{
+"entity": "key_10",
+"what": "A tenth key overlaps key_7; there should be nine in an even row.",
+"remove": true
+},
+{
+"entity": "guard_1",
+"what": "The guard rises off the floor towards the east end of his path.",
+"set": {
+"values": {
+"path": "-11 0.92 0; 11 0.92 0",
+"speed": 1.2,
+"turns": true
+}
+}
+},
+{
+"entity": "cook_1",
+"what": "The cook's path goes through the door leaf and the side of the doorway.",
+"set": {
+"values": {
+"path": "-7.95 0.9 0; -7.95 0.9 -3; -10.6 0.9 -3; -10.6 0.9 -6.6; -10.6 0.9 -3; -7.95 0.9 -3",
+"speed": 1.1,
+"turns": true
+}
+}
+},
+{
+"entity": "lift_1",
+"what": "The lift stops below the landing and away from its edge, so it does not reach it.",
+"set": {
+"values": {
+"path": "4.8 0.075 5.84; 4.8 2.565 5.84",
+"speed": 0.8
+}
+}
+}
+],
+"hill-today-1": [
+{
+"entity": "fire_1",
+"what": "The fire gives a blue light instead of a warm orange one.",
+"set": {
+"lamp": {
+"color": [
+6,
+2.6,
+0.8
+],
+"reach": 8
+}
+}
+},
+{
+"entity": "seller_1",
+"what": "The seller stands inside the table and above the ground; he should stand behind it.",
+"set": {
+"position": [
+1.0,
+3.56,
+-4.2
+]
+}
+},
+{
+"entity": "pot_10",
+"what": "The pot hangs in the air past the end of the window sill.",
+"set": {
+"position": [
+-1.331,
+3.779,
+-7.726
+]
+}
+},
+{
+"entity": "mug_14",
+"what": "The mug floats beside the table top, over the gap to the bench.",
+"set": {
+"position": [
+-17.87,
+2.86,
+-3.0
+]
+}
+},
+{
+"entity": "bucket_1",
+"what": "The bucket hangs in the air inside the well instead of standing on its rim.",
+"set": {
+"position": [
+-6.478,
+3.111,
+2.906
+]
+}
+},
+{
+"entity": "ladder_2",
+"what": "The ladder leans on nothing: its top is away from the side wall.",
+"set": {
+"position": [
+6.439,
+3.667,
+8.483
+]
+}
+},
+{
+"entity": "gull_2",
+"what": "The gull floats above the roof.",
+"set": {
+"position": [
+-17.54,
+7.19,
+-9.761
+]
+}
+},
+{
+"entity": "pine_18",
+"what": "The pine hangs above the ground.",
+"set": {
+"position": [
+-19.163,
+8.019,
+21.527
+]
+}
+},
+{
+"entity": "oak_11",
+"what": "The oak hangs above the slope.",
+"set": {
+"position": [
+-9.797,
+5.235,
+-14.664
+]
+}
+},
+{
+"entity": "oak_21",
+"what": "The crown of the oak goes through the wall of house_6.",
+"set": {
+"position": [
+15.9,
+4.645,
+-11.3
+]
+}
+},
+{
+"entity": "fence_21",
+"what": "This fence part does not follow the slope as its neighbours do; one end is in the air and the other buried.",
+"set": {
+"rotation": [
+7.98,
+94.64,
+0
+]
+}
+},
+{
+"entity": "boat_2",
+"what": "The boat is turned into the pier and its bow goes through a post.",
+"set": {
+"rotation": [
+0.0,
+100,
+0
+]
+}
+},
+{
+"entity": "walker_1",
+"what": "The path goes past the end of the street, where the ground falls, so the walker walks in the air.",
+"set": {
+"values": {
+"path": "-28 2.9 0.6; 15 2.9 0.6; 15 2.9 1.2; -28 2.9 1.2",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "walker_2",
+"what": "The walker moves much slower than its walk animation, so its feet slide.",
+"set": {
+"values": {
+"path": "12 2.9 -0.7; -24 2.9 -0.7; -24 2.9 0; 12 2.9 0",
+"speed": 1.2,
+"turns": true
+}
+}
+},
+{
+"entity": "sailor_1",
+"what": "The path of the sailor goes through the crates on the pier.",
+"set": {
+"values": {
+"path": "18.6 2.85 -0.1; 26.6 2.85 -0.1; 26.6 2.85 0.1; 18.6 2.85 0.1",
+"speed": 1.1,
+"turns": true
+}
+}
+}
+],
+"hill-today-2": [
+{
+"entity": "sea_1",
+"what": "The water starts at x = 23, but the shore goes below sea level from x = 21.5, so the sea ends in a wall of water with a dry strip before the beach.",
+"set": {
+"position": [
+30.0,
+-1.4,
+0.0
+],
+"size": [
+20.0,
+2.8,
+80.0
+]
+}
+},
+{
+"entity": "gull_2",
+"what": "The gull floats 16 cm above the roof of house_4.",
+"set": {
+"position": [
+-17.54,
+7.205,
+-9.761
+]
+}
+},
+{
+"entity": "pot_10",
+"what": "The pot is beyond the end of the window sill, in the air.",
+"set": {
+"position": [
+-1.284,
+3.779,
+-7.722
+]
+}
+},
+{
+"entity": "ladder_2",
+"what": "The ladder stands away from the side wall of house_3 and leans on nothing.",
+"set": {
+"position": [
+6.44,
+3.667,
+8.483
+]
+}
+},
+{
+"entity": "bucket_1",
+"what": "The bucket hangs in the air over the mouth of the well instead of standing on its rim.",
+"set": {
+"position": [
+-6.478,
+3.111,
+2.906
+]
+}
+},
+{
+"entity": "mug_14",
+"what": "The mug is past the edge of the table, in the air.",
+"set": {
+"position": [
+-17.87,
+2.86,
+-2.96
+]
+}
+},
+{
+"entity": "fire_1",
+"what": "The fire gives blue light; it should be warm orange.",
+"set": {
+"lamp": {
+"color": [
+6,
+2.6,
+0.8
+],
+"reach": 8
+}
+}
+},
+{
+"entity": "boat_2",
+"what": "The boat is turned into the pier and its hull goes through a pile; it should lie along the pier.",
+"set": {
+"rotation": [
+0.0,
+100,
+0
+]
+}
+},
+{
+"entity": "fence_21",
+"what": "This piece of the fence is level while the ground goes down 8 degrees, so one end is buried and the other is in the air.",
+"set": {
+"rotation": [
+7.9,
+94.64,
+0
+]
+}
+},
+{
+"entity": "oak_11",
+"what": "The oak floats above the ground.",
+"set": {
+"position": [
+-9.797,
+5.235,
+-14.664
+]
+}
+},
+{
+"entity": "pine_18",
+"what": "The pine floats about 26 cm above the ground.",
+"set": {
+"position": [
+-19.163,
+8.018,
+21.527
+]
+}
+},
+{
+"entity": "oak_21",
+"what": "The crown of the oak goes through the wall and roof of house_6.",
+"set": {
+"position": [
+17.3,
+4.921,
+-13.5
+]
+}
+},
+{
+"entity": "seller_1",
+"what": "The seller stands inside the table, with the feet in the air; she should stand behind it.",
+"set": {
+"position": [
+1.0,
+3.56,
+-4.2
+]
+}
+},
+{
+"entity": "walker_1",
+"what": "The path goes past the edge of the flat street at x = -32, where the walker is 1.2 m in the air.",
+"set": {
+"values": {
+"path": "-30 2.9 0.6; 15 2.9 0.6; 15 2.9 1.2; -30 2.9 1.2",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "walker_2",
+"what": "The walker moves at less than half the pace of the walk animation, so the feet slide.",
+"set": {
+"values": {
+"path": "12 2.9 -0.7; -24 2.9 -0.7; -24 2.9 0; 12 2.9 0",
+"speed": 1.2,
+"turns": true
+}
+}
+},
+{
+"entity": "sailor_1",
+"what": "The last side of the path is skewed and the sailor walks through the crates on the pier.",
+"set": {
+"values": {
+"path": "18.6 2.85 -0.1; 26.6 2.85 -0.1; 26.6 2.85 0.1; 18.6 2.85 0.1",
+"speed": 1.1,
+"turns": true
+}
+}
+}
+],
+"hill-text-1": [
+{
+"entity": "fire_1",
+"what": "The fire gives blue light; it should be warm orange.",
+"set": {
+"lamp": {
+"color": [
+6,
+2.6,
+0.8
+],
+"reach": 8
+}
+}
+},
+{
+"entity": "seller_1",
+"what": "The seller stands inside/on the table instead of on the ground behind it.",
+"set": {
+"position": [
+1.0,
+3.56,
+-4.2
+]
+}
+},
+{
+"entity": "pot_10",
+"what": "The pot is past the end of the window sill, in the air and in the wall.",
+"set": {
+"position": [
+-1.234,
+3.779,
+-7.717
+]
+}
+},
+{
+"entity": "gull_2",
+"what": "The gull hangs in the air beside the ridge of the roof.",
+"set": {
+"position": [
+-17.488,
+7.367,
+-10.084
+]
+}
+},
+{
+"entity": "ladder_2",
+"what": "The ladder does not touch the wall that it should lean on.",
+"set": {
+"position": [
+6.44,
+3.667,
+8.483
+]
+}
+},
+{
+"entity": "mug_14",
+"what": "The mug is past the edge of the table, in the air.",
+"set": {
+"position": [
+-17.893,
+2.86,
+-2.969
+]
+}
+},
+{
+"entity": "bucket_1",
+"what": "The bucket hangs in the air over the hole of the well instead of standing on its rim.",
+"set": {
+"position": [
+-6.487,
+3.111,
+2.89
+]
+}
+},
+{
+"entity": "oak_11",
+"what": "The oak hangs over the slope, with its trunk off the ground.",
+"set": {
+"position": [
+-9.797,
+6.02,
+-14.664
+]
+}
+},
+{
+"entity": "pine_18",
+"what": "The pine hangs in the air over the ground.",
+"set": {
+"position": [
+-19.163,
+8.05,
+21.527
+]
+}
+},
+{
+"entity": "fence_21",
+"what": "This piece of the fence does not follow the slope: one end is in the air and the other sunk.",
+"set": {
+"rotation": [
+8.0,
+94.64,
+0
+]
+}
+},
+{
+"entity": "sailor_1",
+"what": "The path of the sailor goes through the crates of the pier.",
+"set": {
+"values": {
+"path": "18.6 2.85 -0.1; 26.6 2.85 -0.1; 26.6 2.85 0.1; 18.6 2.85 0.1",
+"speed": 1.1,
+"turns": true
+}
+}
+},
+{
+"entity": "walker_1",
+"what": "The path goes past the end of the flat street, where the walker floats over the slope.",
+"set": {
+"values": {
+"path": "-30 2.9 0.6; 15 2.9 0.6; 15 2.9 1.2; -30 2.9 1.2",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "walker_2",
+"what": "The walker moves far slower than its steps, so its feet slide.",
+"set": {
+"values": {
+"path": "12 2.9 -0.7; -24 2.9 -0.7; -24 2.9 0; 12 2.9 0",
+"speed": 1.2,
+"turns": true
+}
+}
+}
+],
+"hill-text-2": [
+{
+"entity": "fire_1",
+"what": "The fire lights its surroundings blue; it should be warm orange.",
+"set": {
+"lamp": {
+"color": [
+6,
+2.6,
+0.8
+],
+"reach": 8
+}
+}
+},
+{
+"entity": "bucket_1",
+"what": "The bucket hangs in the air inside the well opening instead of standing on the rim.",
+"set": {
+"position": [
+-6.478,
+3.111,
+2.906
+]
+}
+},
+{
+"entity": "seller_1",
+"what": "The seller stands inside the table, off the ground; he should stand behind it.",
+"set": {
+"position": [
+1.0,
+3.56,
+-4.2
+]
+}
+},
+{
+"entity": "sailor_1",
+"what": "The sailor's loop is skewed and walks through the crates on the pier.",
+"set": {
+"values": {
+"path": "18.6 2.85 -0.1; 26.6 2.85 -0.1; 26.6 2.85 0.1; 18.6 2.85 0.1",
+"speed": 1.1,
+"turns": true
+}
+}
+},
+{
+"entity": "walker_1",
+"what": "The walker's path goes past the west edge of the flat street and he walks in the air over the slope.",
+"set": {
+"values": {
+"path": "-26 2.9 0.6; 15 2.9 0.6; 15 2.9 1.2; -26 2.9 1.2",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "boat_2",
+"what": "The boat is turned so its bow runs under the pier into the posts; it should lie alongside like boat_1.",
+"set": {
+"rotation": [
+0.0,
+100,
+0
+]
+}
+},
+{
+"entity": "pot_10",
+"what": "The pot is beyond the end of the window sill, in the air and into the wall.",
+"set": {
+"position": [
+-1.234,
+3.779,
+-7.717
+]
+}
+},
+{
+"entity": "ladder_2",
+"what": "The ladder does not touch the wall it should lean on.",
+"set": {
+"position": [
+6.44,
+3.667,
+8.483
+]
+}
+},
+{
+"entity": "gull_2",
+"what": "The gull floats over the roof slope instead of sitting on the ridge.",
+"set": {
+"position": [
+-17.49,
+7.367,
+-10.068
+]
+}
+},
+{
+"entity": "mug_14",
+"what": "The mug floats in the air beyond the edge of the table.",
+"set": {
+"position": [
+-17.894,
+2.86,
+-2.969
+]
+}
+},
+{
+"entity": "fence_21",
+"what": "The fence section does not follow the slope as its neighbours do: one end is buried and the other in the air.",
+"set": {
+"rotation": [
+8.2,
+94.64,
+0
+]
+}
+},
+{
+"entity": "oak_11",
+"what": "The oak's trunk hangs in the air over the slope.",
+"set": {
+"position": [
+-9.797,
+5.233,
+-14.664
+]
+}
+},
+{
+"entity": "pine_18",
+"what": "The pine floats over the ground.",
+"set": {
+"position": [
+-19.163,
+8.02,
+21.527
+]
+}
+}
+],
+"hill-lineup-1": [
+{
+"entity": "fire_1",
+"what": "The fire gives blue light; it should be warm orange.",
+"set": {
+"lamp": {
+"color": [
+6,
+2.6,
+0.8
+],
+"reach": 8
+}
+}
+},
+{
+"entity": "seller_1",
+"what": "The seller stands inside the table, off the ground; should stand on the ground behind it.",
+"set": {
+"position": [
+1.0,
+3.56,
+-4.2
+]
+}
+},
+{
+"entity": "pot_10",
+"what": "The pot is past the end of the window sill, hanging in the air.",
+"set": {
+"position": [
+-1.234,
+3.779,
+-7.717
+]
+}
+},
+{
+"entity": "fence_21",
+"what": "This fence part does not follow the slope: one end is in the air and the other buried.",
+"set": {
+"rotation": [
+8.08,
+94.64,
+0
+]
+}
+},
+{
+"entity": "boat_2",
+"what": "The boat's bow goes through a leg of the pier; it should lie beside it.",
+"set": {
+"rotation": [
+0.0,
+100,
+0
+]
+}
+},
+{
+"entity": "bucket_1",
+"what": "The bucket hangs in the air over the well's hole instead of standing on the rim.",
+"set": {
+"position": [
+-6.478,
+3.111,
+2.906
+]
+}
+},
+{
+"entity": "ladder_2",
+"what": "The ladder does not touch the wall it should lean on.",
+"set": {
+"position": [
+6.44,
+3.667,
+8.483
+]
+}
+},
+{
+"entity": "gull_2",
+"what": "The gull floats above the roof slope instead of standing on the ridge.",
+"set": {
+"position": [
+-17.489,
+7.367,
+-10.078
+]
+}
+},
+{
+"entity": "pine_18",
+"what": "The pine floats above the ground.",
+"set": {
+"position": [
+-19.163,
+8.01,
+21.527
+]
+}
+},
+{
+"entity": "oak_11",
+"what": "The oak's trunk hangs in the air over the slope.",
+"set": {
+"position": [
+-9.797,
+5.32,
+-14.664
+]
+}
+},
+{
+"entity": "sailor_1",
+"what": "The sailor's path goes through the crates on the pier.",
+"set": {
+"values": {
+"path": "18.6 2.85 -0.1; 26.6 2.85 -0.1; 26.6 2.85 0.1; 18.6 2.85 0.1",
+"speed": 1.1,
+"turns": true
+}
+}
+},
+{
+"entity": "walker_1",
+"what": "The west end of the walker's path leaves the level street, so he walks in the air over the slope.",
+"set": {
+"values": {
+"path": "-30 2.9 0.6; 15 2.9 0.6; 15 2.9 1.2; -30 2.9 1.2",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "sea_1",
+"what": "The sea ends short of the shore, leaving a dry strip below water level and a standing wall of water.",
+"set": {
+"position": [
+30.0,
+-1.4,
+0.0
+],
+"size": [
+20.0,
+2.8,
+80.0
+]
+}
+}
+],
+"hill-lineup-2": [
+{
+"entity": "fire_1",
+"what": "The fire casts blue light instead of the orange of a fire.",
+"set": {
+"lamp": {
+"color": [
+6,
+2.6,
+0.8
+],
+"reach": 8
+}
+}
+},
+{
+"entity": "pot_10",
+"what": "The pot is past the end of the sill and hangs in the air.",
+"set": {
+"position": [
+-1.241,
+3.779,
+-7.718
+]
+}
+},
+{
+"entity": "ladder_2",
+"what": "The ladder stands off the side wall and leans on nothing.",
+"set": {
+"position": [
+6.441,
+3.667,
+8.483
+]
+}
+},
+{
+"entity": "gull_2",
+"what": "The gull floats about 18 cm above the roof.",
+"set": {
+"position": [
+-17.54,
+7.185,
+-9.761
+]
+}
+},
+{
+"entity": "mug_14",
+"what": "The mug is past the edge of the table and hangs in the air.",
+"set": {
+"position": [
+-17.916,
+2.86,
+-3.268
+]
+}
+},
+{
+"entity": "bucket_1",
+"what": "The bucket hangs in the air over the shaft of the well instead of standing on its rim.",
+"set": {
+"position": [
+-6.477,
+3.111,
+2.907
+]
+}
+},
+{
+"entity": "pine_18",
+"what": "The pine floats about 30 cm above the ground.",
+"set": {
+"position": [
+-19.163,
+8.009,
+21.527
+]
+}
+},
+{
+"entity": "seller_1",
+"what": "The seller stands inside the table instead of behind it.",
+"set": {
+"position": [
+1.0,
+3.56,
+-4.2
+]
+}
+},
+{
+"entity": "boat_2",
+"what": "The boat is turned so that its bow goes through a post of the pier; it should lie along the pier.",
+"set": {
+"rotation": [
+0.0,
+100,
+0
+]
+}
+},
+{
+"entity": "fence_21",
+"what": "The fence part does not follow the slope as its neighbours do: one end is raised and the other sunk.",
+"set": {
+"rotation": [
+8.0,
+94.64,
+0
+]
+}
+},
+{
+"entity": "oak_21",
+"what": "The crown of the oak goes through the wall and roof of house_6.",
+"set": {
+"position": [
+16.5,
+4.68,
+-11.0
+]
+}
+},
+{
+"entity": "sailor_1",
+"what": "The path of the sailor goes through the crates on the pier.",
+"set": {
+"values": {
+"path": "18.6 2.85 -0.1; 26.6 2.85 -0.1; 26.6 2.85 0.1; 18.6 2.85 0.1",
+"speed": 1.1,
+"turns": true
+}
+}
+},
+{
+"entity": "walker_1",
+"what": "The west end of the path goes past the edge of the level street, so the walker walks in the air over the slope.",
+"set": {
+"values": {
+"path": "-30 2.9 0.6; 15 2.9 0.6; 15 2.9 1.2; -30 2.9 1.2",
+"speed": 1.3,
+"turns": true
+}
+}
+}
+],
+"hill-both-1": [
+{
+"entity": "fire_1",
+"what": "The fire gives blue light; it must be warm orange.",
+"set": {
+"lamp": {
+"color": [
+6,
+2.6,
+0.8
+],
+"reach": 8
+}
+}
+},
+{
+"entity": "gull_2",
+"what": "The gull hangs in the air over the roof ridge.",
+"set": {
+"position": [
+-17.54,
+7.2,
+-9.761
+]
+}
+},
+{
+"entity": "pot_10",
+"what": "The pot is off the end of the sill, in the air.",
+"set": {
+"position": [
+-1.249,
+3.779,
+-7.719
+]
+}
+},
+{
+"entity": "mug_14",
+"what": "The mug is beyond the edge of the table top, in the air.",
+"set": {
+"position": [
+-17.893,
+2.86,
+-2.964
+]
+}
+},
+{
+"entity": "bucket_1",
+"what": "The bucket hangs in the air inside the well instead of standing on its rim.",
+"set": {
+"position": [
+-6.478,
+3.111,
+2.906
+]
+}
+},
+{
+"entity": "seller_1",
+"what": "The seller stands on the table, not on the ground behind it.",
+"set": {
+"position": [
+1.0,
+3.56,
+-4.4
+]
+}
+},
+{
+"entity": "ladder_2",
+"what": "The ladder does not touch the wall it should lean on.",
+"set": {
+"position": [
+6.433,
+3.667,
+8.482
+]
+}
+},
+{
+"entity": "oak_11",
+"what": "The oak floats over the slope.",
+"set": {
+"position": [
+-9.797,
+5.235,
+-14.664
+]
+}
+},
+{
+"entity": "pine_18",
+"what": "The pine floats over the ground.",
+"set": {
+"position": [
+-19.163,
+8.02,
+21.527
+]
+}
+},
+{
+"entity": "fence_21",
+"what": "This fence does not follow the slope as the others of its row do.",
+"set": {
+"rotation": [
+8.0,
+94.64,
+0
+]
+}
+},
+{
+"entity": "boat_2",
+"what": "The boat is turned into the pier and its bow goes through a pile.",
+"set": {
+"rotation": [
+0.0,
+100,
+0
+]
+}
+},
+{
+"entity": "sailor_1",
+"what": "The path of the sailor goes through the crates on the pier.",
+"set": {
+"values": {
+"path": "18.6 2.85 -0.1; 26.6 2.85 -0.1; 26.6 2.85 0.1; 18.6 2.85 0.1",
+"speed": 1.1,
+"turns": true
+}
+}
+},
+{
+"entity": "walker_1",
+"what": "The path goes past the edge of the flat street, where the walker floats over the falling ground.",
+"set": {
+"values": {
+"path": "-28 2.9 0.6; 15 2.9 0.6; 15 2.9 1.2; -28 2.9 1.2",
+"speed": 1.3,
+"turns": true
+}
+}
+}
+],
+"hill-both-2": [
+{
+"entity": "fire_1",
+"what": "The fire gives blue light though its flames are orange.",
+"set": {
+"lamp": {
+"color": [
+6,
+2.6,
+0.8
+],
+"reach": 8
+}
+}
+},
+{
+"entity": "pot_10",
+"what": "The pot is off the end of the window sill and hangs in the air.",
+"set": {
+"position": [
+-1.284,
+3.779,
+-7.727
+]
+}
+},
+{
+"entity": "mug_14",
+"what": "The mug hangs in the air beyond the edge of the table.",
+"set": {
+"position": [
+-17.893,
+2.86,
+-2.969
+]
+}
+},
+{
+"entity": "pine_18",
+"what": "The pine floats over the ground.",
+"set": {
+"position": [
+-19.163,
+8.019,
+21.527
+]
+}
+},
+{
+"entity": "oak_11",
+"what": "The oak floats over the ground.",
+"set": {
+"position": [
+-9.797,
+6.02,
+-14.664
+]
+}
+},
+{
+"entity": "gull_2",
+"what": "The gull floats over the roof instead of sitting on it.",
+"set": {
+"position": [
+-17.54,
+7.206,
+-9.761
+]
+}
+},
+{
+"entity": "fence_21",
+"what": "The last part of the fence is not tilted with the slope as its neighbours are.",
+"set": {
+"rotation": [
+8.0,
+94.64,
+0
+]
+}
+},
+{
+"entity": "walker_1",
+"what": "The path goes past the end of the street, where the ground falls, so the walker walks in the air.",
+"set": {
+"values": {
+"path": "-28 2.9 0.6; 15 2.9 0.6; 15 2.9 1.2; -28 2.9 1.2",
+"speed": 1.3,
+"turns": true
+}
+}
+},
+{
+"entity": "sailor_1",
+"what": "The path crosses the crates on the pier.",
+"set": {
+"values": {
+"path": "18.6 2.85 -0.1; 26.6 2.85 -0.1; 26.6 2.85 0.1; 18.6 2.85 0.1",
+"speed": 1.1,
+"turns": true
+}
+}
+},
+{
+"entity": "seller_1",
+"what": "The seller stands inside the table instead of behind it.",
+"set": {
+"position": [
+1.0,
+3.56,
+-4.2
+]
+}
+},
+{
+"entity": "ladder_2",
+"what": "The ladder does not reach the wall that it should lean on.",
+"set": {
+"position": [
+6.44,
+3.667,
+8.485
+]
+}
+},
+{
+"entity": "bucket_1",
+"what": "The bucket hangs in the air inside the well instead of standing on its rim.",
+"set": {
+"position": [
+-6.452,
+3.111,
+2.936
+]
+}
+},
+{
+"entity": "walker_2",
+"what": "The walker moves at less than half the pace of its walking steps, so its feet slide.",
+"set": {
+"values": {
+"path": "12 2.9 -0.7; -24 2.9 -0.7; -24 2.9 0; 12 2.9 0",
+"speed": 1.2,
+"turns": true
+}
+}
+}
+]
+}

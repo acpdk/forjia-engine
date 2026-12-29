@@ -43,7 +43,10 @@ pub fn see(things: &[Thing], walks: &[Walk], seconds: f32) -> Seen {
             (thing, format!("{}: {}", things[thing].id, why.join("; ")))
         })
         .collect();
-    let mut text = format!("BREAKS A RULE ({}; after -> what would mend it; some may be on purpose)\n", breaks.len());
+    let mut text = format!(
+        "BREAKS A RULE ({}; after -> what would mend it; some may be on purpose)\n",
+        breaks.len()
+    );
     for (_, line) in &breaks {
         text += &format!("- {line}\n");
     }
@@ -51,7 +54,11 @@ pub fn see(things: &[Thing], walks: &[Walk], seconds: f32) -> Seen {
     for (kind, members) in &kinds {
         let first = &things[members[0]];
         let model = first.model.as_ref().map(|it| format!(" [{it}]")).unwrap_or_default();
-        let at = if members.len() == 1 { format!(" at {}", metres(first.place)) } else { format!(" x{}", members.len()) };
+        let at = if members.len() == 1 {
+            format!(" at {}", metres(first.place))
+        } else {
+            format!(" x{}", members.len())
+        };
         let told = rules.told.get(*kind).map(|it| it.join(". ")).unwrap_or_default();
         text += &format!("- {kind}{model}{at}: {told}\n");
     }
@@ -100,10 +107,12 @@ fn touching(
             continue;
         }
         let count = |it: Held| drawn.iter().filter(|a| held(&contacts[**a]) == it).count();
-        let usual = [Held::Stands, Held::Touches, Held::Floats].into_iter().max_by_key(|it| count(*it));
+        let usual =
+            [Held::Stands, Held::Touches, Held::Floats].into_iter().max_by_key(|it| count(*it));
         let Some(usual) = usual else { continue };
         let is_rule = drawn.len() >= 3 && count(usual) * 5 >= drawn.len() * 3;
-        let name = |it: Option<(usize, f32)>| it.map_or("nothing", |it| things[it.0].kind()).to_string();
+        let name =
+            |it: Option<(usize, f32)>| it.map_or("nothing", |it| things[it.0].kind()).to_string();
         let on = |held: Held, it: usize| match held {
             Held::Stands => format!("on {}", name(contacts[it].under)),
             Held::Touches => format!("held by {}", name(contacts[it].nearest)),
@@ -113,9 +122,14 @@ fn touching(
         drawn.iter().for_each(|it| *how.entry(on(held(&contacts[*it]), *it)).or_default() += 1);
         let mut how: Vec<(String, usize)> = how.into_iter().collect();
         how.sort_by_key(|it| std::cmp::Reverse(it.1));
-        let how: Vec<String> = how.into_iter().take(4).map(|(it, n)| if drawn.len() == 1 { it } else { format!("{n} {it}") }).collect();
+        let how: Vec<String> = how
+            .into_iter()
+            .take(4)
+            .map(|(it, n)| if drawn.len() == 1 { it } else { format!("{n} {it}") })
+            .collect();
         let mut line = how.join(", ");
-        let mut gaps: Vec<f32> = drawn.iter().filter_map(|it| contacts[*it].under).map(|it| it.1).collect();
+        let mut gaps: Vec<f32> =
+            drawn.iter().filter_map(|it| contacts[*it].under).map(|it| it.1).collect();
         gaps.sort_by(f32::total_cmp);
         let middle = gaps.get(gaps.len() / 2).copied().unwrap_or_default();
         if usual == Held::Floats {
@@ -126,21 +140,39 @@ fn touching(
             let it = &contacts[a];
             let now = held(it);
             let below = it.under.map(|(b, gap)| (format!("{gap:.2} m over {}", things[b].id), gap));
-            let drop = |gap: f32| format!("position {}", metres(things[a].place - glam::Vec3::Y * gap));
-            let mut say = |why: String, mend: Option<String>| breaks.push(Break { thing: a, why, mend });
+            let drop =
+                |gap: f32| format!("position {}", metres(things[a].place - glam::Vec3::Y * gap));
+            let mut say =
+                |why: String, mend: Option<String>| breaks.push(Break { thing: a, why, mend });
             if now == Held::Floats && !(is_rule && usual == Held::Floats) {
-                let near = it.nearest.filter(|it| it.1 > 0.0).map(|(b, gap)| format!("the nearest thing is {} at {gap:.2} m", things[b].id));
-                let under = below.as_ref().map(|it| format!(", and it is {}", it.0)).unwrap_or_default();
+                let near = it
+                    .nearest
+                    .filter(|it| it.1 > 0.0)
+                    .map(|(b, gap)| format!("the nearest thing is {} at {gap:.2} m", things[b].id));
+                let under =
+                    below.as_ref().map(|it| format!(", and it is {}", it.0)).unwrap_or_default();
                 let mend = below.filter(|_| usual == Held::Stands).map(|it| drop(it.1));
-                say(format!("touches nothing: {}{under}", near.unwrap_or_else(|| "nothing is near".into())), mend);
+                say(
+                    format!(
+                        "touches nothing: {}{under}",
+                        near.unwrap_or_else(|| "nothing is near".into())
+                    ),
+                    mend,
+                );
             } else if is_rule && usual == Held::Floats {
                 if let Some((_, gap)) = it.under.filter(|it| (it.1 - middle).abs() > 0.02) {
-                    say(format!("is {gap:.2} m high and the others {middle:.2}"), Some(drop(gap - middle)));
+                    say(
+                        format!("is {gap:.2} m high and the others {middle:.2}"),
+                        Some(drop(gap - middle)),
+                    );
                 }
             } else if is_rule && usual == Held::Stands && now == Held::Touches {
                 let is_hung = it.over.is_some_and(|it| it.1.abs() < TOUCH);
                 if let Some((text, gap)) = below.filter(|it| it.1 > TOUCH && !is_hung) {
-                    say(format!("does not rest on what is under it: it is {text}"), Some(drop(gap)));
+                    say(
+                        format!("does not rest on what is under it: it is {text}"),
+                        Some(drop(gap)),
+                    );
                 }
             }
             if let Some(b) = it.hidden_in {
@@ -172,15 +204,25 @@ fn crossing(things: &[Thing], contacts: &[Contacts], breaks: &mut Vec<Break>) {
                 told.push((a, b));
                 let size = |it: usize| things[it].size.max_element();
                 let (a, b) = if size(a) > size(b) { (b, a) } else { (a, b) };
-                let more = if is_rule { format!(", and the others {usual:.2}") } else { String::new() };
-                breaks.push(Break { thing: a, why: format!("goes {depth:.2} m into {}{more}", things[b].id), mend: None });
+                let more =
+                    if is_rule { format!(", and the others {usual:.2}") } else { String::new() };
+                breaks.push(Break {
+                    thing: a,
+                    why: format!("goes {depth:.2} m into {}{more}", things[b].id),
+                    mend: None,
+                });
             }
         }
     }
     for (a, it) in contacts.iter().enumerate() {
-        let look = |it: usize| things[it].traits.iter().find(|it| it.0 == "color").map(|it| it.1.clone());
+        let look =
+            |it: usize| things[it].traits.iter().find(|it| it.0 == "color").map(|it| it.1.clone());
         for b in it.flush.iter().filter(|b| **b > a && look(**b) != look(a)) {
-            breaks.push(Break { thing: a, why: format!("shares a surface with {}, and both flicker there", things[*b].id), mend: None });
+            breaks.push(Break {
+                thing: a,
+                why: format!("shares a surface with {}, and both flicker there", things[*b].id),
+                mend: None,
+            });
         }
     }
 }

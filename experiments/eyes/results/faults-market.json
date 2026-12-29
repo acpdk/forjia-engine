@@ -1,0 +1,399 @@
+[
+ {
+  "id": 1,
+  "kind": "gap between parts",
+  "entity": "column_17",
+  "change": "set",
+  "fields": {
+   "size": {
+    "right": [
+     0.5,
+     3.2,
+     0.5
+    ],
+    "wrong": [
+     0.5,
+     3.1,
+     0.5
+    ]
+   }
+  },
+  "what_a_player_sees": "The shaft is too short: 5 cm of air between it and its base and between it and its capital.",
+  "also_accept": [
+   "base_17",
+   "capital_17"
+  ]
+ },
+ {
+  "id": 2,
+  "kind": "floating",
+  "entity": "crate_12",
+  "change": "set",
+  "fields": {
+   "position": {
+    "right": [
+     16.9,
+     1.1,
+     -8.75
+    ],
+    "wrong": [
+     16.9,
+     1.17,
+     -8.75
+    ]
+   }
+  },
+  "what_a_player_sees": "The top crate floats 7 cm above the two crates that should hold it.",
+  "also_accept": [
+   "crate_10",
+   "crate_11"
+  ]
+ },
+ {
+  "id": 3,
+  "kind": "detached part",
+  "entity": "chain_5",
+  "change": "set",
+  "fields": {
+   "position": {
+    "right": [
+     3.5,
+     3.07,
+     -9.8
+    ],
+    "wrong": [
+     3.5,
+     3.07,
+     -9.7
+    ]
+   }
+  },
+  "what_a_player_sees": "The chain hangs in the air past the end of the lamp arm and comes down off the middle of the lantern.",
+  "also_accept": [
+   "lamp_arm_5",
+   "lantern_5"
+  ]
+ },
+ {
+  "id": 4,
+  "kind": "wrong turn",
+  "entity": "bench_back_3",
+  "change": "set",
+  "fields": {
+   "rotation": {
+    "right": [
+     0,
+     112.5,
+     0
+    ],
+    "wrong": [
+     0,
+     102.5,
+     0
+    ]
+   }
+  },
+  "what_a_player_sees": "The back of the bench is turned 10 degrees from its seat: one end cuts into the seat and the other sticks out behind.",
+  "also_accept": [
+   "bench_seat_3"
+  ]
+ },
+ {
+  "id": 5,
+  "kind": "looks the wrong way",
+  "entity": "statue_4",
+  "change": "set",
+  "fields": {
+   "rotation": {
+    "right": [
+     0,
+     -127.9,
+     0
+    ],
+    "wrong": [
+     0,
+     -52.1,
+     0
+    ]
+   }
+  },
+  "what_a_player_sees": "The statue of this corner looks to the side and not at the fountain.",
+  "also_accept": []
+ },
+ {
+  "id": 6,
+  "kind": "wrong model size",
+  "entity": "bust_2",
+  "change": "set",
+  "fields": {
+   "size": {
+    "right": [
+     0.317,
+     0.6,
+     0.349
+    ],
+    "wrong": [
+     0.317,
+     0.48,
+     0.349
+    ]
+   }
+  },
+  "what_a_player_sees": "The bust is smaller than the other five and floats 6 cm above its pedestal.",
+  "also_accept": [
+   "pedestal_2"
+  ]
+ },
+ {
+  "id": 7,
+  "kind": "uneven step",
+  "entity": "step_4",
+  "change": "set",
+  "fields": {
+   "position": {
+    "right": [
+     18.4,
+     0.5,
+     -13.5
+    ],
+    "wrong": [
+     18.4,
+     0.45,
+     -13.5
+    ]
+   },
+   "size": {
+    "right": [
+     0.3,
+     0.8,
+     1.6
+    ],
+    "wrong": [
+     0.3,
+     0.7,
+     1.6
+    ]
+   }
+  },
+  "what_a_player_sees": "The fourth step is 10 cm too low: one rise of 10 cm and then one of 30, when all the others are of 20.",
+  "also_accept": [
+   "step_3",
+   "step_5"
+  ]
+ },
+ {
+  "id": 8,
+  "kind": "path through a solid thing",
+  "entity": "walker_1",
+  "change": "set",
+  "fields": {
+   "values": {
+    "right": {
+     "path": "7.2 1 -4; 7.2 1 4; 0 1 8; -7.2 1 4; -7.2 1 -4; 0 1 -8",
+     "speed": 1.3,
+     "turns": true
+    },
+    "wrong": {
+     "path": "7.2 1 -4; 7.2 1 4; 0 1 6; -7.2 1 4; -7.2 1 -4; 0 1 -8",
+     "speed": 1.3,
+     "turns": true
+    }
+   }
+  },
+  "what_a_player_sees": "The walker goes through the two benches on the south side of the fountain.",
+  "also_accept": [
+   "bench_seat_1",
+   "bench_back_1",
+   "bench_seat_8",
+   "bench_back_8",
+   "bench_leg_1",
+   "bench_leg_2",
+   "bench_leg_15",
+   "bench_leg_16"
+  ]
+ },
+ {
+  "id": 9,
+  "kind": "wrong animation",
+  "entity": "guard_1",
+  "change": "set",
+  "fields": {
+   "animation": {
+    "right": {
+     "name": "walk"
+    },
+    "wrong": {
+     "name": "idle"
+    }
+   }
+  },
+  "what_a_player_sees": "The guard slides along the ground standing still, without moving the legs.",
+  "also_accept": []
+ },
+ {
+  "id": 10,
+  "kind": "path leaves the ground",
+  "entity": "cart_1",
+  "change": "set",
+  "fields": {
+   "values": {
+    "right": {
+     "path": "-22 0.3 14; -22 0.3 -14",
+     "speed": 1.5,
+     "turns": true
+    },
+    "wrong": {
+     "path": "-22 0.3 14; -22 0.45 -14",
+     "speed": 1.5,
+     "turns": true
+    }
+   }
+  },
+  "what_a_player_sees": "The cart rises little by little while it goes north, until it floats 15 cm above the grass.",
+  "also_accept": []
+ },
+ {
+  "id": 11,
+  "kind": "wrong light colour",
+  "entity": "light_2",
+  "change": "set",
+  "fields": {
+   "lamp": {
+    "right": {
+     "color": [
+      2.4,
+      1.5,
+      0.6
+     ],
+     "reach": 7
+    },
+    "wrong": {
+     "color": [
+      0.6,
+      1.5,
+      2.4
+     ],
+     "reach": 7
+    }
+   }
+  },
+  "what_a_player_sees": "This lamp gives blue light on its post, arm and the things around; the others give warm light and its lantern is yellow.",
+  "also_accept": [
+   "lantern_2"
+  ]
+ },
+ {
+  "id": 12,
+  "kind": "misaligned",
+  "entity": "rail_46",
+  "change": "set",
+  "fields": {
+   "position": {
+    "right": [
+     -3.75,
+     0.85,
+     22
+    ],
+    "wrong": [
+     -3.55,
+     0.85,
+     22
+    ]
+   }
+  },
+  "what_a_player_sees": "The upper rail is moved 20 cm along the fence: it does not reach its west post (a gap of 13 cm) and goes past the east one.",
+  "also_accept": [
+   "rail_45",
+   "rail_48",
+   "fence_post_24",
+   "fence_post_25"
+  ]
+ },
+ {
+  "id": 13,
+  "kind": "missing thing",
+  "entity": "fruit_71",
+  "change": "remove",
+  "fields": {
+   "position": {
+    "right": [
+     15.13,
+     1.26,
+     -0.48
+    ],
+    "wrong": null
+   },
+   "size": {
+    "right": [
+     0.2,
+     0.2,
+     0.2
+    ],
+    "wrong": null
+   },
+   "color": {
+    "right": [
+     0.2,
+     0.45,
+     0.12
+    ],
+    "wrong": null
+   },
+   "shape": {
+    "right": "ball",
+    "wrong": null
+   }
+  },
+  "what_a_player_sees": "This box has three fruits and an empty corner; all the other boxes have four.",
+  "also_accept": [
+   "box_18",
+   "fruit_69",
+   "fruit_70",
+   "fruit_72"
+  ]
+ },
+ {
+  "id": 14,
+  "kind": "duplicate",
+  "entity": "crate_19",
+  "change": "add",
+  "fields": {
+   "position": {
+    "right": null,
+    "wrong": [
+     -16.9,
+     0.45,
+     8.8
+    ]
+   },
+   "size": {
+    "right": null,
+    "wrong": [
+     0.7,
+     0.7,
+     0.7
+    ]
+   },
+   "color": {
+    "right": null,
+    "wrong": [
+     0.36,
+     0.22,
+     0.11
+    ]
+   },
+   "rotation": {
+    "right": null,
+    "wrong": [
+     0,
+     -9,
+     0
+    ]
+   }
+  },
+  "what_a_player_sees": "Two crates in the same place: the corners of one come out of the sides of the other.",
+  "also_accept": [
+   "crate_8"
+  ]
+ }
+]

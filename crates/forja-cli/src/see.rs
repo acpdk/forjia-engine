@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use clap::Args;
 use forja_core::{Body, Game, World};
-use forja_eyes::{Moment, Thing, Walk, line_up};
+use forja_eyes::{Moment, Seen, Thing, Walk, line_up};
 use forja_judge::triangles_of;
 use forja_render::{Art, Frame, Renderer};
 use serde_json::{Value, json};
@@ -12,6 +12,7 @@ use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::files::{check_output_path, write_png, write_text};
 use crate::report::{frame_of, number_of, render_failure};
+use crate::save::SavedGame;
 
 /// Ticks between two looks at what moves.
 const STEP: u64 = 6;
@@ -23,6 +24,9 @@ pub(crate) struct SeeOptions {
     /// The moment to look at. What moves is followed from here to the end of the log
     #[arg(long, default_value_t = 1)]
     tick: u64,
+    /// The scene before a change: only what the change broke is told, in a few lines
+    #[arg(long)]
+    before: Option<String>,
     /// File to write with the text, ending in .txt; without it the text is in the answer
     #[arg(long)]
     text: Option<PathBuf>,
@@ -37,12 +41,72 @@ pub(crate) struct SeeOptions {
 
 /// Tells an agent what rules a level follows and what breaks them.
 pub(crate) fn see<G: Game>(game: &G, options: &SeeOptions) -> Result<Envelope, Envelope> {
-    let SeeOptions { files, tick, text, lineup, marked } = options;
+    let SeeOptions { files, tick, before, text, lineup, marked } = options;
     for (path, extension) in [(text, "txt"), (lineup, "png"), (marked, "png")] {
         path.as_ref().map_or(Ok(()), |it| check_output_path(it, extension))?;
     }
+    let Look { things, frame, art, mut seen } = look(game, files, *tick)?;
+
+    let mut pictures = Vec::new();
+    if lineup.is_some() || marked.is_some() {
+        let ids: BTreeMap<u64, usize> =
+            things.iter().enumerate().map(|(index, it)| (number_of(&it.id), index)).collect();
+        let mut renderer = Renderer::new().map_err(render_failure)?;
+        renderer.load(&art).map_err(render_failure)?;
+        for (out, only_marked) in [(lineup, false), (marked, true)] {
+            let Some(out) = out else { continue };
+            for (index, page) in
+                line_up(&frame, &ids, &things, &seen, only_marked).iter().enumerate()
+            {
+                let path = match index {
+                    0 => out.clone(),
+                    _ => out.with_extension(format!("{}.png", index.saturating_add(1))),
+                };
+                let mut image = renderer
+                    .render(&page.frame, page.size.0, page.size.1)
+                    .map_err(render_failure)?;
+                page.sign(&mut image);
+                write_png(&path, &image)?;
+                pictures.push(path.display().to_string());
+            }
+        }
+    }
+    let mut summary =
+        format!("{} of {} things break a rule of the level", seen.breaks.len(), things.len());
+    if let Some(before) = before {
+        let files = Files {
+            scene: before.clone(),
+            inputs: files.inputs.clone(),
+            from: SavedGame::default(),
+        };
+        let old: BTreeSet<String> =
+            look(game, &files, *tick)?.seen.breaks.into_iter().map(|it| it.1).collect();
+        let new: Vec<String> =
+            seen.breaks.into_iter().map(|it| it.1).filter(|it| !old.contains(it)).collect();
+        summary = format!("The change made {} things break a rule of the level", new.len());
+        seen.text = new.join("\n");
+    }
+    let shown = match text {
+        Some(path) => {
+            write_text(path, &seen.text)?;
+            Value::Null
+        }
+        None => Value::from(seen.text),
+    };
+    Ok(Envelope::success(summary, json!({ "text": shown, "pictures": pictures })))
+}
+
+/// A level at a moment and what is seen of it.
+struct Look {
+    things: Vec<Thing>,
+    frame: Frame,
+    art: Art,
+    seen: Seen,
+}
+
+fn look<G: Game>(game: &G, files: &Files, tick: u64) -> Result<Look, Envelope> {
     let (levels, inputs) = files.read(game)?;
-    let mut replay = files.from.replay_until(game, &levels, &inputs, *tick)?;
+    let mut replay = files.from.replay_until(game, &levels, &inputs, tick)?;
     let world = replay.world();
     let art = levels.load_art(world.level(), world.look.as_ref())?;
     let frame = frame_of::<G>(world);
@@ -53,8 +117,14 @@ pub(crate) fn see<G: Game>(game: &G, options: &SeeOptions) -> Result<Envelope, E
     loop {
         let world = replay.world();
         for (id, body) in &world.bodies {
-            let walk = walks.entry(id.clone()).or_insert_with(|| Walk { id: id.clone(), moments: Vec::new() });
-            walk.moments.push(Moment { tick: world.tick(), place: body.position, turn: body.rotation });
+            let walk = walks
+                .entry(id.clone())
+                .or_insert_with(|| Walk { id: id.clone(), moments: Vec::new() });
+            walk.moments.push(Moment {
+                tick: world.tick(),
+                place: body.position,
+                turn: body.rotation,
+            });
         }
         let goes_on = (0..STEP).fold(true, |goes_on, _| goes_on && replay.step());
         if !goes_on {
@@ -70,36 +140,7 @@ pub(crate) fn see<G: Game>(game: &G, options: &SeeOptions) -> Result<Envelope, E
     }
     let walks: Vec<Walk> = walks.into_values().collect();
     let seen = forja_eyes::see(&things, &walks, G::TICK_SECONDS);
-
-    let mut pictures = Vec::new();
-    if lineup.is_some() || marked.is_some() {
-        let ids: BTreeMap<u64, usize> =
-            things.iter().enumerate().map(|(index, it)| (number_of(&it.id), index)).collect();
-        let mut renderer = Renderer::new().map_err(render_failure)?;
-        renderer.load(&art).map_err(render_failure)?;
-        for (out, only_marked) in [(lineup, false), (marked, true)] {
-            let Some(out) = out else { continue };
-            for (index, page) in line_up(&frame, &ids, &things, &seen, only_marked).iter().enumerate() {
-                let path = match index {
-                    0 => out.clone(),
-                    _ => out.with_extension(format!("{}.png", index.saturating_add(1))),
-                };
-                let mut image = renderer.render(&page.frame, page.size.0, page.size.1).map_err(render_failure)?;
-                page.sign(&mut image);
-                write_png(&path, &image)?;
-                pictures.push(path.display().to_string());
-            }
-        }
-    }
-    let summary = format!("{} of {} things break a rule of the level", seen.breaks.len(), things.len());
-    let shown = match text {
-        Some(path) => {
-            write_text(path, &seen.text)?;
-            Value::Null
-        }
-        None => Value::from(seen.text),
-    };
-    Ok(Envelope::success(summary, json!({ "text": shown, "pictures": pictures })))
+    Ok(Look { things, frame, art, seen })
 }
 
 fn things_of<S>(world: &World<S>, frame: &Frame, art: &Art) -> Vec<Thing> {
@@ -117,7 +158,10 @@ fn things_of<S>(world: &World<S>, frame: &Frame, art: &Art) -> Vec<Thing> {
     }
     let name = |value: Value| match short(value) {
         Value::Array(list) => {
-            format!("[{}]", list.into_iter().map(|it| it.to_string()).collect::<Vec<_>>().join(", "))
+            format!(
+                "[{}]",
+                list.into_iter().map(|it| it.to_string()).collect::<Vec<_>>().join(", ")
+            )
         }
         value => value.to_string().replace('"', ""),
     };
@@ -129,7 +173,9 @@ fn things_of<S>(world: &World<S>, frame: &Frame, art: &Art) -> Vec<Thing> {
         if body.model.is_none() || body.color != [1.0; 3] {
             traits.push(("color", name(json!(body.color))));
         }
-        let mut add = |key: &'static str, value: Option<Value>| traits.extend(value.map(|it| (key, name(it))));
+        let mut add = |key: &'static str, value: Option<Value>| {
+            traits.extend(value.map(|it| (key, name(it))))
+        };
         add("model", body.model.as_ref().map(|it| json!(it)));
         add("animation", body.animation.as_ref().map(|it| json!(it.name)));
         add("lamp", body.lamp.as_ref().map(|it| json!(it)));
@@ -137,7 +183,8 @@ fn things_of<S>(world: &World<S>, frame: &Frame, art: &Art) -> Vec<Thing> {
         add("effect", body.emitter.as_ref().map(|it| json!(it.effect)));
         add("tags", (!body.tags.is_empty()).then(|| json!(body.tags)));
         add("speed", body.values.get("speed").map(|it| json!(it)));
-        let values: BTreeMap<_, _> = body.values.iter().filter(|it| !matches!(it.0.as_str(), "path" | "speed")).collect();
+        let values: BTreeMap<_, _> =
+            body.values.iter().filter(|it| !matches!(it.0.as_str(), "path" | "speed")).collect();
         add("values", (!values.is_empty()).then(|| json!(values)));
         Thing {
             id: id.clone(),
