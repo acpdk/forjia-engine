@@ -10,10 +10,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+cores = ["rapier2d/parallel", "rapier3d/parallel"]
+
 [dependencies]
 forja-pieces.workspace = true
 forja-schema.workspace = true
 glam.workspace = true
-rapier2d.workspace = true
-rapier3d.workspace = true
+rapier2d = { workspace = true, features = ["profiler"] }
+rapier3d = { workspace = true, features = ["profiler"] }
 serde.workspace = true

@@ -11,12 +11,14 @@ mod flat;
 mod full;
 mod solid;
 mod tiles;
+mod timing;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
 
+pub use timing::{NAMES, PHASES, take_times};
 pub use solid::{Ground, Hit, Ray, RayHit, Solid};
 
 /// Everything the physics remember between steps.

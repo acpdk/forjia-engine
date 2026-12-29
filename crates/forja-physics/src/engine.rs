@@ -38,6 +38,21 @@ pub(crate) struct Engine {
     has_moved: bool,
 }
 
+/// Experiment: what the environment changes.
+fn tune(world: &mut PhysicsWorld) {
+    use crate::timing::setting;
+    let to = &mut world.integration_parameters;
+    if let Some(it) = setting("ITERATIONS") { to.num_solver_iterations = it as usize }
+    if let Some(it) = setting("RELAX") { to.num_internal_stabilization_iterations = it as usize }
+    if let Some(it) = setting("CLUSTER") { to.contact_clustering = it > 0.0 }
+    if let Some(it) = setting("RECYCLE") { to.contact_recycling = it > 0.0 }
+    if let Some(it) = setting("CCD") { to.max_ccd_substeps = it as usize }
+    #[cfg(feature = "cores")]
+    if let Some(it) = setting("CORES") {
+        world.physics_pipeline.configure_thread_pool(it as usize).unwrap();
+    }
+}
+
 /// Rapier lets nothing go faster, in metres per second.
 const MAX_SPEED: Real = 400.0;
 
@@ -67,6 +82,7 @@ impl Engine {
         // In 3D it gives the touches of several boxes of a map to one of them, and [`AllTiles`]
         // has to know which box each one belongs to.
         world.integration_parameters.contact_clustering = false;
+        tune(&mut world);
         let mut engine = Self {
             world,
             gravity,
@@ -91,6 +107,7 @@ impl Engine {
             }
             self.has_moved = true;
         }
+        let mut watch = crate::timing::Watch::new();
         let mut remade = BTreeSet::new();
         for solid in &*solids {
             solid.assert_moves();
@@ -106,6 +123,7 @@ impl Engine {
             self.forget_all_but(solids);
         }
         self.world.integration_parameters.dt = seconds;
+        watch.lap(0);
         if seconds > 0.0 {
             let is_character = |it: &&Solid| it.settings.motion == Motion::Character;
             let mut characters: Vec<_> = solids.iter().filter(is_character).collect();
@@ -114,8 +132,21 @@ impl Engine {
             characters.sort_by(|one, other| depth(other).total_cmp(&depth(one)));
             characters.into_iter().for_each(|solid| self.walk(solid, seconds));
         }
+        watch.lap(1);
         let began = Began::default();
         self.world.step_with_events(&self.tiles, &began);
+        watch.lap(2);
+        let counters = &self.world.physics_pipeline.counters;
+        for (phase, ms) in [
+            (5, counters.cd.broad_phase_time.time_ms() + counters.cd.final_broad_phase_time.time_ms()),
+            (6, counters.cd.narrow_phase_time.time_ms()),
+            (7, counters.stages.island_construction_time.time_ms()
+                + counters.stages.island_constraints_collection_time.time_ms()),
+            (8, counters.stages.solver_time.time_ms()),
+            (9, counters.stages.ccd_time.time_ms()),
+        ] {
+            crate::timing::add(phase, ms);
+        }
         self.assert_finite();
         let mut began = self.named(began);
         if let Some(before) = self.touched_before.take() {
@@ -125,9 +156,11 @@ impl Engine {
         }
         // What the rules change is made again; what it touched before did not begin now.
         self.began_touching = began.difference(&remade).cloned().collect();
+        watch.lap(3);
         for solid in solids {
             self.report(solid);
         }
+        watch.lap(4);
     }
 
     fn assert_finite(&self) {

@@ -1,0 +1,17 @@
+[package]
+name = "crowd"
+description = "Experiment: how long the physics take with many things"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+cores = ["forja-physics/cores"]
+
+[dependencies]
+forja-core.workspace = true
+forja-physics.workspace = true
+forja-schema.workspace = true
+serde_json.workspace = true
