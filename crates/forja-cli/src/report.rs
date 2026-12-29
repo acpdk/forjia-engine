@@ -1,8 +1,8 @@
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedEffect, PlacedHair, PlacedHole, PlacedLabel,
-    PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite, PlacedWater,
-    RenderError,
+    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedCoat, PlacedEffect, PlacedHair, PlacedHole,
+    PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite,
+    PlacedWater, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -150,7 +150,10 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             && !body.room
             && !has_hair
         {
-            frame.items.push(item);
+            match body.material.clone() {
+                Some(coat) => frame.coats.push(PlacedCoat { coat, item }),
+                None => frame.items.push(item),
+            }
         }
     }
     frame

@@ -4,8 +4,8 @@ use std::io;
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
-    Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
+    Breaks, Camera, Cloth, Coat, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look,
+    Menu, ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
     unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
@@ -111,6 +111,9 @@ pub struct Body {
     pub size: Vec3,
     /// Linear RGB from 0 to 1.
     pub color: [f32; 3],
+    /// How its shape looks, instead of a plain colour. [`Coat::set`] changes its numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Coat>,
     /// Name of the model to draw instead of the shape, from the scene. The rules may change it.
     pub model: Option<String>,
     /// The animation that the model plays; without it the model is at rest.
@@ -514,6 +517,7 @@ impl Default for Body {
             color: [1.0; 3],
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
+            material: None,
             model: None,
             animation: None,
             expression: BTreeMap::new(),
@@ -561,6 +565,7 @@ impl From<&Entity> for Body {
             shape: entity.shape,
             size: entity.size.into(),
             color: entity.color,
+            material: entity.material.clone(),
             model: entity.model.clone(),
             animation: entity.animation.clone(),
             expression: entity.expression.clone(),
@@ -712,6 +717,7 @@ mod tests {
                 shape: Shape::Box,
                 size: [1.0; 3],
                 color: [0.0; 3],
+                material: None,
                 model: None,
                 animation: None,
                 expression: BTreeMap::new(),

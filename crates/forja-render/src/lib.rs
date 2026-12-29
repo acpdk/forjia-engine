@@ -10,6 +10,7 @@ mod ball_for_tests;
 mod broken;
 mod cloths;
 mod clusters;
+mod coats;
 mod contact;
 mod cull;
 mod detail;
@@ -72,11 +73,12 @@ mod window;
 mod world;
 
 pub use art::{Art, Shapes, SheetArt};
+pub use coats::{MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
-    Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
-    PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece,
-    PlacedSmoke, PlacedSprite, PlacedWater,
+    Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
+    PlacedEffect, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
+    PlacedPiece, PlacedSmoke, PlacedSprite, PlacedWater,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;

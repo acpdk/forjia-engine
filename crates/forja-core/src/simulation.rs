@@ -418,6 +418,7 @@ mod tests {
             wind: None,
             look: None,
             other_looks: Vec::new(),
+            materials: Default::default(),
             sheets: Default::default(),
             maps: Default::default(),
             effects: Default::default(),

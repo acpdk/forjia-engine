@@ -207,18 +207,28 @@ struct Textures<'a> {
 }
 
 impl Stage {
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Picture,
+        Self::Around,
+        Self::Room,
+        Self::Depth,
+        Self::Shadows,
+        Self::Moved,
+        Self::Shiny,
+    ];
+
     /// Joins a shader with what all of them share.
+    pub(crate) fn source(source: &str) -> String {
+        let shared =
+            [include_str!("light.wgsl"), include_str!("around.wgsl"), include_str!("many.wgsl")];
+        [&shared.concat(), source].concat()
+    }
+
+    /// Prepares a shader with what all of them share.
     pub(crate) fn compile(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
-        let source = [
-            include_str!("light.wgsl"),
-            include_str!("around.wgsl"),
-            include_str!("many.wgsl"),
-            source,
-        ]
-        .concat();
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(Self::source(source).into()),
         })
     }
 

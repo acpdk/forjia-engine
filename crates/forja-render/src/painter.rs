@@ -5,6 +5,7 @@ use forja_schema::{Camera, Look};
 use glam::Mat4;
 
 use crate::cloths::{self, Cloths};
+use crate::coats::{self, Coats};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
@@ -72,6 +73,7 @@ pub(crate) struct Painter {
     /// Made when a scene first asks for its light.
     world: OnceCell<World>,
     items: Items,
+    coats: Coats,
     models: Models,
     cloths: Cloths,
     hairs: Hairs,
@@ -123,6 +125,7 @@ struct Maps<'a> {
 /// Everything of one picture, ready to draw.
 struct Things<'a> {
     items: items::Prepared,
+    coats: coats::Prepared<'a>,
     models: models::Prepared<'a>,
     cloths: cloths::Prepared,
     hairs: hairs::Prepared,
@@ -136,6 +139,7 @@ impl Things<'_> {
     /// Whether something is not where it was in the last picture.
     fn have_moved(&self) -> bool {
         self.items.moves.is_some()
+            || self.coats.have_moved()
             || self.models.moves.is_some()
             || self.sprites.moves.is_some()
             || self.cloths.have_moved()
@@ -155,6 +159,7 @@ impl Things<'_> {
         let mut hasher = DefaultHasher::new();
         matrix.to_cols_array().map(f32::to_bits).hash(&mut hasher);
         self.items.things.mark(&sight, &mut hasher);
+        self.coats.things().for_each(|it| it.mark(&sight, &mut hasher));
         self.sprites.things.mark(&sight, &mut hasher);
         self.models.mark(&sight, &mut hasher);
         self.cloths.things.mark(&sight, &mut hasher);
@@ -215,6 +220,7 @@ impl Painter {
         let views = Views::new(&device);
         let sky = SkyPainter::new(&device, &views);
         let items = Items::new(&device, &views);
+        let coats = Coats::new(&device, &views);
         let models = Models::new(&device, &views);
         let cloths = Cloths::new(&device, &views);
         let hairs = Hairs::new(&device, &views);
@@ -235,6 +241,7 @@ impl Painter {
             water: OnceCell::new(),
             world: OnceCell::new(),
             items,
+            coats,
             models,
             cloths,
             hairs,
@@ -273,6 +280,7 @@ impl Painter {
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
         self.steady.forget();
+        self.coats.load(&self.device, art);
         let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(&self.device, &self.queue, art);
@@ -431,7 +439,8 @@ impl Painter {
         let past = past.as_ref();
         // What was not loaded is drawn as a shape, to make the mistake visible.
         let shapes = frame.items.iter().copied().chain(self.models.missing(frame));
-        let shapes: Vec<Item> = shapes.chain(self.sprites.missing(frame)).collect();
+        let shapes: Vec<Item> =
+            shapes.chain(self.sprites.missing(frame)).chain(self.coats.missing(frame)).collect();
         let new_cull = || Cull::new(&self.device, &self.views, self.models.materials());
         let skips_hidden = frame.look.as_ref().is_some_and(|look| look.skip_hidden);
         let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
@@ -440,6 +449,7 @@ impl Painter {
         let broken = self.models.broken_in(&self.device, &self.queue, frame);
         let mut things = Things {
             items: Items::prepare(&self.device, &shapes, past),
+            coats: self.coats.prepare(&self.device, frame, past),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
                 self.models.carry(frame, cloth.on.as_ref())
@@ -548,7 +558,8 @@ impl Painter {
             return None;
         }
         let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
-        let shapes = shapes.iter().copied().chain(frame.boxes_of_pieces());
+        let coats = frame.coats.iter().map(|it| it.item);
+        let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
         let shapes = shapes.map(|item| Thing::of_shape(&item));
         let things = shapes.chain(self.models.things(frame)).collect();
         let things = (things, self.models.fields(&self.device));
@@ -712,6 +723,7 @@ impl Painter {
             ..Default::default()
         });
         pass.set_bind_group(0, view, &[]);
+        things.coats.draw(&mut pass, Stage::Shiny, sight);
         self.models.draw(&mut pass, Stage::Shiny, &things.models, sight, false);
         self.draw_chosen(&mut pass, Stage::Shiny, things, sight);
         drop(pass);
@@ -1125,6 +1137,7 @@ impl Painter {
         if sight.is_only_still() {
             return;
         }
+        things.coats.draw(pass, stage, sight);
         self.sprites.draw(pass, stage, &things.sprites);
         self.cloths.draw(pass, stage, &things.cloths, sight);
         self.hairs.draw(pass, stage, &things.hairs, sight);
