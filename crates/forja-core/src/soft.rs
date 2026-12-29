@@ -27,7 +27,7 @@ use crate::Body;
 const JUMP: f32 = 100.0;
 
 /// All the cloth and hair of the world.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SoftThings {
     /// Left out of the hash: it comes from the scene and never changes.

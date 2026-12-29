@@ -2,7 +2,7 @@
 //! numbers become the game's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
@@ -21,6 +21,37 @@ use super::{collider, hull, moved, rapier, rotation, spin, spun, turned, vector,
 use crate::tiles::Tiles;
 use crate::{Ground, Hit, Ray, RayHit, Solid};
 
+/// Copies everything that decides how it goes on. What Rapier leaves out of its own snapshots is only
+/// room to work in.
+impl Clone for Engine {
+    fn clone(&self) -> Self {
+        let world = &self.world;
+        Self {
+            world: PhysicsWorld {
+                gravity: world.gravity,
+                integration_parameters: world.integration_parameters,
+                islands: world.islands.clone(),
+                broad_phase: world.broad_phase.clone(),
+                narrow_phase: world.narrow_phase.clone(),
+                bodies: world.bodies.clone(),
+                colliders: world.colliders.clone(),
+                impulse_joints: world.impulse_joints.clone(),
+                multibody_joints: world.multibody_joints.clone(),
+                soft_bodies: world.soft_bodies.clone(),
+                ..PhysicsWorld::default()
+            },
+            gravity: self.gravity,
+            maps: self.maps.clone(),
+            members: self.members.clone(),
+            names: self.names.clone(),
+            tiles: self.tiles.clone(),
+            began_touching: self.began_touching.clone(),
+            cells: self.cells.clone(),
+            touched_before: self.touched_before.clone(),
+        }
+    }
+}
+
 pub(crate) struct Engine {
     world: PhysicsWorld,
     gravity: Vec3,
@@ -31,15 +62,20 @@ pub(crate) struct Engine {
     tiles: AllTiles,
     began_touching: Vec<(String, String)>,
     /// The pieces of what broke last, which come one after another.
-    cells: Option<(Cut, Vec<Option<Cell>>)>,
+    cells: Option<(Cut, Arc<Vec<Option<Cell>>>)>,
     /// What touched in the game that this one goes on from, until its first step.
     touched_before: Option<BTreeSet<(String, String)>>,
 }
+
+/// The shapes of pieces, which only depend on their cut.
+static HULLS: forja_pieces::Memo<(forja_pieces::Key, u32, u32), Option<ColliderBuilder>> =
+    forja_pieces::Memo::new();
 
 /// Rapier lets nothing go faster, in metres per second.
 const MAX_SPEED: Real = 400.0;
 
 /// What Rapier knows of a solid, to notice what the rules change.
+#[derive(Clone)]
 struct Member {
     body: RigidBodyHandle,
     collider: ColliderHandle,
@@ -393,7 +429,10 @@ impl Engine {
             None => collider(solid.shape, solid.size),
         };
         let collider = collider.density(settings.density);
-        let piece = solid.piece.and_then(|it| piece_collider(self.cell_of(it)?, settings.density));
+        let piece = solid.piece.and_then(|it| {
+            let key = (it.cut.key(), it.number, settings.density.to_bits());
+            HULLS.get(key, || piece_collider(self.cell_of(it)?, settings.density))
+        });
         let collider = piece.unwrap_or(collider);
         let is_character = settings.motion == Motion::Character;
         let collider = collider
@@ -430,7 +469,7 @@ impl Engine {
 
     fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
         if self.cells.as_ref().is_none_or(|(cut, _)| *cut != piece.cut) {
-            self.cells = Some((piece.cut, piece.cut.cells()));
+            self.cells = Some((piece.cut, piece.cut.shared_cells()));
         }
         let (_, cells) = self.cells.as_ref()?;
         cells.get(piece.number as usize)?.as_ref()
@@ -471,7 +510,7 @@ fn tiles_collider(tiles: &Tiles, size: Vec3) -> ColliderBuilder {
 }
 
 /// The tiles of every solid that has a map, by the number of its collider.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct AllTiles(BTreeMap<u32, Tiles>);
 
 impl PhysicsHooks for AllTiles {

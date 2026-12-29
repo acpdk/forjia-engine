@@ -37,7 +37,7 @@ pub struct MenuChoice {
 /// What a menu does in a tick, to report it: the event and the entity that it names.
 pub(crate) type MenuEvent = (&'static str, String);
 
-#[derive(Default, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MenuState {
     /// Ticks with a menu open, in which the clock of the game stood still.
@@ -49,7 +49,7 @@ pub(crate) struct MenuState {
     held: [bool; 4],
 }
 
-#[derive(PartialEq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OpenMenu {
     pub(crate) name: String,

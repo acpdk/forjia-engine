@@ -9,6 +9,9 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod memo;
+
+use std::sync::Arc;
 
 use forja_schema::{MAX_PIECES, MIN_SOLID_SIZE, Shape};
 use glam::Vec3;
@@ -17,6 +20,9 @@ use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
 pub use cell::{Cell, Face};
+pub use memo::{Key, Memo, forget_all, set_memo, set_oracle_thread, stats};
+
+static CELLS: Memo<Key, Arc<Vec<Option<Cell>>>> = Memo::new();
 
 /// Points tried for each piece; the one farthest from the others is used, so that few pieces are thin.
 const TRIES: usize = 6;
@@ -78,6 +84,18 @@ impl Cut {
     pub fn cells(&self) -> Vec<Option<Cell>> {
         let points = self.points();
         points.iter().map(|own| self.around(*own, &points)).collect()
+    }
+
+    /// The numbers that decide the pieces, as bits.
+    pub fn key(&self) -> Key {
+        let [x, y, z] = self.size.to_array().map(f32::to_bits);
+        let [a, b, c] = self.hit.unwrap_or(Vec3::NAN).to_array().map(f32::to_bits);
+        [self.shape as u32, x, y, z, self.is_flat.into(), self.pieces, self.seed, a, b, c]
+    }
+
+    /// The same as [`cells`](Self::cells), computed once for all who ask.
+    pub fn shared_cells(&self) -> Arc<Vec<Option<Cell>>> {
+        CELLS.get(self.key(), || Arc::new(self.cells()))
     }
 
     /// What is nearer to `own` than to the other points.

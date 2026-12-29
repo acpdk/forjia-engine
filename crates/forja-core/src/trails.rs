@@ -19,7 +19,7 @@ pub struct Past {
 }
 
 /// Where the entities were whose particles stay behind.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Trails {
     /// Seconds that the particles of each effect that stays behind last.
     lives: BTreeMap<String, f32>,

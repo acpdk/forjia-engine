@@ -165,6 +165,14 @@ impl<'a, G: Game> Simulation<'a, G> {
         Ok(Self { game, levels, world: World::resume(save, &levels)? })
     }
 
+    /// Another play that goes on from here on its own: nothing that happens in it is seen in this one.
+    pub fn fork(&self) -> Self
+    where
+        G::State: Clone,
+    {
+        Self { game: self.game, levels: self.levels, world: self.world.clone() }
+    }
+
     /// The current world.
     pub fn world(&self) -> &World<G::State> {
         &self.world

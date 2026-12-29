@@ -47,6 +47,10 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use forja_core::Game;
+/// What a picture shows of a world. Only for the experiment.
+pub fn experiment_frame<G: Game>(world: &forja_core::World<G::State>) -> forja_render::Frame {
+    report::frame_of::<G>(world)
+}
 #[cfg(not(target_arch = "wasm32"))]
 use forja_platform::run_application;
 

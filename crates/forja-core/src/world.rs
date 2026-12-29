@@ -25,7 +25,7 @@ pub const MAX_EVENTS: usize = 10_000;
 const EARTH: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 
 /// Everything that exists at one tick. `S` is the game's own state, such as the score.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct World<S> {
     tick: u64,
