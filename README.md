@@ -889,6 +889,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
+| `crates/forja-work` | Shares work out among the cores of the processor |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |

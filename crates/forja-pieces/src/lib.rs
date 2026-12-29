@@ -9,8 +9,12 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod recent;
+
+use std::sync::Arc;
 
 use forja_schema::{MAX_PIECES, MIN_SOLID_SIZE, Shape};
+use forja_work::in_parallel;
 use glam::Vec3;
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
@@ -27,6 +31,10 @@ const ROUND_SIDES: [f32; 7] = [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0];
 /// How far out those sides are, as a share of the radius. Below 1, so that their corners stick out
 /// about as much as their middles sink.
 const ROUND_REACH: f32 = 0.985;
+
+/// Fewest pieces of a box that several cores cut together. Below it they take less than a quarter of a
+/// millisecond, about twice what it takes to call the other cores.
+const MANY: usize = 16;
 
 /// How a shape is cut into pieces. The same numbers always give the same pieces.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
@@ -77,7 +85,18 @@ impl Cut {
     /// that is smaller than anything that collides.
     pub fn cells(&self) -> Vec<Option<Cell>> {
         let points = self.points();
-        points.iter().map(|own| self.around(*own, &points)).collect()
+        // Each one only depends on the points, so it is the same whoever cuts it.
+        let cell = |own: &Vec3| self.around(*own, &points);
+        if self.shape == Shape::Box && points.len() < MANY {
+            return points.iter().map(cell).collect();
+        }
+        in_parallel(&points, cell)
+    }
+
+    /// The same as [`cells`](Self::cells). The rules, the physics and the picture ask for those of
+    /// what has just broken one after another, and only the first one waits for them.
+    pub fn shared_cells(&self) -> Arc<[Option<Cell>]> {
+        recent::cells_of(self)
     }
 
     /// What is nearer to `own` than to the other points.
@@ -305,6 +324,18 @@ mod tests {
         let cell = cut(Shape::Ball, [2.0; 3], 12, 7).cells()[3].clone().unwrap();
         let bits = cell.middle().unwrap().to_array().map(f32::to_bits);
         assert_eq!(bits, [0x3f04_7702, 0x3dd0_dcd0, 0x3f0a_2163], "{bits:x?}");
+    }
+
+    #[test]
+    fn several_cores_cut_the_same_pieces_as_one() {
+        for (shape, size) in SHAPES {
+            for pieces in [2, 15, 16, 64] {
+                let cut = cut(shape, size, pieces, 3);
+                let points = cut.points();
+                let alone: Vec<_> = points.iter().map(|it| cut.around(*it, &points)).collect();
+                assert_eq!(cut.cells(), alone, "{cut:?}");
+            }
+        }
     }
 
     #[test]
