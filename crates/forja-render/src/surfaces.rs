@@ -65,7 +65,8 @@ impl Memories {
             include_str!("things.wgsl")
         );
         // To try changes without building.
-        let own = std::env::var("FORJA_SHADER").ok().and_then(|it| std::fs::read_to_string(it).ok());
+        let own =
+            std::env::var("FORJA_SHADER").ok().and_then(|it| std::fs::read_to_string(it).ok());
         let own = own.unwrap_or_else(|| include_str!("surface.wgsl").to_string());
         let module = Stage::compile(device, "surface", &format!("{shared}{own}"));
         let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
@@ -241,13 +242,20 @@ impl Memories {
                 .flat_map(u32::to_le_bytes),
         );
         let moving = joined(self.moving(), MOST_MOVING);
-        bytes.extend([self.change.get(), moving.len() as u32, 0, 0].into_iter().flat_map(u32::to_le_bytes));
+        bytes.extend(
+            [self.change.get(), moving.len() as u32, 0, 0].into_iter().flat_map(u32::to_le_bytes),
+        );
         let mut boxes: Vec<f32> =
             moved.iter().flatten().flat_map(|it| it.extend(0.0).to_array()).collect();
         boxes.resize(MOST_MOVED * 8, 0.0);
-        boxes.extend(moving.iter().flat_map(|[low, high]| {
-            [*low - 0.02, *high + 0.02].map(|it| it.extend(0.0).to_array())
-        }).flatten());
+        boxes.extend(
+            moving
+                .iter()
+                .flat_map(|[low, high]| {
+                    [*low - 0.02, *high + 0.02].map(|it| it.extend(0.0).to_array())
+                })
+                .flatten(),
+        );
         boxes.resize((MOST_MOVED + MOST_MOVING) * 8, 0.0);
         bytes.extend(to_bytes(&boxes));
         let ask = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -278,7 +286,10 @@ impl Memories {
             entries: &entries,
         });
         let (width, height) = (depth.width(), depth.height());
-        let mut run = |encoder: &mut wgpu::CommandEncoder, pipeline, view, groups: Result<[u32; 2], &wgpu::Buffer>| {
+        let mut run = |encoder: &mut wgpu::CommandEncoder,
+                       pipeline,
+                       view,
+                       groups: Result<[u32; 2], &wgpu::Buffer>| {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, view, &[]);

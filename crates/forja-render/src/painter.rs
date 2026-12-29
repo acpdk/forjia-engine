@@ -32,9 +32,9 @@ use crate::slots::{KeptLamps, Slots};
 use crate::smoke::{self, SmokePainter};
 use crate::sprites::Sprites;
 use crate::stages::{self, Stages};
-use crate::surfaces::Memories as Surfaces2;
 use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
+use crate::surfaces::Memories as Surfaces2;
 use crate::texts::Texts;
 use crate::things::Thing;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
@@ -597,13 +597,11 @@ impl Painter {
             depth_or_array_layers: 1,
         };
         let surfaces = self.world.get().filter(|_| world.is_some()).and_then(|world| {
-            let surfaces =
-                self.surfaces.get_or_init(|| Surfaces2::new(&self.device, &self.views));
+            let surfaces = self.surfaces.get_or_init(|| Surfaces2::new(&self.device, &self.views));
             surfaces.begin(&self.device, world, (half.width, half.height))
         });
         // The surfaces already know what is near them.
-        let contact =
-            (has_contact && surfaces.is_none()).then(|| create_shade(&self.device, half));
+        let contact = (has_contact && surfaces.is_none()).then(|| create_shade(&self.device, half));
         let textures = (contact.as_ref(), rooms, world);
         let remembered = surfaces.as_ref().map(|it| (&it.target, &it.levels));
         let views =

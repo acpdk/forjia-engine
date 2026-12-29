@@ -56,7 +56,7 @@ fn vertex_moved(@builtin(vertex_index) index: u32, item: Item, step: Step) -> Mo
 
 fn color_of(in: Corner) -> vec4f {
     let normal = normalize(in.normal);
-    let light = light_on(in.clip, in.world, normal) + sun_on(in.world, normal)
+    let light = light_kept_on(in.clip, in.world, normal) + sun_on(in.world, normal)
         + lamps_on(in.clip, in.world, normal);
     return vec4f(through_fog(in.color * light, in.world), 1);
 }

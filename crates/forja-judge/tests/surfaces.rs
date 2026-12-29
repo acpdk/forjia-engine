@@ -55,7 +55,11 @@ fn at(f: &Frame, what: &str, t: f32) -> Frame {
             for i in 0..64 {
                 let (k, a) = (i as f32, i as f32 * 2.4 + t);
                 let r = 0.8 + k * 0.05;
-                g.items.push(b([a.cos() * r, 0.3 + 0.03 * k, a.sin() * r], [0.25; 3], [0.8, 0.2, 0.2]));
+                g.items.push(b(
+                    [a.cos() * r, 0.3 + 0.03 * k, a.sin() * r],
+                    [0.25; 3],
+                    [0.8, 0.2, 0.2],
+                ));
             }
         }
         "camera" => {
@@ -72,10 +76,20 @@ fn at(f: &Frame, what: &str, t: f32) -> Frame {
                 let (k, a) = (i as f32, i as f32 * 2.4);
                 let r = 1. + k * 0.11;
                 let model = ["bust", "chest", "barrel"][i % 3];
-                let item = Item { size: [1.; 3], ..b([a.cos() * r, 0., a.sin() * r - 0.5], [1.; 3], [1.; 3]) };
-                g.models.push(PlacedModel { model: model.into(), animation: None, expression: Default::default(), item });
+                let item = Item {
+                    size: [1.; 3],
+                    ..b([a.cos() * r, 0., a.sin() * r - 0.5], [1.; 3], [1.; 3])
+                };
+                g.models.push(PlacedModel {
+                    model: model.into(),
+                    animation: None,
+                    expression: Default::default(),
+                    item,
+                });
             }
-            if what == "modelcube" { g.items.push(b([-1.5 + t, 0.4, 1.8], [0.5; 3], [0.8, 0.2, 0.2])); }
+            if what == "modelcube" {
+                g.items.push(b([-1.5 + t, 0.4, 1.8], [0.5; 3], [0.8, 0.2, 0.2]));
+            }
         }
         "sun" => g.sun.direction[0] += t * 0.5,
         "lamp" => g.lamps.push(PlacedLamp {
@@ -103,7 +117,9 @@ fn surfaces() {
     let mut models: std::collections::BTreeMap<String, forja_assets::Model> = Default::default();
     if what.contains("model") {
         let folder = "/mnt/project-files/graficos/referencia/glb/";
-        for (name, file) in [("bust", "marble_bust_01"), ("chest", "treasure_chest"), ("barrel", "wine_barrel_01")] {
+        for (name, file) in
+            [("bust", "marble_bust_01"), ("chest", "treasure_chest"), ("barrel", "wine_barrel_01")]
+        {
             let bytes = std::fs::read(format!("{folder}{file}.glb")).unwrap();
             models.insert(name.into(), forja_assets::Model::from_glb(&bytes).unwrap());
         }
@@ -118,9 +134,17 @@ fn surfaces() {
                 save(&format!("{tag}-{what}"), &i);
                 if let Ok(to) = std::env::var("DUMP") {
                     let all = r.surface_pieces();
-                    std::fs::write(to, all.iter().flat_map(|it| it.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+                    std::fs::write(
+                        to,
+                        all.iter().flat_map(|it| it.to_le_bytes()).collect::<Vec<u8>>(),
+                    )
+                    .unwrap();
                 }
-                println!("ALONE {what} {:.0} ms {:?}", s.elapsed().as_secs_f32() * 1000., r.surface_stats());
+                println!(
+                    "ALONE {what} {:.0} ms {:?}",
+                    s.elapsed().as_secs_f32() * 1000.,
+                    r.surface_stats()
+                );
             }
         }
         // The right light, from the judge.
@@ -134,12 +158,16 @@ fn surfaces() {
                     let c = forja_judge::shown(*it, g.look.as_ref());
                     [c.x, c.y, c.z, 255.].map(|it| it.clamp(0., 255.) as u8)
                 });
-                save(&format!("{tag}-{what}"), &Image { width: w, height: h, rgba: rgba.collect() });
+                save(
+                    &format!("{tag}-{what}"),
+                    &Image { width: w, height: h, rgba: rgba.collect() },
+                );
             }
         }
         // Pictures one after another, of which some are kept.
         "play" => {
-            let keep: Vec<usize> = var("KEEP", "").split(',').filter_map(|it| it.parse().ok()).collect();
+            let keep: Vec<usize> =
+                var("KEEP", "").split(',').filter_map(|it| it.parse().ok()).collect();
             let from: usize = var("FROM", "20").parse().unwrap();
             let to: usize = var("TO", "60").parse().unwrap();
             let is_switch = what == "lamp";
@@ -148,7 +176,11 @@ fn surfaces() {
             for k in 0..to {
                 // Before `from` everything is still; a lamp is on until then.
                 let t = k.saturating_sub(from) as f32 / 60.;
-                let mut g = if is_switch { at(&f, if k < from { "lamp" } else { "none" }, 0.) } else { at(&f, &what, t) };
+                let mut g = if is_switch {
+                    at(&f, if k < from { "lamp" } else { "none" }, 0.)
+                } else {
+                    at(&f, &what, t)
+                };
                 g.tick = k as u64;
                 if keep.contains(&k) {
                     save(&format!("{tag}-{what}-{k}"), &r.render_next(&g, w, h).unwrap());
@@ -169,16 +201,28 @@ fn surfaces() {
                         }
                     }
                 }
-                if k > from { stats.push(r.surface_stats()); }
+                if k > from {
+                    stats.push(r.surface_stats());
+                }
             }
             for (name, mut t) in sums {
                 t.sort_by(f32::total_cmp);
-                println!("PLAY {tag} {what} {name:18} mean {:6.1} most {:6.1}", t.iter().sum::<f32>() / t.len() as f32, t[t.len() - 1]);
+                println!(
+                    "PLAY {tag} {what} {name:18} mean {:6.1} most {:6.1}",
+                    t.iter().sum::<f32>() / t.len() as f32,
+                    t[t.len() - 1]
+                );
             }
             if stats.iter().all(|it| it.len() == 8) {
-                for (k, name) in ["urgent", "later", "seen", "rays", "made", "done", "lost"].iter().enumerate() {
+                for (k, name) in
+                    ["urgent", "later", "seen", "rays", "made", "done", "lost"].iter().enumerate()
+                {
                     let all: Vec<u32> = stats.iter().map(|it| it[k]).collect();
-                    println!("COUNT {tag} {what} {name:8} mean {} most {}", all.iter().sum::<u32>() / all.len() as u32, all.iter().max().unwrap());
+                    println!(
+                        "COUNT {tag} {what} {name:8} mean {} most {}",
+                        all.iter().sum::<u32>() / all.len() as u32,
+                        all.iter().max().unwrap()
+                    );
                 }
             }
         }

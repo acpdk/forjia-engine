@@ -279,7 +279,7 @@ fn contact_at(pixel: vec4f) -> f32 {
 @group(0) @binding(16) var remembered: texture_2d<f32>;
 
 // The light from all sides on what is drawn in a pixel, with what the contact shade leaves of it.
-fn light_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
+fn light_kept_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
     let size = vec2i(textureDimensions(remembered));
     if size.x > 1 {
         let away = metres_away(pixel.z);

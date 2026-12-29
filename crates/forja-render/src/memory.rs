@@ -53,7 +53,18 @@ impl Memory {
         let margin =
             std::env::var("FORJA_MARGIN").ok().and_then(|it| it.parse().ok()).unwrap_or(5.0);
         let (slots, lamps) = Default::default();
-        Self { buffer, once, close, margin, stamp: 0, slots, levels: None, lamps, sky: 0, moved: Vec::new() }
+        Self {
+            buffer,
+            once,
+            close,
+            margin,
+            stamp: 0,
+            slots,
+            levels: None,
+            lamps,
+            sky: 0,
+            moved: Vec::new(),
+        }
     }
 
     /// Everything is new.

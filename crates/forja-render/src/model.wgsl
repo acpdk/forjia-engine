@@ -214,7 +214,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
             let plain = select(-1.0, 1.0, is_front) * normalize(in.normal);
             let bright = vec3f(0.2126, 0.7152, 0.0722);
             let turned = dot(from_all, bright) / max(dot(light_around(in.world, plain), bright), 0.0001);
-            from_all = light_on(in.clip, in.world, plain) * clamp(turned, 0.25, 4.0);
+            from_all = light_kept_on(in.clip, in.world, plain) * clamp(turned, 0.25, 4.0);
         }
         ambient = (matt * from_all + mirrored * shine) * open;
     }

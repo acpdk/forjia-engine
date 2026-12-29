@@ -539,8 +539,7 @@ impl Views {
             let cells = (levels.clone(), self.no_world.1.clone());
             let of_cells = Textures { world: &cells, ..self.nothing() };
             let of_probes = Textures { world: textures.world, ..self.nothing() };
-            let both =
-                [&of_cells, &of_probes].map(|it| self.bind(device, &numbers, it, &lights));
+            let both = [&of_cells, &of_probes].map(|it| self.bind(device, &numbers, it, &lights));
             textures.remembered = view;
             both
         });
