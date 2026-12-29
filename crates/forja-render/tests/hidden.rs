@@ -22,6 +22,7 @@ fn item(id: u64, position: [f32; 3], size: [f32; 3]) -> Item {
 fn placed(id: u64, model: &str, position: [f32; 3], side: f32) -> PlacedModel {
     PlacedModel {
         model: model.to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item: item(id, position, [side; 3]),

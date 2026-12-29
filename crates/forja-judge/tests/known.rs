@@ -6,8 +6,8 @@ use std::f32::consts::PI;
 
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_judge::Judge;
-use forja_render::{Frame, Item, PlacedLamp, PlacedModel};
-use forja_schema::{Camera, Lamp, Projection, Shape, Sky, Sun};
+use forja_render::{Frame, Item, PlacedCoat, PlacedLamp, PlacedModel};
+use forja_schema::{Camera, Coat, Lamp, Projection, Shape, Sky, Sun};
 use glam::{Quat, Vec3};
 
 type Models = BTreeMap<String, Model>;
@@ -46,8 +46,13 @@ fn model(mesh: Mesh) -> (Models, PlacedModel) {
     let item = thing(Shape::Box, (bounds[0] + bounds[1]) / 2.0, bounds[1] - bounds[0], [1.0; 3]);
     let model =
         Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() };
-    let placed =
-        PlacedModel { model: "it".to_string(), animation: None, expression: BTreeMap::new(), item };
+    let placed = PlacedModel {
+        model: "it".to_string(),
+        animation: None,
+        expression: BTreeMap::new(),
+        coat: None,
+        item,
+    };
     ([("it".to_string(), model)].into(), placed)
 }
 
@@ -291,4 +296,20 @@ fn light_that_may_not_bounce_is_the_one_straight_from_the_lights() {
     let [none, one, all] = [0, 1, u32::MAX].map(light);
     assert_eq!(none[0], none[1]);
     assert!(one[0] > none[0] && all[0] > one[0], "{none:?} {one:?} {all:?}");
+}
+
+#[test]
+fn what_has_a_material_of_the_game_is_judged_without_it() {
+    let coat = Coat { name: "own".to_string(), numbers: BTreeMap::new() };
+    let (_, mut placed) = model(ball(2, false, matt(0.5, 0.0)));
+    placed.coat = Some(coat.clone());
+    let item = thing(Shape::Box, Vec3::ZERO, Vec3::ONE, [1.0; 3]);
+    let mut frame = frame(Vec3::Z * 5.0, Vec3::ZERO);
+    frame.coats.push(PlacedCoat { coat, item });
+    frame.models.push(placed);
+    assert_eq!(Judge::leaves_out(&frame), ["materials of the game"]);
+
+    let seen = Judge::seen_part(&frame);
+    assert_eq!((seen.items.len(), seen.coats.len(), seen.models.len()), (1, 0, 1));
+    assert!(Judge::leaves_out(&seen).is_empty());
 }

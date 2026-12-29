@@ -35,6 +35,8 @@ What it does not know is debt E200:
 
 - Not seen, and left out of both pictures: fog, water, particles, smoke, sprites, puppets, maps, pieces, cloth,
   hair, labels and texts. The answer lists them in `left_out`.
+- What has a material of the game is there without it, as a plain shape or as the file of its model says,
+  in both pictures. `left_out` says `materials of the game`.
 - `steady` is off while it compares, and so is `many_lamps`, which needs it. `drawn` is not understood.
 - `auto_exposure` is not followed: both pictures are shown with `look.exposure`.
 - The occlusion texture of a model is not used: its shape already hides the light.

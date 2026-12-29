@@ -346,7 +346,8 @@ fn surface(at: At, plain: Surface) -> Surface {
 }
 ```
 
-- `plain` is the shape without a material, with the `color` of its entity. Return it with what you change:
+- `plain` is the shape without a material, with the `color` of its entity, or the model as its file says,
+  with its images. Return it with what you change:
   `color`, `metallic`, `roughness`, `normal`, `glow` (light of its own, that may be above 1), `open`
   (the share of the light from all sides that arrives), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
@@ -361,7 +362,9 @@ fn surface(at: At, plain: Surface) -> Surface {
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or Chrome refuses them.
-- Only a `shape` can have a material yet, and one that does not `break`.
+- A `shape` that does not `break` or a `model` can have a material. On a model it covers all its parts,
+  and only the parts that its file makes see-through show what is behind when `opacity` is less than 1.
+  `own` does not follow the bones: on a model that moves them, place marks with `uv`.
 
 ## Text
 

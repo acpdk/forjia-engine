@@ -45,6 +45,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
         Ok(Art {
             models,
             materials,
+            coated_models: coated_models(scene),
             breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
             sheets,
             puppets: scene.puppets.clone(),
@@ -66,6 +67,15 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
     } else {
         Err(Envelope::bad_file(path, &found))
     }
+}
+
+/// Each model with the material that an entity gives it.
+fn coated_models(scene: &Scene) -> BTreeSet<(String, String)> {
+    let pairs = scene
+        .entities
+        .iter()
+        .filter_map(|entity| Some((entity.model.clone()?, entity.material.as_ref()?.name.clone())));
+    pairs.collect()
 }
 
 /// Reads the materials and finds the mistakes in them, before anything is drawn.

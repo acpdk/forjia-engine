@@ -151,6 +151,7 @@ fn fog_covers_models_and_sprites_too() {
 
     frame.models = vec![PlacedModel {
         model: "a".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item,

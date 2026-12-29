@@ -76,6 +76,7 @@ fn scene(side: Vec3) -> Frame {
         items: vec![thing(on_the_wall, Quat::IDENTITY, size, [1.0, 0.0, 0.0])],
         models: vec![PlacedModel {
             model: "mirror".to_string(),
+            coat: None,
             animation: None,
             expression: BTreeMap::new(),
             item,

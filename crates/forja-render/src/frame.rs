@@ -258,6 +258,9 @@ pub struct PlacedModel {
     pub animation: Option<ModelAnimation>,
     /// How much of each of its shapes is seen, from 0 to 1, whatever the animation says.
     pub expression: BTreeMap<String, f32>,
+    /// The material of the game that changes how it looks. Without one of that name it looks as its
+    /// file says.
+    pub coat: Option<Coat>,
     /// Where it goes. White leaves the colours of the model as they are.
     pub item: Item,
 }

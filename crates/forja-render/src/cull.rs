@@ -164,6 +164,7 @@ impl Cull {
             include_str!("place.wgsl"),
             include_str!("surface.wgsl"),
             include_str!("model.wgsl"),
+            include_str!("plain.wgsl"),
             include_str!("cluster.wgsl"),
             include_str!("chosen.wgsl")
         );

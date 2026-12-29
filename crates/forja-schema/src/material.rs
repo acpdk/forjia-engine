@@ -165,18 +165,17 @@ impl Scene {
         for (index, entity) in self.entities.iter().enumerate() {
             let Some(coat) = &entity.material else { continue };
             let at = format!("entities[{index}].material");
-            let is_a_shape = entity.model.is_none()
-                && entity.sprite.is_none()
+            let can_have_one = entity.sprite.is_none()
                 && entity.map.is_none()
                 && entity.water.is_none()
                 && entity.cloth.is_none()
                 && entity.breaks.is_none();
-            if !is_a_shape {
+            if !can_have_one {
                 found.push(Diagnostic::new(
                     "material_without_shape",
                     &at,
-                    "only a `shape` that does not break can have a material yet",
-                    "Remove `material`, or what takes the place of the shape.",
+                    "only a `shape` or a `model` that does not break can have a material yet",
+                    "Remove `material`, or what takes the place of the shape or the model.",
                 ));
             }
             let Some(material) = self.materials.get(&coat.name) else {

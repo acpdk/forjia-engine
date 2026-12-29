@@ -52,6 +52,7 @@ fn frame(floor: &str, mirrors: bool) -> Frame {
         items: vec![item(THING, 1.0, [0.5, 0.0, 0.0])],
         models: vec![PlacedModel {
             model: floor.to_string(),
+            coat: None,
             animation: None,
             expression: BTreeMap::new(),
             item: item(Vec3::ZERO, 6.0, [1.0; 3]),
