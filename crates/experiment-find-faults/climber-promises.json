@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "promises": {
+    "jumps_come_from_jumping": {"value": "jumps", "changes": "only_up", "changes_with": "jumped", "most_change": 1},
+    "bumps_are_never_lost": {"value": "bumps", "changes": "only_up"},
+    "player_never_faster_than_a_jump": {"entity": "player", "value": "velocity.1", "at_most": 5.1},
+    "player_moves_little_in_x": {"entity": "player", "value": "position.0", "most_change": 0.15},
+    "player_moves_little_in_y": {"entity": "player", "value": "position.1", "most_change": 0.15}
+  }
+}

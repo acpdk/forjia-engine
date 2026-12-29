@@ -1,0 +1,16 @@
+[package]
+name = "experiment-find-faults"
+description = "Experiment: look for the shortest play that breaks a promise"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+forja-core.workspace = true
+forja-schema.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rand_core.workspace = true
+rand_pcg.workspace = true
