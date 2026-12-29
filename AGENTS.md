@@ -8,8 +8,8 @@
   `main`, revert first.
 - **The simulation is deterministic**: rules keep all state in `World`, get randomness from
   `World::random_u32` and never read time or files. Clippy rejects the listed functions in
-  `clippy.toml`; only `play.rs` and `sound.rs` of
-  `forja-cli` read the clock. `verify` finds state that survives
+  `clippy.toml`; only `play.rs`, `sound.rs` and
+  `times.rs` of `forja-cli` read the clock. `verify` finds state that survives
   from one play to the next.
 - **Only `forja-render` names wgpu, only `forja-audio` names Kira, only `forja-physics` names
   Rapier. Only `forja-platform` names SDL or the page of a browser and contains `unsafe`**, each block with a `SAFETY`

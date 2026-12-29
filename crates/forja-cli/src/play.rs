@@ -8,8 +8,6 @@ use std::{thread, time::Instant};
 use clap::Args;
 use forja_audio::Volumes;
 use forja_core::{Game, Input, Simulation};
-#[cfg(target_arch = "wasm32")]
-use forja_platform::Instant;
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
 use forja_render::WindowRenderer;
 use forja_schema::Forces;
@@ -23,6 +21,7 @@ use crate::report::{describe, frame_of, render_failure, status_name, with_warnin
 use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
+use crate::times::{Clock, Spread};
 
 /// How long the last picture stays after the game ends.
 const SECONDS_AFTER_THE_END: u32 = 2;
@@ -122,9 +121,10 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     let mut renderer = renderer.map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
-    let screen = Screen::start(renderer, window);
+    let clock = Clock::start();
+    let screen = Screen::start(renderer, window, clock);
     #[cfg(target_arch = "wasm32")]
-    if let Some(picture) = picture_of(&platform, &simulation) {
+    if let Some(picture) = picture_of(&platform, &simulation, clock.now()) {
         screen.warm_up(&picture).await;
     }
     platform.show_window().map_err(platform_failure)?;
@@ -137,26 +137,28 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
         screen.load(&art);
         Ok(())
     };
-    let pauses = run(
+    let ended = run(
         &mut simulation,
         (&mut platform, &controls, &screen, &mut sound),
         &mut show_level,
-        options,
+        (options, clock),
     )
     .await;
     platform.feel(&Forces::default());
-    let drawn = screen.finish();
+    let times = screen.finish();
 
     let status = simulation.status();
     let mut data =
         describe(simulation.world(), status, &simulation.forces(), &simulation.sound_loops(), &[])?;
-    let drawn = match drawn {
-        Ok(drawn) => drawn,
+    let times = match times {
+        Ok(times) => times,
         Err(error) => return Err(render_failure(error).with_data(data)),
     };
-    let pauses = pauses?;
+    let (pauses, rules) = ended?;
     if let Value::Object(fields) = &mut data {
-        fields.insert("frames_shown".to_string(), json!(drawn));
+        fields.insert("frames_shown".to_string(), json!(times.shown()));
+        fields.insert("pictures".to_string(), times.describe());
+        fields.insert("rules_ms".to_string(), rules.describe());
         fields.insert("pauses".to_string(), json!(pauses));
         fields.insert("sound".to_string(), sound.describe());
     }
@@ -166,30 +168,36 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     Ok(sound.warnings().into_iter().fold(envelope, Envelope::with_warning))
 }
 
-/// Plays until the end and returns how many times the game was hidden, which pauses it.
+/// Plays until the end. Returns how many times the game was hidden, which pauses it, and what each
+/// tick took.
 async fn run<G: Game>(
     simulation: &mut Simulation<'_, G>,
     (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
     show_level: &mut dyn FnMut(Option<&str>) -> Result<(), Envelope>,
-    options: &PlayOptions,
-) -> Result<u64, Envelope> {
-    let mut pauses = 0_u64;
+    (options, clock): (&PlayOptions, Clock),
+) -> Result<(u64, Spread), Envelope> {
+    let (mut pauses, mut rules) = (0_u64, Spread::default());
     let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(simulation.world().ticks_played());
-    let start = Instant::now();
+    let start = clock.now();
+    let since_start = || clock.now().saturating_sub(start);
     let mut pace = Pace::new(G::TICKS_PER_SECOND);
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
     while simulation.world().ticks_played() < ticks && ticks_after_the_end > 0 {
-        wait_for_tick(platform, screen, || pace.left(start.elapsed())).await;
+        wait_for_tick(platform, screen, || pace.left(since_start())).await;
         if platform.is_hidden() {
             pauses = pauses.saturating_add(1);
             pause(platform, sound).await;
+            screen.note_hidden();
         }
         if platform.is_closing() || screen.has_failed() {
             break;
         }
+        let input_at = clock.now();
         let input = Input::from(&controls.read(platform.controls()));
         let level = simulation.world().level().map(str::to_string);
-        if simulation.step(&input) {
+        let goes_on = simulation.step(&input);
+        rules.note(clock.now().saturating_sub(input_at));
+        if goes_on {
             let now = simulation.world().level();
             if now != level.as_deref() {
                 show_level(now)?;
@@ -200,22 +208,27 @@ async fn run<G: Game>(
         }
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
-        pace.played(start.elapsed());
-        if let Some(picture) = picture_of(platform, simulation) {
+        pace.played(since_start());
+        if let Some(picture) = picture_of(platform, simulation, input_at) {
             screen.show(picture);
         }
     }
-    Ok(pauses)
+    Ok((pauses, rules))
 }
 
 /// The game as it is now. A phone has no place to draw since a moment before it says that the game is
 /// hidden.
-fn picture_of<G: Game>(platform: &Platform, simulation: &Simulation<'_, G>) -> Option<Picture> {
+fn picture_of<G: Game>(
+    platform: &Platform,
+    simulation: &Simulation<'_, G>,
+    input_at: Duration,
+) -> Option<Picture> {
     Some(Picture {
         frame: frame_of::<G>(simulation.world()),
         marks: platform.touch_marks(),
         window: platform.surface().ok()?,
         size: platform.window_pixels(),
+        input_at,
     })
 }
 
