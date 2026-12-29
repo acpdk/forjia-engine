@@ -231,7 +231,8 @@ fn touching(
 
 /// Things that go into others, unless all of their kind do.
 fn crossing(things: &[Thing], contacts: &[Contacts], breaks: &mut Vec<Break>) {
-    let mut kinds: BTreeMap<(&str, &str), Vec<(usize, usize, f32)>> = BTreeMap::new();
+    type Pairs = Vec<(usize, usize, f32)>;
+    let mut kinds: BTreeMap<(&str, &str), Pairs> = BTreeMap::new();
     for (a, it) in contacts.iter().enumerate().filter(|it| !things[it.0].moves) {
         for (b, depth) in it.into.iter().filter(|it| !things[it.0].moves) {
             kinds.entry((things[a].kind(), things[*b].kind())).or_default().push((a, *b, *depth));

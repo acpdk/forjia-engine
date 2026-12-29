@@ -313,7 +313,14 @@ fn tell_beside(
             None => late.push(*a),
         }
     }
-    for a in late.into_iter().filter(|_| was_all) {
+    // What only stands at the same distance from another thing can go elsewhere without it.
+    let is_near = |(a, b): &(usize, usize)| {
+        let ([low, high], [from, to]) = (things[*a].bounds(), things[*b].bounds());
+        (low - 0.05).cmple(to).all() && (from - 0.05).cmple(high).all()
+    };
+    let mut pairs = found.slots.iter().flat_map(|it| &it.taken);
+    let is_part = pairs.any(is_near);
+    for a in late.into_iter().filter(|_| was_all && is_part) {
         rules.breaks.push(Break {
             thing: a,
             rule: "alone",
@@ -327,7 +334,7 @@ fn tell_beside(
     let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
     theirs.iter().for_each(|b| *counts.entry(count(*b)).or_default() += 1);
     let Some((usual, many)) = counts.into_iter().max_by_key(|it| it.1) else { return };
-    if usual == 0 || many < 3 || (many as f32) < MOST * theirs.len() as f32 {
+    if !is_part || usual == 0 || many < 3 || (many as f32) < MOST * theirs.len() as f32 {
         return;
     }
     let alike = |n: usize| theirs.iter().filter(|b| count(**b) == n).count();
@@ -648,8 +655,10 @@ fn chain(things: &[Thing], kind: &str, own: &[usize], known: &Known, rules: &mut
         .or_default()
         .push(format!("in chains, with at most {most:.2} m from the end of one to the next"));
     let reach = if was { 0.75 } else { 0.4 };
-    for (a, b, gap) in near {
-        if gap > (most * 1.6).max(0.015) && gap < long(a) * reach {
+    // Several with the same space between them are where one chain ends and the next begins.
+    let alike = |gap: f32| near.iter().filter(|it| (it.2 - gap).abs() < 0.01).count();
+    for (a, b, gap) in near.iter().copied() {
+        if alike(gap) < 5 && gap > (most * 1.6).max(0.015) && gap < long(a) * reach {
             rules.breaks.push(Break {
                 thing: a,
                 rule: "chain",

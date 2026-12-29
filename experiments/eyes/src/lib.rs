@@ -40,7 +40,12 @@ impl Game for Walks {
             let (place, way) = place_on(&points, seconds * speed);
             body.position = place;
             if body.flag("turns").unwrap_or(false) && way.length_squared() > 0.0 {
-                body.rotation = Quat::from_euler(EulerRot::YXZ, way.x.atan2(way.z), 0.0, 0.0);
+                body.rotation = Quat::from_euler(
+                    EulerRot::YXZ,
+                    glam::Vec2::new(way.z, way.x).to_angle(),
+                    0.0,
+                    0.0,
+                );
             }
         }
     }

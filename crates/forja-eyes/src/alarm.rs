@@ -186,7 +186,7 @@ fn tell(old: &Level, new: &Level, change: &Change) -> Alarm {
             .collect();
         let is_about_lost = match it.rule {
             "gap" => false,
-            "count" => lacks[it.thing],
+            "count" | "alone" => lacks[it.thing],
             _ => has_lost[it.thing],
         };
         if !others.is_empty() || is_about_lost {
