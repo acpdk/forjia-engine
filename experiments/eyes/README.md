@@ -35,8 +35,8 @@ one form or with what the engine had before (`capture`, `check`, `run`, the leve
 
 - No agent claimed a mistake that is not one; three claims were real mistakes of the author of the levels, and two were doubtful.
 - In the village, at least seven of the eight wrote their own program that reads the triangles of the models and casts rays: 120 to 190 lines each time. That is why the old tools were enough.
-- Those with `see` found less. Two agents for each form are few, but the six with it all found 13 and the two without it 15 and 16. A likely reason is that they trusted it: `see` said
-  "oak_21 goes 0.08 m into house_6" for a crown that crosses a roof, and five of the six let it pass. The depth is wrong for hollow things such as a house.
+- Those with `see` found less. Two agents for each form are few, but the six with it all found 13 and the two without it 15 and 16. Why is not known. One case can be explained: the text said
+  "oak_21 goes 0.08 m into house_6" for a crown that crosses a roof, and the four agents that had the text let it pass. The depth is wrong for hollow things such as a house.
 - Repairs (`score.py` asks for nearly the old value; `see` was also run on the mended levels) were as good in every arm.
 
 ## `see` alone, without an agent
