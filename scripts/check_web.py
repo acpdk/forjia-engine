@@ -81,6 +81,8 @@ def check_player(package):
         data = in_browser(package, *size, *push, "--", *PLAY, "--sounds", "sounds.json", *ticks)["data"]
         if not data["state"]["coins"]:
             sys.exit(f"{push} did not reach the first coin")
+        if not data["pictures"]["presses"]["count"]:
+            sys.exit(f"nobody measured the press of {push}")
         # It is there since the program of the speakers has mixed.
         if not (data["sound"] and data["sound"]["delay_ms"]):
             sys.exit("the speakers never asked for sound")

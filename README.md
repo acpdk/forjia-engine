@@ -33,6 +33,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
+| `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
@@ -72,10 +73,29 @@ and the `longest`. A game that feels smooth has them all near the middle one:
   `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
+- `pictures.presses`: [how long a press takes](#how-long-a-press-takes) until it is seen.
 - `rules_ms`: the rules and the physics of a tick.
 
 `measure` without `--tick` gives `draw_ms` and `rules_ms` of a play that nobody watches, as fast as the
 computer can. There `late` counts the pictures that took longer than there is for each, 1/60 of a second.
+
+### How long a press takes
+
+`pictures.presses` of `play` has `count`, the keys, buttons and fingers that went down, and the time from
+when they did until each moment, one after another. When several go down in one tick, only the first counts:
+
+- `to_read_ms`: the next tick reads the devices.
+- `to_drawing_ms`: the first picture with that tick begins.
+- `to_picture_ms`: that picture is drawn and given to the screen.
+- `to_screen_ms`: the screen could take the next picture, so the player sees this one then at the soonest.
+
+`measure SCENE --inputs FILE --screen 60` gives the same without a window. It plays the log at its real pace,
+so a log of 10 seconds takes 10 seconds, on a pretended screen that shows 60 pictures in a second. It pretends
+23 presses in each second, which no rule sees. The first 5 seconds of a play take longer, because the engine
+is still learning how late a picture can begin: use a log of 20 seconds or more. To compare, change
+`--screen` and `--fps`. A game that asks for 120 pictures on a screen of 120 answers sooner than one of 60.
+
+Neither has the time that the device needs to tell the computer, nor the one that the screen needs to light up.
 
 ### How long each part of a picture takes
 
