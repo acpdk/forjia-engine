@@ -66,6 +66,7 @@ commands.
 | Particles have no memory: their place is a function of the tick | They cannot change the game nor differ between two runs |
 | A tile map is drawn as one image whose tiles the graphics card looks up | It costs the same with ten tiles as with a million |
 | Sprites and the camera are moved to a whole pixel only when they are drawn | The rules keep exact positions, and nothing shakes |
+| What hides everything behind it is drawn first and from near to far, and only the rest is put in order and mixed | A game that asks for no `paint` nor `smooth` pays nothing for them, and its picture stays the same |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
 | Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
 | The tiles of a map that collide are joined in large boxes, and touches on a side that another tile covers are ignored | Things trip where two tiles meet otherwise, also with the voxels of Rapier. In 3D this needs the touches of each box apart, so Rapier does not join them; a map of a million tiles is ready in 0.1 s, or 0.5 s when no two tiles touch |

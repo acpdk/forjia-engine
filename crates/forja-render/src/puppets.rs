@@ -10,11 +10,12 @@ use wgpu::util::DeviceExt;
 
 use crate::grid::Grid;
 use crate::order::Turn;
-use crate::paints::{Mix, Painters, paint_numbers};
+use crate::paints::{Mix, paint_numbers};
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::sprite_drawers::{Corners, Drawers, Program, SMOOTH_STAGES, STAGES};
 use crate::sprite_sheets::LoadedSheet;
-use crate::sprites::{CASTS, Corners, Program, Sprites};
+use crate::sprites::{CASTS, Sprites};
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, PlacedPuppet, SheetArt};
 
@@ -60,16 +61,11 @@ static CORNERS: Corners = Corners {
 pub(crate) struct Puppets {
     loaded: BTreeMap<String, Loaded>,
     /// Made when a level first has puppets.
-    pipelines: Option<Pipelines>,
+    drawers: Option<AllDrawers>,
 }
 
-struct Pipelines {
-    /// What hides everything behind it.
-    solid: BTreeMap<Stage, LatePipeline>,
-    smooth_shadows: LatePipeline,
-    /// What is mixed with what is behind, in pixels and smooth.
-    painters: [Painters; 2],
-}
+/// Those in pixels and the smooth ones.
+struct AllDrawers([Drawers; 2]);
 
 struct Loaded {
     skeleton: Skeleton,
@@ -143,11 +139,10 @@ impl Puppets {
         if self.loaded.is_empty() {
             return;
         }
-        let pipelines =
-            self.pipelines.get_or_insert_with(|| Pipelines::new(device, views, sprites));
+        let drawers = self.drawers.get_or_insert_with(|| AllDrawers::new(device, views, sprites));
         let is_smooth = |it: &Loaded| sprites.sheet(&it.sheet).is_some_and(|it| it.sheet.smooth);
         for smooth in self.loaded.values().map(is_smooth).collect::<BTreeSet<_>>() {
-            pipelines.get_ready(smooth, &art.blends);
+            drawers.of(smooth).get_ready(&art.blends);
         }
     }
 
@@ -215,8 +210,7 @@ impl Puppets {
         prepared: &Prepared<'_>,
         (sprites, sight): (&Sprites, &Sight),
     ) {
-        let Some(pipelines) = &self.pipelines else { return };
-        let Some(solid) = pipelines.solid.get(&stage) else { return };
+        let Some(drawers) = &self.drawers else { return };
         let seen = prepared.things.seen(0..prepared.things.count(), sight).into_iter().flatten();
         let seen = seen.filter_map(|place| prepared.placed.get(place as usize));
         let is_wanted = |it: &&Placed<'_>| match stage {
@@ -224,10 +218,7 @@ impl Puppets {
             Stage::Moved => it.has_moved,
             _ => it.is_solid,
         };
-        let pipeline = |it: &Placed<'_>| {
-            let is_smooth = stage == Stage::Shadows && it.sheet.sheet.smooth;
-            if is_smooth { &pipelines.smooth_shadows } else { solid }
-        };
+        let pipeline = |it: &Placed<'_>| drawers.of(it.sheet.sheet.smooth).solid(stage);
         prepared.draw_runs(pass, seen.filter(is_wanted), pipeline, (sprites, stage));
     }
 
@@ -240,13 +231,11 @@ impl Puppets {
         (prepared, some): (&Prepared<'_>, Range<usize>),
         sprites: &Sprites,
     ) {
-        let Some(pipelines) = &self.pipelines else { return };
-        let [pixels, smooth] = &pipelines.painters;
+        let Some(drawers) = &self.drawers else { return };
         let painted = prepared.placed.iter().filter(|it| !it.is_solid);
         let some = painted.skip(some.start).take(some.len());
-        let pipeline = |it: &Placed<'_>| {
-            (if it.sheet.sheet.smooth { smooth } else { pixels }).get(stage, it.mix)
-        };
+        let pipeline =
+            |it: &Placed<'_>| Some(drawers.of(it.sheet.sheet.smooth).painted(stage, it.mix));
         prepared.draw_runs(pass, some, pipeline, (sprites, stage));
     }
 }
@@ -257,7 +246,7 @@ impl Prepared<'_> {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         some: impl Iterator<Item = &'a Placed<'a>>,
-        pipeline_of: impl Fn(&Placed<'_>) -> &'a LatePipeline,
+        pipeline_of: impl Fn(&Placed<'_>) -> Option<&'a LatePipeline>,
         (sprites, stage): (&Sprites, Stage),
     ) {
         let mut some = some.peekable();
@@ -277,7 +266,8 @@ impl Prepared<'_> {
             {
                 triangles.end = next.triangles.end;
             }
-            pass.set_pipeline(pipeline_of(first));
+            let Some(pipeline) = pipeline_of(first) else { continue };
+            pass.set_pipeline(pipeline);
             sprites.bind_sheet(pass, first.sheet);
             pass.draw_indexed(triangles, 0, 0..1);
         }
@@ -308,6 +298,21 @@ impl Buffers {
                 usage,
             })
         })
+    }
+}
+
+impl AllDrawers {
+    fn new(device: &wgpu::Device, views: &Views, sprites: &Sprites) -> Self {
+        let [pixels, smooth] =
+            sprites.layouts().map(|[sheet, tiles]| [&views.layout, sheet, tiles]);
+        let pixels = Program::new(device, ("puppets", PIXELS), pixels, &CORNERS);
+        let smooth = Program::new(device, ("smooth puppets", SMOOTH), smooth, &CORNERS);
+        Self([pixels.drawers(&STAGES, false), smooth.drawers(&SMOOTH_STAGES, false)])
+    }
+
+    fn of(&self, is_smooth: bool) -> &Drawers {
+        let Self([pixels, smooth]) = self;
+        if is_smooth { smooth } else { pixels }
     }
 }
 
@@ -407,51 +412,6 @@ impl Loaded {
         let numbers = numbers.chain(item.color).chain([side]).chain(bones.numbers());
         let mark = mark_of((&actor.name, numbers.map(f32::to_bits).collect::<Vec<_>>(), cells));
         (points, mark)
-    }
-}
-
-impl Pipelines {
-    fn new(device: &wgpu::Device, views: &Views, sprites: &Sprites) -> Self {
-        let layouts = sprites.layouts().map(|[sheet, tiles]| {
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("puppets"),
-                bind_group_layouts: &[Some(&views.layout), Some(sheet), Some(tiles)],
-                immediate_size: 0,
-            })
-        });
-        let [pixels, smooth] = layouts;
-        let pixels = Program::new(device, ("puppets", PIXELS), pixels, &CORNERS);
-        let smooth = Program::new(device, ("smooth puppets", SMOOTH), smooth, &CORNERS);
-        let stages = [
-            Stage::Picture,
-            Stage::Around,
-            Stage::Room,
-            Stage::Depth,
-            Stage::Shadows,
-            Stage::Moved,
-        ];
-        Self {
-            solid: stages.map(|stage| (stage, pixels.late(stage, None))).into(),
-            smooth_shadows: smooth.late(Stage::Shadows, None),
-            painters: [&pixels, &smooth]
-                .map(|it| Painters::new(|stage, blend| it.late(stage, Some(blend)))),
-        }
-    }
-
-    /// Makes now what draws a level, and not with its first puppet, which may come in the middle of a
-    /// game.
-    fn get_ready(&self, is_smooth: bool, blends: &[Blend]) {
-        let [pixels, smooth] = &self.painters;
-        let painters = if is_smooth { smooth } else { pixels };
-        painters.get_ready(Mix::Over);
-        blends.iter().for_each(|blend| painters.get_ready(Mix::of(*blend)));
-        if is_smooth {
-            LatePipeline::force(&self.smooth_shadows);
-            return;
-        }
-        for stage in [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
-            self.solid.get(&stage).map(LatePipeline::force);
-        }
     }
 }
 
