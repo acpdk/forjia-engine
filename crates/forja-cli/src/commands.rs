@@ -12,7 +12,7 @@ use crate::files::{read_bindings, read_inputs, read_sounds};
 use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
-use crate::report::{describe, status_name, warn_of_hidden_events};
+use crate::report::{describe, status_name, with_warnings};
 use crate::save::{SaveOptions, SavedGame};
 
 #[cfg(target_arch = "wasm32")]
@@ -24,7 +24,7 @@ use {
     crate::bot::{BotOptions, bot},
     crate::files::{check_output_path, write_png},
     crate::listen::listen,
-    crate::measure::measure,
+    crate::measure::{measure, measure_play},
     crate::play::watch_devices,
     crate::report::{frame_of, render_failure},
     crate::save::save,
@@ -89,18 +89,20 @@ enum Command {
     },
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
-    /// Measure how long the picture of a tick takes on this computer, whole and without each part
+    /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
+    /// tick, whole and without each part
     Measure {
         #[command(flatten)]
         files: Files,
+        /// Draw only the picture of this tick, many times
         #[arg(long)]
-        tick: u64,
+        tick: Option<u64>,
         #[arg(long, default_value_t = 1920)]
         width: u32,
         #[arg(long, default_value_t = 1080)]
         height: u32,
-        /// How many times each picture is drawn
-        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10_000))]
+        /// How many times the picture of `--tick` is drawn
+        #[arg(long, requires = "tick", default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10_000))]
         pictures: u32,
     },
     /// Play an input log and save what the player hears, without speakers
@@ -180,7 +182,11 @@ impl Cli {
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures } => {
-                measure(game, &files, tick, (width, height), pictures)
+                let size = (width, height);
+                match tick {
+                    Some(tick) => measure(game, &files, tick, size, pictures),
+                    None => measure_play(game, &files, size),
+                }
             }
             #[cfg(not(target_arch = "wasm32"))]
             Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
@@ -306,7 +312,7 @@ fn play<G: Game>(
         }
         _ => Envelope::success(summary, data),
     };
-    Ok(warn_of_hidden_events(envelope, replay.world()))
+    Ok(with_warnings(envelope, replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
@@ -677,6 +683,18 @@ pub(crate) mod tests {
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 18, "{answer}");
+    }
+
+    #[test]
+    fn measure_draws_every_picture_that_a_play_would_show() {
+        let options = ["measure", "--width", "8", "--height", "8"];
+        let of = &answer(&Jumper, EMPTY_SCENE, &[], &options).json["data"];
+        // 5 ticks at 120 per second: the pictures of ticks 0, 2 and 4.
+        assert_eq!((&of["pictures"], &of["tick"]), (&json!(3), &json!(5)), "{of}");
+        assert!(of["draw_ms"]["longest"].as_f64().unwrap() > 0.0, "{of}");
+        assert!(of["draw_ms"]["longest"].as_f64() >= of["draw_ms"]["middle"].as_f64(), "{of}");
+        assert_eq!(of["worst"]["ms"], of["draw_ms"]["longest"]);
+        assert!(of["rules_ms"]["middle"].is_number(), "{of}");
     }
 
     /// Moves with one axis.

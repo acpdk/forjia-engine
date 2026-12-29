@@ -1,14 +1,17 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use forja_platform::SurfaceHandle;
 use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
+use crate::times::{Clock, PictureTimes, Shown};
+
 /// Draws on its own thread, so that a slow graphics card never delays the input or the rules.
 pub(crate) struct Screen {
     next: Arc<Next>,
-    thread: JoinHandle<Result<u64, RenderError>>,
+    thread: JoinHandle<Result<PictureTimes, RenderError>>,
 }
 
 /// The newest picture to draw. An older one that was not drawn in time is replaced.
@@ -25,6 +28,8 @@ pub(crate) struct Picture {
     pub(crate) window: SurfaceHandle,
     /// Of the window, in pixels.
     pub(crate) size: (u32, u32),
+    /// When the devices were read for it.
+    pub(crate) input_at: Duration,
 }
 
 #[derive(Default)]
@@ -32,17 +37,26 @@ struct Slot {
     /// What to load before the next picture.
     art: Option<Art>,
     picture: Option<Picture>,
+    /// Whether the player could not see the game before the next picture.
+    was_hidden: bool,
     is_closed: bool,
 }
 
 impl Screen {
     /// `renderer` draws in `window`.
-    pub(crate) fn start(mut renderer: WindowRenderer, mut window: SurfaceHandle) -> Self {
+    pub(crate) fn start(
+        mut renderer: WindowRenderer,
+        mut window: SurfaceHandle,
+        clock: Clock,
+    ) -> Self {
         let next = Arc::new(Next::default());
         let source = Arc::clone(&next);
         let thread = thread::spawn(move || {
-            let mut drawn = 0_u64;
-            while let Some((art, picture)) = source.take() {
+            let mut times = PictureTimes::default();
+            while let Some((art, picture, was_hidden)) = source.take() {
+                if was_hidden {
+                    times.stopped();
+                }
                 if let Some(art) = art {
                     renderer.load(&art)?;
                 }
@@ -50,10 +64,15 @@ impl Screen {
                     window = picture.window;
                     renderer.move_to(window.clone());
                 }
-                let is_shown = renderer.show(&picture.frame, &picture.marks, picture.size)?;
-                drawn = drawn.saturating_add(u64::from(is_shown));
+                let begun = clock.now();
+                if renderer.show(&picture.frame, &picture.marks, picture.size)? {
+                    renderer.wait()?;
+                    let at = clock.now();
+                    let (tick, drawn) = (picture.frame.tick, Some((begun, at)));
+                    times.note(&Shown { tick, input_at: picture.input_at, drawn, at });
+                }
             }
-            Ok(drawn)
+            Ok(times)
         });
         Self { next, thread }
     }
@@ -70,13 +89,18 @@ impl Screen {
         (slot.art, slot.picture) = (Some(art), None);
     }
 
+    /// Notes that the player could not see the game until now.
+    pub(crate) fn note_hidden(&self) {
+        self.next.lock().was_hidden = true;
+    }
+
     /// Whether drawing failed; [`finish`](Self::finish) says why.
     pub(crate) fn has_failed(&self) -> bool {
         self.thread.is_finished()
     }
 
-    /// Stops drawing and returns how many pictures were shown.
-    pub(crate) fn finish(self) -> Result<u64, RenderError> {
+    /// Stops drawing and returns the times of the pictures that were shown.
+    pub(crate) fn finish(self) -> Result<PictureTimes, RenderError> {
         self.next.lock().is_closed = true;
         self.next.changed.notify_one();
         let stopped = |_| RenderError::Gpu("the drawing thread stopped".to_string());
@@ -86,13 +110,13 @@ impl Screen {
 
 impl Next {
     /// Waits for a picture; nothing once the screen is closed.
-    fn take(&self) -> Option<(Option<Art>, Picture)> {
+    fn take(&self) -> Option<(Option<Art>, Picture, bool)> {
         let mut slot = self.lock();
         while slot.picture.is_none() && !slot.is_closed {
             slot = self.changed.wait(slot).unwrap_or_else(PoisonError::into_inner);
         }
         let picture = slot.picture.take()?;
-        Some((slot.art.take(), picture))
+        Some((slot.art.take(), picture, std::mem::take(&mut slot.was_hidden)))
     }
 
     /// A slot is always whole, so a thread that panicked cannot have left it half written.

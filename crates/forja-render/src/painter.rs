@@ -1,7 +1,7 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use forja_schema::Camera;
+use forja_schema::{Camera, Look};
 use glam::Mat4;
 
 use crate::cloths::{self, Cloths};
@@ -53,6 +53,9 @@ pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Where each pixel of what moved was in the last picture.
 pub(crate) const MOVES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// Width and height of the pictures that only prepare a look.
+const HIDDEN_SIDE: u32 = 64;
+
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
     pub(crate) device: wgpu::Device,
@@ -74,8 +77,9 @@ pub(crate) struct Painter {
     sprites: Sprites,
     particles: Particles,
     smoke: SmokePainter,
-    contact: Contact,
-    ink: Ink,
+    /// Made when a scene first asks for them.
+    pub(crate) contact: OnceCell<Contact>,
+    pub(crate) ink: OnceCell<Ink>,
     finish: Finish,
     pub(crate) letters: Letters,
     labels: Labels,
@@ -92,6 +96,8 @@ pub(crate) struct Painter {
     mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
+    /// Those that the next picture prepares.
+    other_looks: RefCell<Vec<Look>>,
     palette: Option<Palette>,
 }
 
@@ -184,8 +190,6 @@ impl Painter {
         let hairs = Hairs::new(&device, &views);
         let sprites = Sprites::new(&device, &queue, &views);
         let particles = Particles::new(&device, &views);
-        let contact = Contact::new(&device, &views);
-        let ink = Ink::new(&device, &views);
         let finish = Finish::new(&device);
         let labels = Labels::new(&device, &views);
         let texts = Texts::new(&device, COLOR);
@@ -208,8 +212,8 @@ impl Painter {
             sprites,
             particles,
             smoke: SmokePainter::default(),
-            contact,
-            ink,
+            contact: OnceCell::new(),
+            ink: OnceCell::new(),
             finish,
             letters: Letters::default(),
             labels,
@@ -222,6 +226,7 @@ impl Painter {
             steady,
             mirrors: OnceCell::new(),
             small_size: None,
+            other_looks: RefCell::default(),
             palette: None,
         })
     }
@@ -236,6 +241,10 @@ impl Painter {
         self.sprites.load(&self.device, &self.queue, art);
         self.particles.load(&self.device, &self.queue, art);
         self.letters.load(&art.fonts);
+        if !art.fonts.is_empty() {
+            self.labels.get_ready();
+        }
+        self.other_looks.replace(art.other_looks.clone());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
@@ -299,6 +308,7 @@ impl Painter {
         is_alone: bool,
     ) {
         self.letters.prepare(&self.device, &self.queue, frame);
+        self.prepare_looks(encoder, frame);
         let Some(palette) = &self.palette else {
             self.draw_things(encoder, frame, picture, is_alone);
             return self.draw_texts(encoder, frame, picture);
@@ -307,6 +317,21 @@ impl Painter {
         self.draw_things(encoder, frame, &every_color, is_alone);
         self.draw_texts(encoder, frame, &every_color);
         palette.apply(&self.device, encoder, &every_color, picture);
+    }
+
+    /// Draws `frame` with each of the other looks where nobody sees it, because what draws them is
+    /// made with the first picture that needs it, and the graphics card may finish it when it is used.
+    fn prepare_looks(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) {
+        let looks = self.other_looks.take();
+        if looks.is_empty() {
+            return;
+        }
+        let hidden = self.create_picture(HIDDEN_SIDE, HIDDEN_SIDE);
+        for look in looks {
+            let frame = Frame { look: Some(look), ..frame.clone() };
+            self.draw_things(encoder, &frame, &hidden, true);
+        }
+        self.steady.forget();
     }
 
     fn draw_texts(
@@ -543,7 +568,8 @@ impl Painter {
             }
             // Letters and smoke are not crossed by the lines, so they go after them.
             if is_drawn {
-                self.ink.draw(&self.device, encoder, &views.picture, (&depth, light));
+                let ink = self.ink.get_or_init(|| Ink::new(&self.device, &self.views));
+                ink.draw(&self.device, encoder, &views.picture, (&depth, light));
             }
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
@@ -843,7 +869,8 @@ impl Painter {
             let targets = (None, &depth_view, &views.depth);
             drop(self.draw_rest(encoder, chosen, Stage::Depth, targets));
         }
-        self.contact.shade(&self.device, encoder, &views.depth, &depth, target);
+        let contact = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
+        contact.shade(&self.device, encoder, &views.depth, &depth, target);
     }
 
     /// Draws what the sun sees in each map, two by two in one texture, and what each lamp sees to

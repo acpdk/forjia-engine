@@ -137,6 +137,15 @@ impl WindowRenderer {
         self.painter.end(watch, result)
     }
 
+    /// Waits until the graphics card has drawn every picture asked for until now, so that the next
+    /// one is never asked for too early, with input that gets old. A browser cannot wait.
+    ///
+    /// # Errors
+    /// [`RenderError::Gpu`] when the graphics driver fails.
+    pub fn wait(&self) -> Result<(), RenderError> {
+        crate::mistakes::wait_for(&self.painter.device, None)
+    }
+
     /// Ends when every picture asked for until now is in the window.
     #[cfg(target_arch = "wasm32")]
     pub fn all_shown(&self) -> impl Future<Output = ()> + use<> {

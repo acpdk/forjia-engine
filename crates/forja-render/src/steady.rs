@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection};
 use glam::{Mat4, Vec3};
@@ -14,7 +14,8 @@ pub(crate) const PICTURES: u32 = 16;
 
 /// Joins pictures that follow each other, so that edges are smooth and do not shake.
 pub(crate) struct Steady {
-    pipeline: wgpu::RenderPipeline,
+    /// Made with the first picture that is joined.
+    pipeline: OnceCell<wgpu::RenderPipeline>,
     sampler: wgpu::Sampler,
     /// Takes the place of the moves when nothing moved.
     still: wgpu::TextureView,
@@ -55,28 +56,6 @@ pub(crate) struct Fresh<'a> {
 
 impl Steady {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("steady.wgsl"));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("steady"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: None,
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: None,
-                compilation_options: Default::default(),
-                targets: &[Some(LIGHT.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("steady"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -84,7 +63,7 @@ impl Steady {
             ..Default::default()
         });
         Self {
-            pipeline,
+            pipeline: OnceCell::new(),
             sampler,
             still: create_step(device, MOVES, (1, 1)),
             last: RefCell::default(),
@@ -159,11 +138,37 @@ impl Steady {
             (6, wgpu::BindingResource::TextureView(&moves)),
             (7, wgpu::BindingResource::TextureView(&kept.moves)),
         ];
-        fill(device, encoder, &self.pipeline, &entries, (&light, 0.0));
+        let pipeline = self.pipeline.get_or_init(|| create_pipeline(device));
+        fill(device, encoder, pipeline, &entries, (&light, 0.0));
         last.count = last.count.wrapping_add(1);
         last.kept = Some(Kept { light: light.clone(), size, depth: fresh.depth, moves });
         light
     }
+}
+
+fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("steady.wgsl"));
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("steady"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: None,
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: None,
+            compilation_options: Default::default(),
+            targets: &[Some(LIGHT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// `matrix` for a picture of `size` that is moved by `shift` pixels to the right and down.

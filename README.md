@@ -32,7 +32,8 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
-| `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long that picture takes on this computer when everything moves and when nothing does, and without its shadows, lamps, models and other parts |
+| `measure SCENE --inputs FILE [--width W] [--height H]` | How long each of the 60 pictures of every second of the log takes on this computer, without a window |
+| `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, and without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--vsync] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
@@ -44,6 +45,21 @@ from the start of the game.
 
 Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next`) and exits with
 0 (ok), 1 (the check failed), 2 (bad input) or 3 (no graphics driver or no screen).
+
+### How regular a play is
+
+`play` gives these times in milliseconds, each with its `middle` one, `percentile_99`, which 1 of 100 passes,
+and the `longest`. A game that feels smooth has them all near the middle one:
+
+- `pictures.between_ms`: from one picture to the next. `per_second` is how many there were.
+- `pictures.late`: stutters, which are pictures that came more than 25 ms after the one before. `worst` has
+  the tick of the longest 5: use `capture` there to see what was in the picture.
+- `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
+- `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
+- `rules_ms`: the rules and the physics of a tick.
+
+`measure` without `--tick` gives `draw_ms` and `rules_ms` of a play that nobody watches, as fast as the
+computer can. There `late` counts the pictures that took more than 1/60 of a second.
 
 ## The bot
 
@@ -241,6 +257,9 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   pictures cleans the noise, of which a little may stay in shadows. With 16 lamps or fewer the
   picture is better without it. Its time on real graphics cards is not measured yet: `measure` tells it.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
+- A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
+  of it, say so in `"other_looks": [{"steady": true}]`, or the picture stops for a moment when it comes.
+  Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
 ## Text
 
