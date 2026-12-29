@@ -27,6 +27,23 @@ pub struct Solid<'a> {
     pub spin: &'a mut Vec3,
 }
 
+/// Where a solid is and how it moves, in bits: 0 and -0 are not the same game.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Place {
+    rotation: [u32; 4],
+    others: [[u32; 3]; 3],
+}
+
+impl Place {
+    pub(crate) fn of(solid: &Solid) -> Self {
+        let others = [*solid.position, *solid.velocity, *solid.spin];
+        Self {
+            rotation: solid.rotation.to_array().map(f32::to_bits),
+            others: others.map(|it| it.to_array().map(f32::to_bits)),
+        }
+    }
+}
+
 /// A straight line to look along.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ray {

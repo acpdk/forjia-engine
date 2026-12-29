@@ -18,6 +18,8 @@ use super::rapier::{
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
 use super::{collider, hull, moved, rapier, rotation, spin, spun, turned, vector, weighed};
+use crate::in_order::InOrder;
+use crate::solid::Place;
 use crate::tiles::Tiles;
 use crate::{Ground, Hit, Ray, RayHit, Solid};
 
@@ -36,6 +38,8 @@ pub(crate) struct Engine {
     touched_before: Option<BTreeSet<(String, String)>>,
     /// Whether a step longer than nothing was made.
     has_moved: bool,
+    /// Which bodies were awake after the last step, by their place in Rapier.
+    awake: Vec<bool>,
 }
 
 /// Rapier lets nothing go faster, in metres per second.
@@ -55,6 +59,10 @@ struct Member {
     /// The velocity that the rules see of a character, which is not the one that climbs a step or
     /// follows a lift.
     walked: Vec3,
+    /// What the game was told last.
+    told: Place,
+    /// Whether it was fixed or asleep when the game was told, and the rules did not change it since.
+    rests: bool,
 }
 
 impl Engine {
@@ -78,6 +86,7 @@ impl Engine {
             cells: None,
             touched_before: None,
             has_moved: false,
+            awake: Vec::new(),
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
@@ -92,7 +101,7 @@ impl Engine {
             self.has_moved = true;
         }
         let mut remade = BTreeSet::new();
-        for solid in &*solids {
+        for solid in self.changed(solids) {
             solid.assert_moves();
             if self.members.get(solid.id).is_some_and(|member| !member.is_like(solid)) {
                 remade.extend(self.touching(solid.id).into_iter().map(|it| pair(it, solid.id)));
@@ -125,9 +134,31 @@ impl Engine {
         }
         // What the rules change is made again; what it touched before did not begin now.
         self.began_touching = began.difference(&remade).cloned().collect();
+        self.report(solids);
+    }
+
+    /// The solids that are new or that the rules may have changed since the last step. The others
+    /// are as Rapier has them.
+    fn changed<'s, 'a>(&mut self, solids: &'s [Solid<'a>]) -> Vec<&'s Solid<'a>> {
+        let mut changed = Vec::new();
+        let mut members = InOrder::of(&mut self.members);
         for solid in solids {
-            self.report(solid);
+            let Some(member) = members.find(solid.id) else {
+                changed.push(solid);
+                continue;
+            };
+            // The game sees another velocity of a character than Rapier.
+            let is_same = solid.settings.motion != Motion::Character
+                && member.told == Place::of(solid)
+                && member.is_like(solid);
+            if is_same {
+                member.velocity = *solid.velocity;
+            } else {
+                member.rests = false;
+                changed.push(solid);
+            }
         }
+        changed
     }
 
     fn assert_finite(&self) {
@@ -448,6 +479,8 @@ impl Engine {
             settings: settings.clone(),
             velocity: *solid.velocity,
             walked: *solid.velocity,
+            told: Place::of(solid),
+            rests: false,
         };
         self.members.insert(solid.id.to_string(), member);
     }
@@ -460,21 +493,50 @@ impl Engine {
         cells.get(piece.number as usize)?.as_ref()
     }
 
-    fn report(&self, solid: &mut Solid) {
-        let member = self.members.get(solid.id);
-        if let Some(body) = member.and_then(|member| self.world.bodies.get(member.body)) {
-            *solid.position = moved(*solid.position, body.translation());
-            *solid.rotation = turned(*body.rotation());
-            let is_fixed = solid.settings.motion == Motion::Fixed;
-            let velocity = match (solid.settings.motion, member) {
-                (Motion::Fixed, _) => Vector::ZERO,
-                (Motion::Character, Some(member)) => vector(member.walked),
-                _ => body.linvel(),
-            };
-            *solid.velocity = moved(*solid.velocity, velocity);
-            *solid.spin = if is_fixed { Vec3::ZERO } else { spun(body.angvel()) };
+    /// Tells the game where everything is now, except what rests where it was.
+    fn report(&mut self, solids: &mut [Solid]) {
+        self.awake.clear();
+        for body in self.world.islands.active_bodies() {
+            let number = place_of(body);
+            if self.awake.len() <= number {
+                self.awake.resize(number.saturating_add(1), false);
+            }
+            if let Some(is_awake) = self.awake.get_mut(number) {
+                *is_awake = true;
+            }
+        }
+        let mut members = InOrder::of(&mut self.members);
+        for solid in solids {
+            let Some(member) = members.find(solid.id) else { continue };
+            let is_awake = self.awake.get(place_of(member.body)).copied().unwrap_or_default();
+            if member.rests && !is_awake {
+                continue;
+            }
+            let Some(body) = self.world.bodies.get(member.body) else { continue };
+            tell(solid, body, member);
+            member.told = Place::of(solid);
+            member.rests = body.is_fixed() || body.is_sleeping();
         }
     }
+}
+
+/// Writes where `body` is now in the solid of the game.
+fn tell(solid: &mut Solid, body: &RigidBody, member: &Member) {
+    *solid.position = moved(*solid.position, body.translation());
+    *solid.rotation = turned(*body.rotation());
+    let is_fixed = solid.settings.motion == Motion::Fixed;
+    let velocity = match solid.settings.motion {
+        Motion::Fixed => Vector::ZERO,
+        Motion::Character => vector(member.walked),
+        _ => body.linvel(),
+    };
+    *solid.velocity = moved(*solid.velocity, velocity);
+    *solid.spin = if is_fixed { Vec3::ZERO } else { spun(body.angvel()) };
+}
+
+/// The place of a body in Rapier, which two bodies never share at the same time.
+fn place_of(body: RigidBodyHandle) -> usize {
+    body.into_raw_parts().0 as usize
 }
 
 /// Every tile in one collider.

@@ -473,6 +473,61 @@ fn what_sleeps_wakes_up_when_its_support_moves_away() {
 }
 
 #[test]
+fn what_sleeps_follows_what_the_rules_change() {
+    /// Late enough for the boxes to be asleep.
+    const LATE: u64 = 600;
+    let rule = |world: &mut World<()>| {
+        if world.tick() == LATE {
+            world.bodies.get_mut("moved").unwrap().position.y = 5.0;
+            world.bodies.get_mut("pushed").unwrap().velocity.x = 5.0;
+            let light = world.bodies.get_mut("released").unwrap().physics.as_mut().unwrap();
+            light.motion = Motion::Fixed;
+        }
+        if world.tick() == LATE + 10 {
+            let light = world.bodies.get_mut("released").unwrap();
+            light.position.y = 5.0;
+            light.physics.as_mut().unwrap().motion = Motion::Dynamic;
+        }
+    };
+    for space in SPACES {
+        let names = ["moved", "pushed", "released", "still"];
+        let places = [-12.0, -6.0, 6.0, 12.0];
+        let boxes = names.iter().zip(places).map(|(id, x)| cube(id, [x, 0.5, 0.0], dynamic()));
+        let scene = scene(space, boxes.chain([floor()]).collect());
+        let mut before = Vec::new();
+        play(&scene, LATE + 20, rule, |world| {
+            let now = names.map(|id| world.bodies[id].clone());
+            if world.tick() == LATE {
+                before = now.to_vec();
+            } else if world.tick() == LATE + 20 {
+                assert!((4.0..5.0).contains(&now[0].position.y), "{space:?} {:?}", now[0]);
+                assert!(now[1].position.x > before[1].position.x + 0.3, "{space:?} {:?}", now[1]);
+                assert!((4.0..5.0).contains(&now[2].position.y), "{space:?} {:?}", now[2]);
+                assert_eq!(now[3], before[3], "{space:?}");
+            }
+        });
+    }
+}
+
+#[test]
+fn what_sleeps_moves_when_something_hits_it() {
+    let rule = |world: &mut World<()>| {
+        if world.tick() == 600 {
+            let ball = world.bodies.get_mut("ball").unwrap();
+            ball.position = Vec3::new(-3.0, 0.5, 0.0);
+            ball.velocity = Vec3::X * 10.0;
+        }
+    };
+    for space in SPACES {
+        let ball = Entity { shape: Shape::Ball, ..cube("ball", [-20.0, 0.5, 0.0], dynamic()) };
+        let hit = cube("hit", [0.0, 0.5, 0.0], dynamic());
+        let scene = scene(space, vec![floor(), ball, hit]);
+        let found = after(&scene, 700, rule, "hit").position.x;
+        assert!(found > 0.3, "{space:?}: {found}");
+    }
+}
+
+#[test]
 fn a_ball_spins_as_fast_as_the_rules_say() {
     let rule = |world: &mut World<()>| world.bodies.get_mut("ball").unwrap().spin = Vec3::Z * 300.0;
     for space in SPACES {
@@ -485,13 +540,16 @@ fn a_ball_spins_as_fast_as_the_rules_say() {
 #[test]
 fn a_fixed_thing_has_no_speed() {
     let rule = |world: &mut World<()>| {
+        // Also nothing with the other sign, which would make another hash.
+        let speed = if world.tick() < 5 { 1.0 } else { -0.0 };
         let wall = world.bodies.get_mut("wall").unwrap();
-        (wall.velocity, wall.spin) = (Vec3::X, Vec3::Z);
+        (wall.velocity, wall.spin) = (Vec3::X * speed, Vec3::Z * speed);
     };
     for space in SPACES {
         let wall = cube("wall", [0.0; 3], fixed());
         let found = after(&scene(space, vec![wall.clone()]), 10, rule, "wall");
         assert_eq!(found, Body::from(&wall), "{space:?}");
+        assert!(found.velocity.x.is_sign_positive() && found.spin.z.is_sign_positive());
     }
 }
 

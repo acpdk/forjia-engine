@@ -9,6 +9,7 @@
 
 mod flat;
 mod full;
+mod in_order;
 mod solid;
 mod tiles;
 
@@ -66,7 +67,8 @@ impl Physics {
         physics
     }
 
-    /// Moves `solids`, which are all there are now, by one step of game time.
+    /// Moves `solids`, which are all there are now in the order of their names, by one step of game
+    /// time.
     ///
     /// # Panics
     /// When a solid has a size, position, rotation or velocity that cannot be simulated.
