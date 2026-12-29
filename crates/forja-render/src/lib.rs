@@ -46,6 +46,7 @@ mod particles;
 mod past;
 #[cfg(not(target_arch = "wasm32"))]
 mod picture;
+mod puppets;
 mod pyramid;
 mod reflections;
 mod rounds;
@@ -82,7 +83,7 @@ pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
     PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece,
-    PlacedSmoke, PlacedSprite, PlacedWater,
+    PlacedPuppet, PlacedSmoke, PlacedSprite, PlacedWater,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;

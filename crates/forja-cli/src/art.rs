@@ -45,6 +45,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             models,
             breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
             sheets,
+            puppets: scene.puppets.clone(),
             maps: scene.maps.clone(),
             blends: scene
                 .entities

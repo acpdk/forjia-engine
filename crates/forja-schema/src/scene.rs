@@ -6,15 +6,16 @@ use serde::{Deserialize, Serialize};
 use crate::effects::MAX_EFFECTS;
 use crate::levels::MAX_LEVELS;
 use crate::menu::MAX_MENUS;
+use crate::puppets::MAX_PUPPETS;
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Paint, Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text,
-    TileMap, Value, Water, Wind, Worn,
+    Actor, Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look,
+    Menu, ModelAnimation, Paint, Pixels, Puppet, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite,
+    Sun, Text, TileMap, Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -106,6 +107,14 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MAPS))]
     pub maps: BTreeMap<String, TileMap>,
+    /// The drawn characters that move with bones, by name. An entity shows one with `puppet`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_PUPPETS))]
+    pub puppets: BTreeMap<String, Puppet>,
     /// Particles, by name. An entity shows them with `emitter`.
     #[serde(
         default,
@@ -227,7 +236,7 @@ pub struct Entity {
     /// moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// The animation that `model` plays. Without it the model is at rest.
+    /// The animation that `model` or `puppet` plays. Without it, it is at rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<ModelAnimation>,
     /// How much of each shape of `model` is seen, from 0 to 1, whatever the animation says:
@@ -243,6 +252,10 @@ pub struct Entity {
     /// the rest, so give a different z to things that cross, or a layer with `paint`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite: Option<Sprite>,
+    /// Drawn character with bones to draw instead of the shape. It takes the height of `size`, stands
+    /// at the bottom of its box and looks at +z before it turns, and `color` multiplies its colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from `maps`. It fills `size` as a sprite
     /// does. With `physics` its tiles collide; draw what only decorates with another map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,6 +389,7 @@ impl Scene {
             }
         }
         self.check_sprites(&mut found);
+        self.check_puppets(&mut found);
         self.check_paint(&mut found);
         self.check_animations(&mut found);
         self.check_expressions(&mut found);

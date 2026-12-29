@@ -101,6 +101,22 @@ impl Sprites {
         Self { drawers, layouts, tiles, sheets: BTreeMap::new(), maps: BTreeMap::new(), one_tile }
     }
 
+    /// What the shaders of sheets in pixels and of smooth ones bind after the first group.
+    pub(crate) fn layouts(&self) -> [[&wgpu::BindGroupLayout; 2]; 2] {
+        [&self.layouts.pixels, &self.layouts.smooth].map(|sheet| [sheet, &self.tiles])
+    }
+
+    /// A loaded sheet.
+    pub(crate) fn sheet(&self, name: &str) -> Option<&LoadedSheet> {
+        self.sheets.get(name)
+    }
+
+    /// Binds a sheet to draw single cells of it.
+    pub(crate) fn bind_sheet(&self, pass: &mut wgpu::RenderPass<'_>, sheet: &LoadedSheet) {
+        pass.set_bind_group(1, &sheet.bindings, &[]);
+        pass.set_bind_group(2, &self.one_tile, &[]);
+    }
+
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
         // Now and not with the first one, which may come in the middle of a game.
         let is_smooth = |name| art.sheets.get(name).map(|it: &SheetArt| it.sheet.smooth);

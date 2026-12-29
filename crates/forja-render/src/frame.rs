@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use forja_pieces::Piece;
 use forja_schema::{
-    Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
-    Paint, Projection, Shape, Sky, Sprite, Sun, Text, Water,
+    Actor, Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
+    NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, Water,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -31,6 +31,8 @@ pub struct Frame {
     pub pieces: Vec<PlacedPiece>,
     /// Everything to draw as a sprite.
     pub sprites: Vec<PlacedSprite>,
+    /// Everything to draw as a puppet.
+    pub puppets: Vec<PlacedPuppet>,
     /// Every tile map to draw.
     pub maps: Vec<PlacedMap>,
     /// Every light besides the sun.
@@ -71,6 +73,20 @@ pub struct PlacedSprite {
     pub paint: Paint,
     /// Whether it stops the light of the lamps with `flat_shadows`.
     pub blocks_light: bool,
+}
+
+/// A drawn character with bones, as high as an item and standing at its bottom.
+#[derive(Clone, Debug)]
+pub struct PlacedPuppet {
+    /// Its name when it was loaded and to where it looks. Without a puppet of that name the item is
+    /// drawn.
+    pub actor: Actor,
+    /// What it plays. Without it, or when the puppet has no animation of that name, it is at rest.
+    pub animation: Option<ModelAnimation>,
+    /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
 }
 
 /// A tile map to draw, as wide and high as an item.
@@ -285,6 +301,7 @@ impl Frame {
             models: Vec::new(),
             pieces: Vec::new(),
             sprites: Vec::new(),
+            puppets: Vec::new(),
             maps: Vec::new(),
             lamps: Vec::new(),
             rooms: Vec::new(),

@@ -375,12 +375,17 @@ impl Scene {
         }
         for (index, entity) in self.entities.iter().enumerate() {
             let path = format!("entities[{index}]");
-            let looks = [entity.model.is_some(), entity.sprite.is_some(), entity.map.is_some()];
+            let looks = [
+                entity.model.is_some(),
+                entity.sprite.is_some(),
+                entity.puppet.is_some(),
+                entity.map.is_some(),
+            ];
             if looks.iter().filter(|is_there| **is_there).count() > 1 {
                 found.push(Diagnostic::new(
                     "several_looks",
                     &path,
-                    "it has more than one of `model`, `sprite` and `map`",
+                    "it has more than one of `model`, `sprite`, `puppet` and `map`",
                     "Keep one, or use one entity for each.",
                 ));
             }

@@ -56,8 +56,7 @@ impl AllDrawers {
                 bind_group_layouts: &[Some(view), Some(sheet), Some(tiles)],
                 immediate_size: 0,
             });
-            let device = device.clone();
-            let program = Program { device, label, source, layout, shader: Arc::default() };
+            let program = Program::new(device, (label, source), layout, &IMAGE);
             [false, true].map(|has_tiles| Drawers {
                 solid: stages
                     .iter()
@@ -112,33 +111,68 @@ impl Drawers {
     }
 }
 
+/// What a shader reads of each corner of an image.
+pub(crate) struct Corners {
+    /// Its functions for each corner in a picture, and for how it moved.
+    pub(crate) entry_points: [&'static str; 2],
+    pub(crate) buffer: wgpu::VertexBufferLayout<'static>,
+    /// What only the second function reads.
+    pub(crate) moves: wgpu::VertexBufferLayout<'static>,
+    pub(crate) topology: wgpu::PrimitiveTopology,
+}
+
+/// The four corners of a sprite or a map.
+static IMAGE: Corners = Corners {
+    entry_points: ["vertex", "vertex_moved"],
+    buffer: wgpu::VertexBufferLayout {
+        array_stride: size_of::<[f32; NUMBERS]>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
+            5 => Float32x2, 6 => Float32, 7 => Float32x2, 8 => Float32x2
+        ],
+    },
+    moves: Moves::LAYOUT,
+    topology: wgpu::PrimitiveTopology::TriangleStrip,
+};
+
 /// The stage, whether it has tiles and, for what is mixed with what is behind, how.
-type Look = (Stage, bool, Option<wgpu::BlendState>);
+pub(crate) type Look = (Stage, bool, Option<wgpu::BlendState>);
 
 /// A shader, compiled when something first needs it, and what it binds.
-struct Program {
+pub(crate) struct Program {
     device: wgpu::Device,
     label: &'static str,
     source: &'static str,
     layout: wgpu::PipelineLayout,
     shader: Arc<OnceLock<wgpu::ShaderModule>>,
+    corners: &'static Corners,
 }
 
 impl Program {
-    fn late(&self, look: Look) -> LatePipeline {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        (label, source): (&'static str, &'static str),
+        layout: wgpu::PipelineLayout,
+        corners: &'static Corners,
+    ) -> Self {
+        Self { device: device.clone(), label, source, layout, shader: Arc::default(), corners }
+    }
+
+    pub(crate) fn late(&self, look: Look) -> LatePipeline {
         let (device, layout, shader) =
             (self.device.clone(), self.layout.clone(), Arc::clone(&self.shader));
-        let (label, source) = (self.label, self.source);
+        let (label, source, corners) = (self.label, self.source, self.corners);
         LatePipeline::new(Box::new(move || {
             let shader = shader.get_or_init(|| Stage::compile(&device, label, source));
-            create_pipeline(&device, (&layout, shader), look)
+            create_pipeline(&device, (&layout, shader, corners), look)
         }))
     }
 }
 
 fn create_pipeline(
     device: &wgpu::Device,
-    (layout, shader): (&wgpu::PipelineLayout, &wgpu::ShaderModule),
+    (layout, shader, corners): (&wgpu::PipelineLayout, &wgpu::ShaderModule, &Corners),
     (stage, has_tiles, blend): Look,
 ) -> wgpu::RenderPipeline {
     let entry_point = if blend.is_some() { "fragment_painted" } else { stage.entry_point() };
@@ -146,29 +180,17 @@ fn create_pipeline(
     let constants = [&constants, stage.options().constants].concat();
     let options = wgpu::PipelineCompilationOptions { constants: &constants, ..stage.options() };
     let targets = stage.targets(blend);
+    let (is_moved, [seen, moved]) = (stage == Stage::Moved, corners.entry_points);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprites"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some(stage.vertex_entry_point()),
+            entry_point: Some(if is_moved { moved } else { seen }),
             compilation_options: options.clone(),
-            buffers: &[
-            Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<[f32; NUMBERS]>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
-                    5 => Float32x2, 6 => Float32, 7 => Float32x2, 8 => Float32x2
-                ],
-            }),
-            (stage == Stage::Moved).then_some(Moves::LAYOUT),
-            ],
+            buffers: &[Some(corners.buffer.clone()), is_moved.then(|| corners.moves.clone())],
         },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..Default::default()
-        },
+        primitive: wgpu::PrimitiveState { topology: corners.topology, ..Default::default() },
         depth_stencil: stage.depth(blend.is_none()),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {

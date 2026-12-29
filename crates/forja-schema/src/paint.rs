@@ -6,7 +6,7 @@ use crate::{Diagnostic, Entity, Scene};
 /// Furthest layer to the front and to the back.
 pub const MAX_LAYER: i32 = 1_000;
 
-/// How the sprite, the map, the particles or the label of an entity go over what is behind.
+/// How the sprite, the puppet, the map, the particles or the label of an entity go over what is behind.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Paint {
@@ -104,19 +104,19 @@ impl Entity {
                 "Use 1 to see all of it, or 0.5 for half.",
             ));
         }
-        let has_image = self.sprite.is_some() || self.map.is_some();
+        let has_image = self.sprite.is_some() || self.puppet.is_some() || self.map.is_some();
         if !has_image && self.emitter.is_none() && self.label.is_none() {
             found.push(Diagnostic::new(
                 "nothing_to_paint",
                 path,
-                "it has no `sprite`, `map`, `emitter` or `label`",
+                "it has no `sprite`, `puppet`, `map`, `emitter` or `label`",
                 "Remove `paint`: shapes and models are always in layer 0 and hide what is behind.",
             ));
         } else if !has_image && (opacity != 1.0 || !blend.is_over()) {
             found.push(Diagnostic::new(
                 "nothing_to_paint",
                 path,
-                "only a `sprite` or a `map` has `opacity` and `blend`",
+                "only a `sprite`, a `puppet` or a `map` has `opacity` and `blend`",
                 "Keep `layer`. Particles have `opacity` and `adds_light` in their effect.",
             ));
         }

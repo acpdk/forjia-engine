@@ -225,6 +225,103 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_a_puppet_is() {
+        let mut good = scene();
+        good["sheets"] = json!({"parts": {"image": "a.png", "cell": [8, 8],
+            "animations": {"arm": {"cells": [0]}, "fist": {"cells": [1]}}}});
+        good["puppets"] = json!({"hero": {"sheet": "parts", "height": 100,
+            "bones": {"chest": {"at": [0, 60]}, "arm": {"at": [5, 90], "of": "chest"},
+                      "forearm": {"at": [5, 70], "of": "arm"}},
+            "parts": [{"name": "arm", "drawing": "arm", "at": [5, 70], "bones": ["arm", "forearm"]}],
+            "animations": {"wave": {"ticks": 60, "poses": [
+                {"tick": 0, "turn": {"arm": 0}},
+                {"tick": 30, "turn": {"arm": 90}, "move": {"chest": [0, 2]}, "way": "straight",
+                 "scale": {"forearm": [1, 1.2]}, "drawing": {"arm": "fist"}}]}}}});
+        good["entities"][0]["puppet"] = json!({"name": "hero", "turn": {"arm": 5}});
+        good["entities"][0]["animation"] = json!({"name": "wave"});
+        let read = parse_scene(&good.to_string()).unwrap();
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+
+        let hero = "puppets.hero";
+        let cases = [
+            ("sheet", json!("b"), "unknown_sheet", "sheet"),
+            ("height", json!(0), "bad_puppet", "height"),
+            ("parts", json!([]), "bad_puppet", "parts"),
+            ("bones/arm/of", json!("leg"), "unknown_bone", "bones.arm.of"),
+            ("bones/chest/of", json!("forearm"), "bones_in_a_circle", "bones.arm.of"),
+            ("bones/arm/at", json!([1e9, 0]), "bad_puppet", "bones.arm.at"),
+            ("bones/forearm/of", json!("chest"), "bones_not_in_a_row", "parts[0].bones"),
+            ("parts/0/bones", json!(["leg"]), "unknown_bone", "parts[0].bones"),
+            ("parts/0/bones", json!([]), "bad_puppet", "parts[0].bones"),
+            ("parts/0/drawing", json!("leg"), "unknown_animation", "parts[0].drawing"),
+            ("parts/0/scale", json!([1, 0]), "bad_puppet", "parts[0].scale"),
+            ("parts/0/bend", json!(0), "bad_puppet", "parts[0].bend"),
+            ("parts/0/color", json!([1, 2, 1]), "bad_color", "parts[0].color"),
+            ("animations/wave/ticks", json!(20), "bad_pose_tick", "animations.wave.poses[1].tick"),
+            ("animations/wave/poses", json!([]), "bad_puppet", "animations.wave.poses"),
+            (
+                "animations/wave/poses/0/turn",
+                json!({"leg": 3}),
+                "unknown_bone",
+                "animations.wave.poses[0].turn",
+            ),
+            (
+                "animations/wave/poses/0/turn",
+                json!({"arm": 9999}),
+                "bad_puppet",
+                "animations.wave.poses[0].turn.arm",
+            ),
+            (
+                "animations/wave/poses/1/drawing",
+                json!({"leg": "fist"}),
+                "unknown_part",
+                "animations.wave.poses[1].drawing",
+            ),
+            (
+                "animations/wave/poses/1/drawing",
+                json!({"arm": "leg"}),
+                "unknown_animation",
+                "animations.wave.poses[1].drawing.arm",
+            ),
+        ];
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        for (pointer, value, code, path) in cases {
+            let mut scene = good.clone();
+            let puppet = &mut scene["puppets"]["hero"];
+            let (folder, field) = pointer.rsplit_once('/').unwrap_or(("", pointer));
+            let folder = if folder.is_empty() { String::new() } else { format!("/{folder}") };
+            puppet.pointer_mut(&folder).unwrap()[field] = value;
+            assert_eq!(codes(&scene), [(code, format!("{hero}.{path}"))], "{pointer}");
+        }
+        let two = json!([good["puppets"]["hero"]["parts"][0], good["puppets"]["hero"]["parts"][0]]);
+        for (pointer, value, code, path) in [
+            ("/puppets/hero/parts", two, "duplicate_part", "puppets.hero.parts[1].name"),
+            ("/entities/0/puppet/name", json!("b"), "unknown_puppet", "entities[0].puppet.name"),
+            (
+                "/entities/0/puppet/turn",
+                json!({"leg": 1}),
+                "unknown_bone",
+                "entities[0].puppet.turn",
+            ),
+            (
+                "/entities/0/animation/name",
+                json!("run"),
+                "unknown_animation",
+                "entities[0].animation.name",
+            ),
+        ] {
+            let mut scene = good.clone();
+            *scene.pointer_mut(pointer).unwrap() = value;
+            assert_eq!(codes(&scene), [(code, path.to_string())], "{pointer}");
+        }
+        good["entities"][0]["sprite"] = json!({"sheet": "parts", "animation": "arm"});
+        assert_eq!(codes(&good), [("several_looks", "entities[0]".to_string())]);
+    }
+
+    #[test]
     fn says_where_each_mistake_of_the_sun_is() {
         let sun = json!({"direction": [0, 2, 0], "color": [1, 1, 1], "ambient": [0, 0, 0]});
         let read = |field: &str, value: Value| {

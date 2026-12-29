@@ -26,6 +26,7 @@ use crate::order::{Order, Part};
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
+use crate::puppets::{self, Puppets};
 use crate::reflections::{self, Reflections};
 use crate::shadows::{self, ShadowMap};
 use crate::sight::Sight;
@@ -81,6 +82,7 @@ pub(crate) struct Painter {
     pub(crate) cull: OnceCell<Cull>,
     sprites: Sprites,
     flat_shadows: FlatShadows,
+    puppets: Puppets,
     particles: Particles,
     smoke: SmokePainter,
     /// Made when a scene first asks for them.
@@ -130,6 +132,7 @@ struct Things<'a> {
     cloths: cloths::Prepared,
     hairs: hairs::Prepared,
     sprites: sprites::Prepared<'a>,
+    puppets: puppets::Prepared<'a>,
     labels: labels::Prepared,
     particles: particles::Prepared,
     smoke: smoke::Prepared,
@@ -141,6 +144,7 @@ impl Things<'_> {
         self.items.moves.is_some()
             || self.models.moves.is_some()
             || self.sprites.moves.is_some()
+            || self.puppets.have_moved()
             || self.cloths.have_moved()
             || self.hairs.have_moved()
     }
@@ -148,7 +152,13 @@ impl Things<'_> {
     /// When everything that is mixed with what is behind it is drawn.
     fn order(&self, sight: &Sight) -> Order {
         let is_seen = |index| self.sprites.is_seen(index, sight);
-        Order::new(&self.sprites.turns, is_seen, &self.labels.turns, &self.particles.turns)
+        Order::new(
+            &self.sprites.turns,
+            is_seen,
+            &self.puppets.turns,
+            &self.labels.turns,
+            &self.particles.turns,
+        )
     }
 
     /// How much work is all that is still in a map.
@@ -165,6 +175,7 @@ impl Things<'_> {
         matrix.to_cols_array().map(f32::to_bits).hash(&mut hasher);
         self.items.things.mark(&sight, &mut hasher);
         self.sprites.things.mark(&sight, &mut hasher);
+        self.puppets.things.mark(&sight, &mut hasher);
         self.models.mark(&sight, &mut hasher);
         self.cloths.things.mark(&sight, &mut hasher);
         self.hairs.things.mark(&sight, &mut hasher);
@@ -228,6 +239,7 @@ impl Painter {
         let cloths = Cloths::new(&device, &views);
         let hairs = Hairs::new(&device, &views);
         let sprites = Sprites::new(&device, &queue, &views);
+        let puppets = Puppets::default();
         let particles = Particles::new(&device, &views);
         let finish = Finish::new(&device);
         let labels = Labels::new(&device, &views);
@@ -250,6 +262,7 @@ impl Painter {
             cull: OnceCell::new(),
             sprites,
             flat_shadows: FlatShadows::default(),
+            puppets,
             particles,
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
@@ -286,6 +299,7 @@ impl Painter {
         let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
         self.flat_shadows.load(art);
+        self.puppets.load(&self.device, (&self.views, &self.sprites), art);
         self.particles.load(&self.device, &self.queue, art);
         self.letters.load(&art.fonts);
         if !art.fonts.is_empty() {
@@ -442,7 +456,8 @@ impl Painter {
         let past = past.as_ref();
         // What was not loaded is drawn as a shape, to make the mistake visible.
         let shapes = frame.items.iter().copied().chain(self.models.missing(frame));
-        let shapes: Vec<Item> = shapes.chain(self.sprites.missing(frame)).collect();
+        let shapes = shapes.chain(self.sprites.missing(frame));
+        let shapes: Vec<Item> = shapes.chain(self.puppets.missing(frame)).collect();
         let new_cull = || Cull::new(&self.device, &self.views, self.models.materials());
         let skips_hidden = frame.look.as_ref().is_some_and(|look| look.skip_hidden);
         let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
@@ -463,6 +478,12 @@ impl Painter {
                 |hair| self.models.carry(frame, hair.on.as_ref()),
             ),
             sprites: self.sprites.prepare(&self.device, frame, grid.as_ref(), past),
+            puppets: self.puppets.prepare(
+                &self.device,
+                (frame, &self.sprites),
+                grid.as_ref(),
+                past,
+            ),
             labels: self.labels.prepare(
                 &self.device,
                 &self.letters,
@@ -473,7 +494,10 @@ impl Painter {
             smoke: self.smoke.prepare(&self.device, &self.queue, frame),
         };
         self.find_still(frame, &mut things);
-        let boxes = frame.sun.shadows.then(|| frame.boxes(self.models.boxes(frame)));
+        let boxes = frame
+            .sun
+            .shadows
+            .then(|| frame.boxes(self.models.boxes(frame).chain(things.puppets.boxes())));
         let maps_of = |camera: &Camera, aspect| {
             boxes.as_ref().and_then(|boxes| shadows::maps_of(&frame.sun, camera, aspect, boxes))
         };
@@ -540,6 +564,7 @@ impl Painter {
         }
         if is_steady {
             let soft = things.cloths.points.into_iter().chain(things.hairs.points);
+            let soft = soft.chain(things.puppets.points);
             self.steady.remember(Past::new(frame, things.models.poses, soft, matrix));
         }
         self.models.keep_broken(broken);
@@ -718,6 +743,10 @@ impl Painter {
             match part {
                 Part::Images(some) => {
                     self.sprites.draw_painted(pass, stage, (&things.sprites, some.clone()));
+                }
+                Part::Puppets(some) => {
+                    let some = (&things.puppets, some.clone());
+                    self.puppets.draw_painted(pass, stage, some, &self.sprites);
                 }
                 Part::Labels(some) => self.labels.draw(pass, stage, (&things.labels, some.clone())),
                 Part::Particles(some) => {
@@ -1202,6 +1231,7 @@ impl Painter {
             return;
         }
         self.sprites.draw(pass, stage, &things.sprites);
+        self.puppets.draw(pass, stage, &things.puppets, (&self.sprites, sight));
         self.cloths.draw(pass, stage, &things.cloths, sight);
         self.hairs.draw(pass, stage, &things.hairs, sight);
     }
