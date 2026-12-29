@@ -229,7 +229,7 @@ mod tests {
     fn lamp(id: u64, x: f32) -> PlacedLamp {
         let (rotation, size, color) = ([0.0, 0.0, 0.0, 1.0], [0.0; 3], [1.0; 3]);
         let item = Item { id, shape: Shape::Box, position: [x, 0.0, 0.0], rotation, size, color };
-        PlacedLamp { lamp: Lamp { color, reach: 5.0, shadows: true }, item }
+        PlacedLamp { lamp: Lamp { color, reach: 5.0, shadows: true, ..Lamp::default() }, item }
     }
 
     /// One each metre, from 1.

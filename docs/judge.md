@@ -33,7 +33,7 @@ shine to its colour.
 
 What it does not know is debt E200:
 
-- Not seen, and left out of both pictures: fog, water, particles, smoke, sprites, maps, pieces, cloth,
+- Not seen, and left out of both pictures: fog, water, particles, smoke, sprites, puppets, maps, pieces, cloth,
   hair, labels and texts. The answer lists them in `left_out`.
 - `steady` is off while it compares, and so is `many_lamps`, which needs it. `drawn` is not understood.
 - `auto_exposure` is not followed: both pictures are shown with `look.exposure`.

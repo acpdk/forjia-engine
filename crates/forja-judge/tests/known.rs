@@ -117,7 +117,7 @@ fn the_sun_and_a_lamp_light_a_floor_by_their_angle_and_distance() {
     frame.sun.direction = [3.0, 4.0, 0.0];
     near(mean(&frame, &Models::new(), 4, 4).x, 0.5 * 3.0 * 0.8, 0.001);
     frame.sun.color = [0.0; 3];
-    let lamp = Lamp { color: [7.0; 3], reach: 1000.0, shadows: true };
+    let lamp = Lamp { color: [7.0; 3], reach: 1000.0, shadows: true, ..Lamp::default() };
     let item = thing(Shape::Box, Vec3::new(4.0, 3.0, 0.0), Vec3::splat(0.1), [1.0; 3]);
     frame.lamps = vec![PlacedLamp { lamp, item }];
     near(mean(&frame, &Models::new(), 4, 4).x, 0.5 * 7.0 / 25.0 * 0.6, 0.01);
@@ -166,7 +166,7 @@ fn light_bounces_in_a_closed_ball_as_the_sum_of_all_its_bounces() {
         let (models, placed) = model(ball(64, true, shiny));
         let mut frame = frame(Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0));
         frame.models = vec![placed];
-        let lamp = Lamp { color: [1.0; 3], reach: 1000.0, shadows: true };
+        let lamp = Lamp { color: [1.0; 3], reach: 1000.0, shadows: true, ..Lamp::default() };
         let item = thing(Shape::Box, Vec3::ZERO, Vec3::splat(0.1), [1.0; 3]);
         frame.lamps = vec![PlacedLamp { lamp, item }];
         let picture = Judge::new(&frame, &models).picture(8, 8, 3000);
@@ -190,7 +190,7 @@ fn a_closed_room_of_shapes_has_the_light_of_all_its_bounces() {
         let size = Vec3::splat(6.0) - normal.abs() * 4.0;
         frame.items.push(thing(Shape::Box, normal * 2.0, size, [share; 3]));
     }
-    let lamp = Lamp { color: [1.0; 3], reach: 1000.0, shadows: true };
+    let lamp = Lamp { color: [1.0; 3], reach: 1000.0, shadows: true, ..Lamp::default() };
     let item = thing(Shape::Box, Vec3::ZERO, Vec3::splat(0.1), [1.0; 3]);
     frame.lamps = vec![PlacedLamp { lamp, item }];
     let models = Models::new();

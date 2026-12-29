@@ -135,6 +135,8 @@ fn fog_covers_models_and_sprites_too() {
     let sheet = Sheet {
         image: "a.png".to_string(),
         relief: None,
+        smooth: false,
+        lit: false,
         cell: [1, 1],
         animations: [("still".to_string(), animation)].into(),
     };
@@ -156,7 +158,8 @@ fn fog_covers_models_and_sprites_too() {
     let middle = SIDE / 2;
     assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "model");
     frame.models.clear();
-    frame.sprites = vec![PlacedSprite { sprite, item }];
+    frame.sprites =
+        vec![PlacedSprite { sprite, item, paint: Default::default(), blocks_light: false }];
     assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "sprite");
 }
 

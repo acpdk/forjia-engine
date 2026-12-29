@@ -37,7 +37,14 @@ fn renderer() -> Renderer {
     let square = |at: u32| [[255, 255, 255, 255], [0, 0, 0, 255]][((at + at / 4) % 2) as usize];
     let image = Texture { width: 4, height: 4, rgba: (0..16).flat_map(square).collect() };
     let animations = [("still".to_string(), Animation { cells: vec![0], ..STILL })].into();
-    let sheet = Sheet { image: "a.png".to_string(), relief: None, cell: [4, 4], animations };
+    let sheet = Sheet {
+        image: "a.png".to_string(),
+        relief: None,
+        smooth: false,
+        lit: false,
+        cell: [4, 4],
+        animations,
+    };
     let mut renderer = Renderer::new().unwrap();
     let art = Art {
         sheets: [("a".to_string(), SheetArt { sheet, image, relief: None })].into(),
@@ -82,7 +89,15 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
             let (sheet, animation) = ("a".to_string(), "still".to_string());
             let sprite = Sprite { sheet, animation, start: 0, flipped: false };
             let item = item(id, place(step), [2.0; 3]);
-            Frame { sprites: vec![PlacedSprite { sprite, item }], ..frame(true) }
+            Frame {
+                sprites: vec![PlacedSprite {
+                    sprite,
+                    item,
+                    paint: Default::default(),
+                    blocks_light: false,
+                }],
+                ..frame(true)
+            }
         })
     };
     let model = |id, moves: f32, animation: Option<ModelAnimation>| {

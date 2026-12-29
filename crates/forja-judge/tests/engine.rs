@@ -25,7 +25,7 @@ fn the_engine_and_the_judge_agree_on_light_that_does_not_bounce() {
     let color = [0.9, 0.8, 0.6];
     let direction = [0.5, 1.0, 0.3];
     let sun = Sun { direction, color, ambient: [0.0; 3], shadows: true };
-    let lamp = Lamp { color: [2.0, 1.0, 0.5], reach: 6.0, shadows: true };
+    let lamp = Lamp { color: [2.0, 1.0, 0.5], reach: 6.0, shadows: true, ..Lamp::default() };
     let bulb = thing(Shape::Box, [-2.0, 1.5, 1.0], [0.1; 3], [1.0; 3], 0.0);
     let frame = Frame {
         sun,

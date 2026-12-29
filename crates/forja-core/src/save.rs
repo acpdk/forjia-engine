@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::levels::unknown_level;
+use crate::puppets::Puppets;
 use crate::trails::Trails;
 use crate::world::{gravity_of, solids_of};
 use crate::{Levels, Past, World};
@@ -89,6 +90,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         let scene = levels.scene_of(level);
         let scene = scene.ok_or_else(|| vec![unknown_level(level.unwrap_or_default())])?;
         world.trails = Trails::resume(scene, trails, (world.tick(), &world.bodies));
+        world.puppets = Puppets::from(scene);
         world.looks.start(scene, world.look.as_ref());
         world.soft.resume(gravity_of(scene));
         world.physics = scene.physics.as_ref().map(|settings| {

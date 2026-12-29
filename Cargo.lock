@@ -464,6 +464,7 @@ version = "0.1.0"
 dependencies = [
  "forja-physics",
  "forja-pieces",
+ "forja-puppets",
  "forja-schema",
  "glam 0.34.3",
  "postcard",
@@ -528,11 +529,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "forja-puppets"
+version = "0.1.0"
+dependencies = [
+ "forja-schema",
+ "glam 0.34.3",
+]
+
+[[package]]
 name = "forja-render"
 version = "0.1.0"
 dependencies = [
  "forja-assets",
  "forja-pieces",
+ "forja-puppets",
  "forja-schema",
  "glam 0.34.3",
  "half",

@@ -235,7 +235,7 @@ fn cloth_and_hair_are_seen_with_any_look_and_in_rooms() {
         Look { mirrors: true, contact_shade: true, ..Look::default() },
     ];
     for look in looks {
-        let lamp = Lamp { color: [9.0; 3], reach: 9.0, shadows: true };
+        let lamp = Lamp { color: [9.0; 3], reach: 9.0, shadows: true, ..Lamp::default() };
         let frame = Frame {
             look: Some(look.clone()),
             lamps: vec![PlacedLamp { lamp, item: item(3, Vec3::Z * 3.0, [0.1; 3]) }],

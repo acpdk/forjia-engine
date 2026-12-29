@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use forja_assets::{Font, Texture};
@@ -45,7 +45,15 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             models,
             breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
             sheets,
+            puppets: scene.puppets.clone(),
             maps: scene.maps.clone(),
+            blends: scene
+                .entities
+                .iter()
+                .map(|entity| entity.paint.blend)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             effects: scene.effects.clone(),
             fonts,
             pixels: scene.pixels.clone(),

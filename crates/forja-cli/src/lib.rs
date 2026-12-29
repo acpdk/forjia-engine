@@ -17,6 +17,7 @@ mod commands;
 mod common;
 mod envelope;
 mod files;
+mod flat;
 #[cfg(not(target_arch = "wasm32"))]
 mod judge;
 mod launch;

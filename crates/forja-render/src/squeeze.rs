@@ -188,7 +188,7 @@ mod tests {
     use forja_assets::Texture;
 
     use super::*;
-    use crate::mipmaps::Mipmaps;
+    use crate::mipmaps::{Kind, Mipmaps};
     use crate::turns::Turn;
 
     const COMPUTER: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_BC;
@@ -369,7 +369,7 @@ mod tests {
             let squeezer = Squeezer::new(device);
             for texture in [bark(512, 128), glass(512, 128)] {
                 // Its last copies are narrower than a block.
-                let whole = Mipmaps::new(device).upload(device, queue, &texture, false);
+                let whole = Mipmaps::new(device).upload(device, queue, &texture, Kind::Data);
                 let squeezed = squeezer.squeeze(device, queue, &whole, Content::Numbers).unwrap();
                 assert_eq!(squeezed.mip_level_count(), 10);
                 for level in 0..10 {
@@ -392,7 +392,7 @@ mod tests {
             };
             let rgba = (0..64).flat_map(|y| (0..512).flat_map(move |x| pixel(x, y))).collect();
             let plain = Texture { width: 512, height: 64, rgba };
-            let whole = Mipmaps::new(device).upload(device, queue, &plain, false);
+            let whole = Mipmaps::new(device).upload(device, queue, &plain, Kind::Data);
             let squeezer = Squeezer::new(device);
             let squeezed = squeezer.squeeze(device, queue, &whole, Content::Numbers).unwrap();
             let [before, after] = [&whole, &squeezed].map(|it| read(device, queue, it, 0));
@@ -410,7 +410,7 @@ mod tests {
             for (width, height, is_squeezed) in
                 [(256, 256, false), (514, 512, false), (4, 512, true)]
             {
-                let whole = mipmaps.upload(device, queue, &bark(width, height), true);
+                let whole = mipmaps.upload(device, queue, &bark(width, height), Kind::Color);
                 let squeezed = squeezer.squeeze(device, queue, &whole, Content::Color);
                 assert_eq!(squeezed.is_some(), is_squeezed, "{width} x {height}");
             }
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn a_device_that_reads_no_compressed_texture_keeps_them_whole() {
         let (_turn, device, queue) = open(wgpu::Features::empty()).unwrap();
-        let whole = Mipmaps::new(&device).upload(&device, &queue, &bark(512, 512), false);
+        let whole = Mipmaps::new(&device).upload(&device, &queue, &bark(512, 512), Kind::Data);
         let squeezer = Squeezer::new(&device);
         for content in [Content::Color, Content::Numbers, Content::Relief] {
             assert!(squeezer.squeeze(&device, &queue, &whole, content).is_none());
@@ -437,7 +437,7 @@ mod tests {
             };
             let rgba = (0..512).flat_map(|y| (0..512).flat_map(move |_| row(y))).collect();
             let relief = Texture { width: 512, height: 512, rgba };
-            let whole = Mipmaps::new(device).upload(device, queue, &relief, false);
+            let whole = Mipmaps::new(device).upload(device, queue, &relief, Kind::Data);
             let squeezed = Squeezer::new(device);
             let squeezed = squeezed.squeeze(device, queue, &whole, Content::Relief).unwrap();
             let near = read(device, queue, &squeezed, 0);
