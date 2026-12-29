@@ -15,8 +15,6 @@ mod commands;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/common/mod.rs"]
 mod common;
-#[cfg(not(target_arch = "wasm32"))]
-mod contest;
 mod envelope;
 mod files;
 mod launch;
@@ -35,7 +33,8 @@ mod pace;
 mod page_capture;
 mod play;
 #[cfg(not(target_arch = "wasm32"))]
-mod rehearse;
+mod pretend;
+mod promises;
 mod report;
 #[cfg(not(target_arch = "wasm32"))]
 mod resolution;

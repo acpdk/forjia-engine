@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const SCENE: &str = "scenes/arena.json";
 const WIN: &str = "inputs/win.json";
@@ -32,6 +32,30 @@ fn run_reports_the_ending_and_checks_the_expected_one() {
     let (code, answer) = run(&["run", SCENE, "--inputs", WIN, "--expect", "lost"]);
     assert_eq!((code, &answer["ok"]), (1, &Value::Bool(false)));
     assert_eq!(answer["data"]["status"], "won");
+}
+
+#[test]
+fn run_checks_in_every_tick_what_the_game_promises() {
+    let play = |promises| run(&["run", SCENE, "--inputs", WIN, "--promises", promises]);
+    let (code, answer) = play("promises.json");
+    assert_eq!((code, &answer["warnings"]), (0, &json!([])), "{answer}");
+    let kept = answer["data"]["promises"].as_object().unwrap();
+    assert!(kept.values().all(|it| it["checked"].as_u64() > Some(300)), "{answer}");
+
+    // The guard walks at 2 metres per second, and the first step is the first mistake.
+    let slow = std::env::temp_dir().join(format!("forja-slow-{}.json", std::process::id()));
+    let promises = r#"{"format": 1, "promises": {
+        "guard_is_slow": {"entity": "guard", "value": "position", "changes": "never"}}}"#;
+    std::fs::write(&slow, promises).unwrap();
+    let (code, answer) = play(slow.to_str().unwrap());
+    std::fs::remove_file(&slow).unwrap();
+    assert_eq!((code, &answer["data"]["status"]), (1, &json!("won")), "{answer}");
+    let first = &answer["data"]["promises"]["guard_is_slow"]["first"];
+    assert_eq!((&first["tick"], &first["entity"]), (&json!(1), &json!("guard")));
+    assert!(answer["next"].as_str().unwrap().contains("--tick 1"));
+
+    assert_eq!(play(WIN).0, 2);
+    assert_eq!(run(&["schema", "promises"]).0, 0);
 }
 
 #[test]

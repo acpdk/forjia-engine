@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 
 use crate::diagnostic::limit;
-use crate::{Bindings, Controls, Diagnostic, InputLog, Scene, Sounds};
+use crate::{Bindings, Controls, Diagnostic, InputLog, Promises, Scene, Sounds};
 
 /// Largest file the engine reads, in bytes.
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -41,6 +41,15 @@ pub fn parse_bindings(text: &str, controls: &Controls) -> Result<Bindings, Vec<D
 pub fn parse_sounds(text: &str) -> Result<Sounds, Vec<Diagnostic>> {
     let sounds: Sounds = parse(text, &as_in_schema("sounds"))?;
     fail_on_any(sounds.validate()).map(|()| sounds)
+}
+
+/// Reads what a game promises in every tick.
+///
+/// # Errors
+/// As [`parse_scene`].
+pub fn parse_promises(text: &str) -> Result<Promises, Vec<Diagnostic>> {
+    let promises: Promises = parse(text, &as_in_schema("promises"))?;
+    fail_on_any(promises.validate()).map(|()| promises)
 }
 
 /// Reads a saved game, whose contents only `forja-core` and the rules know.
