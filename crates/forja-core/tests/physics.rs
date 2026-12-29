@@ -62,6 +62,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         physics,
         entities,
         pixels: None,
+        screen: None,
         sun: None,
         sky: None,
         fog: None,

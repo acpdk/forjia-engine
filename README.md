@@ -475,6 +475,26 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
 - A cloth has one colour and goes through itself, and hair falls to both sides of a line in the middle.
 - Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
 
+## The shape of the picture
+
+Without `screen` or `pixels` every screen is filled. The camera sees the same height in all of them, so
+a wider screen shows more of the level at the sides, even what the player should not see yet. `screen`
+says the narrowest and the widest shape that the picture may have:
+
+```json
+"screen": {"narrowest": [16, 9], "widest": [16, 9]}
+```
+
+- With the same shape twice, as here, every player sees the same part of the level. With two shapes,
+  such as `[4, 3]` and `[16, 9]`, the screens between both are filled: check the level with a `capture`
+  of each shape.
+- In any other screen the picture is as large as fits, with black bars around.
+- `texts` and menus stay in the picture. The buttons and sticks of `touch` stay at the corners of the
+  screen, over the bars too, where the thumbs are.
+- Each level has its own `screen`. Rules cannot read the shape of the real screen, because the same
+  inputs would then give another game in another device.
+- With `pixels` there is no `screen`: the small picture already has one shape.
+
 ## Pixel art
 
 A scene becomes pixel art with `pixels`, the size of a small picture. Everything is drawn there, 3D
