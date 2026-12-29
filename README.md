@@ -494,6 +494,12 @@ the one it has where it is deep.
  "water": {"waves": 0.05, "direction": [1, 0.4], "clarity": 4, "foam": 0.5}}
 ```
 
+- Whatever moves in the water leaves rings and a wake by itself, higher the faster it goes, and a stone
+  in a river does too. `World::stir_water(place, radius, height)` does it for what is not an entity, such
+  as rain or a shot, and `World::ripples` lists them, so that a test can check them without a picture.
+- There is no kind of water in the engine: these numbers make each one. A puddle: `waves` 0.001,
+  `clarity` 3, `foam` 0. A river: 0.05, 2 and 0.6, with a `flow` of 1. A lake: 0.12, 6 and 0.5. The
+  sea: 1.2, 12 and 0.7.
 - `waves` is the height of the large ones in metres: 0.001 in a puddle, 0.02 in a pond, 0.3 in a lake
   with wind and 3 in the open sea. `direction` is where they go, along x and z.
 - `flow` is how many metres per second the water of a river goes. Turn the entity a little for its
@@ -506,8 +512,10 @@ the one it has where it is deep.
   colour of its `horizon`.
 - The camera can go into the water, and from outside its sides look as if they were of glass, which
   suits an aquarium or a game seen from the side.
+- The colour of deep water is dark: [0.03, 0.12, 0.12] in a clear lake, [0.02, 0.08, 0.12] in the sea.
 - Nothing floats or gets wet by itself: the rules, or `physics` with `"sensor": true`, decide what
-  water does. Reflections look clean with `"steady": true` in `look`; without it they have some grain.
+  water does.
+  Reflections look clean with `"steady": true` in `look`; without it they have some grain.
 
 ## Cloth and hair
 

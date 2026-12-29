@@ -149,6 +149,28 @@ fn without_physics_a_saved_game_goes_on_as_if_it_had_not_stopped() {
 }
 
 #[test]
+fn the_ripples_of_a_saved_game_go_on() {
+    fn swims(world: &mut World<Memory>) {
+        let tick = world.tick();
+        let hero = world.bodies.get_mut("hero").unwrap();
+        hero.position = Vec3::new(7.0 + tick as f32 * 0.03, 0.4, 0.0);
+        if tick == 5 {
+            world.stir_water(Vec3::new(9.0, 0.5, 1.0), 0.1, 0.02);
+            world.stir_water(Vec3::new(9.0, 0.5, 1.0), 0.1, f32::NAN);
+        }
+    }
+    let (game, scene) = (OneRule(swims), scene(false));
+    let (save, _) = saved(&game, &scene, 20);
+    let (long, rest) = (idle(60), idle(40));
+    let mut whole = Replay::new(&game, &scene, &long);
+    let mut replay = Replay::of(Simulation::resume(&game, &scene, &save).unwrap(), &rest);
+    whole.run_until(u64::MAX);
+    replay.run_until(u64::MAX);
+    assert!(whole.world().ripples().count() > 4);
+    assert!(whole.world().ripples().eq(replay.world().ripples()));
+}
+
+#[test]
 fn with_physics_a_saved_game_always_goes_on_the_same_way() {
     let (game, scene) = (OneRule(busy), scene(true));
     let (save, _) = saved(&game, &scene, 20);

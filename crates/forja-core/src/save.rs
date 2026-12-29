@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::levels::unknown_level;
 use crate::puppets::Puppets;
+use crate::ripples::Ripples;
 use crate::trails::Trails;
 use crate::world::{gravity_of, solids_of};
 use crate::{Levels, Past, World};
@@ -25,6 +26,8 @@ struct Written<'a, S> {
     world: &'a World<S>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     trails: &'a BTreeMap<String, VecDeque<Past>>,
+    #[serde(skip_serializing_if = "Ripples::is_empty")]
+    ripples: &'a Ripples,
 }
 
 /// What a saved game holds, once read.
@@ -36,6 +39,8 @@ struct Read<S> {
     touching: BTreeSet<(String, String)>,
     #[serde(default)]
     trails: BTreeMap<String, VecDeque<Past>>,
+    #[serde(default)]
+    ripples: Ripples,
     world: World<S>,
 }
 
@@ -52,6 +57,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
             began_touching: self.began_touching(),
             touching: self.physics.as_ref().map(Physics::touching_pairs).unwrap_or_default(),
             trails: &self.trails.of,
+            ripples: &self.ripples,
             world: self,
         };
         let text = serde_json::to_string(&written).map_err(|error| SaveError(error.to_string()))?;
@@ -70,7 +76,8 @@ impl<S: Serialize + DeserializeOwned> World<S> {
 
     /// The game that [`World::save`] wrote, in the `levels` it was played in.
     pub(crate) fn resume(text: &str, levels: &Levels) -> Result<Self, Vec<Diagnostic>> {
-        let Read { format, began_touching, touching, trails, mut world } = parse_save(text)?;
+        let Read { format, began_touching, touching, trails, ripples, mut world } =
+            parse_save(text)?;
         if format != FORMAT_VERSION {
             return Err(vec![Diagnostic::new(
                 "unknown_format",
@@ -92,6 +99,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         let scene = scene.ok_or_else(|| vec![unknown_level(level.unwrap_or_default())])?;
         world.trails = Trails::resume(scene, trails, (world.tick(), &world.bodies));
         world.puppets = Puppets::from(scene);
+        world.ripples = ripples.resume(world.tick());
         world.looks.start(scene, world.look.as_ref());
         world.soft.resume(gravity_of(scene));
         world.maps = Arc::new(scene.maps.clone());

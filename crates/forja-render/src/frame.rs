@@ -44,6 +44,8 @@ pub struct Frame {
     pub rooms: Vec<Item>,
     /// All the water to draw.
     pub waters: Vec<PlacedWater>,
+    /// The rings on the water, from what moves in it.
+    pub ripples: Vec<PlacedRipple>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
     /// The smoke that fills rooms.
@@ -122,6 +124,19 @@ pub struct PlacedWater {
     pub water: Water,
     /// Its box, and its colour where it is deep.
     pub item: Item,
+}
+
+/// A ring that spreads over the water around the place where something moved it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedRipple {
+    /// Its middle, at the surface of the water, in metres.
+    pub position: [f32; 3],
+    /// Radius of what made it, in metres.
+    pub radius: f32,
+    /// How high it was at the start, in metres.
+    pub height: f32,
+    /// Seconds since then.
+    pub age: f32,
 }
 
 /// A light, in the middle of an item.
@@ -323,6 +338,7 @@ impl Frame {
             lamps: Vec::new(),
             rooms: Vec::new(),
             waters: Vec::new(),
+            ripples: Vec::new(),
             effects: Vec::new(),
             smokes: Vec::new(),
             smoke_holes: Vec::new(),

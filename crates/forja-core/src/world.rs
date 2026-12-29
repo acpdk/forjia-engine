@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
 use crate::puppets::Puppets;
+use crate::ripples::{Ripple, Ripples};
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
 use crate::trails::{Past, Trails};
@@ -62,6 +63,9 @@ pub struct World<S> {
     /// Left out of the hash for the same reason.
     #[serde(skip)]
     pub(crate) trails: Trails,
+    /// Left out of the hash because no rule sees it.
+    #[serde(skip)]
+    pub(crate) ripples: Ripples,
     /// Left out of the hash because no rule sees it.
     #[serde(skip)]
     pub(crate) looks: Looks,
@@ -226,6 +230,7 @@ impl<S: Serialize> World<S> {
         Self {
             tick: 0,
             trails: Trails::from(scene),
+            ripples: Ripples::default(),
             looks: Looks::from(scene),
             puppets: Puppets::from(scene),
             bodies: bodies.collect(),
@@ -287,6 +292,7 @@ impl<S: Serialize> World<S> {
             soft,
             trails,
             maps,
+            ripples,
             looks: _,
             puppets,
             state: (),
@@ -302,6 +308,7 @@ impl<S: Serialize> World<S> {
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
         (self.menus, self.maps, self.puppets) = (menus, maps, puppets);
+        self.ripples = ripples;
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -437,6 +444,25 @@ impl<S: Serialize> World<S> {
     pub(crate) fn end_tick(&mut self, seconds: f32) {
         self.tick = self.tick.saturating_add(1);
         self.trails.record(self.tick, seconds, &self.bodies);
+        self.ripples.record(self.tick, seconds, &self.bodies);
+    }
+
+    /// The rings on the water, from the oldest. Whatever moves in the water leaves them; no rule needs
+    /// to ask for them.
+    pub fn ripples(&self) -> impl Iterator<Item = &Ripple> {
+        self.ripples.all.iter()
+    }
+
+    /// Moves the water at `place`, on its surface, for what is not an entity: rain, a shot or an oar.
+    /// `radius` is the one of what falls, and `height` the one of the ripple at its start, in metres.
+    /// Nothing happens unless all are numbers and both are more than 0.
+    pub fn stir_water(&mut self, place: Vec3, radius: f32, height: f32) {
+        let is_right = |it: f32| it.is_finite() && it > 0.0;
+        if place.is_finite() && is_right(radius) && is_right(height) {
+            let flow = Vec3::ZERO;
+            let tick = self.tick;
+            self.ripples.add(Ripple { tick, position: place, flow, radius, height });
+        }
     }
 
     /// Where the entity `id` was, oldest first, while particles that it left behind may last.
