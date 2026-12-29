@@ -5,6 +5,6 @@
     {"from": 0, "to": 90, "axes": {"x": 1}},
     {"from": 30, "to": 31, "actions": ["jump"]},
     {"from": 340, "to": 860, "axes": {"x": 1}},
-    {"from": 520, "to": 580, "axes": {"z": -1}}
+    {"from": 480, "to": 570, "axes": {"z": -1}}
   ]
 }
