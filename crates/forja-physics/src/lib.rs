@@ -11,14 +11,12 @@ mod flat;
 mod full;
 mod solid;
 mod tiles;
-mod timing;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
 
-pub use timing::{NAMES, PHASES, take_times};
 pub use solid::{Ground, Hit, Ray, RayHit, Solid};
 
 /// Everything the physics remember between steps.
@@ -84,16 +82,6 @@ impl Physics {
     /// Ids of the solids that touched `id` after the last step, in order.
     pub fn touching(&self, id: &str) -> Vec<&str> {
         in_either_space!(&self.0, engine => engine.touching(id))
-    }
-
-    /// How deep `id` is inside another solid, in metres, and in which.
-    pub fn deepest(&self, id: &str) -> Option<(f32, String)> {
-        in_either_space!(&self.0, engine => engine.deepest(id))
-    }
-
-    /// Whether `id` sleeps.
-    pub fn sleeps(&self, id: &str) -> bool {
-        in_either_space!(&self.0, engine => engine.sleeps(id))
     }
 
     /// The strongest hit that `id` got in the last step.

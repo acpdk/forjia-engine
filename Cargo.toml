@@ -15,6 +15,7 @@ forja-assets = { path = "crates/forja-assets" }
 forja-files = { path = "crates/forja-files" }
 forja-core = { path = "crates/forja-core" }
 forja-audio = { path = "crates/forja-audio" }
+forja-work = { path = "crates/forja-work" }
 forja-pieces = { path = "crates/forja-pieces" }
 forja-physics = { path = "crates/forja-physics" }
 forja-platform = { path = "crates/forja-platform" }

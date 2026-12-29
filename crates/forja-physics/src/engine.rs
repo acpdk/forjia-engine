@@ -2,7 +2,7 @@
 //! numbers become the game's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
@@ -31,43 +31,11 @@ pub(crate) struct Engine {
     tiles: AllTiles,
     began_touching: Vec<(String, String)>,
     /// The pieces of what broke last, which come one after another.
-    cells: Option<(Cut, Vec<Option<Cell>>)>,
+    cells: Option<(Cut, Arc<[Option<Cell>]>)>,
     /// What touched in the game that this one goes on from, until its first step.
     touched_before: Option<BTreeSet<(String, String)>>,
     /// Whether a step longer than nothing was made.
     has_moved: bool,
-    calms: bool,
-    /// The bodies that are awake, by their place in Rapier.
-    awake: Vec<bool>,
-    #[cfg(feature = "cores")]
-    pools: Option<[std::sync::Arc<rapier3d::rayon::ThreadPool>; 2]>,
-}
-
-/// Experiment: what the environment changes.
-fn tune(world: &mut PhysicsWorld) {
-    use crate::timing::setting;
-    let to = &mut world.integration_parameters;
-    if let Some(it) = setting("ITERATIONS") { to.num_solver_iterations = it as usize }
-    if let Some(it) = setting("RELAX") { to.num_internal_stabilization_iterations = it as usize }
-    if let Some(it) = setting("CLUSTER") { to.contact_clustering = it > 0.0 }
-    if let Some(it) = setting("RECYCLE") { to.contact_recycling = it > 0.0 }
-    if let Some(it) = setting("RDIST") { to.normalized_contact_recycle_distance = it }
-    if setting("BIASF").is_some() { to.friction_in_bias_pass = true }
-    if let Some(it) = setting("PGS") { to.num_internal_pgs_iterations = it as usize }
-    if let Some(it) = setting("HERTZ") { to.contact_softness.natural_frequency = it; to.static_contact_softness.natural_frequency = it * 2.0 }
-    if let Some(it) = setting("PUSH") { to.normalized_max_corrective_velocity = it }
-    if let Some(it) = setting("WARM") { to.warmstart_coefficient = it }
-    super::friction(to);
-    if let Some(it) = setting("CCD") { to.max_ccd_substeps = it as usize }
-}
-
-/// Threads for a step with little work and for one with much. The answer is the same with any number.
-#[cfg(feature = "cores")]
-fn pools() -> Option<[std::sync::Arc<rapier3d::rayon::ThreadPool>; 2]> {
-    let cores = crate::timing::setting("CORES").map_or(4, |it| it as usize);
-    Some([1, cores].map(|it| {
-        std::sync::Arc::new(rapier3d::rayon::ThreadPoolBuilder::new().num_threads(it).build().unwrap())
-    }))
 }
 
 /// Rapier lets nothing go faster, in metres per second.
@@ -87,51 +55,6 @@ struct Member {
     /// The velocity that the rules see of a character, which is not the one that climbs a step or
     /// follows a lift.
     walked: Vec3,
-    /// What the game was told last.
-    told: Place,
-    /// Whether it is fixed or asleep, and the game knows where: until something changes it there is
-    /// nothing to tell.
-    rests: bool,
-    /// Where it was when it last went somewhere, and for how long it has not since.
-    around: [Place; 2],
-    restless: Real,
-    stays: Real,
-    slow: bool,
-}
-
-/// How much faster than usual something at rest may tremble.
-const TREMBLING: Real = 10.0;
-
-fn usual_tremble() -> Real {
-    rapier::RigidBodyActivation::default_normalized_linear_threshold()
-}
-
-/// What the things that touch each other say about going to sleep.
-#[derive(Default)]
-struct Votes {
-    all: usize,
-    against: Vec<RigidBodyHandle>,
-    moves: bool,
-}
-
-/// Where something is and how it moves.
-#[derive(Clone, Copy, PartialEq)]
-struct Place {
-    position: Vec3,
-    rotation: Quat,
-    velocity: Vec3,
-    spin: Vec3,
-}
-
-impl Place {
-    fn of(solid: &Solid) -> Self {
-        Self {
-            position: *solid.position,
-            rotation: *solid.rotation,
-            velocity: *solid.velocity,
-            spin: *solid.spin,
-        }
-    }
 }
 
 impl Engine {
@@ -144,7 +67,6 @@ impl Engine {
         // In 3D it gives the touches of several boxes of a map to one of them, and [`AllTiles`]
         // has to know which box each one belongs to.
         world.integration_parameters.contact_clustering = false;
-        tune(&mut world);
         let mut engine = Self {
             world,
             gravity,
@@ -156,21 +78,9 @@ impl Engine {
             cells: None,
             touched_before: None,
             has_moved: false,
-            calms: crate::timing::setting("CALM").is_none_or(|it| it > 0.0),
-            awake: Vec::new(),
-            #[cfg(feature = "cores")]
-            pools: pools(),
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
-        if crate::timing::setting("ASLEEP").is_some() {
-            for member in engine.members.values() {
-                let Some(body) = engine.world.bodies.get_mut(member.body) else { continue };
-                if member.settings.motion == Motion::Dynamic && member.velocity == Vec3::ZERO {
-                    body.sleep();
-                }
-            }
-        }
         engine
     }
 
@@ -181,9 +91,8 @@ impl Engine {
             }
             self.has_moved = true;
         }
-        let mut watch = crate::timing::Watch::new();
         let mut remade = BTreeSet::new();
-        for solid in self.changed(solids) {
+        for solid in &*solids {
             solid.assert_moves();
             if self.members.get(solid.id).is_some_and(|member| !member.is_like(solid)) {
                 remade.extend(self.touching(solid.id).into_iter().map(|it| pair(it, solid.id)));
@@ -197,7 +106,6 @@ impl Engine {
             self.forget_all_but(solids);
         }
         self.world.integration_parameters.dt = seconds;
-        watch.lap(0);
         if seconds > 0.0 {
             let is_character = |it: &&Solid| it.settings.motion == Motion::Character;
             let mut characters: Vec<_> = solids.iter().filter(is_character).collect();
@@ -206,27 +114,8 @@ impl Engine {
             characters.sort_by(|one, other| depth(other).total_cmp(&depth(one)));
             characters.into_iter().for_each(|solid| self.walk(solid, seconds));
         }
-        watch.lap(1);
         let began = Began::default();
-        #[cfg(feature = "cores")]
-        if let Some([one, many]) = &self.pools {
-            let many_from = crate::timing::setting("MANY").unwrap_or(500.0) as usize;
-            let is_much = self.world.islands.num_active_bodies() >= many_from;
-            self.world.physics_pipeline.set_thread_pool(Some(if is_much { many } else { one }.clone()));
-        }
         self.world.step_with_events(&self.tiles, &began);
-        watch.lap(2);
-        let counters = &self.world.physics_pipeline.counters;
-        for (phase, ms) in [
-            (5, counters.cd.broad_phase_time.time_ms() + counters.cd.final_broad_phase_time.time_ms()),
-            (6, counters.cd.narrow_phase_time.time_ms()),
-            (7, counters.stages.island_construction_time.time_ms()
-                + counters.stages.island_constraints_collection_time.time_ms()),
-            (8, counters.stages.solver_time.time_ms()),
-            (9, counters.stages.ccd_time.time_ms()),
-        ] {
-            crate::timing::add(phase, ms);
-        }
         self.assert_finite();
         let mut began = self.named(began);
         if let Some(before) = self.touched_before.take() {
@@ -236,86 +125,8 @@ impl Engine {
         }
         // What the rules change is made again; what it touched before did not begin now.
         self.began_touching = began.difference(&remade).cloned().collect();
-        watch.lap(3);
-        self.report_all(solids, seconds);
-        watch.lap(4);
-    }
-
-    /// The solids that the rules changed since the last step, or that are new. Both lists are in the
-    /// order of the names, so no name has to be searched.
-    fn changed<'s, 'a>(&mut self, solids: &'s [Solid<'a>]) -> Vec<&'s Solid<'a>> {
-        let mut members = self.members.iter_mut().peekable();
-        let is_same = |solid: &&Solid| {
-            while members.next_if(|(id, _)| id.as_str() < solid.id).is_some() {}
-            let Some((_, member)) = members.next_if(|(id, _)| id.as_str() == solid.id) else {
-                return false;
-            };
-            let is_same = solid.settings.motion != Motion::Character
-                && member.told == Place::of(solid)
-                && member.is_like(solid);
-            member.rests &= is_same;
-            if is_same {
-                member.velocity = *solid.velocity;
-            }
-            is_same
-        };
-        let mut is_same = is_same;
-        solids.iter().filter(|solid| !is_same(solid)).collect()
-    }
-
-    fn report_all(&mut self, solids: &mut [Solid], seconds: Real) {
-        self.awake.clear();
-        for handle in self.world.islands.active_bodies() {
-            let number = handle.into_raw_parts().0 as usize;
-            if self.awake.len() <= number {
-                self.awake.resize(number + 1, false);
-            }
-            self.awake[number] = true;
-        }
-        let mut votes = BTreeMap::new();
-        let mut members = self.members.iter_mut().peekable();
         for solid in solids {
-            while members.next_if(|(id, _)| id.as_str() < solid.id).is_some() {}
-            let Some((_, member)) = members.next_if(|(id, _)| id.as_str() == solid.id) else {
-                continue;
-            };
-            let is_awake = self.awake.get(member.body.into_raw_parts().0 as usize);
-            if member.rests && !is_awake.copied().unwrap_or_default() {
-                continue;
-            }
-            let Some(body) = self.world.bodies.get_mut(member.body) else { continue };
-            let rests = body.is_fixed() || body.is_sleeping();
-            member.rests = rests;
-            report(member, body, solid);
-            member.told = Place::of(solid);
-            if self.calms && !rests && body.is_dynamic() {
-                member.calm_down(body, seconds);
-                let (ready, slow, handle) =
-                    (body.activation().is_eligible_for_sleep(), member.slow, member.body);
-                let island = self.world.islands.persistent_island_of(&self.world.bodies, handle);
-                if let Some(island) = island {
-                    let votes: &mut Votes = votes.entry(island).or_default();
-                    votes.all += 1;
-                    if !ready {
-                        votes.against.push(handle);
-                        votes.moves |= !slow;
-                    }
-                }
-            }
-        }
-        /// One in how many may still tremble.
-        const FEW: usize = 50;
-        for votes in votes.into_values() {
-            if votes.moves || votes.against.len() * FEW > votes.all {
-                continue;
-            }
-            for handle in votes.against {
-                if let Some(body) = self.world.bodies.get_mut(handle) {
-                    let activation = body.activation_mut();
-                    activation.time_since_can_sleep = activation.time_until_sleep;
-                    activation.normalized_linear_threshold = usual_tremble() * TREMBLING;
-                }
-            }
+            self.report(solid);
         }
     }
 
@@ -347,24 +158,6 @@ impl Engine {
         let others = contacts.chain(overlaps).map(|(one, two)| if one == own { two } else { one });
         let names: BTreeSet<&str> = others.filter_map(|other| self.name_of(other)).collect();
         names.into_iter().collect()
-    }
-
-    /// How deep `id` is inside another solid, in metres, and in which.
-    pub(crate) fn deepest(&self, id: &str) -> Option<(f32, String)> {
-        let own = self.members.get(id)?.collider;
-        let pairs = self.world.narrow_phase.contact_pairs_with(own);
-        let depths = pairs.filter_map(|pair| {
-            let other = if pair.collider1 == own { pair.collider2 } else { pair.collider1 };
-            let points = pair.manifolds().iter().flat_map(|it| &it.points);
-            let depth = points.map(|it| -it.dist).max_by(f32::total_cmp)?;
-            Some((depth, self.name_of(other)?.to_string()))
-        });
-        depths.max_by(|one, other| one.0.total_cmp(&other.0)).filter(|it| it.0 > 0.0)
-    }
-
-    pub(crate) fn sleeps(&self, id: &str) -> bool {
-        let body = self.members.get(id).and_then(|it| self.world.bodies.get(it.body));
-        body.is_some_and(|body| body.is_sleeping())
     }
 
     pub(crate) fn hit(&self, id: &str) -> Option<Hit> {
@@ -655,36 +448,33 @@ impl Engine {
             settings: settings.clone(),
             velocity: *solid.velocity,
             walked: *solid.velocity,
-            told: Place::of(solid),
-            rests: false,
-            around: [Place::of(solid); 2],
-            restless: 0.0,
-            stays: 0.0,
-            slow: false,
         };
         self.members.insert(solid.id.to_string(), member);
     }
 
     fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
         if self.cells.as_ref().is_none_or(|(cut, _)| *cut != piece.cut) {
-            self.cells = Some((piece.cut, piece.cut.cells()));
+            self.cells = Some((piece.cut, piece.cut.shared_cells()));
         }
         let (_, cells) = self.cells.as_ref()?;
         cells.get(piece.number as usize)?.as_ref()
     }
-}
 
-fn report(member: &Member, body: &RigidBody, solid: &mut Solid) {
-    *solid.position = moved(*solid.position, body.translation());
-    *solid.rotation = turned(*body.rotation());
-    let is_fixed = solid.settings.motion == Motion::Fixed;
-    let velocity = match solid.settings.motion {
-        Motion::Fixed => Vector::ZERO,
-        Motion::Character => vector(member.walked),
-        _ => body.linvel(),
-    };
-    *solid.velocity = moved(*solid.velocity, velocity);
-    *solid.spin = if is_fixed { Vec3::ZERO } else { spun(body.angvel()) };
+    fn report(&self, solid: &mut Solid) {
+        let member = self.members.get(solid.id);
+        if let Some(body) = member.and_then(|member| self.world.bodies.get(member.body)) {
+            *solid.position = moved(*solid.position, body.translation());
+            *solid.rotation = turned(*body.rotation());
+            let is_fixed = solid.settings.motion == Motion::Fixed;
+            let velocity = match (solid.settings.motion, member) {
+                (Motion::Fixed, _) => Vector::ZERO,
+                (Motion::Character, Some(member)) => vector(member.walked),
+                _ => body.linvel(),
+            };
+            *solid.velocity = moved(*solid.velocity, velocity);
+            *solid.spin = if is_fixed { Vec3::ZERO } else { spun(body.angvel()) };
+        }
+    }
 }
 
 /// Every tile in one collider.
@@ -738,35 +528,6 @@ fn look_ahead(settings: &EntityPhysics) -> Real {
 }
 
 impl Member {
-    /// Lets something sleep that trembles in its place. Rapier only looks at how far it goes in one
-    /// step, and one thing that trembles keeps awake everything that touches it, however far.
-    fn calm_down(&mut self, body: &mut RigidBody, seconds: Real) {
-        /// How often it remembers where it is, in seconds, and how far its farthest point may go from
-        /// the oldest of two places: at most as fast as what Rapier takes as rest in one step.
-        const OFTEN: Real = 0.5;
-        const FAR: Real = 0.05;
-        /// How long it has to tremble before the others may decide for it. What just began to move
-        /// has not gone far yet.
-        const GRACE: Real = 1.0;
-        let reach = self.size.length() / 2.0;
-        let is_ready = body.activation().is_eligible_for_sleep();
-        self.restless = if is_ready { self.restless - seconds / 4.0 } else { self.restless + seconds };
-        self.restless = self.restless.clamp(0.0, GRACE * 2.0);
-        // Twice the sine of half the angle: about the angle, and the same on every system.
-        let turn = self.told.rotation * self.around[0].rotation.conjugate();
-        let turned = 2.0 * turn.xyz().length() * reach;
-        let stays = self.told.position.distance(self.around[0].position) + turned <= FAR;
-        self.stays += seconds;
-        if self.stays >= OFTEN {
-            self.around = [self.around[1], self.told];
-            self.stays = 0.0;
-        }
-        self.slow = stays && self.restless >= GRACE;
-        let usual = usual_tremble();
-        body.activation_mut().normalized_linear_threshold =
-            if self.slow { usual * TREMBLING } else { usual };
-    }
-
     fn is_like(&self, solid: &Solid) -> bool {
         self.shape == solid.shape
             && self.piece == solid.piece.map(name_of_piece)

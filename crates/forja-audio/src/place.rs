@@ -1,7 +1,7 @@
 use forja_schema::{Camera, Fade, Projection};
 
 /// A sound at one side is still heard a little by the other ear, as in a room.
-const WIDEST_PAN: f32 = 0.8;
+pub(crate) const WIDEST_PAN: f32 = 0.8;
 
 /// How a sound reaches the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,10 +14,7 @@ pub(crate) struct Placement {
 
 /// Places a sound that happens at `position` as `camera` shows it.
 pub(crate) fn place(camera: &Camera, position: [f32; 3], fade: Option<Fade>) -> Placement {
-    let from_ear = match camera.projection {
-        Projection::Perspective { .. } => minus(position, camera.position),
-        Projection::Orthographic { .. } => minus(position, camera.target),
-    };
+    let from_ear = minus(position, ear_of(camera));
     let distance = dot(from_ear, from_ear).sqrt();
     let reach = match camera.projection {
         Projection::Perspective { .. } => distance,
@@ -29,6 +26,15 @@ pub(crate) fn place(camera: &Camera, position: [f32; 3], fade: Option<Fade>) -> 
     Placement { volume_db, pan: pan * WIDEST_PAN }
 }
 
+/// Where the player hears from: the camera when far things look smaller, or what it looks at when they
+/// do not.
+pub(crate) fn ear_of(camera: &Camera) -> [f32; 3] {
+    match camera.projection {
+        Projection::Perspective { .. } => camera.position,
+        Projection::Orthographic { .. } => camera.target,
+    }
+}
+
 /// The strength falls with the square of the way left to `to`, which sounds even to the ear.
 fn faded_db(fade: Fade, distance: f32) -> f32 {
     let left = ((fade.to - distance) / (fade.to - fade.from)).clamp(0.0, 1.0);
@@ -37,17 +43,17 @@ fn faded_db(fade: Fade, distance: f32) -> f32 {
 }
 
 /// Direction of the right side of the screen; a camera is never vertical.
-fn right_of(camera: &Camera) -> [f32; 3] {
+pub(crate) fn right_of(camera: &Camera) -> [f32; 3] {
     let [x, _, z] = minus(camera.target, camera.position);
     let length = (x * x + z * z).sqrt();
     [-z / length, 0.0, x / length]
 }
 
-fn minus([ax, ay, az]: [f32; 3], [bx, by, bz]: [f32; 3]) -> [f32; 3] {
+pub(crate) fn minus([ax, ay, az]: [f32; 3], [bx, by, bz]: [f32; 3]) -> [f32; 3] {
     [ax - bx, ay - by, az - bz]
 }
 
-fn dot([ax, ay, az]: [f32; 3], [bx, by, bz]: [f32; 3]) -> f32 {
+pub(crate) fn dot([ax, ay, az]: [f32; 3], [bx, by, bz]: [f32; 3]) -> f32 {
     ax * bx + ay * by + az * bz
 }
 

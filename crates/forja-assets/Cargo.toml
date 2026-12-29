@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 forja-files.workspace = true
+forja-work.workspace = true
 glam.workspace = true
 gltf.workspace = true
 png.workspace = true

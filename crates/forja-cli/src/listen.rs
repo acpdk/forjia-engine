@@ -86,6 +86,7 @@ fn warnings(mixer: &Mixer, peak: f32) -> Vec<String> {
     for (counts, problem) in [
         (mixer.played(), "these events have a sound and did not happen"),
         (mixer.loops_heard(), "these loops were never heard"),
+        (mixer.echoes_heard(), "the player never heard from inside these rooms of `echoes`"),
     ] {
         let never = counts.iter().filter(|(_, times)| **times == 0);
         let never: Vec<&str> = never.map(|(name, _)| name.as_str()).collect();

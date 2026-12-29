@@ -18,10 +18,6 @@ use rapier3d::{parry, prelude as rapier};
 
 pub(crate) use engine::Engine;
 
-fn friction(to: &mut rapier::IntegrationParameters) {
-    if crate::timing::setting("COULOMB").is_some() { to.friction_model = rapier::FrictionModel::Coulomb }
-}
-
 fn vector(from: Vec3) -> Vector {
     from.to_array().into()
 }
