@@ -92,6 +92,16 @@ impl Physics {
         in_either_space!(&self.0, engine => engine.hit(id))
     }
 
+    /// The solid that `id` is deepest inside of after the last step, and how deep, in metres.
+    pub fn overlap(&self, id: &str) -> Option<(f32, &str)> {
+        in_either_space!(&self.0, engine => engine.overlap(id))
+    }
+
+    /// Where things fall to, in metres per second squared.
+    pub fn gravity(&self) -> Vec3 {
+        in_either_space!(&self.0, engine => engine.gravity())
+    }
+
     /// Pairs of solids that began to touch during the last step, in order.
     pub fn began_touching(&self) -> &[(String, String)] {
         in_either_space!(&self.0, engine => engine.began_touching())
