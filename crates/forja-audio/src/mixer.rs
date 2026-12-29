@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::SoundBank;
 use crate::bank::Cue;
+use crate::head::Placed;
 use crate::limiter::{Limiter, LowestGain};
 use crate::loops::{Loops, PlacedLoop};
 use crate::place::{Placement, place};
@@ -32,6 +33,7 @@ pub struct Mixer {
     cues: BTreeMap<String, Cue>,
     played: BTreeMap<String, u64>,
     dropped: u64,
+    for_headphones: bool,
     lowest_gain: Arc<LowestGain>,
     /// The groups of sounds end with these.
     _music: TrackHandle,
@@ -117,11 +119,19 @@ impl Mixer {
             cues: bank.cues,
             played,
             dropped,
+            for_headphones: false,
             lowest_gain,
             _music: music,
             _manager: manager,
         };
         (mixer, voices)
+    }
+
+    /// From now on each sound that starts reaches the ears as around a head, which is only right with
+    /// headphones. The music does not change.
+    pub fn use_headphones(&mut self) {
+        self.for_headphones = true;
+        self.loops.for_headphones = true;
     }
 
     /// Plays the sound of an event of this `kind`, if it has one, as heard from `camera`. Without
@@ -139,7 +149,9 @@ impl Mixer {
             return;
         };
         let is_full = self.effects.num_sounds() >= MAX_VOICES;
-        if is_full || self.effects.play(sound.volume(volume_db).panning(pan)).is_err() {
+        let data = sound.volume(volume_db);
+        let placed = Placed { data, pan, for_headphones: self.for_headphones };
+        if is_full || self.effects.play(placed).is_err() {
             self.dropped = self.dropped.saturating_add(1);
         }
     }

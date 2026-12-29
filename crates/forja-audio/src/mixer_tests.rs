@@ -142,3 +142,19 @@ fn the_player_sets_the_volume_of_each_group() {
         assert!((heard(music, effects) - wanted).abs() < 1e-5, "{music} {effects}");
     }
 }
+
+#[test]
+fn many_sounds_in_headphones_neither_clip_nor_ask_for_memory() {
+    let cues = bank(vec![sound([0.9; 4_800])], 0.0, None);
+    let (mut mixer, mut voices) = Mixer::new(cues, Volumes::default());
+    mixer.use_headphones();
+    for index in 0..MAX_VOICES {
+        mixer.play("hit", Some([index as f32 / 25.0 - 5.0, 0.0, 0.0]), &FRONT);
+    }
+    let mut samples = [0.0; 256];
+    for _ in 0..40 {
+        assert_no_alloc(|| voices.fill(&mut samples));
+        assert!(samples.iter().all(|sample| sample.abs() <= 0.892));
+    }
+    assert_eq!((samples, mixer.dropped()), ([0.0; 256], 0), "all have ended");
+}

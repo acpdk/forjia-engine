@@ -24,6 +24,7 @@ pub(crate) fn listen<G: Game>(
     files: &Files,
     sounds: &str,
     out: &Path,
+    for_headphones: bool,
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "wav")?;
     let (levels, inputs) = files.read(game)?;
@@ -33,6 +34,9 @@ pub(crate) fn listen<G: Game>(
             .with_next("Use a shorter input log that has the sounds to check."));
     }
     let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds)?, Volumes::default());
+    if for_headphones {
+        mixer.use_headphones();
+    }
     let mut replay = files.from.replay(game, &levels, &inputs)?;
     let first_tick = replay.world().ticks_played();
     let mut samples = Vec::new();
@@ -190,7 +194,7 @@ mod tests {
             br#"{"format": 1, "events": {"bell": {"files": ["tone.flac"],
                 "fade": {"from": 5, "to": 20}}}}"#,
         );
-        let answer = listen(&Leaver, &files, &sounds, &folder.join("out.wav"));
+        let answer = listen(&Leaver, &files, &sounds, &folder.join("out.wav"), false);
         std::fs::remove_dir_all(&folder).unwrap();
         let answer: Value =
             serde_json::from_str(&answer.unwrap_or_else(|failure| failure).to_json()).unwrap();
@@ -224,7 +228,8 @@ mod tests {
                 "rain": {"layers": [{"file": "tone.flac"}]}}}"#,
         );
         let out = folder.join("out.wav");
-        let answer = listen(&Engine, &files, &sounds, &out).unwrap_or_else(|failure| failure);
+        let answer =
+            listen(&Engine, &files, &sounds, &out, false).unwrap_or_else(|failure| failure);
         let samples: Vec<f32> =
             hound::WavReader::open(&out).unwrap().samples().map(Result::unwrap).collect();
         std::fs::remove_dir_all(&folder).unwrap();

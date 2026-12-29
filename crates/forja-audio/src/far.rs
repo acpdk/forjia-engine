@@ -20,9 +20,15 @@ pub type Orders = Box<dyn Iterator<Item = Vec<u8>>>;
 #[derive(Deserialize, Serialize)]
 enum Order<'a> {
     /// A file, with its frames as they are in memory: left and right, 32 bits each.
-    Recording { file: &'a str, frames: &'a [u8] },
+    Recording {
+        file: &'a str,
+        frames: &'a [u8],
+    },
     /// The list of sounds in JSON, when all its files have arrived.
-    Start { list: &'a str, volumes: Volumes },
+    Start {
+        list: &'a str,
+        volumes: Volumes,
+    },
     Play {
         kind: &'a str,
         position: Option<[f32; 3]>,
@@ -36,6 +42,7 @@ enum Order<'a> {
         camera: Camera,
         seconds: f32,
     },
+    Headphones,
     Rooms {
         #[serde(borrow)]
         rooms: Vec<RoomBox<'a>>,
@@ -128,6 +135,11 @@ impl FarMixer {
         }
     }
 
+    /// As [`Mixer::use_headphones`].
+    pub fn use_headphones(&mut self) {
+        self.orders.extend(written(&Order::Headphones));
+    }
+
     /// As [`Mixer::hear_rooms`].
     pub fn hear_rooms<'a>(
         &mut self,
@@ -218,6 +230,7 @@ impl Station {
             (Order::Loops { loops, camera, seconds }, Some((mixer, _))) => {
                 mixer.loops.set(&loops, &camera, seconds);
             }
+            (Order::Headphones, Some((mixer, _))) => mixer.use_headphones(),
             (Order::Rooms { rooms, camera }, Some((mixer, _))) => mixer.hear_rooms(rooms, &camera),
             (_, None) => {}
         }

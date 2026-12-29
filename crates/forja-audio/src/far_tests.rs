@@ -19,6 +19,11 @@ fn sounds() -> SoundBank {
 
 #[test]
 fn a_far_mix_is_the_same_bit_by_bit() {
+    compare_mixes(false);
+    compare_mixes(true);
+}
+
+fn compare_mixes(in_headphones: bool) {
     let volumes = Volumes { music: 0.5, effects: 0.9 };
     let (mut near, mut voices) = Mixer::new(sounds(), volumes);
     let (mut far, orders) = FarMixer::new(sounds(), volumes);
@@ -28,6 +33,11 @@ fn a_far_mix_is_the_same_bit_by_bit() {
     assert_eq!(early, [0.0; BLOCK], "nothing is heard before it starts");
     assert_eq!(station.report(), None);
     orders.for_each(|order| station.obey(&order));
+
+    if in_headphones {
+        near.use_headphones();
+        far.use_headphones();
+    }
 
     let projections =
         [Projection::Perspective { fov_degrees: 50.0 }, Projection::Orthographic { height: 9.0 }];
@@ -40,7 +50,7 @@ fn a_far_mix_is_the_same_bit_by_bit() {
         let loops = if tick % 90 < 60 { vec![engine] } else { Vec::new() };
         let position_of = |id: &str| (id == "car").then_some([x, 0.0, -2.0]);
         for (kind, every) in [("hit", 7), ("far", 31), ("unknown", 5)] {
-            if tick % every == 0 {
+            if tick.is_multiple_of(every) {
                 let position = (tick % 2 == 0).then_some([x, 0.0, 1.0]);
                 near.play(kind, position, &camera);
                 far.play(kind, position, &camera);

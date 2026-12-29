@@ -27,6 +27,7 @@ impl LiveSound {
         platform: &Platform,
         sounds: &str,
         volumes: Volumes,
+        for_headphones: bool,
         buffer_frames: Option<u32>,
     ) -> Result<Self, Envelope> {
         let bank = read_sounds(sounds)?;
@@ -34,7 +35,12 @@ impl LiveSound {
             .speakers(buffer_frames)
             .and_then(|speakers| Speaking::start(speakers, bank, volumes));
         Ok(match started {
-            Ok(speaking) => Self::Playing(Box::new(speaking)),
+            Ok(mut speaking) => {
+                if for_headphones {
+                    speaking.mixer.use_headphones();
+                }
+                Self::Playing(Box::new(speaking))
+            }
             Err(error) => Self::Silent { reason: Some(error.to_string()) },
         })
     }
