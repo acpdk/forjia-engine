@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use forja_pieces::Piece;
 use forja_schema::{
-    Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
-    Projection, Shape, Sky, Sprite, Sun, Text, Water,
+    Actor, Camera, Cloth, Coat, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
+    NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, TileChanges, Water, Wind,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -25,12 +25,16 @@ pub struct Frame {
     pub look: Option<Look>,
     /// Everything to draw as a shape.
     pub items: Vec<Item>,
+    /// Everything to draw as a shape with a material of the game.
+    pub coats: Vec<PlacedCoat>,
     /// Everything to draw as a model.
     pub models: Vec<PlacedModel>,
     /// Everything to draw as a piece of something that broke.
     pub pieces: Vec<PlacedPiece>,
     /// Everything to draw as a sprite.
     pub sprites: Vec<PlacedSprite>,
+    /// Everything to draw as a puppet.
+    pub puppets: Vec<PlacedPuppet>,
     /// Every tile map to draw.
     pub maps: Vec<PlacedMap>,
     /// Every light besides the sun.
@@ -40,8 +44,12 @@ pub struct Frame {
     pub rooms: Vec<Item>,
     /// All the water to draw.
     pub waters: Vec<PlacedWater>,
+    /// The rings on the water, from what moves in it.
+    pub ripples: Vec<PlacedRipple>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
+    /// The air that moves, for the particles that follow it.
+    pub wind: Option<Wind>,
     /// The smoke that fills rooms.
     pub smokes: Vec<PlacedSmoke>,
     /// The holes in it. Only the last [`MAX_PICTURE_HOLES`] are seen.
@@ -60,6 +68,15 @@ pub struct Frame {
     pub tick_seconds: f32,
 }
 
+/// A shape with a material of the game.
+#[derive(Clone, Debug)]
+pub struct PlacedCoat {
+    /// Its material. When it was not loaded the item is drawn.
+    pub coat: Coat,
+    /// Its shape, its place and the colour that the material reads.
+    pub item: Item,
+}
+
 /// A sprite to draw, as wide and high as an item.
 #[derive(Clone, Debug)]
 pub struct PlacedSprite {
@@ -67,6 +84,24 @@ pub struct PlacedSprite {
     pub sprite: Sprite,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
+    /// Whether it stops the light of the lamps with `flat_shadows`.
+    pub blocks_light: bool,
+}
+
+/// A drawn character with bones, as high as an item and standing at its bottom.
+#[derive(Clone, Debug)]
+pub struct PlacedPuppet {
+    /// Its name when it was loaded and to where it looks. Without a puppet of that name the item is
+    /// drawn.
+    pub actor: Actor,
+    /// What it plays. Without it, or when the puppet has no animation of that name, it is at rest.
+    pub animation: Option<ModelAnimation>,
+    /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
 }
 
 /// A tile map to draw, as wide and high as an item.
@@ -74,8 +109,14 @@ pub struct PlacedSprite {
 pub struct PlacedMap {
     /// Its name when it was loaded. Without a map of that name the item is drawn.
     pub map: String,
+    /// Its tiles that are not the ones of the scene.
+    pub changes: TileChanges,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
+    /// Whether its tiles stop the light of the lamps with `flat_shadows`.
+    pub blocks_light: bool,
 }
 
 /// Water that fills an item up to its top.
@@ -85,6 +126,19 @@ pub struct PlacedWater {
     pub water: Water,
     /// Its box, and its colour where it is deep.
     pub item: Item,
+}
+
+/// A ring that spreads over the water around the place where something moved it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedRipple {
+    /// Its middle, at the surface of the water, in metres.
+    pub position: [f32; 3],
+    /// Radius of what made it, in metres.
+    pub radius: f32,
+    /// How high it was at the start, in metres.
+    pub height: f32,
+    /// Seconds since then.
+    pub age: f32,
 }
 
 /// A light, in the middle of an item.
@@ -103,6 +157,8 @@ pub struct PlacedLabel {
     pub label: Label,
     /// What has them. Its shape and colour say nothing here.
     pub item: Item,
+    /// Higher layers go over lower ones. Things that are not mixed with what is behind are in 0.
+    pub layer: i32,
 }
 
 /// Particles to draw, born in the box of an item.
@@ -112,6 +168,8 @@ pub struct PlacedEffect {
     pub emitter: Emitter,
     /// Where they come from. White leaves their colours as they are.
     pub item: Item,
+    /// Higher layers go over lower ones. Things that are not mixed with what is behind are in 0.
+    pub layer: i32,
     /// Makes the same effect look different in each place.
     pub seed: u64,
     /// Where the item was, oldest first, for particles that stay behind. It went straight from
@@ -217,6 +275,9 @@ pub struct PlacedModel {
     pub animation: Option<ModelAnimation>,
     /// How much of each of its shapes is seen, from 0 to 1, whatever the animation says.
     pub expression: BTreeMap<String, f32>,
+    /// The material of the game that changes how it looks. Without one of that name it looks as its
+    /// file says.
+    pub coat: Option<Coat>,
     /// Where it goes. White leaves the colours of the model as they are.
     pub item: Item,
 }
@@ -270,14 +331,18 @@ impl Frame {
             fog: None,
             look: None,
             items: Vec::new(),
+            coats: Vec::new(),
             models: Vec::new(),
             pieces: Vec::new(),
             sprites: Vec::new(),
+            puppets: Vec::new(),
             maps: Vec::new(),
             lamps: Vec::new(),
             rooms: Vec::new(),
             waters: Vec::new(),
+            ripples: Vec::new(),
             effects: Vec::new(),
+            wind: None,
             smokes: Vec::new(),
             smoke_holes: Vec::new(),
             cloths: Vec::new(),
@@ -299,6 +364,7 @@ impl Frame {
             .items
             .iter()
             .copied()
+            .chain(self.coats.iter().map(|it| it.item))
             .chain(self.boxes_of_pieces())
             .chain(models)
             .chain(sprites)
@@ -382,5 +448,6 @@ pub(crate) fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
 }
 
 pub(crate) fn to_bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+    // Its size is known before, so it never grows.
+    values.iter().map(|value| value.to_le_bytes()).collect::<Vec<_>>().into_flattened()
 }

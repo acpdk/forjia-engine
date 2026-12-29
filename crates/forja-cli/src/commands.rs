@@ -7,8 +7,11 @@ use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::colors::describe_picture;
 use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_inputs, read_promises, read_sounds};
+use crate::flat::lost_shadows;
 use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
@@ -24,11 +27,12 @@ use crate::page_capture::capture;
 use {
     crate::bot::{BotOptions, bot},
     crate::files::{check_output_path, write_png},
+    crate::judge::{JudgeOptions, judge},
     crate::listen::listen,
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
     crate::pretend::measure_presses,
-    crate::report::{frame_of, render_failure},
+    crate::report::{describe_effects, frame_of, render_failure},
     crate::save::save,
     forja_render::Renderer,
     std::panic::{AssertUnwindSafe, catch_unwind},
@@ -92,6 +96,10 @@ enum Command {
         #[arg(long)]
         bindings: Option<String>,
     },
+    /// Compute slowly the right light of a tick, and tell which things the picture of the engine shows
+    /// wrong, how much and because of which light
+    #[cfg(not(target_arch = "wasm32"))]
+    Judge(JudgeOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
@@ -127,6 +135,9 @@ enum Command {
         /// File to write, ending in .wav; replaced when it exists
         #[arg(long)]
         out: PathBuf,
+        /// Each sound comes from its side as around a head; only for headphones
+        #[arg(long)]
+        headphones: bool,
     },
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
@@ -196,6 +207,8 @@ impl Cli {
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
+            Command::Judge(options) => judge(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
                 match (tick, screen) {
@@ -205,7 +218,9 @@ impl Cli {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
+            Command::Listen { files, sounds, out, headphones } => {
+                listen(game, &files, &sounds, &out, headphones)
+            }
             Command::Play(options) => live(game, &options).await,
             #[cfg(not(target_arch = "wasm32"))]
             Command::Devices { watch } => watch_devices(watch).await,
@@ -297,10 +312,11 @@ fn check<G: Game>(
     let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
         "levels": levels.names().collect::<Vec<_>>() });
     let envelope = Envelope::success("No mistakes found", data);
-    let uneven = levels.scenes().flat_map(|(file, scene)| {
-        uneven_images(scene).into_iter().map(move |warning| format!("{file}: {warning}"))
+    let warnings = levels.scenes().flat_map(|(file, scene)| {
+        let warnings = uneven_images(scene).into_iter().chain(lost_shadows(scene));
+        warnings.map(move |warning| format!("{file}: {warning}"))
     });
-    Ok(uneven.fold(envelope, Envelope::with_warning))
+    Ok(warnings.fold(envelope, Envelope::with_warning))
 }
 
 fn play<G: Game>(
@@ -383,11 +399,15 @@ fn capture<G: Game>(
     let frame = frame_of::<G>(replay.world());
     let image = renderer.render_with(&frame, &marks, width, height).map_err(render_failure)?;
     write_png(out, &image)?;
+    let shown = renderer.count_particles(&frame, width, height);
+    let (effects, unknown) = describe_effects(replay.world(), &shown);
     let data = json!({
         "file": out.display().to_string(), "tick": reached, "width": width, "height": height,
-        "adapter": renderer.adapter_name(),
+        "adapter": renderer.adapter_name(), "light": describe_picture(&image),
+        "effects": effects,
     });
     let envelope = Envelope::success(format!("Saved the picture of tick {reached}"), data);
+    let envelope = unknown.into_iter().fold(envelope, Envelope::with_warning);
     Ok(warn_of_early_end(envelope, reached, tick))
 }
 
@@ -528,6 +548,27 @@ pub(crate) mod tests {
         fn status(&self, _: &World<()>) -> Status {
             Status::Playing
         }
+    }
+
+    #[test]
+    fn capture_says_how_many_particles_each_entity_shows() {
+        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 4}},
+            "effects": {"fire": {"count": 30, "life": 1, "size": [0.5, 0.5], "begun": true,
+                                 "color": [[1, 1, 1], [1, 1, 1]]}},
+            "entities": [{"id": "hero", "position": [0, 0, 0], "size": [1, 1, 1], "color": [1, 1, 1],
+                          "emitter": {"effect": "fire"}}]}"#;
+        let options = ["capture", "--width", "32", "--height", "32", "--tick", "0"];
+        let answer = answer(&Jumper, scene, &[], &options);
+        let effect = &answer.json["data"]["effects"][0];
+        assert_eq!((&effect["entity"], &effect["effect"]), (&json!("hero"), &json!("fire")));
+        assert!(effect["particles"].as_u64() > Some(20), "{}", answer.json);
+        assert!(
+            effect["covers"].as_f64().is_some_and(|it| it > 0.1 && it < 1.0),
+            "{}",
+            answer.json
+        );
     }
 
     #[test]
@@ -720,7 +761,7 @@ pub(crate) mod tests {
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         let on_card = &of["milliseconds_on_card"];
         assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 18, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 20, "{answer}");
     }
 
     #[test]

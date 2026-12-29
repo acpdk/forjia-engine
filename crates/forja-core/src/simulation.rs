@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene, SoundLoop};
+use forja_schema::{
+    Controls, Diagnostic, Forces, InputFrame, InputLog, MusicTrack, Scene, SoundLoop,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +41,11 @@ pub trait Game {
     /// Advances the game by one tick with what the player does in it. Then the physics of the
     /// scene, if it has any, move the entities with the velocity the rules left them.
     fn step(&self, world: &mut World<Self::State>, input: &Input<Self>);
+    /// What the rules do as soon as the physics have moved everything, still in the same tick. Report
+    /// here what hit something: [`Self::step`] only finds out one tick later, and so would the sound.
+    /// A velocity given here moves things in the next tick. It is not called while a menu is open, nor
+    /// for what already touches when a level starts.
+    fn after_physics(&self, _world: &mut World<Self::State>) {}
     /// Prepares a level that the rules entered with [`World::enter`], before anything moves in it.
     /// `world` already is the new one, with the state that the game had. `before` are the entities
     /// of the one left, such as a player whose health goes on. What touches is found afterwards, so
@@ -60,6 +67,11 @@ pub trait Game {
     /// moment use `World::emit`.
     fn sound_loops(&self, _world: &World<Self::State>) -> Vec<SoundLoop> {
         Vec::new()
+    }
+    /// Every track of music that plays now, with its volume. It is also asked in a menu and once the
+    /// game has ended. The one in `music` of the sounds file unless the game says otherwise.
+    fn music(&self, _world: &World<Self::State>) -> Vec<MusicTrack<'static>> {
+        vec![MusicTrack::default()]
     }
 
     /// Whether the game goes on.
@@ -193,6 +205,11 @@ impl<'a, G: Game> Simulation<'a, G> {
         }
     }
 
+    /// The tracks of music that play now, also in a menu and once the game has ended.
+    pub fn music(&self) -> Vec<MusicTrack<'static>> {
+        self.game.music(&self.world)
+    }
+
     /// Plays one tick. Returns false, and changes nothing, once the game has ended.
     pub fn step(&mut self, input: &Input<G>) -> bool {
         let goes_on = self.status() == Status::Playing;
@@ -200,8 +217,12 @@ impl<'a, G: Game> Simulation<'a, G> {
             self.step_menu(input);
         } else if goes_on {
             self.step_rules(input);
+            if self.world.entering.is_none() {
+                self.world.advance(G::TICK_SECONDS);
+                self.game.after_physics(&mut self.world);
+            }
             match self.world.entering.take() {
-                None => self.world.advance(G::TICK_SECONDS),
+                None => self.world.end_tick(G::TICK_SECONDS),
                 Some(level) => self.enter(level),
             }
             self.world.menu.end_tick();
@@ -288,6 +309,11 @@ impl<'a, G: Game> Replay<'a, G> {
     /// The sounds that last and are heard now; none in a menu or once the game has ended.
     pub fn sound_loops(&self) -> Vec<SoundLoop> {
         self.simulation.sound_loops()
+    }
+
+    /// The tracks of music that play now, also in a menu and once the game has ended.
+    pub fn music(&self) -> Vec<MusicTrack<'static>> {
+        self.simulation.music()
     }
 
     /// Plays one tick. Returns false, and changes nothing, once the game or the log has ended.
@@ -412,14 +438,17 @@ mod tests {
             camera,
             models: Default::default(),
             pixels: None,
+            screen: None,
             sun: None,
             sky: None,
             fog: None,
             wind: None,
             look: None,
             other_looks: Vec::new(),
+            materials: Default::default(),
             sheets: Default::default(),
             maps: Default::default(),
+            puppets: Default::default(),
             effects: Default::default(),
             fonts: Default::default(),
             texts: Default::default(),

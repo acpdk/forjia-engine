@@ -1,14 +1,17 @@
 use std::cell::{OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use forja_schema::{Camera, Look};
+use forja_schema::{Camera, Look, Screen};
 use glam::Mat4;
 
+use crate::adapt::Adapt;
 use crate::cloths::{self, Cloths};
+use crate::coats::{self, Coats};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
 use crate::finish::{self, Finish, create_step};
+use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
@@ -21,9 +24,11 @@ use crate::letters::Letters;
 use crate::mirrors::{Mirrors, Surfaces};
 use crate::mistakes::Watch;
 use crate::models::Models;
+use crate::order::{Order, Part};
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
+use crate::puppets::{self, Puppets};
 use crate::reflections::{self, Reflections};
 use crate::shadows::{self, ShadowMap};
 use crate::sight::Sight;
@@ -31,6 +36,7 @@ use crate::sky::SkyPainter;
 use crate::slots::{KeptLamps, Slots};
 use crate::smoke::{self, SmokePainter};
 use crate::sprites::Sprites;
+use crate::squeeze;
 use crate::stages::{self, Stages};
 use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
@@ -43,6 +49,8 @@ use crate::world::{Around, World};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Lowest picture where large particles may have a quarter of the pixels. In a lower one that is too few.
+const COARSE_FROM: u32 = 64;
 /// `screen.rs` also reads the bytes of a picture as they are.
 const PICTURE_VIEWS: [wgpu::TextureFormat; 1] = [wgpu::TextureFormat::Rgba8Unorm];
 
@@ -72,17 +80,21 @@ pub(crate) struct Painter {
     /// Made when a scene first asks for its light.
     world: OnceCell<World>,
     items: Items,
+    coats: Coats,
     models: Models,
     cloths: Cloths,
     hairs: Hairs,
     /// Made when a scene first asks for it, because it takes a while.
     pub(crate) cull: OnceCell<Cull>,
     sprites: Sprites,
+    flat_shadows: FlatShadows,
+    puppets: Puppets,
     particles: Particles,
     smoke: SmokePainter,
     /// Made when a scene first asks for them.
     pub(crate) contact: OnceCell<Contact>,
     pub(crate) ink: OnceCell<Ink>,
+    adapt: Adapt,
     finish: Finish,
     pub(crate) letters: Letters,
     labels: Labels,
@@ -105,11 +117,15 @@ pub(crate) struct Painter {
     mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
+    /// The shapes that the picture may have.
+    shapes: Option<Screen>,
     /// Those that the next picture prepares.
     looks: RefCell<Vec<Look>>,
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
     pub(crate) most_resolution: f32,
     palette: Option<Palette>,
+    /// The light of the last picture before it had colours, only while `Some` waits for it.
+    pub(crate) wanted_light: RefCell<Option<Option<wgpu::Texture>>>,
     /// Only while a picture is measured.
     pub(crate) stages: RefCell<Option<Stages>>,
 }
@@ -123,10 +139,12 @@ struct Maps<'a> {
 /// Everything of one picture, ready to draw.
 struct Things<'a> {
     items: items::Prepared,
+    coats: coats::Prepared<'a>,
     models: models::Prepared<'a>,
     cloths: cloths::Prepared,
     hairs: hairs::Prepared,
     sprites: sprites::Prepared<'a>,
+    puppets: puppets::Prepared<'a>,
     labels: labels::Prepared,
     particles: particles::Prepared,
     smoke: smoke::Prepared,
@@ -136,10 +154,24 @@ impl Things<'_> {
     /// Whether something is not where it was in the last picture.
     fn have_moved(&self) -> bool {
         self.items.moves.is_some()
+            || self.coats.have_moved()
             || self.models.moves.is_some()
             || self.sprites.moves.is_some()
+            || self.puppets.have_moved()
             || self.cloths.have_moved()
             || self.hairs.have_moved()
+    }
+
+    /// When everything that is mixed with what is behind it is drawn.
+    fn order(&self, sight: &Sight) -> Order {
+        let is_seen = |index| self.sprites.is_seen(index, sight);
+        Order::new(
+            &self.sprites.turns,
+            is_seen,
+            &self.puppets.turns,
+            &self.labels.turns,
+            &self.particles.turns,
+        )
     }
 
     /// How much work is all that is still in a map.
@@ -155,7 +187,9 @@ impl Things<'_> {
         let mut hasher = DefaultHasher::new();
         matrix.to_cols_array().map(f32::to_bits).hash(&mut hasher);
         self.items.things.mark(&sight, &mut hasher);
+        self.coats.things().for_each(|it| it.mark(&sight, &mut hasher));
         self.sprites.things.mark(&sight, &mut hasher);
+        self.puppets.things.mark(&sight, &mut hasher);
         self.models.mark(&sight, &mut hasher);
         self.cloths.things.mark(&sight, &mut hasher);
         self.hairs.things.mark(&sight, &mut hasher);
@@ -197,11 +231,7 @@ impl Painter {
     ) -> Result<Self, RenderError> {
         // A software one has no memory of its own to save, and reads them slower.
         let is_software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-        let optional = if is_software {
-            wgpu::Features::empty()
-        } else {
-            wgpu::Features::TEXTURE_COMPRESSION_BC
-        };
+        let optional = if is_software { wgpu::Features::empty() } else { squeeze::FEATURES };
         let clock = if may_measure { stages::FEATURES } else { wgpu::Features::empty() };
         let descriptor = wgpu::DeviceDescriptor {
             required_features: adapter.features() & (optional | clock),
@@ -215,11 +245,14 @@ impl Painter {
         let views = Views::new(&device);
         let sky = SkyPainter::new(&device, &views);
         let items = Items::new(&device, &views);
+        let coats = Coats::new(&device, &views);
         let models = Models::new(&device, &views);
         let cloths = Cloths::new(&device, &views);
         let hairs = Hairs::new(&device, &views);
         let sprites = Sprites::new(&device, &queue, &views);
+        let puppets = Puppets::default();
         let particles = Particles::new(&device, &views);
+        let adapt = Adapt::new(&device);
         let finish = Finish::new(&device);
         let labels = Labels::new(&device, &views);
         let texts = Texts::new(&device, COLOR);
@@ -235,15 +268,19 @@ impl Painter {
             water: OnceCell::new(),
             world: OnceCell::new(),
             items,
+            coats,
             models,
             cloths,
             hairs,
             cull: OnceCell::new(),
             sprites,
+            flat_shadows: FlatShadows::default(),
+            puppets,
             particles,
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
             ink: OnceCell::new(),
+            adapt,
             finish,
             letters: Letters::default(),
             labels,
@@ -260,9 +297,11 @@ impl Painter {
             steady,
             mirrors: OnceCell::new(),
             small_size: None,
+            shapes: None,
             looks: RefCell::default(),
             most_resolution: 1.0,
             palette: None,
+            wanted_light: RefCell::default(),
             stages: RefCell::default(),
         })
     }
@@ -272,16 +311,20 @@ impl Painter {
         let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
-        self.steady.forget();
+        self.forget_last();
+        self.coats.load(&self.device, art);
         let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
-        self.particles.load(&self.device, &self.queue, art);
+        self.flat_shadows.load(art);
+        self.puppets.load(&self.device, (&self.views, &self.sprites), art);
+        self.particles.load(&self.device, &self.queue, (art, &self.views));
         self.letters.load(&art.fonts);
         if !art.fonts.is_empty() {
             self.labels.get_ready();
         }
         self.looks.replace(art.looks.clone());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
+        self.shapes.clone_from(&art.screen);
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
         // Both end, the last one that started first.
@@ -311,6 +354,12 @@ impl Painter {
         self.slots.forget();
     }
 
+    /// The next picture has nothing of those before.
+    fn forget_last(&self) {
+        self.steady.forget();
+        self.adapt.forget();
+    }
+
     /// The result of a picture, or the mistake in `watch`. After either error nobody knows what is
     /// in what is kept.
     pub(crate) fn end<T>(
@@ -321,9 +370,14 @@ impl Painter {
         let result = watch.end().and(result);
         if result.is_err() {
             self.forget_all();
-            self.steady.forget();
+            self.forget_last();
         }
         result
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn count_particles(&self, frame: &Frame, aspect: f32) -> Vec<Option<(usize, f32)>> {
+        self.particles.count(frame, aspect)
     }
 
     /// Refuses a picture that would take too long.
@@ -346,7 +400,8 @@ impl Painter {
 
     /// The picture to draw for a window or file of `size`.
     pub(crate) fn picture_size(&self, size: (u32, u32)) -> (u32, u32) {
-        self.small_size.unwrap_or(size)
+        let fitted = self.shapes.as_ref().map_or(size, |shapes| shapes.fit(size));
+        self.small_size.unwrap_or(fitted)
     }
 
     /// With `is_alone` the picture has nothing of those before.
@@ -391,7 +446,7 @@ impl Painter {
             let frame = Frame { look: Some(look), ..frame.clone() };
             self.draw_things(encoder, &frame, &hidden, true);
         }
-        self.steady.forget();
+        self.forget_last();
     }
 
     fn draw_texts(
@@ -419,6 +474,9 @@ impl Painter {
         );
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let light = self.create_texture(LIGHT, usage, &[], width, height);
+        if let Some(wanted) = self.wanted_light.borrow_mut().as_mut() {
+            *wanted = Some(light.clone());
+        }
         let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
@@ -431,15 +489,24 @@ impl Painter {
         let past = past.as_ref();
         // What was not loaded is drawn as a shape, to make the mistake visible.
         let shapes = frame.items.iter().copied().chain(self.models.missing(frame));
-        let shapes: Vec<Item> = shapes.chain(self.sprites.missing(frame)).collect();
+        let shapes = shapes.chain(self.sprites.missing(frame));
+        let shapes: Vec<Item> =
+            shapes.chain(self.puppets.missing(frame)).chain(self.coats.missing(frame)).collect();
         let new_cull = || Cull::new(&self.device, &self.views, self.models.materials());
         let skips_hidden = frame.look.as_ref().is_some_and(|look| look.skip_hidden);
         let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
         let aspect = width as f32 / height as f32;
         let matrix = view_projection(&camera, aspect);
         let broken = self.models.broken_in(&self.device, &self.queue, frame);
+        let sprites = self.sprites.prepare((&self.device, &self.queue), frame, grid.as_ref(), past);
+        let puppets =
+            self.puppets.prepare(&self.device, (frame, &self.sprites), grid.as_ref(), past);
+        // Drawings in the layer of the particles go between them, one by one.
+        let are_mixed = sprites.turns.iter().chain(&puppets.turns).any(|it| it.layer == 0);
+        let may_be_coarse = self.small_size.is_none() && height >= COARSE_FROM && !are_mixed;
         let mut things = Things {
             items: Items::prepare(&self.device, &shapes, past),
+            coats: self.coats.prepare(&self.device, frame, past),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
                 self.models.carry(frame, cloth.on.as_ref())
@@ -451,18 +518,26 @@ impl Painter {
                 (&Sight::new(matrix, height), is_steady),
                 |hair| self.models.carry(frame, hair.on.as_ref()),
             ),
-            sprites: self.sprites.prepare(&self.device, frame, grid.as_ref(), past),
+            sprites,
+            puppets,
             labels: self.labels.prepare(
                 &self.device,
                 &self.letters,
                 frame,
                 (&camera, grid.as_ref(), self.small_size.is_some()),
             ),
-            particles: self.particles.prepare(&self.device, frame),
+            particles: self.particles.prepare(
+                &self.device,
+                frame,
+                may_be_coarse.then_some((matrix, aspect)),
+            ),
             smoke: self.smoke.prepare(&self.device, &self.queue, frame),
         };
         self.find_still(frame, &mut things);
-        let boxes = frame.sun.shadows.then(|| frame.boxes(self.models.boxes(frame)));
+        let boxes = frame
+            .sun
+            .shadows
+            .then(|| frame.boxes(self.models.boxes(frame).chain(things.puppets.boxes())));
         let maps_of = |camera: &Camera, aspect| {
             boxes.as_ref().and_then(|boxes| shadows::maps_of(&frame.sun, camera, aspect, boxes))
         };
@@ -479,11 +554,16 @@ impl Painter {
         if !is_many {
             self.slots.forget();
         }
+        let flat = if Stage::of_picture(frame) == Stage::Flat {
+            self.flat_shadows.update((&self.device, &self.queue), frame, grid.as_ref())
+        } else {
+            FlatMaps::default()
+        };
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         for (index, room) in (0..).zip(&rooms) {
             let map =
                 boxes.as_ref().and_then(|boxes| shadows::map_of_room(&frame.sun, room, boxes));
-            let view = RoomView::new(room, frame, map, many.as_ref());
+            let view = RoomView::new(room, frame, map, (many.as_ref(), &flat));
             self.draw_room(encoder, frame, &things, (index, room, view));
             self.end_stage(encoder, "rooms");
         }
@@ -504,7 +584,8 @@ impl Painter {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let has_grid = grid.is_some();
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
-            let eye = Eye { camera: &camera, size, has_grid, resolution, shift, last, many };
+            let eye =
+                Eye { camera: &camera, size, has_grid, resolution, shift, last, many, flat: &flat };
             let (depth, moves) = self.draw_seen(
                 encoder,
                 frame,
@@ -523,14 +604,22 @@ impl Painter {
         }
         if is_steady {
             let soft = things.cloths.points.into_iter().chain(things.hairs.points);
+            let soft = soft.chain(things.puppets.points);
             self.steady.remember(Past::new(frame, things.models.poses, soft, matrix));
         }
         self.models.keep_broken(broken);
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
+        if is_alone {
+            self.adapt.forget();
+        }
+        let exposure = self.adapt.follow(&self.device, encoder, frame, light.0);
+        if exposure.is_some() {
+            self.end_stage(encoder, "auto exposure");
+        }
         self.finish.apply(
             &self.device,
             encoder,
-            frame.look.as_ref(),
+            (frame.look.as_ref(), exposure.as_ref()),
             (light.0, light.1, picture),
             (self.small_size.is_some(), is_steady),
         );
@@ -548,7 +637,8 @@ impl Painter {
             return None;
         }
         let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
-        let shapes = shapes.iter().copied().chain(frame.boxes_of_pieces());
+        let coats = frame.coats.iter().map(|it| it.item);
+        let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
         let shapes = shapes.map(|item| Thing::of_shape(&item));
         let things = shapes.chain(self.models.things(frame)).collect();
         let things = (things, self.models.fields(&self.device));
@@ -635,8 +725,20 @@ impl Painter {
             || !things.particles.is_empty()
             || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
-        let mut pass =
-            self.draw_lit(encoder, frame, things, targets, lit, (keeps_depth, Some(from)));
+        let mut coarse = None;
+        let order = things.order(&sight);
+        // What is out of layer 0 goes behind or over everything, so no depth hides it.
+        let is_layered = !order.behind.is_empty() || !order.front.is_empty();
+        let no_depth = is_layered.then(|| self.draw_no_depth(encoder, eye_size));
+        let stage = Stage::of_picture(frame);
+        let is_begun = !order.behind.is_empty();
+        if let Some(no_depth) = no_depth.as_ref().filter(|_| is_begun) {
+            let mut pass =
+                self.begin_picture(encoder, frame, (targets.0, no_depth, &views.picture));
+            self.draw_parts(&mut pass, stage, things, (&order.behind, no_depth), None);
+        }
+        let extras = (keeps_depth, Some(from), is_begun);
+        let mut pass = self.draw_lit(encoder, frame, things, targets, lit, extras);
         if goes_on {
             drop(pass);
             self.end_stage(encoder, "things");
@@ -660,24 +762,89 @@ impl Painter {
                 ink.draw(&self.device, encoder, &views.picture, (&depth, light));
                 self.end_stage(encoder, "drawn lines");
             }
+            let whole = (&depth, eye_size);
+            coarse = self.particles.draw_coarse(
+                &self.device,
+                encoder,
+                (&views.picture, stage),
+                &things.particles,
+                whole,
+            );
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
-        let stage = Stage::of_picture(frame);
-        let (labels, particles) = (&things.labels, &things.particles);
-        let [far_labels, near_labels] = labels.around_smoke();
-        let [far_particles, near_particles] = particles.around_smoke();
-        self.labels.draw(&mut pass, stage, (labels, far_labels));
-        self.particles.draw(&self.device, &mut pass, (particles, far_particles), &depth);
-        self.smoke.draw(&self.device, &mut pass, &things.smoke, &depth);
-        self.labels.draw(&mut pass, stage, (labels, near_labels));
-        self.particles.draw(&self.device, &mut pass, (particles, near_particles), &depth);
+        let among = (order.among.as_slice(), &depth);
+        self.draw_parts(&mut pass, stage, things, among, coarse.as_ref());
+        if let Some(no_depth) = no_depth.as_ref().filter(|_| !order.front.is_empty()) {
+            drop(pass);
+            pass = begin_again(encoder, light, no_depth);
+            pass.set_bind_group(0, &views.picture, &[]);
+            self.draw_parts(&mut pass, stage, things, (&order.front, no_depth), None);
+        }
         drop(pass);
         // Without what goes over the others, the same pass draws both.
         self.end_stage(encoder, if goes_on { "smoke, particles and labels" } else { "things" });
         let moves =
             things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
         (depth, moves)
+    }
+
+    /// Draws what is mixed with what is behind, in its order. `depth` is that of the pass.
+    fn draw_parts(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        things: &Things<'_>,
+        (parts, depth): (&[Part], &wgpu::TextureView),
+        coarse: Option<&particles::Drawn>,
+    ) {
+        for part in parts {
+            match part {
+                Part::Images(some) => {
+                    self.sprites.draw_painted(pass, stage, (&things.sprites, some.clone()));
+                }
+                Part::Puppets(some) => {
+                    let some = (&things.puppets, some.clone());
+                    self.puppets.draw_painted(pass, stage, some, &self.sprites);
+                }
+                Part::Labels(some) => self.labels.draw(pass, stage, (&things.labels, some.clone())),
+                Part::Particles(some) => {
+                    let some = (&things.particles, some.clone());
+                    self.particles.draw_part(&self.device, (pass, stage), some, depth, coarse);
+                }
+                Part::Smoke => self.smoke.draw(&self.device, pass, &things.smoke, depth),
+            }
+        }
+    }
+
+    /// The depth of a picture with nothing in it.
+    fn draw_no_depth(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        (width, height): (u32, u32),
+    ) -> wgpu::TextureView {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth = self.create_texture(DEPTH, usage, &[], width, height);
+        let depth = depth.create_view(&Default::default());
+        drop(begin_maps(encoder, &depth, wgpu::LoadOp::Clear(1.0)));
+        depth
+    }
+
+    /// Draws the background, before what goes behind everything.
+    fn begin_picture<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        frame: &Frame,
+        (light, no_depth, view): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::BindGroup),
+    ) -> wgpu::RenderPass<'a> {
+        let [r, g, b] = frame.background.map(f64::from);
+        let load = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
+        let mut pass = begin_over(encoder, light, no_depth, load);
+        pass.set_bind_group(0, view, &[]);
+        if has_sky(frame, false) {
+            self.sky.draw(&mut pass, false);
+        }
+        pass
     }
 
     /// Writes how each pixel shines. `depth` has everything.
@@ -712,6 +879,7 @@ impl Painter {
             ..Default::default()
         });
         pass.set_bind_group(0, view, &[]);
+        things.coats.draw(&mut pass, Stage::Shiny, sight);
         self.models.draw(&mut pass, Stage::Shiny, &things.models, sight, false);
         self.draw_chosen(&mut pass, Stage::Shiny, things, sight);
         drop(pass);
@@ -757,7 +925,7 @@ impl Painter {
 
     /// Draws everything but letters and particles with its light, on the sky. With a second target, as the
     /// middle of a room sees it. With `keeps_depth` the depth can be read later. With an `eye` the
-    /// graphics card may choose what to draw.
+    /// graphics card may choose what to draw. With `is_begun` the light has already what is behind.
     fn draw_lit(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -765,23 +933,21 @@ impl Painter {
         things: &Things<'_>,
         (light, share, depth): (&wgpu::TextureView, Option<&wgpu::TextureView>, &wgpu::TextureView),
         (view, sight): (&wgpu::BindGroup, &Sight),
-        (keeps_depth, eye): (bool, Option<cull::Eye<'_>>),
+        (keeps_depth, eye, is_begun): (bool, Option<cull::Eye<'_>>, bool),
     ) -> wgpu::RenderPass<'static> {
         let [r, g, b] = frame.background.map(f64::from);
-        let target = |view, color| {
+        let target = |view, load| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(color),
-                    store: wgpu::StoreOp::Store,
-                },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })
         };
         let chosen = self.choose(encoder, things, eye);
-        let mut targets = vec![target(light, wgpu::Color { r, g, b, a: 1.0 })];
-        targets.extend(share.map(|share| target(share, wgpu::Color::BLACK)));
+        let behind = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
+        let mut targets = vec![target(light, if is_begun { wgpu::LoadOp::Load } else { behind })];
+        targets.extend(share.map(|share| target(share, wgpu::LoadOp::Clear(wgpu::Color::BLACK))));
         let is_room = share.is_some();
         let store = if keeps_depth || chosen.is_some() {
             wgpu::StoreOp::Store
@@ -801,8 +967,7 @@ impl Painter {
             })
             .forget_lifetime();
         pass.set_bind_group(0, view, &[]);
-        let is_covered = !is_room && frame.fog.as_ref().is_some_and(|fog| fog.lit);
-        if frame.sky.is_some() || is_covered {
+        if !is_begun && has_sky(frame, is_room) {
             self.sky.draw(&mut pass, is_room);
         }
         let stage = if is_room { Stage::Room } else { Stage::of_picture(frame) };
@@ -901,7 +1066,7 @@ impl Painter {
             let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
             let mut pass =
-                self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None));
+                self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None, false));
             self.labels.draw(&mut pass, Stage::Room, (&things.labels, things.labels.all()));
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.
@@ -915,7 +1080,7 @@ impl Painter {
                 let mut pass = begin_again(encoder, &light, &depth);
                 pass.set_bind_group(0, view, &[]);
                 let all = (&things.particles, things.particles.all());
-                self.particles.draw(&self.device, &mut pass, all, &depth);
+                self.particles.draw(&self.device, (&mut pass, Stage::Room), all, &depth);
             }
         }
         reflections.join(&self.device, encoder, index);
@@ -1125,7 +1290,9 @@ impl Painter {
         if sight.is_only_still() {
             return;
         }
+        things.coats.draw(pass, stage, sight);
         self.sprites.draw(pass, stage, &things.sprites);
+        self.puppets.draw(pass, stage, &things.puppets, (&self.sprites, sight));
         self.cloths.draw(pass, stage, &things.cloths, sight);
         self.hairs.draw(pass, stage, &things.hairs, sight);
     }
@@ -1163,6 +1330,12 @@ struct Chosen<'a> {
     cull: &'a Cull,
     seen: cull::Seen<'a>,
     eye: cull::Eye<'a>,
+}
+
+/// Whether something is seen behind all things, besides one colour.
+fn has_sky(frame: &Frame, is_room: bool) -> bool {
+    let is_covered = !is_room && frame.fog.as_ref().is_some_and(|fog| fog.lit);
+    frame.sky.is_some() || is_covered
 }
 
 /// Goes on drawing over what `light` and `depth` have. The pass has to end before anything else is
@@ -1211,13 +1384,22 @@ fn begin_again<'a>(
     light: &wgpu::TextureView,
     depth: &wgpu::TextureView,
 ) -> wgpu::RenderPass<'a> {
+    begin_over(encoder, light, depth, wgpu::LoadOp::Load)
+}
+
+fn begin_over<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    light: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("particles"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: light,
             depth_slice: None,
             resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth,

@@ -28,7 +28,7 @@ fn vertex_at(index: u32) -> Vertex {
     let normal = vec3u(vertices[at + 3], vertices[at + 4], vertices[at + 5]);
     let uv = vec2u(vertices[at + 6], vertices[at + 7]);
     let color = vec4f(unpack2x16unorm(vertices[at + 8]), unpack2x16unorm(vertices[at + 9]));
-    return Vertex(index, bitcast<vec3f>(position), bitcast<vec3f>(normal), bitcast<vec2f>(uv), color);
+    return Vertex(index, 0, bitcast<vec3f>(position), bitcast<vec3f>(normal), bitcast<vec2f>(uv), color);
 }
 
 fn pair_at(instance: u32) -> u32 {

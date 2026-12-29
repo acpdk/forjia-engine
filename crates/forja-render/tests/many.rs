@@ -33,7 +33,7 @@ fn lamps(side: u8, reach: f32, shadows: bool) -> Vec<PlacedLamp> {
         let hues = [[1.0, 0.5, 0.2], [0.3, 0.6, 1.0], [0.6, 1.0, 0.4]];
         let color = hues[usize::from((x + z) % 3)].map(|it: f32| it * light);
         let item = thing([place(x), 2.5, place(z)], [0.0; 3]);
-        PlacedLamp { lamp: Lamp { color, reach, shadows }, item }
+        PlacedLamp { lamp: Lamp { color, reach, shadows, ..Lamp::default() }, item }
     };
     (0..side).flat_map(|x| (0..side).map(move |z| lamp(x, z))).collect()
 }

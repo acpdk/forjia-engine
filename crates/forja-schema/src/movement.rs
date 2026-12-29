@@ -13,11 +13,11 @@ const FADE: u32 = 15;
 /// Most animations that are seen while others replace them.
 const MAX_FADING: usize = 4;
 
-/// The animation that a model plays.
+/// The animation that a model or a puppet plays.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelAnimation {
-    /// Name of the animation in the model. The `check` command lists them.
+    /// Name of the animation in the model or in the puppet. The `check` command lists those of a model.
     pub name: String,
     /// The tick when it starts. Until then it shows its first moment.
     #[serde(default)]
@@ -193,12 +193,12 @@ impl Scene {
                     "Remove `replaced`.",
                 ));
             }
-            if entity.model.is_none() {
+            if entity.model.is_none() && entity.puppet.is_none() {
                 found.push(Diagnostic::new(
                     "animation_without_model",
                     path,
-                    "only a model has this kind of animation",
-                    "Add `model`, or remove `animation`; a sprite has its own inside `sprite`.",
+                    "only a model or a puppet has this kind of animation",
+                    "Add `model` or `puppet`, or remove `animation`; a sprite has its own inside `sprite`.",
                 ));
             }
         }

@@ -131,7 +131,7 @@ fn a_lamp_lights_what_it_does_not_see() {
     let mut frame = frame(Vec3::new(0.0, 2.0, 3.0), Vec3::new(3.0, 1.0, -3.0), closed(0.3));
     // Between the lamp and the wall that is seen.
     frame.items.push(thing(Vec3::new(0.0, 1.5, -2.0), Vec3::new(0.3, 3.0, 4.0), [0.8, 0.2, 0.2]));
-    let lamp = Lamp { color: [20.0; 3], reach: 12.0, shadows: true };
+    let lamp = Lamp { color: [20.0; 3], reach: 12.0, shadows: true, ..Lamp::default() };
     let item = thing(Vec3::new(-2.0, 1.0, -2.5), Vec3::splat(0.1), [1.0; 3]);
     frame.lamps = vec![PlacedLamp { lamp, item }];
     let hidden = color(&draw(&frame), 0.6, 0.6);
@@ -250,6 +250,7 @@ fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     let item = model.items.pop().unwrap();
     model.models = vec![PlacedModel {
         model: "cube".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item,

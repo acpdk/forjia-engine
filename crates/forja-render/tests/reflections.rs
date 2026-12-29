@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedEffect, PlacedLamp, PlacedModel, Renderer};
-use forja_schema::{Camera, Effect, Emitter, Lamp, Projection, Shape, Sky, Sun};
+use forja_schema::{Camera, Effect, Emitter, Lamp, Matter, Projection, Shape, Sky, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 100;
@@ -50,6 +50,14 @@ fn mirror() -> Renderer {
         trail: false,
         image: None,
         spin: [0.0; 2],
+        made_of: Matter::Puffs,
+        wind: 0.0,
+        with: Vec::new(),
+        above: 0.0,
+        within: 1.0,
+        wait: 0.0,
+        grows: false,
+        begun: false,
     };
     let effects = [("spot".to_string(), spot)].into();
     renderer.load(&Art { models, effects, ..Art::default() }).unwrap();
@@ -76,6 +84,7 @@ fn scene(side: Vec3) -> Frame {
         items: vec![thing(on_the_wall, Quat::IDENTITY, size, [1.0, 0.0, 0.0])],
         models: vec![PlacedModel {
             model: "mirror".to_string(),
+            coat: None,
             animation: None,
             expression: BTreeMap::new(),
             item,
@@ -176,7 +185,7 @@ fn the_sky_does_not_light_a_closed_room() {
 fn light_takes_the_colour_of_a_wall_to_what_is_near_it() {
     // It lights the middle of the red wall alone, two metres away from it.
     let item = thing(Vec3::new(-3.0, 0.0, 0.0), Quat::IDENTITY, Vec3::splat(0.1), [1.0; 3]);
-    let lamp = Lamp { color: [9.0; 3], reach: 3.5, shadows: false };
+    let lamp = Lamp { color: [9.0; 3], reach: 3.5, ..Lamp::default() };
     let image =
         Renderer::new().unwrap().render(&closed(vec![PlacedLamp { lamp, item }]), SIDE, SIDE);
     let image = image.unwrap();
@@ -211,6 +220,7 @@ fn a_mirror_shows_the_flames_unless_they_burn_in_the_middle_of_the_room() {
     let square = frame.items.pop().unwrap();
     let spots = |frame: &Frame| red(&renderer.render(frame, SIDE, SIDE).unwrap());
     let effect = |position: Vec3, start| PlacedEffect {
+        layer: 0,
         emitter: Emitter { effect: "spot".to_string(), start },
         item: thing(position, Quat::IDENTITY, Vec3::splat(0.001), [1.0; 3]),
         seed: 1,

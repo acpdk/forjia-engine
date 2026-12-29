@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use forja_assets::{Font, Texture};
-use forja_render::{Art, Shapes, SheetArt};
+use forja_assets::{Font, Texture, read_text};
+use forja_render::{Art, MaterialArt, Shapes, SheetArt};
 use forja_schema::{Diagnostic, Entity, Projection, Scene, Sheet, limit};
 
 use crate::envelope::Envelope;
@@ -38,23 +38,77 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
         }
         sheets.insert(name.clone(), art);
     }
+    let materials = load_materials(folder, scene, &mut found);
     let fonts = load_fonts(folder, scene, &mut found);
     limit(&mut found);
     if found.is_empty() {
         Ok(Art {
             models,
+            materials,
+            coated_models: coated_models(scene),
             breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
             sheets,
+            puppets: scene.puppets.clone(),
             maps: scene.maps.clone(),
+            blends: scene
+                .entities
+                .iter()
+                .map(|entity| entity.paint.blend)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             effects: scene.effects.clone(),
             fonts,
             pixels: scene.pixels.clone(),
+            screen: scene.screen.clone(),
             looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
             shapes: Shapes::default(),
         })
     } else {
         Err(Envelope::bad_file(path, &found))
     }
+}
+
+/// Each model with the material that an entity gives it.
+fn coated_models(scene: &Scene) -> BTreeSet<(String, String)> {
+    let pairs = scene
+        .entities
+        .iter()
+        .filter_map(|entity| Some((entity.model.clone()?, entity.material.as_ref()?.name.clone())));
+    pairs.collect()
+}
+
+/// Reads the materials and finds the mistakes in them, before anything is drawn.
+fn load_materials(
+    folder: &Path,
+    scene: &Scene,
+    found: &mut Vec<Diagnostic>,
+) -> BTreeMap<String, MaterialArt> {
+    let mut materials = BTreeMap::new();
+    for (name, material) in &scene.materials {
+        let at = format!("materials.{name}");
+        let source = match read_text(folder, &material.file) {
+            Ok(source) => source,
+            Err(error) => {
+                found.push(Diagnostic::new("bad_material", at, error.message, error.fix));
+                continue;
+            }
+        };
+        let art = MaterialArt { source, numbers: material.numbers.clone() };
+        // A browser has no reader of its own, and says the mistake when it draws.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(mistake) = art.check() {
+            let line = mistake.line.map(|line| format!(" line {line}:")).unwrap_or_default();
+            found.push(Diagnostic::new(
+                "bad_material",
+                at,
+                format!("{}:{line} {}", material.file, mistake.message),
+                "Correct the file: WGSL with `fn surface(at: At, plain: Surface) -> Surface`.",
+            ));
+        }
+        materials.insert(name.clone(), art);
+    }
+    materials
 }
 
 /// Reads the fonts, and checks that they have the letters of the texts of the scene.
@@ -280,6 +334,42 @@ mod tests {
             wrong("missing_letter", "entities[0].label.text"),
         ];
         assert_eq!(answers, expected);
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn says_which_material_is_wrong_and_in_which_line() {
+        let folder = std::env::temp_dir().join(format!("forja-materials-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let begin = "fn surface(at: At, plain: Surface) -> Surface {\n";
+        std::fs::write(folder.join("good.wgsl"), format!("{begin}return plain; }}")).unwrap();
+        std::fs::write(folder.join("bad.wgsl"), format!("{begin}return plane; }}")).unwrap();
+        let path = folder.join("scene.json");
+        let answers = ["good.wgsl", "bad.wgsl", "none.wgsl", "../good.wgsl"].map(|file| {
+            let scene = with("/seed", json!(1));
+            let materials = serde_json::from_value(json!({"m": {"file": file}})).unwrap();
+            let scene = Scene {
+                materials,
+                sheets: BTreeMap::new(),
+                maps: BTreeMap::new(),
+                entities: Vec::new(),
+                ..scene
+            };
+            let answer = load_art(path.to_str().unwrap(), &scene).err()?.to_json();
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            Some(answer["data"]["diagnostics"][0].clone())
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+        let [good, bad, none, outside] = answers;
+        assert_eq!(good, None);
+        assert!(bad.unwrap()["message"].as_str().unwrap().starts_with("bad.wgsl: line 2: "));
+        for found in [none, outside] {
+            let found = found.unwrap();
+            assert_eq!(
+                (&found["code"], &found["path"]),
+                (&json!("bad_material"), &json!("materials.m"))
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,448 @@
+use std::collections::BTreeMap;
+
+use forja_assets::{Model, in_parallel};
+use forja_render::{Frame, PlacedLamp, PlacedModel};
+use forja_schema::{NEAR_METRES, Projection};
+use glam::{Mat3, Quat, Vec3};
+
+use crate::chance::Chance;
+use crate::geometry::Geometry;
+use crate::surface::{Surface, environment, of_material, plain};
+use crate::tree::Touch;
+
+/// Bounces after which a path may end by chance; what goes on counts for what does not.
+const SURE_BOUNCES: u32 = 3;
+/// A path that is still there ends. Not even one in a million gets so far.
+const MOST_BOUNCES: u32 = 256;
+/// How much brighter the sun is than a white surface under it, and the cosines of its edge, as in
+/// `sky.wgsl`.
+const SUN_BRIGHTNESS: f32 = 40.0;
+const SUN_EDGE: [f32; 2] = [0.999_90, 0.999_96];
+/// Of the box of the entity of a lamp, as in `lamp_shadows.rs`.
+const INSIDE: f32 = 0.99;
+
+/// Follows the light of one frame.
+pub struct Judge<'a> {
+    pub(crate) frame: &'a Frame,
+    pub(crate) models: &'a BTreeMap<String, Model>,
+    geometry: Geometry,
+    to_sun: Vec3,
+    pub(crate) bounces: u32,
+}
+
+/// The right light of a picture, before it is turned into colours.
+#[derive(Clone, Debug)]
+pub struct Reference {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// All the light of each pixel, linear, in rows from top to bottom.
+    pub light: Vec<Vec3>,
+    /// The part that comes straight from the sun, the lamps, what shines by itself and the background.
+    /// The rest comes from all sides, after a bounce or from the sky.
+    pub direct: Vec<Vec3>,
+    /// How far each pixel may be from the right light because paths are few: the standard error of its
+    /// brightness.
+    pub noise: Vec<f32>,
+    /// What is in the middle of each pixel.
+    pub points: Vec<Option<Point>>,
+}
+
+/// A point of a surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    /// Metres.
+    pub place: Vec3,
+    /// Where it looks, without the relief of its texture.
+    pub normal: Vec3,
+    /// The share of the light that it sends to every side.
+    pub matt: Vec3,
+    /// The share that it reflects like a mirror, seen from the front.
+    pub reflection: Vec3,
+    /// The one of its item.
+    pub id: u64,
+}
+
+struct Hit {
+    place: Vec3,
+    /// From where a ray that leaves the surface starts, so that flat triangles that look round do not
+    /// shade themselves.
+    raised: Vec3,
+    /// Of the triangle, on the side that is seen.
+    flat: Vec3,
+    smooth: Vec3,
+    surface: Surface,
+    id: u64,
+}
+
+impl<'a> Judge<'a> {
+    /// Gets ready to follow the light of `frame`, whose models are in `models`.
+    pub fn new(frame: &'a Frame, models: &'a BTreeMap<String, Model>) -> Self {
+        let geometry = Geometry::new(frame, models);
+        let to_sun = Vec3::from(frame.sun.direction).normalize_or(Vec3::Y);
+        Self { frame, models, geometry, to_sun, bounces: MOST_BOUNCES }
+    }
+
+    /// The same with light that bounces at most so many times, to find out how much an engine loses that
+    /// stops there. 0 leaves only the light of the sun, the lamps and the sky.
+    #[must_use]
+    pub fn with_bounces(self, bounces: u32) -> Self {
+        Self { bounces: bounces.min(MOST_BOUNCES), ..self }
+    }
+
+    /// Names of what `frame` has and the judge does not see. Leave it out of the fast picture too.
+    pub fn leaves_out(frame: &Frame) -> Vec<&'static str> {
+        let is_coated = !frame.coats.is_empty() || frame.models.iter().any(|it| it.coat.is_some());
+        let all = [
+            ("fog", frame.fog.is_some()),
+            ("materials of the game", is_coated),
+            ("water", !frame.waters.is_empty()),
+            ("particles", !frame.effects.is_empty()),
+            ("smoke", !frame.smokes.is_empty()),
+            ("sprites", !frame.sprites.is_empty()),
+            ("puppets", !frame.puppets.is_empty()),
+            ("maps", !frame.maps.is_empty()),
+            ("pieces", !frame.pieces.is_empty()),
+            ("cloth", !frame.cloths.is_empty()),
+            ("hair", !frame.hairs.is_empty()),
+            ("labels", !frame.labels.is_empty()),
+            ("texts", !frame.texts.is_empty()),
+        ];
+        all.into_iter().filter(|(_, is_there)| *is_there).map(|(name, _)| name).collect()
+    }
+
+    /// The same frame with only what the judge sees. What has a material of the game stays, because it
+    /// gives shadow and light to the rest, and looks as it does without one.
+    pub fn seen_part(frame: &Frame) -> Frame {
+        let plain = frame.coats.iter().map(|it| it.item);
+        let uncoated = |it: &PlacedModel| PlacedModel { coat: None, ..it.clone() };
+        Frame {
+            items: frame.items.iter().copied().chain(plain).collect(),
+            coats: Vec::new(),
+            models: frame.models.iter().map(uncoated).collect(),
+            fog: None,
+            waters: Vec::new(),
+            effects: Vec::new(),
+            smokes: Vec::new(),
+            smoke_holes: Vec::new(),
+            sprites: Vec::new(),
+            puppets: Vec::new(),
+            maps: Vec::new(),
+            pieces: Vec::new(),
+            cloths: Vec::new(),
+            hairs: Vec::new(),
+            labels: Vec::new(),
+            texts: Vec::new(),
+            ..frame.clone()
+        }
+    }
+
+    /// How many triangles there are.
+    pub fn triangles(&self) -> usize {
+        self.geometry.corners.len()
+    }
+
+    /// Follows `paths` paths of light from each pixel. Four times as many halve the noise.
+    pub fn picture(&self, width: u32, height: u32, paths: u32) -> Reference {
+        let rows: Vec<u32> = (0..height).collect();
+        let rows = in_parallel(&rows, |row| {
+            let pixel = |column| self.pixel((column, *row), (width, height), paths);
+            (0..width).map(pixel).collect::<Vec<_>>()
+        });
+        let pixels = rows.concat();
+        Reference {
+            width,
+            height,
+            light: pixels.iter().map(|it| it.0 + it.1).collect(),
+            direct: pixels.iter().map(|it| it.0).collect(),
+            noise: pixels.iter().map(|it| it.2).collect(),
+            points: pixels.iter().map(|it| it.3).collect(),
+        }
+    }
+
+    /// The light from all sides that arrives at a surface without shine, as `light_around` of
+    /// `light.wgsl` says it: a white surface would send it back as it is. What comes straight from the
+    /// sun and the lamps is not in it.
+    pub fn arriving(&self, place: Vec3, normal: Vec3, paths: u32, seed: u64) -> Vec3 {
+        let start = place + normal * nudge(place);
+        let one = |turn| {
+            let mut chance = Chance::new(seed, turn);
+            let toward = chance.around(normal);
+            let (direct, around) = self.follow(start, toward, false, &mut chance);
+            direct + around
+        };
+        (0..u64::from(paths)).map(one).sum::<Vec3>() / paths as f32
+    }
+
+    /// What is in the middle of a pixel.
+    pub fn point(&self, pixel: (u32, u32), size: (u32, u32)) -> Option<Point> {
+        let (start, toward) = self.ray(pixel, size, [0.5; 2]);
+        // What is almost clear is not what is seen.
+        let hit = self.hit(start, toward, true, |opacity| opacity >= 0.5)?;
+        let Hit { place, smooth: normal, surface, id, .. } = hit;
+        Some(Point { place, normal, matt: surface.matt, reflection: surface.reflection, id })
+    }
+
+    fn pixel(
+        &self,
+        pixel: (u32, u32),
+        size: (u32, u32),
+        paths: u32,
+    ) -> (Vec3, Vec3, f32, Option<Point>) {
+        let place = u64::from(pixel.1) * u64::from(size.0) + u64::from(pixel.0);
+        let (mut direct, mut around) = (Vec3::ZERO, Vec3::ZERO);
+        let (mut mean, mut spread) = (0.0_f64, 0.0_f64);
+        for turn in 0..paths {
+            let mut chance = Chance::new(place, u64::from(turn));
+            let part = [chance.part(), chance.part()];
+            let (start, toward) = self.ray(pixel, size, part);
+            let (a, b) = self.follow(start, toward, true, &mut chance);
+            direct += a;
+            around += b;
+            let bright = f64::from(brightness(a + b));
+            let step = bright - mean;
+            mean += step / f64::from(turn + 1);
+            spread += step * (bright - mean);
+        }
+        let count = f64::from(paths);
+        let noise = (spread / (count * (count - 1.0)).max(1.0)).sqrt() as f32;
+        (direct / paths as f32, around / paths as f32, noise, self.point(pixel, size))
+    }
+
+    /// The ray of a place in a pixel, from where the camera starts to see.
+    fn ray(&self, pixel: (u32, u32), size: (u32, u32), part: [f32; 2]) -> (Vec3, Vec3) {
+        let camera = &self.frame.camera;
+        let eye = Vec3::from(camera.position);
+        let front = (Vec3::from(camera.target) - eye).normalize();
+        let right = front.cross(Vec3::Y).normalize();
+        let up = right.cross(front);
+        let x = (pixel.0 as f32 + part[0]) / size.0 as f32 * 2.0 - 1.0;
+        let y = 1.0 - (pixel.1 as f32 + part[1]) / size.1 as f32 * 2.0;
+        let aspect = size.0 as f32 / size.1 as f32;
+        match camera.projection {
+            Projection::Perspective { fov_degrees } => {
+                let high = (fov_degrees.to_radians() / 2.0).tan();
+                let ray = front + right * (x * high * aspect) + up * (y * high);
+                (eye + ray * NEAR_METRES, ray.normalize())
+            }
+            Projection::Orthographic { height } => {
+                let half = height / 2.0;
+                let start = eye + right * (x * half * aspect) + up * (y * half);
+                (start + front * NEAR_METRES, front)
+            }
+        }
+    }
+
+    /// The light that arrives along a ray, against `toward`: what comes straight from a light to the
+    /// first thing, and the rest.
+    fn follow(
+        &self,
+        start: Vec3,
+        toward: Vec3,
+        is_seen: bool,
+        chance: &mut Chance,
+    ) -> (Vec3, Vec3) {
+        let (mut start, mut toward) = (start, toward);
+        let (mut direct, mut around) = (Vec3::ZERO, Vec3::ZERO);
+        let mut share = Vec3::ONE;
+        for bounce in 0..=self.bounces.saturating_add(1) {
+            let is_first = bounce == 0;
+            let sum = if is_first { &mut direct } else { &mut around };
+            let drawn = |opacity: f32| opacity >= 1.0 || chance.part() < opacity;
+            let Some(hit) = self.hit(start, toward, is_first && is_seen, drawn) else {
+                let light = if is_first && is_seen {
+                    self.background(toward)
+                } else {
+                    environment(self.frame, toward)
+                };
+                *sum += share * light;
+                break;
+            };
+            *sum += share * hit.surface.glow;
+            if hit.surface.is_unlit {
+                break;
+            }
+            if bounce > self.bounces {
+                break;
+            }
+            let eye = -toward;
+            *sum += share * self.straight_light(&hit, eye);
+            let Some((next, sent)) = hit.surface.choose(eye, chance) else { break };
+            // Relief may send light into the surface, where it is lost.
+            let side = hit.flat.dot(next);
+            if side * hit.surface.normal.dot(next) <= 0.0 {
+                break;
+            }
+            share *= sent;
+            if bounce >= SURE_BOUNCES {
+                let goes_on = share.max_element().min(0.95);
+                if chance.part() >= goes_on {
+                    break;
+                }
+                share /= goes_on;
+            }
+            start = hit.place + hit.flat * (nudge(hit.place) * side.signum());
+            toward = next;
+        }
+        (direct, around)
+    }
+
+    /// The light straight from the sun and the lamps that a surface sends to `eye`.
+    fn straight_light(&self, hit: &Hit, eye: Vec3) -> Vec3 {
+        let mut sum = Vec3::ZERO;
+        let sent = hit.surface.sends(self.to_sun, eye) * Vec3::from(self.frame.sun.color);
+        if sent.max_element() > 0.0 {
+            let clear = if self.frame.sun.shadows {
+                self.clear(hit, self.to_sun, f32::INFINITY)
+            } else {
+                1.0
+            };
+            sum += sent * clear;
+        }
+        for placed in &self.frame.lamps {
+            let away = Vec3::from(placed.item.position) - hit.place;
+            let distance = away.length();
+            if distance >= placed.lamp.reach {
+                continue;
+            }
+            let toward = away / distance.max(1e-4);
+            // As `lamp_share` of `light.wgsl`.
+            let end = 1.0 - (distance / placed.lamp.reach).powi(4);
+            let light =
+                Vec3::from(placed.lamp.color) * (end * end / (distance * distance).max(0.01));
+            let sent = hit.surface.sends(toward, eye) * light;
+            if sent.max_element() > 0.0 {
+                let far = distance * (1.0 - part_inside(placed, toward, distance));
+                let clear = if placed.lamp.shadows { self.clear(hit, toward, far) } else { 1.0 };
+                sum += sent * clear;
+            }
+        }
+        sum
+    }
+
+    /// The share of the light from `toward`, up to `far`, that nothing stops.
+    fn clear(&self, hit: &Hit, toward: Vec3, far: f32) -> f32 {
+        let side = hit.surface.normal.dot(toward).signum();
+        let start = if side > 0.0 { hit.raised } else { hit.place };
+        let start = start + hit.flat * (nudge(hit.place) * side);
+        let mut clear = 1.0;
+        let stopped = self.geometry.tree.touch::<true>(start, toward, far, |touch| {
+            clear *= 1.0 - self.surface(touch, toward).1.opacity;
+            clear <= 0.0
+        });
+        if stopped.is_some() { 0.0 } else { clear }
+    }
+
+    /// The first thing in the way of a ray. `is_drawn` says whether it stops at one of an opacity. The
+    /// camera sees through the back of what has only one side.
+    fn hit(
+        &self,
+        start: Vec3,
+        toward: Vec3,
+        is_seen: bool,
+        mut is_drawn: impl FnMut(f32) -> bool,
+    ) -> Option<Hit> {
+        let accepts = |touch: &Touch| {
+            let material = self.geometry.material(touch.triangle, self.models);
+            if is_seen && !material.is_some_and(|it| it.1.double_sided) {
+                let [a, b, c] = self.geometry.corners[touch.triangle as usize].map(|it| it.place);
+                if (b - a).cross(c - a).dot(toward) >= 0.0 {
+                    return false;
+                }
+            }
+            let is_whole = material.is_none_or(|it| it.1.alpha == forja_assets::Alpha::Opaque);
+            is_whole || is_drawn(self.surface(touch, toward).1.opacity)
+        };
+        let touch = self.geometry.tree.touch::<false>(start, toward, f32::INFINITY, accepts)?;
+        Some(self.surface_hit(&touch, start, toward))
+    }
+
+    fn surface_hit(&self, touch: &Touch, start: Vec3, toward: Vec3) -> Hit {
+        let (flat, surface, smooth) = self.surface(touch, toward);
+        let corners = &self.geometry.corners[touch.triangle as usize];
+        let place = start + toward * touch.distance;
+        let [second, third] = touch.near;
+        let shares = [1.0 - second - third, second, third];
+        // The way of Johannes Hanika, "Hacking the Shadow Terminator".
+        let out = if smooth.dot(flat) >= 0.0 { 1.0 } else { -1.0 };
+        let raise = |(corner, share): (&crate::geometry::Corner, f32)| {
+            let normal = corner.normal * out * self.side_of(touch, flat);
+            let below = (place - corner.place).dot(normal).min(0.0);
+            normal * (-below * share)
+        };
+        let raised = place + corners.iter().zip(shares).map(raise).sum::<Vec3>();
+        let id = self.geometry.things[self.geometry.owners[touch.triangle as usize] as usize].id;
+        Hit { place, raised, flat, smooth, surface, id }
+    }
+
+    /// 1 if `flat` is on the front of the triangle, and -1 if not.
+    fn side_of(&self, touch: &Touch, flat: Vec3) -> f32 {
+        let [a, b, c] = self.geometry.corners[touch.triangle as usize].map(|it| it.place);
+        (b - a).cross(c - a).dot(flat).signum()
+    }
+
+    /// The direction of the triangle on the side that `toward` finds, its surface, and the smooth
+    /// direction.
+    fn surface(&self, touch: &Touch, toward: Vec3) -> (Vec3, Surface, Vec3) {
+        let [a, b, c] = &self.geometry.corners[touch.triangle as usize];
+        let [second, third] = touch.near;
+        let first = 1.0 - second - third;
+        let (across, down) = (b.place - a.place, c.place - a.place);
+        let whole = across.cross(down);
+        let flat = whole.normalize();
+        let is_front = flat.dot(toward) < 0.0;
+        let normal = (a.normal * first + b.normal * second + c.normal * third).normalize_or(flat);
+        let color = a.color * first + b.color * second + c.color * third;
+        let side = if is_front { 1.0 } else { -1.0 };
+        let Some(material) = self.geometry.material(touch.triangle, self.models) else {
+            let looks = normal * side;
+            return (flat * side, plain(color.truncate(), looks), looks);
+        };
+        let uv = a.uv * first + b.uv * second + c.uv * third;
+        let (uv_across, uv_down) = (b.uv - a.uv, c.uv - a.uv);
+        let size = whole.length_squared();
+        let (along_across, along_down) = (down.cross(whole) / size, whole.cross(across) / size);
+        let slopes = [
+            along_across * uv_across.x + along_down * uv_down.x,
+            along_across * uv_across.y + along_down * uv_down.y,
+        ];
+        let owner = self.geometry.owners[touch.triangle as usize] as usize;
+        let tint = self.geometry.things[owner].tint;
+        let surface = of_material(material, (uv, color, tint), (normal, slopes, is_front));
+        (flat * side, surface, normal * side)
+    }
+
+    /// What the camera sees where there is nothing.
+    fn background(&self, toward: Vec3) -> Vec3 {
+        if self.frame.sky.is_none() {
+            return self.frame.background.into();
+        }
+        let near = toward.dot(self.to_sun);
+        let part = ((near - SUN_EDGE[0]) / (SUN_EDGE[1] - SUN_EDGE[0])).clamp(0.0, 1.0);
+        let disc = if toward.y >= 0.0 { part * part * (3.0 - 2.0 * part) } else { 0.0 };
+        let sun = Vec3::from(self.frame.sun.color) * (disc * SUN_BRIGHTNESS);
+        environment(self.frame, toward) + sun
+    }
+}
+
+/// How bright a light looks.
+pub(crate) fn brightness(light: Vec3) -> f32 {
+    light.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
+/// Metres to leave a surface behind without missing what is near.
+fn nudge(place: Vec3) -> f32 {
+    place.abs().max_element().max(1.0) * 1e-4
+}
+
+/// The share of the way to a lamp that is inside the box of its entity, where nothing stops its light.
+fn part_inside(placed: &PlacedLamp, toward: Vec3, distance: f32) -> f32 {
+    let turn = Mat3::from_quat(Quat::from_array(placed.item.rotation));
+    let half = Vec3::from(placed.item.size) / 2.0 * INSIDE;
+    let ways = [0, 1, 2].map(|axis| {
+        let far = turn.row(axis).abs().dot(half).clamp(0.02, placed.lamp.reach / 2.0);
+        far / toward[axis].abs().max(1e-6)
+    });
+    (ways[0].min(ways[1]).min(ways[2]) / distance.max(1e-4)).min(1.0)
+}

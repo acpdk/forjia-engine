@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -6,6 +8,9 @@ use crate::scene::{MAX_COORDINATE, check_color};
 
 /// Largest exposure.
 const MAX_EXPOSURE: f32 = 100.0;
+/// Least and most that the exposure changes by itself, and most seconds that it may take.
+const AUTO_EXPOSURES: RangeInclusive<f32> = 0.01..=100.0;
+const MAX_ADAPT_SECONDS: f32 = 60.0;
 /// Most saturation, and least and most contrast.
 const MAX_SATURATION: f32 = 2.0;
 const MIN_CONTRAST: f32 = 0.5;
@@ -39,6 +44,43 @@ pub struct Fog {
     pub lit: bool,
 }
 
+/// An exposure that follows how bright the picture is, as an eye that enters a cave and gets used to
+/// the dark. It takes the middle of the picture, without its darkest and its brightest tenth, a part
+/// of the way to a middle grey, so that bright places still look brighter than dark ones. It
+/// multiplies `exposure`. All of it is optional: `{}` is a good start.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutoExposure {
+    /// The least that it multiplies the light by, for bright places: 1 never makes them darker.
+    #[serde(default = "quarter")]
+    #[schemars(range(min = 0.01, max = 100))]
+    pub least: f32,
+    /// The most, for dark places: 1 never makes them brighter. A low one keeps the night dark.
+    #[serde(default = "four")]
+    #[schemars(range(min = 0.01, max = 100))]
+    pub most: f32,
+    /// Seconds in which it does nine tenths of the change when it gets dark. 0 is at once.
+    #[serde(default = "slow")]
+    #[schemars(range(min = 0, max = MAX_ADAPT_SECONDS))]
+    pub brighten_seconds: f32,
+    /// The same when it gets bright, which an eye does sooner.
+    #[serde(default = "fast")]
+    #[schemars(range(min = 0, max = MAX_ADAPT_SECONDS))]
+    pub darken_seconds: f32,
+}
+
+/// How strong light becomes a colour of the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Colors {
+    /// As an eye sees them, for a realistic scene. A colour looks the same in the light and in the
+    /// shadow, and what is very bright gets white little by little: fire is orange, then yellow, then
+    /// white. `contrast` makes no colour stronger.
+    Natural,
+    /// Stronger in the shadows and with more `contrast`, and pale when very bright.
+    Vivid,
+}
+
 /// How the light of the scene becomes a picture, as in a camera. With it, light brighter than white
 /// keeps its shape and colour instead of turning into a flat stain.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -48,6 +90,10 @@ pub struct Look {
     #[serde(default = "one")]
     #[schemars(range(min = 0, max = MAX_EXPOSURE))]
     pub exposure: f32,
+    /// Changes the exposure little by little with how bright the picture is. Without it the exposure
+    /// is always `exposure`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_exposure: Option<AutoExposure>,
     /// The part of the light that spreads around bright things, from 0 to 1. A little, such as 0.05,
     /// is enough.
     #[serde(default)]
@@ -80,6 +126,9 @@ pub struct Look {
     /// it. Pixel art goes without it.
     #[serde(default)]
     pub mirrors: bool,
+    /// Without it, `vivid` in pixel art and with `drawn`, and `natural` in the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colors: Option<Colors>,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
     /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
     #[serde(default = "white")]
@@ -111,10 +160,17 @@ pub struct Look {
     pub skip_hidden: bool,
 }
 
+impl Default for AutoExposure {
+    fn default() -> Self {
+        Self { least: quarter(), most: four(), brighten_seconds: slow(), darken_seconds: fast() }
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
             exposure: one(),
+            auto_exposure: None,
             glow: 0.0,
             smooth_edges: yes(),
             steady: false,
@@ -122,6 +178,7 @@ impl Default for Look {
             contact_shade: yes(),
             bounced_light: false,
             mirrors: false,
+            colors: None,
             tint: white(),
             saturation: one(),
             contrast: one(),
@@ -138,6 +195,22 @@ fn yes() -> bool {
 
 fn one() -> f32 {
     1.0
+}
+
+fn quarter() -> f32 {
+    0.25
+}
+
+fn four() -> f32 {
+    4.0
+}
+
+fn slow() -> f32 {
+    1.5
+}
+
+fn fast() -> f32 {
+    0.5
 }
 
 fn white() -> [f32; 3] {
@@ -160,10 +233,39 @@ impl Fog {
     }
 }
 
+impl AutoExposure {
+    /// `at` is its place in the scene.
+    fn validate(&self, at: &str, found: &mut Vec<Diagnostic>) {
+        let seconds = 0.0..=MAX_ADAPT_SECONDS;
+        let mut wrong = |name: &str, message: String| {
+            found.push(Diagnostic::new(
+                "bad_look",
+                format!("{at}.{name}"),
+                message,
+                "Start with `\"auto_exposure\": {}`, which has good values for all of it.",
+            ));
+        };
+        for (name, value, range) in [
+            ("least", self.least, AUTO_EXPOSURES),
+            ("most", self.most, AUTO_EXPOSURES),
+            ("brighten_seconds", self.brighten_seconds, seconds.clone()),
+            ("darken_seconds", self.darken_seconds, seconds),
+        ] {
+            if !range.contains(&value) {
+                wrong(name, format!("{value} is outside {} to {}", range.start(), range.end()));
+            }
+        }
+        if self.least > self.most {
+            wrong("least", format!("{} is more than `most`, {}", self.least, self.most));
+        }
+    }
+}
+
 impl Look {
     /// Names of what it turns on that takes a while to prepare the first time.
     pub fn slow_to_start(&self) -> impl Iterator<Item = &'static str> + use<> {
         let effects = [
+            ("auto_exposure", self.auto_exposure.is_some()),
             ("steady", self.steady),
             ("many_lamps", self.many_lamps),
             ("contact_shade", self.contact_shade),
@@ -179,6 +281,9 @@ impl Look {
     /// `at` is its place in the scene.
     pub(crate) fn validate(&self, at: &str, found: &mut Vec<Diagnostic>) {
         check_color(&format!("{at}.tint"), self.tint, found);
+        if let Some(auto) = &self.auto_exposure {
+            auto.validate(&format!("{at}.auto_exposure"), found);
+        }
         if self.many_lamps && !self.steady {
             found.push(Diagnostic::new(
                 "bad_look",

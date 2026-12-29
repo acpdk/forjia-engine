@@ -1,10 +1,10 @@
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::DefaultHasher;
 use std::ops::Range;
 
 use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig};
-use forja_schema::Shape;
+use forja_schema::{MaterialNumber, Shape};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -20,7 +20,9 @@ use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, OnBone, PlacedLamp, PlacedModel, RenderError, cull};
+use crate::{
+    Art, Frame, Item, MaterialArt, OnBone, PlacedLamp, PlacedModel, RenderError, coats, cull,
+};
 
 /// Triangles that take as long as to ask for one thing more. It is a guess: no card has measured it.
 const TRIANGLES_OF_WORK: u64 = 1_000;
@@ -55,6 +57,10 @@ pub(crate) struct Models {
     layout: wgpu::PipelineLayout,
     /// Nothing until the first model is loaded or something breaks: they take a while, and a game may
     /// have neither.
+    /// The bindings of the bones with the numbers of a material of the game.
+    coats_layout: wgpu::BindGroupLayout,
+    layout_with_coats: wgpu::PipelineLayout,
+    coats: BTreeMap<String, LoadedCoat>,
     pipelines: OnceCell<BTreeMap<(Stage, Look), LatePipeline>>,
     loaded: BTreeMap<String, Loaded>,
     shards: Shards<Loaded>,
@@ -63,6 +69,28 @@ pub(crate) struct Models {
     /// What light needs to know of the models from afar, and the same in the graphics card.
     fields: Fields,
     field_buffer: OnceCell<wgpu::Buffer>,
+}
+
+/// A material of the game, as models use it.
+struct LoadedCoat {
+    pipelines: BTreeMap<(Stage, Look), LatePipeline>,
+    numbers: BTreeMap<String, MaterialNumber>,
+    has_holes: bool,
+}
+
+/// The models of one kind and one material in a picture.
+struct Group<'a> {
+    loaded: &'a Loaded,
+    /// Where they are in the buffer.
+    places: Range<u32>,
+    coat: Option<PreparedCoat<'a>>,
+}
+
+#[derive(Clone)]
+struct PreparedCoat<'a> {
+    loaded: &'a LoadedCoat,
+    /// The bones, with the numbers of each model.
+    bones: wgpu::BindGroup,
 }
 
 /// What needs a pipeline of its own.
@@ -105,10 +133,9 @@ struct Part {
 pub(crate) struct Prepared<'a> {
     places: wgpu::Buffer,
     bones: wgpu::BindGroup,
-    /// Each model with where its places are in the buffer.
-    solid: Vec<(&'a Loaded, Range<u32>)>,
+    solid: Vec<Group<'a>>,
     /// One by one from the farthest to the nearest, so that each shows what is behind.
-    see_through: Vec<(&'a Loaded, Range<u32>)>,
+    see_through: Vec<Group<'a>>,
     /// What `places` has.
     pub(crate) things: Places,
     /// What moves a point of each model to its place.
@@ -135,25 +162,36 @@ impl Models {
             },
             count: None,
         };
-        let lists = [list(0), list(1)];
-        let [bones_layout, shifts_layout] =
-            [("bones", &lists[..]), ("shifts", &lists[..1])].map(|(label, entries)| {
-                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some(label),
-                    entries,
-                })
-            });
-        let groups = [&views.layout, materials.layout(), &bones_layout, &shifts_layout].map(Some);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("models"),
-            bind_group_layouts: &groups,
-            immediate_size: 0,
+        let of_coats = wgpu::BindGroupLayoutEntry {
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ..list(coats::BINDING_OF_MODELS)
+        };
+        let lists = [list(0), list(1), of_coats];
+        let [coats_layout, bones_layout, shifts_layout] =
+            [("coats of models", &lists[..]), ("bones", &lists[..2]), ("shifts", &lists[..1])].map(
+                |(label, entries)| {
+                    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                        label: Some(label),
+                        entries,
+                    })
+                },
+            );
+        let [layout, layout_with_coats] = [&bones_layout, &coats_layout].map(|bones| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("models"),
+                bind_group_layouts: &[&views.layout, materials.layout(), bones, &shifts_layout]
+                    .map(Some),
+                immediate_size: 0,
+            })
         });
         Self {
             materials,
             bones_layout,
             shifts_layout,
             layout,
+            coats_layout,
+            layout_with_coats,
+            coats: BTreeMap::new(),
             pipelines: OnceCell::new(),
             loaded: BTreeMap::new(),
             shards: Shards::default(),
@@ -167,39 +205,39 @@ impl Models {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
-            include_str!("model.wgsl")
+            include_str!("surface.wgsl"),
+            include_str!("model.wgsl"),
+            include_str!("plain.wgsl")
         );
         self.pipelines.get_or_init(|| {
-            let mut pipelines = BTreeMap::new();
             let shader = Stage::compile(device, "models", source);
-            let stages = [
-                Stage::Picture,
-                Stage::Around,
-                Stage::Room,
-                Stage::Depth,
-                Stage::Shadows,
-                Stage::Moved,
-                Stage::Shiny,
-            ];
-            for stage in stages {
-                for number in 0..8 {
-                    let is_set = |bit| number & bit != 0;
-                    let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
-                    let look = Look { is_see_through, is_double_sided, has_bones: is_set(4) };
-                    let (device, layout, shader) =
-                        (device.clone(), self.layout.clone(), shader.clone());
-                    let pipeline = LatePipeline::new(Box::new(move || {
-                        create_pipeline(&device, &layout, &shader, (stage, look))
-                    }));
-                    // Only these are for every game.
-                    if !matches!(stage, Stage::Around | Stage::Room | Stage::Shiny) {
-                        LatePipeline::force(&pipeline);
-                    }
-                    pipelines.insert((stage, look), pipeline);
-                }
-            }
-            pipelines
+            // Only these are for every game.
+            pipelines_of(device, &self.layout, &shader, |stage, _| {
+                !matches!(stage, Stage::Around | Stage::Flat | Stage::Room | Stage::Shiny)
+            })
         });
+    }
+
+    /// Prepares the materials of the game for the models that are already loaded.
+    fn load_coats(&mut self, device: &wgpu::Device, art: &Art) {
+        let bounces = art.looks.iter().any(|look| look.bounced_light);
+        let load = |(name, material): (&String, &MaterialArt)| {
+            let models = art.coated_models.iter().filter(|(_, it)| it == name);
+            let parts = models.filter_map(|(model, _)| self.loaded.get(model));
+            let looks: BTreeSet<Look> =
+                parts.flat_map(|loaded| &loaded.parts).map(|part| part.look).collect();
+            // A model that takes the material later waits for it then.
+            let shader =
+                Stage::compile(device, "material of the game", &material.shader_of_models());
+            let pipelines =
+                pipelines_of(device, &self.layout_with_coats, &shader, |stage, look| {
+                    let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
+                    looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
+                });
+            let (numbers, has_holes) = (material.numbers.clone(), material.has_holes());
+            (name.clone(), LoadedCoat { pipelines, numbers, has_holes })
+        };
+        self.coats = art.materials.iter().map(load).collect();
     }
 
     pub(crate) fn load(
@@ -241,6 +279,7 @@ impl Models {
             .iter()
             .map(|(name, model)| Ok((name.clone(), load(model, shapes.take(name))?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
+        self.load_coats(device, art);
         self.fields = fields;
         self.field_buffer = OnceCell::new();
         Ok(())
@@ -365,10 +404,13 @@ impl Models {
         past: Option<&Past>,
         cull: Option<&Cull>,
     ) -> Prepared<'a> {
-        let mut by_model: BTreeMap<&str, Vec<&PlacedModel>> = BTreeMap::new();
+        let mut by_model: BTreeMap<_, Vec<&PlacedModel>> = BTreeMap::new();
         for placed in &frame.models {
-            by_model.entry(&placed.model).or_default().push(placed);
+            let coat = placed.coat.as_ref().filter(|it| self.coats.contains_key(&it.name));
+            let coat = coat.map(|it| it.name.as_str());
+            by_model.entry((placed.model.as_str(), coat)).or_default().push(placed);
         }
+        let seconds = coats::seconds_of(frame);
         let (mut things, mut steps) = (Places::default(), Steps::default());
         let mut poses = Vec::new();
         let (mut matrices, mut are_moving) = (Vec::new(), Vec::new());
@@ -378,9 +420,11 @@ impl Models {
         let mut bone_count = 1_u32;
         let (mut solid, mut see_through) = (Vec::new(), Vec::new());
         let mut next = 0_u32;
-        for (name, places) in by_model {
+        for ((name, coat), places) in by_model {
             let Some(loaded) = self.loaded.get(name) else { continue };
             let first = next;
+            let loaded_coat = coat.and_then(|it| self.coats.get(it));
+            let mut numbers = Vec::new();
             for placed in places {
                 let mut bytes = place_bytes(placed, loaded);
                 bytes.extend(bone_count.to_le_bytes());
@@ -404,6 +448,13 @@ impl Models {
                     }
                     ball = loaded.ball_of_pose(placed, &pose, &weights);
                 }
+                if let (Some(of_coat), Some(coat)) = (loaded_coat, &placed.coat) {
+                    let own = coats::coat_bytes((coat, &placed.item), &of_coat.numbers, seconds);
+                    if of_coat.has_holes {
+                        mark = mark_of((mark, &own));
+                    }
+                    numbers.extend(own);
+                }
                 things.push(&bytes, ball, mark);
                 things.set_work(loaded.work());
                 steps.push(past, &placed.item, bends);
@@ -411,11 +462,13 @@ impl Models {
                 are_moving.push(loaded.moves(placed));
                 let after = next.saturating_add(1);
                 if loaded.parts.iter().any(|part| part.look.is_see_through) {
-                    see_through.push((frame.distance(placed.item.position), loaded, next..after));
+                    let group = (loaded, next..after, loaded_coat.map(|it| (it, solid.len())));
+                    see_through.push((frame.distance(placed.item.position), group));
                 }
                 next = after;
             }
-            solid.push((loaded, first..next));
+            let coat = loaded_coat.map(|it| (it, coats::create_coats(device, first, &numbers)));
+            solid.push((loaded, first..next, coat));
         }
         for Broken { id, color, pose, ball, shard } in broken {
             let mut bytes = row_bytes(Mat4::IDENTITY, *color);
@@ -433,7 +486,7 @@ impl Models {
             are_moving.push(true);
             poses.push((*id, pose));
             let after = next.saturating_add(1);
-            solid.push((&shard.loaded, next..after));
+            solid.push((&shard.loaded, next..after, None));
             next = after;
         }
         see_through.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -449,25 +502,40 @@ impl Models {
                 usage: wgpu::BufferUsages::STORAGE,
             })
         });
-        let bones = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bones"),
-            layout: &self.bones_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: bones.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: last_bones.as_entire_binding() },
-            ],
+        let bind = |coats: Option<&wgpu::Buffer>| {
+            let buffers = [Some(&bones), Some(&last_bones), coats].into_iter().flatten();
+            let entries = (0..).zip(buffers).map(|(binding, buffer)| wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bones"),
+                layout: if coats.is_some() { &self.coats_layout } else { &self.bones_layout },
+                entries: &entries.collect::<Vec<_>>(),
+            })
+        };
+        let solid = solid.into_iter().map(|(loaded, places, coat)| {
+            let coat =
+                coat.map(|(loaded, coats)| PreparedCoat { loaded, bones: bind(Some(&coats)) });
+            Group { loaded, places, coat }
         });
+        let solid: Vec<_> = solid.collect();
         let moves = steps.finish(device);
         let choices = cull.and_then(|cull| {
-            let meshes = solid.iter().flat_map(|(loaded, places)| loaded.meshes_in(places));
+            let meshes = solid.iter().filter(|it| it.coat.is_none());
+            let meshes = meshes.flat_map(|it| it.loaded.meshes_in(&it.places));
             cull.prepare(device, meshes, (&places, moves.as_ref().map(|it| &it.buffer)))
         });
-        let see_through = see_through.into_iter().map(|(_, loaded, place)| (loaded, place));
+        let see_through = see_through.into_iter().map(|(_, (loaded, places, coat))| {
+            let coat = coat.and_then(|(_, group)| solid.get(group)?.coat.clone());
+            Group { loaded, places, coat }
+        });
+        let see_through = see_through.collect();
         Prepared {
             places,
-            bones,
+            bones: bind(None),
             solid,
-            see_through: see_through.collect(),
+            see_through,
             things,
             matrices,
             are_moving,
@@ -510,7 +578,6 @@ impl Models {
         if prepared.solid.is_empty() || (stage == Stage::Moved && moves.is_none()) {
             return;
         }
-        pass.set_bind_group(2, &prepared.bones, &[]);
         pass.set_vertex_buffer(1, prepared.places.slice(..));
         if let Some(moves) = moves {
             pass.set_vertex_buffer(3, moves.buffer.slice(..));
@@ -519,7 +586,8 @@ impl Models {
             part.cut.is_some() && prepared.choices.is_some() && Cull::STAGES.contains(&stage)
         };
         let list = if is_see_through { &prepared.see_through } else { &prepared.solid };
-        for (loaded, places) in list {
+        for Group { loaded, places, coat } in list {
+            let is_chosen = |part: &Part| coat.is_none() && is_chosen(part);
             if loaded.parts.iter().all(is_chosen) {
                 continue;
             }
@@ -532,9 +600,14 @@ impl Models {
             }
             let seen: Vec<_> =
                 seen.into_iter().flatten().filter_map(|it| prepared.whole(it)).collect();
+            let (pipelines, bones) = match coat {
+                Some(coat) => (Some(&coat.loaded.pipelines), &coat.bones),
+                None => (self.pipelines.get(), &prepared.bones),
+            };
+            pass.set_bind_group(2, bones, &[]);
             let parts = loaded.parts.iter().filter(|part| !is_chosen(part));
             for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
-                let pipeline = self.pipelines.get().and_then(|it| it.get(&(stage, part.look)));
+                let pipeline = pipelines.and_then(|it| it.get(&(stage, part.look)));
                 let Some(pipeline) = pipeline else { continue };
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(1, &part.material, &[]);
@@ -807,6 +880,32 @@ fn pose_bytes(bones: &[Mat4], weights: &[f32]) -> Vec<u8> {
     let mut bytes = to_bytes(&numbers);
     bytes.resize(bytes.len().next_multiple_of(BYTES_PER_BONE), 0);
     bytes
+}
+
+/// Those of `shader` for every stage and look. Those that are not `common` wait until they are used.
+fn pipelines_of(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    is_common: impl Fn(Stage, Look) -> bool,
+) -> BTreeMap<(Stage, Look), LatePipeline> {
+    let mut pipelines = BTreeMap::new();
+    for stage in Stage::ALL {
+        for number in 0..8 {
+            let is_set = |bit| number & bit != 0;
+            let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
+            let look = Look { is_see_through, is_double_sided, has_bones: is_set(4) };
+            let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+            let pipeline = LatePipeline::new(Box::new(move || {
+                create_pipeline(&device, &layout, &shader, (stage, look))
+            }));
+            if is_common(stage, look) {
+                LatePipeline::force(&pipeline);
+            }
+            pipelines.insert((stage, look), pipeline);
+        }
+    }
+    pipelines
 }
 
 fn create_pipeline(

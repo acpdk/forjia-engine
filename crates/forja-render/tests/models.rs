@@ -49,6 +49,7 @@ fn first_texture() -> Option<TextureUse> {
 fn placed() -> PlacedModel {
     PlacedModel {
         model: "sheet".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item: cube([0.0; 3], 2.0, [1.0; 3]),
@@ -176,7 +177,7 @@ fn light_goes_through_a_see_through_surface_and_no_other() {
         load(&mut renderer, sheet(Material { alpha, ..Material::default() }, Vec::new()));
         let direction = [0.0, 0.0, sun_z];
         let sun = Sun { direction, color: [sun; 3], ambient: [0.0; 3], shadows: false };
-        let lamp = Lamp { color: [0.5, 0.0, 0.0], reach: 10.0, shadows: false };
+        let lamp = Lamp { color: [0.5, 0.0, 0.0], reach: 10.0, ..Lamp::default() };
         let at = |z| PlacedLamp { lamp: lamp.clone(), item: cube([0.0, 0.0, z], 0.1, [1.0; 3]) };
         let (lamps, models) = (lamp_z.map(at).into_iter().collect(), vec![placed()]);
         let frame = Frame { sun, lamps, models, ..Frame::new(camera.clone(), [0.0; 3]) };

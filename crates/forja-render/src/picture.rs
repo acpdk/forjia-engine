@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::error::gpu;
-use forja_schema::TouchMark;
+use forja_schema::{Look, TouchMark};
 
 use crate::marks::Marks;
 use crate::mistakes::Watch;
@@ -138,10 +138,49 @@ impl Renderer {
         })
     }
 
+    /// The light of each pixel of `frame` before it is turned into colours, linear, in rows from top to
+    /// bottom: without exposure, glow, smooth edges, texts or what `steady` joins. The scene is drawn with
+    /// every pixel, whatever its `resolution`.
+    ///
+    /// # Errors
+    /// The same as [`Self::render`].
+    pub fn light(
+        &self,
+        frame: &Frame,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<[f32; 3]>, RenderError> {
+        let look = frame.look.clone().map(|look| Look { resolution: 1.0, steady: false, ..look });
+        let frame = Frame { look, ..frame.clone() };
+        self.painter.wanted_light.replace(Some(None));
+        let bytes = self.record(&frame, (width, height), true, |encoder, _| {
+            match self.painter.wanted_light.take().flatten() {
+                Some(light) => self.finish(encoder, &light),
+                None => Ok(Vec::new()),
+            }
+        });
+        self.painter.wanted_light.take();
+        let number = |bytes: [u8; 2]| half::f16::from_le_bytes(bytes).to_f32();
+        let pixel =
+            |[r, r2, g, g2, b, b2, _, _]: &[u8; 8]| [[*r, *r2], [*g, *g2], [*b, *b2]].map(number);
+        Ok(bytes?.as_chunks::<8>().0.iter().map(pixel).collect())
+    }
+
     /// Draws every shadow and reflection again in the next picture, as if all had changed.
     /// Otherwise those that show the same as in the last one are kept.
     pub fn forget(&self) {
         self.painter.forget();
+    }
+
+    /// For each effect of `frame`, how many particles it has alive and the share of a picture of this size
+    /// that they cover, from 0 to 1, if nothing hides them. Nothing for an effect that was not loaded.
+    pub fn count_particles(
+        &self,
+        frame: &Frame,
+        width: u32,
+        height: u32,
+    ) -> Vec<Option<(usize, f32)>> {
+        self.painter.count_particles(frame, width as f32 / height.max(1) as f32)
     }
 
     /// Draws `frame` and waits until it is done, without reading it, to measure how long it takes.
@@ -211,14 +250,15 @@ impl Renderer {
         self.painter.end(watch, result)
     }
 
-    /// Runs `encoder` and gives the bytes of `picture`, which has 4 per pixel.
+    /// Runs `encoder` and gives the bytes of `picture`.
     fn finish(
         &self,
         mut encoder: wgpu::CommandEncoder,
         picture: &wgpu::Texture,
     ) -> Result<Vec<u8>, RenderError> {
         let (width, height) = (picture.width(), picture.height());
-        let row_bytes = width.saturating_mul(BYTES_PER_PIXEL);
+        let pixel_bytes = picture.format().block_copy_size(None).unwrap_or(BYTES_PER_PIXEL);
+        let row_bytes = width.saturating_mul(pixel_bytes);
         let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let pixels = self.painter.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pixels"),
@@ -261,7 +301,7 @@ mod tests {
     use super::*;
     use crate::letters_for_tests as letters;
     use crate::screen::Screen;
-    use forja_schema::{Camera, Look, Pixels, Projection, TouchLabel};
+    use forja_schema::{Camera, Pixels, Projection, TouchLabel};
     use wgpu::TextureFormat::{
         Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8UnormSrgb, Rgba16Float,
     };
@@ -495,6 +535,7 @@ mod tests {
         };
         let ball = crate::PlacedModel {
             model: "ball".to_string(),
+            coat: None,
             animation: None,
             expression: Default::default(),
             item: item([0.0; 3], 2.0),

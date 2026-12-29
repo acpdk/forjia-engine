@@ -69,7 +69,12 @@ ios)
         --target aarch64-apple-ios-sim \
         -- play scenes/arena.json --bindings bindings.json --sounds sounds.json
     python3 scripts/play_ios.py "$package"
+    package=$(mktemp -d)/starter.app
+    python3 scripts/package_ios.py starter --id engine.forja.starter --out "$package" \
+        --target aarch64-apple-ios-sim -- --help
+    python3 scripts/draw_ios.py "$package" target/pictures/iphone
     # Nothing plays the one for real phones.
+    package=$(mktemp -d)/minimal.app
     rustup target add aarch64-apple-ios
     python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$package" \
         -- play scenes/arena.json --bindings bindings.json
@@ -80,8 +85,12 @@ web)
     rustup target add "$target"
     cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files -p forja-station \
         --target "$target" --locked -- -D warnings
+    # The driver that Chrome brings also reads the compressed textures of phones.
+    chrome=${CHROME:-$(command -v google-chrome || command -v chromium)}
+    VK_DRIVER_FILES="$(dirname "$(readlink -f "$chrome")")/vk_swiftshader_icd.json" \
+        cargo test -p forja-render --lib --locked squeeze -- --include-ignored
     python3 scripts/check_web.py target/pictures
-    # The echo of a room, as WebAssembly.
+    # The echo of a room and the side of a sound, as WebAssembly.
     rustup target add wasm32-wasip1
     CARGO_TARGET_WASM32_WASIP1_RUNNER="node $PWD/scripts/run_wasm.mjs" \
         cargo test -p forja-audio --lib --target wasm32-wasip1 --locked -- the_same_bits_everywhere

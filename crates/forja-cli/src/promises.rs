@@ -7,6 +7,8 @@ use forja_schema::{Changes, Promise, Promises, Value as Allowed};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::value_at::value_at;
+
 /// The promises of a file, while a game is played.
 pub(crate) struct Watch<'a> {
     kept: Vec<Kept<'a>>,
@@ -48,9 +50,6 @@ impl<'a> Watch<'a> {
     /// Looks at the world before the first tick or after one.
     pub(crate) fn look<S: Serialize>(&mut self, world: &World<S>) -> serde_json::Result<()> {
         let has_new_level = world.new_events().any(|event| event.kind == LEVEL_ENTERED);
-        let state = written(&world.state)?;
-        // Several promises may look at the same entity.
-        let mut bodies = BTreeMap::new();
         for kept in &mut self.kept {
             let Promise { entity, tag, value, .. } = kept.promise;
             let ids = match (entity, tag) {
@@ -60,15 +59,11 @@ impl<'a> Watch<'a> {
             };
             let mut found = BTreeMap::new();
             if entity.is_none() && tag.is_none() {
-                found.extend(value_at(&state, value).map(|it| (String::new(), it.clone())));
+                found.extend(value_at(&world.state, value)?.map(|it| (String::new(), it)));
             }
             for id in ids {
                 let Some(body) = world.bodies.get(&id) else { continue };
-                if !bodies.contains_key(&id) {
-                    bodies.insert(id.clone(), written(body)?);
-                }
-                let value = bodies.get(&id).and_then(|body| value_at(body, value));
-                found.extend(value.cloned().map(|it| (id, it)));
+                found.extend(value_at(body, value)?.map(|it| (id, it)));
             }
             // An entity of another level is another one, also with the same name.
             if has_new_level && (entity.is_some() || tag.is_some()) {
@@ -183,20 +178,6 @@ fn broken_change(
     }
     let kind = promise.changes_with.as_ref().filter(|kind| !has_event(kind))?;
     Some(format!("{went} without the event `{kind}`"))
-}
-
-/// As a file would have it: a number of 32 bits is the one that was written, 0.1 and not
-/// 0.10000000149, and one that is not a number is null.
-fn written(value: &impl Serialize) -> serde_json::Result<Value> {
-    serde_json::from_str(&serde_json::to_string(value)?)
-}
-
-/// The value at the end of names with dots between them.
-fn value_at<'v>(value: &'v Value, place: &str) -> Option<&'v Value> {
-    place.split('.').try_fold(value, |value, name| match value {
-        Value::Array(items) => items.get(name.parse::<usize>().ok()?),
-        _ => value.get(name),
-    })
 }
 
 #[cfg(test)]
