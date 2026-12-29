@@ -4,8 +4,8 @@ A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There i
 agent writes a level as text and rules as code, plays the game without a window and reads the
 result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
 
-**State: early.** It draws boxes, balls, capsules, 3D models with textures and animations, and pixel art, moves
-things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
+**State: early.** It draws boxes, balls, capsules, 3D models with textures and animations, pixel art
+and drawn characters with bones, moves things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
 ForjIA cannot use it yet. What comes next is in
 [docs/roadmap.md](docs/roadmap.md).
 
@@ -35,8 +35,9 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
-| `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
+| `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -270,6 +271,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   light around bright things, and what is brighter than white keeps its shape and colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
   which is what pixel art usually wants.
+- `look` with `"auto_exposure": {}` follows how bright the picture is, as an eye that enters a cave and
+  gets used to the dark. It multiplies `exposure`, from `least` (0.25) to `most` (4): a lower `most`,
+  such as 1.5, keeps the night darker. It does nine tenths of the change in `brighten_seconds` (1.5) or
+  `darken_seconds` (0.5) of the game, with any number of pictures per second. The first picture of a
+  level and `capture` are already used to their light. Bright places still look brighter than dark ones.
 - `look` also smooths the steps at the edges of things, except in pixel art. `"smooth_edges": false`
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
@@ -286,6 +292,22 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
   camera or hidden, comes from the `room` or the sky, so a scene with both looks best. It costs the
   most when a large part of the picture shines.
+- `look` shows the colours of a 3D scene as an eye sees them: the same in the light and in the shadow,
+  and white little by little when very bright. Ask for nothing to get it. `"colors": "vivid"` makes them
+  stronger, as pixel art and `drawn` have them. For a scene that looks real, leave `tint` and
+  `saturation` at 1; a `contrast` of 1.1 to 1.2 is that of a photograph, and changes no colour. Then get
+  these right, in linear RGB:
+  - The light: `schema` says the colours of the sun, the sky, a fire and a bulb.
+  - The surfaces: `check` lists in `colors` the share of red, green and blue that each material of a model
+    sends back. Real ones are near these, which were measured: snow 0.85, paper 0.83, marble
+    `[0.83, 0.79, 0.75]`, concrete 0.51, sand `[0.44, 0.39, 0.23]`, brick `[0.26, 0.1, 0.06]`, terracotta
+    `[0.56, 0.21, 0.11]`, fresh asphalt 0.04, charcoal 0.02, grass `[0.11, 0.13, 0.04]`, leaves `[0.1, 0.15,
+    0.06]`, light skin `[0.54, 0.31, 0.22]`, dark skin `[0.17, 0.08, 0.06]`. Nothing is under 0.02 or over 0.9.
+  - The strength: `capture` answers with the `light` of the picture. `white` and `black` are the shares of
+    pixels that lost their shape: change `exposure` when one is over 0.02. `dark`, `middle` and `bright`
+    are the mean colours of the darkest quarter, of the half in the middle and of the brightest quarter.
+    Compare them with the surfaces that are there: under a clear sky, shadows are bluer than their
+    surface, never yellower.
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.
@@ -313,6 +335,49 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   of it, say so in `"other_looks": [{"steady": true}]`, or the picture stops for a moment when it comes,
   and with `bounced_light` models send no light back.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
+
+## Materials of the game
+
+The engine has no lava, marble or rust: the game writes how a surface looks, as a function that the
+graphics card runs for each pixel. The engine then lights it as everything else, with its shadows,
+reflections, fog and light that bounces.
+
+```json
+"materials": {
+  "lava": {"file": "materials/lava.wgsl", "numbers": {"heat": 6, "hot": [1, 0.22, 0.03]}}
+},
+"entities": [
+  {"id": "rock", "position": [0, 1, 0], "shape": "ball", "size": [2, 2, 2], "color": [0.1, 0.1, 0.1],
+   "material": {"name": "lava", "numbers": {"heat": 3}}}
+]
+```
+
+```wgsl
+fn surface(at: At, plain: Surface) -> Surface {
+    let crack = 1 - smoothstep(0, 0.05, abs(smooth_chance(at.own * 3 + at.seconds * 0.1) - 0.5));
+    var out = plain;
+    out.glow = at.numbers.hot * at.numbers.heat * crack;
+    out.roughness = 0.9;
+    return out;
+}
+```
+
+- `plain` is the shape without a material, with the `color` of its entity. Return it with what you change:
+  `color`, `metallic`, `roughness`, `normal`, `glow` (light of its own, that may be above 1), `open`
+  (the share of the light from all sides that arrives), `is_unlit` (its colour as it is, without light)
+  and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
+- `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
+  it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
+  `size`, `normal`, `to_eye`, `seconds` and `numbers`.
+- `smooth_chance(place)` is noise from 0 to 1 that is the same on every graphics card: a place 1 away
+  has another value. Add it at several sizes for stone, rust, clouds or wood. `chance(vec3i)` is one
+  value for each whole place.
+- `numbers` are what each entity may have different, one number or lists of 2 to 4. The rules change them
+  in every tick: `body.material.as_mut().unwrap().set("heat", 9.0)`.
+- The file is WGSL with functions, constants and structures, without anything that starts with `@`.
+  `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
+  does not have. Call `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or Chrome refuses them.
+- Only a `shape` can have a material yet, and one that does not `break`.
 
 ## Text
 
@@ -450,6 +515,12 @@ the one it has where it is deep.
  "water": {"waves": 0.05, "direction": [1, 0.4], "clarity": 4, "foam": 0.5}}
 ```
 
+- Whatever moves in the water leaves rings and a wake by itself, higher the faster it goes, and a stone
+  in a river does too. `World::stir_water(place, radius, height)` does it for what is not an entity, such
+  as rain or a shot, and `World::ripples` lists them, so that a test can check them without a picture.
+- There is no kind of water in the engine: these numbers make each one. A puddle: `waves` 0.001,
+  `clarity` 3, `foam` 0. A river: 0.05, 2 and 0.6, with a `flow` of 1. A lake: 0.12, 6 and 0.5. The
+  sea: 1.2, 12 and 0.7.
 - `waves` is the height of the large ones in metres: 0.001 in a puddle, 0.02 in a pond, 0.3 in a lake
   with wind and 3 in the open sea. `direction` is where they go, along x and z.
 - `flow` is how many metres per second the water of a river goes. Turn the entity a little for its
@@ -462,8 +533,10 @@ the one it has where it is deep.
   colour of its `horizon`.
 - The camera can go into the water, and from outside its sides look as if they were of glass, which
   suits an aquarium or a game seen from the side.
+- The colour of deep water is dark: [0.03, 0.12, 0.12] in a clear lake, [0.02, 0.08, 0.12] in the sea.
 - Nothing floats or gets wet by itself: the rules, or `physics` with `"sensor": true`, decide what
-  water does. Reflections look clean with `"steady": true` in `look`; without it they have some grain.
+  water does.
+  Reflections look clean with `"steady": true` in `look`; without it they have some grain.
 
 ## Cloth and hair
 
@@ -526,19 +599,152 @@ shows its middle.
 - Here a metre is `180 / 11.25` = 16 pixels, so a cell of 16 x 16 measures 1 x 1 metre. `check` warns
   when the pixels of an image would not all be the same size, and says the right `size`.
 - **The only format is PNG.** A pixel less than half opaque is not drawn; the others hide what is
-  behind. Give a different z to things that cross: the nearest to the camera wins.
+  behind. Give a different z to things that cross: the nearest to the camera wins. For soft edges and
+  layers, see [drawings in high resolution](#drawings-in-high-resolution).
 - `palette` limits the whole picture to those colours. Without it any colour is possible.
-- `relief` is a normal map: with it the sheet receives the light of the `sun`.
+- `relief` is a normal map: with it the sheet receives the light of the `sun` and the lamps. `"lit": true`
+  receives it without one, evenly.
 - Positions stay exact in the rules. With an orthographic camera, the camera, sprites and maps are only
   moved to a whole pixel when they are drawn, so nothing shakes.
 - Rules change what is seen with `body.sprite`: `sprite.play("walk", world.tick())` starts an animation
   unless it is already playing, and `sprite.flipped` turns it to the other side. An animation with
   `"once": true` stops at its last cell.
-- `scene.maps` says the rules where each tile is, with `TileMap::tiles`. With [physics](#physics) the
-  tiles also collide.
+- `scene.maps` says the rules where each tile is when the game starts, with `TileMap::tiles`. With
+  [physics](#physics) the tiles also collide. Rules [change them one by one](#tiles-that-change).
 - Sprites and maps also work without `pixels`, with square pixels.
 - Limits: a small picture of 1024 pixels a side, 256 colours, 64 sheets that take 256 MB together, and
   64 maps of 1024 x 1024 tiles in a scene file of 16 MB.
+
+### Tiles that change
+
+```rust
+// The hero digs what is in front of it, and leaves a coin there.
+if let Some((column, row)) = world.tile_at("level", front) {
+    if world.tile("level", column, row) == Some('#') {
+        world.set_tile("level", column, row, '.');
+        let place = world.tile_centre("level", column, row);
+    }
+}
+```
+
+- `level` is the id of the entity with the map. A tile is a character of `legend`, or `.` for an empty one.
+  What is seen, what collides and the light that it stops change together, and only for that entity.
+- Saved games keep the changed tiles. `run` shows them in `changed_tiles` of the entity, as
+  `[row, column, tile]`.
+
+## Drawings in high resolution
+
+A sheet with `"smooth": true` is a drawing and not pixel art, and `paint` says how an entity goes over what
+is behind. Both also work in pixel art, for example for a soft light, and nothing changes without them.
+
+```json
+"sheets": {"glow": {"image": "art/glow.png", "smooth": true, "cell": [256, 256],
+                    "animations": {"still": {"cells": [0]}}}},
+"entities": [
+  {"id": "torch_light", "position": [2, 1, 0], "size": [3, 3, 1], "color": [1, 0.7, 0.3],
+   "sprite": {"sheet": "glow", "animation": "still"},
+   "paint": {"layer": 2, "opacity": 0.8, "blend": "add"}}
+]
+```
+
+- `smooth` shows half transparent pixels as they are, and the drawing has no steps when it is larger or
+  smaller than its cell or turned. Leave a clear pixel around each drawing. A side that is opaque up to the edge of
+  its cell is cut straight, so that two pieces of a background side by side show no line between them.
+- `layer` goes from -1000 to 1000. Higher layers go over lower ones whatever their z, and everything else, 3D
+  things too, is in 0. In a layer, what is nearer to the camera goes over the rest. It also works for
+  particles and labels. `texts` and menus are over everything.
+- `opacity` goes from 0 to 1. `blend` is `over`, `add` for fire and light, `multiply` for shadows and stains,
+  or `screen` for mist. Particles have their own in their effect.
+- Rules change them with `body.paint`, for example `body.paint.opacity -= 0.01` to fade.
+- For shadows, see [shadows in a flat level](#shadows-in-a-flat-level).
+- What hides things as a whole costs less than what is mixed with what is behind: use `smooth`, `opacity` and
+  other layers where they are seen.
+- An image casts a shadow when it hides at least half of the light: with `blend` `over` and an `opacity` from 0.5.
+- Limits: a smooth sheet shows up to 256 different cells.
+
+## Shadows in a flat level
+
+In a level of sprites and tile maps, the light of a `lamp` with `flat_shadows` stops at the entities with
+`blocks_light`: walls, ground, characters. The shadow has the shape of the drawing, in pixel art and in high
+resolution.
+
+```json
+"sheets": {"cave": {"image": "art/cave.png", "lit": true, "cell": [16, 16],
+                    "animations": {"back": {"cells": [0]}, "rock": {"cells": [1]}}}},
+"sun": {"direction": [0, 1, 1], "color": [0, 0, 0], "ambient": [0.15, 0.17, 0.25]},
+"entities": [
+  {"id": "wall", "position": [4, 0, 0], "size": [8, 9, 0.1], "color": [1, 1, 1], "map": "wall", "blocks_light": true},
+  {"id": "torch", "position": [0, 1, 0.3], "size": [0.2, 0.2, 0.2], "color": [1, 1, 1],
+   "lamp": {"color": [6, 3.5, 1.5], "reach": 12, "flat_shadows": true}}
+]
+```
+
+- `"lit": true` makes a sheet receive the light of the sun and the lamps evenly. Use it, or a `relief`, for all
+  that must be dark in the shadows. A sheet without them keeps its colours. In the dark a lit sheet is black, so give
+  the `sun` some `ambient`.
+- Only x and y count: a background is in the shadow of a wall whatever the z of each. Leave `blocks_light`
+  out for backgrounds and for what only decorates.
+- Only pixels at least half opaque stop the light. What has an `opacity` below 0.5, or a `blend` that is not
+  `over`, stops none.
+- What casts a shadow is lit itself: a sprite whole, and a map up to one tile into the ground. A lamp inside
+  something, such as the torch in a hand, lights out of it.
+- `"softness": 0.3` in the lamp is its width in metres, and makes the edge of a shadow softer the farther it is
+  from what casts it. Without it the edges are sharp, as pixel art wants. On a computer without a graphics card
+  soft edges cost much more than sharp ones.
+- `check` warns when nothing blocks the light, no lamp asks for it or no sheet receives it.
+- Rules change `body.blocks_light`, for a door that opens, and `body.lamp`.
+- `shadows` is another thing: it is for 3D levels, and costs more. Shapes and models receive these shadows but cast
+  none. Water, smoke, fog and reflections do not receive them, and a `look` with `bounced_light` has none.
+- A game without `flat_shadows` spends nothing on them. The first picture with one prepares them, so put it in the scene
+  from the start and not in a rule later.
+
+## Drawn characters with bones
+
+A puppet is a character made of drawings that hang from bones. An arm, a tail or a cape is one drawing that
+bends, a few poses make an animation, and the engine finds what goes between them. A sheet has the drawings,
+in pixel art or `smooth`, each one alone with a clear background.
+
+```json
+"sheets": {"fox": {"image": "art/fox.png", "smooth": true, "cell": [256, 256],
+  "animations": {"body": {"cells": [0]}, "leg": {"cells": [1]}, "eye": {"cells": [2]}, "eye_closed": {"cells": [3]}}}},
+"puppets": {"fox": {
+  "sheet": "fox", "height": 390,
+  "bones": {"hip": {"at": [0, 118]},
+            "thigh": {"at": [-9, 116], "of": "hip"}, "shin": {"at": [-9, 62], "of": "thigh"}},
+  "parts": [{"name": "leg", "drawing": "leg", "at": [-9, 64], "bones": ["thigh", "shin"]},
+            {"name": "body", "drawing": "body", "at": [0, 164], "bones": ["hip"]},
+            {"name": "eye", "drawing": "eye", "at": [34, 272], "bones": ["hip"]}],
+  "animations": {"walk": {"ticks": 96, "poses": [
+    {"tick": 0, "turn": {"thigh": 28, "shin": -4}, "move": {"hip": [0, -5]}},
+    {"tick": 48, "turn": {"thigh": -22, "shin": -14}, "drawing": {"eye": "eye_closed"}},
+    {"tick": 72, "turn": {"thigh": 14, "shin": -52}, "move": {"hip": [0, 2]}, "drawing": {"eye": "eye"}}]}}}},
+"entities": [
+  {"id": "hero", "position": [0, 0.8, 0], "size": [0.7, 1.6, 0.2], "color": [1, 1, 1],
+   "puppet": {"name": "fox"}, "animation": {"name": "walk"}}
+]
+```
+
+- Everything is in pixels of the drawings, from the middle of its feet: x to the right and y up. `at` is always
+  measured from the feet with the puppet at rest: for a bone it is the joint around which it turns, and for a
+  part the middle of its cell. `turn` is in degrees, counter-clockwise, and moves all that hangs from the bone.
+- `height` in pixels takes the height of `size` in metres, with the feet at the bottom of the box.
+- `parts` go from the one behind to the one in front. A part with several bones, each one hanging from the one
+  before, bends at their joints without getting thinner. `bend` says how softly: few pixels for an elbow and
+  many for a tail. The two arms may be the same drawing, with a darker `color` for the one behind.
+- A pose only names what changes; each bone goes on by itself to the next pose that names it, and at the end
+  to the first one. `way` is `smooth`, `straight` for what turns evenly, or `hold` to change at once.
+- `animation` of the entity works as that of [models](#animations): `body.animation` plays, mixes and repeats
+  in the same way. Without it the puppet is at rest.
+- `body.puppet` has `flipped`, to look to the other side, and `turn`, with degrees added to a bone, to aim or
+  to look at something. They change in any tick.
+- Rules read where a bone is: `world.bone("hero", "hand")` gives its `position` in metres and the `right` of
+  its bone, to put a sword or a spark there or to know what a blow reaches. `run --entity hero` shows them all,
+  so a movement is checked without a picture.
+- Give a different z or layer to puppets that cross, or their parts mix.
+- A sheet in pixels costs less than a `smooth` one. What is clear around a drawing costs nothing, but where
+  many drawings are over each other each one costs its own.
+- Limits: 64 puppets in a scene, and in each one 64 bones, 64 parts, 8 bones to a part and 256 poses to an
+  animation.
 
 ## Controls
 
@@ -657,7 +863,8 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
 - `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
   that is bound to them works.
 - `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
-  `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile.
+  `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile;
+  `Game::music` is.
 - One of those actions that is held when the menu opens or closes does nothing until it is released. The
   others, and the axes, reach the rules as they are: if the button that chooses also jumps, use one action
   for both, or the player jumps on leaving the menu.
@@ -718,9 +925,15 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
   another map without `physics`, and spikes or water in one with `"sensor": true`. All the maps that
   collide have 1,048,576 tiles together at most, also counting the empty ones, and two maps never
   notice each other.
+- `"platforms": "="` in a map makes the tiles `=` of its `legend` thin: things stand on their top, and cross
+  them from below and from the sides. A ray only finds them from above. What has `"drops": true` in its
+  `physics` falls through them; rules turn it on in `body.physics` to drop down, and off when the
+  platform is above the feet.
 - `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
   the way, such as the ground under the feet.
 - Physics look for what touches before they move things, so these answers can be one tick late.
+- `Game::step` runs before the physics of its tick, so it learns of a hit one tick later. Report hits in
+  `Game::after_physics`, which runs right after them, and their sound comes one tick sooner.
 - Nothing goes faster than 400 metres per second, and at 120 ticks per second only balls turn faster
   than 94 radians per second. Below 60 ticks per second collisions get worse.
 - `fast` stops a small dynamic thing at a thin wall. It does not help against a wall that comes fast,
@@ -811,6 +1024,12 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
 - `at` is the value a layer was recorded at: at twice that value it sounds twice as fast and high.
   Between two layers both are heard. One layer is enough for a wind; an engine needs several.
 - `run` shows the loops of the last tick, none once the game has ended, and `listen` for how many ticks each was heard.
+- The one in `music` repeats during the whole game. For more, name them in `tracks`, as
+  `"tracks": {"battle": {"file": "sounds/battle.flac"}}`, and give in `Game::music` all that play now, such
+  as `vec![MusicTrack { track: "battle", volume: 1.0, seconds: 2.0 }]`. The one in `music` is called `music`.
+  A track starts when it appears, takes `seconds` to reach each new `volume`, and fades out in that time
+  when it is no longer there. At volume 0 it goes on in silence. Those that start in the same tick stay in
+  step. `listen` says for how many ticks each was heard.
 - `play --music-volume 30 --effects-volume 80` sets the two groups, in percent; events and loops are
   effects.
 - There is one format: FLAC at 48 kHz, mono or stereo. It loses nothing, starts at once, repeats
@@ -824,6 +1043,13 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
   takes to be heard, and `late_mixes` is `null` in those that do not count cuts.
 - When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
+
+### Headphones
+
+With `--headphones`, `play` and `listen` make each event and loop come from its side as around a head: the
+farther ear hears it up to 0.7 ms later, and its high tones duller. The nearer one hears it with no delay,
+and a sound from the front does not change. Use it only with headphones: with speakers each ear hears both
+sides. It tells left from right, but not front from back or above from below. The music does not change.
 
 ### Echo of a room
 
@@ -914,8 +1140,10 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
 | `crates/forja-work` | Shares work out among the cores of the processor |
+| `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
+| `crates/forja-judge` | The right light of a picture, computed slowly in the processor, to compare with |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
 | `crates/forja-station` | The mix as a program of its own, for the thread of a browser that feeds the speakers |
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |

@@ -6,7 +6,7 @@ use forja_schema::{FAR_METRES, NEAR_METRES};
 
 use crate::PlacedLamp;
 use crate::frame::to_bytes;
-use crate::lamps::{lamp_numbers, reach_from};
+use crate::lamps::{LAMP_NUMBERS, lamp_numbers, reach_from};
 use crate::slots::KeptLamps;
 
 /// Most lamps of one picture.
@@ -51,17 +51,19 @@ impl ManyLamps {
     /// Takes the place of the lamps when they are not many.
     pub(crate) fn none() -> Self {
         // One lamp and one place in the list, because a buffer cannot be empty.
-        Self { lamps: to_bytes(&[0.0; 12]), cells: cell_bytes((0.0, 0.0), [0, 0], &[]) }
+        Self { lamps: to_bytes(&[0.0; LAMP_NUMBERS]), cells: cell_bytes((0.0, 0.0), [0, 0], &[]) }
     }
 
-    /// When there are too many, the furthest do not light. `picture` counts those that are joined.
-    pub(crate) fn new(kept: &KeptLamps, grid: &Grid, picture: u32) -> Self {
+    /// When there are too many, the furthest do not light. `flat` says where the
+    /// flat shadows of each one are, and `picture` counts those that are joined.
+    pub(crate) fn new(kept: &KeptLamps, flat: &[f32], grid: &Grid, picture: u32) -> Self {
         let away = |it: &PlacedLamp| reach_from(it, grid.eye);
-        let mut lamps: Vec<_> = kept.lamps.iter().zip(&kept.shadows).collect();
-        lamps.sort_by(|(a, _), (b, _)| away(a).total_cmp(&away(b)));
+        let flat = flat.iter().copied().chain(std::iter::repeat(0.0));
+        let mut lamps: Vec<_> = kept.lamps.iter().zip(&kept.shadows).zip(flat).collect();
+        lamps.sort_by(|((a, _), _), ((b, _), _)| away(a).total_cmp(&away(b)));
         lamps.truncate(MAX_LAMPS);
 
-        let seen: Vec<Seen> = lamps.iter().map(|(placed, _)| grid.see(placed)).collect();
+        let seen: Vec<Seen> = lamps.iter().map(|((placed, _), _)| grid.see(placed)).collect();
         let nearest = seen.iter().map(|it| it.place.z - it.reach).fold(FAR_METRES, f32::min);
         let furthest = seen.iter().map(|it| it.place.z + it.reach).fold(NEAR_METRES, f32::max);
         let span = (nearest.max(NEAR_METRES), furthest.min(FAR_METRES));
@@ -72,7 +74,9 @@ impl ManyLamps {
         for (index, lamp) in (0..).zip(&seen) {
             grid.spread(index, lamp, span, &mut cells);
         }
-        let numbers = lamps.iter().flat_map(|(placed, shadow)| lamp_numbers(placed, **shadow));
+        let numbers = lamps.iter();
+        let numbers =
+            numbers.flat_map(|((lamp, shadow), flat)| lamp_numbers(lamp, **shadow, *flat));
         Self {
             lamps: to_bytes(&numbers.collect::<Vec<_>>()),
             cells: cell_bytes(span, [picture, 1], &cells),

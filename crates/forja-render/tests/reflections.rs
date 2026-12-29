@@ -184,7 +184,7 @@ fn the_sky_does_not_light_a_closed_room() {
 fn light_takes_the_colour_of_a_wall_to_what_is_near_it() {
     // It lights the middle of the red wall alone, two metres away from it.
     let item = thing(Vec3::new(-3.0, 0.0, 0.0), Quat::IDENTITY, Vec3::splat(0.1), [1.0; 3]);
-    let lamp = Lamp { color: [9.0; 3], reach: 3.5, shadows: false };
+    let lamp = Lamp { color: [9.0; 3], reach: 3.5, ..Lamp::default() };
     let image =
         Renderer::new().unwrap().render(&closed(vec![PlacedLamp { lamp, item }]), SIDE, SIDE);
     let image = image.unwrap();
@@ -219,6 +219,7 @@ fn a_mirror_shows_the_flames_unless_they_burn_in_the_middle_of_the_room() {
     let square = frame.items.pop().unwrap();
     let spots = |frame: &Frame| red(&renderer.render(frame, SIDE, SIDE).unwrap());
     let effect = |position: Vec3, start| PlacedEffect {
+        layer: 0,
         emitter: Emitter { effect: "spot".to_string(), start },
         item: thing(position, Quat::IDENTITY, Vec3::splat(0.001), [1.0; 3]),
         seed: 1,

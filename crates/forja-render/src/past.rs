@@ -31,7 +31,8 @@ impl Past {
         let models = frame.models.iter().map(|it| it.item);
         let sprites = frame.sprites.iter().map(|it| it.item);
         let maps = frame.maps.iter().map(|it| it.item);
-        let all = frame.items.iter().copied().chain(models).chain(sprites).chain(maps);
+        let coats = frame.coats.iter().map(|it| it.item);
+        let all = frame.items.iter().copied().chain(coats).chain(models).chain(sprites).chain(maps);
         let named = all.filter(|it| it.id != 0).map(|it| (it.id, it));
         let points = points.into_iter().filter(|(id, _)| *id != 0).collect();
         Self { items: named.collect(), poses: poses.into_iter().collect(), points, matrix }

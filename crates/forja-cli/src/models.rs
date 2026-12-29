@@ -6,6 +6,7 @@ use forja_assets::{Model, Rig, in_parallel};
 use forja_schema::{Diagnostic, Scene, limit};
 use serde_json::{Value, json};
 
+use crate::colors::describe_surfaces;
 use crate::envelope::Envelope;
 
 /// Most memory all the models of a scene take: animations in the computer, the rest in the graphics
@@ -178,6 +179,7 @@ pub(crate) fn describe_models(models: &BTreeMap<String, Model>) -> Value {
             "animations": model.rig.iter().flat_map(Rig::animations).collect::<BTreeMap<_, _>>(),
             "shapes": model.rig.as_ref().map(Rig::shapes).unwrap_or_default(),
             "bones": model.rig.as_ref().map(Rig::bone_names).unwrap_or_default(),
+            "colors": describe_surfaces(model),
             "ignored": model.ignored,
         })
     };

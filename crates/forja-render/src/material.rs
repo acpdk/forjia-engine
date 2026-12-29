@@ -5,7 +5,7 @@ use forja_assets::{Alpha, Content, Material, Model, Texture, TextureUse, Wrap};
 use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
-use crate::mipmaps::Mipmaps;
+use crate::mipmaps::{Kind, Mipmaps};
 use crate::squeeze::Squeezer;
 
 const TEXTURES_PER_MATERIAL: usize = 5;
@@ -17,7 +17,7 @@ pub(crate) struct Materials {
     layout: wgpu::BindGroupLayout,
     mipmaps: Mipmaps,
     /// It waits for the first texture, so that a game without any opens sooner.
-    squeezer: OnceCell<Option<Squeezer>>,
+    squeezer: OnceCell<Squeezer>,
 }
 
 /// The textures of one model already in the graphics card, by place and by what they are.
@@ -66,7 +66,7 @@ impl Materials {
         model: &Model,
     ) -> Vec<wgpu::BindGroup> {
         let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
-        let white = self.mipmaps.upload(device, queue, &white, false);
+        let white = self.mipmaps.upload(device, queue, &white, Kind::Data);
         let white = white.create_view(&Default::default());
         let textures = || model.meshes.iter().flat_map(|mesh| mesh.material.textures());
         // Pixel art keeps its exact colours.
@@ -77,15 +77,14 @@ impl Materials {
             let Some(index) = texture.map(|it| it.index) else { continue };
             if let Some(image) = model.textures.get(index) {
                 uploaded.entry((index, content)).or_insert_with(|| {
-                    let is_color = content == Content::Color;
-                    let whole = self.mipmaps.upload(device, queue, image, is_color);
-                    let squeezer = self
-                        .squeezer
-                        .get_or_init(|| Squeezer::new(device))
-                        .as_ref()
-                        .filter(|_| !pixelated.contains(&index));
-                    let squeezed =
-                        squeezer.and_then(|it| it.squeeze(device, queue, &whole, content));
+                    let kind = if content == Content::Color { Kind::Color } else { Kind::Data };
+                    let whole = self.mipmaps.upload(device, queue, image, kind);
+                    let squeezed = if pixelated.contains(&index) {
+                        None
+                    } else {
+                        let squeezer = self.squeezer.get_or_init(|| Squeezer::new(device));
+                        squeezer.squeeze(device, queue, &whole, content)
+                    };
                     squeezed.unwrap_or(whole).create_view(&Default::default())
                 });
             }
@@ -97,7 +96,7 @@ impl Materials {
     /// How a mesh without a material looks.
     pub(crate) fn plain(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::BindGroup {
         let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
-        let white = self.mipmaps.upload(device, queue, &white, false);
+        let white = self.mipmaps.upload(device, queue, &white, Kind::Data);
         let white = white.create_view(&Default::default());
         self.bind(device, &Material::default(), &Uploaded::new(), &white)
     }

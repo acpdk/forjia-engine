@@ -3,21 +3,28 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
-use forja_schema::{Effect, Look, Matter, Pixels, Sheet, TileMap};
+use forja_schema::{Blend, Effect, Look, Matter, Pixels, Puppet, Sheet, TileMap};
 
-use crate::flames;
+use crate::{MaterialArt, flames};
 
 /// Everything a level needs to be drawn, by the names that its frames use.
 #[derive(Clone, Debug, Default)]
 pub struct Art {
     /// The 3D models.
     pub models: BTreeMap<String, Model>,
+    /// The materials of the game.
+    pub materials: BTreeMap<String, MaterialArt>,
     /// Whether things may break into pieces, to be ready before the first one does.
     pub breaks: bool,
     /// The images of sprites and tiles.
     pub sheets: BTreeMap<String, SheetArt>,
+    /// The drawn characters with bones.
+    pub puppets: BTreeMap<String, Puppet>,
     /// The tile maps.
     pub maps: BTreeMap<String, TileMap>,
+    /// The ways to mix images with what is behind that the level uses at first. One that comes later
+    /// is prepared when it is first drawn, which takes a moment.
+    pub blends: Vec<Blend>,
     /// The particles.
     pub effects: BTreeMap<String, Effect>,
     /// The fonts of the texts.

@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use forja_assets::Texture;
 use forja_schema::{Effect, EffectImage, Matter};
 
+use crate::Art;
 use crate::art::Shapes;
 use crate::flames::{self, HEIGHT, PICTURES, WIDTH};
-use crate::mipmaps::{Mipmaps, format_of};
-use crate::{Art, SheetArt};
+use crate::mipmaps::{Kind, Mipmaps};
 
 const BYTES_PER_PIXEL: usize = 4;
 
@@ -49,7 +49,11 @@ impl Images {
                 },
             ],
         });
-        let none = bind(device, &layout, &create_layers(device, [1, 1], 1, true));
+        let none = bind(
+            device,
+            &layout,
+            &create_layers(device, [1, 1], 1, wgpu::TextureFormat::Rgba8UnormSrgb),
+        );
         Self { layout, loaded: BTreeMap::new(), none, flames: None }
     }
 
@@ -65,9 +69,15 @@ impl Images {
             };
             let different: Vec<u32> =
                 cells.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
-            let texture = create_layers(device, art.sheet.cell, different.len(), true);
+            let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            let texture = create_layers(device, art.sheet.cell, different.len(), format);
             for (layer, cell) in (0..).zip(&different) {
-                let whole = mipmaps.upload(device, queue, &cut(art, *cell), true);
+                let whole = mipmaps.upload(
+                    device,
+                    queue,
+                    &cut(art.sheet.cell, &art.image, *cell),
+                    Kind::Color,
+                );
                 copy_layer(device, queue, (&whole, &texture), layer);
             }
             let place = |cell| different.binary_search(cell).unwrap_or_default();
@@ -89,7 +99,8 @@ impl Images {
             return;
         }
         let made = done.flames.clone().unwrap_or_else(|| flames::pictures().into());
-        let texture = create_layers(device, [WIDTH as u32, HEIGHT as u32], PICTURES, false);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = create_layers(device, [WIDTH as u32, HEIGHT as u32], PICTURES, format);
         for (z, whole) in (0..).zip(made.iter()) {
             let mut pixels = whole.clone();
             for mip_level in 0..texture.mip_level_count() {
@@ -141,21 +152,22 @@ fn key_of(effect: &Effect) -> Option<(String, String)> {
     Some((sheet.clone(), animation.clone()))
 }
 
-fn create_layers(
+/// Places for some images of the same size with their smaller copies.
+pub(crate) fn create_layers(
     device: &wgpu::Device,
     [width, height]: [u32; 2],
     count: usize,
-    is_color: bool,
+    format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
     let depth_or_array_layers = u32::try_from(count).unwrap_or(u32::MAX);
     let size = wgpu::Extent3d { width, height, depth_or_array_layers };
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("images of particles"),
+        label: Some("cells"),
         size,
         mip_level_count: size.max_mips(wgpu::TextureDimension::D2),
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: format_of(is_color),
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -167,16 +179,7 @@ fn bind(
     layout: &wgpu::BindGroupLayout,
     texture: &wgpu::Texture,
 ) -> wgpu::BindGroup {
-    let view = texture.create_view(&wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        ..Default::default()
-    });
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::MipmapFilterMode::Linear,
-        ..Default::default()
-    });
+    let (view, sampler) = (view_of_layers(texture), create_sampler(device));
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("images"),
         layout,
@@ -190,8 +193,26 @@ fn bind(
     })
 }
 
+/// All the layers of a texture, even if it has only one.
+pub(crate) fn view_of_layers(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
+}
+
+/// Reads between pixels and between smaller copies.
+pub(crate) fn create_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    })
+}
+
 /// Puts a texture and its smaller copies in a layer of another.
-fn copy_layer(
+pub(crate) fn copy_layer(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     (from, to): (&wgpu::Texture, &wgpu::Texture),
@@ -210,8 +231,7 @@ fn copy_layer(
 }
 
 /// The pixels of one cell; clear ones beyond the image.
-fn cut(SheetArt { sheet, image, .. }: &SheetArt, cell: u32) -> Texture {
-    let [width, height] = sheet.cell;
+pub(crate) fn cut([width, height]: [u32; 2], image: &Texture, cell: u32) -> Texture {
     let columns = image.width.checked_div(width).unwrap_or_default().max(1);
     let [column, row] = [cell.checked_rem(columns), cell.checked_div(columns)];
     let left = column.unwrap_or_default().saturating_mul(width);

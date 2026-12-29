@@ -223,7 +223,8 @@ impl<G: Game> Table<'_, G> {
             }
             if let Some(heard) = &mut self.heard {
                 let loops = self.simulation.sound_loops();
-                heard.tick(self.ticks, goes_on, world, &loops, G::TICKS_PER_SECOND);
+                let lasting = (&*loops, &*self.simulation.music());
+                heard.tick(self.ticks, goes_on, world, lasting, G::TICKS_PER_SECOND);
             }
         }
         let captured = step.capture.as_deref().filter(|path| self.capture(path));

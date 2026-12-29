@@ -1,5 +1,5 @@
 use forja_pieces::Piece;
-use forja_schema::{EntityPhysics, Shape, TileMap};
+use forja_schema::{EntityPhysics, Shape, TileChanges, TileMap};
 use glam::{Quat, Vec3};
 use serde::Serialize;
 
@@ -15,6 +15,8 @@ pub struct Solid<'a> {
     pub piece: Option<&'a Piece>,
     /// Name of the tile map it collides with instead.
     pub map: Option<&'a str>,
+    /// The tiles of it that are not the ones of the scene.
+    pub tiles: &'a TileChanges,
     /// Full width, height and depth, in metres.
     pub size: Vec3,
     /// Centre, in metres.
@@ -25,6 +27,23 @@ pub struct Solid<'a> {
     pub velocity: &'a mut Vec3,
     /// Radians per second around each axis.
     pub spin: &'a mut Vec3,
+}
+
+/// Where a solid is and how it moves, in bits: 0 and -0 are not the same game.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Place {
+    rotation: [u32; 4],
+    others: [[u32; 3]; 3],
+}
+
+impl Place {
+    pub(crate) fn of(solid: &Solid) -> Self {
+        let others = [*solid.position, *solid.velocity, *solid.spin];
+        Self {
+            rotation: solid.rotation.to_array().map(f32::to_bits),
+            others: others.map(|it| it.to_array().map(f32::to_bits)),
+        }
+    }
 }
 
 /// A straight line to look along.

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,8 @@ pub const MAX_ANIMATIONS: usize = 256;
 pub const MAX_STEPS: usize = 256;
 /// Largest width and height of a cell, in pixels.
 pub const MAX_CELL_SIDE: u32 = 1_024;
+/// Most different cells that the animations of a smooth sheet may show.
+pub const MAX_SMOOTH_CELLS: usize = 256;
 /// Most tile maps of one scene.
 pub const MAX_MAPS: usize = 64;
 /// Most columns and rows of a tile map.
@@ -52,14 +54,23 @@ pub struct Pixels {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
-    /// The PNG file, relative to the scene and with `/`. A pixel less than half opaque is not
-    /// drawn and the others hide what is behind.
+    /// The PNG file, relative to the scene and with `/`. Without `smooth`, a pixel less
+    /// than half opaque is not drawn and the others hide what is behind.
     pub image: String,
     /// Another PNG of the same size with the direction each pixel looks at (a normal map: red to
     /// the right, green up, blue to the front). With it the sheet receives light; without it the
-    /// colours are the ones of `image`.
+    /// colours are the ones of `image`, unless it is `lit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relief: Option<String>,
+    /// Whether it receives light without a `relief`: the sun and the lamps light every pixel as if it
+    /// looked at them, so a lamp may have the same z. In the dark it is black.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lit: bool,
+    /// Whether it is a drawing in high resolution instead of pixel art: its half transparent pixels
+    /// are seen so, and it has no steps when it is larger or smaller than its cell or turned. Leave
+    /// a clear pixel around each drawing, or its sides are cut straight.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth: bool,
     /// Width and height of a cell, in pixels. Cells have numbers from 0, left to right and then
     /// top to bottom.
     #[schemars(inner(range(min = 1, max = MAX_CELL_SIDE)))]
@@ -115,6 +126,10 @@ pub struct TileMap {
     /// The rows from top to bottom, all with the same number of characters: one for each tile.
     #[schemars(length(min = 1, max = MAX_MAP_SIDE))]
     pub rows: Vec<String>,
+    /// The characters of `legend` that are thin platforms, such as `"="`. With `physics`, things
+    /// stand on their top and cross them from below and from the sides.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub platforms: String,
 }
 
 fn one() -> u32 {
@@ -170,6 +185,12 @@ fn read_color(text: &str) -> Option<[u8; 3]> {
 }
 
 impl Sheet {
+    /// The different cells that its animations show, in order.
+    pub fn used_cells(&self) -> Vec<u32> {
+        let cells = self.animations.values().flat_map(|it| it.cells.iter().copied());
+        cells.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
     fn validate(&self, path: &str, found: &mut Vec<Diagnostic>) {
         if !self.cell.iter().all(|side| (1..=MAX_CELL_SIDE).contains(side)) {
             found.push(Diagnostic::new(
@@ -187,6 +208,17 @@ impl Sheet {
                 "Split the sheet in several.",
             ));
             return;
+        }
+        let used = self.used_cells().len();
+        if self.smooth && used > MAX_SMOOTH_CELLS {
+            found.push(Diagnostic::new(
+                "too_many_smooth_cells",
+                format!("{path}.animations"),
+                format!(
+                    "they show {used} different cells, the limit of `smooth` is {MAX_SMOOTH_CELLS}"
+                ),
+                "Split the sheet in several.",
+            ));
         }
         for (name, animation) in &self.animations {
             let path = format!("{path}.animations");
@@ -249,13 +281,26 @@ impl TileMap {
         [width / columns as f32, height / rows as f32, depth]
     }
 
+    /// The character of a tile, with its column and row from the top left; nothing outside the map.
+    pub fn tile(&self, column: usize, row: usize) -> Option<char> {
+        self.rows.get(row)?.chars().nth(column)
+    }
+
+    /// The animation that a character means; nothing for an empty tile.
+    pub fn animation(&self, tile: char) -> Option<&str> {
+        self.legend.get(&*tile.encode_utf8(&mut [0; 4])).map(String::as_str)
+    }
+
+    /// Whether a tile may have this character.
+    pub fn knows(&self, tile: char) -> bool {
+        EMPTY.contains(&tile) || self.animation(tile).is_some()
+    }
+
     /// The animation of every tile that is not empty, with its column and row from the top left.
     pub fn tiles(&self) -> impl Iterator<Item = (usize, usize, &str)> {
         self.rows.iter().enumerate().flat_map(move |(row, text)| {
             text.chars().enumerate().filter_map(move |(column, character)| {
-                let mut name = [0; 4];
-                let animation = self.legend.get(&*character.encode_utf8(&mut name))?;
-                Some((column, row, animation.as_str()))
+                Some((column, row, self.animation(character)?))
             })
         })
     }
@@ -274,6 +319,14 @@ impl TileMap {
                 ));
             }
             check_animation(&at, sheets, &self.sheet, animation, found);
+        }
+        if let Some(unknown) = self.platforms.chars().find(|it| self.animation(*it).is_none()) {
+            found.push(Diagnostic::new(
+                "unknown_tile",
+                format!("{path}.platforms"),
+                format!("`legend` has no `{unknown}`"),
+                "Write only characters of `legend`, one after another, such as `=`.",
+            ));
         }
         check_sheet(path, sheets, &self.sheet, found);
         self.check_rows(path, found);
@@ -303,10 +356,7 @@ impl TileMap {
                     "Give every row the same length; `.` is an empty tile.",
                 ));
             }
-            let is_known = |it: &char| {
-                EMPTY.contains(it) || self.legend.contains_key(&*it.encode_utf8(&mut [0; 4]))
-            };
-            if let Some(unknown) = row.chars().find(|it| !is_known(it)) {
+            if let Some(unknown) = row.chars().find(|it| !self.knows(*it)) {
                 found.push(Diagnostic::new(
                     "unknown_tile",
                     at,
@@ -347,12 +397,17 @@ impl Scene {
         }
         for (index, entity) in self.entities.iter().enumerate() {
             let path = format!("entities[{index}]");
-            let looks = [entity.model.is_some(), entity.sprite.is_some(), entity.map.is_some()];
+            let looks = [
+                entity.model.is_some(),
+                entity.sprite.is_some(),
+                entity.puppet.is_some(),
+                entity.map.is_some(),
+            ];
             if looks.iter().filter(|is_there| **is_there).count() > 1 {
                 found.push(Diagnostic::new(
                     "several_looks",
                     &path,
-                    "it has more than one of `model`, `sprite` and `map`",
+                    "it has more than one of `model`, `sprite`, `puppet` and `map`",
                     "Keep one, or use one entity for each.",
                 ));
             }
@@ -444,6 +499,7 @@ mod tests {
             sheet: "rock".to_string(),
             legend: [("ñ".to_string(), "wall".to_string())].into(),
             rows: vec![".ñ".to_string(), "ñ ".to_string()],
+            platforms: String::new(),
         };
         assert_eq!(map.size(), (2, 2));
         assert_eq!(map.tiles().collect::<Vec<_>>(), [(1, 0, "wall"), (0, 1, "wall")]);

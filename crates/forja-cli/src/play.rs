@@ -91,6 +91,9 @@ pub(crate) struct PlayOptions {
     /// Volume of every other sound in percent
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(..=100))]
     effects_volume: u8,
+    /// Each sound comes from its side as around a head; only for headphones
+    #[arg(long)]
+    headphones: bool,
     #[arg(long, default_value_t = 1280, value_parser = clap::value_parser!(u32).range(1..=16384))]
     width: u32,
     #[arg(long, default_value_t = 720, value_parser = clap::value_parser!(u32).range(1..=16384))]
@@ -133,7 +136,8 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     let mut platform = Platform::new().map_err(platform_failure)?;
     let mut sound = match &options.sounds {
         Some(sounds) => {
-            LiveSound::open(&platform, sounds, options.volumes(), options.sound_buffer)?
+            let volumes = options.volumes();
+            LiveSound::open(&platform, sounds, volumes, options.headphones, options.sound_buffer)?
         }
         None => LiveSound::silent(),
     };
@@ -255,6 +259,7 @@ async fn run<G: Game>(
         } else {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
         }
+        sound.set_music(&simulation.music());
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
         if let Some(picture) = picture_of(platform, simulation, (options, input_at, press)) {

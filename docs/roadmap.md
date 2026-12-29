@@ -11,7 +11,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: force feedback for wheels (push, spring, damper and friction) and rumble for gamepads.
 - Done: sound by event, music and position, with 2.7 ms buffers, and `listen` to check it without speakers.
 - Done: sounds that last and change with the game, such as an engine, and volumes for music and effects.
-- Done: the echo of each room, from its size and its walls.
+- Done: the echo of each room, from its size and its walls, and the side of each sound in headphones.
+- Done: several tracks of music at once, whose volume the rules change little by little.
 - Done: physics with Rapier in 2D and 3D: boxes, balls, capsules, the tiles of maps, sensors, lifts and rays.
 - Done: boxes, balls and capsules that break into pieces, by a hit or by the rules.
 - Done: values of the game in each entity, such as the health.
@@ -23,8 +24,11 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: 3D models with their textures, from GLB files.
 - Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief
   and palettes.
+- Done: tiles that rules change during the game and platforms crossed from below.
+- Done: shadows of sprites and tiles in a flat level, with sharp or soft edges.
+- Done: drawn characters that move and bend with bones.
 - Done: a sun chosen by the scene, with shadows.
-- Done: contact shade, lamps with shadows, a sky that lights and is reflected, reflections and light that bounces in each room, fog, exposure, colour, glow, smooth edges and particles.
+- Done: contact shade, lamps with shadows, a sky that lights and is reflected, reflections and light that bounces in each room, fog, exposure, also one that follows the light, colour, glow, smooth edges, particles, and shapes with materials that the game writes.
 - Done: text on screen.
 - Done: equal results on Linux x86-64 and ARM64, Windows x86-64 and macOS ARM64.
 - The same picture on every system, within a small tolerance, by [the graphics rules](platforms.md).

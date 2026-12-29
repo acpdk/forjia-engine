@@ -14,11 +14,15 @@ mod hair;
 mod input;
 mod lamp;
 mod levels;
+mod material;
 mod menu;
 mod movement;
+mod music_track;
+mod paint;
 mod parse;
 mod physics;
 mod promises;
+mod puppets;
 mod scene;
 mod shape;
 mod sky;
@@ -29,12 +33,13 @@ mod sounds;
 mod sprites;
 mod sun;
 mod text;
+mod tiles;
 mod touch;
 mod unique;
 mod values;
 mod water;
 
-pub use air::{Fog, Look};
+pub use air::{AutoExposure, Colors, Fog, Look};
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
 pub use breaks::{
     Breaks, MAX_HIT_SPEED, MAX_PIECE_SECONDS, MAX_PIECES, MAX_SCENE_PIECES, MIN_HIT_SPEED,
@@ -50,8 +55,11 @@ pub use input::{
 };
 pub use lamp::Lamp;
 pub use levels::MAX_LEVELS;
+pub use material::{Coat, Material, MaterialNumber};
 pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
+pub use music_track::MusicTrack;
+pub use paint::{Blend, MAX_LAYER, Paint};
 pub use parse::{
     MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_promises, parse_save, parse_scene,
     parse_sounds,
@@ -62,6 +70,10 @@ pub use physics::{
     ScenePhysics, Space,
 };
 pub use promises::{Changes, MAX_PROMISES, Promise, Promises};
+pub use puppets::{
+    Actor, MAX_PART_BONES, MAX_PARTS, MAX_POSES, MAX_PUPPET_BONES, MAX_PUPPETS, Part, Pose, Puppet,
+    PuppetAnimation, PuppetBone, Way,
+};
 pub use scene::{
     Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_MODELS,
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,
@@ -72,15 +84,16 @@ pub use smoke::Smoke;
 pub use soft::{MAX_SOFT, Wind, Worn};
 pub use sound_loop::SoundLoop;
 pub use sounds::{
-    Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, RoomEcho,
-    SILENCE_DB, SOUND_FIX, SOUND_RATE, SoundCue, Sounds, Walls,
+    Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_TRACKS, MAX_VARIANTS, MAX_VOLUME_DB, Music,
+    RoomEcho, SILENCE_DB, SOUND_FIX, SOUND_RATE, SoundCue, Sounds, USUAL_MUSIC, Walls,
 };
 pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
-    MAX_SHEETS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
+    MAX_SHEETS, MAX_SMOOTH_CELLS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
 };
 pub use sun::Sun;
 pub use text::{Label, LabelPlace, Text, TextPlace};
+pub use tiles::{ChangedTile, TileChanges};
 pub use touch::{
     Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchLabel, TouchMark,
 };

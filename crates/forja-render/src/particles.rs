@@ -14,9 +14,9 @@ use crate::flames;
 use crate::frame::{item_bytes, to_bytes};
 use crate::images::{Image, Images};
 use crate::layers::{Layers, layers};
+use crate::order::Turn;
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
-use crate::smoke::may_hide;
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, PlacedEffect, RenderError};
 
@@ -59,6 +59,7 @@ const LARGE_SHARE: f32 = 0.12;
 /// each particle is depends only on the tick.
 pub(crate) struct Particles {
     pipeline: LatePipeline,
+    flat: LatePipeline,
     coarse: OnceCell<Coarse>,
     depths: wgpu::BindGroupLayout,
     images: Images,
@@ -69,11 +70,11 @@ pub(crate) struct Particles {
 pub(crate) struct Prepared {
     places: wgpu::Buffer,
     count: u32,
-    /// Those drawn before the smoke that fills rooms and those after it: the large ones and the small
-    /// ones. All are large if they are not `heavy`.
-    sides: [[Range<u32>; 2]; 2],
-    /// Whether the large ones are drawn with a quarter of the pixels.
-    heavy: bool,
+    /// When each one is drawn, in order.
+    pub(crate) turns: Vec<Turn>,
+    /// If the large ones are drawn with a quarter of the pixels, the large and the small ones before the
+    /// smoke that fills rooms, and those after it.
+    sides: Option<[[Range<u32>; 2]; 2]>,
     /// Those that follow one another with the same image, or without any.
     runs: Vec<(Range<u32>, wgpu::BindGroup)>,
     /// The ball around the particles of each effect, and a number that changes with them.
@@ -124,12 +125,14 @@ impl Particles {
             }],
         });
         let images = Images::new(device);
-        let pipeline = {
+        let late = |stage| {
             let layouts = [&views.layout, &depths, &images.layout].map(Clone::clone);
             let device = device.clone();
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts)))
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts, stage)))
         };
-        Self { pipeline, coarse: OnceCell::new(), depths, images, effects: BTreeMap::new() }
+        let (pipeline, flat) = (late(Stage::Around), late(Stage::Flat));
+        let coarse = OnceCell::new();
+        Self { pipeline, flat, coarse, depths, images, effects: BTreeMap::new() }
     }
 
     pub(crate) fn load(
@@ -166,7 +169,10 @@ impl Particles {
         frame: &Frame,
         sight: Option<(Mat4, f32)>,
     ) -> Prepared {
-        let shown = self.shown(&frame.effects, frame);
+        // Something that is not a particle may go between two of layer 0, but not between layers.
+        let sight = sight.filter(|_| frame.effects.iter().all(|it| it.layer == 0));
+        let mut shown = self.shown(&frame.effects, frame);
+        shown.sort_by_key(|it| it.placed.effect.layer);
         let batches: Vec<(&Shown<'_>, Range<u32>)> = shown
             .iter()
             .flat_map(|it| {
@@ -182,6 +188,8 @@ impl Particles {
         let mut particles: Vec<Particle> = Vec::new();
         let mut order: Vec<u64> = Vec::new();
         let mut effects = Vec::new();
+        // The layer of each one of `shown`, and how many particles it has.
+        let mut in_layers: Vec<(i32, usize)> = Vec::new();
         // The place in `particles` after the last one of each layer, and its image.
         let mut ends: Vec<(usize, Option<&Image>)> = Vec::new();
         for it in &shown {
@@ -205,12 +213,27 @@ impl Particles {
             }
             effects.extend(ball_around(own).map(|ball| (ball, it.mark())));
             ends.push((particles.len(), image));
+            let count = particles.len().saturating_sub(start);
+            match in_layers.last_mut() {
+                Some((layer, all)) if *layer == it.placed.effect.layer => {
+                    *all = all.saturating_add(count);
+                }
+                _ => in_layers.push((it.placed.effect.layer, count)),
+            }
         }
         if !heavy {
             order.iter_mut().for_each(|it| *it &= !SMALL);
         }
-        order.sort_unstable();
         let place_of = |it: &u64| (it & PLACES) as usize;
+        // Those of a layer are together, and go after those of the layers below.
+        let mut turns = Vec::with_capacity(order.len());
+        let mut left = order.as_mut_slice();
+        for (layer, count) in in_layers {
+            let (own, others) = left.split_at_mut(count.min(left.len()));
+            own.sort_unstable();
+            turns.extend(own.iter().map(|it| turn_of(*it, layer)));
+            left = others;
+        }
         let parts: Vec<&[u64]> = order.chunks(BATCH as usize).collect();
         let bytes = in_parallel(&parts, |part| {
             let sorted = part.iter().filter_map(|it| particles.get(place_of(it)));
@@ -222,10 +245,12 @@ impl Particles {
             usage: wgpu::BufferUsages::VERTEX,
         });
         let small = |it: usize| u32::try_from(it).unwrap_or(u32::MAX);
-        let until = |bits: u64| small(order.partition_point(|it| *it < bits));
-        let [first, second, third] = [SMALL, CLEAR, CLEAR | SMALL].map(until);
         let count = small(order.len());
-        let sides = [[0..first, first..second], [second..third, third..count]];
+        let sides = heavy.then(|| {
+            let until = |bits: u64| small(order.partition_point(|it| *it < bits));
+            let [first, second, third] = [SMALL, CLEAR, CLEAR | SMALL].map(until);
+            [[0..first, first..second], [second..third, third..count]]
+        });
         let image_of = |it: &u64| {
             let layer = ends.partition_point(|(end, _)| *end <= place_of(it));
             ends.get(layer).and_then(|(_, image)| *image)
@@ -244,7 +269,7 @@ impl Particles {
             runs.push((first..end, self.images.bindings_of(image).clone()));
             first = end;
         }
-        Prepared { places, runs, count, sides, heavy, effects }
+        Prepared { places, runs, count, turns, sides, effects }
     }
 
     /// How many particles each effect of `frame` has alive, and the share of a picture with this `aspect`
@@ -295,43 +320,45 @@ impl Particles {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::BindGroup,
+        (view, stage): (&wgpu::BindGroup, Stage),
         prepared: &Prepared,
         (depth, size): (&wgpu::TextureView, (u32, u32)),
     ) -> Option<Drawn> {
-        let coarse = self.coarse.get().filter(|_| prepared.heavy)?;
+        let (coarse, sides) = (self.coarse.get()?, prepared.sides.as_ref()?);
         let small = coarse.shrink(device, encoder, view, (depth, size));
-        Some(Drawn(prepared.sides.each_ref().map(|[large, _]| {
+        Some(Drawn(sides.each_ref().map(|[large, _]| {
             let draw = |pass: &mut wgpu::RenderPass<'_>| {
                 pass.set_bind_group(0, view, &[]);
-                self.draw(device, pass, (prepared, large.clone()), &small);
+                self.draw(device, (pass, stage), (prepared, large.clone()), &small);
             };
             let sources = (depth, &small, size);
             (!large.is_empty()).then(|| coarse.draw(device, encoder, sources, draw))
         })))
     }
 
-    /// Draws those before the smoke that fills rooms, or those after it. The first group of bindings is
-    /// already there.
-    pub(crate) fn draw_side(
+    /// Draws some that go together, a whole side of the smoke that fills rooms if [`Self::draw_coarse`]
+    /// has `drawn` the large ones. The first group of bindings is already there.
+    pub(crate) fn draw_part(
         &self,
         device: &wgpu::Device,
-        pass: &mut wgpu::RenderPass<'_>,
-        (prepared, is_after): (&Prepared, bool),
+        (pass, stage): (&mut wgpu::RenderPass<'_>, Stage),
+        (prepared, some): (&Prepared, Range<u32>),
         depth: &wgpu::TextureView,
         drawn: Option<&Drawn>,
     ) {
-        let [before, after] = &prepared.sides;
-        let [large, small] = if is_after { after } else { before };
-        match (drawn, self.coarse.get()) {
-            (Some(Drawn([before, after])), Some(coarse)) => {
-                if let Some(drawn) = if is_after { after } else { before } {
+        let (Some(Drawn(drawn)), Some(coarse), Some(sides)) =
+            (drawn, self.coarse.get(), &prepared.sides)
+        else {
+            return self.draw(device, (pass, stage), (prepared, some), depth);
+        };
+        for ([large, small], drawn) in sides.iter().zip(drawn) {
+            if large.start >= some.start && small.end <= some.end {
+                if let Some(drawn) = drawn {
                     coarse.join(pass, drawn);
                 }
+                self.draw(device, (pass, stage), (prepared, small.clone()), depth);
             }
-            _ => self.draw(device, pass, (prepared, large.clone()), depth),
         }
-        self.draw(device, pass, (prepared, small.clone()), depth);
     }
 
     /// Draws some of them, or [`Prepared::all`]. The first group of bindings is already there.
@@ -339,7 +366,7 @@ impl Particles {
     pub(crate) fn draw(
         &self,
         device: &wgpu::Device,
-        pass: &mut wgpu::RenderPass<'_>,
+        (pass, stage): (&mut wgpu::RenderPass<'_>, Stage),
         (prepared, some): (&Prepared, Range<u32>),
         depth: &wgpu::TextureView,
     ) {
@@ -352,7 +379,7 @@ impl Particles {
                     resource: wgpu::BindingResource::TextureView(depth),
                 }],
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(if stage == Stage::Flat { &self.flat } else { &self.pipeline });
             pass.set_bind_group(1, &depth, &[]);
             pass.set_vertex_buffer(0, prepared.places.slice(..));
             for (places, image) in &prepared.runs {
@@ -428,6 +455,22 @@ impl Particle {
     }
 }
 
+/// Sorts the particles of a layer by their turns. It has room for the place of each one.
+fn number_of(turn: &Turn) -> u64 {
+    let far = turn.away.to_bits();
+    // The bits of a number grow with it, and shrink when it is negative.
+    let near_last = if far >> 31 == 0 { !(far | 1 << 31) } else { far };
+    let clear = if turn.is_clear { CLEAR } else { 0 };
+    clear | u64::from(near_last) << PLACE_BITS
+}
+
+/// The turn of a particle, from the number that sorts it.
+fn turn_of(number: u64, layer: i32) -> Turn {
+    let near_last = (number >> PLACE_BITS) as u32;
+    let far = if near_last >> 31 == 0 { !near_last & !(1 << 31) } else { near_last };
+    Turn { layer, is_clear: number & CLEAR != 0, away: f32::from_bits(far) }
+}
+
 /// Where the particles of a layer are born.
 struct Placed<'a> {
     effect: &'a PlacedEffect,
@@ -486,14 +529,10 @@ impl Shown<'_> {
         sight: Option<(Mat4, f32)>,
     ) -> (Vec<(Particle, u64)>, f32) {
         let mut covered = 0.0;
-        let effect = &self.effect;
+        let (effect, layer) = (&self.effect, self.placed.effect.layer);
         let born = some.filter_map(|index| particle(effect, &self.placed, index, self.moment));
         let numbered = born.map(|it| {
-            let far = frame.distance(it.centre.to_array()).to_bits();
-            // The bits of a number grow with it, and shrink when it is negative.
-            let near_last = if far >> 31 == 0 { !(far | 1 << 31) } else { far };
-            let clear = if may_hide(frame, it.centre) { 0 } else { CLEAR };
-            let mut number = clear | u64::from(near_last) << PLACE_BITS;
+            let mut number = number_of(&Turn::new(frame, it.centre, layer));
             if let Some((matrix, aspect)) = sight {
                 let (share, tall) = it.share_of(matrix, aspect);
                 covered += if tall < LARGE_SHARE { 0.0 } else { share };
@@ -736,6 +775,7 @@ impl Random {
 fn create_pipeline(
     device: &wgpu::Device,
     layouts: &[wgpu::BindGroupLayout; 3],
+    stage: Stage,
 ) -> wgpu::RenderPipeline {
     let shader = Stage::compile(
         device,
@@ -747,14 +787,13 @@ fn create_pipeline(
         bind_group_layouts: &layouts.each_ref().map(Some),
         immediate_size: 0,
     });
-    let stage = Stage::Picture;
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("particles"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: None,
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: BYTES_PER_PARTICLE,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -773,7 +812,7 @@ fn create_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some(stage.entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             targets: &stage.targets(Some(LEAVES)),
         }),
         multiview_mask: None,
@@ -787,6 +826,18 @@ mod tests {
 
     use super::*;
     use crate::PastPlace;
+
+    #[test]
+    fn particles_are_sorted_as_their_turns() {
+        let near = [9.0, 2.5, 0.0, -0.5, -7.0];
+        let turns = [false, true]
+            .map(|is_clear| near.map(|away| Turn { layer: 3, is_clear, away }))
+            .concat();
+        let numbers: Vec<u64> = turns.iter().map(number_of).collect();
+        assert!(numbers.is_sorted(), "{numbers:x?}");
+        let again: Vec<Turn> = numbers.iter().map(|it| turn_of(it | SMALL | PLACES, 3)).collect();
+        assert_eq!(again, turns);
+    }
 
     fn effect() -> Effect {
         Effect {
@@ -830,7 +881,7 @@ mod tests {
             color: [1.0; 3],
         };
         let emitter = Emitter { effect: "a".to_string(), start: 0 };
-        PlacedEffect { emitter, item, seed, trail: Vec::new() }
+        PlacedEffect { emitter, item, layer: 0, seed, trail: Vec::new() }
     }
 
     fn alive(effect: &Effect, placed: &PlacedEffect, seconds: f64) -> Vec<Particle> {

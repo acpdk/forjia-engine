@@ -11,12 +11,16 @@ mod ahead;
 mod art;
 #[cfg(not(target_arch = "wasm32"))]
 mod bot;
+mod colors;
 mod commands;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/common/mod.rs"]
 mod common;
 mod envelope;
 mod files;
+mod flat;
+#[cfg(not(target_arch = "wasm32"))]
+mod judge;
 mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
@@ -45,6 +49,7 @@ mod sound;
 #[cfg_attr(target_arch = "wasm32", path = "page_speaking.rs")]
 mod speaking;
 mod times;
+mod value_at;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};

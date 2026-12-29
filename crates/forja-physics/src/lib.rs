@@ -9,10 +9,12 @@
 
 mod flat;
 mod full;
+mod in_order;
 mod solid;
 mod tiles;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
@@ -42,7 +44,7 @@ impl Physics {
     /// they can name.
     pub fn new(
         settings: &ScenePhysics,
-        maps: BTreeMap<String, TileMap>,
+        maps: Arc<BTreeMap<String, TileMap>>,
         solids: &mut [Solid],
     ) -> Self {
         let gravity = Vec3::from(settings.gravity);
@@ -56,7 +58,7 @@ impl Physics {
     /// [`Physics::began_touching`] and [`Physics::touching_pairs`] said this.
     pub fn resume(
         settings: &ScenePhysics,
-        maps: BTreeMap<String, TileMap>,
+        maps: Arc<BTreeMap<String, TileMap>>,
         solids: &mut [Solid],
         began_touching: Vec<(String, String)>,
         touching: BTreeSet<(String, String)>,
@@ -66,7 +68,8 @@ impl Physics {
         physics
     }
 
-    /// Moves `solids`, which are all there are now, by one step of game time.
+    /// Moves `solids`, which are all there are now in the order of their names, by one step of game
+    /// time.
     ///
     /// # Panics
     /// When a solid has a size, position, rotation or velocity that cannot be simulated.
