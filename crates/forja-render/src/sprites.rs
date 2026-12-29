@@ -1,23 +1,41 @@
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
-use forja_assets::Texture;
-use forja_schema::{Sheet, TileMap};
+use forja_schema::{Blend, Paint, Sheet, TileMap};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
 use crate::grid::Grid;
+use crate::order::Turn;
+use crate::paints::{Mix, Painters, paint_numbers};
 use crate::past::{Moves, Past, Steps};
-use crate::sight::{Ball, Places, mark_of};
+use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::sprite_sheets::{LoadedSheet, SheetLayouts, create_layout, upload};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
+use crate::{Art, Frame, Item, PlacedMap, PlacedSprite};
 
 const VERTICES: u32 = 4;
-const BYTES_PER_PLACE: u64 = 64;
+const NUMBERS: usize = 18;
 /// The cell of a map, whose tiles say their own.
 const EACH_TILE: f32 = -1.0;
 /// Places of `cells` in the shader, one for each animation of a sheet.
 const CELLS: usize = forja_schema::MAX_ANIMATIONS;
+/// What is less opaque than this casts no shadow, like a pixel.
+pub(crate) const CASTS: f32 = 0.5;
+
+const PIXELS: &str = concat!(
+    include_str!("moved.wgsl"),
+    include_str!("sprite_place.wgsl"),
+    include_str!("sprite.wgsl")
+);
+const SMOOTH: &str = concat!(
+    include_str!("moved.wgsl"),
+    include_str!("sprite_place.wgsl"),
+    include_str!("sprite_smooth.wgsl")
+);
 
 /// Draws the sprites and tile maps that were loaded before.
 pub(crate) struct Sprites {
@@ -27,22 +45,15 @@ pub(crate) struct Sprites {
     depth: LatePipeline,
     shadows: LatePipeline,
     moved: LatePipeline,
-    layouts: Layouts,
+    smooth_shadows: LatePipeline,
+    /// What is mixed with what is behind, in pixels and smooth.
+    painters: [Painters; 2],
+    layouts: SheetLayouts,
+    tiles: wgpu::BindGroupLayout,
     sheets: BTreeMap<String, LoadedSheet>,
     maps: BTreeMap<String, LoadedMap>,
     /// What a sprite binds where a map has its tiles.
     one_tile: wgpu::BindGroup,
-}
-
-/// What a sheet and the tiles of a map bind.
-struct Layouts {
-    sheet: wgpu::BindGroupLayout,
-    tiles: wgpu::BindGroupLayout,
-}
-
-struct LoadedSheet {
-    sheet: Sheet,
-    bindings: wgpu::BindGroup,
 }
 
 struct LoadedMap {
@@ -53,7 +64,12 @@ struct LoadedMap {
 /// The sprites and maps of one picture, ready to draw.
 pub(crate) struct Prepared<'a> {
     places: wgpu::Buffer,
-    batches: Vec<Batch<'a>>,
+    /// What hides everything behind it, in any order.
+    solid: Vec<Batch<'a>>,
+    /// What is mixed with what is behind.
+    painted: Vec<Painted<'a>>,
+    /// When each of `painted` is drawn, in order.
+    pub(crate) turns: Vec<Turn>,
     /// What `places` has.
     pub(crate) things: Places,
     pub(crate) moves: Option<Moves>,
@@ -64,28 +80,56 @@ struct Batch<'a> {
     sheet: &'a wgpu::BindGroup,
     /// Nothing for sprites.
     tiles: Option<wgpu::BindGroup>,
-    places: std::ops::Range<u32>,
+    places: Range<u32>,
+}
+
+/// One thing that is mixed with what is behind.
+struct Painted<'a> {
+    batch: Batch<'a>,
+    is_smooth: bool,
+    mix: Mix,
+    has_shadow: bool,
+}
+
+/// An image before the graphics card knows it.
+struct Placed<'a> {
+    sheet: &'a LoadedSheet,
+    tiles: Option<wgpu::BindGroup>,
+    place: Place,
+    item: &'a Item,
+    paint: Paint,
+    mark: u64,
 }
 
 impl Sprites {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
-        let layouts = Layouts::new(device);
-        let shader = Stage::compile(
-            device,
-            "sprites",
-            concat!(include_str!("moved.wgsl"), include_str!("sprite.wgsl")),
-        );
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("sprites"),
-            bind_group_layouts: &[Some(&views.layout), Some(&layouts.sheet), Some(&layouts.tiles)],
-            immediate_size: 0,
-        });
-        let late = |stage| {
-            let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+        let layouts = SheetLayouts::new(device);
+        let numbers = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
         };
+        let places = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Uint,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let tiles = create_layout(device, "tiles", &[places, numbers]);
+        let program = |label, source, sheet| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(&views.layout), Some(sheet), Some(&tiles)],
+                immediate_size: 0,
+            });
+            Program::new(device, (label, source), layout, &IMAGE)
+        };
+        let pixels = program("sprites", PIXELS, &layouts.pixels);
+        let smooth = program("smooth sprites", SMOOTH, &layouts.smooth);
+        let late = |stage| pixels.late(stage, None);
+        let painters =
+            [&pixels, &smooth].map(|it| Painters::new(|stage, blend| it.late(stage, Some(blend))));
         let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
-        let one_tile = bind_tiles(device, &layouts, &tile, &[]);
+        let one_tile = bind_tiles(device, &tiles, &tile, &[]);
         Self {
             picture: late(Stage::Picture),
             around: late(Stage::Around),
@@ -93,36 +137,58 @@ impl Sprites {
             depth: late(Stage::Depth),
             shadows: late(Stage::Shadows),
             moved: late(Stage::Moved),
+            smooth_shadows: smooth.late(Stage::Shadows, None),
+            painters,
             layouts,
+            tiles,
             sheets: BTreeMap::new(),
             maps: BTreeMap::new(),
             one_tile,
         }
     }
 
-    /// What the shaders of sprites bind after the first group.
-    pub(crate) fn layouts(&self) -> [&wgpu::BindGroupLayout; 2] {
-        [&self.layouts.sheet, &self.layouts.tiles]
+    /// What the shaders of sheets in pixels and of smooth ones bind after the first group.
+    pub(crate) fn layouts(&self) -> [[&wgpu::BindGroupLayout; 2]; 2] {
+        [&self.layouts.pixels, &self.layouts.smooth].map(|sheet| [sheet, &self.tiles])
     }
 
-    /// A loaded sheet, with what draws one cell of it.
-    pub(crate) fn sheet(&self, name: &str) -> Option<(&Sheet, [&wgpu::BindGroup; 2])> {
-        let sheet = self.sheets.get(name)?;
-        Some((&sheet.sheet, [&sheet.bindings, &self.one_tile]))
+    /// A loaded sheet.
+    pub(crate) fn sheet(&self, name: &str) -> Option<&LoadedSheet> {
+        self.sheets.get(name)
+    }
+
+    /// Binds a sheet to draw single cells of it.
+    pub(crate) fn bind_sheet(&self, pass: &mut wgpu::RenderPass<'_>, sheet: &LoadedSheet) {
+        pass.set_bind_group(1, &sheet.bindings, &[]);
+        pass.set_bind_group(2, &self.one_tile, &[]);
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
-        if !art.sheets.is_empty() {
-            // Now and not with the first one, which may come in the middle of a game.
+        // Now and not with the first one, which may come in the middle of a game.
+        let has = |smooth| art.sheets.values().any(|it| it.sheet.smooth == smooth);
+        let [pixels, smooth] = &self.painters;
+        if has(false) {
             for pipeline in [&self.picture, &self.depth, &self.shadows, &self.moved] {
                 LatePipeline::force(pipeline);
             }
+            pixels.get_ready(Mix::Over);
         }
-        let sheets = art.sheets.iter().map(|(name, sheet)| {
-            let bindings = self.bind_sheet(device, queue, sheet);
-            (name.clone(), LoadedSheet { sheet: sheet.sheet.clone(), bindings })
-        });
-        self.sheets = sheets.collect();
+        if has(true) {
+            LatePipeline::force(&self.smooth_shadows);
+            smooth.get_ready(Mix::Over);
+        }
+        for blend in &art.blends {
+            if has(false) {
+                pixels.get_ready(Mix::of(*blend));
+            }
+            if has(true) {
+                smooth.get_ready(Mix::of(*blend));
+            }
+        }
+        let mipmaps = OnceCell::new();
+        let sheets = art.sheets.iter();
+        let load = |sheet| self.layouts.load((device, queue), sheet, &mipmaps);
+        self.sheets = sheets.map(|(name, sheet)| (name.clone(), load(sheet))).collect();
         let maps = art.maps.iter().filter_map(|(name, map)| {
             let sheet = &self.sheets.get(&map.sheet)?.sheet;
             let (size, bytes) = tile_bytes(map, sheet);
@@ -130,40 +196,6 @@ impl Sprites {
             Some((name.clone(), LoadedMap { sheet: map.sheet.clone(), tiles }))
         });
         self.maps = maps.collect();
-    }
-
-    fn bind_sheet(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        SheetArt { sheet, image, relief }: &SheetArt,
-    ) -> wgpu::BindGroup {
-        let [width, height] = sheet.cell;
-        let columns = image.width.checked_div(width).unwrap_or_default().max(1);
-        let numbers = [width, height, columns, u32::from(relief.is_some())];
-        let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sheet"),
-            contents: &numbers.map(u32::to_le_bytes).concat(),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let load = |format, texture: &Texture| {
-            upload(device, queue, format, (texture.width, texture.height), &texture.rgba)
-        };
-        let data = wgpu::TextureFormat::Rgba8Unorm;
-        let color = load(wgpu::TextureFormat::Rgba8UnormSrgb, image);
-        let relief = match relief {
-            Some(relief) => load(data, relief),
-            None => upload(device, queue, data, (1, 1), &[0; 4]),
-        };
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sheet"),
-            layout: &self.layouts.sheet,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: numbers.as_entire_binding() },
-                texture_entry(1, &color),
-                texture_entry(2, &relief),
-            ],
-        })
     }
 
     /// What names a sheet, an animation or a map that is not there, to draw it as a shape and make
@@ -174,59 +206,102 @@ impl Sprites {
         sprites.map(|it| it.item).chain(maps.map(|it| it.item))
     }
 
-    fn cell_of(&self, placed: &PlacedSprite, tick: u64) -> Option<u32> {
+    /// The sheet of a sprite and the cell that it shows.
+    fn cell_of(&self, placed: &PlacedSprite, tick: u64) -> Option<(&LoadedSheet, u32)> {
         let sprite = &placed.sprite;
-        let animation = self.sheets.get(&sprite.sheet)?.sheet.animations.get(&sprite.animation)?;
-        animation.cell_after(tick.saturating_sub(sprite.start))
+        let sheet = self.sheets.get(&sprite.sheet)?;
+        let animation = sheet.sheet.animations.get(&sprite.animation)?;
+        Some((sheet, animation.cell_after(tick.saturating_sub(sprite.start))?))
     }
 
     /// With a grid, each image starts at a whole pixel.
-    pub(crate) fn prepare(
-        &self,
+    pub(crate) fn prepare<'a>(
+        &'a self,
         device: &wgpu::Device,
-        frame: &Frame,
+        frame: &'a Frame,
         grid: Option<&Grid>,
         past: Option<&Past>,
-    ) -> Prepared<'_> {
-        let mut by_sheet: BTreeMap<&str, Vec<(Place, &Item)>> = BTreeMap::new();
-        for placed in &frame.sprites {
-            let Some(cell) = self.cell_of(placed, frame.tick) else { continue };
-            let place = Place::new(&placed.item, grid, cell as f32, placed.sprite.flipped);
-            by_sheet.entry(&placed.sprite.sheet).or_default().push((place, &placed.item));
-        }
-        let (mut things, mut steps) = (Places::default(), Steps::default());
-        let mut batches = Vec::new();
-        let mut add = |sheet, tiles, added: Vec<(Place, &Item)>, mark| {
-            let first = things.count();
-            for (place, item) in added {
-                things.push(&to_bytes(&place.0), Ball::around(item), mark);
-                steps.push(past, item, false);
+    ) -> Prepared<'a> {
+        let sprites = frame.sprites.iter().filter_map(|placed| {
+            let (sheet, cell) = self.cell_of(placed, frame.tick)?;
+            let PlacedSprite { sprite, item, paint } = placed;
+            let cell = sheet.number_of(cell) as f32;
+            let place = Place::new(item, grid, cell, sprite.flipped, paint);
+            let mark = mark_of(&sprite.sheet);
+            let placed = Placed { sheet, tiles: None, place, item, paint: *paint, mark };
+            Some((sprite.sheet.as_str(), placed))
+        });
+        let mut by_sheet: BTreeMap<&str, Vec<Placed<'_>>> = BTreeMap::new();
+        let mut painted = Vec::new();
+        for (name, placed) in sprites {
+            if placed.is_solid() {
+                by_sheet.entry(name).or_default().push(placed);
+            } else {
+                painted.push(placed);
             }
-            batches.push(Batch { sheet, tiles, places: first..things.count() });
+        }
+        let maps =
+            frame.maps.iter().filter_map(|it| self.place_map(device, it, (frame.tick, grid)));
+        let (maps, painted_maps): (Vec<_>, Vec<_>) = maps.partition(Placed::is_solid);
+        // Maps are usually behind, so at the same distance they go first.
+        let turn = |it: Placed<'a>| (Turn::new(frame, it.item.position.into(), it.paint.layer), it);
+        let mut painted: Vec<_> = painted_maps.into_iter().chain(painted).map(turn).collect();
+        painted.sort_by(|(a, _), (b, _)| a.compare(b));
+
+        let (mut things, mut steps) = (Places::default(), Steps::default());
+        let mut add = |placed: &Placed<'_>| {
+            let place = things.count();
+            things.push(&to_bytes(&placed.place.0), Ball::around(placed.item), placed.mark);
+            steps.push(past, placed.item, false);
+            place..things.count()
         };
-        for (name, added) in by_sheet {
-            let Some(sheet) = self.sheets.get(name) else { continue };
-            add(&sheet.bindings, None, added, mark_of(name));
+        let mut solid: Vec<Batch<'_>> = Vec::new();
+        for group in by_sheet.into_values().chain(maps.into_iter().map(|map| vec![map])) {
+            let mut batch: Option<Batch<'_>> = None;
+            for mut placed in group {
+                let places = add(&placed);
+                let batch = batch.get_or_insert_with(|| placed.batch(places.clone()));
+                batch.places.end = places.end;
+            }
+            solid.extend(batch);
         }
-        for PlacedMap { map: name, item, .. } in &frame.maps {
-            let Some(map) = self.maps.get(name) else { continue };
-            let Some(sheet) = self.sheets.get(&map.sheet) else { continue };
-            let animations = sheet.sheet.animations.values();
-            let cells: Vec<u32> =
-                animations.map(|it| it.cell_after(frame.tick).unwrap_or_default()).collect();
-            let tiles = bind_tiles(device, &self.layouts, &map.tiles, &cells);
-            let place = (Place::new(item, grid, EACH_TILE, false), item);
-            add(&sheet.bindings, Some(tiles), vec![place], mark_of((name, cells)));
-        }
+        let turns = painted.iter().map(|(turn, _)| *turn).collect();
+        let painted = painted.into_iter().map(|(_, mut placed)| {
+            let places = add(&placed);
+            Painted {
+                batch: placed.batch(places),
+                is_smooth: placed.sheet.sheet.smooth,
+                mix: Mix::of(placed.paint.blend),
+                has_shadow: placed.paint.blend == Blend::Over && placed.paint.opacity >= CASTS,
+            }
+        });
+        let painted = painted.collect();
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("places of the sprites"),
             contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, batches, things, moves: steps.finish(device) }
+        Prepared { places, solid, painted, turns, things, moves: steps.finish(device) }
     }
 
-    /// The first group of bindings is already there.
+    fn place_map<'a>(
+        &'a self,
+        device: &wgpu::Device,
+        PlacedMap { map: name, item, paint }: &'a PlacedMap,
+        (tick, grid): (u64, Option<&Grid>),
+    ) -> Option<Placed<'a>> {
+        let map = self.maps.get(name)?;
+        let sheet = self.sheets.get(&map.sheet)?;
+        let cell = |it: &forja_schema::Animation| it.cell_after(tick).unwrap_or_default();
+        let animations = sheet.sheet.animations.values();
+        let cells: Vec<u32> = animations.map(|it| sheet.number_of(cell(it))).collect();
+        let tiles = Some(bind_tiles(device, &self.tiles, &map.tiles, &cells));
+        let place = Place::new(item, grid, EACH_TILE, false, paint);
+        Some(Placed { sheet, tiles, place, item, paint: *paint, mark: mark_of((name, cells)) })
+    }
+
+    /// Draws what hides everything behind it, or the shadows of all. The first group of bindings is
+    /// already there.
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -234,10 +309,10 @@ impl Sprites {
         prepared: &Prepared<'_>,
     ) {
         let moves = prepared.moves.as_ref().filter(|_| stage == Stage::Moved);
-        if prepared.batches.is_empty() || (stage == Stage::Moved && moves.is_none()) {
+        if stage == Stage::Moved && moves.is_none() {
             return;
         }
-        pass.set_pipeline(match stage {
+        let pipeline = match stage {
             Stage::Picture => &self.picture,
             Stage::Around => &self.around,
             Stage::Room => &self.room,
@@ -245,27 +320,114 @@ impl Sprites {
             Stage::Shadows => &self.shadows,
             Stage::Moved => &self.moved,
             Stage::Shiny => return,
-        });
+        };
         pass.set_vertex_buffer(0, prepared.places.slice(..));
         if let Some(moves) = moves {
             pass.set_vertex_buffer(1, moves.buffer.slice(..));
         }
-        for batch in &prepared.batches {
-            pass.set_bind_group(1, batch.sheet, &[]);
-            pass.set_bind_group(2, batch.tiles.as_ref().unwrap_or(&self.one_tile), &[]);
+        if !prepared.solid.is_empty() {
+            pass.set_pipeline(pipeline);
+        }
+        for batch in &prepared.solid {
+            self.bind(pass, batch);
             let places = vec![batch.places.clone()];
             for places in moves.map_or(places.clone(), |moves| moves.among(places)) {
                 pass.draw(0..VERTICES, places);
             }
         }
+        if stage == Stage::Shadows {
+            for is_smooth in [false, true] {
+                let pipeline = if is_smooth { &self.smooth_shadows } else { &self.shadows };
+                let wanted = |it: &&Painted<'_>| it.has_shadow && it.is_smooth == is_smooth;
+                self.draw_runs(pass, prepared.painted.iter().filter(wanted), |_| pipeline);
+            }
+        }
+    }
+
+    /// Draws some of those that are mixed with what is behind, by their places in
+    /// [`Prepared::turns`]. The first group of bindings is already there.
+    pub(crate) fn draw_painted(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        (prepared, some): (&Prepared<'_>, Range<usize>),
+    ) {
+        let [pixels, smooth] = &self.painters;
+        pass.set_vertex_buffer(0, prepared.places.slice(..));
+        let some = prepared.painted.get(some).unwrap_or_default();
+        self.draw_runs(pass, some.iter(), |it| {
+            (if it.is_smooth { smooth } else { pixels }).get(stage, it.mix)
+        });
+    }
+
+    /// Draws things in their order, those that follow each other and bind the same at once.
+    fn draw_runs<'a>(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        some: impl Iterator<Item = &'a Painted<'a>>,
+        pipeline_of: impl Fn(&Painted<'_>) -> &'a LatePipeline,
+    ) {
+        let mut some = some.peekable();
+        let mut last: Option<&LatePipeline> = None;
+        while let Some(first) = some.next() {
+            let mut places = first.batch.places.clone();
+            while let Some(next) =
+                some.next_if(|it| first.goes_with(it) && it.batch.places.start == places.end)
+            {
+                places.end = next.batch.places.end;
+            }
+            let pipeline = pipeline_of(first);
+            if !last.is_some_and(|last| std::ptr::eq(last, pipeline)) {
+                pass.set_pipeline(pipeline);
+                last = Some(pipeline);
+            }
+            self.bind(pass, &first.batch);
+            pass.draw(0..VERTICES, places);
+        }
+    }
+
+    fn bind(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch<'_>) {
+        pass.set_bind_group(1, batch.sheet, &[]);
+        pass.set_bind_group(2, batch.tiles.as_ref().unwrap_or(&self.one_tile), &[]);
+    }
+}
+
+impl Prepared<'_> {
+    /// Whether some of what is mixed with what is behind may be seen, by its place in `turns`.
+    pub(crate) fn is_seen(&self, index: usize, sight: &Sight) -> bool {
+        let place = self.painted.get(index).map(|it| it.batch.places.start);
+        place.and_then(|place| self.things.ball(place)).is_some_and(|ball| sight.sees(ball))
+    }
+}
+
+impl Painted<'_> {
+    /// Whether both can be drawn at once.
+    fn goes_with(&self, other: &Self) -> bool {
+        self.mix == other.mix
+            && self.is_smooth == other.is_smooth
+            && std::ptr::eq(self.batch.sheet, other.batch.sheet)
+            && self.batch.tiles.is_none()
+            && other.batch.tiles.is_none()
+    }
+}
+
+impl<'a> Placed<'a> {
+    /// Whether it hides everything behind it and goes in any order.
+    fn is_solid(&self) -> bool {
+        !self.sheet.sheet.smooth && self.paint.is_default()
+    }
+
+    /// Takes its tiles.
+    fn batch(&mut self, places: Range<u32>) -> Batch<'a> {
+        Batch { sheet: &self.sheet.bindings, tiles: self.tiles.take(), places }
     }
 }
 
 /// Where an image goes, as the shader's vertex attributes expect it.
-struct Place([f32; 16]);
+struct Place([f32; NUMBERS]);
 
 impl Place {
-    fn new(item: &Item, grid: Option<&Grid>, cell: f32, is_flipped: bool) -> Self {
+    fn new(item: &Item, grid: Option<&Grid>, cell: f32, is_flipped: bool, paint: &Paint) -> Self {
         let turn = Quat::from_array(item.rotation);
         let [width, height, _] = item.size;
         let [x, y, z] = item.position;
@@ -274,10 +436,69 @@ impl Place {
         let [red, green, blue] = item.color;
         let offset = grid.map_or(Vec3::ZERO, |grid| grid.offset_of(item));
         let flip = f32::from(u8::from(is_flipped));
+        let [opacity, mix] = paint_numbers(paint);
         Self([
             x, y, z, right_x, right_y, right_z, up_x, up_y, up_z, red, green, blue, cell, offset.x,
-            offset.y, flip,
+            offset.y, flip, opacity, mix,
         ])
+    }
+}
+
+/// What a shader reads of each corner of an image.
+pub(crate) struct Corners {
+    /// Its functions for each corner in a picture, and for how it moved.
+    pub(crate) entry_points: [&'static str; 2],
+    pub(crate) buffer: wgpu::VertexBufferLayout<'static>,
+    /// What only the second function reads.
+    pub(crate) moves: wgpu::VertexBufferLayout<'static>,
+    pub(crate) topology: wgpu::PrimitiveTopology,
+}
+
+/// The four corners of a sprite or a map.
+static IMAGE: Corners = Corners {
+    entry_points: ["vertex", "vertex_moved"],
+    buffer: wgpu::VertexBufferLayout {
+        array_stride: size_of::<[f32; NUMBERS]>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
+            5 => Float32x2, 6 => Float32, 8 => Float32x2
+        ],
+    },
+    moves: Moves::LAYOUT,
+    topology: wgpu::PrimitiveTopology::TriangleStrip,
+};
+
+/// A shader, compiled when something first needs it, and what it binds.
+pub(crate) struct Program {
+    device: wgpu::Device,
+    label: &'static str,
+    source: &'static str,
+    layout: wgpu::PipelineLayout,
+    shader: Arc<OnceLock<wgpu::ShaderModule>>,
+    corners: &'static Corners,
+}
+
+impl Program {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        (label, source): (&'static str, &'static str),
+        layout: wgpu::PipelineLayout,
+        corners: &'static Corners,
+    ) -> Self {
+        let (device, shader) = (device.clone(), Arc::default());
+        Self { device, label, source, layout, shader, corners }
+    }
+
+    /// With `blend`, what is mixed with what is behind.
+    pub(crate) fn late(&self, stage: Stage, blend: Option<wgpu::BlendState>) -> LatePipeline {
+        let (device, layout, shader) =
+            (self.device.clone(), self.layout.clone(), Arc::clone(&self.shader));
+        let (label, source, corners) = (self.label, self.source, self.corners);
+        LatePipeline::new(Box::new(move || {
+            let shader = shader.get_or_init(|| Stage::compile(&device, label, source));
+            create_pipeline(&device, (&layout, shader, corners), stage, blend)
+        }))
     }
 }
 
@@ -301,13 +522,9 @@ fn as_count(length: usize) -> u32 {
     u32::try_from(length).unwrap_or(u32::MAX)
 }
 
-fn texture_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) }
-}
-
 fn bind_tiles(
     device: &wgpu::Device,
-    layouts: &Layouts,
+    layout: &wgpu::BindGroupLayout,
     tiles: &wgpu::TextureView,
     cells: &[u32],
 ) -> wgpu::BindGroup {
@@ -319,108 +536,41 @@ fn bind_tiles(
     });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("tiles"),
-        layout: &layouts.tiles,
+        layout,
         entries: &[
-            texture_entry(0, tiles),
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(tiles),
+            },
             wgpu::BindGroupEntry { binding: 1, resource: cells.as_entire_binding() },
         ],
     })
 }
 
-/// Puts an image in the graphics card without smaller copies, which would mix its pixels.
-fn upload(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    format: wgpu::TextureFormat,
-    (width, height): (u32, u32),
-    bytes: &[u8],
-) -> wgpu::TextureView {
-    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sheet"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let bytes_per_row = as_count(bytes.len()).checked_div(height);
-    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row, rows_per_image: None };
-    queue.write_texture(texture.as_image_copy(), bytes, layout, size);
-    texture.create_view(&Default::default())
-}
-
-impl Layouts {
-    fn new(device: &wgpu::Device) -> Self {
-        let numbers = wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        };
-        let image = |sample_type| wgpu::BindingType::Texture {
-            sample_type,
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        };
-        let layout = |label, types: &[wgpu::BindingType]| {
-            let entries = (0..).zip(types).map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
-                binding,
-                // The function for each corner asks how many tiles there are.
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: *ty,
-                count: None,
-            });
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some(label),
-                entries: &entries.collect::<Vec<_>>(),
-            })
-        };
-        let colors = image(wgpu::TextureSampleType::Float { filterable: false });
-        Self {
-            sheet: layout("sheet", &[numbers, colors, colors]),
-            tiles: layout("tiles", &[image(wgpu::TextureSampleType::Uint), numbers]),
-        }
-    }
-}
-
 fn create_pipeline(
     device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    (layout, shader, corners): (&wgpu::PipelineLayout, &wgpu::ShaderModule, &Corners),
     stage: Stage,
+    blend: Option<wgpu::BlendState>,
 ) -> wgpu::RenderPipeline {
-    let targets = stage.targets(None);
+    let entry_point = if blend.is_some() { "fragment_painted" } else { stage.entry_point() };
+    let targets = stage.targets(blend);
+    let (is_moved, [seen, moved]) = (stage == Stage::Moved, corners.entry_points);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprites"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some(stage.vertex_entry_point()),
+            entry_point: Some(if is_moved { moved } else { seen }),
             compilation_options: stage.options(),
-            buffers: &[
-            Some(wgpu::VertexBufferLayout {
-                array_stride: BYTES_PER_PLACE,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
-                    5 => Float32x2, 6 => Float32
-                ],
-            }),
-            (stage == Stage::Moved).then_some(Moves::LAYOUT),
-            ],
+            buffers: &[Some(corners.buffer.clone()), is_moved.then(|| corners.moves.clone())],
         },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..Default::default()
-        },
-        depth_stencil: stage.depth(true),
+        primitive: wgpu::PrimitiveState { topology: corners.topology, ..Default::default() },
+        depth_stencil: stage.depth(blend.is_none()),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some(stage.entry_point()),
+            entry_point: Some(entry_point),
             compilation_options: stage.options(),
             targets: &targets,
         }),

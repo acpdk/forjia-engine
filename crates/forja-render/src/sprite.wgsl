@@ -1,82 +1,18 @@
-struct Sheet {
-    cell: vec2u,
-    columns: u32,
-    has_relief: u32,
-}
-@group(1) @binding(0) var<uniform> sheet: Sheet;
+// Images in pixels: each one is drawn whole or not at all.
 @group(1) @binding(1) var image: texture_2d<f32>;
 @group(1) @binding(2) var relief: texture_2d<f32>;
-// For each tile of a map, 0 when it is empty, or 1 plus the place of its cell in `cells`.
-@group(2) @binding(0) var tiles: texture_2d<u32>;
-@group(2) @binding(1) var<uniform> cells: array<vec4u, 64>;
-
-struct Corner {
-    @builtin(position) @invariant clip: vec4f,
-    // Tiles from the top left corner. A sprite is a map of one tile.
-    @location(0) tile: vec2f,
-    @location(1) tint: vec3f,
-    @location(2) @interpolate(flat) cell: f32,
-    @location(3) @interpolate(flat) across: vec3f,
-    @location(4) @interpolate(flat) up: vec3f,
-    @location(5) @interpolate(flat) front: vec3f,
-    @location(6) world: vec3f,
-}
-
-struct Place {
-    @location(0) centre: vec3f,
-    @location(1) across: vec3f,
-    @location(2) up: vec3f,
-    @location(3) tint: vec3f,
-    // -1 when each tile says its own.
-    @location(4) cell: f32,
-    @location(5) offset: vec2f,
-    @location(6) flip: f32,
-}
-
-fn corner_of(index: u32, place: Place) -> Corner {
-    let corner = vec2f(f32(index >> 1), f32(index & 1));
-    let world = place.centre + place.across * (corner.x - 0.5) + place.up * (0.5 - corner.y);
-    var out: Corner;
-    out.clip = view.view_projection * vec4f(world, 1);
-    out.clip += vec4f(place.offset * view.sun.w * out.clip.w, 0, 0);
-    let column = select(corner.x, 1 - corner.x, place.flip > 0);
-    out.tile = vec2f(column, corner.y) * vec2f(textureDimensions(tiles));
-    out.world = world;
-    out.tint = place.tint;
-    out.cell = place.cell;
-    out.across = select(1.0, -1.0, place.flip > 0) * normalize(place.across);
-    out.up = normalize(place.up);
-    out.front = normalize(cross(place.across, place.up));
-    return out;
-}
-
-@vertex
-fn vertex(@builtin(vertex_index) index: u32, place: Place) -> Corner {
-    return corner_of(index, place);
-}
-
-@vertex
-fn vertex_moved(@builtin(vertex_index) index: u32, place: Place, step: Step) -> Moved {
-    let corner = corner_of(index, place);
-    return moved_from(corner.clip, corner.world, step);
-}
-
-// Pixels of the image. A place right between two of them is always of the one after it: each graphics
-// card rounds it to another side, and a sprite that is not drawn at its size has whole rows of them.
-const BETWEEN = 1.0 / 64;
 
 // The pixel of the image to show. An empty tile shows none.
 fn pixel_of(in: Corner) -> vec2u {
-    let at = in.tile + BETWEEN / vec2f(sheet.cell);
-    let place = vec2u(clamp(at, vec2f(0), vec2f(textureDimensions(tiles) - 1)));
-    var cell = u32(max(in.cell, 0));
-    if in.cell < 0 {
-        let tile = textureLoad(tiles, place, 0).r;
-        if tile == 0 { discard; }
-        cell = cells[(tile - 1) / 4][(tile - 1) % 4];
-    }
-    let within = clamp((at - vec2f(place)) * vec2f(sheet.cell), vec2f(0), vec2f(sheet.cell - 1));
+    let spot = spot_of(in);
+    if spot.cell < 0 { discard; }
+    let cell = u32(max(spot.cell, 0));
+    let within = clamp(spot.within * vec2f(sheet.cell), vec2f(0), vec2f(sheet.cell - 1));
     return vec2u(cell % sheet.columns, cell / sheet.columns) * sheet.cell + vec2u(within);
+}
+
+fn bump_at(pixel: vec2u) -> vec3f {
+    return textureLoad(relief, pixel, 0).xyz * 2 - 1;
 }
 
 fn seen(in: Corner, is_front: bool) -> Seen {
@@ -85,12 +21,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     if color.a < 0.5 { discard; }
     let base = color.rgb * in.tint;
     if sheet.has_relief == 0 { return Seen(vec4f(through_fog(base, in.world), 1), vec4f(0)); }
-
-    let bump = textureLoad(relief, pixel, 0).xyz * 2 - 1;
-    let front = select(-in.front, in.front, is_front);
-    let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
-    let light = light_around(in.world, normal) * contact_at(in.clip) + sun_on(in.world, normal)
-        + lamps_on(in.clip, in.world, normal);
+    let light = lit_by_relief(in, bump_at(pixel), is_front, contact_at(in.clip));
     return seen_in_room(vec4f(through_fog(base * light, in.world), 1), base, in.world);
 }
 
@@ -102,6 +33,17 @@ fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) v
 @fragment
 fn fragment_in_room(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     return seen(in, is_front);
+}
+
+// Mixed with what is behind.
+@fragment
+fn fragment_painted(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+    let pixel = pixel_of(in);
+    let color = textureLoad(image, pixel, 0);
+    if color.a < 0.5 { discard; }
+    var light = vec3f(1);
+    if sheet.has_relief != 0 { light = lit_by_relief(in, bump_at(pixel), is_front, 1); }
+    return painted(in, vec4f(color.rgb * in.tint * light, 1));
 }
 
 @fragment

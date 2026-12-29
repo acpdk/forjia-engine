@@ -128,6 +128,9 @@ fn what_is_in_front_hides_the_letters() {
     hidden.items.push(wall);
     let half = count(&draw(&art(), &hidden), RED);
     assert!(half.abs_diff(whole / 2) < whole / 10, "{half} of {whole}");
+
+    hidden.labels[0].layer = 1;
+    assert_eq!(count(&draw(&art(), &hidden), RED), whole, "in a layer over all");
 }
 
 #[test]

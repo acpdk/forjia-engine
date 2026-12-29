@@ -45,18 +45,20 @@ struct Bend {
 }
 
 impl Mesh {
-    /// The triangles of `part`, whose drawings measure `cell` pixels.
-    pub fn new(part: &Part, skeleton: &Skeleton, cell: [u32; 2]) -> Self {
+    /// The triangles of `part`, whose drawings measure `cell` pixels. They only cover what is between
+    /// the two corners `seen` of the cell, from 0 to 1 to the right and down.
+    pub fn new(part: &Part, skeleton: &Skeleton, cell: [u32; 2], seen: [Vec2; 2]) -> Self {
         let bones: Vec<usize> =
             part.bones.iter().filter_map(|name| skeleton.index_of(name)).collect();
         let size = Vec2::from(cell.map(|side| side as f32)) * Vec2::from(part.scale);
         let turn = Vec2::from_angle(part.turn.to_radians());
-        let bends = Bend::all(&bones, skeleton, part.bend, size.min_element());
+        let bends =
+            Bend::all(&bones, skeleton, part.bend, (size * (seen[1] - seen[0])).min_element());
         // The sides of the drawing, from its upper left corner.
         let (across, down) = (turn * size.x, -turn.perp() * size.y);
         let corner = Vec2::from(part.at) - (across + down) / 2.0;
-        let columns = cuts(corner, across, down, &bends);
-        let rows = cuts(corner, down, across, &bends);
+        let columns = cuts((corner, across, down), seen.map(|it| it.x), &bends);
+        let rows = cuts((corner, down, across), seen.map(|it| it.y), &bends);
         let mut corners = Vec::new();
         let mut shares = Vec::new();
         for y in &rows {
@@ -141,9 +143,14 @@ impl Skeleton {
     }
 }
 
-/// Where to cut the side `side` of a drawing that starts in `corner`, from 0 to 1, so that it can bend.
-fn cuts(corner: Vec2, side: Vec2, other: Vec2, bends: &[Bend]) -> Vec<f32> {
-    let mut cuts = vec![0.0, 1.0];
+/// Where to cut the side `side` of a drawing that starts in `corner`, from 0 to 1, so that it can bend
+/// between `start` and `end`.
+fn cuts(
+    (corner, side, other): (Vec2, Vec2, Vec2),
+    [start, end]: [f32; 2],
+    bends: &[Bend],
+) -> Vec<f32> {
+    let mut cuts = vec![start, end];
     for bend in bends {
         let length = side.dot(bend.along);
         // Along this side nothing bends.
@@ -161,14 +168,14 @@ fn cuts(corner: Vec2, side: Vec2, other: Vec2, bends: &[Bend]) -> Vec<f32> {
         let high = ends.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let steps = (0..=STEPS).map(|step| f32::from(step) / f32::from(STEPS));
         cuts.extend(
-            steps.map(|step| low + (high - low) * step).filter(|it| *it > 0.0 && *it < 1.0),
+            steps.map(|step| low + (high - low) * step).filter(|it| *it > start && *it < end),
         );
     }
     cuts.sort_by(f32::total_cmp);
     cuts.dedup();
     if cuts.len() > MAX_CUTS {
         let last = MAX_CUTS.saturating_sub(1) as f32;
-        return (0..MAX_CUTS).map(|cut| cut as f32 / last).collect();
+        return (0..MAX_CUTS).map(|cut| start + (end - start) * (cut as f32 / last)).collect();
     }
     cuts
 }

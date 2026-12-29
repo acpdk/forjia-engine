@@ -99,7 +99,7 @@ fn a_pose_changes_a_drawing_until_another_one_does() {
 
 fn placed(puppet: &Puppet, part: &Part, degrees: f32) -> (Vec<Corner>, Mesh) {
     let skeleton = Skeleton::from(puppet);
-    let mesh = Mesh::new(part, &skeleton, [20, 80]);
+    let mesh = Mesh::new(part, &skeleton, [20, 80], [Vec2::ZERO, Vec2::ONE]);
     let bones = skeleton.pose(&[], &[("elbow".to_string(), degrees)].into());
     let mut corners = Vec::new();
     mesh.place(&bones, &mut corners);
