@@ -10,7 +10,7 @@ use web_sys::HtmlCanvasElement;
 
 use super::events::{Inbox, Moment, Said, listen};
 use super::gamepads::Gamepads;
-use super::speakers::{Feed, Speakers};
+use super::speakers::Speakers;
 use super::surface::{CANVAS_NUMBER, SurfaceHandle};
 use super::{failure, window};
 use crate::names::KEYS;
@@ -33,7 +33,6 @@ pub struct Platform {
     has_touch: bool,
     /// The part of a notch that the wheel turned already.
     scrolled: f32,
-    speakers: Rc<RefCell<Option<Rc<RefCell<Feed>>>>>,
 }
 
 impl Platform {
@@ -54,7 +53,6 @@ impl Platform {
             controls: ControlState::default(),
             touch: TouchPad::default(),
             scrolled: 0.0,
-            speakers: Rc::default(),
         })
     }
 
@@ -113,12 +111,13 @@ impl Platform {
         self.touch = touch;
     }
 
-    /// The sound of the page, prepared at least `buffer_frames` before it is heard.
+    /// The sound of the page. The browser prepares each time about `buffer_frames`, or the least that it
+    /// finds safe.
     ///
     /// # Errors
     /// When the browser has no sound.
-    pub fn speakers(&self, buffer_frames: u32) -> Result<Speakers, PlatformError> {
-        Ok(Speakers::new(Rc::clone(&self.inbox), Rc::clone(&self.speakers), buffer_frames))
+    pub fn speakers(&self, buffer_frames: Option<u32>) -> Result<Speakers, PlatformError> {
+        Ok(Speakers::new(Rc::clone(&self.inbox), buffer_frames))
     }
 
     /// Width and height of the canvas in pixels, or 0 without one.
@@ -166,16 +165,13 @@ impl Platform {
         self.gamepads.feel(&forces.scaled(1.0), now);
     }
 
-    /// Reads everything the page has said, without waiting, and gives sound to the speakers.
+    /// Reads everything the page has said, without waiting.
     pub fn poll(&mut self) {
         let said = std::mem::take(&mut self.inbox.borrow_mut().said);
         for said in said {
             self.handle(said);
         }
         self.gamepads.poll(&mut self.controls);
-        if let Some(feed) = &*self.speakers.borrow() {
-            feed.borrow_mut().keep_up();
-        }
     }
 
     /// Gives the thread back until the next picture of the screen, and then reads the devices. A

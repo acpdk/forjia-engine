@@ -796,6 +796,9 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   answers with its loudest peak and with the sounds that never played.
 - `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
   sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
+  In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
+  Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
+  takes to be heard, and `late_mixes` is `null` in those that do not count cuts.
 - When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
 
 The sounds of the example were made by a program for this repository and have its license.
@@ -872,6 +875,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
+| `crates/forja-station` | The mix as a program of its own, for the thread of a browser that feeds the speakers |
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
