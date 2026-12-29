@@ -11,6 +11,7 @@ fn sounds() -> SoundBank {
         "events": {"hit": {"files": ["coin_1.flac", "coin_2.flac"], "volume_db": 3},
                    "far": {"files": ["caught.flac"], "fade": {"from": 1, "to": 30}}},
         "loops": {"engine": {"layers": [{"file": "coin_1.flac", "at": 1}, {"file": "caught.flac", "at": 3}]}},
+        "echoes": {"hall": {"walls": "stone"}},
         "music": {"file": "music.flac", "volume_db": -12}}"#;
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/minimal/sounds");
     SoundBank::load(&parse_sounds(list).unwrap(), &folder).unwrap()
@@ -47,6 +48,15 @@ fn a_far_mix_is_the_same_bit_by_bit() {
         }
         near.set_loops(&loops, position_of, &camera, 0.01);
         far.set_loops(&loops, position_of, &camera, 0.01);
+        let room = |name, size| RoomBox {
+            name,
+            position: [x, 4.0, 6.0],
+            size: [size; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        };
+        let rooms = [room("hall", 8.0), room("without_echo", 7.0)];
+        near.hear_rooms(rooms, &camera);
+        far.hear_rooms(rooms, &camera);
         station.obey(&far.take_orders().unwrap());
         let (mut here, mut there) = ([0.0; BLOCK], [0.0; BLOCK]);
         voices.fill(&mut here);
@@ -57,6 +67,8 @@ fn a_far_mix_is_the_same_bit_by_bit() {
     assert_eq!(far.played(), near.played());
     assert_eq!(far.loops_heard(), near.loops_heard());
     assert!(far.loops_heard()["engine"] > 200);
+    assert_eq!(far.echoes_heard(), near.echoes_heard());
+    assert!((100..400).contains(&far.echoes_heard()["hall"]), "inside and outside");
     assert_eq!(far.most_loop_voices(), near.most_loop_voices());
     assert_eq!((far.dropped(), far.limited_db()), (near.dropped(), near.limited_db()));
 }
