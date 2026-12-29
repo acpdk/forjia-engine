@@ -22,6 +22,11 @@ const CELLS: [u32; 3] = [64, 32, 64];
 const PROBES: [u32; 3] = [16, 8, 16];
 const PROBE_SIDE: u32 = 8;
 const CELLS_PER_PROBE: f32 = 4.0;
+/// Rays of a probe that lights a surface, and how many count in the light and in the distances of each
+/// of its pixels, as in `world_gather.wgsl`.
+const RAYS: u16 = 128;
+const OF_LIGHT: usize = 68;
+const OF_FAR: usize = 16;
 /// Parts in which the probes of a box are done, so that each step takes about as long as the others.
 const SLICES: u32 = 4;
 /// Cells of a side of the blocks that `world_fill.wgsl` writes together, and how many there are.
@@ -50,6 +55,8 @@ pub(crate) struct World {
     /// Between the light that was shown and the new one, for one picture and for the next. Made when
     /// first needed, because a picture alone has none.
     between: OnceCell<[wgpu::TextureView; 2]>,
+    /// Which rays count in each pixel of a probe.
+    counted: wgpu::Buffer,
     blend: OnceCell<wgpu::ComputePipeline>,
     fill: Program,
     light_up: Program,
@@ -275,11 +282,20 @@ impl World {
             lit: buffer(BYTES_PER_LIT),
             probes: [create_probes(device), create_probes(device)],
             between: OnceCell::new(),
+            counted: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("counted"),
+                contents: &rays_that_count(),
+                usage: wgpu::BufferUsages::UNIFORM,
+            }),
             blend: OnceCell::new(),
             fill: step(&fill, "fill", &[(0, Write), (1, Read), (2, Read), (3, Read)]),
             light_up: step(&light, "light_up", &of_light),
             bounce: step(&light, "bounce", &of_light),
-            gather: step(&gather, "gather", &[(0, Read), (3, Read), (4, Picture), (5, Number)]),
+            gather: step(
+                &gather,
+                "gather",
+                &[(0, Read), (3, Read), (4, Picture), (5, Number), (6, Number)],
+            ),
             state: RefCell::default(),
         }
     }
@@ -486,7 +502,8 @@ impl World {
             };
             let of_probes = || {
                 let written = wgpu::BindingResource::TextureView(probes);
-                [(0, cells.clone()), (3, lit.clone()), (4, written), number.clone()]
+                let counted = (6, self.counted.as_entire_binding());
+                [(0, cells.clone()), (3, lit.clone()), (4, written), number.clone(), counted]
             };
             let pass = &mut pass;
             match job {
@@ -665,6 +682,40 @@ fn levels_around(frame: &Frame) -> [Level; LEVELS] {
         let middle = (middle / gap).round() * gap;
         Level { corner: middle - Vec3::from(CELLS.map(|it| it as f32)) * (cell / 2.0), cell }
     })
+}
+
+/// For each pixel of the square of a probe, the rays nearest to where it looks: first those that count
+/// in its light, which are half of them, and then those that count in how far things are. The
+/// directions are those of `ray_of` and `unfold` in the shaders.
+fn rays_that_count() -> Vec<u8> {
+    let ray = |index: u16| {
+        let height = 1.0 - (2.0 * f32::from(index) + 1.0) / f32::from(RAYS);
+        let turn = f32::from(index) * 2.399_963_2;
+        let flat = (1.0 - height * height).sqrt();
+        let around = glam::Vec2::from_angle(turn) * flat;
+        Vec3::new(around.x, height, around.y)
+    };
+    let side = PROBE_SIDE as u16;
+    let pixels = (0..side).flat_map(|y| (0..side).map(move |x| (x, y)));
+    let of_pixel = |(x, y): (u16, u16)| {
+        let at = [x, y].map(|it| f32::from(it) / f32::from(side.saturating_sub(1)) * 2.0 - 1.0);
+        let [across, down] = at;
+        let height = 1.0 - across.abs() - down.abs();
+        let sign = |it: f32| if it >= 0.0 { 1.0 } else { -1.0 };
+        let toward = if height >= 0.0 {
+            Vec3::new(across, height, down)
+        } else {
+            Vec3::new((1.0 - down.abs()) * sign(across), height, (1.0 - across.abs()) * sign(down))
+        };
+        let toward = toward.normalize();
+        let mut rays: Vec<(f32, u8)> =
+            (0..RAYS).map(|index| (ray(index).dot(toward), index as u8)).collect();
+        rays.sort_by(|one, other| other.0.total_cmp(&one.0));
+        let nearest =
+            |count: usize| rays.iter().take(count).map(|(_, ray)| *ray).collect::<Vec<_>>();
+        [nearest(OF_LIGHT), nearest(OF_FAR)].concat()
+    };
+    pixels.flat_map(of_pixel).collect()
 }
 
 fn create_probes(device: &wgpu::Device) -> wgpu::TextureView {

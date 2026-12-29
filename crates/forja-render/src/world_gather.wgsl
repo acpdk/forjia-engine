@@ -9,6 +9,12 @@ struct Lit {
 @group(1) @binding(4) var written: texture_storage_2d<rgba16float, write>;
 // The box of the probes, and the first ones along Z.
 @group(1) @binding(5) var<uniform> box: vec4u;
+// For each pixel of a probe with all its rays, those that count in it: 68 for its light and 16 for how
+// far things are. The others add nothing, or less than two thousandths. Four in each number, as
+// `rays_that_count` makes them.
+const OF_LIGHT = 68;
+const OF_FAR = 16;
+@group(1) @binding(6) var<uniform> counted: array<vec4u, 336>;
 
 // Rays of each probe, two for each pixel of its square, and those of one that lights no surface.
 const RAYS = 128;
@@ -95,6 +101,19 @@ fn light_from(hit: Hit, toward: vec3f) -> vec3f {
     return unpack_light(select(surface.front, surface.back, is_back));
 }
 
+// The ray in a place of `counted`.
+fn counted_ray(place: i32) -> i32 {
+    let word = counted[place >> 4][(place >> 2) & 3];
+    return i32((word >> u32((place & 3) * 8)) & 255);
+}
+
+// What a ray adds to how far things are, and how much it counts: only those almost ahead do.
+fn far_part(away: f32, facing: f32) -> vec3f {
+    let near = facing * facing * facing * facing;
+    let nearer = near * near * near * near;
+    return vec3f(away, away * away, 1) * nearer * nearer;
+}
+
 @compute @workgroup_size(8, 8)
 fn gather(
     @builtin(workgroup_id) group: vec3u,
@@ -124,12 +143,22 @@ fn gather(
     let toward = unfold(vec4f(vec2f(pixel.xy) + 0.5, 0, 0), f32(PROBE_SIDE));
     var light = vec4f(0);
     var far = vec3f(0);
-    for (var ray = 0; ray < count; ray++) {
-        let facing = max(dot(rays[ray], toward), 0);
-        light += vec4f(found[ray].rgb, 1) * facing;
-        let near = facing * facing * facing * facing;
-        let nearer = near * near * near * near;
-        far += vec3f(found[ray].a, found[ray].a * found[ray].a, 1) * nearer * nearer;
+    if count == RAYS {
+        let first = i32(index) * (OF_LIGHT + OF_FAR);
+        for (var at = first; at < first + OF_LIGHT; at++) {
+            let ray = counted_ray(at);
+            light += vec4f(found[ray].rgb, 1) * max(dot(rays[ray], toward), 0);
+        }
+        for (var at = first + OF_LIGHT; at < first + OF_LIGHT + OF_FAR; at++) {
+            let ray = counted_ray(at);
+            far += far_part(found[ray].a, max(dot(rays[ray], toward), 0));
+        }
+    } else {
+        for (var ray = 0; ray < count; ray++) {
+            let facing = max(dot(rays[ray], toward), 0);
+            light += vec4f(found[ray].rgb, 1) * facing;
+            far += far_part(found[ray].a, facing);
+        }
     }
     let corner = vec2i(pixel.xy);
     // The probe beside it may read a little of this one, so even without rays these are numbers.
