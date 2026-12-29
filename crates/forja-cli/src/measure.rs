@@ -4,12 +4,11 @@ use std::time::Duration;
 
 use forja_core::{Game, Replay, World};
 use forja_render::{Frame, RenderError, Renderer};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::levels::LevelFiles;
-use crate::pace::PICTURES_PER_SECOND;
 use crate::report::{frame_of, render_failure};
 use crate::times::{Clock, Spread, milliseconds};
 
@@ -75,12 +74,13 @@ pub(crate) fn measure_play<G: Game>(
     let mut renderer = Renderer::new().map_err(render_failure)?;
     let (mut draw, mut rules) = (Spread::default(), Spread::default());
     let (mut late, mut worst) = (0_u64, (Duration::ZERO, 0));
-    let limit = Duration::from_secs(1).checked_div(PICTURES_PER_SECOND).unwrap_or_default();
+    let limit = Duration::from_secs(1).checked_div(G::PICTURES_PER_SECOND).unwrap_or_default();
     let first = replay.world().ticks_played();
     let mut level = None;
     for picture in 0_u64.. {
         let ticks = picture.saturating_mul(G::TICKS_PER_SECOND.into());
-        let tick = first.saturating_add(ticks.checked_div(PICTURES_PER_SECOND.into()).unwrap_or(0));
+        let tick =
+            first.saturating_add(ticks.checked_div(G::PICTURES_PER_SECOND.into()).unwrap_or(0));
         if !play_until(&mut replay, tick, &mut rules) {
             break;
         }
@@ -149,6 +149,9 @@ pub(crate) fn measure<G: Game>(
         |frame: &Frame| time_of(&renderer, frame, size, pictures, true).map_err(render_failure);
     let (middle, slowest) = time(&frame)?;
     let (still, _) = time_of(&renderer, &frame, size, pictures, false).map_err(render_failure)?;
+    let on_card = |moves| stages_of(&renderer, &frame, size, pictures, moves);
+    let (moved, kept) =
+        (on_card(true).map_err(render_failure)?, on_card(false).map_err(render_failure)?);
     let mut without = Map::new();
     for (name, leave_out) in PARTS {
         let mut less = frame.clone();
@@ -162,10 +165,53 @@ pub(crate) fn measure<G: Game>(
             "middle": milliseconds(middle), "slowest": milliseconds(slowest),
             "nothing_moved": milliseconds(still),
         },
+        "milliseconds_on_card": moved,
+        "milliseconds_on_card_nothing_moved": kept,
         "milliseconds_without": without,
     });
     let summary = format!("A picture takes {:.2} ms", middle.as_secs_f64() * 1000.0);
     Ok(Envelope::success(summary, data))
+}
+
+/// Middle time of the graphics card with each part of a picture and with all of it, in the order in which
+/// it draws them. Null if the card cannot say it.
+fn stages_of(
+    renderer: &Renderer,
+    frame: &Frame,
+    size: (u32, u32),
+    pictures: u32,
+    everything_moves: bool,
+) -> Result<Value, RenderError> {
+    warm_up(renderer, frame, size)?;
+    let mut parts: Vec<(&'static str, Vec<Duration>)> = vec![("all", Vec::new())];
+    for _ in 0..pictures {
+        if everything_moves {
+            renderer.forget();
+        }
+        let Some(times) = renderer.draw_in_stages(frame, size.0, size.1)? else {
+            return Ok(Value::Null);
+        };
+        let all = ("all", times.iter().map(|(_, time)| *time).sum());
+        for (name, time) in std::iter::once(all).chain(times) {
+            match parts.iter_mut().find(|(other, _)| *other == name) {
+                Some((_, times)) => times.push(time),
+                None => parts.push((name, vec![time])),
+            }
+        }
+    }
+    let middle = parts
+        .into_iter()
+        .map(|(name, times)| json!({ "part": name, "ms": milliseconds(middle_of(times)) }));
+    Ok(middle.collect())
+}
+
+fn warm_up(renderer: &Renderer, frame: &Frame, size: (u32, u32)) -> Result<(), RenderError> {
+    (0..WARM_UP).try_for_each(|_| renderer.draw(frame, size.0, size.1))
+}
+
+fn middle_of(mut times: Vec<Duration>) -> Duration {
+    times.sort_unstable();
+    times.get(times.len() / 2).copied().unwrap_or_default()
 }
 
 /// Middle and longest time of a picture, from asking for it until the graphics card ends.
@@ -177,9 +223,7 @@ fn time_of(
     pictures: u32,
     everything_moves: bool,
 ) -> Result<(Duration, Duration), RenderError> {
-    for _ in 0..WARM_UP {
-        renderer.draw(frame, size.0, size.1)?;
-    }
+    warm_up(renderer, frame, size)?;
     let mut times = Vec::new();
     for _ in 0..pictures {
         if everything_moves {
@@ -189,7 +233,6 @@ fn time_of(
         renderer.draw(frame, size.0, size.1)?;
         times.push(start.now());
     }
-    times.sort_unstable();
-    let middle = times.get(times.len() / 2).copied().unwrap_or_default();
-    Ok((middle, times.last().copied().unwrap_or_default()))
+    let longest = times.iter().max().copied().unwrap_or_default();
+    Ok((middle_of(times), longest))
 }

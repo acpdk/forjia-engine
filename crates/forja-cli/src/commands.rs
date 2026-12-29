@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use forja_core::{Game, Status, controls_of, first_difference};
+use forja_core::{Game, MAX_TICKS_PER_SECOND, Status, controls_of, first_difference};
 use forja_render::Art;
 use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ use {
     crate::listen::listen,
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
+    crate::pretend::measure_presses,
     crate::report::{frame_of, render_failure},
     crate::save::save,
     forja_render::Renderer,
@@ -108,6 +109,13 @@ enum Command {
         /// How many times the picture of `--tick` is drawn
         #[arg(long, requires = "tick", default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10_000))]
         pictures: u32,
+        /// Play the log at its real pace on a pretended screen that shows this many pictures in a second,
+        /// and tell how long a press takes until it is seen
+        #[arg(long, conflicts_with = "tick", value_parser = clap::value_parser!(u32).range(1..=1000))]
+        screen: Option<u32>,
+        /// The same as in `play`, on the screen of `--screen`
+        #[arg(long, requires = "screen", value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_TICKS_PER_SECOND)))]
+        fps: Option<u32>,
     },
     /// Play an input log and save what the player hears, without speakers
     Listen {
@@ -188,11 +196,12 @@ impl Cli {
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
-            Command::Measure { files, tick, width, height, pictures } => {
+            Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
-                match tick {
-                    Some(tick) => measure(game, &files, tick, size, pictures),
-                    None => measure_play(game, &files, size),
+                match (tick, screen) {
+                    (Some(tick), _) => measure(game, &files, tick, size, pictures),
+                    (None, Some(rate)) => measure_presses(game, &files, size, (rate, fps)),
+                    (None, None) => measure_play(game, &files, size),
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -709,6 +718,8 @@ pub(crate) mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
+        let on_card = &of["milliseconds_on_card"];
+        assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
         assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 18, "{answer}");
     }
 
@@ -722,6 +733,19 @@ pub(crate) mod tests {
         assert!(of["draw_ms"]["longest"].as_f64() >= of["draw_ms"]["middle"].as_f64(), "{of}");
         assert_eq!(of["worst"]["ms"], of["draw_ms"]["longest"]);
         assert!(of["rules_ms"]["middle"].is_number(), "{of}");
+    }
+
+    #[test]
+    fn measure_says_how_long_a_press_takes_to_be_seen_without_a_window() {
+        let options = ["measure", "--width", "8", "--height", "8", "--screen", "60"];
+        let answer = answer(&Jumper, EMPTY_SCENE, &[], &options).json;
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["data"]["tick"], 5, "{answer}");
+        let presses = &answer["data"]["pictures"]["presses"];
+        assert!(presses["count"].as_u64().unwrap() > 0, "{answer}");
+        let stages = ["to_read_ms", "to_drawing_ms", "to_picture_ms", "to_screen_ms"];
+        let times = stages.map(|stage| presses[stage]["longest"].as_f64().unwrap());
+        assert!(times.is_sorted() && times[3] > 0.0, "{answer}");
     }
 
     /// Moves with one axis.

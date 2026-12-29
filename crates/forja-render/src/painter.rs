@@ -31,6 +31,7 @@ use crate::sky::SkyPainter;
 use crate::slots::{KeptLamps, Slots};
 use crate::smoke::{self, SmokePainter};
 use crate::sprites::Sprites;
+use crate::stages::{self, Stages};
 use crate::steady::{self, Fresh, Steady};
 use crate::texts::Texts;
 use crate::things::Thing;
@@ -102,6 +103,8 @@ pub(crate) struct Painter {
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
     pub(crate) most_resolution: f32,
     palette: Option<Palette>,
+    /// Only while a picture is measured.
+    pub(crate) stages: RefCell<Option<Stages>>,
 }
 
 /// Everything of one picture, ready to draw.
@@ -168,7 +171,11 @@ impl Painter {
     }
 
     /// Opens the device and prepares everything it draws with, which may take seconds.
-    pub(crate) async fn new(adapter: wgpu::Adapter) -> Result<Self, RenderError> {
+    /// With `may_measure` the graphics card can say how long each part of a picture takes, if it knows.
+    pub(crate) async fn new(
+        adapter: wgpu::Adapter,
+        may_measure: bool,
+    ) -> Result<Self, RenderError> {
         // A software one has no memory of its own to save, and reads them slower.
         let is_software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
         let optional = if is_software {
@@ -176,8 +183,9 @@ impl Painter {
         } else {
             wgpu::Features::TEXTURE_COMPRESSION_BC
         };
+        let clock = if may_measure { stages::FEATURES } else { wgpu::Features::empty() };
         let descriptor = wgpu::DeviceDescriptor {
-            required_features: adapter.features() & optional,
+            required_features: adapter.features() & (optional | clock),
             required_limits: LIMITS,
             ..Default::default()
         };
@@ -232,6 +240,7 @@ impl Painter {
             looks: RefCell::default(),
             most_resolution: 1.0,
             palette: None,
+            stages: RefCell::default(),
         })
     }
 
@@ -303,6 +312,12 @@ impl Painter {
         self.small_size.is_none().then(|| frame.look.as_ref().map_or(1.0, |look| look.resolution))
     }
 
+    /// The same, if its pixels need not stay as they are.
+    pub(crate) fn resolution_that_may_change(&self, frame: &Frame) -> Option<f32> {
+        let is_smooth = frame.look.as_ref().is_none_or(|look| look.smooth_edges);
+        self.resolution(frame).filter(|_| is_smooth)
+    }
+
     /// The picture to draw for a window or file of `size`.
     pub(crate) fn picture_size(&self, size: (u32, u32)) -> (u32, u32) {
         self.small_size.unwrap_or(size)
@@ -317,6 +332,7 @@ impl Painter {
         is_alone: bool,
     ) {
         self.letters.prepare(&self.device, &self.queue, frame);
+        self.end_stage(encoder, "start");
         self.prepare_looks(encoder, frame);
         let Some(palette) = &self.palette else {
             self.draw_things(encoder, frame, picture, is_alone);
@@ -326,6 +342,14 @@ impl Painter {
         self.draw_things(encoder, frame, &every_color, is_alone);
         self.draw_texts(encoder, frame, &every_color);
         palette.apply(&self.device, encoder, &every_color, picture);
+        self.end_stage(encoder, "pixel art");
+    }
+
+    /// While a picture is measured, everything asked for since the last call is of `part`.
+    pub(crate) fn end_stage(&self, encoder: &mut wgpu::CommandEncoder, part: &'static str) {
+        if let Some(stages) = self.stages.borrow_mut().as_mut() {
+            stages.end(encoder, part);
+        }
     }
 
     /// Draws `frame` with each look that it may have later where nobody sees it, because what draws them is
@@ -352,6 +376,7 @@ impl Painter {
     ) {
         let picture = (picture, self.small_size.is_some());
         self.texts.draw(&self.device, encoder, (&self.letters, &frame.texts), picture);
+        self.end_stage(encoder, "texts");
     }
 
     fn draw_things(
@@ -421,6 +446,7 @@ impl Painter {
             }
             let kept = self.slots.update(&frame.lamps, camera.position.into());
             self.draw_kept_lamps(encoder, frame, &things, &kept);
+            self.end_stage(encoder, "lamp shadows");
             kept
         });
         if !is_many {
@@ -432,12 +458,16 @@ impl Painter {
                 boxes.as_ref().and_then(|boxes| shadows::map_of_room(&frame.sun, room, boxes));
             let view = RoomView::new(room, frame, map, many.as_ref());
             self.draw_room(encoder, frame, &things, (index, room, view));
+            self.end_stage(encoder, "rooms");
         }
         let reflected = (!rooms.is_empty()).then(|| {
             [self.reflections().view(&self.device), self.reflections().bounces(&self.device)]
         });
         let maps = maps_of(&camera, aspect);
         let world = self.light_world(encoder, frame, &shapes);
+        if world.is_some() {
+            self.end_stage(encoder, "bounced light");
+        }
         let rooms = reflected.as_ref().map(|reflected| (&rooms[..], reflected));
         let size = (width, height);
         let full = (picture.width(), picture.height());
@@ -459,7 +489,9 @@ impl Painter {
             joined = is_steady.then(|| {
                 let (light, camera, is_same) = (&light, &camera, is_alone);
                 let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last };
-                self.steady.join(&self.device, encoder, fresh, full)
+                let joined = self.steady.join(&self.device, encoder, fresh, full);
+                self.end_stage(encoder, "steady");
+                joined
             });
         }
         if is_steady {
@@ -475,6 +507,7 @@ impl Painter {
             (light.0, light.1, picture),
             (self.small_size.is_some(), is_steady),
         );
+        self.end_stage(encoder, "finish");
     }
 
     /// The light that arrives from all sides around the camera, if the scene asks for it.
@@ -528,14 +561,26 @@ impl Painter {
         let sight = Sight::new(views.matrix, height);
         if let Some(contact) = &contact {
             self.draw_contact(encoder, things, (&views, &sight), (half, contact));
+            self.end_stage(encoder, "contact shade");
         }
-        self.draw_shadows(encoder, things, (maps.map_or(&[], |maps| &maps[..]), &views.shadows));
+        if let Some(maps) = maps {
+            self.draw_sun_shadows(encoder, things, (maps, &views.shadows));
+            self.end_stage(encoder, "sun shadows");
+        }
+        if !views.shadows.lamps.is_empty() {
+            self.draw_lamp_shadows(encoder, things, &views.shadows);
+            self.end_stage(encoder, "lamp shadows");
+        }
         if let Some(view) = &views.volume {
             let volume = self.volume.get_or_init(|| Volume::new(&self.device, &self.views));
             volume.light(&self.device, encoder, view, self.views.volume(&self.device));
+            self.end_stage(encoder, "lit fog");
         }
         let lit_smoke = (&self.views, &views.picture);
         self.smoke.light(&self.device, &self.queue, encoder, lit_smoke, &things.smoke);
+        if !things.smoke.is_empty() {
+            self.end_stage(encoder, "smoke");
+        }
         let mut depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
@@ -561,22 +606,26 @@ impl Painter {
             self.draw_lit(encoder, frame, things, targets, lit, (keeps_depth, Some(from)));
         if goes_on {
             drop(pass);
+            self.end_stage(encoder, "things");
             if let Some(first) = &first {
                 let surfaces = self.draw_shiny(encoder, things, lit, &depth, eye_size);
                 let mirrors = self.mirrors.get_or_init(|| Mirrors::new(&self.device, &self.views));
                 let view = (&views.picture, views.matrix);
                 let sources = (first, &depth, &surfaces);
                 mirrors.draw(&self.device, encoder, view, sources, light);
+                self.end_stage(encoder, "mirrors");
             }
             if has_water {
                 let water = self.water.get_or_init(|| WaterPainter::new(&self.device, &self.views));
                 let view = (&views.picture, views.matrix, camera);
                 depth = water.draw(&self.device, encoder, view, frame, (light, &depth));
+                self.end_stage(encoder, "water");
             }
             // Letters and smoke are not crossed by the lines, so they go after them.
             if is_drawn {
                 let ink = self.ink.get_or_init(|| Ink::new(&self.device, &self.views));
                 ink.draw(&self.device, encoder, &views.picture, (&depth, light));
+                self.end_stage(encoder, "drawn lines");
             }
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
@@ -591,6 +640,8 @@ impl Painter {
         self.labels.draw(&mut pass, stage, (labels, near_labels));
         self.particles.draw(&self.device, &mut pass, (particles, near_particles), &depth);
         drop(pass);
+        // Without what goes over the others, the same pass draws both.
+        self.end_stage(encoder, if goes_on { "smoke, particles and labels" } else { "things" });
         let moves =
             things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
         (depth, moves)
@@ -810,7 +861,8 @@ impl Painter {
         let of_room = (item, &bounces);
         let (faces, relight, shadows) =
             self.views.prepare_room(&self.device, &self.queue, frame, of_room, room);
-        self.draw_shadows(encoder, things, (sun_map.as_slice(), &shadows));
+        self.draw_sun_shadows(encoder, things, (sun_map.as_slice(), &shadows));
+        self.draw_lamp_shadows(encoder, things, &shadows);
         for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
             let [light, share, depth] = reflections.side(&self.device, face);
             let sight = Sight::new(matrix, reflections::SIDE);
@@ -880,34 +932,38 @@ impl Painter {
         contact.shade(&self.device, encoder, &views.depth, &depth, target);
     }
 
-    /// Draws what the sun sees in each map, two by two in one texture, and what each lamp sees to
-    /// its six sides, all in another.
-    fn draw_shadows(
+    /// Draws what the sun sees in each map, two by two in one texture.
+    fn draw_sun_shadows(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
         (maps, views): (&[ShadowMap], &ShadowViews),
     ) {
-        if !maps.is_empty() {
-            let side = shadows::SIDE;
-            let corners = [(0, 0), (side, 0), (0, side), (side, side)];
-            let maps = corners.into_iter().zip(maps);
-            let maps = maps.map(|(corner, map)| Map { corner, side, matrix: map.matrix });
-            let target = self.views.shadows(&self.device);
-            let views = views.sun.iter().collect();
-            self.draw_maps(
-                encoder,
-                things,
-                (&self.sun_maps, target, side),
-                (maps.collect(), views),
-            );
+        if maps.is_empty() {
+            return;
         }
-        if !views.lamps.is_empty() {
-            let maps = views.lamps.iter().flat_map(|(lamp, _)| maps_of_lamp(lamp)).collect();
-            let of_maps = views.lamps.iter().flat_map(|(_, views)| views).collect();
-            let kept = (&self.lamp_maps, self.views.lamp_shadows(&self.device), views.lamp_side);
-            self.draw_maps(encoder, things, kept, (maps, of_maps));
+        let side = shadows::SIDE;
+        let corners = [(0, 0), (side, 0), (0, side), (side, side)];
+        let maps = corners.into_iter().zip(maps);
+        let maps = maps.map(|(corner, map)| Map { corner, side, matrix: map.matrix }).collect();
+        let kept = (&self.sun_maps, self.views.shadows(&self.device), side);
+        self.draw_maps(encoder, things, kept, (maps, views.sun.iter().collect()));
+    }
+
+    /// Draws what each lamp sees to its six sides, all in one texture.
+    fn draw_lamp_shadows(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        views: &ShadowViews,
+    ) {
+        if views.lamps.is_empty() {
+            return;
         }
+        let maps = views.lamps.iter().flat_map(|(lamp, _)| maps_of_lamp(lamp)).collect();
+        let of_maps = views.lamps.iter().flat_map(|(_, views)| views).collect();
+        let kept = (&self.lamp_maps, self.views.lamp_shadows(&self.device), views.lamp_side);
+        self.draw_maps(encoder, things, kept, (maps, of_maps));
     }
 
     /// Draws in `target` the maps that show something else than what `kept` has, each with its view.

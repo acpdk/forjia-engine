@@ -5,7 +5,10 @@ use forja_platform::SurfaceHandle;
 use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
-use crate::times::{Clock, PictureTimes, Shown};
+use crate::times::{Clock, PictureTimes, Press, Shown};
+
+/// Time between two pictures of the slowest usual screen. A browser does not say how fast its screen is.
+const APART: Duration = Duration::from_micros(16_667);
 
 /// Draws in a page, which has one thread. The newest picture waits until every tick that is due has
 /// been played, so a slow graphics card drops pictures and never ticks.
@@ -14,6 +17,8 @@ pub(crate) struct Screen(RefCell<Drawing>);
 struct Drawing {
     renderer: WindowRenderer,
     next: Option<Picture>,
+    /// Those that no picture showed yet.
+    presses: Vec<Press>,
     times: PictureTimes,
     clock: Clock,
     failure: Option<RenderError>,
@@ -24,17 +29,31 @@ pub(crate) struct Picture {
     /// Drawn over the frame.
     pub(crate) marks: Vec<TouchMark>,
     #[expect(dead_code, reason = "a page never changes its canvas")]
-    pub(crate) window: SurfaceHandle,
+    pub(crate) window: Option<SurfaceHandle>,
     /// Of the window, in pixels.
     pub(crate) size: (u32, u32),
     /// When the devices were read for it.
     pub(crate) input_at: Duration,
+    /// Those that the devices had said since the picture before.
+    pub(crate) presses: Vec<Press>,
 }
 
 impl Screen {
-    pub(crate) fn start(renderer: WindowRenderer, _: SurfaceHandle, clock: Clock, _: bool) -> Self {
+    pub(crate) fn start(
+        renderer: WindowRenderer,
+        _: Option<SurfaceHandle>,
+        clock: Clock,
+        _: bool,
+    ) -> Self {
         let times = PictureTimes::default();
-        Self(RefCell::new(Drawing { renderer, next: None, times, clock, failure: None }))
+        Self(RefCell::new(Drawing {
+            renderer,
+            next: None,
+            presses: Vec::new(),
+            times,
+            clock,
+            failure: None,
+        }))
     }
 
     /// Draws `picture` once and waits for it. The first picture of a scene may take seconds, while the
@@ -50,8 +69,10 @@ impl Screen {
     }
 
     /// Shows `picture` at the next [`Self::draw`], instead of one that was not drawn yet.
-    pub(crate) fn show(&self, picture: Picture) {
-        self.0.borrow_mut().next = Some(picture);
+    pub(crate) fn show(&self, mut picture: Picture) {
+        let drawing = &mut *self.0.borrow_mut();
+        drawing.presses.append(&mut picture.presses);
+        drawing.next = Some(picture);
     }
 
     /// Loads the art of another level. The picture not drawn yet is forgotten.
@@ -73,6 +94,8 @@ impl Screen {
                 drawing.times.note(&Shown {
                     tick,
                     input_at: picture.input_at,
+                    presses: std::mem::take(&mut drawing.presses),
+                    apart: APART,
                     drawn: None,
                     resolution: None,
                     given_at: at,
