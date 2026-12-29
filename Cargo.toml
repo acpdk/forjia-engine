@@ -76,6 +76,10 @@ debug = false
 [profile.dev.package.forja-assets]
 opt-level = 3
 
+# Following paths of light is millions of rays for one picture.
+[profile.dev.package.forja-judge]
+opt-level = 3
+
 [profile.dev.build-override]
 opt-level = 0
 

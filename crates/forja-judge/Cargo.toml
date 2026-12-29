@@ -15,6 +15,3 @@ forja-assets.workspace = true
 forja-render.workspace = true
 forja-schema.workspace = true
 glam.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true

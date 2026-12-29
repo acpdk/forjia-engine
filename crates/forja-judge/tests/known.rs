@@ -275,3 +275,20 @@ fn a_reference_is_the_same_after_a_file_and_only_for_its_frame() {
     other.items[0].color = [0.1; 3];
     assert!(Judge::new(&other, &models).from_bytes(&bytes).is_none());
 }
+
+#[test]
+fn light_that_may_not_bounce_is_the_one_straight_from_the_lights() {
+    let mut frame = frame(Vec3::new(0.0, 3.0, 5.0), Vec3::ZERO);
+    frame.sun.color = [1.0; 3];
+    let floor = thing(Shape::Box, Vec3::new(0.0, -0.5, 0.0), Vec3::new(9.0, 1.0, 9.0), [0.5; 3]);
+    let block = thing(Shape::Box, Vec3::new(0.0, 0.5, 0.0), Vec3::ONE, [0.5; 3]);
+    frame.items = vec![floor, block];
+    let models = Models::new();
+    let light = |bounces| {
+        let picture = Judge::new(&frame, &models).with_bounces(bounces).picture(24, 24, 64);
+        [picture.light, picture.direct].map(|it| it.iter().map(|it| it.x).sum::<f32>())
+    };
+    let [none, one, all] = [0, 1, u32::MAX].map(light);
+    assert_eq!(none[0], none[1]);
+    assert!(one[0] > none[0] && all[0] > one[0], "{none:?} {one:?} {all:?}");
+}

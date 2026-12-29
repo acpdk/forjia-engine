@@ -484,7 +484,6 @@ dependencies = [
  "forja-render",
  "forja-schema",
  "glam 0.34.3",
- "serde_json",
 ]
 
 [[package]]
