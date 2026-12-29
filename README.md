@@ -356,7 +356,7 @@ The engine has no effects of its own: it has what they are made of, and each gam
 ```json
 "effects": {
   "fire": {"count": 7, "life": 1.4, "size": [0.7, 1], "stretch": 1.25, "within": 0.4, "spread": 8,
-           "made_of": "flames", "color": [[4.5, 2.6, 0.6], [0.95, 0.2, 0.008]],
+           "made_of": "flames", "color": [[6, 3.8, 0.7], [0.95, 0.25, 0.008]],
            "opacity": [0.9, 0.9], "ragged": 1, "wind": 0.5, "grows": true, "begun": true,
            "with": ["fire_smoke", "embers"]},
   "fire_smoke": {"count": 44, "life": 3.2, "size": [0.35, 1.9], "above": 1, "within": 0.5,
