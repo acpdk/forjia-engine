@@ -18,7 +18,8 @@ bot: a program that holds controls ◄──► the same step, one JSON line eac
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`, `schema ← platform`,
+Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,
+`schema ← puppets ← core`, `puppets ← render`, `schema ← platform`,
 `schema ← audio`, `files ← assets ← render`, `files ← audio`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
 commands.
@@ -50,6 +51,7 @@ commands.
 | In a browser the whole mix is made by a second program on the sound thread, which the game tells what to play | That thread shares no memory with the page without headers that many web servers do not let it set. A slow picture then neither cuts the sound nor delays it, and the mix is the same bit by bit |
 | Sound has one format, FLAC at 48 kHz, and is whole in memory | An agent converts any file once and there is nothing to choose; playing one reads no file and converts nothing, and `listen` writes the same mix that `play` makes |
 | The echo of a room is a network of delays between its six walls, and not a recording or a search for the way of each sound | It needs only the box of the room and what its walls are of, lasts as in a real one, takes 0.5% of the time of the sound thread, and gives the same bits on every system |
+| Direction in headphones is a round head in a formula, and only when the player asks for it | It is small, equal on every system and needs no recording of real ears, which fit each person in another way; with speakers it would harm the sound |
 | The limiter does not look ahead | Looking ahead would delay every sound |
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
@@ -66,6 +68,7 @@ commands.
 | Particles have no memory: their place is a function of the tick | They cannot change the game nor differ between two runs |
 | A tile map is drawn as one image whose tiles the graphics card looks up | It costs the same with ten tiles as with a million |
 | Sprites and the camera are moved to a whole pixel only when they are drawn | The rules keep exact positions, and nothing shakes |
+| What hides everything behind it is drawn first and from near to far, and only the rest is put in order and mixed | A game that asks for no `paint` nor `smooth` pays nothing for them, and its picture stays the same |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
 | Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
 | The tiles of a map that collide are joined in large boxes, and touches on a side that another tile covers are ignored | Things trip where two tiles meet otherwise, also with the voxels of Rapier. In 3D this needs the touches of each box apart, so Rapier does not join them; a map of a million tiles is ready in 0.1 s, or 0.5 s when no two tiles touch |

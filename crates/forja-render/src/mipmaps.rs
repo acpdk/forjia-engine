@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use forja_assets::Texture;
 
 const BYTES_PER_PIXEL: u32 = 4;
@@ -6,47 +8,37 @@ const BYTES_PER_PIXEL: u32 = 4;
 pub(crate) struct Mipmaps {
     color: wgpu::RenderPipeline,
     data: wgpu::RenderPipeline,
+    /// Made when it is first needed.
+    mixed: OnceCell<wgpu::RenderPipeline>,
+    shader: wgpu::ShaderModule,
+}
+
+/// What the numbers of a texture are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Colours in sRGB.
+    Color,
+    /// Colours in sRGB already multiplied by their opacity.
+    Mixed,
+    /// Plain numbers.
+    Data,
 }
 
 impl Mipmaps {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("mipmap.wgsl"));
-        let pipeline = |is_color| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("mipmaps"),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: None,
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: None,
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("IS_COLOR", f64::from(u8::from(is_color)))],
-                        ..Default::default()
-                    },
-                    targets: &[Some(format_of(is_color).into())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        Self { color: pipeline(true), data: pipeline(false) }
+        let pipeline = |kind| create_pipeline(device, &shader, kind);
+        let (color, data) = (pipeline(Kind::Color), pipeline(Kind::Data));
+        Self { color, data, mixed: OnceCell::new(), shader }
     }
 
-    /// Uploads `texture`. Colours are sRGB; the rest are plain numbers.
+    /// Uploads `texture`.
     pub(crate) fn upload(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         texture: &Texture,
-        is_color: bool,
+        kind: Kind,
     ) -> wgpu::Texture {
         let size = wgpu::Extent3d {
             width: texture.width,
@@ -60,7 +52,7 @@ impl Mipmaps {
             mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: format_of(is_color),
+            format: format_of(kind),
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::COPY_SRC
@@ -77,7 +69,7 @@ impl Mipmaps {
         queue.write_texture(target.as_image_copy(), &texture.rgba, layout, size);
         let mut encoder = device.create_command_encoder(&Default::default());
         for level in 1..levels {
-            self.shrink(device, &mut encoder, &target, (level, is_color));
+            self.shrink(device, &mut encoder, &target, (level, kind));
         }
         queue.submit([encoder.finish()]);
         target
@@ -89,7 +81,7 @@ impl Mipmaps {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
-        (level, is_color): (u32, bool),
+        (level, kind): (u32, Kind),
     ) {
         let view = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
@@ -98,7 +90,13 @@ impl Mipmaps {
                 ..Default::default()
             })
         };
-        let pipeline = if is_color { &self.color } else { &self.data };
+        let pipeline = match kind {
+            Kind::Color => &self.color,
+            Kind::Data => &self.data,
+            Kind::Mixed => {
+                self.mixed.get_or_init(|| create_pipeline(device, &self.shader, Kind::Mixed))
+            }
+        };
         let larger = view(level.saturating_sub(1));
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mipmaps"),
@@ -127,6 +125,41 @@ impl Mipmaps {
     }
 }
 
-fn format_of(is_color: bool) -> wgpu::TextureFormat {
-    if is_color { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm }
+fn create_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    kind: Kind,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("mipmaps"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: None,
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: None,
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[("IS_COLOR", f64::from(u8::from(kind == Kind::Color)))],
+                ..Default::default()
+            },
+            targets: &[Some(format_of(kind).into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn format_of(kind: Kind) -> wgpu::TextureFormat {
+    if kind == Kind::Data {
+        wgpu::TextureFormat::Rgba8Unorm
+    } else {
+        wgpu::TextureFormat::Rgba8UnormSrgb
+    }
 }

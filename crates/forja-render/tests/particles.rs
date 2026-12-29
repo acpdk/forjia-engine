@@ -51,6 +51,7 @@ fn frame(places: &[(&str, f32)]) -> Frame {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let placed = |(name, z): &(&str, f32)| PlacedEffect {
+        layer: 0,
         emitter: Emitter { effect: name.to_string(), start: 0 },
         item: item(*z),
         seed: 0,
@@ -96,6 +97,22 @@ fn the_nearest_particle_is_on_top_and_solid_things_hide_them() {
         frame.items = vec![Item { size: [9.0, 9.0, 0.1], color: [0.0; 3], ..item(2.0) }];
         assert_eq!(draw(&effects, &frame).unwrap()[0], [0; 3]);
     }
+}
+
+#[test]
+fn the_highest_layer_is_on_top_of_what_is_nearer() {
+    let effects = [("red", puff([1.0, 0.0, 0.0], false)), ("blue", puff([0.0, 0.0, 1.0], false))];
+    let mut frame = frame(&[("red", -1.0), ("blue", 0.0)]);
+    frame.effects[0].layer = 1;
+    let red = draw(&effects, &frame).unwrap()[0];
+    assert!(red[0] > 250 && red[2] < 30, "{red:?}");
+    frame.items = vec![Item { size: [9.0, 9.0, 0.1], color: [0.0; 3], ..item(2.0) }];
+    assert!(draw(&effects, &frame).unwrap()[0][0] > 250, "over what is solid");
+    frame.effects[0].layer = -1;
+    assert_eq!(draw(&effects, &frame).unwrap()[0], [0; 3], "behind what is solid");
+    frame.items.clear();
+    let blue = draw(&effects, &frame).unwrap()[0];
+    assert!(blue[2] > 250 && blue[0] < 30, "{blue:?}");
 }
 
 /// The picture of one effect in the middle.
@@ -168,7 +185,7 @@ fn light_falls_on_a_lit_puff() {
     assert!(near > far + 12, "{near} {far}");
     assert!(at(&left, 21, 32)[0] > at(&left, 42, 32)[0] + 12);
     // A lamp too.
-    let lamp = Lamp { color: [4.0; 3], reach: 9.0, shadows: false };
+    let lamp = Lamp { color: [4.0; 3], reach: 9.0, ..Lamp::default() };
     let lit = picture(smoke, |frame| {
         frame.sun = Sun { color: [0.0; 3], ambient: [0.0; 3], ..Sun::default() };
         frame.lamps = vec![PlacedLamp { lamp: lamp.clone(), item: item(2.0) }];
@@ -218,7 +235,14 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
     let image = Texture { width: 6, height: 2, rgba: rows.as_flattened().concat() };
     let burn = Animation { cells: vec![1, 2, 2], ticks: 9, once: false };
     let animations = [("burn".to_string(), burn)].into();
-    let sheet = Sheet { image: String::new(), relief: None, cell: [2, 2], animations };
+    let sheet = Sheet {
+        image: String::new(),
+        relief: None,
+        smooth: false,
+        lit: false,
+        cell: [2, 2],
+        animations,
+    };
     let sheets = [("a".to_string(), SheetArt { sheet, image, relief: None })].into();
     let image = EffectImage { sheet: "a".to_string(), animation: "burn".to_string() };
     let shown = Effect { image: Some(image), once: true, life: 1.0, ..puff([1.0; 3], false) };

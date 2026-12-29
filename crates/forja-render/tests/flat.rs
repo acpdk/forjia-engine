@@ -1,0 +1,189 @@
+//! The shadows of a flat level. Needs a graphics driver, such as Mesa's software one.
+#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
+
+use forja_assets::Texture;
+use forja_render::{
+    Art, Frame, Image, Item, PlacedLamp, PlacedMap, PlacedSprite, Renderer, SheetArt,
+};
+use forja_schema::{
+    Animation, Camera, Lamp, Paint, Pixels, Projection, Shape, Sheet, Sprite, Sun, TileMap,
+};
+
+/// Pixels of a side of the picture, which shows 8 metres.
+const SIDE: u32 = 128;
+const LAMP: [f32; 3] = [-2.0, 0.0, 0.0];
+
+/// White, of 8 x 8 pixels, opaque where `is_opaque` says.
+fn sheet(lit: bool, is_opaque: impl Fn(usize) -> bool) -> SheetArt {
+    let rgba = (0..64).flat_map(|it| [255, 255, 255, if is_opaque(it % 8) { 255 } else { 0 }]);
+    let still = Animation { cells: vec![0], ticks: 10, once: false };
+    SheetArt {
+        sheet: Sheet {
+            image: "a.png".to_string(),
+            relief: None,
+            smooth: false,
+            lit,
+            cell: [8, 8],
+            animations: [("still".to_string(), still)].into(),
+        },
+        image: Texture { width: 8, height: 8, rgba: rgba.collect() },
+        relief: None,
+    }
+}
+
+fn renderer(pixels: Option<Pixels>) -> Renderer {
+    let map = TileMap {
+        sheet: "full".to_string(),
+        legend: [("#".to_string(), "still".to_string())].into(),
+        rows: vec!["#.".to_string(), "##".to_string()],
+    };
+    let sheets = [
+        ("full", sheet(true, |_| true)),
+        ("left", sheet(true, |x| x < 4)),
+        ("plain", sheet(false, |_| true)),
+    ];
+    let art = Art {
+        sheets: sheets.map(|(name, it)| (name.to_string(), it)).into(),
+        maps: [("steps".to_string(), map)].into(),
+        pixels,
+        ..Art::default()
+    };
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    renderer
+}
+
+fn item(position: [f32; 3], side: f32) -> Item {
+    let rotation = [0.0, 0.0, 0.0, 1.0];
+    let size = [side, side, 0.1];
+    Item { id: 0, shape: Shape::Box, position, rotation, size, color: [1.0; 3] }
+}
+
+fn sprite(sheet: &str, position: [f32; 3], side: f32, blocks_light: bool) -> PlacedSprite {
+    let (sheet, animation) = (sheet.to_string(), "still".to_string());
+    let sprite = Sprite { sheet, animation, start: 0, flipped: false };
+    PlacedSprite { sprite, item: item(position, side), paint: Paint::default(), blocks_light }
+}
+
+/// A white wall that only a lamp lights, from its left, and what is before it.
+fn frame(before: Vec<PlacedSprite>) -> Frame {
+    let projection = Projection::Orthographic { height: 8.0 };
+    let camera = Camera { position: [0.0, 0.0, 9.0], target: [0.0; 3], projection };
+    let mut sprites = vec![sprite("full", [0.0, 0.0, -1.0], 8.0, false)];
+    sprites.extend(before);
+    let lamp = Lamp { color: [4.0; 3], reach: 20.0, flat_shadows: true, ..Lamp::default() };
+    Frame {
+        sprites,
+        lamps: vec![PlacedLamp { lamp, item: item(LAMP, 0.1) }],
+        sun: Sun { color: [0.0; 3], ambient: [0.0; 3], ..Sun::default() },
+        ..Frame::new(camera, [0.0; 3])
+    }
+}
+
+fn green(image: &Image, [x, y]: [f32; 2]) -> u8 {
+    let place = |metres: f32| ((metres + 4.0) * SIDE as f32 / 8.0) as u32;
+    image.rgba[((place(-y) * SIDE + place(x)) * 4 + 1) as usize]
+}
+
+fn draw(frame: &Frame) -> Image {
+    renderer(None).render(frame, SIDE, SIDE).unwrap()
+}
+
+/// Whether each place has the light that it would have with nothing before the lamp. Places in half
+/// light are a mistake.
+fn are_lit(frame: &Frame, places: &[[f32; 2]]) -> Vec<bool> {
+    let mut open = frame.clone();
+    open.lamps.iter_mut().for_each(|it| it.lamp.flat_shadows = false);
+    let (open, image) = (draw(&open), draw(frame));
+    let is_lit = |at: &[f32; 2]| {
+        let (light, all) = (green(&image, *at), green(&open, *at));
+        assert!(all > 60, "{at:?} is too dark to know");
+        assert!(light == 0 || light.abs_diff(all) <= 1, "{at:?}: {light} of {all}");
+        light > 0
+    };
+    places.iter().map(is_lit).collect()
+}
+
+#[test]
+fn a_drawing_stops_the_light_of_a_lamp_and_is_lit_itself() {
+    let places = [[0.0, 0.0], [2.0, 0.0], [3.5, 0.9], [3.5, 2.5], [2.0, -2.5], [-3.5, 0.0]];
+    let mut frame = frame(vec![sprite("full", [0.0; 3], 1.0, true)]);
+    let expected = [true, false, false, true, true, true];
+    assert_eq!(are_lit(&frame, &places), expected);
+    let pixels = Pixels { width: SIDE, height: SIDE, palette: Vec::new() };
+    let small = renderer(Some(pixels)).render(&frame, SIDE, SIDE).unwrap();
+    assert!(small.rgba == draw(&frame).rgba, "pixel art has the same shadows");
+    frame.sprites[1].item.position[2] = 3.0;
+    assert_eq!(are_lit(&frame, &places), expected, "whatever its z");
+}
+
+#[test]
+fn only_what_is_opaque_and_blocks_light_stops_it() {
+    let mut frame = frame(vec![sprite("left", [0.0; 3], 2.0, true)]);
+    frame.lamps[0].item.position = [-0.5, -3.0, 0.0];
+    let above = [[-0.5, 3.0], [2.5, 3.0]];
+    assert_eq!(are_lit(&frame, &above), [false, true]);
+    frame.sprites[1].sprite.flipped = true;
+    assert_eq!(are_lit(&frame, &above), [true, false]);
+    frame.sprites[1].sprite.flipped = false;
+    // Half a turn puts its opaque half at the right.
+    frame.sprites[1].item.rotation = [0.0, 0.0, 1.0, 0.0];
+    assert_eq!(are_lit(&frame, &above), [true, false]);
+    frame.sprites[1].item.rotation = [0.0, 0.0, 0.0, 1.0];
+    frame.sprites[1].paint.opacity = 0.4;
+    assert_eq!(are_lit(&frame, &above), [true, true], "it is hardly seen");
+    frame.sprites[1].paint = Paint::default();
+    frame.sprites[1].blocks_light = false;
+    assert_eq!(are_lit(&frame, &above), [true, true]);
+}
+
+#[test]
+fn the_tiles_of_a_map_stop_the_light_and_its_holes_do_not() {
+    // Tiles of one metre around the middle; the one at the top right is empty.
+    let mut frame = frame(Vec::new());
+    frame.maps = vec![PlacedMap {
+        map: "steps".to_string(),
+        item: item([0.0; 3], 2.0),
+        paint: Paint::default(),
+        blocks_light: true,
+    }];
+    frame.lamps[0].item.position = [3.0, 0.5, 0.0];
+    let places = [[0.5, 0.5], [-3.0, 0.5], [-3.0, -0.4], [-3.0, 3.0], [2.0, -2.5]];
+    assert_eq!(are_lit(&frame, &places), [true, false, false, true, true]);
+    // A lamp in the ground lights out of it.
+    frame.lamps[0].item.position = [-0.5, -0.5, 0.0];
+    assert_eq!(are_lit(&frame, &[[-3.0, -0.5], [0.0, -3.0]]), [true, true]);
+}
+
+#[test]
+fn the_edge_of_a_shadow_is_softer_the_farther_it_is_from_what_casts_it() {
+    let mut frame = frame(vec![sprite("full", [-0.5, -2.0, 0.0], 4.0, true)]);
+    frame.lamps[0].item.position = [-3.5, 0.0, 0.0];
+    let half = |frame: &Frame, x: f32| {
+        let mut open = frame.clone();
+        open.lamps[0].lamp.flat_shadows = false;
+        let (image, open) = (draw(frame), draw(&open));
+        let row = |y: u32| [x, 3.97 - y as f32 / 16.0];
+        let shares = (0..SIDE)
+            .map(|y| f32::from(green(&image, row(y))) / f32::from(green(&open, row(y))).max(1.0));
+        shares.filter(|it| (0.1..0.95).contains(it)).count()
+    };
+    assert_eq!([half(&frame, 1.7), half(&frame, 3.9)], [0, 0], "sharp");
+    frame.lamps[0].lamp.softness = 1.0;
+    let (near, far) = (half(&frame, 1.7), half(&frame, 3.9));
+    assert!(near >= 2 && far > near + 4, "{near} {far}");
+}
+
+#[test]
+fn a_lit_sheet_receives_light_and_another_keeps_its_colours() {
+    let mut frame = frame(vec![sprite("plain", [2.0, 0.0, 0.0], 1.0, false)]);
+    frame.lamps[0].lamp.color = [0.5; 3];
+    let image = draw(&frame);
+    assert_eq!(green(&image, [2.0, 0.0]), 255);
+    let [near, far] = [[-1.0, 0.0], [3.5, 3.5]].map(|it| green(&image, it));
+    assert!(near > far + 40, "{near} {far}");
+    frame.lamps.clear();
+    assert_eq!(green(&draw(&frame), [-1.0, 0.0]), 0, "without any light");
+    frame.sun = Sun::default();
+    assert_eq!(green(&draw(&frame), [-1.0, 0.0]), 255, "the sun of a scene without one");
+}

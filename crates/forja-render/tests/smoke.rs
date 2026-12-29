@@ -112,7 +112,7 @@ fn smoke_takes_the_light_of_the_sun_and_the_lamps() {
     frame.items.clear();
     frame.sun.ambient = BLACK;
     assert_eq!(middle(&frame), BLACK.map(|_| 0), "in the dark");
-    let lamp = Lamp { color: [0.0, 9.0, 0.0], reach: 20.0, shadows: true };
+    let lamp = Lamp { color: [0.0, 9.0, 0.0], reach: 20.0, shadows: true, ..Lamp::default() };
     frame.lamps = vec![PlacedLamp { lamp, item: cuboid([-4.0, 0.0, 1.0], [0.1; 3], BLACK) }];
     let sides = |frame: &Frame| {
         let image = draw(frame);
@@ -133,7 +133,7 @@ fn smoke_takes_the_light_of_the_sun_and_the_lamps() {
 fn a_lamp_lights_the_smoke_alike_when_lamps_are_many() {
     let mut frame = frame(DEEP, vec![smoke()]);
     frame.sun.ambient = [0.05; 3];
-    let lamp = Lamp { color: [0.0, 30.0, 0.0], reach: 12.0, shadows: true };
+    let lamp = Lamp { color: [0.0, 30.0, 0.0], reach: 12.0, shadows: true, ..Lamp::default() };
     frame.lamps = vec![PlacedLamp { lamp, item: cuboid([4.0, 0.0, 3.0], [0.0; 3], BLACK) }];
     // Between the lamp and the lower half of the smoke.
     frame.items.push(cuboid([3.0, -2.0, 1.5], [0.2, 4.0, 8.0], BLACK));
@@ -179,7 +179,7 @@ fn particles_are_seen_before_the_smoke_but_not_behind_it() {
     let mut seen = |z| {
         let item = cuboid([0.0, 0.0, z], [0.1; 3], [1.0; 3]);
         let emitter = Emitter { effect: "a".to_string(), start: 0 };
-        frame.effects = vec![PlacedEffect { emitter, item, seed: 1, trail: Vec::new() }];
+        frame.effects = vec![PlacedEffect { emitter, item, layer: 0, seed: 1, trail: Vec::new() }];
         at(&renderer.render(&frame, SIDE, SIDE).unwrap(), 0.5, 0.5)
     };
     let ([red, _, blue], [_, green, far_blue]) = (seen(4.0), seen(-4.0));

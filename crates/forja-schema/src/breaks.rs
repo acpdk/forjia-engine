@@ -71,6 +71,7 @@ impl Entity {
         let fields = [
             ("model", self.model.is_some()),
             ("sprite", self.sprite.is_some()),
+            ("puppet", self.puppet.is_some()),
             ("map", self.map.is_some()),
             ("emitter", self.emitter.is_some()),
             ("lamp", self.lamp.is_some()),

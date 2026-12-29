@@ -69,12 +69,13 @@ fn files_take_turns_and_come_from_their_side() {
 fn music_repeats_without_a_gap() {
     let wave: Vec<f32> =
         (0..480).map(|i| (i as f32 * std::f32::consts::TAU / 48.0).sin() * 0.8).collect();
-    let music = sound(wave.clone()).volume(-6.0).loop_region(..);
-    let bank = SoundBank { music: Some(music), ..SoundBank::default() };
-    let (_mixer, mut voices) = Mixer::new(bank, Volumes::default());
+    let gain = 10.0_f32.powf(-6.0 / 20.0);
+    let music = [("music".to_string(), (sound(wave.clone()).frames, gain))].into();
+    let bank = SoundBank { music, ..SoundBank::default() };
+    let (mut mixer, mut voices) = Mixer::new(bank, Volumes::default());
+    mixer.set_music(&[MusicTrack::default()]);
     let mut heard = vec![0.0; 2 * 4_800];
     voices.fill(&mut heard);
-    let gain = 10.0_f32.powf(-6.0 / 20.0);
     for (index, both) in heard.chunks(2).enumerate() {
         assert!((both[0] - wave[index % 480] * gain).abs() < 1e-5, "frame {index}");
     }
@@ -123,8 +124,9 @@ fn a_sound_too_far_to_be_heard_is_silent_and_takes_no_voice() {
 fn the_player_sets_the_volume_of_each_group() {
     let heard = |music, effects| {
         let mut bank = bank(vec![sound([0.5; 64])], 0.0, None);
-        bank.music = Some(sound([0.25; 64]));
+        bank.music = [("music".to_string(), (sound([0.25; 64]).frames, 1.0))].into();
         let (mut mixer, mut voices) = Mixer::new(bank, Volumes { music, effects });
+        mixer.set_music(&[MusicTrack::default()]);
         mixer.play("hit", None, &FRONT);
         let mut samples = [0.0; 64];
         voices.fill(&mut samples);
@@ -141,4 +143,20 @@ fn the_player_sets_the_volume_of_each_group() {
     ] {
         assert!((heard(music, effects) - wanted).abs() < 1e-5, "{music} {effects}");
     }
+}
+
+#[test]
+fn many_sounds_in_headphones_neither_clip_nor_ask_for_memory() {
+    let cues = bank(vec![sound([0.9; 4_800])], 0.0, None);
+    let (mut mixer, mut voices) = Mixer::new(cues, Volumes::default());
+    mixer.use_headphones();
+    for index in 0..MAX_VOICES {
+        mixer.play("hit", Some([index as f32 / 25.0 - 5.0, 0.0, 0.0]), &FRONT);
+    }
+    let mut samples = [0.0; 256];
+    for _ in 0..40 {
+        assert_no_alloc(|| voices.fill(&mut samples));
+        assert!(samples.iter().all(|sample| sample.abs() <= 0.892));
+    }
+    assert_eq!((samples, mixer.dropped()), ([0.0; 256], 0), "all have ended");
 }

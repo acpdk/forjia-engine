@@ -17,9 +17,11 @@
 mod bank;
 mod echo;
 mod far;
+mod head;
 mod limiter;
 mod loops;
 mod mixer;
+mod music;
 mod place;
 mod rooms;
 
