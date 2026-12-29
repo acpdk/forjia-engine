@@ -129,20 +129,20 @@ impl SheetLayouts {
     }
 }
 
+/// The byte in sRGB of a light from 0 to 1.
+#[allow(clippy::disallowed_methods, reason = "only the picture depends on it")]
+pub(crate) fn byte_of(light: f32) -> u8 {
+    let part =
+        if light <= 0.003_130_8 { light * 12.92 } else { 1.055 * light.powf(1.0 / 2.4) - 0.055 };
+    (part * 255.0).round() as u8
+}
+
 /// Multiplies the light of each pixel by how opaque it is.
 #[allow(clippy::disallowed_methods, reason = "only the picture depends on it")]
 fn multiply_by_opacity(image: &mut Texture) {
     let to_light = |byte: u8| {
         let part = f32::from(byte) / 255.0;
         if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) }
-    };
-    let to_byte = |light: f32| {
-        let part = if light <= 0.003_130_8 {
-            light * 12.92
-        } else {
-            1.055 * light.powf(1.0 / 2.4) - 0.055
-        };
-        (part * 255.0).round() as u8
     };
     let lights: Vec<f32> = (0..=u8::MAX).map(to_light).collect();
     let (pixels, _) = image.rgba.as_chunks_mut::<4>();
@@ -154,7 +154,7 @@ fn multiply_by_opacity(image: &mut Texture) {
                 let share = f32::from(*opacity) / 255.0;
                 for color in [red, green, blue] {
                     let light = lights.get(usize::from(*color)).copied().unwrap_or_default();
-                    *color = to_byte(light * share);
+                    *color = byte_of(light * share);
                 }
             }
         }

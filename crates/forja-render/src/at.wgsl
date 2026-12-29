@@ -36,6 +36,37 @@ struct At {
     numbers: Numbers,
 }
 
+// What the name of an image is: its place among those that hold the same.
+struct ImageOfColors {
+    layer: i32,
+}
+struct ImageOfNumbers {
+    layer: i32,
+}
+
+// The pixel of an image of colours, as sharp as the picture needs. `how` is `soft` or `pixelated`.
+fn image_at(image: ImageOfColors, how: sampler, uv: vec2f) -> vec4f {
+    return textureSampleBias(images_of_colors, how, uv, image.layer, sharpness());
+}
+
+// The same from the copy that is 2 to the `level` times smaller, also inside an `if`.
+fn image_at_level(image: ImageOfColors, how: sampler, uv: vec2f, level: f32) -> vec4f {
+    return textureSampleLevel(images_of_colors, how, uv, image.layer, level);
+}
+
+// Both for an image that `holds` numbers.
+fn numbers_at(image: ImageOfNumbers, how: sampler, uv: vec2f) -> vec4f {
+    return textureSampleBias(images_of_numbers, how, uv, image.layer, sharpness());
+}
+fn numbers_at_level(image: ImageOfNumbers, how: sampler, uv: vec2f, level: f32) -> vec4f {
+    return textureSampleLevel(images_of_numbers, how, uv, image.layer, level);
+}
+
+// Where the surface looks with the `relief` that an image has there.
+fn relief_at(at: At, relief: vec4f) -> vec3f {
+    return add_relief(at.normal, relief.xyz * 2 - 1, at.world, at.uv);
+}
+
 // What the game makes of a `plain` surface, at a place of the thing with that number.
 fn coated(plain: Surface, world: vec3f, uv: vec2f, thing: u32) -> Surface {
     let index = thing - coats.first;
