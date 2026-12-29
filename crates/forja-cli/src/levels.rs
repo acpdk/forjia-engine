@@ -61,14 +61,25 @@ impl LevelFiles {
         std::iter::once((self.path.clone(), &self.first)).chain(others)
     }
 
+    pub(crate) fn scene(&self, level: Option<&str>) -> &Scene {
+        level.and_then(|level| self.others.get(level)).unwrap_or(&self.first)
+    }
+
+    /// Reads everything that a level draws and prepares it for the graphics card.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_art(&self, level: &str) -> Result<Art, Envelope> {
+        let mut art = self.load_art(Some(level), None)?;
+        art.prepare();
+        Ok(art)
+    }
+
     /// Reads everything that a level draws, which has `look` now.
     pub(crate) fn load_art(
         &self,
         level: Option<&str>,
         look: Option<&Look>,
     ) -> Result<Art, Envelope> {
-        let scene = level.and_then(|level| self.others.get(level)).unwrap_or(&self.first);
-        let mut art = load_art(&self.path_of(level), scene)?;
+        let mut art = load_art(&self.path_of(level), self.scene(level))?;
         art.looks.extend(look.cloned());
         Ok(art)
     }

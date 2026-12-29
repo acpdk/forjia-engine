@@ -24,6 +24,8 @@ mod speakers;
 mod state;
 #[cfg(not(target_arch = "wasm32"))]
 mod surface;
+#[cfg(not(target_arch = "wasm32"))]
+mod threads;
 mod touch;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -42,6 +44,8 @@ pub use speakers::{Playback, Speakers};
 pub use state::ControlState;
 #[cfg(not(target_arch = "wasm32"))]
 pub use surface::SurfaceHandle;
+#[cfg(not(target_arch = "wasm32"))]
+pub use threads::yield_to_other_threads;
 pub use touch::TouchPad;
 #[cfg(target_arch = "wasm32")]
 pub use web::{Instant, Platform, Playback, Speakers, SurfaceHandle, page};
