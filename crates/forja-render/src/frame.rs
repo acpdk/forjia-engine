@@ -426,5 +426,6 @@ pub(crate) fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
 }
 
 pub(crate) fn to_bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+    // Its size is known before, so it never grows.
+    values.iter().map(|value| value.to_le_bytes()).collect::<Vec<_>>().into_flattened()
 }
