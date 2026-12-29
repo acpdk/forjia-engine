@@ -80,6 +80,10 @@ web)
     rustup target add "$target"
     cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files \
         --target "$target" --locked -- -D warnings
+    # The driver that Chrome brings also reads the compressed textures of phones.
+    chrome=${CHROME:-$(command -v google-chrome || command -v chromium)}
+    VK_DRIVER_FILES="$(dirname "$(readlink -f "$chrome")")/vk_swiftshader_icd.json" \
+        cargo test -p forja-render --lib --locked squeeze -- --include-ignored
     python3 scripts/check_web.py target/pictures
     ;;
 crates)

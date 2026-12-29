@@ -40,8 +40,10 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 4. **The engine decides the colours.** Light is computed in linear RGB and the result is sRGB with 8
    bits. A picture is always drawn in a texture of the engine and then copied, so the format that a window
    offers does not change them. A window without a format of 8 bits per colour is refused with an error.
-5. **One texture file for every platform.** The game compresses textures as it loads them, in
-   BC if the device has it, or leaves them whole. ASTC and ETC2, for phones, are missing (E74).
+5. **One texture file for every platform.** The game compresses textures as it loads them: in BC if the
+   device has it, as computers do, and if not in ASTC and in EAC, a part of ETC2, as phones do. What the
+   device cannot read compressed stays whole. All of them keep about the same detail
+   ([measured](graphics.md)).
 6. **The simulation never depends on the processor.** No SIMD that changes a result and no sine or
    cosine of the system: `libm` computes them.
 7. **What belongs to one system stays in its crate.** Graphics in `forja-render`, sound mixing in

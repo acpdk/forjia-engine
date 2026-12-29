@@ -31,6 +31,7 @@ use crate::sky::SkyPainter;
 use crate::slots::{KeptLamps, Slots};
 use crate::smoke::{self, SmokePainter};
 use crate::sprites::Sprites;
+use crate::squeeze;
 use crate::stages::{self, Stages};
 use crate::steady::{self, Fresh, Steady};
 use crate::texts::Texts;
@@ -178,11 +179,7 @@ impl Painter {
     ) -> Result<Self, RenderError> {
         // A software one has no memory of its own to save, and reads them slower.
         let is_software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-        let optional = if is_software {
-            wgpu::Features::empty()
-        } else {
-            wgpu::Features::TEXTURE_COMPRESSION_BC
-        };
+        let optional = if is_software { wgpu::Features::empty() } else { squeeze::FEATURES };
         let clock = if may_measure { stages::FEATURES } else { wgpu::Features::empty() };
         let descriptor = wgpu::DeviceDescriptor {
             required_features: adapter.features() & (optional | clock),
