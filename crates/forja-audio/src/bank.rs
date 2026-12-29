@@ -3,9 +3,10 @@ use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
 use forja_schema::{Diagnostic, Fade, SOUND_FIX, SOUND_RATE, Sounds};
+use kira::Decibels;
 use kira::sound::static_sound::StaticSoundData;
 
-use crate::music::Track;
+use crate::music::Recorded;
 
 /// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
 pub const MAX_SOUND_SECONDS: usize = 1_200;
@@ -16,7 +17,7 @@ const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub struct SoundBank {
     pub(crate) cues: BTreeMap<String, Cue>,
     pub(crate) loops: BTreeMap<String, LoopCue>,
-    pub(crate) music: BTreeMap<String, Track>,
+    pub(crate) music: BTreeMap<String, Recorded>,
     /// Each file once, and the list that says what it is for.
     pub(crate) recordings: BTreeMap<String, StaticSoundData>,
     pub(crate) list: Option<Sounds>,
@@ -50,7 +51,6 @@ impl SoundBank {
     pub fn load(sounds: &Sounds, folder: &Path) -> Result<Self, Vec<Diagnostic>> {
         let mut loader = Loader { folder, loaded: BTreeMap::new(), frames: 0, found: Vec::new() };
         let bank = Self::assemble(sounds, |place, file| loader.load(place, file));
-        loader.check_music(sounds);
         if !loader.found.is_empty() {
             return Err(loader.found);
         }
@@ -82,7 +82,8 @@ impl SoundBank {
         });
         let loops = loops.collect();
         let music = sounds.all_music().filter_map(|(name, place, music)| {
-            Some((name.to_string(), Track::new(&place, music, &mut load)?))
+            let data = load(&format!("{place}.file"), &music.file)?;
+            Some((name.to_string(), (data.frames, Decibels(music.volume_db).as_amplitude())))
         });
         let music = music.collect();
         Self { cues, loops, music, ..Self::default() }
@@ -129,32 +130,6 @@ impl<'a> Loader<'a> {
             }
         }
     }
-
-    /// Layers of another length would lose the step the first time that the music repeats.
-    fn check_music(&mut self, sounds: &Sounds) {
-        let frames_of = |file: &str| Some(self.loaded.get(file)?.as_ref()?.frames.len());
-        for (_, place, music) in sounds.all_music() {
-            for (index, layer) in music.layers.iter().enumerate() {
-                if let (Some(wanted), Some(frames)) =
-                    (frames_of(&music.file), frames_of(&layer.file))
-                    && frames != wanted
-                {
-                    self.found.push(Diagnostic::new(
-                        "uneven_layer",
-                        format!("{place}.layers[{index}].file"),
-                        format!(
-                            "{} has {frames} samples and {} has {wanted}",
-                            layer.file, music.file
-                        ),
-                        format!(
-                            "Make both last the same: `ffmpeg -i in.flac -af \
-                             apad=whole_len={wanted},atrim=end_sample={wanted} out.flac`."
-                        ),
-                    ));
-                }
-            }
-        }
-    }
 }
 
 /// The frames of a file, or what is wrong with it and how to solve it.
@@ -180,18 +155,6 @@ fn read(path: &Path) -> Result<StaticSoundData, (String, &'static str)> {
 mod tests {
     use super::*;
     use forja_schema::parse_sounds;
-
-    #[test]
-    fn a_layer_of_another_length_is_reported_with_the_length_it_needs() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/minimal/sounds");
-        let sounds = r#"{"format": 1, "tracks": {"battle": {"file": "music.flac", "layers": [
-            {"file": "music.flac", "from": 0}, {"file": "coin_1.flac", "from": 0.5}]}}}"#;
-        let found = SoundBank::load(&parse_sounds(sounds).unwrap(), &folder).err().unwrap();
-        let [found] = &found[..] else { panic!("{found:?}") };
-        assert_eq!((found.code, &*found.path), ("uneven_layer", "tracks.battle.layers[1].file"));
-        let frames = read(&folder.join("music.flac")).unwrap().frames.len();
-        assert!(found.fix.contains(&format!("atrim=end_sample={frames} ")), "{found:?}");
-    }
 
     #[test]
     #[allow(clippy::disallowed_methods)]

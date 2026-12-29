@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::{
-    Controls, Diagnostic, Forces, InputFrame, InputLog, MusicCue, Scene, SoundLoop,
+    Controls, Diagnostic, Forces, InputFrame, InputLog, MusicTrack, Scene, SoundLoop,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -63,11 +63,10 @@ pub trait Game {
     fn sound_loops(&self, _world: &World<Self::State>) -> Vec<SoundLoop> {
         Vec::new()
     }
-    /// The music that is heard now, or `None` for silence. Another track than before replaces it
-    /// little by little. It is also asked in a menu and once the game has ended, which can have their
-    /// own. The one in `music` of the sounds file unless the game says otherwise.
-    fn music(&self, _world: &World<Self::State>) -> Option<MusicCue> {
-        Some(MusicCue::default())
+    /// Every track of music that plays now, with its volume. It is also asked in a menu and once the
+    /// game has ended. The one in `music` of the sounds file unless the game says otherwise.
+    fn music(&self, _world: &World<Self::State>) -> Vec<MusicTrack<'static>> {
+        vec![MusicTrack::default()]
     }
 
     /// Whether the game goes on.
@@ -201,8 +200,8 @@ impl<'a, G: Game> Simulation<'a, G> {
         }
     }
 
-    /// The music that is heard now, also in a menu and once the game has ended.
-    pub fn music(&self) -> Option<MusicCue> {
+    /// The tracks of music that play now, also in a menu and once the game has ended.
+    pub fn music(&self) -> Vec<MusicTrack<'static>> {
         self.game.music(&self.world)
     }
 
@@ -303,8 +302,8 @@ impl<'a, G: Game> Replay<'a, G> {
         self.simulation.sound_loops()
     }
 
-    /// The music that is heard now, also in a menu and once the game has ended.
-    pub fn music(&self) -> Option<MusicCue> {
+    /// The tracks of music that play now, also in a menu and once the game has ended.
+    pub fn music(&self) -> Vec<MusicTrack<'static>> {
         self.simulation.music()
     }
 

@@ -16,7 +16,7 @@ mod lamp;
 mod levels;
 mod menu;
 mod movement;
-mod music_cue;
+mod music_track;
 mod parse;
 mod physics;
 mod promises;
@@ -53,7 +53,7 @@ pub use lamp::Lamp;
 pub use levels::MAX_LEVELS;
 pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
-pub use music_cue::MusicCue;
+pub use music_track::MusicTrack;
 pub use parse::{
     MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_promises, parse_save, parse_scene,
     parse_sounds,
@@ -74,8 +74,8 @@ pub use smoke::Smoke;
 pub use soft::{MAX_SOFT, Wind, Worn};
 pub use sound_loop::SoundLoop;
 pub use sounds::{
-    Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_MUSIC_FADE, MAX_VARIANTS, MAX_VOLUME_DB,
-    Music, MusicLayer, SILENCE_DB, SOUND_FIX, SOUND_RATE, SoundCue, Sounds, USUAL_MUSIC,
+    Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_TRACKS, MAX_VARIANTS, MAX_VOLUME_DB, Music,
+    SILENCE_DB, SOUND_FIX, SOUND_RATE, SoundCue, Sounds, USUAL_MUSIC,
 };
 pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,

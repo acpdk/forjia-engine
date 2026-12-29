@@ -18,10 +18,10 @@ pub const MAX_CUES: usize = 1_000;
 pub const MAX_VARIANTS: usize = 16;
 /// Most files of one loop.
 pub const MAX_LAYERS: usize = 8;
-/// Track that is heard until the rules ask for another: the one in `music`.
+/// Most tracks of music beside the usual one.
+pub const MAX_TRACKS: usize = 32;
+/// The name of the track in `music`, which is heard unless the rules say otherwise.
 pub const USUAL_MUSIC: &str = "music";
-/// Longest change from one track of music to another, in seconds.
-pub const MAX_MUSIC_FADE: f32 = 60.0;
 /// Loudest volume, in decibels.
 pub const MAX_VOLUME_DB: f32 = 12.0;
 /// Volume at which nothing is heard, in decibels.
@@ -50,17 +50,16 @@ pub struct Sounds {
     )]
     #[schemars(extend("maxProperties" = MAX_CUES))]
     pub loops: BTreeMap<String, LoopCue>,
-    /// Music that repeats without a gap during the whole game, or until `Game::music` asks for one of
-    /// `tracks`.
+    /// Music that repeats without a gap during the whole game, unless `Game::music` says otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Music>,
-    /// More music, such as `battle`, each heard while `Game::music` asks for it by its name.
+    /// More music that repeats, by its name, such as `battle`. Each is heard while `Game::music` gives it.
     #[serde(
         default,
         deserialize_with = "unique_names",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    #[schemars(extend("maxProperties" = MAX_CUES))]
+    #[schemars(extend("maxProperties" = MAX_TRACKS))]
     pub tracks: BTreeMap<String, Music>,
 }
 
@@ -125,7 +124,7 @@ pub struct Fade {
     pub to: f32,
 }
 
-/// Music that repeats, with layers that come and go with the tension of the game.
+/// Music that repeats.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Music {
@@ -135,54 +134,10 @@ pub struct Music {
     #[serde(default)]
     #[schemars(range(min = SILENCE_DB, max = MAX_VOLUME_DB))]
     pub volume_db: f32,
-    /// Seconds that it takes to replace the music before it, which fades out meanwhile. When silence
-    /// follows, it fades out in this time.
-    #[serde(default = "two", skip_serializing_if = "is_two")]
-    #[schemars(range(min = 0.0, max = MAX_MUSIC_FADE))]
-    pub fade_s: f32,
-    /// Whether it goes on where it was left when it comes back. Otherwise it starts again.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub resumes: bool,
-    /// Recordings that are heard together with `file`, always in step with it, by the tension that
-    /// the rules give. Each lasts exactly as long as `file`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = MAX_LAYERS))]
-    pub layers: Vec<MusicLayer>,
-}
-
-/// One more recording of a piece of music, such as its drums.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MusicLayer {
-    /// The audio file, as long as the one of the music.
-    pub file: String,
-    /// The tension at which it is silent, from 0 to 1.
-    #[schemars(range(min = 0.0, max = 1.0))]
-    pub from: f32,
-    /// The tension at which it is heard as recorded, from 0 to 1. Below `from`, the layer leaves when
-    /// the tension rises.
-    #[serde(default = "one")]
-    #[schemars(range(min = 0.0, max = 1.0))]
-    pub to: f32,
-}
-
-impl MusicLayer {
-    /// How far this layer is from silent, 0, to as recorded, 1, at this tension.
-    pub fn way(&self, tension: f32) -> f32 {
-        ((tension - self.from) / (self.to - self.from)).clamp(0.0, 1.0)
-    }
-}
-
-fn two() -> f32 {
-    2.0
-}
-
-fn is_two(seconds: &f32) -> bool {
-    *seconds == two()
 }
 
 impl Sounds {
-    /// All the music by its name, with its place in the file.
+    /// Each track by its name, with its place in the file.
     pub fn all_music(&self) -> impl Iterator<Item = (&str, String, &Music)> {
         let usual = self.music.iter().map(|it| (USUAL_MUSIC, USUAL_MUSIC.to_string(), it));
         usual.chain(self.tracks.iter().map(|(name, it)| (&**name, format!("tracks.{name}"), it)))
@@ -192,16 +147,16 @@ impl Sounds {
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
         check_format(self.format, &mut found);
-        for (path, count) in [
-            ("events", self.events.len()),
-            ("loops", self.loops.len()),
-            ("tracks", self.tracks.len()),
+        for (path, count, limit) in [
+            ("events", self.events.len(), MAX_CUES),
+            ("loops", self.loops.len(), MAX_CUES),
+            ("tracks", self.tracks.len(), MAX_TRACKS),
         ] {
-            if count > MAX_CUES {
+            if count > limit {
                 found.push(Diagnostic::new(
                     "too_many_sounds",
                     path,
-                    format!("{count} sounds, the limit is {MAX_CUES}"),
+                    format!("{count} sounds, the limit is {limit}"),
                     "Keep only what the player must hear.",
                 ));
                 return found;
@@ -218,58 +173,21 @@ impl Sounds {
             cue.validate(&path, &mut found);
         }
         for name in self.tracks.keys() {
-            let path = format!("tracks.{name}");
-            check_name(&path, name, &mut found);
-            if name == USUAL_MUSIC {
-                found.push(Diagnostic::new(
-                    "bad_name",
-                    path,
-                    "`music` is the name of the track in `music`",
-                    "Give this one another name, such as `battle`.",
-                ));
-            }
+            check_name(&format!("tracks.{name}"), name, &mut found);
+        }
+        if self.tracks.contains_key(USUAL_MUSIC) {
+            found.push(Diagnostic::new(
+                "bad_name",
+                format!("tracks.{USUAL_MUSIC}"),
+                "it is the name of the track in `music`",
+                "Give this one another name, such as `battle`.",
+            ));
         }
         for (_, path, music) in self.all_music() {
-            music.validate(&path, &mut found);
+            check_file(&format!("{path}.file"), &music.file, &mut found);
+            check_volume(&format!("{path}.volume_db"), music.volume_db, &mut found);
         }
         found
-    }
-}
-
-impl Music {
-    fn validate(&self, path: &str, found: &mut Vec<Diagnostic>) {
-        check_file(&format!("{path}.file"), &self.file, found);
-        check_volume(&format!("{path}.volume_db"), self.volume_db, found);
-        if !(0.0..=MAX_MUSIC_FADE).contains(&self.fade_s) {
-            found.push(Diagnostic::new(
-                "bad_fade",
-                format!("{path}.fade_s"),
-                format!("{} is outside 0 to {MAX_MUSIC_FADE} seconds", self.fade_s),
-                "Use 2 for a calm change, or 0.3 for a sudden one.",
-            ));
-        }
-        if self.layers.len() > MAX_LAYERS {
-            found.push(Diagnostic::new(
-                "bad_file_count",
-                format!("{path}.layers"),
-                format!("{} layers, the limit is {MAX_LAYERS}", self.layers.len()),
-                "Mix some of them into one file.",
-            ));
-            return;
-        }
-        for (index, layer) in self.layers.iter().enumerate() {
-            let path = format!("{path}.layers[{index}]");
-            check_file(&format!("{path}.file"), &layer.file, found);
-            let is_good = [layer.from, layer.to].iter().all(|it| (0.0..=1.0).contains(it));
-            if !is_good || layer.from == layer.to {
-                found.push(Diagnostic::new(
-                    "bad_layer",
-                    path,
-                    format!("`from` is {} and `to` is {}", layer.from, layer.to),
-                    "Use two different numbers from 0 to 1, such as {\"from\": 0.3, \"to\": 0.6}.",
-                ));
-            }
-        }
     }
 }
 
@@ -361,6 +279,7 @@ fn check_volume(path: &str, volume_db: f32, found: &mut Vec<Diagnostic>) {
 
 #[cfg(test)]
 mod tests {
+    use super::MAX_TRACKS;
     use crate::parse_sounds;
     use serde_json::{Value, json};
 
@@ -370,9 +289,11 @@ mod tests {
             "events": {"hit": {"files": ["a.flac", "../b.flac"], "fade": {"from": 0, "to": 9}}},
             "loops": {"engine": {"layers": [{"file": "a.flac"}, {"file": "b.flac", "at": 3}],
                 "fade": {"from": 1, "to": 2}}},
-            "tracks": {"battle": {"file": "b.flac", "fade_s": 0.5, "resumes": true,
-                "layers": [{"file": "a.flac", "from": 0.3}, {"file": "a.flac", "from": 1, "to": 0}]}}});
+            "tracks": {"battle": {"file": "b.flac"}}});
         assert!(parse_sounds(&good.to_string()).is_ok());
+        let many_tracks =
+            (0..=MAX_TRACKS).map(|index| (format!("t{index}"), json!({"file": "a.flac"})));
+        let many_tracks = Value::Object(many_tracks.collect());
         let cases = [
             ("/format", json!(2), "unknown_format", "format"),
             ("/events/hit/files", json!([]), "bad_file_count", "events.hit.files"),
@@ -395,22 +316,7 @@ mod tests {
             ("/tracks", json!({"music": {"file": "a.flac"}}), "bad_name", "tracks.music"),
             ("/tracks", json!({"Boss": {"file": "a.flac"}}), "bad_name", "tracks.Boss"),
             ("/tracks/battle/file", json!("b.ogg"), "not_flac", "tracks.battle.file"),
-            ("/tracks/battle/fade_s", json!(-1), "bad_fade", "tracks.battle.fade_s"),
-            ("/tracks/battle/fade_s", json!(61), "bad_fade", "tracks.battle.fade_s"),
-            (
-                "/tracks/battle/layers",
-                json!(vec![json!({"file": "a.flac", "from": 0}); 9]),
-                "bad_file_count",
-                "tracks.battle.layers",
-            ),
-            (
-                "/tracks/battle/layers/0/file",
-                json!("a"),
-                "not_flac",
-                "tracks.battle.layers[0].file",
-            ),
-            ("/tracks/battle/layers/0/from", json!(1), "bad_layer", "tracks.battle.layers[0]"),
-            ("/tracks/battle/layers/1/to", json!(-0.1), "bad_layer", "tracks.battle.layers[1]"),
+            ("/tracks", many_tracks, "too_many_sounds", "tracks"),
         ];
         for (pointer, value, code, path) in cases {
             let mut sounds: Value = good.clone();

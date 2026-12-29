@@ -634,7 +634,7 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
   that is bound to them works.
 - `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
   `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile;
-  `Game::music` is, so a menu can have its own.
+  `Game::music` is.
 - One of those actions that is held when the menu opens or closes does nothing until it is released. The
   others, and the axes, reach the rules as they are: if the button that chooses also jumps, use one action
   for both, or the player jumps on leaving the menu.
@@ -788,7 +788,12 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
 - `at` is the value a layer was recorded at: at twice that value it sounds twice as fast and high.
   Between two layers both are heard. One layer is enough for a wind; an engine needs several.
 - `run` shows the loops of the last tick, none once the game has ended, and `listen` for how many ticks each was heard.
-- `run` also shows the music of the last tick. [Music](#music) has its own section.
+- The one in `music` repeats during the whole game. For more, name them in `tracks`, as
+  `"tracks": {"battle": {"file": "sounds/battle.flac"}}`, and give in `Game::music` all that play now, such
+  as `vec![MusicTrack { track: "battle", volume: 1.0, seconds: 2.0 }]`. The one in `music` is called `music`.
+  A track starts when it appears, takes `seconds` to reach each new `volume`, and fades out in that time
+  when it is no longer there. At volume 0 it goes on in silence. Those that start in the same tick stay in
+  step. `listen` says for how many ticks each was heard.
 - `play --music-volume 30 --effects-volume 80` sets the two groups, in percent; events and loops are
   effects.
 - There is one format: FLAC at 48 kHz, mono or stereo. It loses nothing, starts at once, repeats
@@ -802,42 +807,6 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
   takes to be heard, and `late_mixes` is `null` in those that do not count cuts.
 - When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
-
-### Music
-
-`music` of `sounds.json` repeats during the whole game. To change it, name more music in `tracks`, and
-say in `Game::music` which one is heard now:
-
-```json
-"music": {"file": "sounds/walk.flac", "resumes": true},
-"tracks": {"battle": {"file": "sounds/battle.flac", "fade_s": 1, "layers": [
-  {"file": "sounds/battle_drums.flac", "from": 0.3, "to": 0.6}]}}
-```
-
-```rust
-fn music(&self, world: &World<Hunt>) -> Option<MusicCue> {
-    let tension = world.state.enemies_near as f32 / 5.0;
-    let track = if tension > 0.0 { "battle" } else { "music" };
-    Some(MusicCue { track, tension })
-}
-```
-
-- It is asked after each tick, also in a menu and once the game has ended, which can have their own.
-  `"music"` is the one in `music`, and `None` is silence. Nothing has to say that it changes.
-- Another track than before replaces it in `fade_s` seconds, 2 unless it says otherwise, and both together
-  stay as strong as one. For silence, it is the `fade_s` of the one that leaves. The music that the rules
-  want before the first tick starts at once.
-- A track starts from its beginning each time, or where it was left with `"resumes": true`. One that comes
-  back before it was silent goes on.
-- `layers` are heard together with `file` and always in step with it, so each lasts exactly the same;
-  `check --sounds` says how to make it so. A layer is silent at the tension `from` and as recorded at `to`,
-  1 unless it says otherwise. With `to` below `from` it leaves when the tension rises. A jump of the
-  tension takes a second.
-- A change of the tension or of the track delays nothing and never cuts the sound.
-- `listen` says in `music_asked_ticks` for how many ticks each track and layer was asked for, and warns of
-  those that never were and of a name that `tracks` does not have, with which nothing is heard.
-- A track does not wait for a bar to end. All the music is in memory, and counts for the 1,200 seconds of
-  sound that a game can have.
 
 The sounds of the example were made by a program for this repository and have its license.
 

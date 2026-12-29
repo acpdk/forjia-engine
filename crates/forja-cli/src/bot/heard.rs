@@ -1,6 +1,6 @@
 use forja_audio::{CHANNELS, Mixer, Voices, Volumes};
 use forja_core::World;
-use forja_schema::{MusicCue, SOUND_RATE, SoundLoop};
+use forja_schema::{MusicTrack, SOUND_RATE, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -58,7 +58,7 @@ impl Heard {
         tick: u64,
         goes_on: bool,
         world: &World<S>,
-        (loops, music): (&[SoundLoop], Option<MusicCue>),
+        (loops, music): (&[SoundLoop], &[MusicTrack<'_>]),
         ticks_per_second: u32,
     ) {
         let until = samples_at(tick, ticks_per_second);

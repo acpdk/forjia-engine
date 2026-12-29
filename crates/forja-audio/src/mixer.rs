@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use forja_schema::{Camera, MusicCue, SILENCE_DB, SOUND_RATE, SoundLoop};
+use forja_schema::{Camera, MusicTrack, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
 use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Capacities};
@@ -12,7 +12,7 @@ use crate::SoundBank;
 use crate::bank::Cue;
 use crate::limiter::{Limiter, LowestGain};
 use crate::loops::{Loops, PlacedLoop};
-use crate::music::{Conductor, MusicAsked, Players};
+use crate::music::{Music, count};
 use crate::place::{Placement, place};
 
 /// The mix is stereo: each frame is a left sample and a right one.
@@ -30,11 +30,11 @@ pub struct Mixer {
     cues: BTreeMap<String, Cue>,
     played: BTreeMap<String, u64>,
     dropped: u64,
-    pub(crate) conductor: Conductor,
-    music_asked: MusicAsked,
+    music: Music,
+    music_heard: BTreeMap<String, u64>,
     lowest_gain: Arc<LowestGain>,
     /// The groups of sounds end with these.
-    _music: TrackHandle,
+    _music_track: TrackHandle,
     _manager: AudioManager<Handover>,
 }
 
@@ -66,7 +66,7 @@ impl Voices {
 }
 
 impl Mixer {
-    /// Prepares the mix, with the usual music already started.
+    /// Prepares the mix. Nothing is heard until something is told.
     pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Voices) {
         let (limiter, lowest_gain) = Limiter::new();
         let mut main_track = MainTrackBuilder::new().sound_capacity(0);
@@ -96,17 +96,12 @@ impl Mixer {
             .sub_track_capacity(1)
             .volume(decibels(volumes.effects));
         let tracks = (manager.add_sub_track(music_track), manager.add_sub_track(effects_track));
-        let (Ok(mut music), Ok(mut effects)) = tracks else {
+        let (Ok(mut music_track), Ok(mut effects)) = tracks else {
             unreachable!("the capacity is enough for both tracks")
         };
-        let music_asked = MusicAsked::new(&bank.music);
-        let mut conductor = Conductor::default();
-        if !bank.music.is_empty() {
-            let players = Players::new(bank.music, &mut conductor);
-            let Ok(()) = music.play(players) else {
-                unreachable!("the track has room for its only sound")
-            };
-        }
+        let music_heard = bank.music.keys().map(|name| (name.clone(), 0)).collect();
+        let (music, players) = Music::new(bank.music);
+        let Ok(()) = music_track.play(players) else { unreachable!("the track has room for it") };
         let loops = Loops::new(bank.loops, &mut effects);
         let played = bank.cues.keys().map(|kind| (kind.clone(), 0)).collect();
         let mixer = Self {
@@ -115,10 +110,10 @@ impl Mixer {
             cues: bank.cues,
             played,
             dropped: 0,
-            conductor,
-            music_asked,
+            music,
+            music_heard,
             lowest_gain,
-            _music: music,
+            _music_track: music_track,
             _manager: manager,
         };
         (mixer, voices)
@@ -156,17 +151,15 @@ impl Mixer {
         self.loops.set(&PlacedLoop::all(loops, position_of), camera, seconds);
     }
 
-    /// Makes this the music from now on, `None` being silence. The first one that is told starts at
-    /// once, and the others replace the one before little by little.
-    pub fn set_music(&mut self, cue: Option<MusicCue>) {
-        if self.music_asked.note(cue) {
-            self.conductor.ask(cue.map(|cue| (cue.track, cue.tension)));
-        }
+    /// Makes `tracks` the music that plays, from now on.
+    pub fn set_music(&mut self, tracks: &[MusicTrack<'_>]) {
+        count(&mut self.music_heard, tracks);
+        self.music.set(tracks);
     }
 
-    /// For how many ticks each track of music, and each of its layers, has been asked for.
-    pub fn music_asked(&self) -> BTreeMap<String, u64> {
-        self.music_asked.ticks()
+    /// For how many ticks each track of music has been heard.
+    pub fn music_heard(&self) -> &BTreeMap<String, u64> {
+        &self.music_heard
     }
 
     /// For how many ticks each loop has been heard.

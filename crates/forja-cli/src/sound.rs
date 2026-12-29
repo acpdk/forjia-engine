@@ -3,7 +3,7 @@
 use forja_audio::{MAX_LOOP_VOICES, Volumes};
 use forja_core::{LEVEL_ENTERED, World};
 use forja_platform::Platform;
-use forja_schema::{MusicCue, SoundLoop};
+use forja_schema::{MusicTrack, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -46,13 +46,10 @@ impl LiveSound {
         }
     }
 
-    /// Makes this the music. Before the first tick it is told at once, so that no other is heard.
-    pub(crate) fn set_music(&mut self, cue: Option<MusicCue>, is_first: bool) {
+    /// Makes `tracks` the music that plays.
+    pub(crate) fn set_music(&mut self, tracks: &[MusicTrack<'_>]) {
         if let Self::Playing(speaking) = self {
-            speaking.mixer.set_music(cue);
-            if is_first {
-                speaking.tell();
-            }
+            speaking.mixer.set_music(tracks);
         }
     }
 
@@ -133,7 +130,7 @@ pub(crate) fn describe_mix(mixer: &Mixer) -> Value {
     json!({
         "played": mixer.played(),
         "loops_heard_ticks": mixer.loops_heard(),
-        "music_asked_ticks": mixer.music_asked(),
+        "music_heard_ticks": mixer.music_heard(),
         "dropped": mixer.dropped(),
         "limited_db": mixer.limited_db(),
     })
