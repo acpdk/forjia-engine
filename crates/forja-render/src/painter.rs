@@ -109,6 +109,7 @@ pub(crate) struct Painter {
     looks: RefCell<Vec<Look>>,
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
     pub(crate) most_resolution: f32,
+    pub(crate) effort: [f32; 4],
     palette: Option<Palette>,
     /// Only while a picture is measured.
     pub(crate) stages: RefCell<Option<Stages>>,
@@ -262,6 +263,7 @@ impl Painter {
             small_size: None,
             looks: RefCell::default(),
             most_resolution: 1.0,
+            effort: view::WHOLE,
             palette: None,
             stages: RefCell::default(),
         })
@@ -504,7 +506,16 @@ impl Painter {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let has_grid = grid.is_some();
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
-            let eye = Eye { camera: &camera, size, has_grid, resolution, shift, last, many };
+            let eye = Eye {
+                camera: &camera,
+                size,
+                has_grid,
+                resolution,
+                shift,
+                last,
+                many,
+                effort: self.effort,
+            };
             let (depth, moves) = self.draw_seen(
                 encoder,
                 frame,

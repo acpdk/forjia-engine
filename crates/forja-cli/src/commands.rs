@@ -117,6 +117,9 @@ enum Command {
         #[arg(long, requires = "screen", value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_TICKS_PER_SECOND)))]
         fps: Option<u32>,
     },
+    /// Experiment: share the time of a picture between its effects
+    #[cfg(not(target_arch = "wasm32"))]
+    Auction(crate::auction::Options),
     /// Play an input log and save what the player hears, without speakers
     Listen {
         #[command(flatten)]
@@ -195,6 +198,8 @@ impl Cli {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Auction(options) => crate::auction::auction(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);

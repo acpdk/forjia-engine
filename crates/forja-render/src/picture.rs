@@ -80,6 +80,11 @@ impl Renderer {
         self.painter.most_resolution = most;
     }
 
+    /// How much work the effects do, for the experiment of the auction.
+    pub fn set_effort(&mut self, effort: [f32; 4]) {
+        self.painter.effort = effort;
+    }
+
     /// Draws `frame` after the last one, as a window does: with a steady look, it has something of
     /// those before. [`Self::render`] always draws one alone.
     ///

@@ -8,8 +8,6 @@ const PI = 3.14159265;
 // Metres around a place that may shade it, and the largest part of the height of the picture.
 const REACH = 0.7;
 const MOST_HEIGHT = 0.15;
-const SLICES = 2;
-const STEPS = 5;
 // How dark corners get: 1 is what the numbers say.
 const STRENGTH = 1.3;
 
@@ -55,6 +53,8 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let turn = f32((pixel.x & 3) * 4 + ((pixel.x + pixel.y) & 3)) / 16;
     let start = f32((pixel.x + pixel.y * 3) & 3) / 4;
 
+    let SLICES = i32(view.effort.x);
+    let STEPS = i32(view.effort.y);
     var seen = 0.0;
     for (var slice = 0; slice < SLICES; slice++) {
         let angle = (f32(slice) + turn) * PI / f32(SLICES);

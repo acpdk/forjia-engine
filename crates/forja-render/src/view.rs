@@ -83,7 +83,11 @@ pub(crate) struct Eye<'a> {
     pub(crate) last: Mat4,
     /// The lamps when they are many, and how many pictures are joined before.
     pub(crate) many: Option<(&'a KeptLamps, u32)>,
+    pub(crate) effort: [f32; 4],
 }
+
+/// The work of the effects when there is time for all of it.
+pub(crate) const WHOLE: [f32; 4] = [2.0, 5.0, 0.0, 48.0];
 
 /// The views of one picture.
 pub(crate) struct Prepared {
@@ -132,7 +136,7 @@ impl RoomView {
         let faces = reflections::faces_of(room);
         let numbers = faces.map(|it| {
             let of_sun = sun_map.as_slice();
-            view_bytes(it, &camera, (false, false, -1.0, 1.0), STILL, (frame, of_sun))
+            view_bytes(it, &camera, (false, false, -1.0, 1.0), STILL, (frame, of_sun), WHOLE)
         });
         let size = (reflections::SIDE, reflections::SIDE);
         let lamps = tiles_of(frame, kept, None, room.position.into(), size);
@@ -182,7 +186,7 @@ impl WorldView {
             projection: Projection::Perspective { fov_degrees: 90.0 },
         };
         let extras = (false, false, 0.0, 1.0);
-        let numbers = view_bytes(Mat4::IDENTITY, &camera, extras, STILL, (frame, &[]));
+        let numbers = view_bytes(Mat4::IDENTITY, &camera, extras, STILL, (frame, &[]), WHOLE);
         // The light looks for what hides each lamp in its own cells, so it needs none of their maps.
         let shadow = |it: &PlacedLamp| it.lamp.shadows.then(|| LampShadow::new(it, 0, 1));
         let shadows: Vec<_> = frame.lamps.iter().map(shadow).collect();
@@ -473,7 +477,7 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        Eye { camera, size, has_grid, resolution, shift, last, many }: Eye<'_>,
+        Eye { camera, size, has_grid, resolution, shift, last, many, effort }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms, world): Lit<'_>,
@@ -487,7 +491,8 @@ impl Views {
         let extras = (has_grid, contact.is_some(), rooms.len() as f32, resolution);
         let [right, down] = shift;
         let shift = [right / size.0 as f32, down / size.1 as f32];
-        let numbers = view_bytes(matrix, camera, extras, (shift, last, size), (frame, of_sun));
+        let numbers =
+            view_bytes(matrix, camera, extras, (shift, last, size), (frame, of_sun), effort);
         let eye = Vec3::from(camera.position);
         let found = tiles_of(frame, many.map(|(kept, _)| kept), Some(matrix), eye, size);
         let many = many.map(|(kept, picture)| {
@@ -578,7 +583,8 @@ impl Views {
         (camera, frame): (&Camera, &Frame),
         lights: &Lights,
     ) -> wgpu::BindGroup {
-        let numbers = view_bytes(matrix, camera, (false, false, 0.0, 1.0), STILL, (frame, &[]));
+        let numbers =
+            view_bytes(matrix, camera, (false, false, 0.0, 1.0), STILL, (frame, &[]), WHOLE);
         self.bind(device, &numbers, &self.nothing(), lights)
     }
 
@@ -742,6 +748,7 @@ fn view_bytes(
     (has_grid, has_contact, rooms, resolution): (bool, bool, f32, f32),
     (shift, last, (width, height)): ([f32; 2], Mat4, (u32, u32)),
     (frame, maps): (&Frame, &[ShadowMap]),
+    effort: [f32; 4],
 ) -> Vec<u8> {
     let Frame { sun, sky, fog, background, lamps, look, .. } = frame;
     let direction = Vec3::from(sun.direction).normalize_or_zero();
@@ -775,6 +782,7 @@ fn view_bytes(
     let lit = if width == 0 { -1.0 } else { 1.0 };
     let reach = fog.as_ref().map_or(1.0, |fog| (fog.visibility * CELLS_REACH).min(FAR_METRES));
     numbers.extend([if is_lit { lit } else { 0.0 }, reach, width as f32, height as f32]);
+    numbers.extend(effort);
     to_bytes(&numbers)
 }
 

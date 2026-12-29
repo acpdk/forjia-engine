@@ -32,6 +32,9 @@ struct View {
     // when only the light from all sides is known; how many metres away the cells end; and the
     // pixels of the picture.
     air: vec4f,
+    // How much work the effects do: directions of the contact shade and places along each, 1 when the
+    // edge of a shadow has one look instead of four, and places along each ray of a reflection.
+    effort: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.
@@ -59,6 +62,25 @@ const SHADOW_SIDE = 1024.0;
 // Pixels at the edge of a map that are not used, because the smoothing reads the neighbours.
 const SHADOW_MARGIN = 3.0;
 
+// The middle of 3 x 3 looks at a shadow map, one pixel from each other, in four looks: each one falls
+// between two pixels, where the graphics card joins them with the weights that they would have. `at` is
+// in pixels.
+fn joined_looks(map: texture_depth_2d, at: vec2f, depth: f32) -> f32 {
+    let size = vec2f(textureDimensions(map));
+    if view.effort.z > 0 { return textureSampleCompareLevel(map, shadow_sampler, at / size, depth); }
+    let base = floor(at - 0.5);
+    let part = at - 0.5 - base;
+    let low = base - 0.5 + 1 / (2 - part);
+    let high = base + 1.5 + part / (1 + part);
+    let below = 2 - part;
+    let above = 1 + part;
+    let light = below.x * below.y * textureSampleCompareLevel(map, shadow_sampler, low / size, depth)
+        + above.x * below.y * textureSampleCompareLevel(map, shadow_sampler, vec2f(high.x, low.y) / size, depth)
+        + below.x * above.y * textureSampleCompareLevel(map, shadow_sampler, vec2f(low.x, high.y) / size, depth)
+        + above.x * above.y * textureSampleCompareLevel(map, shadow_sampler, high / size, depth);
+    return light / 9;
+}
+
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
 // The edge of the shadow is softer with more pixels of its map around.
 fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
@@ -69,6 +91,7 @@ fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
         if any(abs(seen.xy) > vec2f(1 - 2 * SHADOW_MARGIN / SHADOW_SIDE)) { continue; }
         let corner = vec2f(f32(index % 2), f32(index / 2));
         let middle = (vec2f(seen.x, -seen.y) * 0.5 + 0.5 + corner) / 2;
+        if around == 1 && view.effort.z >= 0 { return joined_looks(shadows, middle * 2 * SHADOW_SIDE, seen.z); }
         var light = 0.0;
         for (var x = -around; x <= around; x++) {
             for (var y = -around; y <= around; y++) {
@@ -395,6 +418,7 @@ fn lamp_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     let index = u32(lamp.maps.w) + axis * 2 + select(0u, 1u, seen.x < 0);
     let corner = vec2f(f32(index % columns), f32(index / columns)) * lamp.color.w;
     let middle = corner + across * lamp.color.w;
+    if view.effort.z >= 0 { return joined_looks(lamp_shadows, middle, depth); }
     var light = 0.0;
     for (var x = -1; x <= 1; x++) {
         for (var y = -1; y <= 1; y++) {

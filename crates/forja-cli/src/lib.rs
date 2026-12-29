@@ -10,6 +10,8 @@
 mod ahead;
 mod art;
 #[cfg(not(target_arch = "wasm32"))]
+mod auction;
+#[cfg(not(target_arch = "wasm32"))]
 mod bot;
 mod commands;
 #[cfg(test)]
@@ -17,6 +19,8 @@ mod commands;
 mod common;
 mod envelope;
 mod files;
+#[cfg(not(target_arch = "wasm32"))]
+mod ladder;
 mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]

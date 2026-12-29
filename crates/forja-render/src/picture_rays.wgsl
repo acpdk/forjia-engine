@@ -2,14 +2,12 @@
 // has `to_scene`, `depths`, `light` and `smoothing`.
 
 // Places looked at along a ray, and how many times the last step is halved.
-const STEPS = 48;
 const HALVES = 5;
 // Metres that a ray goes.
 const LENGTH = 60.0;
 // How far behind what is seen a ray may be found, in metres, and it still arrived at its surface.
 // Further, it went by behind its edge.
 const NEAR_SURFACE = 0.015;
-const BLURS = 12;
 // The widest blur, as a part of the height of the picture.
 const WIDEST = 0.08;
 
@@ -35,6 +33,7 @@ fn grain(at: vec2f) -> f32 {
 
 // How far along the ray from `start` to `end`, in the picture, something is; less than 0 when nothing.
 fn hit(start: vec3f, end: vec3f, first: f32) -> f32 {
+    let STEPS = i32(view.effort.w);
     var last = 0.0;
     for (var step = 0; step < STEPS; step++) {
         // More steps near the surface.
@@ -70,6 +69,7 @@ fn hit(start: vec3f, end: vec3f, first: f32) -> f32 {
 fn blurred(at: vec2f, radius: vec2f, turn: f32) -> vec3f {
     let size = vec2f(textureDimensions(light));
     if radius.y < 0.75 { return textureSampleLevel(light, smoothing, at, 0).rgb; }
+    let BLURS = i32(view.effort.w) / 4;
     var sum = vec4f(0);
     for (var index = 0; index < BLURS; index++) {
         let angle = (f32(index) * 0.381966 + turn) * 6.2831853;
