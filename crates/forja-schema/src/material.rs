@@ -12,6 +12,10 @@ pub(crate) const MAX_MATERIALS: usize = 64;
 const MAX_NUMBERS: usize = 32;
 /// Most images of one material.
 const MAX_IMAGES: usize = 16;
+/// Most squares along a side of what bends.
+const MAX_CELLS: u32 = 256;
+/// Furthest that a corner may move, in metres.
+const MAX_REACH: f32 = 1_000.0;
 /// Furthest from 0 that one may be.
 const MAX_NUMBER: f32 = 1_000_000.0;
 
@@ -48,6 +52,28 @@ pub struct Material {
         "propertyNames" = {"pattern": "^[a-z][a-z0-9_]{0,63}$"}
     ))]
     pub images: BTreeMap<String, MaterialImage>,
+    /// For a file that moves the corners of things, such as waves or grass, with its function
+    /// `fn corner(at: At) -> vec3f`, which says where the corner at `at.own` goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<MaterialCorners>,
+}
+
+/// How a material moves the corners of things.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialCorners {
+    /// Squares along the longest side of a shape: as many as its bends need, because each one takes
+    /// time. A model keeps its own corners.
+    #[serde(default = "usual_cells")]
+    #[schemars(range(min = 1, max = MAX_CELLS))]
+    pub cells: u32,
+    /// The furthest that it moves one, in metres.
+    #[schemars(range(min = 0, max = MAX_REACH))]
+    pub reach: f32,
+}
+
+fn usual_cells() -> u32 {
+    32
 }
 
 /// An image of a material.
@@ -156,6 +182,17 @@ impl Coat {
 
 impl Material {
     fn check(&self, at: &str, found: &mut Vec<Diagnostic>) {
+        let is_wrong = |it: &MaterialCorners| {
+            !(1..=MAX_CELLS).contains(&it.cells) || !(0.0..=MAX_REACH).contains(&it.reach)
+        };
+        if self.corners.as_ref().is_some_and(is_wrong) {
+            found.push(Diagnostic::new(
+                "bad_material_corners",
+                format!("{at}.corners"),
+                format!("`cells` goes from 1 to {MAX_CELLS}, and `reach` from 0 to {MAX_REACH}"),
+                "Use 32 cells, and the metres that `corner` moves the furthest corner.",
+            ));
+        }
         if self.numbers.len() > MAX_NUMBERS {
             found.push(Diagnostic::new(
                 "too_many_material_numbers",

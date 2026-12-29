@@ -1,16 +1,17 @@
 use std::collections::BTreeMap;
 
 use forja_assets::Texture;
-use forja_schema::{Coat, MaterialNumber, Shape};
+use forja_schema::{Coat, MaterialCorners, MaterialNumber, Shape};
 use wgpu::util::DeviceExt;
 
 use crate::coat_images::CoatImages;
 use crate::frame::to_bytes;
 use crate::items::{self, create_pipeline};
+use crate::models::MAX_PICTURE_TRIANGLES;
 use crate::past::Past;
 use crate::sight::{Places, Sight, mark_of};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item};
+use crate::{Art, Frame, Item, RenderError, bends};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -21,6 +22,8 @@ pub struct MaterialArt {
     pub numbers: BTreeMap<String, MaterialNumber>,
     /// Its images, by the name that the file gives them.
     pub images: BTreeMap<String, ImageArt>,
+    /// Whether it moves the corners of things.
+    pub corners: Option<MaterialCorners>,
 }
 
 /// An image that a material reads.
@@ -76,6 +79,7 @@ struct Loaded {
     /// Whether its shadow may change without the thing.
     has_holes: bool,
     images: CoatImages,
+    corners: Option<MaterialCorners>,
 }
 
 /// The things of one material in a picture.
@@ -127,7 +131,8 @@ impl MaterialArt {
              fn numbers_of(thing: u32) -> Numbers {{\n    return Numbers({values});\n}}\n"
         );
         let images = CoatImages::declare((group, binding.saturating_add(1)), self.images.iter());
-        [before, &numbers, &images, &self.source].concat()
+        let bends = bends::declare(self.corners.as_ref());
+        [before, &numbers, &images, &bends, &self.source].concat()
     }
 
     /// Looks for mistakes without a graphics card.
@@ -182,7 +187,7 @@ impl Coats {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let numbers = wgpu::BindGroupLayoutEntry {
             binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: true },
                 has_dynamic_offset: false,
@@ -230,12 +235,23 @@ impl Coats {
                 numbers: material.numbers.clone(),
                 has_holes,
                 images: images.clone(),
+                corners: material.corners,
             }
         };
         let loaded = art.materials.iter().filter_map(|(name, material)| {
             Some((name.clone(), load((material, images.get(name)?))))
         });
         self.loaded = loaded.collect();
+    }
+
+    /// Refuses a picture that would keep the graphics card busy for too long.
+    pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
+        let vertices = frame.coats.iter().filter_map(|it| {
+            let corners = self.loaded.get(&it.coat.name)?.corners.as_ref()?;
+            Some(u64::from(bends::vertices_of(corners, &it.item)))
+        });
+        let triangles = vertices.fold(0, u64::saturating_add) / 3;
+        if triangles > MAX_PICTURE_TRIANGLES { Err(RenderError::TooMuch) } else { Ok(()) }
     }
 
     /// The shapes whose material is not loaded.
@@ -259,17 +275,29 @@ impl Coats {
             }
             placed.sort_by_key(|it| it.item.shape != Shape::Box);
             let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
-            let mark = |bytes: &[u8]| if loaded.has_holes { mark_of(bytes) } else { 0 };
+            let changes = loaded.has_holes || loaded.corners.is_some();
+            let mark = |bytes: &[u8]| if changes { mark_of(bytes) } else { 0 };
             let bytes: Vec<_> = placed
                 .iter()
-                .map(|it| coat_bytes((&it.coat, &it.item), &loaded.numbers, seconds))
+                .map(|it| {
+                    coat_bytes(
+                        (&it.coat, &it.item),
+                        (&loaded.numbers, loaded.corners.as_ref()),
+                        seconds,
+                    )
+                })
                 .collect();
             let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
-            let coats = create_coats(device, 0, &bytes.concat());
+            let coats = create_coats(device, (0, ago_of(past, seconds)), &bytes.concat());
             let resources =
                 [coats.as_entire_binding()].into_iter().chain(loaded.images.resources());
             let coats = bind(device, &self.layout, resources);
-            let items = items::Prepared::new(device, things, boxes, past);
+            let items = items::Prepared::new(
+                device,
+                things,
+                (boxes, loaded.corners.as_ref(), seconds),
+                past,
+            );
             Some(Group { loaded, items, coats })
         });
         Prepared(groups.collect())
@@ -320,10 +348,19 @@ pub(crate) fn seconds_of(frame: &Frame) -> f32 {
     (frame.tick as f64 * f64::from(frame.tick_seconds)) as f32
 }
 
+/// Seconds since the last picture.
+pub(crate) fn ago_of(past: Option<&Past>, seconds: f32) -> f32 {
+    past.map_or(0.0, |past| seconds - past.seconds)
+}
+
 /// The `Coats` of `at.wgsl`, from the thing with the number `first`.
-pub(crate) fn create_coats(device: &wgpu::Device, first: u32, coats: &[u8]) -> wgpu::Buffer {
+pub(crate) fn create_coats(
+    device: &wgpu::Device,
+    (first, ago): (u32, f32),
+    coats: &[u8],
+) -> wgpu::Buffer {
     // The list begins where four numbers end.
-    let start = [first, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes);
+    let start = [first, ago.to_bits(), 0, 0].into_iter().flat_map(u32::to_le_bytes);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("coats"),
         contents: &start.chain(coats.iter().copied()).collect::<Vec<u8>>(),
@@ -335,13 +372,14 @@ pub(crate) fn create_coats(device: &wgpu::Device, first: u32, coats: &[u8]) -> w
 /// changes nothing that it should not.
 pub(crate) fn coat_bytes(
     (coat, item): (&Coat, &Item),
-    numbers: &BTreeMap<String, MaterialNumber>,
+    (numbers, corners): (&BTreeMap<String, MaterialNumber>, Option<&MaterialCorners>),
     seconds: f32,
 ) -> Vec<u8> {
     let [x, y, z] = item.position;
     let [width, height, depth] = item.size;
     let mut all: Vec<f32> = item.rotation.into();
     all.extend([x, y, z, seconds, width, height, depth, 0.0]);
+    all.extend(bends::cells_of(corners, item));
     for (name, usual) in numbers {
         let own = coat.numbers.get(name).filter(|it| it.parts().len() == usual.parts().len());
         all.extend(own.unwrap_or(usual).parts());

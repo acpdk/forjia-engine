@@ -652,6 +652,12 @@ mod tests {
             ),
             (format!("{all}/9a"), json!(1), "bad_material_name", "materials.lava.numbers.9a"),
             (
+                "/materials/lava/corners".into(),
+                json!({"cells": 0, "reach": 1}),
+                "bad_material_corners",
+                "materials.lava.corners",
+            ),
+            (
                 "/materials/lava/images".into(),
                 json!({"Moss": {"file": "a.png"}}),
                 "bad_material_name",
