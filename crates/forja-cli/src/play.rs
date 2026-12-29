@@ -17,7 +17,7 @@ use crate::envelope::Envelope;
 use crate::files::read_bindings;
 use crate::levels::LevelFiles;
 use crate::pace::Pace;
-use crate::report::{describe, frame_of, render_failure, status_name, warn_of_hidden_events};
+use crate::report::{describe, frame_of, render_failure, status_name, with_warnings};
 use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
@@ -164,7 +164,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     }
     let ticks = simulation.world().ticks_played();
     let summary = format!("{} after {ticks} ticks", status_name(status));
-    let envelope = warn_of_hidden_events(Envelope::success(summary, data), simulation.world());
+    let envelope = with_warnings(Envelope::success(summary, data), simulation.world());
     Ok(sound.warnings().into_iter().fold(envelope, Envelope::with_warning))
 }
 
@@ -295,7 +295,7 @@ pub(crate) fn program_name() -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-fn platform_failure(error: PlatformError) -> Envelope {
+pub(crate) fn platform_failure(error: PlatformError) -> Envelope {
     Envelope::tool_missing(
         format!("the window or the devices are not available: {error}"),
         "Run it on a computer with a screen. Without one, use `run` and `capture`.",

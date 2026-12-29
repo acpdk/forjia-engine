@@ -61,16 +61,21 @@ fn vertex_moved(@builtin(vertex_index) index: u32, place: Place, step: Step) -> 
     return moved_from(corner.clip, corner.world, step);
 }
 
+// Pixels of the image. A place right between two of them is always of the one after it: each graphics
+// card rounds it to another side, and a sprite that is not drawn at its size has whole rows of them.
+const BETWEEN = 1.0 / 64;
+
 // The pixel of the image to show. An empty tile shows none.
 fn pixel_of(in: Corner) -> vec2u {
-    let place = vec2u(clamp(in.tile, vec2f(0), vec2f(textureDimensions(tiles) - 1)));
+    let at = in.tile + BETWEEN / vec2f(sheet.cell);
+    let place = vec2u(clamp(at, vec2f(0), vec2f(textureDimensions(tiles) - 1)));
     var cell = u32(max(in.cell, 0));
     if in.cell < 0 {
         let tile = textureLoad(tiles, place, 0).r;
         if tile == 0 { discard; }
         cell = cells[(tile - 1) / 4][(tile - 1) % 4];
     }
-    let within = clamp((in.tile - vec2f(place)) * vec2f(sheet.cell), vec2f(0), vec2f(sheet.cell - 1));
+    let within = clamp((at - vec2f(place)) * vec2f(sheet.cell), vec2f(0), vec2f(sheet.cell - 1));
     return vec2u(cell % sheet.columns, cell / sheet.columns) * sheet.cell + vec2u(within);
 }
 

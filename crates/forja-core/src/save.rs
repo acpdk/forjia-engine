@@ -89,6 +89,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         let scene = levels.scene_of(level);
         let scene = scene.ok_or_else(|| vec![unknown_level(level.unwrap_or_default())])?;
         world.trails = Trails::resume(scene, trails, (world.tick(), &world.bodies));
+        world.looks.start(scene, world.look.as_ref());
         world.soft.resume(gravity_of(scene));
         world.physics = scene.physics.as_ref().map(|settings| {
             // Finding what touches may change the last bit of a place, which is already right.

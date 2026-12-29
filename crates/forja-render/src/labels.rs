@@ -21,7 +21,7 @@ const LAYOUT: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
 
 /// Draws the letters that entities have on them or above them.
 pub(crate) struct Labels {
-    picture: wgpu::RenderPipeline,
+    picture: LatePipeline,
     around: LatePipeline,
     room: LatePipeline,
     pictures: wgpu::BindGroupLayout,
@@ -71,12 +71,21 @@ impl Labels {
             bind_group_layouts: &[Some(&views.layout), Some(&pictures)],
             immediate_size: 0,
         });
-        let picture = create_pipeline(device, &layout, &shader, Stage::Picture);
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
             LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
         };
-        Self { picture, around: late(Stage::Around), room: late(Stage::Room), pictures }
+        Self {
+            picture: late(Stage::Picture),
+            around: late(Stage::Around),
+            room: late(Stage::Room),
+            pictures,
+        }
+    }
+
+    /// For a game with letters, so that the first label does not stop it for a moment.
+    pub(crate) fn get_ready(&self) {
+        LatePipeline::force(&self.picture);
     }
 
     /// From far to near, because each one is mixed with what is behind. With `keeps_pixels` no

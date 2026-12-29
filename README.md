@@ -257,6 +257,9 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   pictures cleans the noise, of which a little may stay in shadows. With 16 lamps or fewer the
   picture is better without it. Its time on real graphics cards is not measured yet: `measure` tells it.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
+- A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
+  of it, say so in `"other_looks": [{"steady": true}]`, or the picture stops for a moment when it comes.
+  Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
 ## Text
 
@@ -762,12 +765,13 @@ builds sooner a larger and slower game. The script says what is missing to run i
 `python3 scripts/play_web.py FOLDER --hold KeyD:0:2 --picture last.png -- play SCENE --bindings FILE --ticks 300`
 plays it in a Chrome without a window, with keys and fingers, saves the last picture and prints the
 answer of the game. After the last `--` go the same commands as on a computer: `schema`, `check`, `run`,
-`verify` and `play`. The others only work on a computer.
+`verify`, `capture` and `play`. The others only work on a computer.
 
 - The browser needs WebGPU. Without it the page says so. There is no second way to draw, because it
   would look different.
 - `run` gives the same answer, with the same hash, as on a computer.
 - `--from` goes on from a saved game that is in the folder of the game. `save` only works on a computer.
+- `capture` leaves its picture in the page and writes no file: `--picture` of the script saves it.
 - The game fills the page, so `--width` and `--height` do nothing, and it never closes by itself: Escape
   is one more key. `--fullscreen`, a captured mouse and, in most browsers, the sound start when the player
   first presses something.

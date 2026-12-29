@@ -252,7 +252,7 @@ mod tests {
 
                 let window = window_texture(device, format, width, height);
                 let mut encoder = device.create_command_encoder(&Default::default());
-                screen.show(&renderer.painter, &mut encoder, &frame, &[], &window);
+                screen.show(&renderer.painter, &mut encoder, (&frame, false), &[], &window);
                 let mut shown = renderer.finish(encoder, &window).unwrap();
                 if [Bgra8Unorm, Bgra8UnormSrgb].contains(&format) {
                     shown.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
@@ -294,7 +294,7 @@ mod tests {
             let window = window_texture(device, Rgba8Unorm, width, height);
             let mut encoder = device.create_command_encoder(&Default::default());
             let frame = Frame::new(camera.clone(), [background; 3]);
-            screen.show(&renderer.painter, &mut encoder, &frame, marks, &window);
+            screen.show(&renderer.painter, &mut encoder, (&frame, false), marks, &window);
             renderer.finish(encoder, &window).unwrap()
         };
         let at = |rgba: &[u8], x: u32, y: u32| rgba[((y * width + x) * BYTES_PER_PIXEL) as usize];
@@ -353,7 +353,7 @@ mod tests {
         let mut screen = Screen::new(&renderer.painter, Rgba8Unorm).unwrap();
         let window = window_texture(device, Rgba8Unorm, width, height);
         let mut encoder = device.create_command_encoder(&Default::default());
-        screen.show(&renderer.painter, &mut encoder, &frame, &[stick, button], &window);
+        screen.show(&renderer.painter, &mut encoder, (&frame, false), &[stick, button], &window);
         assert!(renderer.finish(encoder, &window).unwrap() == with.rgba);
     }
 
@@ -422,5 +422,27 @@ mod tests {
         assert!(first > all / 3 && appeared == 0, "{first} {appeared} {all}");
         // The depth of the contact shade is enough to know it in the same picture.
         assert_eq!(next(true, true), [0, 0]);
+    }
+
+    #[test]
+    fn effects_are_prepared_when_a_scene_asks_for_them_or_says_that_it_will() {
+        let projection = Projection::Orthographic { height: 4.0 };
+        let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+        let plain = Frame::new(camera, [0.5; 3]);
+        let look = forja_schema::Look { contact_shade: true, drawn: true, ..Default::default() };
+        let asks = Frame { look: Some(look.clone()), ..plain.clone() };
+        let draw = |other_looks: Vec<forja_schema::Look>, frame: &Frame| {
+            let mut renderer = Renderer::new().unwrap();
+            renderer.load(&Art { other_looks, ..Art::default() }).unwrap();
+            let image = renderer.render(frame, 64, 64).unwrap();
+            let painter = &renderer.painter;
+            (image, [painter.contact.get().is_some(), painter.ink.get().is_some()])
+        };
+        let (image, are_ready) = draw(Vec::new(), &plain);
+        assert_eq!(are_ready, [false, false]);
+        assert_eq!(draw(Vec::new(), &asks).1, [true, true]);
+        let (same, are_ready) = draw(vec![look], &plain);
+        assert_eq!(are_ready, [true, true]);
+        assert!(image == same, "nobody sees how they are prepared");
     }
 }

@@ -12,7 +12,7 @@ use crate::images::{Image, Images};
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
 use crate::smoke::may_hide;
-use crate::view::{Stage, Views};
+use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, PlacedEffect, RenderError};
 
 const VERTICES: u32 = 4;
@@ -23,7 +23,7 @@ pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 /// Draws the effects that were loaded before. Nothing is kept from one picture to the next: where
 /// each particle is depends only on the tick.
 pub(crate) struct Particles {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: LatePipeline,
     depths: wgpu::BindGroupLayout,
     images: Images,
     effects: BTreeMap<String, Effect>,
@@ -81,15 +81,19 @@ impl Particles {
             }],
         });
         let images = Images::new(device);
-        Self {
-            pipeline: create_pipeline(device, views, [&depths, &images.layout]),
-            depths,
-            images,
-            effects: BTreeMap::new(),
-        }
+        let pipeline = {
+            let layouts = [&views.layout, &depths, &images.layout].map(Clone::clone);
+            let device = device.clone();
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts)))
+        };
+        Self { pipeline, depths, images, effects: BTreeMap::new() }
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
+        if !art.effects.is_empty() {
+            // Now and not with the first one, which may come in the middle of a game.
+            LatePipeline::force(&self.pipeline);
+        }
         self.images.load(device, queue, art);
         self.effects = art.effects.clone();
     }
@@ -430,8 +434,7 @@ impl Random {
 
 fn create_pipeline(
     device: &wgpu::Device,
-    views: &Views,
-    [depths, images]: [&wgpu::BindGroupLayout; 2],
+    layouts: &[wgpu::BindGroupLayout; 3],
 ) -> wgpu::RenderPipeline {
     let shader = Stage::compile(
         device,
@@ -440,7 +443,7 @@ fn create_pipeline(
     );
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("particles"),
-        bind_group_layouts: &[Some(&views.layout), Some(depths), Some(images)],
+        bind_group_layouts: &layouts.each_ref().map(Some),
         immediate_size: 0,
     });
     let stage = Stage::Picture;

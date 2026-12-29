@@ -37,6 +37,8 @@ pub const NEAR_METRES: f32 = 0.1;
 pub const FAR_METRES: f32 = 1_000.0;
 /// Smallest visible height of an orthographic camera, in metres.
 const MIN_VIEW_HEIGHT: f32 = 0.01;
+/// Each one is drawn once when the level starts.
+const MAX_OTHER_LOOKS: usize = 8;
 /// How far from vertical a camera must look, as a share of its distance to the target.
 const MIN_TILT: f32 = 0.001;
 
@@ -69,6 +71,12 @@ pub struct Scene {
     /// and what is brighter than white is cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<Look>,
+    /// Other looks that the rules may give to the level while it is played. They are prepared when it
+    /// starts, so that the picture does not stop for a moment when they come. Only what they turn on
+    /// matters, such as `steady`: `exposure`, `glow` and the colours need nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_OTHER_LOOKS))]
+    pub other_looks: Vec<Look>,
     /// The 3D models of the level: a name for each `.glb` file. Paths are relative to the
     /// scene and use `/`. The `check` command shows the proportions of each model.
     #[serde(
@@ -295,7 +303,18 @@ impl Scene {
             fog.validate(&mut found);
         }
         if let Some(look) = &self.look {
-            look.validate(&mut found);
+            look.validate("look", &mut found);
+        }
+        if self.other_looks.len() > MAX_OTHER_LOOKS {
+            found.push(Diagnostic::new(
+                "too_many_looks",
+                "other_looks",
+                format!("{} looks, the limit is {MAX_OTHER_LOOKS}", self.other_looks.len()),
+                "Join them: one look with everything that they turn on prepares it all.",
+            ));
+        }
+        for (index, look) in self.other_looks.iter().take(MAX_OTHER_LOOKS).enumerate() {
+            look.validate(&format!("other_looks[{index}]"), &mut found);
         }
         if self.models.len() > MAX_MODELS {
             found.push(Diagnostic::new(

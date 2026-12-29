@@ -96,6 +96,30 @@ impl WindowRenderer {
         marks: &[TouchMark],
         size: (u32, u32),
     ) -> Result<bool, RenderError> {
+        self.show_picture((frame, false), marks, size)
+    }
+
+    /// The same, but the picture has nothing of those before, as those of [`Renderer::render`].
+    ///
+    /// # Errors
+    /// The same as [`Self::show`].
+    ///
+    /// [`Renderer::render`]: crate::Renderer::render
+    pub fn show_alone(
+        &mut self,
+        frame: &Frame,
+        marks: &[TouchMark],
+        size: (u32, u32),
+    ) -> Result<bool, RenderError> {
+        self.show_picture((frame, true), marks, size)
+    }
+
+    fn show_picture(
+        &mut self,
+        (frame, is_alone): (&Frame, bool),
+        marks: &[TouchMark],
+        size: (u32, u32),
+    ) -> Result<bool, RenderError> {
         let largest = self.painter.device.limits().max_texture_dimension_2d;
         let (width, height) = (size.0.min(largest), size.1.min(largest));
         if width == 0 || height == 0 {
@@ -109,7 +133,7 @@ impl WindowRenderer {
             }
         }
         let watch = Watch::start(&self.painter.device, wgpu::ErrorFilter::Validation);
-        let result = self.draw(frame, marks);
+        let result = self.draw((frame, is_alone), marks);
         self.painter.end(watch, result)
     }
 
@@ -148,7 +172,7 @@ impl WindowRenderer {
         if self.lost_pictures > MOST_LOST_PICTURES { Err(error) } else { Ok(false) }
     }
 
-    fn draw(&mut self, frame: &Frame, marks: &[TouchMark]) -> Result<bool, RenderError> {
+    fn draw(&mut self, frame: (&Frame, bool), marks: &[TouchMark]) -> Result<bool, RenderError> {
         use wgpu::CurrentSurfaceTexture as Current;
 
         let Some(surface) = &self.surface else {

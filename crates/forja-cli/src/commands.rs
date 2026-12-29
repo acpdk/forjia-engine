@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use forja_core::{Game, Status, controls_of, first_difference};
-use forja_schema::{Bindings, InputLog, Scene, Sounds};
+use forja_render::Art;
+use forja_schema::{Bindings, InputLog, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
@@ -11,8 +12,11 @@ use crate::files::{read_bindings, read_inputs, read_sounds};
 use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
-use crate::report::{describe, status_name, warn_of_hidden_events};
+use crate::report::{describe, status_name, with_warnings};
 use crate::save::{SaveOptions, SavedGame};
+
+#[cfg(target_arch = "wasm32")]
+use crate::page_capture::capture;
 
 /// What only a computer does.
 #[cfg(not(target_arch = "wasm32"))]
@@ -170,6 +174,10 @@ impl Cli {
             Command::Capture { files, tick, out, width, height, bindings } => {
                 capture(game, &files, tick, &out, (width, height), bindings.as_deref())
             }
+            #[cfg(target_arch = "wasm32")]
+            Command::Capture { files, tick, bindings, .. } => {
+                capture(game, &files, tick, bindings.as_deref()).await
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
@@ -189,7 +197,7 @@ impl Cli {
             Command::Bot(options) => bot(game, &options),
             #[cfg(target_arch = "wasm32")]
             _ => Err(Envelope::tool_missing(
-                "a browser only does `schema`, `check`, `run`, `verify` and `play`",
+                "a browser only does `schema`, `check`, `run`, `verify`, `capture` and `play`",
                 "Run this command with the program of the game on a computer.",
             )),
         };
@@ -304,7 +312,7 @@ fn play<G: Game>(
         }
         _ => Envelope::success(summary, data),
     };
-    Ok(warn_of_hidden_events(envelope, replay.world()))
+    Ok(with_warnings(envelope, replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
@@ -332,12 +340,7 @@ fn capture<G: Game>(
     let (levels, inputs) = files.read(game)?;
     let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
     let art = levels.load_art(replay.world().level())?;
-    let marks = match bindings {
-        Some(path) => {
-            read_bindings::<G>(path, &art.fonts)?.touch_pad().marks_at_rest(width, height)
-        }
-        None => Vec::new(),
-    };
+    let marks = marks_of::<G>(bindings, &art, (width, height))?;
     let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
@@ -349,11 +352,26 @@ fn capture<G: Game>(
         "adapter": renderer.adapter_name(),
     });
     let envelope = Envelope::success(format!("Saved the picture of tick {reached}"), data);
-    Ok(if reached < tick {
+    Ok(warn_of_early_end(envelope, reached, tick))
+}
+
+/// The touch buttons and sticks of a file of bindings, as they are before any finger.
+pub(crate) fn marks_of<G: Game>(
+    bindings: Option<&str>,
+    art: &Art,
+    (width, height): (u32, u32),
+) -> Result<Vec<TouchMark>, Envelope> {
+    let Some(path) = bindings else { return Ok(Vec::new()) };
+    Ok(read_bindings::<G>(path, &art.fonts)?.touch_pad().marks_at_rest(width, height))
+}
+
+/// Says it when the picture is of an earlier tick than the one that was asked for.
+pub(crate) fn warn_of_early_end(envelope: Envelope, reached: u64, tick: u64) -> Envelope {
+    if reached < tick {
         envelope.with_warning(format!("the game or the input log ended before tick {tick}"))
     } else {
         envelope
-    })
+    }
 }
 
 #[cfg(test)]

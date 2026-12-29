@@ -7,6 +7,7 @@
 
 mod breaking;
 mod levels;
+mod looks;
 mod menu;
 mod save;
 mod simulation;

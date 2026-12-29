@@ -161,14 +161,30 @@ impl Fog {
 }
 
 impl Look {
-    pub(crate) fn validate(&self, found: &mut Vec<Diagnostic>) {
-        check_color("look.tint", self.tint, found);
+    /// Names of what it turns on that takes a while to prepare the first time.
+    pub fn slow_to_start(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let effects = [
+            ("steady", self.steady),
+            ("many_lamps", self.many_lamps),
+            ("contact_shade", self.contact_shade),
+            ("bounced_light", self.bounced_light),
+            ("mirrors", self.mirrors),
+            ("drawn", self.drawn),
+            ("resolution", self.resolution < 1.0),
+            ("skip_hidden", self.skip_hidden),
+        ];
+        effects.into_iter().filter(|(_, is_on)| *is_on).map(|(name, _)| name)
+    }
+
+    /// `at` is its place in the scene.
+    pub(crate) fn validate(&self, at: &str, found: &mut Vec<Diagnostic>) {
+        check_color(&format!("{at}.tint"), self.tint, found);
         if self.many_lamps && !self.steady {
             found.push(Diagnostic::new(
                 "bad_look",
-                "look.many_lamps",
+                format!("{at}.many_lamps"),
                 "it only works with `steady`",
-                "Add `\"steady\": true` to `look`, or leave `many_lamps` out.",
+                "Add `\"steady\": true` beside it, or leave `many_lamps` out.",
             ));
         }
         for (name, value, range) in [
@@ -181,7 +197,7 @@ impl Look {
             if !range.contains(&value) {
                 found.push(Diagnostic::new(
                     "bad_look",
-                    format!("look.{name}"),
+                    format!("{at}.{name}"),
                     format!("{value} is outside {} to {}", range.start(), range.end()),
                     "Start with a `glow` of 0.05, and with 1 for the rest.",
                 ));
