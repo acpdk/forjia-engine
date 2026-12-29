@@ -14,6 +14,10 @@ use std::time::Instant;
 /// A picture that comes this many times later than it should after the one before it is a stutter: the
 /// place of one was left empty.
 const LATE: f64 = 1.5;
+/// A picture that stays this much longer or shorter than the one before it is uneven, which players begin to
+/// notice (<https://arxiv.org/abs/2306.01691>) long before a stutter. On a fast screen, where that is a whole
+/// picture, half of one.
+const UNEVEN: Duration = Duration::from_millis(4);
 /// The longest waits, which are listed with their tick.
 const WORST_SHOWN: usize = 5;
 /// Times are counted in steps, so a play of any length takes the same memory. The first ones, up to half a
@@ -57,6 +61,10 @@ struct PressTimes {
 #[derive(Default)]
 pub(crate) struct PictureTimes {
     between: Spread,
+    /// How much each of those times differs from the one before it.
+    change: Spread,
+    uneven: u64,
+    last_wait: Option<Duration>,
     draw: Spread,
     input: Spread,
     presses: PressTimes,
@@ -201,6 +209,12 @@ impl PictureTimes {
         let wait = picture.at.saturating_sub(last);
         self.between.note(wait);
         self.watched = self.watched.saturating_add(wait);
+        if let Some(before) = self.last_wait.replace(wait) {
+            let change = wait.abs_diff(before);
+            self.change.note(change);
+            let is_uneven = change > UNEVEN.min(picture.apart.mul_f64(0.5));
+            self.uneven = self.uneven.saturating_add(u64::from(is_uneven));
+        }
         if wait > picture.apart.mul_f64(LATE) {
             self.late = self.late.saturating_add(1);
             self.worst.push((wait, picture.tick));
@@ -211,7 +225,7 @@ impl PictureTimes {
 
     /// The time until the next picture does not count, because the player could not see the game.
     pub(crate) fn stopped(&mut self) {
-        self.last = None;
+        (self.last, self.last_wait) = (None, None);
     }
 
     /// The middle time from a press until the screen takes its picture.
@@ -232,6 +246,8 @@ impl PictureTimes {
         json!({
             "per_second": (rate * 100.0).round() / 100.0,
             "between_ms": self.between.describe(),
+            "change_ms": self.change.describe(),
+            "uneven": self.uneven,
             "ticks_between": self.ticks_between,
             "draw_ms": self.draw.describe(),
             "input_to_picture_ms": self.input.describe(),
@@ -298,11 +314,39 @@ mod tests {
         let between = json!({"middle": 16.0, "percentile_99": 40.0, "longest": 700.0});
         assert_eq!(told["between_ms"], between);
         assert_eq!(told["ticks_between"], json!({"1": 199}));
+        let change = json!({"middle": 0.0, "percentile_99": 684.0, "longest": 684.0});
+        assert_eq!((&told["change_ms"], &told["uneven"]), (&change, &json!(4)), "to each and back");
         let resolution = json!({"least": 0.8, "last": 0.8, "changes": 1});
         assert_eq!(told["resolution"], resolution);
         assert_eq!(told["draw_ms"]["longest"], 2.0);
         assert_eq!(told["input_to_picture_ms"]["longest"], 5.0);
         assert_eq!(told["per_second"], 51.13, "{told}");
+    }
+
+    #[test]
+    fn uneven_pictures_are_told_at_any_rate_though_none_is_late() {
+        // Pictures `apart` milliseconds, each one `more` later and the next as much sooner.
+        let uneven = |apart: u32, more: u32| {
+            let (mut times, mut at) = (PictureTimes::default(), 100 * MS);
+            for picture in 0..100 {
+                at += if picture % 2 == 0 { (apart + more) * MS } else { (apart - more) * MS };
+                times.note(&Shown {
+                    tick: picture,
+                    input_at: at,
+                    presses: Vec::new(),
+                    apart: apart * MS,
+                    drawn: None,
+                    resolution: None,
+                    given_at: at,
+                    at,
+                });
+            }
+            let told = times.describe();
+            assert_eq!(told["late"], 0, "{told}");
+            told["uneven"].as_u64().unwrap()
+        };
+        assert_eq!([uneven(16, 2), uneven(16, 3)], [0, 98]);
+        assert_eq!([uneven(4, 0), uneven(4, 1), uneven(5, 2)], [0, 0, 98]);
     }
 
     #[test]
