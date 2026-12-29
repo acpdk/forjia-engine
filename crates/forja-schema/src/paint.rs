@@ -160,7 +160,7 @@ mod tests {
         assert!(!serde_json::to_string(&plain).unwrap().contains("paint"));
         let light = read(json!({"sprite": sprite, "paint": {"blend": "add"}}));
         assert_eq!(light.entities[0].paint, Paint { blend: Blend::Add, ..Paint::default() });
-        let written = serde_json::to_value(&light.entities[0].paint).unwrap();
+        let written = serde_json::to_value(light.entities[0].paint).unwrap();
         assert_eq!(written, json!({"blend": "add"}));
     }
 
