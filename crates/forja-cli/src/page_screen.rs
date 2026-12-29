@@ -7,6 +7,9 @@ use forja_schema::TouchMark;
 
 use crate::times::{Clock, PictureTimes, Shown};
 
+/// Time between two pictures of the slowest usual screen. A browser does not say how fast its screen is.
+const APART: Duration = Duration::from_micros(16_667);
+
 /// Draws in a page, which has one thread. The newest picture waits until every tick that is due has
 /// been played, so a slow graphics card drops pictures and never ticks.
 pub(crate) struct Screen(RefCell<Drawing>);
@@ -73,6 +76,7 @@ impl Screen {
                 drawing.times.note(&Shown {
                     tick,
                     input_at: picture.input_at,
+                    apart: APART,
                     drawn: None,
                     resolution: None,
                     given_at: at,
