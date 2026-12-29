@@ -59,13 +59,16 @@ fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
     entity
 }
 
-pub(crate) fn warn_of_hidden_events<S: Serialize>(
-    envelope: Envelope,
-    world: &World<S>,
-) -> Envelope {
+pub(crate) fn with_warnings<S: Serialize>(envelope: Envelope, world: &World<S>) -> Envelope {
+    let late = world.late_effects().iter().fold(envelope, |envelope, (effect, tick)| {
+        envelope.with_warning(format!(
+            "the rules turned on `{effect}` of `look` in tick {tick}, which may stop the picture for \
+             a moment: add a look with it to `other_looks` of the scene"
+        ))
+    });
     match world.events_total().saturating_sub(world.events().len().min(EVENTS_SHOWN) as u64) {
-        0 => envelope,
-        hidden => envelope.with_warning(format!("{hidden} earlier event(s) are not shown")),
+        0 => late,
+        hidden => late.with_warning(format!("{hidden} earlier event(s) are not shown")),
     }
 }
 

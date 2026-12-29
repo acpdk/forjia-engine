@@ -241,6 +241,9 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   pictures cleans the noise, of which a little may stay in shadows. With 16 lamps or fewer the
   picture is better without it. Its time on real graphics cards is not measured yet: `measure` tells it.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
+- A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
+  of it, say so in `"other_looks": [{"steady": true}]`, or the picture stops for a moment when it comes.
+  Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
 ## Text
 

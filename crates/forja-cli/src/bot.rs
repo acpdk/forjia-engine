@@ -24,8 +24,7 @@ use crate::envelope::Envelope;
 use crate::files::{check_output_path, write_png, write_text};
 use crate::levels::LevelFiles;
 use crate::report::{
-    describe, describe_menu, frame_of, render_failure, status_name, unwritable_state,
-    warn_of_hidden_events,
+    describe, describe_menu, frame_of, render_failure, status_name, unwritable_state, with_warnings,
 };
 use heard::Heard;
 use recorder::Recorder;
@@ -298,7 +297,7 @@ impl<G: Game> Table<'_, G> {
         }
         let summary =
             format!("{} after {} ticks with the bot", status_name(status), world.ticks_played());
-        let envelope = warn_of_hidden_events(Envelope::success(summary, data), world);
+        let envelope = with_warnings(Envelope::success(summary, data), world);
         Ok(warnings.into_iter().fold(envelope, Envelope::with_warning))
     }
 }

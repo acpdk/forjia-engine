@@ -199,6 +199,8 @@ impl<'a, G: Game> Simulation<'a, G> {
                 Some(level) => self.enter(level),
             }
             self.world.menu.end_tick();
+            let world = &mut self.world;
+            world.looks.check(world.look.as_ref(), world.tick());
         }
         goes_on
     }
@@ -229,6 +231,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.world.emit_at(LEVEL_ENTERED, &level, None);
         self.game.enter(&mut self.world, scene, &before);
         assert!(self.world.entering.is_none(), "`Game::enter` cannot enter another level");
+        self.world.looks.start(scene, self.world.look.as_ref());
         self.world.start_physics(scene);
         self.world.end_tick(G::TICK_SECONDS);
     }
@@ -353,7 +356,7 @@ fn fingerprints<G: Game>(mut replay: Replay<G>) -> Result<Vec<(u64, Status)>, Ha
 mod tests {
     use super::*;
     use crate::MAX_EVENTS;
-    use forja_schema::{Camera, InputSpan, Projection};
+    use forja_schema::{Camera, InputSpan, Look, Projection};
     use std::cell::Cell;
 
     /// Runs `rule` each tick; its `Cell` survives between plays, as a global variable would.
@@ -408,6 +411,7 @@ mod tests {
             fog: None,
             wind: None,
             look: None,
+            other_looks: Vec::new(),
             sheets: Default::default(),
             maps: Default::default(),
             effects: Default::default(),
@@ -445,6 +449,29 @@ mod tests {
         assert_eq!(divergence(&not_finite), Some(1));
         let event = Leaky::with_rule(|kept, world| world.emit("counted", &count(kept).to_string()));
         assert_eq!(divergence(&event), Some(1));
+    }
+
+    #[test]
+    fn says_which_effects_the_rules_turned_on_without_the_scene_saying_so() {
+        fn drawn() -> Look {
+            Look { drawn: true, contact_shade: false, ..Look::default() }
+        }
+        let steady = Look { steady: true, ..Look::default() };
+        let game = Leaky::with_rule(|_, world| {
+            world.look = (world.tick() == 7).then(|| Look { steady: true, ..drawn() });
+        });
+        let late = |look: Option<Look>, other_looks: Vec<Look>, pixels| {
+            let scene = Scene { look, other_looks, pixels, ..scene(1) };
+            let log = log(20);
+            let mut replay = Replay::new(&game, &scene, &log);
+            replay.run_until(u64::MAX);
+            replay.world().late_effects().clone().into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(late(None, Vec::new(), None), [("drawn", 8), ("steady", 8)]);
+        assert_eq!(late(Some(drawn()), Vec::new(), None), [("steady", 8)]);
+        assert_eq!(late(Some(drawn()), vec![steady], None), []);
+        let pixels = forja_schema::Pixels { width: 64, height: 64, palette: Vec::new() };
+        assert_eq!(late(None, Vec::new(), Some(pixels)), []);
     }
 
     #[test]

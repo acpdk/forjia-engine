@@ -12,7 +12,7 @@ use crate::files::{read_bindings, read_inputs, read_sounds};
 use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
-use crate::report::{describe, status_name, warn_of_hidden_events};
+use crate::report::{describe, status_name, with_warnings};
 use crate::save::{SaveOptions, SavedGame};
 
 #[cfg(target_arch = "wasm32")]
@@ -306,7 +306,7 @@ fn play<G: Game>(
         }
         _ => Envelope::success(summary, data),
     };
-    Ok(warn_of_hidden_events(envelope, replay.world()))
+    Ok(with_warnings(envelope, replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {

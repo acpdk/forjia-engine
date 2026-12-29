@@ -21,12 +21,12 @@ const CELLS: usize = forja_schema::MAX_ANIMATIONS;
 
 /// Draws the sprites and tile maps that were loaded before.
 pub(crate) struct Sprites {
-    picture: wgpu::RenderPipeline,
+    picture: LatePipeline,
     around: LatePipeline,
     room: LatePipeline,
-    depth: wgpu::RenderPipeline,
-    shadows: wgpu::RenderPipeline,
-    moved: wgpu::RenderPipeline,
+    depth: LatePipeline,
+    shadows: LatePipeline,
+    moved: LatePipeline,
     layouts: Layouts,
     sheets: BTreeMap<String, LoadedSheet>,
     maps: BTreeMap<String, LoadedMap>,
@@ -80,9 +80,6 @@ impl Sprites {
             bind_group_layouts: &[Some(&views.layout), Some(&layouts.sheet), Some(&layouts.tiles)],
             immediate_size: 0,
         });
-        let [picture, depth, shadows, moved] =
-            [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved]
-                .map(|stage| create_pipeline(device, &layout, &shader, stage));
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
             LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
@@ -90,12 +87,12 @@ impl Sprites {
         let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
         let one_tile = bind_tiles(device, &layouts, &tile, &[]);
         Self {
-            picture,
+            picture: late(Stage::Picture),
             around: late(Stage::Around),
             room: late(Stage::Room),
-            depth,
-            shadows,
-            moved,
+            depth: late(Stage::Depth),
+            shadows: late(Stage::Shadows),
+            moved: late(Stage::Moved),
             layouts,
             sheets: BTreeMap::new(),
             maps: BTreeMap::new(),
@@ -104,6 +101,12 @@ impl Sprites {
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
+        if !art.sheets.is_empty() {
+            // Now and not with the first one, which may come in the middle of a game.
+            for pipeline in [&self.picture, &self.depth, &self.shadows, &self.moved] {
+                LatePipeline::force(pipeline);
+            }
+        }
         let sheets = art.sheets.iter().map(|(name, sheet)| {
             let bindings = self.bind_sheet(device, queue, sheet);
             (name.clone(), LoadedSheet { sheet: sheet.sheet.clone(), bindings })
