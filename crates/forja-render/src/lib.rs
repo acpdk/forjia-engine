@@ -71,6 +71,7 @@ mod steady;
 mod still;
 mod texts;
 mod things;
+mod tile_maps;
 #[cfg(not(target_arch = "wasm32"))]
 mod turns;
 mod view;

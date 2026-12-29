@@ -490,7 +490,7 @@ impl Painter {
                 (&Sight::new(matrix, height), is_steady),
                 |hair| self.models.carry(frame, hair.on.as_ref()),
             ),
-            sprites: self.sprites.prepare(&self.device, frame, grid.as_ref(), past),
+            sprites: self.sprites.prepare((&self.device, &self.queue), frame, grid.as_ref(), past),
             puppets: self.puppets.prepare(
                 &self.device,
                 (frame, &self.sprites),

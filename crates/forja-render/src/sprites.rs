@@ -2,7 +2,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use forja_schema::{Paint, Sheet, TileMap};
+use forja_schema::{Animation, Paint};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -15,6 +15,7 @@ use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::sprite_drawers::{AllDrawers, Kind};
 use crate::sprite_sheets::{LoadedSheet, SheetLayouts, create_layout, upload};
+use crate::tile_maps::{LoadedMap, Tiles};
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
 
@@ -34,11 +35,6 @@ pub(crate) struct Sprites {
     maps: BTreeMap<String, LoadedMap>,
     /// What a sprite binds where a map has its tiles.
     one_tile: wgpu::BindGroup,
-}
-
-struct LoadedMap {
-    sheet: String,
-    tiles: wgpu::TextureView,
 }
 
 /// The sprites and maps of one picture, ready to draw.
@@ -133,9 +129,7 @@ impl Sprites {
         self.sheets = sheets.map(|(name, sheet)| (name.clone(), load(sheet))).collect();
         let maps = art.maps.iter().filter_map(|(name, map)| {
             let sheet = &self.sheets.get(&map.sheet)?.sheet;
-            let (size, bytes) = tile_bytes(map, sheet);
-            let tiles = upload(device, queue, wgpu::TextureFormat::R16Uint, size, &bytes);
-            Some((name.clone(), LoadedMap { sheet: map.sheet.clone(), tiles }))
+            Some((name.clone(), LoadedMap::new(device, queue, map, sheet)))
         });
         self.maps = maps.collect();
     }
@@ -153,13 +147,14 @@ impl Sprites {
         let sprite = &placed.sprite;
         let sheet = self.sheets.get(&sprite.sheet)?;
         let animation = sheet.sheet.animations.get(&sprite.animation)?;
-        Some((sheet, animation.cell_after(tick.saturating_sub(sprite.start))?))
+        let cell = animation.cell_after(tick.saturating_sub(sprite.start))?;
+        Some((sheet, sheet.number_of(cell)))
     }
 
     /// With a grid, each image starts at a whole pixel.
     pub(crate) fn prepare<'a>(
         &'a self,
-        device: &wgpu::Device,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
         frame: &'a Frame,
         grid: Option<&Grid>,
         past: Option<&Past>,
@@ -167,10 +162,9 @@ impl Sprites {
         let sprites = (1_u32..).zip(&frame.sprites).filter_map(|(number, placed)| {
             let (sheet, cell) = self.cell_of(placed, frame.tick)?;
             let PlacedSprite { sprite, item, paint, blocks_light } = placed;
-            let cell = sheet.number_of(cell) as f32;
             // Its own edges leave all of it in the light.
             let blocks = if *blocks_light { [number as f32, f32::MAX] } else { [0.0; 2] };
-            let place = Place::new(item, grid, cell, sprite.flipped, blocks, paint);
+            let place = Place::new(item, grid, cell as f32, sprite.flipped, blocks, paint);
             let mark = mark_of(&sprite.sheet);
             let placed = Placed { sheet, tiles: None, place, item, paint: *paint, mark };
             Some((sprite.sheet.as_str(), placed))
@@ -184,8 +178,9 @@ impl Sprites {
                 painted.push(placed);
             }
         }
-        let maps = frame.maps.iter().enumerate();
-        let maps = maps.filter_map(|(index, _)| self.place_map(device, (frame, index), grid));
+        let maps = self.tiles_of((device, queue), frame).into_iter().enumerate();
+        let maps =
+            maps.filter_map(|(index, tiles)| self.place_map(device, (frame, index), tiles?, grid));
         let (maps, painted_maps): (Vec<_>, Vec<_>) = maps.partition(Placed::is_solid);
         // Maps are usually behind, so at the same distance they go first.
         let turn = |it: Placed<'a>| (Turn::new(frame, it.item.position.into(), it.paint.layer), it);
@@ -231,27 +226,43 @@ impl Sprites {
         Prepared { places, solid, painted, turns, things, moves: steps.finish(device) }
     }
 
+    /// The tiles of each map of a picture as they are now; nothing for one that was not loaded.
+    fn tiles_of(&self, card: (&wgpu::Device, &wgpu::Queue), frame: &Frame) -> Vec<Option<Tiles>> {
+        let mut found: Vec<Option<Tiles>> = frame.maps.iter().map(|_| None).collect();
+        for (name, map) in &self.maps {
+            let placed = frame.maps.iter().zip(&mut found).filter(|(it, _)| it.map == *name);
+            let (changes, places): (Vec<_>, Vec<_>) =
+                placed.map(|(it, place)| (&it.changes, place)).unzip();
+            for (place, tiles) in places.into_iter().zip(map.follow(card, name, &changes)) {
+                *place = Some(tiles);
+            }
+        }
+        found
+    }
+
     fn place_map<'a>(
         &'a self,
         device: &wgpu::Device,
         (frame, index): (&'a Frame, usize),
+        Tiles { view, version }: Tiles,
         grid: Option<&Grid>,
     ) -> Option<Placed<'a>> {
-        let PlacedMap { map: name, item, paint, blocks_light } = frame.maps.get(index)?;
+        let PlacedMap { map: name, item, paint, blocks_light, .. } = frame.maps.get(index)?;
         let map = self.maps.get(name)?;
         let sheet = self.sheets.get(&map.sheet)?;
-        let cell = |it: &forja_schema::Animation| it.cell_after(frame.tick).unwrap_or_default();
+        let cell = |it: &Animation| it.cell_after(frame.tick).unwrap_or_default();
         let animations = sheet.sheet.animations.values();
         let cells: Vec<u32> = animations.map(|it| sheet.number_of(cell(it))).collect();
-        let tiles = Some(bind_tiles(device, &self.tiles, &map.tiles, &cells));
+        let mark = mark_of((name, &cells, version));
+        let tiles = Some(bind_tiles(device, &self.tiles, &view, &cells));
         // The light goes a tile into the ground.
         let [width, height, _] = item.size;
-        let (columns, rows) = (map.tiles.texture().width(), map.tiles.texture().height());
+        let (columns, rows) = (view.texture().width(), view.texture().height());
         let deep = (width / columns as f32).min(height / rows as f32);
         let number = number_of_map(frame, index) as f32;
         let blocks = if *blocks_light { [number, deep] } else { [0.0; 2] };
         let place = Place::new(item, grid, EACH_TILE, false, blocks, paint);
-        Some(Placed { sheet, tiles, place, item, paint: *paint, mark: mark_of((name, cells)) })
+        Some(Placed { sheet, tiles, place, item, paint: *paint, mark })
     }
 
     /// Draws what hides everything behind it, or the shadows of all. The first group of bindings is
@@ -414,26 +425,6 @@ impl Place {
             offset.y, flip, number, deep, opacity, mix,
         ])
     }
-}
-
-/// Columns and rows of `map`, and for each tile 0 or 1 plus the place of its animation in `sheet`.
-fn tile_bytes(map: &TileMap, sheet: &Sheet) -> ((u32, u32), Vec<u8>) {
-    let numbers: BTreeMap<&str, u16> =
-        sheet.animations.keys().map(String::as_str).zip(1..).collect();
-    let (columns, rows) = map.size();
-    let mut tiles = vec![0_u16; columns.saturating_mul(rows)];
-    for (column, row, animation) in map.tiles() {
-        let place = row.saturating_mul(columns).saturating_add(column);
-        if let (Some(tile), Some(number)) = (tiles.get_mut(place), numbers.get(animation)) {
-            *tile = *number;
-        }
-    }
-    let bytes = tiles.into_iter().flat_map(u16::to_le_bytes).collect();
-    ((as_count(columns), as_count(rows)), bytes)
-}
-
-fn as_count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 fn bind_tiles(

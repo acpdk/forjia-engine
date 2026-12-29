@@ -3,7 +3,9 @@
 
 use forja_assets::Texture;
 use forja_render::{Art, Frame, Image, Item, PlacedMap, PlacedSprite, Renderer, SheetArt};
-use forja_schema::{Animation, Camera, Pixels, Projection, Shape, Sheet, Sprite, TileMap};
+use forja_schema::{
+    Animation, Camera, Paint, Pixels, Projection, Shape, Sheet, Sprite, TileChanges, TileMap,
+};
 use glam::{Quat, Vec3};
 
 const RED: [u8; 3] = [200, 0, 0];
@@ -42,6 +44,7 @@ fn sheet(relief: Option<[u8; 3]>) -> SheetArt {
 fn art(palette: &[&str]) -> Art {
     let palette = palette.iter().map(ToString::to_string).collect();
     let map = TileMap {
+        platforms: String::new(),
         sheet: "a".to_string(),
         legend: [("#".to_string(), "still".to_string()), ("b".to_string(), "blink".to_string())]
             .into(),
@@ -203,6 +206,7 @@ fn a_map_draws_each_tile_in_its_place() {
     let mut frame = frame(0.0, 0.0);
     frame.maps = vec![PlacedMap {
         map: "m".to_string(),
+        changes: TileChanges::default(),
         item: item([0.0; 3], 0.5),
         paint: Default::default(),
         blocks_light: false,
@@ -269,6 +273,7 @@ fn what_was_not_loaded_is_drawn_as_its_shape() {
     frame.sprites = vec![sprite([-1.0, 0.0, 0.0], "none")];
     frame.maps = vec![PlacedMap {
         map: "none".to_string(),
+        changes: TileChanges::default(),
         item: item([1.0, 0.0, 0.0], 0.25),
         paint: Default::default(),
         blocks_light: false,
@@ -287,4 +292,69 @@ fn a_sprite_also_works_without_a_small_picture_and_in_perspective() {
     assert_eq!(pixel(&small(&art, &frame), 16, 16), WHITE);
     art.pixels = None;
     assert_eq!(pixel(&draw(&art, &frame, 100, 60), 50, 30), WHITE);
+}
+
+type Changed<'a> = &'a [(usize, usize, char)];
+
+#[test]
+fn a_changed_tile_is_drawn_as_if_the_map_had_always_been_so() {
+    let map = |rows: &[&str]| TileMap {
+        sheet: "a".to_string(),
+        legend: [("#".to_string(), "still".to_string()), ("o".to_string(), "blink".to_string())]
+            .into(),
+        rows: rows.iter().map(|it| it.to_string()).collect(),
+        platforms: String::new(),
+    };
+    let first = map(&["####", "####", "..#.", "####"]);
+    let steps: [(Changed, TileMap); 4] = [
+        (&[(1, 1, '.')], map(&["####", "#.##", "..#.", "####"])),
+        (&[(3, 2, 'o'), (0, 0, '.')], map(&[".###", "#.##", "..#o", "####"])),
+        (&[], map(&[".###", "#.##", "..#o", "####"])),
+        (&[(1, 1, '#'), (3, 2, '.'), (0, 0, '#')], first.clone()),
+    ];
+    for smooth in [false, true] {
+        let mut sheet = sheet(None);
+        sheet.sheet.smooth = smooth;
+        let art = |map: &TileMap| Art {
+            sheets: [("a".to_string(), sheet.clone())].into(),
+            maps: [("m".to_string(), map.clone())].into(),
+            ..Art::default()
+        };
+        let placed = |x: f32, changes: &TileChanges| PlacedMap {
+            map: "m".to_string(),
+            changes: changes.clone(),
+            blocks_light: false,
+            item: item([x, 0.0, 0.0], 1.0),
+            paint: Paint::default(),
+        };
+        let mut renderer = Renderer::new().unwrap();
+        renderer.load(&art(&first)).unwrap();
+        let none = TileChanges::default();
+        let (mut changes, mut before) = (none.clone(), none.clone());
+        for (changed, expected) in &steps {
+            for (column, row, tile) in *changed {
+                changes.set(("m", &first), (*column, *row), *tile).unwrap();
+            }
+            // One that never changes, the one that changes, and one that is a step behind.
+            let mut frame = frame(0.0, 0.0);
+            frame.tick = 10;
+            frame.maps = vec![placed(-1.2, &none), placed(0.0, &changes), placed(1.2, &before)];
+            let image = renderer.render(&frame, 256, 256).unwrap();
+            let alone = |x: f32, map: &TileMap| {
+                let mut frame = self::frame(0.0, 0.0);
+                frame.tick = 10;
+                frame.maps = vec![placed(x, &none)];
+                draw(&art(map), &frame, 256, 256)
+            };
+            for (x, map) in [(-1.2, &first), (0.0, expected)] {
+                let alone = alone(x, map);
+                let left = ((x + 2.0 - 0.5) * 64.0) as u32;
+                for (x, y) in (96..160).flat_map(|y| (left..left + 64).map(move |x| (x, y))) {
+                    assert_eq!(pixel(&image, x, y), pixel(&alone, x, y), "{changed:?} {x} {y}");
+                }
+            }
+            before = changes.clone();
+        }
+        assert_eq!(changes, none);
+    }
 }

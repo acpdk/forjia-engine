@@ -32,6 +32,7 @@ mod sounds;
 mod sprites;
 mod sun;
 mod text;
+mod tiles;
 mod touch;
 mod unique;
 mod values;
@@ -90,6 +91,7 @@ pub use sprites::{
 };
 pub use sun::Sun;
 pub use text::{Label, LabelPlace, Text, TextPlace};
+pub use tiles::{ChangedTile, TileChanges};
 pub use touch::{
     Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchLabel, TouchMark,
 };

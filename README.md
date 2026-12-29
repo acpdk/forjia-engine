@@ -518,11 +518,28 @@ shows its middle.
 - Rules change what is seen with `body.sprite`: `sprite.play("walk", world.tick())` starts an animation
   unless it is already playing, and `sprite.flipped` turns it to the other side. An animation with
   `"once": true` stops at its last cell.
-- `scene.maps` says the rules where each tile is, with `TileMap::tiles`. With [physics](#physics) the
-  tiles also collide.
+- `scene.maps` says the rules where each tile is when the game starts, with `TileMap::tiles`. With
+  [physics](#physics) the tiles also collide. Rules [change them one by one](#tiles-that-change).
 - Sprites and maps also work without `pixels`, with square pixels.
 - Limits: a small picture of 1024 pixels a side, 256 colours, 64 sheets that take 256 MB together, and
   64 maps of 1024 x 1024 tiles in a scene file of 16 MB.
+
+### Tiles that change
+
+```rust
+// The hero digs what is in front of it, and leaves a coin there.
+if let Some((column, row)) = world.tile_at("level", front) {
+    if world.tile("level", column, row) == Some('#') {
+        world.set_tile("level", column, row, '.');
+        let place = world.tile_centre("level", column, row);
+    }
+}
+```
+
+- `level` is the id of the entity with the map. A tile is a character of `legend`, or `.` for an empty one.
+  What is seen, what collides and the light that it stops change together, and only for that entity.
+- Saved games keep the changed tiles. `run` shows them in `changed_tiles` of the entity, as
+  `[row, column, tile]`.
 
 ## Drawings in high resolution
 
@@ -817,6 +834,10 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
   another map without `physics`, and spikes or water in one with `"sensor": true`. All the maps that
   collide have 1,048,576 tiles together at most, also counting the empty ones, and two maps never
   notice each other.
+- `"platforms": "="` in a map makes the tiles `=` of its `legend` thin: things stand on their top, and cross
+  them from below and from the sides. A ray only finds them from above. What has `"drops": true` in its
+  `physics` falls through them; rules turn it on in `body.physics` to drop down, and off when the
+  platform is above the feet.
 - `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
   the way, such as the ground under the feet.
 - Physics look for what touches before they move things, so these answers can be one tick late.

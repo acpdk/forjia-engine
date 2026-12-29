@@ -157,8 +157,13 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             let animation = body.animation.clone();
             frame.puppets.push(PlacedPuppet { actor, animation, item, paint: body.paint });
         } else if let Some(map) = body.map.clone() {
-            let blocks_light = body.blocks_light;
-            frame.maps.push(PlacedMap { map, item, paint: body.paint, blocks_light });
+            frame.maps.push(PlacedMap {
+                map,
+                changes: body.changed_tiles.clone(),
+                item,
+                paint: body.paint,
+                blocks_light: body.blocks_light,
+            });
         } else if body.emitter.is_none()
             && body.lamp.is_none()
             && body.smoke.is_none()
