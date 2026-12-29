@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use ball::ball;
 use common::arm;
-use forja_assets::{Alpha, Model};
-use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedModel, Renderer};
+use forja_assets::{Alpha, Model, Texture};
+use forja_render::{Art, Frame, Image, ImageArt, Item, MaterialArt, PlacedModel, Renderer};
 use forja_schema::{Camera, Coat, Look, MaterialNumber, ModelAnimation, Projection, Shape, Sun};
 use serde_json::json;
 
@@ -47,7 +47,8 @@ fn art(body: &str) -> Art {
     Art {
         coated_models: [("ball".to_string(), "own".to_string())].into(),
         models: models.map(|(name, model)| (name.to_string(), model)).into(),
-        materials: [("own".to_string(), MaterialArt { source, numbers })].into(),
+        materials: [("own".to_string(), MaterialArt { source, numbers, images: BTreeMap::new() })]
+            .into(),
         ..Art::default()
     }
 }
@@ -103,6 +104,26 @@ fn each_model_has_its_own_numbers_beside_models_without_material() {
     let [left, right] = [[20, 20], [60, 20]].map(|at| pixel(&image, at));
     assert!(left[0] > 100 && left[0] < 255 && left[1] == 0 && left[2] == left[0], "{left:?}");
     assert!(right[0] > 100 && right[1] == right[0] && right[2] == 0, "{right:?}");
+}
+
+#[test]
+fn a_material_joins_its_images_with_those_of_the_model() {
+    let mut art = art("var out = plain; out.is_unlit = true;
+        out.color = plain.color * image_at(a, soft, at.uv).rgb + numbers_at(c, pixelated, at.uv).rgb;
+        return out;");
+    let pixel_of = |color: [u8; 3], is_color| ImageArt {
+        image: Texture { width: 1, height: 1, rgba: [&color[..], &[255]].concat() },
+        is_color,
+    };
+    let material = art.materials.get_mut("own").unwrap();
+    material.images = [("a", [255, 0, 0], true), ("b", [255; 3], false), ("c", [0, 0, 255], false)]
+        .map(|(name, color, is_color)| (name.to_string(), pixel_of(color, is_color)))
+        .into();
+    material.check().unwrap();
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    let image = renderer.render(&frame(vec![placed("ball", None, [0.0; 3])]), SIDE, SIDE).unwrap();
+    assert_eq!(pixel(&image, [40, 40]), [255, 0, 255]);
 }
 
 #[test]

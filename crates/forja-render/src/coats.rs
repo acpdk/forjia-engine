@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
+use forja_assets::Texture;
 use forja_schema::{Coat, MaterialNumber, Shape};
 use wgpu::util::DeviceExt;
 
+use crate::coat_images::CoatImages;
 use crate::frame::to_bytes;
 use crate::items::{self, create_pipeline};
 use crate::past::Past;
@@ -17,6 +19,17 @@ pub struct MaterialArt {
     pub source: String,
     /// Its numbers for an entity that does not change them.
     pub numbers: BTreeMap<String, MaterialNumber>,
+    /// Its images, by the name that the file gives them.
+    pub images: BTreeMap<String, ImageArt>,
+}
+
+/// An image that a material reads.
+#[derive(Clone, Debug)]
+pub struct ImageArt {
+    /// Its pixels.
+    pub image: Texture,
+    /// Whether they are colours, and not plain numbers.
+    pub is_color: bool,
 }
 
 /// What is wrong in the file of a material.
@@ -62,6 +75,7 @@ struct Loaded {
     numbers: BTreeMap<String, MaterialNumber>,
     /// Whether its shadow may change without the thing.
     has_holes: bool,
+    images: CoatImages,
 }
 
 /// The things of one material in a picture.
@@ -112,7 +126,8 @@ impl MaterialArt {
              struct Numbers {{\n{fields}}}\n\
              fn numbers_of(thing: u32) -> Numbers {{\n    return Numbers({values});\n}}\n"
         );
-        [before, &numbers, &self.source].concat()
+        let images = CoatImages::declare((group, binding.saturating_add(1)), self.images.iter());
+        [before, &numbers, &images, &self.source].concat()
     }
 
     /// Looks for mistakes without a graphics card.
@@ -165,18 +180,19 @@ impl MaterialArt {
 
 impl Coats {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+        let numbers = wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("coats"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+            entries: &[numbers].into_iter().chain(CoatImages::layout(1)).collect::<Vec<_>>(),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("coats"),
@@ -186,9 +202,14 @@ impl Coats {
         Self { layout, pipeline_layout, loaded: BTreeMap::new() }
     }
 
-    pub(crate) fn load(&mut self, device: &wgpu::Device, art: &Art) {
+    pub(crate) fn load(
+        &mut self,
+        device: &wgpu::Device,
+        art: &Art,
+        images: &BTreeMap<String, CoatImages>,
+    ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
-        let load = |material: &MaterialArt| {
+        let load = |(material, images): (&MaterialArt, &CoatImages)| {
             let shader = Stage::compile(device, "material of the game", &material.shader());
             let has_holes = material.has_holes();
             let pipelines = Stage::ALL.map(|stage| {
@@ -204,9 +225,17 @@ impl Coats {
                 }
                 (stage, pipeline)
             });
-            Loaded { pipelines: pipelines.into(), numbers: material.numbers.clone(), has_holes }
+            Loaded {
+                pipelines: pipelines.into(),
+                numbers: material.numbers.clone(),
+                has_holes,
+                images: images.clone(),
+            }
         };
-        self.loaded = art.materials.iter().map(|(name, it)| (name.clone(), load(it))).collect();
+        let loaded = art.materials.iter().filter_map(|(name, material)| {
+            Some((name.clone(), load((material, images.get(name)?))))
+        });
+        self.loaded = loaded.collect();
     }
 
     /// The shapes whose material is not loaded.
@@ -237,14 +266,9 @@ impl Coats {
                 .collect();
             let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
             let coats = create_coats(device, 0, &bytes.concat());
-            let coats = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("coats"),
-                layout: &self.layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: coats.as_entire_binding(),
-                }],
-            });
+            let resources =
+                [coats.as_entire_binding()].into_iter().chain(loaded.images.resources());
+            let coats = bind(device, &self.layout, resources);
             let items = items::Prepared::new(device, things, boxes, past);
             Some(Group { loaded, items, coats })
         });
@@ -274,6 +298,21 @@ impl Prepared<'_> {
             items.draw(pass, stage, sight);
         }
     }
+}
+
+/// A group with `resources` from the binding 0 on.
+pub(crate) fn bind<'a>(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    resources: impl Iterator<Item = wgpu::BindingResource<'a>>,
+) -> wgpu::BindGroup {
+    let entries = (0..).zip(resources);
+    let entries = entries.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("coats"),
+        layout,
+        entries: &entries.collect::<Vec<_>>(),
+    })
 }
 
 /// Since the game began.
