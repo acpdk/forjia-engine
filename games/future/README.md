@@ -38,9 +38,9 @@ Longest tick, and middle tick of those in which something breaks, in millisecond
 
 Pictures, 640x360, software driver, one run of each:
 
-- The first thing that breaks stops the picture 1,177 ms; 619 with the pieces kept. The rest is preparing shaders. Drawing the
-  future picture small and hidden moves those 609 ms to an earlier picture, and does not remove them. The scene
-  says what can break, so this can be prepared when the level loads, without guessing.
+- A picture in which something breaks in 64 pieces takes 56 to 74 ms; 31 to 43 with the pieces kept; 27 any other. The engine already
+  prepares the shaders of pieces when a level loads (`Art::breaks`): without that the first one takes 658 to 1,177 ms, which
+  an earlier version of this file wrongly gave as what happens now.
 - Light and shadows have no stutters to get ahead of. While something moves they are computed again in every picture: bounced light 646 ms
   in the middle and 730 at 99 %; a room 115 and 171; sun shadows 11.5 and 15.8.
 

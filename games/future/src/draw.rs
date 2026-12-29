@@ -27,7 +27,7 @@ fn first(mode: &str) {
     let inputs = game::inputs(360, Some("fire"));
     forja_pieces::set_memo(mode != "none");
     let mut renderer = Renderer::new().unwrap();
-    renderer.load(&Art::default()).unwrap();
+    renderer.load(&Art { breaks: std::env::var_os("UNREADY").is_none(), ..Art::default() }).unwrap();
     let mut play = Simulation::new(&Yard, &scene);
     let broken = |it: &Simulation<'_, Yard>| it.world().events_total();
     let (mut calm, mut breaking, mut prepared) = (Vec::new(), Vec::new(), Vec::new());
@@ -74,7 +74,7 @@ fn light(look: &str, is_room: bool) {
     // Nobody moves near the room: only what falls in it changes its light.
     let inputs = if is_room { vec![Default::default(); 600] } else { game::inputs(300, None) };
     let mut renderer = Renderer::new().unwrap();
-    renderer.load(&Art::default()).unwrap();
+    renderer.load(&Art { breaks: std::env::var_os("UNREADY").is_none(), ..Art::default() }).unwrap();
     let mut play = Simulation::new(&Yard, &scene);
     let mut parts: BTreeMap<&str, Vec<std::time::Duration>> = BTreeMap::new();
     let mut rooms = Vec::new();
