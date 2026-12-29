@@ -546,6 +546,8 @@ Each level is a scene. A scene names the ones that the rules can go to from it, 
   through all of them, and `check`, `verify`, `capture` and saved games work in any. To try one level alone,
   give its own file.
 - A name that the scene does not have in `levels` ends the game with an error.
+- In a window, the levels that the present one names load while it is played, so that entering them does not
+  stop the game. Name only those that come next. A browser loads each one when the game enters it.
 - Limits: 100 levels, and 64 MiB of their files together.
 
 ## Menus

@@ -64,7 +64,7 @@ mod water;
 mod window;
 mod world;
 
-pub use art::{Art, SheetArt};
+pub use art::{Art, Shapes, SheetArt};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
