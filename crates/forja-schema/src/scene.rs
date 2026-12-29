@@ -15,8 +15,8 @@ use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
     Actor, Breaks, Cloth, Coat, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp,
-    Look, Material, Menu, ModelAnimation, Paint, Pixels, Puppet, ScenePhysics, Shape, Sheet, Sky,
-    Smoke, Sprite, Sun, Text, TileMap, Value, Water, Wind, Worn,
+    Look, Material, Menu, ModelAnimation, Paint, Pixels, Puppet, ScenePhysics, Screen, Shape,
+    Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -100,6 +100,11 @@ pub struct Scene {
     /// then shown as a square of whole pixels, with black bars around.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixels: Option<Pixels>,
+    /// How narrow and how wide the picture may be, with black bars in the screens that are more. The
+    /// height that the camera sees does not change. Without it every screen is filled, and a wider
+    /// one shows more of the level at the sides. Not with `pixels`, which already has one shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Screen>,
     /// The images of the sprites and tiles, by name.
     #[serde(
         default,
@@ -402,6 +407,7 @@ impl Scene {
         }
         self.check_materials(&mut found);
         self.check_sprites(&mut found);
+        self.check_screen(&mut found);
         self.check_puppets(&mut found);
         self.check_paint(&mut found);
         self.check_animations(&mut found);

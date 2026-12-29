@@ -438,6 +438,7 @@ mod tests {
             camera,
             models: Default::default(),
             pixels: None,
+            screen: None,
             sun: None,
             sky: None,
             fog: None,

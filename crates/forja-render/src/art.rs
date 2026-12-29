@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
-use forja_schema::{Blend, Effect, Look, Pixels, Puppet, Sheet, TileMap};
+use forja_schema::{Blend, Effect, Look, Pixels, Puppet, Screen, Sheet, TileMap};
 
 use crate::MaterialArt;
 
@@ -30,6 +30,8 @@ pub struct Art {
     pub fonts: BTreeMap<String, Font>,
     /// The small picture of a pixel art level.
     pub pixels: Option<Pixels>,
+    /// The shapes that the picture may have. Without it, that of the window or file.
+    pub screen: Option<Screen>,
     /// The looks that its frames may have. The first frame prepares all of them, and models send
     /// light back only if one has `bounced_light`.
     pub looks: Vec<Look>,

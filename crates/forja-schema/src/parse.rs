@@ -159,6 +159,45 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_the_screen_is() {
+        let codes = |screen: Value, pixels: Option<Value>| {
+            let mut scene = scene();
+            scene["screen"] = screen;
+            if let Some(pixels) = pixels {
+                scene["pixels"] = pixels;
+            }
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.into_iter().map(|it| (it.code, it.path)).collect::<Vec<_>>()
+        };
+        let good = json!({"narrowest": [4, 3], "widest": [16, 9]});
+        assert_eq!(codes(good.clone(), None), []);
+        assert_eq!(codes(json!({"narrowest": [16, 9], "widest": [32, 18]}), None), []);
+        for (screen, pixels, code, path) in [
+            (
+                json!({"narrowest": [0, 3], "widest": [16, 9]}),
+                None,
+                "bad_screen_shape",
+                "screen.narrowest",
+            ),
+            (
+                json!({"narrowest": [4, 3], "widest": [16, 10_001]}),
+                None,
+                "bad_screen_shape",
+                "screen.widest",
+            ),
+            (
+                json!({"narrowest": [16, 9], "widest": [4, 3]}),
+                None,
+                "crossed_screen_shapes",
+                "screen",
+            ),
+            (good, Some(json!({"width": 320, "height": 180})), "screen_with_pixels", "screen"),
+        ] {
+            assert_eq!(codes(screen, pixels), [(code, path.to_string())]);
+        }
+    }
+
+    #[test]
     fn says_where_each_mistake_of_a_sprite_or_a_map_is() {
         let mut good = scene();
         good["pixels"] = json!({"width": 320, "height": 180, "palette": ["#000000", "#ffFFff"]});

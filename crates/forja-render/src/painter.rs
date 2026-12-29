@@ -1,7 +1,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use forja_schema::{Camera, Look};
+use forja_schema::{Camera, Look, Screen};
 use glam::Mat4;
 
 use crate::adapt::Adapt;
@@ -115,6 +115,8 @@ pub(crate) struct Painter {
     mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
+    /// The shapes that the picture may have.
+    shapes: Option<Screen>,
     /// Those that the next picture prepares.
     looks: RefCell<Vec<Look>>,
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
@@ -293,6 +295,7 @@ impl Painter {
             steady,
             mirrors: OnceCell::new(),
             small_size: None,
+            shapes: None,
             looks: RefCell::default(),
             most_resolution: 1.0,
             palette: None,
@@ -319,6 +322,7 @@ impl Painter {
         }
         self.looks.replace(art.looks.clone());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
+        self.shapes.clone_from(&art.screen);
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
         // Both end, the last one that started first.
@@ -389,7 +393,8 @@ impl Painter {
 
     /// The picture to draw for a window or file of `size`.
     pub(crate) fn picture_size(&self, size: (u32, u32)) -> (u32, u32) {
-        self.small_size.unwrap_or(size)
+        let fitted = self.shapes.as_ref().map_or(size, |shapes| shapes.fit(size));
+        self.small_size.unwrap_or(fitted)
     }
 
     /// With `is_alone` the picture has nothing of those before.
