@@ -2,8 +2,8 @@
 
 Not for `main`. The question: can the engine show a level in a form made for an agent, so that it finds and mends more mistakes than with a picture and the level file?
 
-**Result: as something to look at, no. As an alarm after each change, it works in trials without agents: in a level that it had not seen it told 120 of 128 mistakes and spoke
-in 7 of 96 good changes. No agent has built anything with it yet.**
+**Result: no. Neither as something to look at nor as an alarm after each change did it make the work of a strong agent better. It is not worth a place in the engine for such an agent.**
+The alarm itself does find single mistakes made by dice (120 of 128 in a level that it had not seen), but the agents that built without it left no more mistakes.
 
 ## What was built
 
@@ -72,6 +72,27 @@ made, so this is not a fair figure. It does not tell a lift that stops short of 
 **Time.** 3 to 4 seconds for a change in the levels of the trial, with 67 seconds of play followed; it was 20. Most of it is to read both levels from the disk; the look at the change alone takes 0.1 to
 0.7 s. Nothing of it runs in a game.
 
+## Building with the alarm
+
+8 more agents of the same model. Each one made 13 changes in a row in a finished level (`trial/build_village.md`, `trial/build_market.md`), such as to move a house with all that belongs to it to a
+slope, or to make a stair longer. The tasks did not say what a change brings with it, only that nothing may float, cross or disagree afterwards. Half of the agents had the alarm and used it 17 to 34 times. All
+had `check`, `run`, `capture` and Python.
+
+| Level | Alarm | Tokens (thousands) | Minutes | What is left that is a mistake |
+|---|---|---|---|---|
+| village | no | 179, 202 | 14, 11 | one agent sank five rocks and a pine by 0.6 to 0.8 m; the other none found |
+| village | yes | 187, 203 | 14, 18 | two rocks sunk by 0.4 to 0.5 m in each |
+| market | no | 118, 124 | 6, 10 | none found; one left two coins under the roof of the new stall |
+| market | yes | 108, 116 | 7, 10 | none found; one left two coins under the roof of the new stall |
+
+- All eight did all the 13 changes, and all found what was not told: a walker that would cross the moved benches, a bank under the cart, a boat in the way of the longer pier, a column past the paving.
+- Averages: 156 thousand tokens and 10 minutes without the alarm, 154 thousand and 12 with it.
+- At the end the alarm still told 37 things in the four levels made with it. At most four are mistakes (the rocks). The rest were asked for, such as the higher gate posts, or were wrong, such as a
+  ladder that would fall and lanterns that hang as before. In changes of many things it speaks without reason far more often than the 7 of 96 of the dice.
+- How it was counted: the height over the ground of each new or changed thing of the village and the measures of the market, with programs that share no code with the alarm; crossings with `see` and from the reports
+  of the agents. Two agents for each case are few: a small difference would not be seen. The author of the alarm judged what is a mistake.
+- Not tried: a smaller or cheaper model, which may need it more.
+
 ## What is new and what is not
 
 - Not new: checks of what floats or crosses (SimWorlds, arXiv 2607.01766; WorldAgent, arXiv 2609.33208), agents that mend scenes from pictures (SpatialAct, arXiv 2605.31148), names and marks drawn over a picture (Set-of-Mark), and
@@ -80,6 +101,6 @@ made, so this is not a fair figure. It does not tell a lift that stops short of 
 
 ## Not measured
 
-A smaller or cheaper model, an agent that builds a level step by step with the alarm, or edits of many things at once, levels of thousands of things, faults by a person, and light, which `judge` covers.
+A smaller or cheaper model, levels of thousands of things, faults by a person, and light, which `judge` covers.
 
 `trial/` has the levels and the scripts, whose paths are arguments; `results/` the faults and the answers. The seven models that are not made by code are not in the repository.
