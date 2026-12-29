@@ -9,6 +9,9 @@
 const ONWARDS = 0.5;
 // Of the light on a surface that faces it, the part that fog sends to each side.
 const TO_EACH_SIDE = 0.25;
+// Cells away from the camera between two places where the light from all sides is computed. It takes
+// the longest and changes little, so those between them have some of both.
+const APART = 2u;
 
 // How much more than to any other side goes on, with the cosine of the angle that it turns.
 fn turned(cosine: f32) -> f32 {
@@ -25,9 +28,13 @@ fn lamp_in_air(lamp: Lamp, place: vec3f, camera: vec3f, width: f32) -> vec3f {
     return light * lamp_shadow(lamp, -away, vec3f(0)) * turned(-dot(away, camera) / max(distance, 0.0001));
 }
 
+// The light from all sides at a place in the fog.
+fn around_in_air(place: vec3f) -> vec3f {
+    return (light_around(place, vec3f(0, 1, 0)) + light_around(place, vec3f(0, -1, 0))) / 2;
+}
+
 // The light that the fog at `place` sends towards the camera, which is there from it.
-fn light_in_air(place: vec3f, camera: vec3f, pixel: vec4f, width: f32, sun: f32) -> vec3f {
-    let around = (light_around(place, vec3f(0, 1, 0)) + light_around(place, vec3f(0, -1, 0))) / 2;
+fn light_in_air(place: vec3f, around: vec3f, camera: vec3f, pixel: vec4f, width: f32, sun: f32) -> vec3f {
     var one_way = view.sun_color.rgb * sun * turned(-dot(view.sun.xyz, camera));
     var left = vec4u(0);
     if !are_many() { left = lamps_near(pixel); }
@@ -70,11 +77,19 @@ fn light_cells(@builtin(global_invocation_id) id: vec3u) {
     var sum = vec3f(0);
     var seen = 1.0;
     var start = 0.0;
+    var before = vec3f(0);
+    var after = around_in_air(column.start);
     for (var index = 0u; index < size.z; index++) {
         let end = cell_end(f32(index + 1) / f32(size.z));
         let place = column.start + column.toward * mix(start, end, deep);
         let sun = sun_in_cell(vec2f(id.xy), start, end, shift, deep);
-        let light = light_in_air(place, -column.toward, pixel, end - start, sun);
+        let part = index % APART;
+        if part == 0 {
+            before = after;
+            after = around_in_air(column.start + column.toward * cell_end(f32(index + APART) / f32(size.z)));
+        }
+        let around = mix(before, after, (f32(part) + deep) / f32(APART));
+        let light = light_in_air(place, around, -column.toward, pixel, end - start, sun);
         let left = seen_through(column.start, column.toward * end);
         sum += light * max(seen - left, 0);
         seen = min(left, seen);

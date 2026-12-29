@@ -83,7 +83,8 @@ def check_player(package):
             sys.exit(f"{push} did not reach the first coin")
         if not data["pictures"]["presses"]["count"]:
             sys.exit(f"nobody measured the press of {push}")
-        if not (data["sound"] and data["sound"]["slowest_mix_ms"] > 0):
+        # It is there since the program of the speakers has mixed.
+        if not (data["sound"] and data["sound"]["delay_ms"]):
             sys.exit("the speakers never asked for sound")
     print("a key and a finger reach the first coin, with sound")
 

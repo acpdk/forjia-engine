@@ -46,6 +46,8 @@ pub struct Platform {
     pressed_at: Option<u64>,
 }
 
+/// Frames that the speakers ask for each time unless somebody chooses: 2.7 ms.
+const BUFFER_FRAMES: u32 = 128;
 /// SDL's name for the screen system of each platform.
 const DRIVERS_WITH_WINDOWS: &[&str] = if cfg!(target_os = "windows") {
     &["windows"]
@@ -152,13 +154,13 @@ impl Platform {
         self.touch = touch;
     }
 
-    /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time if the system
-    /// allows it.
+    /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time, or 128,
+    /// if the system allows it.
     ///
     /// # Errors
     /// When the computer has no sound system.
-    pub fn speakers(&self, buffer_frames: u32) -> Result<Speakers, PlatformError> {
-        Speakers::find(&self.sdl, buffer_frames)
+    pub fn speakers(&self, buffer_frames: Option<u32>) -> Result<Speakers, PlatformError> {
+        Speakers::find(&self.sdl, buffer_frames.unwrap_or(BUFFER_FRAMES))
     }
 
     /// Width and height of the window in pixels, or 0 without one.

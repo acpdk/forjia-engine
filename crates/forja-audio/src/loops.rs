@@ -7,6 +7,7 @@ use kira::Tween;
 use kira::sound::PlaybackPosition;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::track::{TrackBuilder, TrackHandle};
+use serde::{Deserialize, Serialize};
 
 use crate::bank::{LoopCue, LoopLayer};
 use crate::place::{Placement, place};
@@ -47,6 +48,32 @@ struct Voice {
     layer: usize,
 }
 
+/// A loop that the rules give, with the place of its entity.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct PlacedLoop<'a> {
+    sound: &'a str,
+    entity: &'a str,
+    strength: f32,
+    value: f32,
+    position: Option<[f32; 3]>,
+}
+
+impl<'a> PlacedLoop<'a> {
+    pub(crate) fn all(
+        loops: &'a [SoundLoop],
+        position_of: impl Fn(&str) -> Option<[f32; 3]>,
+    ) -> Vec<Self> {
+        let placed = loops.iter().map(|each| Self {
+            sound: each.sound,
+            entity: &each.entity,
+            strength: each.strength,
+            value: each.value,
+            position: position_of(&each.entity),
+        });
+        placed.collect()
+    }
+}
+
 /// How a recording sounds now.
 #[derive(Clone, Copy)]
 struct Tone {
@@ -71,15 +98,8 @@ impl Loops {
         self.most_wanted
     }
 
-    pub(crate) fn set(
-        &mut self,
-        loops: &[SoundLoop],
-        position_of: impl Fn(&str) -> Option<[f32; 3]>,
-        camera: &Camera,
-        seconds: f32,
-    ) {
-        let mut wanted: Vec<(Voice, Tone)> =
-            self.wanted(loops, position_of, camera).into_iter().collect();
+    pub(crate) fn set(&mut self, loops: &[PlacedLoop<'_>], camera: &Camera, seconds: f32) {
+        let mut wanted: Vec<(Voice, Tone)> = self.wanted(loops, camera).into_iter().collect();
         self.most_wanted = self.most_wanted.max(wanted.len());
         if wanted.len() > MAX_LOOP_VOICES {
             let rank = |(voice, tone): &(Voice, Tone)| {
@@ -112,27 +132,22 @@ impl Loops {
 
     /// Every recording that can be heard. Of two loops with the same name and entity only the first
     /// counts.
-    fn wanted(
-        &self,
-        loops: &[SoundLoop],
-        position_of: impl Fn(&str) -> Option<[f32; 3]>,
-        camera: &Camera,
-    ) -> BTreeMap<Voice, Tone> {
+    fn wanted(&self, loops: &[PlacedLoop<'_>], camera: &Camera) -> BTreeMap<Voice, Tone> {
         let (mut wanted, mut seen) = (BTreeMap::new(), BTreeSet::new());
         for each in loops {
-            if !seen.insert((each.sound, each.entity.as_str())) {
+            if !seen.insert((each.sound, each.entity)) {
                 continue;
             }
             let Some(cue) = self.cues.get(each.sound) else { continue };
             let centre = Placement { volume_db: 0.0, pan: 0.0 };
             let Placement { volume_db, pan } =
-                position_of(&each.entity).map_or(centre, |at| place(camera, at, cue.fade));
+                each.position.map_or(centre, |at| place(camera, at, cue.fade));
             let volume_db = cue.volume_db + volume_db + decibels(each.strength).min(0.0);
             for (layer, gain, speed) in blend(&cue.layers, each.value) {
                 let volume_db = volume_db + decibels(gain);
                 // Something that is not a number is not heard.
                 if volume_db > SILENCE_DB {
-                    let (sound, entity) = (each.sound.to_string(), each.entity.clone());
+                    let (sound, entity) = (each.sound.to_string(), each.entity.to_string());
                     let voice = Voice { sound, entity, layer };
                     wanted.insert(voice, Tone { volume_db, pan, speed });
                 }
