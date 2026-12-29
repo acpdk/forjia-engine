@@ -63,4 +63,7 @@ To seek formulas by changing programs is known: "Genetic Programming for Shader 
 "genBRDF" (2014). The formula above, and to count flicker in its mark, came from here; no search
 of what others published was wide enough to say that nobody did the same.
 
-Not measured: the time on a real graphics card, and cloth and hair, which have their own reflection.
+With the software driver a picture takes the same time as before, also when metal fills it: one instruction
+fewer is not seen.
+
+Not measured: the time on a real graphics card, flicker in a moving picture (only in the formula), and cloth and hair, which have their own reflection.
