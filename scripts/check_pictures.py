@@ -46,9 +46,9 @@ def write_scenes(folder):
     assets.write(folder)
 
 
-def capture(scene, out):
-    """The command line that draws a scene."""
-    return ["capture", f"{scene}.json", "--inputs", INPUTS, "--tick", str(TICK),
+def capture(scene, out, folder=Path()):
+    """The command line that draws a scene of `folder`."""
+    return ["capture", str(folder / f"{scene}.json"), "--inputs", str(folder / INPUTS), "--tick", str(TICK),
             "--width", str(WIDTH), "--height", str(HEIGHT), "--out", str(out)]
 
 
