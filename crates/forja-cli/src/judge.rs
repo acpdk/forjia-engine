@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use forja_core::Game;
-use forja_judge::{Difference, Judge, Reference, Tile, compare, shown};
-use forja_render::{Frame, Image, Renderer};
+use forja_judge::{Difference, Judge, Reference, Tile, compare, engine_light, shown};
+use forja_render::{Image, Renderer};
 use forja_schema::Look;
 use serde_json::{Value, json};
 
@@ -37,6 +37,10 @@ pub(crate) struct JudgeOptions {
     /// Paths of light from each pixel. Four times as many take four times as long and halve the noise
     #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u32).range(2..=65536))]
     paths: u32,
+    /// Most times that the right light bounces, to find out what an engine that stops there loses.
+    /// Without it, all of them
+    #[arg(long)]
+    bounces: Option<u32>,
     /// Picture to write, ending in .png: the right one on top, then the one of the engine, and what
     /// differs four times stronger
     #[arg(long)]
@@ -50,7 +54,7 @@ pub(crate) struct JudgeOptions {
 /// Compares the picture of a tick with the right one, and says which things are wrong, how much and
 /// because of which light.
 pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelope, Envelope> {
-    let JudgeOptions { files, tick, width, height, paths, out, reference } = options;
+    let JudgeOptions { files, tick, width, height, paths, bounces, out, reference } = options;
     let size = (*width, *height);
     for (path, extension) in [(out, "png"), (reference, "ref")] {
         path.as_ref().map_or(Ok(()), |it| check_output_path(it, extension))?;
@@ -63,7 +67,7 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
     let left_out = Judge::leaves_out(&whole);
     let frame = Judge::seen_part(&whole);
 
-    let judge = Judge::new(&frame, &art.models);
+    let judge = Judge::new(&frame, &art.models).with_bounces(bounces.unwrap_or(u32::MAX));
     let kept = reference.as_ref().and_then(|path| kept_reference(&judge, path, size));
     let is_kept = kept.is_some();
     let right = kept.unwrap_or_else(|| judge.picture(*width, *height, *paths));
@@ -73,7 +77,7 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
 
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let fast = fast_light(&renderer, &frame, size)?;
+    let fast = engine_light(&renderer, &frame, size).map_err(render_failure)?;
     let look = frame.look.as_ref();
     let found = compare(&right, [&fast[0], &fast[1]], look, ZONE);
     if let Some(out) = out {
@@ -109,23 +113,6 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
             .with_warning("much of the difference is noise; use more `--paths`".to_string());
     }
     Ok(warn_of_early_end(envelope, world.ticks_played(), *tick))
-}
-
-/// The whole light of the engine, and the one that comes straight from the lights.
-pub(crate) fn fast_light(
-    renderer: &Renderer,
-    frame: &Frame,
-    size: (u32, u32),
-) -> Result<[Vec<glam::Vec3>; 2], Envelope> {
-    let light = |frame: &Frame| {
-        let light = renderer.light(frame, size.0, size.1).map_err(render_failure)?;
-        Ok::<_, Envelope>(light.into_iter().map(glam::Vec3::from).collect::<Vec<_>>())
-    };
-    let whole = light(frame)?;
-    let look = frame.look.clone().map(|look| Look { bounced_light: false, mirrors: false, ..look });
-    let mut direct = Frame { sky: None, rooms: Vec::new(), look, ..frame.clone() };
-    direct.sun.ambient = [0.0; 3];
-    Ok([whole, light(&direct)?])
 }
 
 fn kept_reference(judge: &Judge<'_>, path: &Path, size: (u32, u32)) -> Option<Reference> {
@@ -182,6 +169,7 @@ fn three_pictures(right: &Reference, fast: &[glam::Vec3], look: Option<&Look>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forja_render::Frame;
     use forja_schema::{Camera, Projection, Shape};
 
     #[test]

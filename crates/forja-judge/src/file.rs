@@ -57,6 +57,7 @@ impl Judge<'_> {
     fn mark(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         format!("{:?}", Frame { look: None, ..Self::seen_part(self.frame) }).hash(&mut hasher);
+        self.bounces.hash(&mut hasher);
         for (name, model) in self.models {
             name.hash(&mut hasher);
             for mesh in &model.meshes {

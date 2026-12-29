@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use forja_render::{Frame, RenderError, Renderer};
 use forja_schema::Look;
 use glam::Vec3;
 
@@ -91,6 +92,27 @@ impl Tile {
         self.levels = ((self.shown[1] - self.shown[0]).length_squared() / 3.0).sqrt();
         self.noise /= count * count;
     }
+}
+
+/// The light that the engine gives to each pixel of a frame, whole and only what comes straight from the
+/// lights, for [`compare`]. `renderer` has its models.
+///
+/// # Errors
+/// Those of [`Renderer::render`].
+pub fn engine_light(
+    renderer: &Renderer,
+    frame: &Frame,
+    (width, height): (u32, u32),
+) -> Result<[Vec<Vec3>; 2], RenderError> {
+    let light = |frame: &Frame| {
+        let light = renderer.light(frame, width, height)?;
+        Ok::<_, RenderError>(light.into_iter().map(Vec3::from).collect())
+    };
+    let look = frame.look.clone().map(|look| Look { bounced_light: false, mirrors: false, ..look });
+    let mut direct = Frame { sky: None, rooms: Vec::new(), look, ..frame.clone() };
+    direct.sun.ambient = [0.0; 3];
+    let whole = light(frame)?;
+    Ok([whole, light(&direct)?])
 }
 
 /// Compares the light of a fast picture of the same frame and size, whole and only what comes straight from

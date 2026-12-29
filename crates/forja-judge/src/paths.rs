@@ -11,9 +11,9 @@ use crate::surface::{Surface, environment, of_material, plain};
 use crate::tree::Touch;
 
 /// Bounces after which a path may end by chance; what goes on counts for what does not.
-const SURE_BOUNCES: usize = 3;
+const SURE_BOUNCES: u32 = 3;
 /// A path that is still there ends. Not even one in a million gets so far.
-const MOST_BOUNCES: usize = 256;
+const MOST_BOUNCES: u32 = 256;
 /// How much brighter the sun is than a white surface under it, and the cosines of its edge, as in
 /// `sky.wgsl`.
 const SUN_BRIGHTNESS: f32 = 40.0;
@@ -27,6 +27,7 @@ pub struct Judge<'a> {
     pub(crate) models: &'a BTreeMap<String, Model>,
     geometry: Geometry,
     to_sun: Vec3,
+    pub(crate) bounces: u32,
 }
 
 /// The right light of a picture, before it is turned into colours.
@@ -80,7 +81,14 @@ impl<'a> Judge<'a> {
     pub fn new(frame: &'a Frame, models: &'a BTreeMap<String, Model>) -> Self {
         let geometry = Geometry::new(frame, models);
         let to_sun = Vec3::from(frame.sun.direction).normalize_or(Vec3::Y);
-        Self { frame, models, geometry, to_sun }
+        Self { frame, models, geometry, to_sun, bounces: MOST_BOUNCES }
+    }
+
+    /// The same with light that bounces at most so many times, to find out how much an engine loses that
+    /// stops there. 0 leaves only the light of the sun, the lamps and the sky.
+    #[must_use]
+    pub fn with_bounces(self, bounces: u32) -> Self {
+        Self { bounces: bounces.min(MOST_BOUNCES), ..self }
     }
 
     /// Names of what `frame` has and the judge does not see. Leave it out of the fast picture too.
@@ -228,7 +236,7 @@ impl<'a> Judge<'a> {
         let (mut start, mut toward) = (start, toward);
         let (mut direct, mut around) = (Vec3::ZERO, Vec3::ZERO);
         let mut share = Vec3::ONE;
-        for bounce in 0..MOST_BOUNCES {
+        for bounce in 0..=self.bounces.saturating_add(1) {
             let is_first = bounce == 0;
             let sum = if is_first { &mut direct } else { &mut around };
             let drawn = |opacity: f32| opacity >= 1.0 || chance.part() < opacity;
@@ -243,6 +251,9 @@ impl<'a> Judge<'a> {
             };
             *sum += share * hit.surface.glow;
             if hit.surface.is_unlit {
+                break;
+            }
+            if bounce > self.bounces {
                 break;
             }
             let eye = -toward;
