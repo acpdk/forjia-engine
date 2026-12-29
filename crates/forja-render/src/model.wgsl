@@ -43,16 +43,25 @@ struct Vertex {
 
 fn corner_of(in: Vertex, place: Place) -> Corner {
     let rows = rows_of(place);
-    let world = vec4f(in.position, 1) * rows;
+    let rest = Bent(vec4f(in.position, 1) * rows, vec4f(in.normal, 0) * rows);
+    let bent = bent_corner(rest, in.uv, in.place, false);
     var out: Corner;
-    out.clip = view.view_projection * vec4f(world, 1);
-    out.world = world;
-    out.normal = vec4f(in.normal, 0) * rows;
+    out.clip = view.view_projection * vec4f(bent.world, 1);
+    out.world = bent.world;
+    out.normal = bent.normal;
     out.uv = in.uv;
     out.color = in.color * place.tint;
     out.tint = place.tint.rgb;
     out.kind = vec2u(0, in.place);
     return out;
+}
+
+// Where a corner that was at `world` in the last picture was after it bent.
+fn last_corner(in: Vertex, place: Place, position: vec3f, normal: vec3f, world: vec3f) -> vec3f {
+    if !BENDS { return world; }
+    let rows = rows_of(place);
+    let rest = Bent(vec4f(position, 1) * rows, vec4f(normal, 0) * rows);
+    return bent_corner(rest, in.uv, in.place, true).world;
 }
 
 @vertex
@@ -81,7 +90,7 @@ fn vertex_with_bones(in: Vertex, place: Place, hold: Hold) -> Corner {
 @vertex
 fn vertex_moved(in: Vertex, place: Place, step: Step) -> Moved {
     let corner = corner_of(in, place);
-    return moved_from(corner.clip, corner.world, step);
+    return moved_from(corner.clip, last_corner(in, place, in.position, in.normal, corner.world), step);
 }
 
 @vertex
@@ -91,8 +100,10 @@ fn vertex_with_bones_moved(in: Vertex, place: Place, hold: Hold, step: Step) -> 
     let pose = last_bones[at.x] * hold.weights.x + last_bones[at.y] * hold.weights.y
         + last_bones[at.z] * hold.weights.z + last_bones[at.w] * hold.weights.w;
     let shaped = last_shape(in.position, in.corner, place.first_bone);
-    let last = vec4f(vec4f(shaped, 1) * pose, 1) * rows_of(place);
-    return moved_from(corner.clip, last, step);
+    let posed = vec4f(shaped, 1) * pose;
+    let last = vec4f(posed, 1) * rows_of(place);
+    let normal = turn_normal(in.normal, pose);
+    return moved_from(corner.clip, last_corner(in, place, posed, normal, last), step);
 }
 
 fn plain_surface(in: Corner, is_front: bool) -> Surface {

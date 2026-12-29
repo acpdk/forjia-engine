@@ -59,7 +59,7 @@ impl CoatImages {
         let kinds = [sampler; SAMPLERS.len()].into_iter().chain(once(images));
         (first..).zip(kinds).map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty,
             count: None,
         })

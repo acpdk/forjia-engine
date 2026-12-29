@@ -384,6 +384,7 @@ impl Painter {
     /// Refuses a picture that would take too long.
     pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
         self.models.check_work(frame)?;
+        self.coats.check_work(frame)?;
         self.particles.check_work(frame)?;
         self.letters.check_work(frame)
     }
