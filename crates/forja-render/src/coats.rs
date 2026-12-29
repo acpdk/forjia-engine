@@ -63,6 +63,12 @@ const BEFORE_OF_MODELS: &str = concat!(
     include_str!("at.wgsl"),
     include_str!("coat_model.wgsl")
 );
+/// How a function that says how a surface takes light begins.
+const LIGHT: &str = "fn light(";
+/// In place of `share.wgsl` for a material that has it.
+const OWN_SHARE: &str = "const LIGHTS_BEHIND = true;\n\
+    fn lit_share(facing: f32, clear: f32) -> vec3f {\n    \
+        return max(light(lit_place, facing, clear), vec3f(0));\n}\n";
 /// Where a material finds its numbers in the third group of bindings of a model, after the bones.
 pub(crate) const BINDING_OF_MODELS: u32 = 2;
 
@@ -93,7 +99,7 @@ struct Group<'a> {
 pub(crate) struct Prepared<'a>(Vec<Group<'a>>);
 
 impl MaterialArt {
-    /// What the graphics card runs for shapes, without the light that every shader has.
+    /// What the graphics card runs for shapes.
     fn shader(&self) -> String {
         self.after(BEFORE, (1, 0))
     }
@@ -132,7 +138,13 @@ impl MaterialArt {
         );
         let images = CoatImages::declare((group, binding.saturating_add(1)), self.images.keys());
         let bends = bends::declare(self.corners.as_ref());
-        [before, &numbers, &images, &bends, &self.source].concat()
+        let own = [before, &numbers, &images, &bends, &self.source].concat();
+        if self.has_light() { Stage::source_with(OWN_SHARE, &own) } else { Stage::source(&own) }
+    }
+
+    /// Whether the file says how the surface takes light.
+    fn has_light(&self) -> bool {
+        self.source.lines().any(|line| line.trim_start().starts_with(LIGHT))
     }
 
     /// Looks for mistakes without a graphics card.
@@ -153,19 +165,23 @@ impl MaterialArt {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn check_in(&self, shader: &str) -> Result<(), MaterialMistake> {
+    fn check_in(&self, whole: &str) -> Result<(), MaterialMistake> {
         use wgpu::naga::front::wgsl;
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
-        let whole = Stage::source(shader);
         let before = whole.len().saturating_sub(self.source.len());
         let first = whole.get(..before).unwrap_or_default().matches('\n').count();
         let mistake = |at: Option<wgpu::naga::SourceLocation>, message: String| {
             let line = at.and_then(|at| at.line_number.checked_sub(u32::try_from(first).ok()?));
             MaterialMistake { line: line.filter(|line| *line > 0), message }
         };
-        let module = wgsl::parse_str(&whole)
-            .map_err(|error| mistake(error.location(&whole), error.message().to_string()))?;
+        let module = wgsl::parse_str(whole)
+            .map_err(|error| mistake(error.location(whole), error.message().to_string()))?;
+        let is_light = |it: &wgpu::naga::Function| it.name.as_deref() == Some("light");
+        if !self.has_light() && module.functions.iter().any(|(_, it)| is_light(it)) {
+            let message = format!("the function `light` must begin its line with `{LIGHT}`");
+            return Err(mistake(None, message));
+        }
         // Only what every graphics card has.
         let mut validator = Validator::new(ValidationFlags::all(), Capabilities::empty());
         validator.validate(&module).map(drop).map_err(|error| {
@@ -178,7 +194,7 @@ impl MaterialArt {
             // The smallest of the places that it names is the nearest to the mistake.
             let places = error.spans().map(|(span, _)| *span).filter(|span| span.is_defined());
             let nearest = places.min_by_key(|span| span.to_range().map(|range| range.len()));
-            mistake(nearest.map(|span| span.location(&whole)), message)
+            mistake(nearest.map(|span| span.location(whole)), message)
         })
     }
 }
@@ -215,7 +231,7 @@ impl Coats {
     ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |(material, images): (&MaterialArt, &CoatImages)| {
-            let shader = Stage::compile(device, "material of the game", &material.shader());
+            let shader = Stage::compile_whole(device, "material of the game", material.shader());
             let has_holes = material.has_holes();
             let pipelines = Stage::ALL.map(|stage| {
                 let (device, layout, shader) =
