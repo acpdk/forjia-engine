@@ -60,13 +60,20 @@ pub(crate) struct World {
 
 #[derive(Default)]
 struct State {
-    /// Numbers that change with what each box has.
-    levels: [Option<u64>; LEVELS],
-    /// The same with all the light of the last work that began.
-    light: Option<u64>,
+    /// What each box had in the last work that began.
+    levels: [Option<Marks>; LEVELS],
     clock: Clock,
     work: Option<Work>,
     shown: Option<Shown>,
+}
+
+/// Numbers that change with what a box has.
+#[derive(Clone, Copy, PartialEq)]
+struct Marks {
+    things: u64,
+    /// With all that its light depends on: the lamps, the sky and the larger boxes, where its rays go
+    /// on. The smaller ones do not count, so they may change without it.
+    light: u64,
 }
 
 /// The light of one picture, while it is computed.
@@ -86,7 +93,7 @@ struct Work {
 /// A job for a box, and which of the [`SLICES`] of its probes.
 type Step = (Job, usize, u32);
 
-/// What is done for each box. All of them end one before the next begins.
+/// What is done for each box, from the largest to the smallest.
 #[derive(Clone, Copy, PartialEq)]
 enum Job {
     Fill,
@@ -96,6 +103,15 @@ enum Job {
     Bounce,
     /// After it bounced twice.
     Gather,
+}
+
+/// What a box needs.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    None,
+    Light,
+    /// Its things too.
+    All,
 }
 
 /// The light that pictures show now.
@@ -288,33 +304,37 @@ impl World {
         let state = &mut *state;
         let seconds = state.clock.since(frame.tick, frame.tick_seconds);
         let levels = levels_around(frame);
-        let view = WorldView::new(frame, levels.first().map_or(Vec3::ZERO, Level::middle));
-        let marks = levels.map(|level| level.mark(&things));
+        // The largest box moves the least.
+        let view = WorldView::new(frame, levels.last().map_or(Vec3::ZERO, Level::middle));
         let mut light = DefaultHasher::new();
         view.mark(&mut light);
-        marks.hash(&mut light);
-        let light = light.finish();
+        let marks = marks_of(&levels, light, &things);
 
         let is_near = |shown: &Shown| are_near(&shown.around.levels, &levels);
         let is_whole = is_alone || !state.shown.as_ref().is_some_and(is_near);
         if is_whole && state.work.take().is_some() {
             // Nobody knows how much of it was done.
-            (state.levels, state.light) = Default::default();
+            state.levels = Default::default();
         }
-        if state.work.is_none() && state.light != Some(light) {
-            state.light = Some(light);
+        if state.work.is_none() && state.levels != marks.map(Some) {
             let target =
                 state.shown.as_ref().map_or(0, |shown| 1_usize.saturating_sub(shown.probes));
             let old = std::mem::replace(&mut state.levels, marks.map(Some));
-            let is_new = old.iter().zip(&marks).map(|(old, mark)| *old != Some(*mark));
-            let new = is_new.zip(&levels).map(|(is_new, level)| is_new.then_some(level));
-            let new = new.collect::<Vec<_>>();
+            let changes = std::array::from_fn(|index| {
+                let (old, new) = (old.get(index).copied().flatten(), marks.get(index).copied());
+                match new {
+                    _ if old == new => Change::None,
+                    _ if old.map(|it| it.things) == new.map(|it| it.things) => Change::Light,
+                    _ => Change::All,
+                }
+            });
+            self.keep(encoder, target, &changes);
             state.work = Some(self.start(
                 (device, queue),
                 views,
                 (levels, view),
                 (&things, fields),
-                (&new, target),
+                (&changes, target),
             ));
         }
         if let Some(work) = &mut state.work {
@@ -357,7 +377,7 @@ impl World {
         views: &Views,
         (levels, view): ([Level; LEVELS], WorldView),
         (things, fields): (&[Thing], &wgpu::Buffer),
-        (new, target): (&[Option<&Level>], usize),
+        (changes, target): (&[Change; LEVELS], usize),
     ) -> Work {
         let numbers: Vec<f32> =
             levels.iter().flat_map(|it| it.corner.extend(it.cell).to_array()).collect();
@@ -374,7 +394,7 @@ impl World {
         let [dark, lit_once] =
             views.bind_world(device, queue, view, [&around(other), &around(written)]);
         let blocks = std::array::from_fn(|index| {
-            let level = (*new.get(index)?)?;
+            let level = levels.get(index).filter(|_| changes.get(index) == Some(&Change::All))?;
             let box_number = u32::try_from(index).unwrap_or(0);
             let of_thing = |(place, thing): (u32, &Thing)| {
                 level.blocks_of(thing.bounds).map(move |block| [place, block << 8 | box_number])
@@ -389,12 +409,16 @@ impl World {
         let things: Vec<u8> = things.iter().flat_map(|it| it.bytes.iter().copied()).collect();
         let things = if things.is_empty() { vec![0; 112] } else { things };
         let jobs = [Job::Fill, Job::LightUp, Job::GatherOnce, Job::Bounce, Job::Gather];
-        let steps = jobs.into_iter().flat_map(|job| {
-            let slices = if matches!(job, Job::GatherOnce | Job::Gather) { SLICES } else { 1 };
-            (0..LEVELS).flat_map(move |level| (0..slices).map(move |slice| (job, level, slice)))
+        let steps = (0..LEVELS).rev().flat_map(|level| {
+            jobs.into_iter().flat_map(move |job| {
+                let slices = if matches!(job, Job::GatherOnce | Job::Gather) { SLICES } else { 1 };
+                (0..slices).map(move |slice| (job, level, slice))
+            })
         });
-        let is_needed = |(job, level, _): &Step| {
-            *job != Job::Fill || new.get(*level).is_some_and(Option::is_some)
+        let is_needed = |(job, level, _): &Step| match changes.get(*level) {
+            Some(Change::All) => true,
+            Some(Change::Light) => *job != Job::Fill,
+            _ => false,
         };
         Work {
             round: Round::new(steps.filter(is_needed).collect()),
@@ -405,6 +429,25 @@ impl World {
             things: buffer("things", &things, storage),
             fields: fields.clone(),
             blocks,
+        }
+    }
+
+    /// Copies the light of the boxes that did not change to where the rest of the new one goes.
+    fn keep(&self, encoder: &mut wgpu::CommandEncoder, target: usize, changes: &[Change; LEVELS]) {
+        let [first, second] = &self.probes;
+        let (to, from) = if target == 0 { (first, second) } else { (second, first) };
+        let size = from.texture().size();
+        let height = size.height.div_ceil(LEVELS as u32);
+        for (level, _) in (0_u32..).zip(changes).filter(|(_, it)| **it == Change::None) {
+            let origin = wgpu::Origin3d { y: level.saturating_mul(height), ..Default::default() };
+            let rows = |texture| wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin,
+                aspect: wgpu::TextureAspect::All,
+            };
+            let size = wgpu::Extent3d { height, ..size };
+            encoder.copy_texture_to_texture(rows(from.texture()), rows(to.texture()), size);
         }
     }
 
@@ -544,6 +587,20 @@ impl World {
     }
 }
 
+/// What each box has, with the `light` that is the same for all.
+fn marks_of(
+    levels: &[Level; LEVELS],
+    mut light: DefaultHasher,
+    things: &[Thing],
+) -> [Marks; LEVELS] {
+    let mut marks = levels.map(|level| Marks { things: level.mark(things), light: 0 });
+    for mark in marks.iter_mut().rev() {
+        mark.things.hash(&mut light);
+        mark.light = light.finish();
+    }
+    marks
+}
+
 /// Whether the camera is still well inside the middle box. Farther than that nothing of the light
 /// before is of use, as when a picture shows another place.
 fn are_near(before: &[Level; LEVELS], now: &[Level; LEVELS]) -> bool {
@@ -621,9 +678,53 @@ fn create_probes(device: &wgpu::Device) -> wgpu::TextureView {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: LIGHT,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
     texture.create_view(&Default::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use forja_schema::{Camera, Shape};
+    use glam::Quat;
+
+    use super::*;
+    use crate::Item;
+
+    /// Which boxes need new light when the camera goes from one place to another, and a thing of
+    /// this size with it.
+    fn changed(from: Vec3, to: Vec3, side: f32) -> [bool; LEVELS] {
+        let [before, now] = [from, to].map(|place| {
+            let projection = Projection::Perspective { fov_degrees: 60.0 };
+            let target = (place + Vec3::X).into();
+            let frame = Frame::new(Camera { position: place.into(), target, projection }, [0.0; 3]);
+            let item = Item {
+                id: 0,
+                shape: Shape::Box,
+                position: place.into(),
+                rotation: Quat::IDENTITY.to_array(),
+                size: [side; 3],
+                color: [0.5; 3],
+            };
+            marks_of(&levels_around(&frame), DefaultHasher::new(), &[Thing::of_shape(&item)])
+        });
+        std::array::from_fn(|index| before.get(index) != now.get(index))
+    }
+
+    #[test]
+    fn what_changes_near_the_camera_leaves_the_light_of_the_larger_boxes() {
+        let start = Vec3::splat(0.1);
+        assert_eq!(changed(start, start, 1.0), [false; LEVELS]);
+        // The camera goes to the next metre, with nothing large enough to be in any box.
+        assert_eq!(changed(start, start + Vec3::X * 0.5, 0.01), [true, false, false, false, false]);
+        // A thing of 30 centimetres moves, and then one of 3 metres.
+        let step = start + Vec3::X * 0.1;
+        assert_eq!(changed(start, step, 0.3), [true, true, false, false, false]);
+        assert_eq!(changed(start, step, 3.0), [true; LEVELS]);
+    }
 }
