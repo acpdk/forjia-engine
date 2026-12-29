@@ -146,8 +146,9 @@ pub enum Matter {
     Puffs,
     /// A whole flame, which stands on the place where it is born, goes towards `direction` and burns
     /// as long as it lives. It is twice as high as `size`, times `stretch`. `color` is where it is
-    /// hottest and where it is coldest. A few are enough: 6 for a campfire. `ragged`, `spin` and
-    /// `lit` do nothing.
+    /// hottest and where it is coldest. A few are enough: 7 for a campfire. `ragged` gives it
+    /// small tongues and veins, as real fire has; with 0 it is smooth, as in a drawing. `spin` and `lit` do
+    /// nothing.
     Flames,
     /// A puff that burns when it is born and ends as smoke, for explosions. `color` is that of its fire
     /// and that of its smoke. It needs `ragged`; `lit` puts light only on its smoke.

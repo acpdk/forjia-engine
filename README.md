@@ -355,9 +355,10 @@ The engine has no effects of its own: it has what they are made of, and each gam
 
 ```json
 "effects": {
-  "fire": {"count": 7, "life": 1.4, "size": [0.7, 1], "within": 0.4, "spread": 8, "wind": 0.5,
-           "made_of": "flames", "color": [[3, 2.45, 0.5], [1, 0.33, 0.015]], "opacity": [0.9, 0.9],
-           "grows": true, "begun": true, "with": ["fire_smoke", "embers"]},
+  "fire": {"count": 7, "life": 1.4, "size": [0.7, 1], "stretch": 1.25, "within": 0.4, "spread": 8,
+           "made_of": "flames", "color": [[4.5, 2.6, 0.6], [0.95, 0.2, 0.008]],
+           "opacity": [0.9, 0.9], "ragged": 1, "wind": 0.5, "grows": true, "begun": true,
+           "with": ["fire_smoke", "embers"]},
   "fire_smoke": {"count": 44, "life": 3.2, "size": [0.35, 1.9], "above": 1, "within": 0.5,
                  "speed": [0.8, 1.4], "spread": 12, "gravity": [0, 0.6, 0], "drag": 0.6, "swirl": 0.5,
                  "color": [[0.12, 0.12, 0.12], [0.3, 0.3, 0.3]], "opacity": [0.2, 0],
@@ -387,6 +388,7 @@ The engine has no effects of its own: it has what they are made of, and each gam
 - `"made_of": "flames"` makes each particle a whole flame that stands where it is born, twice as high as
   its `size`. A few are enough. `color` is where it is hottest and where it is coldest: make the cold one
   dark, near 1, because light that is red and bright ends pink. Other colours give blue or green fire.
+  `ragged` gives it small tongues and veins, as real fire has; without it, it is smooth, as in a drawing.
 - `"made_of": "blast"` makes puffs that burn first and end as smoke. `color` is their fire and their smoke.
 - `wind`, from 0 to 1, is how much the `wind` of the scene moves them. They need `drag` to follow it.
 - With `ragged` a moving noise eats their edges: flames get tongues that are redder at the end, and

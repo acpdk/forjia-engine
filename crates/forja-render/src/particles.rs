@@ -689,6 +689,8 @@ fn particle(effect: &Effect, placed: &Placed<'_>, index: u32, moment: Moment) ->
 fn flame(puff: Particle, (way, air): (Vec3, Vec3), tall: f32, age: f32) -> Particle {
     // Pictures in a second of a flame a metre high.
     const PACE: f32 = 45.0;
+    // The share of its height that its air climbs in each.
+    const CLIMBED: f32 = 0.035;
     let slower = tall.max(0.001).sqrt();
     let along = (way + air / (CLIMBS * slower)).normalize_or(Vec3::Y);
     let count = flames::PICTURES as f32;
@@ -698,6 +700,7 @@ fn flame(puff: Particle, (way, air): (Vec3, Vec3), tall: f32, age: f32) -> Parti
         centre: puff.centre + along * tall / 2.0,
         stretch: along * (tall / puff.size.max(0.0001) - 1.0),
         cells: [first % count, (first + 1.0) % count, at - first],
+        reached: [at * CLIMBED, tall / puff.size.max(0.0001), 0.0],
         ..puff
     }
 }

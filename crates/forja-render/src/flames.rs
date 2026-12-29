@@ -32,6 +32,10 @@ const BED: usize = 5;
 const BED_WIDTH: f32 = 0.62;
 const SOURCES: usize = 8;
 
+/// Whirls that shake the air in each step, and the speed that the strongest ones give it.
+const WHIRLS: usize = 24;
+const SHAKES: f32 = 1.0;
+
 struct Air {
     right: Vec<f32>,
     up: Vec<f32>,
@@ -119,6 +123,7 @@ impl Air {
             *up += LIFT * *heat;
             *heat = (*heat - COOLING).max(0.0);
         }
+        self.shake();
         self.turn();
         self.keep_volume();
         self.carry();
@@ -147,6 +152,31 @@ impl Air {
                 let cell = y * WIDTH + x;
                 self.heat[cell] = self.heat[cell].max(heat);
                 self.up[cell] = self.up[cell].max(heat * LEAVES);
+            }
+        }
+    }
+
+    /// Small whirls at random, as those that air has in depth, so that no flame climbs like a mushroom.
+    fn shake(&mut self) {
+        for _ in 0..WHIRLS {
+            let x = self.chance() * WIDTH as f32;
+            let y = self.chance() * HEIGHT as f32 * 0.8;
+            let reach = 3.0 + self.chance() * 9.0;
+            let force = (self.chance() * 2.0 - 1.0) * SHAKES;
+            let near = |at: f32, most: usize| {
+                let first = (at - reach).max(0.0) as usize;
+                first..((at + reach) as usize + 1).min(most)
+            };
+            for row in near(y, HEIGHT) {
+                for column in near(x, WIDTH) {
+                    let (aside, above) = (column as f32 - x, row as f32 - y);
+                    let part = 1.0 - (aside * aside + above * above) / (reach * reach);
+                    if part > 0.0 {
+                        let cell = row * WIDTH + column;
+                        self.right[cell] -= above / reach * part * force;
+                        self.up[cell] += aside / reach * part * force;
+                    }
+                }
             }
         }
     }
@@ -241,7 +271,7 @@ mod tests {
         // FNV-1a. Another number means that every game with flames looks different.
         let mix = |sum: u64, it: &u8| (sum ^ u64::from(*it)).wrapping_mul(0x0100_0000_01b3);
         let sum = pictures().iter().flatten().fold(0xcbf2_9ce4_8422_2325, mix);
-        assert_eq!(sum, 4_762_577_277_065_366_249);
+        assert_eq!(sum, 15_374_308_189_540_453_802);
     }
 
     #[test]

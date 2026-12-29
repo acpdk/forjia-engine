@@ -16,7 +16,8 @@ struct Corner {
     // Where its noise is, the part of its life that has passed and how ragged it is.
     @location(4) @interpolate(flat) noise: vec3f,
     @location(5) @interpolate(flat) size: f32,
-    // Where its light comes from, across the puff; 0 when it shines by itself.
+    // Where its light comes from, across the puff; 0 when it shines by itself. In a flame, how many
+    // times its height its air has climbed, and how many times higher than wide it is.
     @location(6) @interpolate(flat) toward: vec2f,
     // The two cells of its image that are mixed and how much of the second; -1 without image.
     @location(7) @interpolate(flat) cells: vec3f,
@@ -75,7 +76,8 @@ fn vertex(
     // Without a sun, from above.
     let has_sun = max(view.sun_color.r, max(view.sun_color.g, view.sun_color.b)) > 0;
     let source = select(vec3f(0, 1, 0), view.sun.xyz, has_sun);
-    let toward = vec2f(dot(source, wide), dot(source, long)) * look.w;
+    var toward = vec2f(dot(source, wide), dot(source, long)) * look.w;
+    if other.a == FLAMES { toward = reached.xy; }
     return Corner(clip, at, color * vec4f(light, 1), hides, world, look.xyz, size, toward, cells.xyz, other);
 }
 
@@ -146,17 +148,26 @@ const AIR = vec2f(64, 128);
 // Heat at which a flame starts to be seen, at which it hides what is behind, and at which it has the
 // colour of its hottest places.
 const SEEN = 0.05;
-const SOLID = 0.3;
+const SOLID = 0.36;
 const HOTTEST = 0.95;
 // How much of what is behind the coldest parts of a flame hide: not all, so that flames that
 // cross each other join, but most, because red light over what is bright ends pink.
 const THIN = 0.85;
+// The small folds of a ragged flame, which its pictures are too small to have: how many across it and
+// along as much of its height, how far they bend it, and how much heat they take from its edges and from
+// the veins inside.
+const FINE = vec2f(4.2, 1.5);
+const BENDS = 0.22;
+const EATEN = 0.75;
+const VEINS = 0.7;
 
 // The heat of a flame here, between the two pictures: each one is moved as its air goes, so that the
 // flame climbs and does not melt from one into the other.
-fn heat_of(in: Corner, step: vec4f) -> f32 {
+fn heat_of(in: Corner, step: vec4f, folds: vec3f) -> f32 {
     let side = select(1.0, -1.0, in.noise.x < 0.5);
-    let uv = vec2f(in.at.x * side, in.at.y) / 2 + 0.5;
+    let high = in.at.y / 2 + 0.5;
+    let bent = (folds.xy - 0.5) * BENDS * in.noise.z * smoothstep(0.0, 0.6, high);
+    let uv = vec2f(in.at.x * side, in.at.y) / 2 + 0.5 + bent * vec2f(1, 1 / in.toward.y);
     let across = step.xy * vec2f(side, 1) / 2;
     let down = step.zw * vec2f(side, 1) / 2;
     let way = textureSampleGrad(images, image_sampler, uv, i32(in.cells.x), across, down).ba;
@@ -171,7 +182,8 @@ fn heat_of(in: Corner, step: vec4f) -> f32 {
     let old = saturate((life - 0.6) / 0.4);
     let foot = saturate(1 - (in.at.y + 1 - in.at.x * in.at.x * 0.35) / 0.1);
     let edge = saturate((max(abs(in.at.x), in.at.y) - 0.8) / 0.2);
-    return mix(first, second, part) - young * young - old * 0.9 - foot * foot - edge;
+    let eaten = in.noise.z * EATEN * mix(0.25, 1.0, smoothstep(0.0, 0.7, high)) * (folds.z - 0.25);
+    return mix(first, second, part) - eaten - young * young - old * 0.9 - foot * foot - edge;
 }
 
 // What a puff gives to the picture.
@@ -182,9 +194,24 @@ struct Shown {
     hides: f32,
 }
 
+// The folds here, from 0 to 1, which climb with the air: how much they bend the flame to the right and
+// up, and how much heat they take.
+fn folds_of(in: Corner) -> vec3f {
+    if in.noise.z == 0 { return vec3f(0.5, 0.5, 0); }
+    let place = vec2f(in.at.x, (in.at.y - in.toward.x * 2) * in.toward.y);
+    let at = vec3f(place * FINE, in.toward.x * 1.7 + in.noise.x * 97);
+    let large = smooth_chance(at);
+    let small = smooth_chance(at * vec3f(2.7, 2.2, 1.6) + 57);
+    return vec3f(large, small, large * 0.45 + small * 0.55);
+}
+
 fn flame(in: Corner, step: vec4f) -> Shown {
-    let heat = heat_of(in, step);
-    let share = smoothstep(SEEN, HOTTEST, heat);
+    let folds = folds_of(in);
+    let heat = heat_of(in, step, folds);
+    let high = in.at.y / 2 + 0.5;
+    // Veins that are colder, more of them the higher they are.
+    let vein = in.noise.z * VEINS * folds.z * (0.5 + high);
+    let share = smoothstep(SEEN, HOTTEST, heat - vein);
     // From one colour to the other as hot things do, whose light grows much faster than their heat.
     let color = in.other.rgb * pow(max(in.color.rgb, vec3f(0.0001)) / max(in.other.rgb, vec3f(0.0001)), vec3f(share));
     return Shown(color, smoothstep(SEEN, SOLID, heat), mix(THIN, 1.0, share));
