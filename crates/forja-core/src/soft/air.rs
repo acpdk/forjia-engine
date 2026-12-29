@@ -42,45 +42,59 @@ impl Air {
         let at = |size: f64| [(x - gone_x) / size, (y - gone_y) / size, (z - gone_z) / size];
         let [large, small] = [at(GUST), at(EDDY)];
         let strength = 1.0 + self.gusts * 0.8 * noise(large, 0);
-        let eddy = Vec3::new(noise(small, 1), noise(small, 2), noise(small, 3));
+        let eddy = Vec3::from(noises(small, [1, 2, 3]));
         self.velocity * strength + eddy * (self.velocity.length() * self.gusts * EDDY_SPEED)
     }
 }
 
 /// Smooth noise from -1 to 1, with a random number at each whole place.
 pub(super) fn noise(at: [f64; 3], seed: u32) -> f32 {
-    let cell = at.map(f64::floor);
-    let [x, y, z] = [0, 1, 2].map(|axis: usize| {
-        let part = |values: &[f64; 3]| values.get(axis).copied().unwrap_or_default();
-        let part = (part(&at) - part(&cell)) as f32;
-        part * part * (3.0 - 2.0 * part)
-    });
+    let [noise] = noises(at, [seed]);
+    noise
+}
+
+/// The [`noise`] of each of `seeds` in the same place, which share most of the work.
+fn noises<const COUNT: usize>([x, y, z]: [f64; 3], seeds: [u32; COUNT]) -> [f32; COUNT] {
+    let ([left, right], x) = beside(x);
+    let ([up, down], y) = beside(y);
+    let ([far, near], z) = beside(z);
+    let (left, right) = (add(BEGUN, left), add(BEGUN, right));
+    let line = |row, layer| (add(add(left, row), layer), add(add(right, row), layer));
+    let lines = (line(up, far), line(down, far), line(up, near), line(down, near));
+    let mut noises = [0.0; COUNT];
+    for (noise, seed) in noises.iter_mut().zip(seeds) {
+        let mixed =
+            |(left, right)| mix(random(add(left, seed.into())), random(add(right, seed.into())), x);
+        let far = mix(mixed(lines.0), mixed(lines.1), y);
+        *noise = mix(far, mix(mixed(lines.2), mixed(lines.3), y), z);
+    }
+    noises
+}
+
+/// The whole numbers around `at`, and how much of the second it has, without corners.
+fn beside(at: f64) -> ([i64; 2], f32) {
+    let cell = at.floor();
+    let part = (at - cell) as f32;
     // Beyond the largest whole number it stays there, and the noise is only less random.
-    let [column, row, layer] = cell.map(|it| it as i64);
-    let corner = |right: i64, up: i64, near: i64| {
-        random([
-            column.wrapping_add(right),
-            row.wrapping_add(up),
-            layer.wrapping_add(near),
-            i64::from(seed),
-        ])
-    };
-    let line = |up, near| mix(corner(0, up, near), corner(1, up, near), x);
-    let side = |near| mix(line(0, near), line(1, near), y);
-    mix(side(0), side(1), z)
+    let whole = cell as i64;
+    ([whole, whole.wrapping_add(1)], part * part * (3.0 - 2.0 * part))
 }
 
 fn mix(from: f32, to: f32, part: f32) -> f32 {
     from + (to - from) * part
 }
 
-/// From -1 to 1, always the same for the same numbers.
-fn random(numbers: [i64; 4]) -> f32 {
-    let mix = |hash: u64, number: i64| {
-        let mixed = (hash ^ number.cast_unsigned()).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        mixed ^ (mixed >> 29)
-    };
-    let hash = numbers.into_iter().fold(0x2545_f491_4f6c_dd1d, mix);
+/// The hash of no numbers.
+const BEGUN: u64 = 0x2545_f491_4f6c_dd1d;
+
+/// `hash` with one more number in it.
+fn add(hash: u64, number: i64) -> u64 {
+    let mixed = (hash ^ number.cast_unsigned()).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed ^ (mixed >> 29)
+}
+
+/// From -1 to 1, always the same for the same `hash`.
+fn random(hash: u64) -> f32 {
     let hash = hash.wrapping_mul(0xbf58_476d_1ce4_e5b9);
     // The upper 16 bits fit exactly.
     (hash >> 48) as f32 / 32_767.5 - 1.0
@@ -117,6 +131,14 @@ mod tests {
         for pair in values.windows(2) {
             assert!((pair[0] - pair[1]).abs() < 0.04, "{pair:?}");
         }
+    }
+
+    #[test]
+    fn noise_keeps_its_bits() {
+        let found = [0, 1, 2, 3].map(|seed| noise([12.3, -4.56, 0.789], seed).to_bits());
+        assert_eq!(found, [1038365292, 1040643356, 3188345550, 3196002013]);
+        let [one, two] = noises([12.3, -4.56, 0.789], [1, 2]).map(f32::to_bits);
+        assert_eq!([one, two], [found[1], found[2]]);
     }
 
     #[test]
