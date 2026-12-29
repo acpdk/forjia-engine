@@ -3,8 +3,9 @@ use std::ops::RangeInclusive;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Diagnostic;
+use crate::material::MAX_FILMS;
 use crate::scene::{MAX_COORDINATE, check_color};
+use crate::{Coat, Diagnostic};
 
 /// Largest exposure.
 const MAX_EXPOSURE: f32 = 100.0;
@@ -147,6 +148,12 @@ pub struct Look {
     /// around what is in front, and models with bones have a bright edge. It looks best with plain colours.
     #[serde(default)]
     pub drawn: bool,
+    /// Materials with `sees_behind` laid over the whole picture, one after another, before the texts, the
+    /// particles and the smoke: lines around things, a wave of hot air or the view under water. Their
+    /// `color` takes the place of the picture, which is the one that they get.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_FILMS))]
+    pub films: Vec<Coat>,
     /// The share of the width and height at which the scene is drawn before it is enlarged and
     /// sharpened: 0.5 draws a quarter of the pixels, for slow devices. Texts over the picture keep
     /// every pixel. Pixel art goes without it.
@@ -183,6 +190,7 @@ impl Default for Look {
             saturation: one(),
             contrast: one(),
             drawn: false,
+            films: Vec::new(),
             resolution: one(),
             skip_hidden: false,
         }

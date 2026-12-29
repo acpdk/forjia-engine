@@ -8,6 +8,7 @@ use crate::coat_images::CoatImages;
 use crate::frame::to_bytes;
 use crate::items::{self, create_pipeline};
 use crate::models::MAX_PICTURE_TRIANGLES;
+use crate::painter::LIGHT;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
@@ -60,7 +61,8 @@ const BEFORE: &str = concat!(
 const THROUGH: &str = concat!(
     include_str!("picture_rays.wgsl"),
     include_str!("behind.wgsl"),
-    include_str!("through.wgsl")
+    include_str!("through.wgsl"),
+    include_str!("film.wgsl")
 );
 /// The same for models.
 const BEFORE_OF_MODELS: &str = concat!(
@@ -73,7 +75,7 @@ const BEFORE_OF_MODELS: &str = concat!(
     include_str!("coat_model.wgsl")
 );
 /// How a function that says how a surface takes light begins.
-const LIGHT: &str = "fn light(";
+const LIGHT_FUNCTION: &str = "fn light(";
 /// In place of `share.wgsl` for a material that has it.
 const OWN_SHARE: &str = "const LIGHTS_BEHIND = true;\n\
     fn lit_share(facing: f32, clear: f32) -> vec3f {\n    \
@@ -97,6 +99,8 @@ struct Loaded {
     images: CoatImages,
     corners: Option<MaterialCorners>,
     sees_behind: bool,
+    /// To lay it over the whole picture.
+    film: Option<LatePipeline>,
 }
 
 /// The things of one material in a picture.
@@ -114,6 +118,22 @@ pub(crate) struct Behind<'a> {
     group: Group<'a>,
     pub(crate) ball: Ball,
 }
+
+/// A material over the whole picture, ready to draw.
+pub(crate) struct Film<'a> {
+    pipeline: &'a LatePipeline,
+    coats: wgpu::BindGroup,
+}
+
+/// What a film goes on.
+const NO_ITEM: Item = Item {
+    id: 0,
+    shape: Shape::Box,
+    position: [0.0; 3],
+    rotation: [0.0, 0.0, 0.0, 1.0],
+    size: [0.0; 3],
+    color: [1.0; 3],
+};
 
 impl MaterialArt {
     /// What the graphics card runs for shapes.
@@ -164,7 +184,7 @@ impl MaterialArt {
 
     /// Whether the file says how the surface takes light.
     fn has_light(&self) -> bool {
-        self.source.lines().any(|line| line.trim_start().starts_with(LIGHT))
+        self.source.lines().any(|line| line.trim_start().starts_with(LIGHT_FUNCTION))
     }
 
     /// Looks for mistakes without a graphics card.
@@ -199,7 +219,8 @@ impl MaterialArt {
             .map_err(|error| mistake(error.location(whole), error.message().to_string()))?;
         let is_light = |it: &wgpu::naga::Function| it.name.as_deref() == Some("light");
         if !self.has_light() && module.functions.iter().any(|(_, it)| is_light(it)) {
-            let message = format!("the function `light` must begin its line with `{LIGHT}`");
+            let message =
+                format!("the function `light` must begin its line with `{LIGHT_FUNCTION}`");
             return Err(mistake(None, message));
         }
         // Only what every graphics card has.
@@ -251,7 +272,7 @@ impl Coats {
         images: &BTreeMap<String, CoatImages>,
     ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
-        let load = |(material, images): (&MaterialArt, &CoatImages)| {
+        let load = |name: &String, material: &MaterialArt, images: &CoatImages| {
             let shader = Stage::compile_whole(device, "material of the game", material.shader());
             let has_holes = material.has_holes();
             let sees_behind = material.sees_behind;
@@ -270,7 +291,16 @@ impl Coats {
                 }
                 (stage, pipeline)
             });
+            let film = sees_behind.then(|| {
+                let (device, layout) = (device.clone(), layout.clone());
+                LatePipeline::new(Box::new(move || create_film(&device, &layout, &shader)))
+            });
+            let is_film = art.looks.iter().flat_map(|it| &it.films).any(|it| it.name == *name);
+            if let Some(film) = film.as_ref().filter(|_| is_film) {
+                LatePipeline::force(film);
+            }
             Loaded {
+                film,
                 pipelines: pipelines.into(),
                 numbers: material.numbers.clone(),
                 has_holes,
@@ -280,7 +310,7 @@ impl Coats {
             }
         };
         let loaded = art.materials.iter().filter_map(|(name, material)| {
-            Some((name.clone(), load((material, images.get(name)?))))
+            Some((name.clone(), load(name, material, images.get(name)?)))
         });
         self.loaded = loaded.collect();
     }
@@ -355,6 +385,20 @@ impl Coats {
         things.into_iter().map(prepare).collect()
     }
 
+    /// The materials that go over the whole picture. One that is not loaded does nothing.
+    pub(crate) fn prepare_films(&self, device: &wgpu::Device, frame: &Frame) -> Vec<Film<'_>> {
+        let films = frame.look.iter().flat_map(|look| &look.films);
+        let prepare = |coat: &Coat| {
+            let loaded = self.loaded.get(&coat.name)?;
+            let bytes = coat_bytes((coat, &NO_ITEM), (&loaded.numbers, None), seconds_of(frame));
+            let coats = create_coats(device, (0, 0.0), &bytes);
+            let resources = [coats.as_entire_binding()].into_iter();
+            let coats = bind(device, &self.layout, resources.chain(loaded.images.resources()));
+            Some(Film { pipeline: loaded.film.as_ref()?, coats })
+        };
+        films.filter_map(prepare).collect()
+    }
+
     /// Draws them.
     pub(crate) fn through(&self) -> &Through {
         &self.through
@@ -382,6 +426,43 @@ impl Coats {
         let items = items::Prepared::new(device, things, (boxes, corners, seconds), past);
         Group { loaded, items, coats }
     }
+}
+
+impl Film<'_> {
+    /// All but the group of the material is already there.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(self.pipeline);
+        pass.set_bind_group(1, &self.coats, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+fn create_film(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("film"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vertex_film"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fragment_film"),
+            compilation_options: Default::default(),
+            targets: &[Some(LIGHT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 impl Behind<'_> {

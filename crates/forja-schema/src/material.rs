@@ -14,6 +14,8 @@ const MAX_NUMBERS: usize = 32;
 const MAX_IMAGES: usize = 16;
 /// Most squares along a side of what bends.
 const MAX_CELLS: u32 = 256;
+/// Most materials over the picture at once.
+pub(crate) const MAX_FILMS: usize = 8;
 /// Furthest that a corner may move, in metres.
 const MAX_REACH: f32 = 1_000.0;
 /// Furthest from 0 that one may be.
@@ -266,15 +268,7 @@ impl Scene {
                     "Remove `material`, or what takes the place of the shape or the model.",
                 ));
             }
-            let Some(material) = self.materials.get(&coat.name) else {
-                found.push(Diagnostic::new(
-                    "unknown_material",
-                    format!("{at}.name"),
-                    format!("`materials` has no `{}`", coat.name),
-                    "Add it to `materials` with its file, or use a name from there.",
-                ));
-                continue;
-            };
+            let Some(material) = self.check_coat(coat, &at, found) else { continue };
             if material.sees_behind && entity.model.is_some() {
                 found.push(Diagnostic::new(
                     "model_that_sees_behind",
@@ -283,23 +277,64 @@ impl Scene {
                     "Give the material to a `shape` in the place of the glass or the water.",
                 ));
             }
-            for (name, number) in &coat.numbers {
-                let at = format!("{at}.numbers.{name}");
-                number.check(&at, found);
-                let expected = material.numbers.get(name).map(|it| it.parts().len());
-                if expected != Some(number.parts().len()) {
-                    let expected = expected.map_or_else(
-                        || format!("the material `{}` has no such number", coat.name),
-                        |count| format!("the material `{}` has {count} there", coat.name),
-                    );
-                    found.push(Diagnostic::new(
-                        "wrong_material_number",
-                        at,
-                        expected,
-                        "Write it as in `numbers` of the material.",
-                    ));
-                }
+        }
+        let others = self.other_looks.iter().enumerate();
+        let others = others.map(|(index, look)| (format!("other_looks[{index}]"), look));
+        for (at, look) in self.look.iter().map(|look| ("look".to_string(), look)).chain(others) {
+            self.check_films(&look.films, &at, found);
+        }
+    }
+
+    fn check_films(&self, films: &[Coat], at: &str, found: &mut Vec<Diagnostic>) {
+        if films.len() > MAX_FILMS {
+            found.push(Diagnostic::new(
+                "too_many_films",
+                format!("{at}.films"),
+                format!("{} films, the limit is {MAX_FILMS}", films.len()),
+                "Join some in one file: each one looks at every pixel of the picture.",
+            ));
+        }
+        for (index, film) in films.iter().enumerate() {
+            let at = format!("{at}.films[{index}]");
+            if self.check_coat(film, &at, found).is_some_and(|it| !it.sees_behind) {
+                found.push(Diagnostic::new(
+                    "film_that_sees_nothing",
+                    at,
+                    format!("the material `{}` does not read the picture", film.name),
+                    "Give it `\"sees_behind\": true` in `materials`.",
+                ));
             }
         }
+    }
+
+    /// The material of a coat, when there is one with that name.
+    fn check_coat(&self, coat: &Coat, at: &str, found: &mut Vec<Diagnostic>) -> Option<&Material> {
+        let Some(material) = self.materials.get(&coat.name) else {
+            found.push(Diagnostic::new(
+                "unknown_material",
+                format!("{at}.name"),
+                format!("`materials` has no `{}`", coat.name),
+                "Add it to `materials` with its file, or use a name from there.",
+            ));
+            return None;
+        };
+        for (name, number) in &coat.numbers {
+            let at = format!("{at}.numbers.{name}");
+            number.check(&at, found);
+            let expected = material.numbers.get(name).map(|it| it.parts().len());
+            if expected != Some(number.parts().len()) {
+                let expected = expected.map_or_else(
+                    || format!("the material `{}` has no such number", coat.name),
+                    |count| format!("the material `{}` has {count} there", coat.name),
+                );
+                found.push(Diagnostic::new(
+                    "wrong_material_number",
+                    at,
+                    expected,
+                    "Write it as in `numbers` of the material.",
+                ));
+            }
+        }
+        Some(material)
     }
 }

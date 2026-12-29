@@ -426,6 +426,10 @@ fn surface(at: At, plain: Surface) -> Surface {
   there, its `place` and whether it `is_sky`, so `distance(behind.place, at.world)` is how much water there
   is. The surface also reflects the picture. Those that are nearer see the others. Only a `shape` can have
   it, it leaves no shadow, and what is hidden or out of the picture is not there to be found.
+- `"look": {"films": [{"name": "ink", "numbers": {"dark": 0.8}}]}` lays such materials over the whole picture,
+  up to 8, one after another. There `plain.color` is the picture, `at.uv` the place in it, and the `color`
+  that the function returns takes its place: lines around things, hot air, or the view under water.
+  Texts, labels, particles and the smoke of rooms go over them, and then the colours of `look`.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`

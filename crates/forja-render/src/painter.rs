@@ -142,6 +142,7 @@ struct Things<'a> {
     coats: coats::Prepared<'a>,
     /// Those that are drawn over the others.
     behind: Vec<coats::Behind<'a>>,
+    films: Vec<coats::Film<'a>>,
     models: models::Prepared<'a>,
     cloths: cloths::Prepared,
     hairs: hairs::Prepared,
@@ -512,6 +513,7 @@ impl Painter {
             items: Items::prepare(&self.device, &shapes, past),
             coats: self.coats.prepare(&self.device, frame, past),
             behind: self.coats.prepare_behind(&self.device, frame, &Sight::new(matrix, height)),
+            films: self.coats.prepare_films(&self.device, frame),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
                 self.models.carry(frame, cloth.on.as_ref())
@@ -728,6 +730,7 @@ impl Painter {
             || has_mirrors
             || has_water
             || !things.behind.is_empty()
+            || !things.films.is_empty()
             || !things.particles.is_empty()
             || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
@@ -773,6 +776,12 @@ impl Painter {
                 let ink = self.ink.get_or_init(|| Ink::new(&self.device, &self.views));
                 ink.draw(&self.device, encoder, &views.picture, (&depth, light));
                 self.end_stage(encoder, "drawn lines");
+            }
+            if !things.films.is_empty() {
+                let view = (&views.picture, views.matrix);
+                let to = (light, &depth);
+                self.coats.through().lay(&self.device, encoder, view, &things.films, to);
+                self.end_stage(encoder, "films");
             }
             let whole = (&depth, eye_size);
             coarse = self.particles.draw_coarse(
