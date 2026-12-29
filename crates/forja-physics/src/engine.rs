@@ -2,7 +2,7 @@
 //! numbers become the game's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
@@ -31,7 +31,7 @@ pub(crate) struct Engine {
     tiles: AllTiles,
     began_touching: Vec<(String, String)>,
     /// The pieces of what broke last, which come one after another.
-    cells: Option<(Cut, Vec<Option<Cell>>)>,
+    cells: Option<(Cut, Arc<[Option<Cell>]>)>,
     /// What touched in the game that this one goes on from, until its first step.
     touched_before: Option<BTreeSet<(String, String)>>,
     /// Whether a step longer than nothing was made.
@@ -454,7 +454,7 @@ impl Engine {
 
     fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
         if self.cells.as_ref().is_none_or(|(cut, _)| *cut != piece.cut) {
-            self.cells = Some((piece.cut, piece.cut.cells()));
+            self.cells = Some((piece.cut, piece.cut.shared_cells()));
         }
         let (_, cells) = self.cells.as_ref()?;
         cells.get(piece.number as usize)?.as_ref()
