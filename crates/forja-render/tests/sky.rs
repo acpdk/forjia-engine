@@ -109,9 +109,11 @@ fn metal_reflects_the_sky_where_it_looks() {
     assert!(up[2] > 200 && up[0] < 30, "the top: {up:?}");
     let down = sheet(metal(0.1), -40.0);
     assert!(down[0] > 200 && down[2] < 30, "the ground: {down:?}");
-    // A rough one mixes everything around.
+    // A rough one mixes everything around, so it has more green for its blue. It sends back about a third
+    // of the light, so it is darker too.
     let rough = sheet(metal(1.0), 40.0);
-    assert!(rough[2] < up[2] && rough[1] > up[1] + 30, "{rough:?}");
+    let green = |it: [u8; 3]| f32::from(it[1]) / f32::from(it[2]);
+    assert!(rough[2] < up[2] && green(rough) > green(up) + 0.15, "{rough:?} {up:?}");
 }
 
 #[test]

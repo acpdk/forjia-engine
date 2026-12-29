@@ -119,11 +119,15 @@ fn add_relief(normal: vec3f, relief: vec3f, world: vec3f, uv: vec2f) -> vec3f {
     return normalize(turned + normal * relief.z);
 }
 
-// How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
+// How much of the light around a surface sends to the eye. A search found it: `docs/formulas.md` says how,
+// and how far it is from the right answer. The numbers have no meaning one by one.
 fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
-    let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
-    let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
-    return reflection * (-1.04 * a + r.z) + 1.04 * a + r.w;
+    let smooth_part = 1.5446 - 2.299 * roughness;
+    let bend = (0.7228 * to_eye - 2.1421) * to_eye + (0.4598 * roughness + 1.9055);
+    let colored = (bend * to_eye - 0.3458) * smooth_part + 0.7357;
+    let turned = 0.7664 * to_eye + (1.2595 * roughness - 1.3392);
+    let edge = turned * min((0.4252 - to_eye) * min(turned, -0.3855) - 0.0753, -0.0104);
+    return reflection * colored + edge;
 }
 
 // The bright edge of a figure in a drawing, which tells it from what is behind: the light from above
@@ -143,8 +147,9 @@ struct Surface {
     // The colour of its light from below, and the share that it reflects seen from the front.
     matt: vec3f,
     reflection: vec3f,
-    // How much of the light from all sides arrives.
+    // How much of the light from all sides arrives, and what its texture alone says of it.
     open: f32,
+    drawn_open: f32,
 }
 
 // Textures a little sharper when the picture is enlarged later. As sharp as the large picture would
@@ -170,13 +175,15 @@ fn surface_of(in: Corner, is_front: bool) -> Surface {
     // In a drawing the relief would break the steps of the light into noise.
     let normal = select(surface_normal, bumped, material.relief != 0 && view.style.x == 0);
     let metallic = saturate(material.metallic * metal_rough.b);
+    let drawn_open = mix(1.0, shade, material.occlusion);
     return Surface(
         base,
         select(-normal, normal, is_front),
         clamp(material.roughness * metal_rough.g, MIN_ROUGHNESS, 1.0),
         base.rgb * (1 - metallic),
         mix(vec3f(PLAIN_REFLECTION), base.rgb, metallic),
-        min(mix(1.0, shade, material.occlusion), contact_at(in.clip)));
+        min(drawn_open, contact_at(in.clip)),
+        drawn_open);
 }
 
 fn toward_eye(place: vec3f) -> vec3f {
@@ -204,11 +211,13 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     var ambient = base.rgb * view.ambient.rgb * open;
     let mirror = reflect(-eye, normal);
     let near = reflected(in.world, mirror, roughness);
-    let shine = reflected_share(max(dot(normal, eye), 0), roughness, reflection);
+    // Without contact shade: what hides the sky from a mirror sends light too. The judge of light says
+    // that every way to darken it is worse, in `docs/formulas.md`.
+    let shine = reflected_share(max(dot(normal, eye), 0), roughness, reflection) * surface.drawn_open;
     if view.ambient.w > 0 || near.a > 0 || has_around() {
         let far = mirrored_sky(in.world, mirror, roughness);
         let mirrored = near.rgb + far * (1 - near.a);
-        ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
+        ambient = matt * light_around(in.world, normal) * open + mirrored * shine;
     }
     var lit = ambient + direct * sun_on(in.world, normal);
     let is_thin = material.is_see_through > 0;
@@ -227,7 +236,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     }
     if view.style.x * in.is_figure > 0 { lit += edge_light(in.world, normal, eye); }
     let whole = lit + glow * material.emissive.rgb * in.tint;
-    return seen_in_room(vec4f(through_fog(whole, in.world), alpha), (matt + shine) * open, in.world);
+    return seen_in_room(vec4f(through_fog(whole, in.world), alpha), matt * open + shine, in.world);
 }
 
 @fragment
@@ -248,7 +257,8 @@ fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     if surface.base.a < material.alpha_cutoff { discard; }
     if material.is_unlit > 0 { return Seen(vec4f(0), vec4f(0)); }
     let facing = max(dot(surface.normal, toward_eye(in.world)), 0);
-    let share = reflected_share(facing, surface.roughness, surface.reflection) * surface.open;
+    let share = reflected_share(facing, surface.roughness, surface.reflection)
+        * surface.drawn_open;
     return Seen(vec4f(surface.normal, surface.roughness), vec4f(share * fog_before(in.world).a, 1));
 }
 
