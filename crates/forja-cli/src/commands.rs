@@ -92,6 +92,25 @@ enum Command {
         #[arg(long)]
         bindings: Option<String>,
     },
+    /// Save the pictures of a play one after another, each joined with those before, as a window shows them
+    Film {
+        #[command(flatten)]
+        files: Files,
+        /// The first tick; the eight pictures before it are drawn and not saved
+        #[arg(long)]
+        first: u64,
+        #[arg(long)]
+        last: u64,
+        #[arg(long, default_value_t = 2)]
+        every: u64,
+        /// Folder for `00000.png`, `00001.png`...
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 960)]
+        width: u32,
+        #[arg(long, default_value_t = 540)]
+        height: u32,
+    },
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
@@ -192,6 +211,9 @@ impl Cli {
             #[cfg(target_arch = "wasm32")]
             Command::Capture { files, tick, bindings, .. } => {
                 capture(game, &files, tick, bindings.as_deref()).await
+            }
+            Command::Film { files, first, last, every, out, width, height } => {
+                film(game, &files, (first, last, every.max(1)), &out, (width, height))
             }
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
@@ -389,6 +411,39 @@ fn capture<G: Game>(
     });
     let envelope = Envelope::success(format!("Saved the picture of tick {reached}"), data);
     Ok(warn_of_early_end(envelope, reached, tick))
+}
+
+fn film<G: Game>(
+    game: &G,
+    files: &Files,
+    (first, last, every): (u64, u64, u64),
+    out: &std::path::Path,
+    (width, height): (u32, u32),
+) -> Result<Envelope, Envelope> {
+    let (levels, inputs) = files.read(game)?;
+    let start = first.saturating_sub(every.saturating_mul(8));
+    let mut replay = files.from.replay_until(game, &levels, &inputs, start)?;
+    let art = levels.load_art(replay.world().level(), replay.world().look.as_ref())?;
+    let mut renderer = Renderer::new().map_err(render_failure)?;
+    renderer.load(&art).map_err(render_failure)?;
+    let mut saved = 0_u64;
+    while replay.world().ticks_played() <= last {
+        let tick = replay.world().ticks_played();
+        let frame = frame_of::<G>(replay.world());
+        let image = renderer.render_next(&frame, width, height).map_err(render_failure)?;
+        if tick >= first {
+            let number = tick.saturating_div(every);
+            write_png(&out.join(format!("{number:05}.png")), &image)?;
+            saved = saved.saturating_add(1);
+        }
+        for _ in 0..every {
+            replay.step();
+        }
+        if replay.world().ticks_played() == tick {
+            break;
+        }
+    }
+    Ok(Envelope::success(format!("Saved {saved} pictures"), json!({ "pictures": saved })))
 }
 
 /// The touch buttons and sticks of a file of bindings, as they are before any finger.

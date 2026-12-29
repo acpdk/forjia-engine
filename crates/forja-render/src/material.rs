@@ -141,11 +141,13 @@ fn numbers_of(material: &Material) -> Vec<u8> {
         Alpha::Mask(cutoff) => (cutoff, false),
         Alpha::Blend => (0.0, true),
     };
+    // Holes and two sides: a leaf, that lets part of the light behind it through.
+    let is_leaf = matches!(material.alpha, Alpha::Mask(_)) && material.double_sided;
     let relief = material.normal_texture.map_or(0.0, |_| material.normal_scale);
     let [r, g, b] = material.emissive;
     let as_number = |is_true| f32::from(u8::from(is_true));
     let surface = [material.metallic, material.roughness, relief, material.occlusion_strength];
-    let rules = [cutoff, as_number(is_see_through), as_number(material.unlit), 0.0];
+    let rules = [cutoff, as_number(is_see_through), as_number(material.unlit), as_number(is_leaf)];
     to_bytes(&[material.base_color, [r, g, b, 0.0], surface, rules].concat())
 }
 

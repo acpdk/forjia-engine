@@ -8,6 +8,7 @@ struct Material {
     alpha_cutoff: f32,
     is_see_through: f32,
     is_unlit: f32,
+    is_leaf: f32,
 }
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_texture: texture_2d<f32>;
@@ -37,6 +38,8 @@ const PLAIN_REFLECTION = 0.04;
 // The share of the light on the other side of a see-through surface that comes out of this one, as in
 // the glass of a lantern.
 const GOES_THROUGH = 0.5;
+// The same of a leaf, which takes away blue and red more than green.
+const THROUGH_LEAF = vec3f(0.62, 0.7, 0.2);
 // A smaller one makes a highlight too small to see.
 const MIN_ROUGHNESS = 0.05;
 
@@ -211,8 +214,10 @@ fn seen(in: Corner, is_front: bool) -> Seen {
         ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
     }
     var lit = ambient + direct * sun_on(in.world, normal);
-    let is_thin = material.is_see_through > 0;
-    let through = matt * GOES_THROUGH;
+    let is_leaf = material.is_leaf > 0;
+    let is_thin = material.is_see_through > 0 || is_leaf;
+    let through = matt * select(vec3f(GOES_THROUGH), THROUGH_LEAF, is_leaf);
+    if is_leaf { lit += through * light_around(in.world, -normal) * open; }
     if is_thin { lit += through * sun_on(in.world, -normal); }
     let of_lamps = LitSide(
         normal, eye, matt, select(vec3f(0), through, is_thin), reflection, roughness);
