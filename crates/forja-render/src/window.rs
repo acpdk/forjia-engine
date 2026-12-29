@@ -100,8 +100,7 @@ impl WindowRenderer {
     /// The share of the width and height at which `frame` asks to be drawn. Nothing if its pixels should
     /// stay as they are: in pixel art, and in a look without smooth edges.
     pub fn resolution(&self, frame: &Frame) -> Option<f32> {
-        let is_smooth = frame.look.as_ref().is_none_or(|look| look.smooth_edges);
-        self.painter.resolution(frame).filter(|_| is_smooth)
+        self.painter.resolution_that_may_change(frame)
     }
 
     /// Draws the next frames at `most` of the width and height or at what they ask for, if it is less, and

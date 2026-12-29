@@ -66,6 +66,20 @@ impl Renderer {
         self.painter.load(art)
     }
 
+    /// The same as [`WindowRenderer::resolution`].
+    ///
+    /// [`WindowRenderer::resolution`]: crate::WindowRenderer::resolution
+    pub fn resolution(&self, frame: &Frame) -> Option<f32> {
+        self.painter.resolution_that_may_change(frame)
+    }
+
+    /// The same as [`WindowRenderer::limit_resolution`].
+    ///
+    /// [`WindowRenderer::limit_resolution`]: crate::WindowRenderer::limit_resolution
+    pub fn limit_resolution(&mut self, most: f32) {
+        self.painter.most_resolution = most;
+    }
+
     /// Draws `frame` after the last one, as a window does: with a steady look, it has something of
     /// those before. [`Self::render`] always draws one alone.
     ///
