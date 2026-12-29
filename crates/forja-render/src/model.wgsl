@@ -43,25 +43,16 @@ struct Vertex {
 
 fn corner_of(in: Vertex, place: Place) -> Corner {
     let rows = rows_of(place);
-    let rest = Bent(vec4f(in.position, 1) * rows, vec4f(in.normal, 0) * rows);
-    let bent = bent_corner(rest, in.uv, in.place, false);
+    let world = vec4f(in.position, 1) * rows;
     var out: Corner;
-    out.clip = view.view_projection * vec4f(bent.world, 1);
-    out.world = bent.world;
-    out.normal = bent.normal;
+    out.clip = view.view_projection * vec4f(world, 1);
+    out.world = world;
+    out.normal = vec4f(in.normal, 0) * rows;
     out.uv = in.uv;
     out.color = in.color * place.tint;
     out.tint = place.tint.rgb;
     out.kind = vec2u(0, in.place);
     return out;
-}
-
-// Where a corner that was at `world` in the last picture was after it bent.
-fn last_corner(in: Vertex, place: Place, position: vec3f, normal: vec3f, world: vec3f) -> vec3f {
-    if !BENDS { return world; }
-    let rows = rows_of(place);
-    let rest = Bent(vec4f(position, 1) * rows, vec4f(normal, 0) * rows);
-    return bent_corner(rest, in.uv, in.place, true).world;
 }
 
 @vertex
@@ -90,7 +81,7 @@ fn vertex_with_bones(in: Vertex, place: Place, hold: Hold) -> Corner {
 @vertex
 fn vertex_moved(in: Vertex, place: Place, step: Step) -> Moved {
     let corner = corner_of(in, place);
-    return moved_from(corner.clip, last_corner(in, place, in.position, in.normal, corner.world), step);
+    return moved_from(corner.clip, corner.world, step);
 }
 
 @vertex
@@ -100,10 +91,33 @@ fn vertex_with_bones_moved(in: Vertex, place: Place, hold: Hold, step: Step) -> 
     let pose = last_bones[at.x] * hold.weights.x + last_bones[at.y] * hold.weights.y
         + last_bones[at.z] * hold.weights.z + last_bones[at.w] * hold.weights.w;
     let shaped = last_shape(in.position, in.corner, place.first_bone);
-    let posed = vec4f(shaped, 1) * pose;
-    let last = vec4f(posed, 1) * rows_of(place);
-    let normal = turn_normal(in.normal, pose);
-    return moved_from(corner.clip, last_corner(in, place, posed, normal, last), step);
+    let last = vec4f(vec4f(shaped, 1) * pose, 1) * rows_of(place);
+    return moved_from(corner.clip, last, step);
+}
+
+// Turns the relief of the texture to the surface, whose directions come from how the place and
+// the UV change between pixels, so models need no tangents.
+fn add_relief(normal: vec3f, relief: vec3f, world: vec3f, uv: vec2f) -> vec3f {
+    let across = dpdx(world);
+    let down = dpdy(world);
+    let uv_across = dpdx(uv);
+    let uv_down = dpdy(uv);
+    let a = cross(normal, down);
+    let b = cross(across, normal);
+    let tangent = a * uv_across.x + b * uv_down.x;
+    let bitangent = a * uv_across.y + b * uv_down.y;
+    let longest = max(dot(tangent, tangent), dot(bitangent, bitangent));
+    if longest <= 0 { return normal; }
+    // The green of glTF points up the image, and V goes down.
+    let turned = (tangent * relief.x - bitangent * relief.y) * inverseSqrt(longest);
+    return normalize(turned + normal * relief.z);
+}
+
+// Textures a little sharper when the picture is enlarged later. As sharp as the large picture would
+// need, thin lines in them break, unless several pictures, each a little moved, are joined.
+fn sharpness() -> f32 {
+    let is_joined = any(view.style.zw != vec2f(0));
+    return select(0.5 * log2(view.style.y), log2(view.style.y) - 1.0, is_joined);
 }
 
 fn plain_surface(in: Corner, is_front: bool) -> Surface {

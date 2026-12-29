@@ -1,10 +1,7 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
-
-use forja_assets::Texture;
-use forja_render::{Art, Frame, Image, ImageArt, Item, MaterialArt, PlacedCoat, Renderer};
+use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedCoat, Renderer};
 use forja_schema::{Camera, Coat, Look, MaterialNumber, Projection, Shape, Sun};
 
 const SIDE: u32 = 60;
@@ -19,7 +16,7 @@ fn material(body: &str) -> MaterialArt {
         ("heat".to_string(), MaterialNumber::One(0.5)),
         ("tint".to_string(), MaterialNumber::Three([0.0, 1.0, 0.0])),
     ];
-    MaterialArt { source, numbers: numbers.into(), images: BTreeMap::new(), corners: None }
+    MaterialArt { source, numbers: numbers.into() }
 }
 
 fn coat(numbers: &[(&str, MaterialNumber)]) -> Coat {
@@ -164,70 +161,10 @@ fn a_thing_whose_material_is_not_loaded_is_drawn_plain() {
 }
 
 #[test]
-fn a_material_reads_its_images_on_shapes_and_as_colours_or_numbers() {
-    // Dark red on the left and full green on the right.
-    let pixels = Texture { width: 2, height: 1, rgba: vec![128, 0, 0, 255, 0, 255, 0, 255] };
-    let body = "var out = plain; out.is_unlit = true;
-        out.color = image_at(paint, pixelated, at.uv).rgb;
-        if at.own.y > 0 { out.color = vec3f(0, 0, image_at_level(data, soft, vec2f(0.25), 0).r); }
-        return out;";
-    let image = |is_color| ImageArt { image: pixels.clone(), is_color };
-    let images = [("paint".to_string(), image(true)), ("data".to_string(), image(false))];
-    let own = MaterialArt { images: images.into(), ..material(body) };
-    assert_eq!(own.check(), Ok(()));
-    let image = draw(own, &frame(&[(coat(&[]), item(Shape::Box, [0.0; 3], [2.0; 3]))]));
-    assert!(is_near(pixel(&image, [15, 45]), [128, 0, 0]), "a colour comes out as it was");
-    assert!(is_near(pixel(&image, [45, 45]), [0, 255, 0]));
-    // A half as light is lighter on the screen.
-    assert!(is_near(pixel(&image, [45, 15]), [0, 0, 188]));
-}
-
-#[test]
-fn large_images_of_a_material_are_still_themselves() {
-    // Large enough to be compressed where the graphics card can.
-    let side = 512;
-    let image = |color: [u8; 4], is_color| ImageArt {
-        image: Texture { width: side, height: side, rgba: color.repeat((side * side) as usize) },
-        is_color,
-    };
-    let images = [
-        ("a".to_string(), image([200, 100, 50, 255], true)),
-        ("b".to_string(), image([64, 128, 230, 255], false)),
-    ];
-    let body = "let numbers = image_at(b, soft, at.uv).rgb;
-        var out = plain; out.is_unlit = true; out.color = image_at(a, soft, at.uv).rgb;
-        if at.own.y > 0 { out.color = step(abs(numbers - vec3f(64, 128, 230) / 255), vec3f(0.01)); }
-        return out;";
-    let own = MaterialArt { images: images.into(), ..material(body) };
-    let image = draw(own, &frame(&[(coat(&[]), item(Shape::Box, [0.0; 3], [2.0; 3]))]));
-    assert!(is_near(pixel(&image, [30, 45]), [200, 100, 50]), "{:?}", pixel(&image, [30, 45]));
-    assert_eq!(pixel(&image, [30, 15]), [255; 3], "numbers come out as they were");
-}
-
-#[test]
-fn an_image_of_relief_turns_the_surface() {
-    // It looks up in its image, and light comes from above.
-    let relief = Texture { width: 1, height: 1, rgba: vec![128, 255, 128, 255] };
-    let body =
-        "var out = plain; out.normal = relief_at(at, image_at(relief, soft, at.uv)); return out;";
-    let images = [("relief".to_string(), ImageArt { image: relief, is_color: false })].into();
-    let sun =
-        Sun { direction: [0.0, 1.0, 0.2], ambient: [0.0; 3], shadows: false, ..Sun::default() };
-    let thing = item(Shape::Box, [0.0; 3], [2.0; 3]);
-    let scene = Frame { sun, ..frame(&[(coat(&[]), thing)]) };
-    let flat = draw(material("return plain;"), &scene);
-    let turned = draw(MaterialArt { images, ..material(body) }, &scene);
-    let [flat, turned] = [flat, turned].map(|it| pixel(&it, [30, 30])[0]);
-    assert!(turned > flat.saturating_add(40), "{flat} {turned}");
-}
-
-#[test]
 fn says_the_line_of_each_mistake() {
     let mistake = |source: &str| {
         let numbers = material("").numbers;
-        MaterialArt { source: source.to_string(), numbers, images: BTreeMap::new(), corners: None }
-            .check()
-            .unwrap_err()
+        MaterialArt { source: source.to_string(), numbers }.check().unwrap_err()
     };
     let begin = "fn surface(at: At, plain: Surface) -> Surface {\n";
     for (body, line, words) in [

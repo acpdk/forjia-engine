@@ -4,7 +4,6 @@ use std::ops::Range;
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
-use crate::coats::seconds_of;
 use crate::frame::to_bytes;
 use crate::{Frame, Item};
 
@@ -20,8 +19,6 @@ pub(crate) struct Past {
     points: BTreeMap<u64, Vec<Vec3>>,
     /// From the scene to that picture, without its shift.
     pub(crate) matrix: Mat4,
-    /// Since the game began.
-    pub(crate) seconds: f32,
 }
 
 impl Past {
@@ -38,13 +35,7 @@ impl Past {
         let all = frame.items.iter().copied().chain(coats).chain(models).chain(sprites).chain(maps);
         let named = all.filter(|it| it.id != 0).map(|it| (it.id, it));
         let points = points.into_iter().filter(|(id, _)| *id != 0).collect();
-        Self {
-            items: named.collect(),
-            poses: poses.into_iter().collect(),
-            points,
-            matrix,
-            seconds: seconds_of(frame),
-        }
+        Self { items: named.collect(), poses: poses.into_iter().collect(), points, matrix }
     }
 
     /// Where the points of the cloth or hair `id` were, if it has as many now.

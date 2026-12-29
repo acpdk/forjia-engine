@@ -627,8 +627,6 @@ mod tests {
         assert_eq!(coat.numbers["heat"].parts(), [2.0]);
         assert_eq!(serde_json::to_value(coat).unwrap()["numbers"], json!({"heat": 2.0}));
         let many: serde_json::Map<_, _> = (0..33).map(|it| (format!("n{it}"), json!(1))).collect();
-        let images: serde_json::Map<_, _> =
-            (0..17).map(|it| (format!("n{it}"), json!({"file": "a.png"}))).collect();
         let (own, all) = ("/entities/0/material", "/materials/lava/numbers");
         for (place, value, code, path) in [
             (format!("{own}/name"), json!("ice"), "unknown_material", "entities[0].material.name"),
@@ -650,24 +648,11 @@ mod tests {
                 "bad_material_number",
                 "materials.lava.numbers.heat",
             ),
-            (format!("{all}/9a"), json!(1), "bad_material_name", "materials.lava.numbers.9a"),
             (
-                "/materials/lava/corners".into(),
-                json!({"cells": 0, "reach": 1}),
-                "bad_material_corners",
-                "materials.lava.corners",
-            ),
-            (
-                "/materials/lava/images".into(),
-                json!({"Moss": {"file": "a.png"}}),
-                "bad_material_name",
-                "materials.lava.images.Moss",
-            ),
-            (
-                "/materials/lava/images".into(),
-                json!(images),
-                "too_many_material_images",
-                "materials.lava.images",
+                format!("{all}/9a"),
+                json!(1),
+                "bad_material_number_name",
+                "materials.lava.numbers.9a",
             ),
             (all.into(), json!(many), "too_many_material_numbers", "materials.lava.numbers"),
             (

@@ -10,12 +10,6 @@ use crate::{Diagnostic, Scene, unique_names};
 pub(crate) const MAX_MATERIALS: usize = 64;
 /// Most numbers of one material.
 const MAX_NUMBERS: usize = 32;
-/// Most images of one material.
-const MAX_IMAGES: usize = 16;
-/// Most squares along a side of what bends.
-const MAX_CELLS: u32 = 256;
-/// Furthest that a corner may move, in metres.
-const MAX_REACH: f32 = 1_000.0;
 /// Furthest from 0 that one may be.
 const MAX_NUMBER: f32 = 1_000_000.0;
 
@@ -39,62 +33,6 @@ pub struct Material {
         "propertyNames" = {"pattern": "^[a-z][a-z0-9_]{0,63}$"}
     ))]
     pub numbers: BTreeMap<String, MaterialNumber>,
-    /// The images that the function reads, by the name that it gives them, such as
-    /// `image_at(moss, soft, at.uv)` for `{"moss": {"file": "moss.png"}}`. All have the same size.
-    #[serde(
-        default,
-        deserialize_with = "unique_names",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    #[schemars(extend(
-        "maxProperties" = MAX_IMAGES,
-        "propertyNames" = {"pattern": "^[a-z][a-z0-9_]{0,63}$"}
-    ))]
-    pub images: BTreeMap<String, MaterialImage>,
-    /// For a file that moves the corners of things, such as waves or grass, with its function
-    /// `fn corner(at: At) -> vec3f`, which says where the corner at `at.own` goes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub corners: Option<MaterialCorners>,
-}
-
-/// How a material moves the corners of things.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MaterialCorners {
-    /// Squares along the longest side of a shape: as many as its bends need, because each one takes
-    /// time. A model keeps its own corners.
-    #[serde(default = "usual_cells")]
-    #[schemars(range(min = 1, max = MAX_CELLS))]
-    pub cells: u32,
-    /// The furthest that it moves one, in metres.
-    #[schemars(range(min = 0, max = MAX_REACH))]
-    pub reach: f32,
-}
-
-fn usual_cells() -> u32 {
-    32
-}
-
-/// An image of a material.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MaterialImage {
-    /// Its PNG or JPEG file, with a path like those of `models`.
-    pub file: String,
-    /// What its pixels are.
-    #[serde(default)]
-    pub holds: ImageContent,
-}
-
-/// What the pixels of an image are.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ImageContent {
-    /// Colours, which the function reads as light.
-    #[default]
-    Color,
-    /// Plain numbers from 0 to 1, such as a relief or how rough it is.
-    Numbers,
 }
 
 /// The material of an entity.
@@ -181,17 +119,6 @@ impl Coat {
 
 impl Material {
     fn check(&self, at: &str, found: &mut Vec<Diagnostic>) {
-        let is_wrong = |it: &MaterialCorners| {
-            !(1..=MAX_CELLS).contains(&it.cells) || !(0.0..=MAX_REACH).contains(&it.reach)
-        };
-        if self.corners.as_ref().is_some_and(is_wrong) {
-            found.push(Diagnostic::new(
-                "bad_material_corners",
-                format!("{at}.corners"),
-                format!("`cells` goes from 1 to {MAX_CELLS}, and `reach` from 0 to {MAX_REACH}"),
-                "Use 32 cells, and the metres that `corner` moves the furthest corner.",
-            ));
-        }
         if self.numbers.len() > MAX_NUMBERS {
             found.push(Diagnostic::new(
                 "too_many_material_numbers",
@@ -201,31 +128,21 @@ impl Material {
             ));
             return;
         }
-        if self.images.len() > MAX_IMAGES {
-            found.push(Diagnostic::new(
-                "too_many_material_images",
-                format!("{at}.images"),
-                format!("{} images, the limit is {MAX_IMAGES}", self.images.len()),
-                "Put several numbers in the channels of one, or several images side by side in one.",
-            ));
-        }
-        let numbers = self.numbers.keys().map(|name| ("numbers", name));
-        for (field, name) in numbers.chain(self.images.keys().map(|name| ("images", name))) {
+        for (name, number) in &self.numbers {
+            let at = format!("{at}.numbers.{name}");
             let is_letter = |c: char| c.is_ascii_lowercase();
             let is_right = name.len() <= crate::MAX_NAME_LENGTH
                 && name.starts_with(is_letter)
                 && name.chars().all(|c| is_letter(c) || c.is_ascii_digit() || c == '_');
             if !is_right {
                 found.push(Diagnostic::new(
-                    "bad_material_name",
-                    format!("{at}.{field}.{name}"),
+                    "bad_material_number_name",
+                    &at,
                     "it starts with a letter and has a-z, 0-9 and `_`, because the file reads it",
                     "Rename it, for example `heat`.",
                 ));
             }
-        }
-        for (name, number) in &self.numbers {
-            number.check(&format!("{at}.numbers.{name}"), found);
+            number.check(&at, found);
         }
     }
 }
