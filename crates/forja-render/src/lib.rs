@@ -44,6 +44,7 @@ mod past;
 mod picture;
 mod pyramid;
 mod reflections;
+mod rounds;
 mod screen;
 mod shade;
 mod shadows;

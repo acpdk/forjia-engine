@@ -7,6 +7,8 @@ struct Lit {
 }
 @group(1) @binding(3) var<storage, read> lit: array<Lit>;
 @group(1) @binding(4) var written: texture_storage_2d<rgba16float, write>;
+// The box of the probes, and the first ones along Z.
+@group(1) @binding(5) var<uniform> box: vec4u;
 
 // Rays of each probe, two for each pixel of its square.
 const RAYS = 128;
@@ -80,8 +82,8 @@ fn gather(
     @builtin(local_invocation_id) pixel: vec3u,
     @builtin(local_invocation_index) index: u32,
 ) {
-    let level = i32(group.z) / PROBES.z;
-    let probe = vec3i(vec2i(group.xy), i32(group.z) % PROBES.z);
+    let level = i32(box.x);
+    let probe = vec3i(group + vec3u(0, 0, box.y));
     let gap = levels[level].w * CELLS_PER_PROBE;
     let middle = levels[level].xyz + (vec3f(probe) + 0.5) * gap;
     if index == 0 { moved = free_place(middle, level); }

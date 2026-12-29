@@ -279,7 +279,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   the sky does not enter a house. It works in any level, open or closed, and needs no `room`; where there
   is one, the room counts. Models with bones receive this light but do not change it. It is for
   computers with a capable graphics card, and has not been measured on one yet: `measure` says what
-  it takes. When something that it reaches moves, all of it is computed again.
+  it takes. When something changes, the light goes to the new one little by little, in about a third of
+  a second at any rate of pictures, so that no picture waits for all of it.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the

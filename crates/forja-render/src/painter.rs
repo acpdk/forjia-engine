@@ -464,7 +464,7 @@ impl Painter {
             [self.reflections().view(&self.device), self.reflections().bounces(&self.device)]
         });
         let maps = maps_of(&camera, aspect);
-        let world = self.light_world(encoder, frame, &shapes);
+        let world = self.light_world(encoder, (frame, is_alone), &shapes);
         if world.is_some() {
             self.end_stage(encoder, "bounced light");
         }
@@ -514,7 +514,7 @@ impl Painter {
     fn light_world(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        frame: &Frame,
+        (frame, is_alone): (&Frame, bool),
         shapes: &[Item],
     ) -> Option<Around> {
         if Stage::of_picture(frame) != Stage::Around {
@@ -525,7 +525,13 @@ impl Painter {
         let shapes = shapes.map(|item| Thing::of_shape(&item));
         let things = shapes.chain(self.models.things(frame)).collect();
         let things = (things, self.models.fields(&self.device));
-        Some(world.light((&self.device, &self.queue), encoder, &self.views, frame, things))
+        Some(world.light(
+            (&self.device, &self.queue),
+            encoder,
+            &self.views,
+            (frame, is_alone),
+            things,
+        ))
     }
 
     /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
