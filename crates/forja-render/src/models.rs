@@ -4,7 +4,7 @@ use std::hash::DefaultHasher;
 use std::ops::Range;
 
 use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig};
-use forja_schema::{MaterialNumber, Shape};
+use forja_schema::{MaterialCorners, MaterialNumber, Shape};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -78,6 +78,7 @@ struct LoadedCoat {
     numbers: BTreeMap<String, MaterialNumber>,
     has_holes: bool,
     images: CoatImages,
+    corners: Option<MaterialCorners>,
 }
 
 /// The models of one kind and one material in a picture.
@@ -165,7 +166,7 @@ impl Models {
             count: None,
         };
         let of_coats = wgpu::BindGroupLayoutEntry {
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ..list(coats::BINDING_OF_MODELS)
         };
         let lists = [list(0), list(1)];
@@ -243,8 +244,8 @@ impl Models {
                     looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
                 });
             let (numbers, has_holes) = (material.numbers.clone(), material.has_holes());
-            let images = images.get(name)?.clone();
-            Some((name.clone(), LoadedCoat { pipelines, numbers, has_holes, images }))
+            let (images, corners) = (images.get(name)?.clone(), material.corners);
+            Some((name.clone(), LoadedCoat { pipelines, numbers, has_holes, images, corners }))
         };
         self.coats = art.materials.iter().filter_map(load).collect();
     }
@@ -432,6 +433,7 @@ impl Models {
             by_model.entry((placed.model.as_str(), coat)).or_default().push(placed);
         }
         let seconds = coats::seconds_of(frame);
+        let ago = coats::ago_of(past, seconds);
         let (mut things, mut steps) = (Places::default(), Steps::default());
         let mut poses = Vec::new();
         let (mut matrices, mut are_moving) = (Vec::new(), Vec::new());
@@ -470,8 +472,12 @@ impl Models {
                     ball = loaded.ball_of_pose(placed, &pose, &weights);
                 }
                 if let (Some(of_coat), Some(coat)) = (loaded_coat, &placed.coat) {
-                    let own = coats::coat_bytes((coat, &placed.item), &of_coat.numbers, seconds);
-                    if of_coat.has_holes {
+                    let corners = of_coat.corners.as_ref();
+                    let numbers_of = (&of_coat.numbers, corners);
+                    let own = coats::coat_bytes((coat, &placed.item), numbers_of, seconds);
+                    ball.radius += corners.map_or(0.0, |it| it.reach);
+                    bends |= corners.is_some() && ago != 0.0;
+                    if of_coat.has_holes || corners.is_some() {
                         mark = mark_of((mark, &own));
                     }
                     numbers.extend(own);
@@ -488,7 +494,8 @@ impl Models {
                 }
                 next = after;
             }
-            let coat = loaded_coat.map(|it| (it, coats::create_coats(device, first, &numbers)));
+            let coat =
+                loaded_coat.map(|it| (it, coats::create_coats(device, (first, ago), &numbers)));
             solid.push((loaded, first..next, coat));
         }
         for Broken { id, color, pose, ball, shard } in broken {

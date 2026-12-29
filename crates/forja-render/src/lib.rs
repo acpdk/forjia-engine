@@ -8,6 +8,7 @@ mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
 mod ball_for_tests;
+mod bends;
 mod broken;
 mod cloths;
 mod clusters;

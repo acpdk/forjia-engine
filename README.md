@@ -381,6 +381,19 @@ fn surface(at: At, plain: Surface) -> Surface {
   of `soft` keeps the squares of pixel art. `numbers_at` does the same for one that holds numbers.
   `out.normal = relief_at(at, numbers_at(bumps, soft, at.uv))` gives the surface the relief of an image,
   with its green up as in glTF.
+- `"corners": {"cells": 64, "reach": 0.3}` makes the same file move the corners of things, as waves, grass
+  or a flag, with a second function:
+
+  ```wgsl
+  fn corner(at: At) -> vec3f {
+      return at.own + vec3f(0, sin(at.own.x * 4 + at.seconds * 2) * 0.3, 0);
+  }
+  ```
+
+  It says where the corner at `own` goes, at most `reach` metres away. The engine finds where the bent
+  surface looks, and its shadow bends too. `cells` are the squares along the longest side of a shape; a
+  model keeps its corners. In the other function `own` is the place after it moved, and `uv` that before.
+  Where a box has an edge, the same `own` must move the same, or it opens. What it hits does not bend.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`
