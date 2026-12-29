@@ -1,6 +1,6 @@
 use forja_audio::{CHANNELS, Mixer, Voices, Volumes};
 use forja_core::World;
-use forja_schema::{SOUND_RATE, SoundLoop};
+use forja_schema::{MusicTrack, SOUND_RATE, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -58,7 +58,7 @@ impl Heard {
         tick: u64,
         goes_on: bool,
         world: &World<S>,
-        loops: &[SoundLoop],
+        (loops, music): (&[SoundLoop], &[MusicTrack<'_>]),
         ticks_per_second: u32,
     ) {
         let until = samples_at(tick, ticks_per_second);
@@ -72,6 +72,7 @@ impl Heard {
         if goes_on {
             play_new_events(&mut self.mixer, world);
         }
+        self.mixer.set_music(music);
         set_loops(&mut self.mixer, loops, world, 1.0 / ticks_per_second as f32);
         while self.waiting.len() >= WINDOW {
             let peak = self.waiting.drain(..WINDOW).fold(0.0_f32, |peak, it| peak.max(it.abs()));
