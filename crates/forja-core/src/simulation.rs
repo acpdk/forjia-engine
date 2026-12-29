@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use forja_schema::{Controls, Diagnostic, Forces, InputFrame, InputLog, Scene, SoundLoop};
+use forja_schema::{
+    Controls, Diagnostic, Forces, InputFrame, InputLog, MusicCue, Scene, SoundLoop,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +62,12 @@ pub trait Game {
     /// moment use `World::emit`.
     fn sound_loops(&self, _world: &World<Self::State>) -> Vec<SoundLoop> {
         Vec::new()
+    }
+    /// The music that is heard now, or `None` for silence. Another track than before replaces it
+    /// little by little. It is also asked in a menu and once the game has ended, which can have their
+    /// own. The one in `music` of the sounds file unless the game says otherwise.
+    fn music(&self, _world: &World<Self::State>) -> Option<MusicCue> {
+        Some(MusicCue::default())
     }
 
     /// Whether the game goes on.
@@ -193,6 +201,11 @@ impl<'a, G: Game> Simulation<'a, G> {
         }
     }
 
+    /// The music that is heard now, also in a menu and once the game has ended.
+    pub fn music(&self) -> Option<MusicCue> {
+        self.game.music(&self.world)
+    }
+
     /// Plays one tick. Returns false, and changes nothing, once the game has ended.
     pub fn step(&mut self, input: &Input<G>) -> bool {
         let goes_on = self.status() == Status::Playing;
@@ -288,6 +301,11 @@ impl<'a, G: Game> Replay<'a, G> {
     /// The sounds that last and are heard now; none in a menu or once the game has ended.
     pub fn sound_loops(&self) -> Vec<SoundLoop> {
         self.simulation.sound_loops()
+    }
+
+    /// The music that is heard now, also in a menu and once the game has ended.
+    pub fn music(&self) -> Option<MusicCue> {
+        self.simulation.music()
     }
 
     /// Plays one tick. Returns false, and changes nothing, once the game or the log has ended.

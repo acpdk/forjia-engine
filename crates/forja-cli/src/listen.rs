@@ -3,7 +3,7 @@ use std::path::Path;
 
 use forja_audio::{CHANNELS, Mixer, Volumes};
 use forja_core::Game;
-use forja_schema::SOUND_RATE;
+use forja_schema::{SOUND_RATE, USUAL_MUSIC};
 use serde_json::{Value, json};
 
 use crate::commands::Files;
@@ -33,10 +33,13 @@ pub(crate) fn listen<G: Game>(
             .with_next("Use a shorter input log that has the sounds to check."));
     }
     let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds)?, Volumes::default());
+    let tracks: BTreeSet<String> = mixer.music_asked().into_keys().collect();
     let mut replay = files.from.replay(game, &levels, &inputs)?;
     let first_tick = replay.world().ticks_played();
     let mut samples = Vec::new();
     let (mut silent_events, mut silent_loops) = (BTreeSet::new(), BTreeSet::new());
+    let mut unknown_music = BTreeSet::new();
+    mixer.set_music(replay.music());
     let mut fill_until = |samples: &mut Vec<f32>, tick: u64| {
         let filled = samples.len();
         samples.resize(samples_at(tick.saturating_sub(first_tick), G::TICKS_PER_SECOND), 0.0);
@@ -48,6 +51,10 @@ pub(crate) fn listen<G: Game>(
         let world = replay.world();
         fill_until(&mut samples, world.ticks_played());
         play_new_events(&mut mixer, world);
+        let music = replay.music();
+        mixer.set_music(music);
+        let track = music.map(|music| music.track).filter(|track| *track != USUAL_MUSIC);
+        unknown_music.extend(track.filter(|track| !tracks.contains(*track)));
         let loops = replay.sound_loops();
         set_loops(&mut mixer, &loops, world, G::TICK_SECONDS);
         let names = loops.iter().map(|each| each.sound);
@@ -70,9 +77,15 @@ pub(crate) fn listen<G: Game>(
         "mix": describe_mix(&mixer),
         "events_without_sound": silent_events,
         "loops_without_sound": silent_loops,
+        "music_without_sound": unknown_music,
     });
     let envelope = Envelope::success(format!("Saved {seconds:.1} seconds of sound"), data);
-    Ok(warnings(&mixer, peak).into_iter().fold(envelope, Envelope::with_warning))
+    let unknown = unknown_music.iter().map(|track| {
+        format!(
+            "the rules asked for the music `{track}`, which is not in `tracks` of the sounds file"
+        )
+    });
+    Ok(warnings(&mixer, peak).into_iter().chain(unknown).fold(envelope, Envelope::with_warning))
 }
 
 /// Samples of both channels in `tick` ticks.
@@ -83,9 +96,11 @@ pub(crate) fn samples_at(tick: u64, ticks_per_second: u32) -> usize {
 
 fn warnings(mixer: &Mixer, peak: f32) -> Vec<String> {
     let mut found = Vec::new();
+    let music = mixer.music_asked();
     for (counts, problem) in [
         (mixer.played(), "these events have a sound and did not happen"),
         (mixer.loops_heard(), "these loops were never heard"),
+        (&music, "this music was never heard"),
     ] {
         let never = counts.iter().filter(|(_, times)| **times == 0);
         let never: Vec<&str> = never.map(|(name, _)| name.as_str()).collect();
@@ -109,7 +124,7 @@ fn decibels(strength: f32) -> f32 {
 mod tests {
     use super::*;
     use forja_core::{Input, Status, World};
-    use forja_schema::{Diagnostic, Scene, SoundLoop};
+    use forja_schema::{Diagnostic, MusicCue, Scene, SoundLoop};
 
     /// An engine that gets faster for a second and then wins, with a wind that has no file.
     struct Engine;
@@ -133,6 +148,32 @@ mod tests {
             ["engine", "wind"]
                 .map(|sound| SoundLoop { sound, entity: "car".to_string(), strength: 1.0, value })
                 .into()
+        }
+    }
+
+    /// Fights for a second after a second of calm, and then wins, which has music without a file.
+    struct Fight;
+
+    impl Game for Fight {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, _: &mut World<()>, _: &Input<Self>) {}
+        fn status(&self, world: &World<()>) -> Status {
+            if world.tick() < 240 { Status::Playing } else { Status::Won }
+        }
+        fn music(&self, world: &World<()>) -> Option<MusicCue> {
+            match (self.status(world), world.tick()) {
+                (Status::Playing, 0..120) => None,
+                (Status::Playing, _) => Some(MusicCue { track: "battle", tension: 0.4 }),
+                _ => Some(MusicCue { track: "victory", tension: 0.0 }),
+            }
         }
     }
 
@@ -195,6 +236,53 @@ mod tests {
             serde_json::from_str(&answer.unwrap_or_else(|failure| failure).to_json()).unwrap();
         assert_eq!(answer["data"]["mix"]["played"]["bell"], 1, "{answer}");
         assert_eq!(answer["warnings"], json!([]), "{answer}");
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn the_rules_choose_the_music_and_listen_says_what_is_missing() {
+        let folder = std::env::temp_dir().join(format!("forja-music-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            std::fs::write(folder.join(name), bytes).unwrap();
+            folder.join(name).display().to_string()
+        };
+        write("tone.flac", include_bytes!("../../../games/minimal/sounds/music.flac"));
+        let files = Files {
+            scene: write(
+                "scene.json",
+                br#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position":
+                [0, 1, 1], "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}},
+                "entities": []}"#,
+            ),
+            inputs: write("inputs.json", br#"{"format": 1, "ticks": 500, "spans": []}"#),
+            from: Default::default(),
+        };
+        let sounds = write(
+            "sounds.json",
+            br#"{"format": 1, "music": {"file": "tone.flac"}, "tracks": {"battle":
+                {"file": "tone.flac", "fade_s": 0.5, "layers": [{"file": "tone.flac", "from": 0.5}]}}}"#,
+        );
+        let out = folder.join("out.wav");
+        let answer = listen(&Fight, &files, &sounds, &out).unwrap_or_else(|failure| failure);
+        let samples: Vec<f32> =
+            hound::WavReader::open(&out).unwrap().samples().map(Result::unwrap).collect();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let answer: Value = serde_json::from_str(&answer.to_json()).unwrap();
+        assert_eq!(
+            answer["data"]["mix"]["music_asked_ticks"],
+            json!({"battle": 120, "battle.layers[0]": 0, "music": 0}),
+            "{answer}"
+        );
+        assert_eq!(answer["data"]["music_without_sound"], json!(["victory"]));
+        let warnings = answer["warnings"].to_string();
+        assert!(warnings.contains("music was never heard: battle.layers[0], music"), "{warnings}");
+        assert!(warnings.contains("`victory`, which is not in `tracks`"), "{warnings}");
+        let second = SOUND_RATE as usize * CHANNELS;
+        let is_heard = |part: &[f32]| part.iter().any(|sample| sample.abs() > 0.01);
+        assert!(samples[..second * 99 / 100].iter().all(|sample| *sample == 0.0));
+        assert!(is_heard(&samples[second..second * 2]));
+        assert!(samples[second * 51 / 20..].iter().all(|sample| *sample == 0.0));
     }
 
     #[test]

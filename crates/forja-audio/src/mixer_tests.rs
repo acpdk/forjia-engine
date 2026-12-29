@@ -5,6 +5,7 @@ use kira::sound::static_sound::StaticSoundData;
 
 use super::*;
 use crate::bank::Cue;
+use crate::music::tests::track;
 
 /// Stops the test when code inside `assert_no_alloc` asks for memory.
 #[global_allocator]
@@ -69,8 +70,8 @@ fn files_take_turns_and_come_from_their_side() {
 fn music_repeats_without_a_gap() {
     let wave: Vec<f32> =
         (0..480).map(|i| (i as f32 * std::f32::consts::TAU / 48.0).sin() * 0.8).collect();
-    let music = sound(wave.clone()).volume(-6.0).loop_region(..);
-    let bank = SoundBank { music: Some(music), ..SoundBank::default() };
+    let music = track(r#"{"file": "wave", "volume_db": -6}"#, |_| sound(wave.clone()));
+    let bank = SoundBank { music: [("music".to_string(), music)].into(), ..SoundBank::default() };
     let (_mixer, mut voices) = Mixer::new(bank, Volumes::default());
     let mut heard = vec![0.0; 2 * 4_800];
     voices.fill(&mut heard);
@@ -123,7 +124,8 @@ fn a_sound_too_far_to_be_heard_is_silent_and_takes_no_voice() {
 fn the_player_sets_the_volume_of_each_group() {
     let heard = |music, effects| {
         let mut bank = bank(vec![sound([0.5; 64])], 0.0, None);
-        bank.music = Some(sound([0.25; 64]));
+        let usual = track(r#"{"file": "steady"}"#, |_| sound([0.25; 64]));
+        bank.music = [("music".to_string(), usual)].into();
         let (mut mixer, mut voices) = Mixer::new(bank, Volumes { music, effects });
         mixer.play("hit", None, &FRONT);
         let mut samples = [0.0; 64];

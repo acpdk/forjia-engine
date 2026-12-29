@@ -223,7 +223,8 @@ impl<G: Game> Table<'_, G> {
             }
             if let Some(heard) = &mut self.heard {
                 let loops = self.simulation.sound_loops();
-                heard.tick(self.ticks, goes_on, world, &loops, G::TICKS_PER_SECOND);
+                let lasting = (&*loops, self.simulation.music());
+                heard.tick(self.ticks, goes_on, world, lasting, G::TICKS_PER_SECOND);
             }
         }
         let captured = step.capture.as_deref().filter(|path| self.capture(path));
@@ -277,8 +278,9 @@ impl<G: Game> Table<'_, G> {
 
     fn finish(self) -> Result<Envelope, Envelope> {
         let (world, status) = (self.simulation.world(), self.simulation.status());
-        let (forces, loops) = (self.simulation.forces(), self.simulation.sound_loops());
-        let mut data = describe(world, status, &forces, &loops, &[])?;
+        let simulation = &self.simulation;
+        let lasting = (&simulation.forces(), &*simulation.sound_loops(), simulation.music());
+        let mut data = describe(world, status, lasting, &[])?;
         let mut warnings = self.warnings;
         if let Some(path) = &self.options.save_inputs {
             let log = self.recorder.finish(world.ticks_played());

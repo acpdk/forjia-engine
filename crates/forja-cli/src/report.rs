@@ -4,7 +4,7 @@ use forja_render::{
     PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite, PlacedWater,
     RenderError,
 };
-use forja_schema::{Forces, SoundLoop};
+use forja_schema::{Forces, MusicCue, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -14,12 +14,11 @@ use crate::menu::lines_of;
 const EVENTS_SHOWN: usize = 50;
 const LOOPS_SHOWN: usize = 50;
 
-/// The game as it is now: ending, state, forces, sounds that last, last events and the entities asked for.
+/// The game as it is now: ending, state, forces, sounds that last, music, last events and the entities asked for.
 pub(crate) fn describe<S: Serialize>(
     world: &World<S>,
     status: Status,
-    forces: &Forces,
-    loops: &[SoundLoop],
+    (forces, loops, music): (&Forces, &[SoundLoop], Option<MusicCue>),
     shown: &[String],
 ) -> Result<Value, Envelope> {
     let hash = world.hash().map_err(|error| unwritable_state(&error))?;
@@ -37,6 +36,7 @@ pub(crate) fn describe<S: Serialize>(
         "forces": forces,
         "sound_loops": loops.iter().take(LOOPS_SHOWN).collect::<Vec<_>>(),
         "sound_loops_total": loops.len(),
+        "music": music,
         "events": world.events().skip(hidden).collect::<Vec<_>>(),
         "events_total": world.events_total(),
         "entities": entities,

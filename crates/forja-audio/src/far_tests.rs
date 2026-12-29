@@ -11,7 +11,10 @@ fn sounds() -> SoundBank {
         "events": {"hit": {"files": ["coin_1.flac", "coin_2.flac"], "volume_db": 3},
                    "far": {"files": ["caught.flac"], "fade": {"from": 1, "to": 30}}},
         "loops": {"engine": {"layers": [{"file": "coin_1.flac", "at": 1}, {"file": "caught.flac", "at": 3}]}},
-        "music": {"file": "music.flac", "volume_db": -12}}"#;
+        "music": {"file": "music.flac", "volume_db": -12},
+        "tracks": {"battle": {"file": "music.flac", "fade_s": 0.2, "resumes": true, "layers": [
+            {"file": "music.flac", "from": 0.2, "to": 0.8}, {"file": "music.flac", "from": 1, "to": 0}]},
+            "boss": {"file": "caught.flac", "fade_s": 0}}}"#;
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/minimal/sounds");
     SoundBank::load(&parse_sounds(list).unwrap(), &folder).unwrap()
 }
@@ -47,6 +50,11 @@ fn a_far_mix_is_the_same_bit_by_bit() {
         }
         near.set_loops(&loops, position_of, &camera, 0.01);
         far.set_loops(&loops, position_of, &camera, 0.01);
+        let track = ["battle", "music", "boss", "unknown"][usize::from(tick / 23 % 4)];
+        let tension = if tick == 200 { f32::NAN } else { f32::from(tick % 40) / 30.0 };
+        let cue = (tick % 100 < 90).then_some(MusicCue { track, tension });
+        near.set_music(cue);
+        far.set_music(cue);
         station.obey(&far.take_orders().unwrap());
         let (mut here, mut there) = ([0.0; BLOCK], [0.0; BLOCK]);
         voices.fill(&mut here);
@@ -56,9 +64,25 @@ fn a_far_mix_is_the_same_bit_by_bit() {
     far.note(&station.report().unwrap());
     assert_eq!(far.played(), near.played());
     assert_eq!(far.loops_heard(), near.loops_heard());
+    assert_eq!(far.music_asked(), near.music_asked());
+    let asked = far.music_asked();
+    assert!(asked["battle"] > asked["battle.layers[0]"] && asked["battle.layers[0]"] > 10);
     assert!(far.loops_heard()["engine"] > 200);
     assert_eq!(far.most_loop_voices(), near.most_loop_voices());
     assert_eq!((far.dropped(), far.limited_db()), (near.dropped(), near.limited_db()));
+}
+
+#[test]
+fn music_is_only_told_when_it_changes() {
+    let (mut far, _) = FarMixer::new(sounds(), Volumes::default());
+    let cue = Some(MusicCue { track: "battle", tension: 0.5 });
+    far.set_music(cue);
+    assert!(far.take_orders().is_some());
+    far.set_music(cue);
+    assert_eq!((far.take_orders(), far.music_asked()["battle"]), (None, 2));
+    let (mut silent, _) = FarMixer::new(SoundBank::default(), Volumes::default());
+    silent.set_music(cue);
+    assert_eq!(silent.take_orders(), None, "a game without music sends nothing");
 }
 
 #[test]

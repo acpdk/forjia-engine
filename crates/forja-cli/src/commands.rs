@@ -331,8 +331,8 @@ fn play<G: Game>(
         replay.run_until(u64::MAX);
     }
     let status = replay.status();
-    let mut data =
-        describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
+    let lasting = (&replay.forces(), &*replay.sound_loops(), replay.music());
+    let mut data = describe(replay.world(), status, lasting, shown)?;
     if let (Some(watch), Some(fields)) = (&watch, data.as_object_mut()) {
         fields.insert("promises".into(), watch.describe());
     }

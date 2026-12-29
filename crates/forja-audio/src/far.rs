@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use forja_schema::{Camera, Projection, SOUND_RATE, SoundLoop, parse_sounds};
+use forja_schema::{Camera, MusicCue, Projection, SOUND_RATE, SoundLoop, parse_sounds};
 use kira::Frame;
 use kira::sound::static_sound::StaticSoundData;
 use serde::{Deserialize, Serialize};
 
 use crate::loops::PlacedLoop;
+use crate::music::MusicAsked;
 use crate::{Mixer, SoundBank, Voices, Volumes};
 
 const BYTES_PER_FRAME: usize = 8;
@@ -36,6 +37,8 @@ enum Order<'a> {
         camera: Camera,
         seconds: f32,
     },
+    /// The track and its tension; nothing for silence.
+    Music(Option<(&'a str, f32)>),
 }
 
 /// [`Camera`] is written for JSON, in a way that needs the names of its fields to be read.
@@ -68,6 +71,7 @@ struct Report {
 pub struct FarMixer {
     orders: Vec<u8>,
     has_loops: bool,
+    music_asked: MusicAsked,
     played: BTreeMap<String, u64>,
     report: Report,
 }
@@ -79,6 +83,7 @@ impl FarMixer {
         let mixer = Self {
             orders: Vec::new(),
             has_loops: !loops.is_empty(),
+            music_asked: MusicAsked::new(&music),
             played: cues.keys().map(|kind| (kind.clone(), 0)).collect(),
             report: Report {
                 loops_heard: loops.keys().map(|name| (name.clone(), 0)).collect(),
@@ -120,6 +125,14 @@ impl FarMixer {
         }
     }
 
+    /// As [`Mixer::set_music`].
+    pub fn set_music(&mut self, cue: Option<MusicCue>) {
+        if self.music_asked.note(cue) {
+            let cue = cue.map(|cue| (cue.track, cue.tension));
+            self.orders.extend(written(&Order::Music(cue)));
+        }
+    }
+
     /// Everything to tell the station since the last time, or nothing.
     pub fn take_orders(&mut self) -> Option<Vec<u8>> {
         Some(std::mem::take(&mut self.orders)).filter(|orders| !orders.is_empty())
@@ -135,6 +148,11 @@ impl FarMixer {
     /// As [`Mixer::played`], also for what the station was not told.
     pub fn played(&self) -> &BTreeMap<String, u64> {
         &self.played
+    }
+
+    /// As [`Mixer::music_asked`], also for what the station was not told.
+    pub fn music_asked(&self) -> BTreeMap<String, u64> {
+        self.music_asked.ticks()
     }
 
     /// As [`Mixer::loops_heard`], until the last report.
@@ -192,6 +210,7 @@ impl Station {
             (Order::Loops { loops, camera, seconds }, Some((mixer, _))) => {
                 mixer.loops.set(&loops, &camera, seconds);
             }
+            (Order::Music(cue), Some((mixer, _))) => mixer.conductor.ask(cue),
             (_, None) => {}
         }
     }

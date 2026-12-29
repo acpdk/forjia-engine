@@ -19,6 +19,7 @@ mod far;
 mod limiter;
 mod loops;
 mod mixer;
+mod music;
 mod place;
 
 pub use bank::{MAX_SOUND_SECONDS, SoundBank};

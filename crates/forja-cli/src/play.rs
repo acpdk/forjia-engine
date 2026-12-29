@@ -137,6 +137,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
         }
         None => LiveSound::silent(),
     };
+    sound.set_music(simulation.music(), true);
     let window = platform
         .open_window(&WindowOptions {
             title: program_name(),
@@ -191,8 +192,8 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     let times = screen.finish();
 
     let status = simulation.status();
-    let mut data =
-        describe(simulation.world(), status, &simulation.forces(), &simulation.sound_loops(), &[])?;
+    let lasting = (&simulation.forces(), &*simulation.sound_loops(), simulation.music());
+    let mut data = describe(simulation.world(), status, lasting, &[])?;
     let times = match times {
         Ok(times) => times,
         Err(error) => return Err(render_failure(error).with_data(data)),
@@ -255,6 +256,7 @@ async fn run<G: Game>(
         } else {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
         }
+        sound.set_music(simulation.music(), false);
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
         if let Some(picture) = picture_of(platform, simulation, (options, input_at, press)) {
