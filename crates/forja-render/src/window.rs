@@ -44,6 +44,8 @@ impl WindowRenderer {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Clone + Send + Sync + 'static,
     {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _turn = crate::turns::Turn::to_open();
         let instance = wgpu::Instance::default();
         let open_surface = opener(&instance, window);
         let surface = open_surface()?;
