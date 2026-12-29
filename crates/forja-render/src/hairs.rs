@@ -212,7 +212,7 @@ impl Hairs {
         sight: &Sight,
     ) {
         let Some(pipeline) = self.pipelines.get().and_then(|it| it.get(&stage)) else { return };
-        let is_fine = matches!(stage, Stage::Picture | Stage::Around | Stage::Moved);
+        let is_fine = !matches!(stage, Stage::Room | Stage::Shadows);
         for place in prepared.things.seen(0..prepared.things.count(), sight).into_iter().flatten() {
             let Some(hair) = prepared.hairs.get(place as usize) else { continue };
             if stage == Stage::Moved && !hair.has_moved {
@@ -233,7 +233,8 @@ impl Hairs {
             concat!(include_str!("moved.wgsl"), include_str!("hair.wgsl")),
         );
         // The shade of contact has too few pixels for something so thin.
-        let stages = [Stage::Picture, Stage::Around, Stage::Room, Stage::Shadows, Stage::Moved];
+        let stages =
+            [Stage::Picture, Stage::Around, Stage::Flat, Stage::Room, Stage::Shadows, Stage::Moved];
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
             LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))

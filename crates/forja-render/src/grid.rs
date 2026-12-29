@@ -47,7 +47,12 @@ impl Grid {
         self.offset_of_point(Vec3::from(item.position) + Quat::from_array(item.rotation) * corner)
     }
 
-    /// The same for a point.
+    /// The same in metres of the scene.
+    pub(crate) fn step_of(&self, item: &Item) -> Vec3 {
+        self.to_metres(self.offset_of(item) * self.size / 2.0)
+    }
+
+    /// The same for a point, in the units of the graphics card.
     pub(crate) fn offset_of_point(&self, point: Vec3) -> Vec3 {
         let middle = self.size / 2.0;
         to_whole(self.pixel_of(point - self.eye) + middle) / middle

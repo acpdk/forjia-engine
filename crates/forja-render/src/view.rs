@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 
 use crate::contact::create_shade;
 use crate::finish::create_step;
+use crate::flat_shadows::{self, FlatMaps};
 use crate::frame::{eye_of, to_bytes, view_projection};
 use crate::kept::Map;
 use crate::lamp_shadows::{self, LampShadow};
@@ -28,6 +29,8 @@ pub(crate) enum Stage {
     Picture,
     /// The picture with the light that bounces around the camera.
     Around,
+    /// The picture with lamps that have `flat_shadows`.
+    Flat,
     Room,
     Depth,
     Shadows,
@@ -58,6 +61,7 @@ pub(crate) struct Views {
     no_reflections: wgpu::TextureView,
     no_volume: wgpu::TextureView,
     no_world: Around,
+    no_flat: wgpu::TextureView,
     /// Takes the place of the lamps and their cells when they are not many.
     not_many: [wgpu::Buffer; 2],
     smoothing: wgpu::Sampler,
@@ -83,6 +87,7 @@ pub(crate) struct Eye<'a> {
     pub(crate) last: Mat4,
     /// The lamps when they are many, and how many pictures are joined before.
     pub(crate) many: Option<(&'a KeptLamps, u32)>,
+    pub(crate) flat: &'a FlatMaps,
 }
 
 /// The views of one picture.
@@ -114,6 +119,7 @@ pub(crate) struct RoomView {
     numbers: [Vec<u8>; reflections::FACES as usize],
     lamps: LampTiles,
     pub(crate) sun_map: Option<ShadowMap>,
+    flat: FlatMaps,
 }
 
 impl RoomView {
@@ -122,7 +128,7 @@ impl RoomView {
         room: &Item,
         frame: &Frame,
         sun_map: Option<ShadowMap>,
-        kept: Option<&KeptLamps>,
+        (kept, flat): (Option<&KeptLamps>, &FlatMaps),
     ) -> Self {
         let camera = Camera {
             position: room.position,
@@ -135,8 +141,8 @@ impl RoomView {
             view_bytes(it, &camera, (false, false, -1.0, 1.0), STILL, (frame, of_sun))
         });
         let size = (reflections::SIDE, reflections::SIDE);
-        let lamps = tiles_of(frame, kept, None, room.position.into(), size);
-        Self { faces, numbers, lamps, sun_map }
+        let lamps = tiles_of(frame, (kept, flat), None, room.position.into(), size);
+        Self { faces, numbers, lamps, sun_map, flat: flat.clone() }
     }
 
     /// From the scene to every picture that it needs, those of the shadows too, but not those that
@@ -156,7 +162,7 @@ impl RoomView {
 
     /// Adds to `hasher` the light and where it looks from.
     pub(crate) fn mark(&self, hasher: &mut DefaultHasher) {
-        (&self.numbers, &self.lamps.lamps).hash(hasher);
+        (&self.numbers, &self.lamps.lamps, self.flat.mark).hash(hasher);
     }
 }
 
@@ -186,7 +192,8 @@ impl WorldView {
         // The light looks for what hides each lamp in its own cells, so it needs none of their maps.
         let shadow = |it: &PlacedLamp| it.lamp.shadows.then(|| LampShadow::new(it, 0, 1));
         let shadows: Vec<_> = frame.lamps.iter().map(shadow).collect();
-        Self { numbers, lamps: LampTiles::new(&frame.lamps, Some(&shadows), None, middle, (1, 1)) }
+        let lamps = LampTiles::new(&frame.lamps, Some(&shadows), &[], None, middle, (1, 1));
+        Self { numbers, lamps }
     }
 
     /// Adds the light to `hasher`.
@@ -204,12 +211,14 @@ struct Textures<'a> {
     bounces: &'a wgpu::TextureView,
     volume: &'a wgpu::TextureView,
     world: &'a Around,
+    flat: &'a wgpu::TextureView,
 }
 
 impl Stage {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Picture,
         Self::Around,
+        Self::Flat,
         Self::Room,
         Self::Depth,
         Self::Shadows,
@@ -236,7 +245,7 @@ impl Stage {
     /// function with that name.
     pub(crate) fn entry_point(self) -> &'static str {
         match self {
-            Self::Picture | Self::Around => "fragment",
+            Self::Picture | Self::Around | Self::Flat => "fragment",
             Self::Room => "fragment_in_room",
             Self::Depth | Self::Shadows => "shadow",
             Self::Moved => "moved",
@@ -249,16 +258,25 @@ impl Stage {
         if self == Self::Moved { "vertex_moved" } else { "vertex" }
     }
 
-    /// Leaves out of the shader the light that only [`Self::Around`] has.
+    /// Leaves out of the shader the light that only [`Self::Around`] has, and the shadows that only
+    /// [`Self::Flat`] has.
     pub(crate) fn options(self) -> wgpu::PipelineCompilationOptions<'static> {
-        let constants: &[_] = if self == Self::Around { &[] } else { &[("KNOWS_AROUND", 0.0)] };
+        let constants: &[_] = match self {
+            Self::Around => &[],
+            Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0)],
+            _ => &[("KNOWS_AROUND", 0.0)],
+        };
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
     }
 
     /// The one that draws `frame`.
     pub(crate) fn of_picture(frame: &Frame) -> Self {
         let has_around = frame.look.as_ref().is_some_and(|look| look.bounced_light);
-        if has_around { Self::Around } else { Self::Picture }
+        match frame.lamps.iter().any(|it| it.lamp.flat_shadows) {
+            _ if has_around => Self::Around,
+            true => Self::Flat,
+            false => Self::Picture,
+        }
     }
 
     pub(crate) fn targets(
@@ -268,7 +286,7 @@ impl Stage {
         let write_mask = wgpu::ColorWrites::ALL;
         let target = |format| Some(wgpu::ColorTargetState { format, blend, write_mask });
         match self {
-            Self::Picture | Self::Around => vec![target(LIGHT)],
+            Self::Picture | Self::Around | Self::Flat => vec![target(LIGHT)],
             Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
             Self::Moved => vec![Some(MOVES.into())],
@@ -278,7 +296,7 @@ impl Stage {
 
     /// Whether it needs the colour of things.
     pub(crate) fn is_lit(self) -> bool {
-        matches!(self, Self::Picture | Self::Around | Self::Room)
+        matches!(self, Self::Picture | Self::Around | Self::Flat | Self::Room)
     }
 
     /// Whether it only draws what the picture already shows.
@@ -288,11 +306,9 @@ impl Stage {
 
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {
         let bias = match self {
-            Self::Picture | Self::Around | Self::Room | Self::Depth | Self::Moved | Self::Shiny => {
-                Default::default()
-            }
             // Pushes the shadow into the thing, more where the light grazes it.
             Self::Shadows => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            _ => Default::default(),
         };
         Some(wgpu::DepthStencilState {
             format: DEPTH,
@@ -432,6 +448,14 @@ impl Views {
                 ),
                 lamps_entry(MANY_LAMPS),
                 lamps_entry(MANY_LAMPS.saturating_add(1)),
+                entry(
+                    FLAT_SHADOWS,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -449,6 +473,7 @@ impl Views {
             no_reflections: reflections::no_reflections(device),
             no_volume: create_cells(device, true),
             no_world: no_world(device),
+            no_flat: flat_shadows::create(device, 1).create_view(&Default::default()),
             not_many: many_buffers(device, &ManyLamps::none()),
             smoothing: reflections::create_sampler(device),
             shadows: OnceCell::new(),
@@ -483,7 +508,7 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        Eye { camera, size, has_grid, resolution, shift, last, many }: Eye<'_>,
+        Eye { camera, size, has_grid, resolution, shift, last, many, flat }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms, world): Lit<'_>,
@@ -499,10 +524,10 @@ impl Views {
         let shift = [right / size.0 as f32, down / size.1 as f32];
         let numbers = view_bytes(matrix, camera, extras, (shift, last, size), (frame, of_sun));
         let eye = Vec3::from(camera.position);
-        let found = tiles_of(frame, many.map(|(kept, _)| kept), Some(matrix), eye, size);
+        let found = tiles_of(frame, (many.map(|(kept, _)| kept), flat), Some(matrix), eye, size);
         let many = many.map(|(kept, picture)| {
             let is_deep = matches!(camera.projection, Projection::Perspective { .. });
-            ManyLamps::new(kept, &Grid { matrix: still, eye, is_deep }, picture)
+            ManyLamps::new(kept, &flat.rows, &Grid { matrix: still, eye, is_deep }, picture)
         });
         let lights = Lights {
             many: many.map(|it| many_buffers(device, &it)),
@@ -513,7 +538,7 @@ impl Views {
             reflections,
             bounces,
             world: world.unwrap_or(&self.no_world),
-            ..self.shadows_of(device, maps.is_some(), &found)
+            ..self.shadows_of(device, maps.is_some(), &found, flat)
         };
         let volume = frame
             .fog
@@ -540,10 +565,10 @@ impl Views {
         queue: &wgpu::Queue,
         frame: &Frame,
         (room, bounces): (&Item, &wgpu::TextureView),
-        RoomView { numbers, lamps, sun_map, .. }: RoomView,
+        RoomView { numbers, lamps, sun_map, flat, .. }: RoomView,
     ) -> (Vec<wgpu::BindGroup>, wgpu::BindGroup, ShadowViews) {
         let lights = Lights::new(device, queue, &lamps, &[*room]);
-        let textures = self.shadows_of(device, sun_map.is_some(), &lamps);
+        let textures = self.shadows_of(device, sun_map.is_some(), &lamps, &flat);
         let faces = numbers.iter().map(|it| self.bind(device, it, &textures, &lights)).collect();
         let [any, ..] = &numbers;
         let relight = self.bind(device, any, &Textures { bounces, ..self.nothing() }, &lights);
@@ -574,8 +599,12 @@ impl Views {
         frame: &Frame,
         maps: &[Map],
     ) -> Vec<wgpu::BindGroup> {
-        let lights =
-            Lights::new(device, queue, &LampTiles::new(&[], None, None, Vec3::ZERO, (1, 1)), &[]);
+        let lights = Lights::new(
+            device,
+            queue,
+            &LampTiles::new(&[], None, &[], None, Vec3::ZERO, (1, 1)),
+            &[],
+        );
         let view =
             |map: &Map| self.shadow_view(device, map.matrix, (&frame.camera, frame), &lights);
         maps.iter().map(view).collect()
@@ -621,10 +650,17 @@ impl Views {
             bounces: &self.no_reflections,
             volume: &self.no_volume,
             world: &self.no_world,
+            flat: &self.no_flat,
         }
     }
 
-    fn shadows_of(&self, device: &wgpu::Device, has_sun: bool, lamps: &LampTiles) -> Textures<'_> {
+    fn shadows_of<'a>(
+        &'a self,
+        device: &wgpu::Device,
+        has_sun: bool,
+        lamps: &LampTiles,
+        flat: &'a FlatMaps,
+    ) -> Textures<'a> {
         let nothing = self.nothing();
         Textures {
             shadows: if has_sun { self.shadows(device) } else { nothing.shadows },
@@ -633,6 +669,7 @@ impl Views {
             } else {
                 self.lamp_shadows(device)
             },
+            flat: flat.view.as_ref().unwrap_or(nothing.flat),
             ..nothing
         }
     }
@@ -670,6 +707,7 @@ impl Views {
         let entries: Vec<_> = (0..)
             .zip(resources)
             .chain(many)
+            .chain([(FLAT_SHADOWS, wgpu::BindingResource::TextureView(textures.flat))])
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
             .collect();
         let layout = &self.layout;
@@ -715,6 +753,8 @@ impl Lights {
 
 /// The binding of the lamps when they are many. The one of their cells goes after it.
 const MANY_LAMPS: u32 = 14;
+/// The binding of the shadows of a flat level.
+const FLAT_SHADOWS: u32 = 16;
 
 fn many_buffers(device: &wgpu::Device, many: &ManyLamps) -> [wgpu::Buffer; 2] {
     [&many.lamps, &many.cells].map(|contents| {
@@ -726,13 +766,13 @@ fn many_buffers(device: &wgpu::Device, many: &ManyLamps) -> [wgpu::Buffer; 2] {
 /// The lamps of a frame, or those of `kept` with their shadows.
 fn tiles_of(
     frame: &Frame,
-    kept: Option<&KeptLamps>,
+    (kept, flat): (Option<&KeptLamps>, &FlatMaps),
     matrix: Option<Mat4>,
     eye: Vec3,
     size: (u32, u32),
 ) -> LampTiles {
     let lamps = kept.map_or(&frame.lamps, |kept| &kept.lamps);
-    LampTiles::new(lamps, kept.map(|kept| &kept.shadows[..]), matrix, eye, size)
+    LampTiles::new(lamps, kept.map(|kept| &kept.shadows[..]), &flat.rows, matrix, eye, size)
 }
 
 /// Fog that leaves 5 % of what is behind it, as the exponent of e.

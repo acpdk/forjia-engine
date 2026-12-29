@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use forja_pieces::Piece;
 use forja_schema::{
-    Camera, Cloth, Coat, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
-    NEAR_METRES, Projection, Shape, Sky, Sprite, Sun, Text, Water,
+    Actor, Camera, Cloth, Coat, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
+    NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, Water,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -33,6 +33,8 @@ pub struct Frame {
     pub pieces: Vec<PlacedPiece>,
     /// Everything to draw as a sprite.
     pub sprites: Vec<PlacedSprite>,
+    /// Everything to draw as a puppet.
+    pub puppets: Vec<PlacedPuppet>,
     /// Every tile map to draw.
     pub maps: Vec<PlacedMap>,
     /// Every light besides the sun.
@@ -78,6 +80,24 @@ pub struct PlacedSprite {
     pub sprite: Sprite,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
+    /// Whether it stops the light of the lamps with `flat_shadows`.
+    pub blocks_light: bool,
+}
+
+/// A drawn character with bones, as high as an item and standing at its bottom.
+#[derive(Clone, Debug)]
+pub struct PlacedPuppet {
+    /// Its name when it was loaded and to where it looks. Without a puppet of that name the item is
+    /// drawn.
+    pub actor: Actor,
+    /// What it plays. Without it, or when the puppet has no animation of that name, it is at rest.
+    pub animation: Option<ModelAnimation>,
+    /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
 }
 
 /// A tile map to draw, as wide and high as an item.
@@ -87,6 +107,10 @@ pub struct PlacedMap {
     pub map: String,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
+    /// Whether its tiles stop the light of the lamps with `flat_shadows`.
+    pub blocks_light: bool,
 }
 
 /// Water that fills an item up to its top.
@@ -114,6 +138,8 @@ pub struct PlacedLabel {
     pub label: Label,
     /// What has them. Its shape and colour say nothing here.
     pub item: Item,
+    /// Higher layers go over lower ones. Things that are not mixed with what is behind are in 0.
+    pub layer: i32,
 }
 
 /// Particles to draw, born in the box of an item.
@@ -123,6 +149,8 @@ pub struct PlacedEffect {
     pub emitter: Emitter,
     /// Where they come from. White leaves their colours as they are.
     pub item: Item,
+    /// Higher layers go over lower ones. Things that are not mixed with what is behind are in 0.
+    pub layer: i32,
     /// Makes the same effect look different in each place.
     pub seed: u64,
     /// Where the item was, oldest first, for particles that stay behind. It went straight from
@@ -285,6 +313,7 @@ impl Frame {
             models: Vec::new(),
             pieces: Vec::new(),
             sprites: Vec::new(),
+            puppets: Vec::new(),
             maps: Vec::new(),
             lamps: Vec::new(),
             rooms: Vec::new(),

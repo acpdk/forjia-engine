@@ -9,9 +9,9 @@ use wgpu::util::DeviceExt;
 
 use crate::frame::{item_bytes, to_bytes};
 use crate::images::{Image, Images};
+use crate::order::Turn;
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
-use crate::smoke::may_hide;
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, PlacedEffect, RenderError};
 
@@ -24,6 +24,7 @@ pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 /// each particle is depends only on the tick.
 pub(crate) struct Particles {
     pipeline: LatePipeline,
+    flat: LatePipeline,
     depths: wgpu::BindGroupLayout,
     images: Images,
     effects: BTreeMap<String, Effect>,
@@ -33,16 +34,16 @@ pub(crate) struct Particles {
 pub(crate) struct Prepared {
     places: wgpu::Buffer,
     count: u32,
-    /// How many of them, the first, are drawn before the smoke that fills rooms.
-    behind: u32,
+    /// When each one is drawn, in order.
+    pub(crate) turns: Vec<Turn>,
     /// Those that follow one another with the same image, or without any.
     runs: Vec<(Range<u32>, wgpu::BindGroup)>,
     /// The ball around the particles of each effect, and a number that changes with them.
     effects: Vec<(Ball, u64)>,
 }
 
-/// A particle, whether it is before all the smoke that fills rooms, how far it is, and its image.
-type Drawn<'a> = ((bool, f32), Particle, Option<&'a Image>);
+/// When a particle is drawn, the particle and its image.
+type Drawn<'a> = (Turn, Particle, Option<&'a Image>);
 
 /// One particle, in the order of the shader's vertex attributes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,12 +82,13 @@ impl Particles {
             }],
         });
         let images = Images::new(device);
-        let pipeline = {
+        let late = |stage| {
             let layouts = [&views.layout, &depths, &images.layout].map(Clone::clone);
             let device = device.clone();
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts)))
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts, stage)))
         };
-        Self { pipeline, depths, images, effects: BTreeMap::new() }
+        let (pipeline, flat) = (late(Stage::Around), late(Stage::Flat));
+        Self { pipeline, flat, depths, images, effects: BTreeMap::new() }
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
@@ -130,21 +132,17 @@ impl Particles {
                     particle.cells = image.cells_at(particle.look[1]);
                 }
             }
-            let away = |it: &Particle| frame.distance(it.centre.to_array());
-            let is_clear = |it: &Particle| !may_hide(frame, it.centre);
-            particles.extend(born.iter().map(|it| ((is_clear(it), away(it)), *it, image)));
+            let turn = |it: &Particle| Turn::new(frame, it.centre, placed.layer);
+            particles.extend(born.iter().map(|it| (turn(it), *it, image)));
         }
-        // Without smoke that fills rooms all are clear, so only the distance counts.
-        particles.sort_by(|((a, far), ..), ((b, near), ..)| a.cmp(b).then(near.total_cmp(far)));
+        particles.sort_by(|(a, ..), (b, ..)| a.compare(b));
         let numbers: Vec<f32> = particles.iter().flat_map(|(_, it, _)| it.fields()).collect();
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("particles"),
             contents: &to_bytes(&numbers),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let behind = particles.partition_point(|((is_clear, _), ..)| !is_clear);
-        let [count, behind] =
-            [particles.len(), behind].map(|it| u32::try_from(it).unwrap_or(u32::MAX));
+        let count = u32::try_from(particles.len()).unwrap_or(u32::MAX);
         let same = |(.., a): &Drawn<'_>, (.., b): &Drawn<'_>| match (a, b) {
             (Some(a), Some(b)) => std::ptr::eq(*a, *b),
             (None, None) => true,
@@ -158,7 +156,8 @@ impl Particles {
             runs.push((first..end, self.images.bindings_of(image).clone()));
             first = end;
         }
-        Prepared { places, runs, count, behind, effects }
+        let turns = particles.iter().map(|(turn, ..)| *turn).collect();
+        Prepared { places, runs, count, turns, effects }
     }
 
     /// Draws some of them, or [`Prepared::all`]. The first group of bindings is already there.
@@ -166,7 +165,7 @@ impl Particles {
     pub(crate) fn draw(
         &self,
         device: &wgpu::Device,
-        pass: &mut wgpu::RenderPass<'_>,
+        (pass, stage): (&mut wgpu::RenderPass<'_>, Stage),
         (prepared, some): (&Prepared, Range<u32>),
         depth: &wgpu::TextureView,
     ) {
@@ -179,7 +178,7 @@ impl Particles {
                     resource: wgpu::BindingResource::TextureView(depth),
                 }],
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(if stage == Stage::Flat { &self.flat } else { &self.pipeline });
             pass.set_bind_group(1, &depth, &[]);
             pass.set_vertex_buffer(0, prepared.places.slice(..));
             for (places, image) in &prepared.runs {
@@ -200,11 +199,6 @@ impl Prepared {
 
     pub(crate) fn all(&self) -> Range<u32> {
         0..self.count
-    }
-
-    /// Those that some smoke may hide, and those before all of it.
-    pub(crate) fn around_smoke(&self) -> [Range<u32>; 2] {
-        [0..self.behind, self.behind..self.count]
     }
 
     /// Whether some may be seen.
@@ -435,6 +429,7 @@ impl Random {
 fn create_pipeline(
     device: &wgpu::Device,
     layouts: &[wgpu::BindGroupLayout; 3],
+    stage: Stage,
 ) -> wgpu::RenderPipeline {
     let shader = Stage::compile(
         device,
@@ -446,14 +441,13 @@ fn create_pipeline(
         bind_group_layouts: &layouts.each_ref().map(Some),
         immediate_size: 0,
     });
-    let stage = Stage::Picture;
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("particles"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: None,
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: BYTES_PER_PARTICLE,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -472,7 +466,7 @@ fn create_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some(stage.entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             targets: &stage.targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
         }),
         multiview_mask: None,
@@ -521,7 +515,7 @@ mod tests {
             color: [1.0; 3],
         };
         let emitter = Emitter { effect: "a".to_string(), start: 0 };
-        PlacedEffect { emitter, item, seed, trail: Vec::new() }
+        PlacedEffect { emitter, item, layer: 0, seed, trail: Vec::new() }
     }
 
     fn alive(effect: &Effect, placed: &PlacedEffect, seconds: f64) -> Vec<Particle> {

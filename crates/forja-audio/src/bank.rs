@@ -3,7 +3,10 @@ use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
 use forja_schema::{Diagnostic, Fade, RoomEcho, SOUND_FIX, SOUND_RATE, Sounds};
+use kira::Decibels;
 use kira::sound::static_sound::StaticSoundData;
+
+use crate::music::Recorded;
 
 /// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
 pub const MAX_SOUND_SECONDS: usize = 1_200;
@@ -14,7 +17,7 @@ const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub struct SoundBank {
     pub(crate) cues: BTreeMap<String, Cue>,
     pub(crate) loops: BTreeMap<String, LoopCue>,
-    pub(crate) music: Option<StaticSoundData>,
+    pub(crate) music: BTreeMap<String, Recorded>,
     /// Each file once, and the list that says what it is for.
     pub(crate) recordings: BTreeMap<String, StaticSoundData>,
     pub(crate) list: Option<Sounds>,
@@ -79,10 +82,11 @@ impl SoundBank {
             (name.clone(), LoopCue { layers, volume_db: cue.volume_db, fade: cue.fade })
         });
         let loops = loops.collect();
-        let music = sounds.music.as_ref().and_then(|music| {
-            let data = load("music.file", &music.file)?;
-            Some(data.volume(music.volume_db).loop_region(..))
+        let music = sounds.all_music().filter_map(|(name, place, music)| {
+            let data = load(&format!("{place}.file"), &music.file)?;
+            Some((name.to_string(), (data.frames, Decibels(music.volume_db).as_amplitude())))
         });
+        let music = music.collect();
         let echoes = sounds.echoes.clone();
         Self { cues, loops, music, echoes, ..Self::default() }
     }

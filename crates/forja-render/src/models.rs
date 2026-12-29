@@ -184,7 +184,7 @@ impl Models {
                         create_pipeline(&device, &layout, &shader, (stage, look))
                     }));
                     // Only these are for every game.
-                    if !matches!(stage, Stage::Around | Stage::Room | Stage::Shiny) {
+                    if !matches!(stage, Stage::Around | Stage::Flat | Stage::Room | Stage::Shiny) {
                         LatePipeline::force(&pipeline);
                     }
                     pipelines.insert((stage, look), pipeline);
