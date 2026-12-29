@@ -18,7 +18,7 @@ pub(crate) async fn capture<G: Game>(
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
     let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
-    let art = levels.load_art(replay.world().level())?;
+    let art = levels.load_art(replay.world().level(), replay.world().look.as_ref())?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let options = WindowOptions {
         title: program_name(),

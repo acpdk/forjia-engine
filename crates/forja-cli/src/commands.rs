@@ -263,7 +263,7 @@ fn check<G: Game>(
         None => (LevelFiles::read(game, scene)?, None),
     };
     let load = |level: Option<&str>| {
-        let art = levels.load_art(level)?;
+        let art = levels.load_art(level, None)?;
         if let Some(bindings) = bindings {
             read_bindings::<G>(bindings, &art.fonts)?;
         }
@@ -339,7 +339,7 @@ fn capture<G: Game>(
     check_output_path(out, "png")?;
     let (levels, inputs) = files.read(game)?;
     let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
-    let art = levels.load_art(replay.world().level())?;
+    let art = levels.load_art(replay.world().level(), replay.world().look.as_ref())?;
     let marks = marks_of::<G>(bindings, &art, (width, height))?;
     let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;

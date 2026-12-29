@@ -97,7 +97,7 @@ pub(crate) struct Painter {
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     /// Those that the next picture prepares.
-    other_looks: RefCell<Vec<Look>>,
+    looks: RefCell<Vec<Look>>,
     palette: Option<Palette>,
 }
 
@@ -226,7 +226,7 @@ impl Painter {
             steady,
             mirrors: OnceCell::new(),
             small_size: None,
-            other_looks: RefCell::default(),
+            looks: RefCell::default(),
             palette: None,
         })
     }
@@ -244,7 +244,7 @@ impl Painter {
         if !art.fonts.is_empty() {
             self.labels.get_ready();
         }
-        self.other_looks.replace(art.other_looks.clone());
+        self.looks.replace(art.looks.clone());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
         self.palette = colors.map(|colors| Palette::new(&self.device, &colors));
@@ -319,10 +319,11 @@ impl Painter {
         palette.apply(&self.device, encoder, &every_color, picture);
     }
 
-    /// Draws `frame` with each of the other looks where nobody sees it, because what draws them is
+    /// Draws `frame` with each look that it may have later where nobody sees it, because what draws them is
     /// made with the first picture that needs it, and the graphics card may finish it when it is used.
     fn prepare_looks(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) {
-        let looks = self.other_looks.take();
+        let mut looks = self.looks.take();
+        looks.retain(|look| frame.look.as_ref() != Some(look));
         if looks.is_empty() {
             return;
         }

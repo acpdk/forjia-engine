@@ -49,7 +49,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             effects: scene.effects.clone(),
             fonts,
             pixels: scene.pixels.clone(),
-            other_looks: scene.other_looks.clone(),
+            looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
         })
     } else {
         Err(Envelope::bad_file(path, &found))

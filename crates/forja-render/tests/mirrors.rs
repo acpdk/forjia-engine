@@ -33,7 +33,8 @@ fn renderer(pixels: Option<Pixels>) -> Renderer {
     let models = [("polished", 0.0), ("satin", 0.3), ("matt", 1.0)];
     let models = models.map(|(name, rough)| (name.to_string(), floor(rough))).into();
     let mut renderer = Renderer::new().unwrap();
-    renderer.load(&Art { models, pixels, ..Art::default() }).unwrap();
+    let looks = vec![Look { bounced_light: true, ..Look::default() }];
+    renderer.load(&Art { models, pixels, looks, ..Art::default() }).unwrap();
     renderer
 }
 

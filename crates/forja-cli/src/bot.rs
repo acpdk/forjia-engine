@@ -255,11 +255,12 @@ impl<G: Game> Table<'_, G> {
 
     fn draw(&mut self, path: &Path) -> Result<(), Envelope> {
         check_output_path(path, "png")?;
-        let level = self.simulation.world().level();
+        let world = self.simulation.world();
+        let level = world.level();
         let renderer = match &mut self.renderer {
             Some((renderer, loaded)) if loaded.as_deref() == level => renderer,
             other => {
-                let art = self.levels.load_art(level)?;
+                let art = self.levels.load_art(level, world.look.as_ref())?;
                 let mut renderer = match other.take() {
                     Some((renderer, _)) => renderer,
                     None => Renderer::new().map_err(render_failure)?,

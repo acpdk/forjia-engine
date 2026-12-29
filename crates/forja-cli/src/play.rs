@@ -10,7 +10,7 @@ use forja_audio::Volumes;
 use forja_core::{Game, Input, Simulation};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
 use forja_render::WindowRenderer;
-use forja_schema::Forces;
+use forja_schema::{Forces, Look};
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
@@ -37,6 +37,9 @@ const HIDDEN_WAIT: Duration = Duration::from_millis(250);
 const SHORTEST_WAIT: Duration = Duration::from_millis(1);
 #[cfg(not(target_arch = "wasm32"))]
 const SHORT_STEP: Duration = Duration::from_micros(200);
+
+/// Loads what a level draws, which has a look now.
+type ShowLevel<'a> = dyn FnMut(Option<&str>, Option<&Look>) -> Result<(), Envelope> + 'a;
 
 #[derive(Args)]
 pub(crate) struct PlayOptions {
@@ -103,7 +106,10 @@ impl PlayOptions {
 pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
     let levels = LevelFiles::read(game, &options.scene)?;
     let mut simulation = options.from.simulation(game, &levels)?;
-    let art = levels.load_art(simulation.world().level())?;
+    let art = {
+        let world = simulation.world();
+        levels.load_art(world.level(), world.look.as_ref())?
+    };
     let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let mut sound = match &options.sounds {
@@ -133,8 +139,8 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
         screen.warm_up(&picture).await;
     }
     platform.show_window().map_err(platform_failure)?;
-    let mut show_level = |level: Option<&str>| {
-        let art = levels.load_art(level)?;
+    let mut show_level = |level: Option<&str>, look: Option<&Look>| {
+        let art = levels.load_art(level, look)?;
         read_bindings::<G>(&options.bindings, &art.fonts)?;
         #[cfg(not(target_arch = "wasm32"))]
         screen.load(art);
@@ -178,7 +184,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
 async fn run<G: Game>(
     simulation: &mut Simulation<'_, G>,
     (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
-    show_level: &mut dyn FnMut(Option<&str>) -> Result<(), Envelope>,
+    show_level: &mut ShowLevel<'_>,
     (options, clock): (&PlayOptions, Clock),
 ) -> Result<(u64, Spread), Envelope> {
     let (mut pauses, mut rules) = (0_u64, Spread::default());
@@ -203,7 +209,7 @@ async fn run<G: Game>(
         if goes_on {
             let now = simulation.world().level();
             if now != level.as_deref() {
-                show_level(now)?;
+                show_level(now, simulation.world().look.as_ref())?;
             }
             sound.play_events(simulation.world());
         } else {

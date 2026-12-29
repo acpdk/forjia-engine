@@ -57,7 +57,8 @@ fn renderer() -> Renderer {
     ];
     let models = models.map(|(name, model)| (name.to_string(), model)).into();
     let mut renderer = Renderer::new().unwrap();
-    renderer.load(&Art { models, ..Art::default() }).unwrap();
+    let looks = vec![Look { bounced_light: true, ..Look::default() }];
+    renderer.load(&Art { models, looks, ..Art::default() }).unwrap();
     renderer
 }
 

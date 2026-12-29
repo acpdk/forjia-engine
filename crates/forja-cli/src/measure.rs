@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use forja_core::{Game, Replay};
+use forja_core::{Game, Replay, World};
 use forja_render::{Frame, RenderError, Renderer};
 use serde_json::{Map, json};
 
@@ -86,7 +86,7 @@ pub(crate) fn measure_play<G: Game>(
         }
         let now = replay.world().level().map(str::to_string);
         if level.as_ref() != Some(&now) {
-            load(&mut renderer, &levels, now.as_deref())?;
+            load::<G>(&mut renderer, &levels, replay.world())?;
             level = Some(now);
         }
         let start = Clock::start();
@@ -123,8 +123,12 @@ fn play_until<G: Game>(replay: &mut Replay<'_, G>, tick: u64, rules: &mut Spread
     true
 }
 
-fn load(renderer: &mut Renderer, levels: &LevelFiles, level: Option<&str>) -> Result<(), Envelope> {
-    let art = levels.load_art(level)?;
+fn load<G: Game>(
+    renderer: &mut Renderer,
+    levels: &LevelFiles,
+    world: &World<G::State>,
+) -> Result<(), Envelope> {
+    let art = levels.load_art(world.level(), world.look.as_ref())?;
     renderer.load(&art).map_err(render_failure)
 }
 
@@ -139,7 +143,7 @@ pub(crate) fn measure<G: Game>(
     let (levels, inputs) = files.read(game)?;
     let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
-    load(&mut renderer, &levels, replay.world().level())?;
+    load::<G>(&mut renderer, &levels, replay.world())?;
     let frame = frame_of::<G>(replay.world());
     let time =
         |frame: &Frame| time_of(&renderer, frame, size, pictures, true).map_err(render_failure);

@@ -20,8 +20,9 @@ pub struct Art {
     pub fonts: BTreeMap<String, Font>,
     /// The small picture of a pixel art level.
     pub pixels: Option<Pixels>,
-    /// The looks that its frames may have later. They are prepared with the first one.
-    pub other_looks: Vec<Look>,
+    /// The looks that its frames may have. The first frame prepares all of them, and models send
+    /// light back only if one has `bounced_light`.
+    pub looks: Vec<Look>,
 }
 
 /// A sheet with its images.

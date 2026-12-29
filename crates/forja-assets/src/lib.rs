@@ -22,6 +22,7 @@ mod shapes;
 mod source;
 mod texture;
 mod tree;
+mod work;
 
 pub use error::AssetError;
 pub use field::{Field, FieldCell};
@@ -33,3 +34,4 @@ pub use model::{
 pub use patches::{Patch, Patches, Step};
 pub use rig::{Layer, MAX_BONES, Rig};
 pub use shapes::Shift;
+pub use work::in_parallel;
