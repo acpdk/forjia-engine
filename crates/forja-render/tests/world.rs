@@ -148,10 +148,15 @@ fn pictures_one_after_another_have_the_same_light_as_each_alone() {
     moved.camera.position = [0.6, 2.0, 5.0];
     let mut changed = moved.clone();
     changed.items.insert(1, thing(Vec3::new(-2.0, 1.0, -2.0), Vec3::ONE, [0.9, 0.0, 0.0]));
-    let mut darker = changed.clone();
+    // Only the smaller boxes have this one, so the larger ones keep their light.
+    let mut small = changed.clone();
+    small.items.push(thing(Vec3::new(-2.0, 2.5, -2.0), Vec3::splat(0.4), [0.0, 0.0, 0.9]));
+    small.camera.position = [0.6, 2.0, 4.0];
+    let mut darker = small.clone();
     darker.sky = Some(Sky { top: [0.1; 3], ..EVEN });
     let renderer = Renderer::new().unwrap();
-    for (place, frame) in [&start, &start, &moved, &changed, &darker, &start].iter().enumerate() {
+    let frames = [&start, &start, &moved, &changed, &small, &darker, &start];
+    for (place, frame) in frames.iter().enumerate() {
         assert!(renderer.render(frame, SIDE, SIDE).unwrap() == draw(frame), "picture {place}");
     }
 }
