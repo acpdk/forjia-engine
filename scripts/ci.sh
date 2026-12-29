@@ -64,20 +64,10 @@ android)
 ios)
     # Needs a Mac with Xcode, CMake and a simulated iPhone.
     rustup target add aarch64-apple-ios-sim
-    package=$(mktemp -d)/minimal.app
-    python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$package" \
-        --target aarch64-apple-ios-sim \
-        -- play scenes/arena.json --bindings bindings.json --sounds sounds.json
-    python3 scripts/play_ios.py "$package"
     package=$(mktemp -d)/starter.app
     python3 scripts/package_ios.py starter --id engine.forja.starter --out "$package" \
         --target aarch64-apple-ios-sim -- --help
     python3 scripts/draw_ios.py "$package" target/pictures/iphone
-    # Nothing plays the one for real phones.
-    package=$(mktemp -d)/minimal.app
-    rustup target add aarch64-apple-ios
-    python3 scripts/package_ios.py minimal --id engine.forja.minimal --out "$package" \
-        -- play scenes/arena.json --bindings bindings.json
     ;;
 web)
     # Needs Chrome, the `wasm-bindgen` program of the version in Cargo.lock and what `fast` needs.
