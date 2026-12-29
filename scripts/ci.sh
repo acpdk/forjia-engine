@@ -36,7 +36,10 @@ wheel)
     ;;
 native)
     # Every test that needs no screen, on the system that runs it.
-    cargo test --workspace --locked
+    case "$(uname -s)" in
+    MINGW* | MSYS*) python3 scripts/test_together.py ;;
+    *) cargo test --workspace --locked ;;
+    esac
     python3 scripts/check_pictures.py draw target/pictures/this
     ;;
 cross)

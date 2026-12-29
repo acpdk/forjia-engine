@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the checks in this folder: `python3 scripts/test_checks.py`."""
 
+import json
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -8,6 +9,7 @@ from unittest.mock import patch
 import check_crates
 import check_pictures
 import check_repository as repository
+import test_together
 
 NOW = datetime(2026, 1, 31, tzinfo=timezone.utc)
 TABLE = "# T\n\n| Guarantee | Tests |\n|---|---|\n"
@@ -35,6 +37,18 @@ class Pictures(unittest.TestCase):
         lighter = [[(111, 111, 111)] * 16 + [(100, 100, 100)] * 48 for _ in range(64)]
         self.assertGreater(check_pictures.difference(grey, lighter)[1], check_pictures.SQUARE_TOLERANCE)
         self.assertEqual(check_pictures.difference(grey, grey[:32]), (1, 255))
+
+
+class Together(unittest.TestCase):
+    def test_runs_the_programs_with_tests_where_cargo_does(self):
+        def message(program, is_test):
+            return json.dumps({"reason": "compiler-artifact", "executable": program,
+                               "manifest_path": "/a/b/Cargo.toml", "profile": {"test": is_test}})
+
+        messages = [message("/t/works", True), message("/t/game", False), message(None, True),
+                    '{"reason": "build-finished"}', "a line of a build script"]
+        found = test_together.programs_of("\n".join(messages).encode())
+        self.assertEqual([(program, folder.as_posix()) for program, folder in found], [("/t/works", "/a/b")])
 
 
 class Repository(unittest.TestCase):
