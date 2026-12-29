@@ -128,6 +128,9 @@ enum Command {
         /// File to write, ending in .wav; replaced when it exists
         #[arg(long)]
         out: PathBuf,
+        /// Each sound comes from its side as around a head; only for headphones
+        #[arg(long)]
+        headphones: bool,
     },
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
@@ -206,7 +209,9 @@ impl Cli {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
+            Command::Listen { files, sounds, out, headphones } => {
+                listen(game, &files, &sounds, &out, headphones)
+            }
             Command::Play(options) => live(game, &options).await,
             #[cfg(not(target_arch = "wasm32"))]
             Command::Devices { watch } => watch_devices(watch).await,
