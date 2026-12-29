@@ -11,8 +11,8 @@ pub const MAX_SOFT: usize = 16;
 /// Fastest wind, in metres per second.
 const MAX_WIND: f32 = 60.0;
 
-/// Air that moves, for cloth, hair, the `ready_effects`, and the effects with `wind`. Nothing stops it, and
-/// the smoke that fills rooms does not follow it.
+/// Air that moves, for cloth, hair and the effects with `wind`. Nothing stops it, and the smoke
+/// that fills rooms does not follow it.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Wind {

@@ -327,23 +327,25 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_names_the_effects_of_the_engine_that_it_shows() {
+    fn an_effect_names_those_that_it_shows_with_it() {
         let mut good = scene();
-        good["ready_effects"] = json!(["fire", "explosion"]);
-        good["entities"][0]["emitter"] = json!({"effect": "fire"});
+        let puff = json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [1, 1, 1]]});
+        good["effects"] = json!({"fire": puff, "smoke": puff, "embers": puff});
+        good["effects"]["fire"]["with"] = json!(["smoke", "embers"]);
         assert!(parse_scene(&good.to_string()).is_ok());
-        let first = |scene: &Value| parse_scene(&scene.to_string()).unwrap_err().remove(0);
-        let mut bad = good.clone();
-        bad["entities"][0]["emitter"]["effect"] = json!("smoke");
-        let found = first(&bad);
-        assert_eq!(found.code, "unknown_effect");
-        assert!(found.fix.contains(r#""ready_effects": ["smoke"]"#), "{}", found.fix);
-        let mut bad = good.clone();
-        bad["effects"]["fire"] =
-            json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [1, 1, 1]]});
-        assert_eq!(first(&bad).code, "repeated_effect");
-        good["ready_effects"] = json!(["fireworks"]);
-        assert!(first(&good).message.contains("explosion"), "it lists them");
+        for (effect, with, code) in [
+            ("fire", json!(["ash"]), "unknown_effect"),
+            ("smoke", json!(["fire"]), "effect_with_others"),
+        ] {
+            let mut bad = good.clone();
+            bad["effects"][effect]["with"] = with;
+            let found = parse_scene(&bad.to_string()).unwrap_err();
+            let place = format!("effects.{effect}.with[0]");
+            assert!(found.iter().any(|it| it.code == code && it.path == place), "{found:?}");
+        }
+        good["effects"]["embers"]["once"] = json!(true);
+        good["effects"]["embers"]["begun"] = json!(true);
+        assert_eq!(parse_scene(&good.to_string()).unwrap_err()[0].path, "effects.embers.begun");
     }
 
     #[test]
@@ -385,6 +387,7 @@ mod tests {
             ("swirl", json!(1001), "swirl"),
             ("spin", json!([20, 10]), "spin"),
             ("wind", json!(1.5), "wind"),
+            ("within", json!(1.5), "within"),
         ] {
             let mut bad = good.clone();
             bad["effects"]["fire"][field] = value;

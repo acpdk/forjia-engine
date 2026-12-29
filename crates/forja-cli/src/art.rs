@@ -47,7 +47,6 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             sheets,
             maps: scene.maps.clone(),
             effects: scene.effects.clone(),
-            ready_effects: scene.ready_effects.clone(),
             fonts,
             pixels: scene.pixels.clone(),
             looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),

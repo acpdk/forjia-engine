@@ -13,7 +13,7 @@ use crate::coarse::Coarse;
 use crate::flames;
 use crate::frame::{item_bytes, to_bytes, view_projection};
 use crate::images::{Image, Images};
-use crate::ready::{Known, Layer, known};
+use crate::layers::{Layers, layers};
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
 use crate::smoke::may_hide;
@@ -62,7 +62,7 @@ pub(crate) struct Particles {
     coarse: OnceCell<Coarse>,
     depths: wgpu::BindGroupLayout,
     images: Images,
-    effects: BTreeMap<String, Known>,
+    effects: BTreeMap<String, Layers>,
 }
 
 /// The particles of one picture, ready to draw.
@@ -138,14 +138,14 @@ impl Particles {
         queue: &wgpu::Queue,
         (art, views): (&Art, &Views),
     ) {
-        if !art.effects.is_empty() || !art.ready_effects.is_empty() {
+        if !art.effects.is_empty() {
             // Now and not with the first one, which may come in the middle of a game.
             LatePipeline::force(&self.pipeline);
             self.coarse.get_or_init(|| Coarse::new(device, views));
         }
-        self.effects = known(&art.effects, &art.ready_effects);
+        self.effects = layers(&art.effects);
         self.images.load(device, queue, art);
-        if self.effects.values().any(Known::has_flames) {
+        if self.effects.values().any(Layers::has_flames) {
             self.images.load_flames(device, queue, &art.shapes);
         }
     }
@@ -170,7 +170,7 @@ impl Particles {
         let batches: Vec<(&Shown<'_>, Range<u32>)> = shown
             .iter()
             .flat_map(|it| {
-                let count = it.layer.effect.count;
+                let count = it.effect.count;
                 let starts = (0..count).step_by(BATCH as usize);
                 starts.map(move |first| (it, first..first.saturating_add(BATCH).min(count)))
             })
@@ -185,7 +185,7 @@ impl Particles {
         // The place in `particles` after the last one of each layer, and its image.
         let mut ends: Vec<(usize, Option<&Image>)> = Vec::new();
         for it in &shown {
-            let effect = &it.layer.effect;
+            let effect = &it.effect;
             let start = particles.len();
             for (batch, _) in born.by_ref().take(effect.count.div_ceil(BATCH) as usize) {
                 let first = particles.len();
@@ -256,8 +256,8 @@ impl Particles {
             let alone = [placed.clone()];
             let shown = self.shown(&alone, frame);
             let born = shown.iter().flat_map(|it| {
-                let all = 0..it.layer.effect.count;
-                all.filter_map(|index| particle(&it.layer.effect, &it.placed, index, it.moment))
+                let all = 0..it.effect.count;
+                all.filter_map(|index| particle(&it.effect, &it.placed, index, it.moment))
             });
             let shares = born.map(|it| it.share_of(matrix, aspect).0 * it.color[3].clamp(0.0, 1.0));
             let (count, seen_through) = shares.fold((0_usize, 1.0), |(count, left), share| {
@@ -272,18 +272,17 @@ impl Particles {
     fn shown<'a>(&self, effects: &'a [PlacedEffect], frame: &Frame) -> Vec<Shown<'a>> {
         let mut shown = Vec::new();
         for placed in effects {
-            let Some(known) = self.effects.get(&placed.emitter.effect) else { continue };
+            let Some(layers) = self.effects.get(&placed.emitter.effect) else { continue };
             let Some(ticks) = frame.tick.checked_sub(placed.emitter.start) else { continue };
             let since = ticks as f64 * f64::from(frame.tick_seconds);
             let [width, _, depth] = placed.item.size;
-            for (number, layer) in (0..).zip(known.layers(width.max(depth))) {
-                // What goes on from the first tick of the game was already so before it.
-                let was_there = known.grows && !layer.effect.once && placed.emitter.start == 0;
-                let before = if was_there { layer.effect.life } else { 0.0 };
-                let seconds = since + f64::from(before - layer.wait);
+            for (number, effect) in (0..).zip(layers.of_box(width.max(depth))) {
+                let was_there = effect.begun && placed.emitter.start == 0;
+                let before = if was_there { effect.life } else { -effect.wait };
+                let seconds = since + f64::from(before);
                 let moment = Moment { seconds, tick: frame.tick, tick_seconds: frame.tick_seconds };
-                let placed = Placed::new(placed, &layer, number, frame.wind.as_ref());
-                shown.push(Shown { layer, placed, moment });
+                let placed = Placed::new(placed, &effect, number, frame.wind.as_ref());
+                shown.push(Shown { effect, placed, moment });
             }
         }
         shown
@@ -439,20 +438,20 @@ struct Placed<'a> {
 
 impl<'a> Placed<'a> {
     /// `number` is that of the layer.
-    fn new(effect: &'a PlacedEffect, layer: &Layer, number: u64, wind: Option<&Wind>) -> Self {
-        let mut item = effect.item;
-        item.size = item.size.map(|it| it * layer.within);
+    fn new(from: &'a PlacedEffect, effect: &Effect, number: u64, wind: Option<&Wind>) -> Self {
+        let mut item = from.item;
+        item.size = item.size.map(|it| it * effect.within);
         let air = wind.map_or(Vec3::ZERO, |wind| {
-            Vec3::from(wind.direction).normalize_or_zero() * (wind.speed * layer.effect.wind)
+            Vec3::from(wind.direction).normalize_or_zero() * (wind.speed * effect.wind)
         });
-        if layer.above > 0.0 {
+        if effect.above > 0.0 {
             // Over flames that lean, which are about twice as high.
-            let up = Vec3::Y + air / (CLIMBS * (2.0 * layer.above).sqrt());
-            item.position = (Vec3::from(item.position) + up * layer.above).into();
+            let up = Vec3::Y + air / (CLIMBS * (2.0 * effect.above).sqrt());
+            item.position = (Vec3::from(item.position) + up * effect.above).into();
         }
         // The first one keeps the way that it always had.
-        let seed = effect.seed ^ number.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        Self { effect, item, seed, air, gusts: wind.map_or(0.0, |wind| wind.gusts) }
+        let seed = from.seed ^ number.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        Self { effect: from, item, seed, air, gusts: wind.map_or(0.0, |wind| wind.gusts) }
     }
 
     /// The air at some seconds of the game. Gusts are some metres long and go with it.
@@ -468,9 +467,9 @@ impl<'a> Placed<'a> {
     }
 }
 
-/// A layer in a picture.
+/// An effect in a picture.
 struct Shown<'a> {
-    layer: Layer,
+    effect: Effect,
     placed: Placed<'a>,
     moment: Moment,
 }
@@ -485,7 +484,7 @@ impl Shown<'_> {
         sight: Option<(Mat4, f32)>,
     ) -> (Vec<(Particle, u64)>, f32) {
         let mut covered = 0.0;
-        let effect = &self.layer.effect;
+        let effect = &self.effect;
         let born = some.filter_map(|index| particle(effect, &self.placed, index, self.moment));
         let numbered = born.map(|it| {
             let far = frame.distance(it.centre.to_array()).to_bits();
@@ -807,6 +806,12 @@ mod tests {
             spin: [0.0; 2],
             made_of: Matter::Puffs,
             wind: 0.0,
+            with: Vec::new(),
+            above: 0.0,
+            within: 1.0,
+            wait: 0.0,
+            grows: false,
+            begun: false,
         }
     }
 
@@ -826,9 +831,8 @@ mod tests {
     fn alive(effect: &Effect, placed: &PlacedEffect, seconds: f64) -> Vec<Particle> {
         let tick = (seconds * 100.0).round() as u64;
         let moment = Moment { seconds, tick, tick_seconds: 0.01 };
-        let layer = Layer { effect: effect.clone(), within: 1.0, above: 0.0, wait: 0.0 };
         let wind = Wind { direction: [1.0, 0.0, 0.0], speed: 2.0, gusts: 0.0 };
-        let placed = Placed::new(placed, &layer, 0, Some(&wind));
+        let placed = Placed::new(placed, effect, 0, Some(&wind));
         (0..effect.count).filter_map(|index| particle(effect, &placed, index, moment)).collect()
     }
 

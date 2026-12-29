@@ -2,10 +2,12 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::Texture;
+use std::collections::BTreeMap;
+
 use forja_render::{Art, Frame, Item, PlacedEffect, PlacedLamp, RenderError, Renderer, SheetArt};
 use forja_schema::{
     Animation, Camera, Effect, EffectImage, Emitter, Fog, Lamp, Look, Matter, Pixels, Projection,
-    ReadyEffect, Shape, Sheet, Sun,
+    Shape, Sheet, Sun, parse_scene,
 };
 
 const SIDE: u32 = 64;
@@ -47,6 +49,12 @@ fn puff(color: [f32; 3], adds_light: bool) -> Effect {
         spin: [0.0; 2],
         made_of: Matter::Puffs,
         wind: 0.0,
+        with: Vec::new(),
+        above: 0.0,
+        within: 1.0,
+        wait: 0.0,
+        grows: false,
+        begun: false,
     }
 }
 
@@ -245,6 +253,12 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
     assert!(mixed[1][0] > 220 && mixed[1][0] == mixed[1][2], "{mixed:?}");
 }
 
+/// A fire and an explosion, as a game describes them.
+fn examples() -> BTreeMap<String, Effect> {
+    let scene = include_str!("../../../scripts/pictures/flames.json");
+    parse_scene(scene).unwrap().effects
+}
+
 /// Every pixel of a picture of `frame`, twice as wide and high.
 fn large(art: &Art, frame: &Frame) -> Vec<[u8; 3]> {
     let mut renderer = Renderer::new().unwrap();
@@ -254,8 +268,8 @@ fn large(art: &Art, frame: &Frame) -> Vec<[u8; 3]> {
 }
 
 #[test]
-fn a_ready_fire_is_yellow_and_orange_by_day_and_by_night() {
-    let art = Art { ready_effects: [ReadyEffect::Fire].into(), ..Art::default() };
+fn a_fire_is_yellow_and_orange_by_day_and_by_night() {
+    let art = Art { effects: examples(), ..Art::default() };
     for (background, tick) in [([0.0; 3], 300), ([0.0; 3], 333), ([0.6, 0.7, 0.8], 300)] {
         let mut frame = Frame { background, tick, ..frame(&[("fire", 0.0)]) };
         frame.effects[0].item.position = [0.0, -1.0, 0.0];
@@ -273,21 +287,25 @@ fn a_ready_fire_is_yellow_and_orange_by_day_and_by_night() {
 }
 
 #[test]
-fn ready_effects_that_happen_once_end() {
-    let art = Art { ready_effects: ReadyEffect::ALL.into(), ..Art::default() };
+fn an_effect_shows_others_with_it_and_grows_with_its_box() {
     let mut renderer = Renderer::new().unwrap();
-    renderer.load(&art).unwrap();
-    let alive = |name, tick| {
+    renderer.load(&Art { effects: examples(), ..Art::default() }).unwrap();
+    let alive = |name, tick, width| {
         let mut frame = Frame { tick, ..frame(&[(name, 0.0)]) };
-        frame.effects[0].item.size = [1.0; 3];
+        frame.effects[0].item.size = [width; 3];
         renderer.count_particles(&frame, SIDE, SIDE)[0].unwrap()
     };
-    for ready in ReadyEffect::ALL {
-        let ((many, covers), (late, _)) = (alive(ready.name(), 30), alive(ready.name(), 1_000));
-        assert!(many > 20 && covers > 0.001 && covers < 1.0, "{ready:?} {many} {covers}");
-        let goes_on = matches!(ready, ReadyEffect::Fire | ReadyEffect::Smoke);
-        assert_eq!(late > 0, goes_on, "{ready:?}");
-    }
+    // The first picture has the whole fire, with its smoke and its embers.
+    let count = |name: &str| examples()[name].count as usize;
+    let all = ["fire", "low_flames", "fire_smoke", "embers"].map(count).iter().sum::<usize>();
+    let (at_first, covers) = alive("fire", 0, 1.0);
+    assert!((all * 3 / 4..=all).contains(&at_first), "{at_first} of {all}");
+    let (_, small) = alive("fire", 0, 0.25);
+    assert!(small * 6.0 < covers && covers < 1.0, "{small} {covers}");
+    // What happens once ends, later if it is larger.
+    let explosion = |tick, width| alive("explosion", tick, width).0;
+    assert!(explosion(10, 1.0) > count("explosion"), "it has others");
+    assert_eq!([1.0, 16.0].map(|width| explosion(300, width) > 0), [false, true]);
     assert_eq!(renderer.count_particles(&frame(&[("rain", 0.0)]), SIDE, SIDE), [None]);
 }
 

@@ -538,7 +538,8 @@ pub(crate) mod tests {
         let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
-            "ready_effects": ["fire"],
+            "effects": {"fire": {"count": 30, "life": 1, "size": [0.5, 0.5], "begun": true,
+                                 "color": [[1, 1, 1], [1, 1, 1]]}},
             "entities": [{"id": "hero", "position": [0, 0, 0], "size": [1, 1, 1], "color": [1, 1, 1],
                           "emitter": {"effect": "fire"}}]}"#;
         let options = ["capture", "--width", "32", "--height", "32", "--tick", "0"];

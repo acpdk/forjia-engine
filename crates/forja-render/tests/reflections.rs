@@ -52,6 +52,12 @@ fn mirror() -> Renderer {
         spin: [0.0; 2],
         made_of: Matter::Puffs,
         wind: 0.0,
+        with: Vec::new(),
+        above: 0.0,
+        within: 1.0,
+        wait: 0.0,
+        grows: false,
+        begun: false,
     };
     let effects = [("spot".to_string(), spot)].into();
     renderer.load(&Art { models, effects, ..Art::default() }).unwrap();

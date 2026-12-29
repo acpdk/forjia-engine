@@ -58,9 +58,8 @@ pub(crate) fn describe_effects<S>(
                 "entity": id, "effect": effect, "particles": particles,
                 "covers": (covers * 1000.0).round() / 1000.0,
             })),
-            None => unknown.push(format!(
-                "`{id}` shows nothing: neither `effects` nor `ready_effects` of the scene has `{effect}`"
-            )),
+            None => unknown
+                .push(format!("`{id}` shows nothing: `effects` of the scene has no `{effect}`")),
         }
     }
     (described, unknown)

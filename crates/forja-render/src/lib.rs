@@ -27,6 +27,7 @@ mod kept;
 mod labels;
 mod lamp_shadows;
 mod lamps;
+mod layers;
 mod letters;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
@@ -45,7 +46,6 @@ mod past;
 #[cfg(not(target_arch = "wasm32"))]
 mod picture;
 mod pyramid;
-mod ready;
 mod reflections;
 mod rounds;
 mod screen;

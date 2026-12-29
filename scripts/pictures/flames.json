@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "seed": 1,
+  "background": [0.5, 0.6, 0.65],
+  "camera": {"position": [0, 1.6, 6.5], "target": [0, 1.2, 0], "projection": {"kind": "perspective", "fov_degrees": 50}},
+  "sun": {"direction": [0.4, 0.8, 0.5], "color": [2.2, 2, 1.7], "ambient": [0.2, 0.24, 0.3]},
+  "look": {"glow": 0.08},
+  "wind": {"direction": [1, 0, 0], "speed": 1, "gusts": 0.5},
+  "sky": {"top": [0.2, 0.35, 0.6], "horizon": [0.45, 0.55, 0.6], "ground": [0.1, 0.12, 0.06]},
+  "effects": {
+    "fire": {"count": 7, "life": 1.4, "size": [0.7, 1], "within": 0.4, "spread": 8, "color": [[3, 2.45, 0.5], [1, 0.33, 0.015]], "opacity": [0.9, 0.9], "made_of": "flames", "wind": 0.5, "grows": true, "begun": true, "with": ["low_flames", "fire_smoke", "embers"]},
+    "low_flames": {"count": 7, "life": 1.1, "size": [0.4, 0.55], "within": 0.75, "spread": 8, "color": [[3, 2.45, 0.5], [1, 0.33, 0.015]], "opacity": [0.9, 0.9], "made_of": "flames", "wind": 0.5, "grows": true, "begun": true},
+    "fire_smoke": {"count": 44, "life": 3.2, "spread": 12, "speed": [0.8, 1.4], "gravity": [0, 0.6, 0], "drag": 0.6, "swirl": 0.5, "size": [0.35, 1.9], "color": [[0.12, 0.12, 0.12], [0.3, 0.3, 0.3]], "opacity": [0.2, 0], "above": 1, "within": 0.5, "begun": true, "ragged": 1, "lit": true, "wind": 1, "grows": true},
+    "embers": {"gravity": [0, 1, 0], "drag": 0.9, "size": [0.013, 0.005], "color": [[14, 7, 2], [6, 1.2, 0.1]], "opacity": [1, 0.4], "adds_light": true, "stretch": 2.5, "wind": 1, "grows": true, "count": 26, "life": 1.7, "spread": 25, "speed": [1, 2.8], "swirl": 0.6, "above": 0.2, "within": 0.6, "begun": true},
+    "explosion": {"count": 56, "life": 1.7, "once": true, "spread": 130, "speed": [0.3, 3.4], "gravity": [0, 2.2, 0], "drag": 4, "swirl": 0.15, "size": [0.3, 0.85], "color": [[8.5, 5, 1.4], [0.05, 0.047, 0.045]], "made_of": "blast", "above": 0.3, "within": 0.3, "ragged": 1, "lit": true, "wind": 1, "grows": true, "with": ["blast_dust", "blast_sparks", "flash"]},
+    "blast_dust": {"count": 40, "life": 2.2, "once": true, "spread": 86, "speed": [0.8, 2.8], "drag": 4, "size": [0.2, 0.9], "color": [[0.42, 0.35, 0.27], [0.42, 0.35, 0.27]], "opacity": [0.4, 0], "ragged": 1, "lit": true, "wind": 1, "grows": true},
+    "blast_sparks": {"gravity": [0, -9.8, 0], "drag": 0.8, "size": [0.018, 0.007], "color": [[14, 7, 2], [6, 1.2, 0.1]], "opacity": [1, 0.4], "adds_light": true, "stretch": 7, "wind": 0.5, "grows": true, "count": 80, "life": 1, "once": true, "spread": 85, "speed": [2, 6.5]},
+    "flash": {"count": 1, "life": 0.12, "once": true, "size": [1.4, 2.6], "color": [[10, 7, 4], [10, 7, 4]], "opacity": [0.35, 0], "adds_light": true, "above": 0.3, "grows": true}
+  },
+  "entities": [
+    {"id": "player", "position": [0, -5, 0], "size": [1, 1, 1], "color": [1, 1, 1]},
+    {"id": "floor", "position": [0, -0.25, 0], "size": [30, 0.5, 30], "color": [0.35, 0.3, 0.25]},
+    {"id": "wall", "position": [0, 2, -4], "size": [14, 6, 0.5], "color": [0.45, 0.42, 0.4]},
+    {"id": "fire", "position": [-1.2, 0.05, 0], "size": [0.9, 0.1, 0.9], "color": [1, 1, 1], "emitter": {"effect": "fire"}},
+    {"id": "explosion", "position": [3, 0.05, 0], "size": [1.1, 0.1, 1.1], "color": [1, 1, 1], "emitter": {"effect": "explosion", "start": 40}},
+    {"id": "lamp", "position": [-1.2, 0.9, 0], "size": [0.05, 0.05, 0.05], "color": [1, 1, 1], "lamp": {"color": [5, 2.6, 1], "reach": 9}}
+  ]
+}

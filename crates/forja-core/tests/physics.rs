@@ -69,7 +69,6 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         sheets: Default::default(),
         maps: Default::default(),
         effects: Default::default(),
-        ready_effects: Default::default(),
         fonts: Default::default(),
         texts: Default::default(),
         levels: Default::default(),

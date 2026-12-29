@@ -17,6 +17,8 @@ const MAX_MOTION: f32 = 1_000.0;
 const MAX_STRETCH: f32 = 100.0;
 const MAX_DRAG: f32 = 100.0;
 const MAX_SPIN: f32 = 10_000.0;
+/// Most effects that one shows with it.
+const MAX_WITH: usize = 8;
 
 /// Many small lights or puffs that are born, move and disappear: fire, smoke, sparks, rain.
 /// They only change the picture, and the same tick always shows the same ones.
@@ -107,6 +109,32 @@ pub struct Effect {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schemars(range(min = 0, max = 1))]
     pub wind: f32,
+    /// Other effects of `effects` that are shown with this one, in the same box: the smoke and the embers
+    /// of a fire, or the sparks of an explosion. Those have no `with` of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_WITH))]
+    pub with: Vec<String>,
+    /// Metres over the box where they are born, as smoke over flames. The `wind` takes the place aside.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = MAX_MOTION))]
+    pub above: f32,
+    /// The share of the box where they are born, in its middle, from 0 to 1.
+    #[serde(default = "round", skip_serializing_if = "is_one")]
+    #[schemars(range(min = 0, max = 1))]
+    pub within: f32,
+    /// Seconds that they wait after the emitter starts.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = LIFE_MAX))]
+    pub wait: f32,
+    /// Whether the numbers are those of a box a metre wide, and all grow with the box: the same fire is
+    /// then a candle or a house that burns. What is 4 times larger takes twice as long, as real fire,
+    /// smoke and water do.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub grows: bool,
+    /// Whether it was already there before the game, if it starts at tick 0: the first picture shows a fire
+    /// that burns and not one that starts. It is not for `once`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub begun: bool,
 }
 
 /// What each particle of an effect looks like.
@@ -126,45 +154,6 @@ pub enum Matter {
     Blast,
 }
 
-/// Effects that the engine already has. An entity shows one as any other, by its name, as large as the
-/// box of the entity is wide, if `ready_effects` of the scene names it.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ReadyEffect {
-    /// Flames, their smoke and some sparks, without end. The box is the wood that burns.
-    Fire,
-    /// Dark smoke that climbs, without end.
-    Smoke,
-    /// Sparks that jump out, fall and end, as from metal that is hit. Once.
-    Sparks,
-    /// Dust that a step, a fall or a wheel raises. Once.
-    Dust,
-    /// Drops and mist that jump out of water. Once.
-    Splash,
-    /// A ball of fire that ends as smoke, with sparks and dust. Once.
-    Explosion,
-}
-
-impl ReadyEffect {
-    /// All of them.
-    pub const ALL: [Self; 6] =
-        [Self::Fire, Self::Smoke, Self::Sparks, Self::Dust, Self::Splash, Self::Explosion];
-
-    /// The name that `emitter.effect` uses.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Fire => "fire",
-            Self::Smoke => "smoke",
-            Self::Sparks => "sparks",
-            Self::Dust => "dust",
-            Self::Splash => "splash",
-            Self::Explosion => "explosion",
-        }
-    }
-}
-
 #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
 fn is_puffs(matter: &Matter) -> bool {
     *matter == Matter::Puffs
@@ -173,6 +162,16 @@ fn is_puffs(matter: &Matter) -> bool {
 #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
 fn is_zero(number: &f32) -> bool {
     *number == 0.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
+fn is_one(number: &f32) -> bool {
+    *number == 1.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 const LIFE_MIN: f32 = *LIFE.start();
@@ -195,8 +194,7 @@ pub struct EffectImage {
 pub struct Emitter {
     /// Name of the effect, from `effects`.
     pub effect: String,
-    /// The tick when it starts. Until then there is nothing. A `fire` or a `smoke` of the engine that starts at
-    /// 0 is already burning then.
+    /// The tick when it starts. Until then there is nothing.
     #[serde(default)]
     pub start: u64,
 }
@@ -235,6 +233,11 @@ impl Effect {
             ("spin", self.spin[0] <= self.spin[1], "the slowest and then the fastest"),
             ("opacity", are_within(&self.opacity, 0.0, 1.0), "0 to 1"),
             ("wind", (0.0..=1.0).contains(&self.wind), "0 to 1"),
+            ("with", self.with.len() <= MAX_WITH, "at most 8 names"),
+            ("above", (0.0..=MAX_MOTION).contains(&self.above), "0 to 1000 metres"),
+            ("within", (0.0..=1.0).contains(&self.within), "0 to 1"),
+            ("wait", (0.0..=LIFE_MAX).contains(&self.wait), "0 to 60 seconds"),
+            ("begun", !self.begun || !self.once, "left out with `once`"),
             (
                 "image",
                 self.made_of == Matter::Puffs || self.image.is_none(),
@@ -280,33 +283,29 @@ impl Scene {
                 check_animation(&path, &self.sheets, &image.sheet, &image.animation, found);
             }
         }
-        for ready in &self.ready_effects {
-            let name = ready.name();
-            if self.effects.contains_key(name) {
-                found.push(Diagnostic::new(
-                    "repeated_effect",
-                    format!("effects.{name}"),
-                    format!("`ready_effects` already has `{name}`"),
-                    "Give it another name, or take it out of `ready_effects`.",
-                ));
+        for (name, effect) in &self.effects {
+            for (index, other) in effect.with.iter().take(MAX_WITH).enumerate() {
+                let path = format!("effects.{name}.with[{index}]");
+                match self.effects.get(other) {
+                    None => found.push(Diagnostic::new(
+                        "unknown_effect",
+                        path,
+                        format!("`effects` has no `{other}`"),
+                        "Add it to `effects`, or use a name from there.",
+                    )),
+                    Some(it) if !it.with.is_empty() => found.push(Diagnostic::new(
+                        "effect_with_others",
+                        path,
+                        format!("`{other}` has a `with` of its own"),
+                        format!("Name in `effects.{name}.with` all that it shows."),
+                    )),
+                    Some(_) => {}
+                }
             }
         }
         for (index, entity) in self.entities.iter().take(MAX_ENTITIES).enumerate() {
             let Some(emitter) = &entity.emitter else { continue };
-            if self.ready_effects.iter().any(|it| it.name() == emitter.effect) {
-                continue;
-            }
-            if let Some(ready) = ReadyEffect::ALL.iter().find(|it| it.name() == emitter.effect)
-                && !self.effects.contains_key(&emitter.effect)
-            {
-                let name = ready.name();
-                found.push(Diagnostic::new(
-                    "unknown_effect",
-                    format!("entities[{index}].emitter.effect"),
-                    format!("neither `effects` nor `ready_effects` has `{name}`"),
-                    format!("Write \"ready_effects\": [\"{name}\"] in the scene to use that of the engine."),
-                ));
-            } else if !self.effects.contains_key(&emitter.effect) {
+            if !self.effects.contains_key(&emitter.effect) {
                 found.push(Diagnostic::new(
                     "unknown_effect",
                     format!("entities[{index}].emitter.effect"),

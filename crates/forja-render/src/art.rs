@@ -1,12 +1,11 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
-use forja_schema::{Effect, Look, Pixels, ReadyEffect, Sheet, TileMap};
+use forja_schema::{Effect, Look, Matter, Pixels, Sheet, TileMap};
 
 use crate::flames;
-use crate::ready::{Known, known};
 
 /// Everything a level needs to be drawn, by the names that its frames use.
 #[derive(Clone, Debug, Default)]
@@ -21,8 +20,6 @@ pub struct Art {
     pub maps: BTreeMap<String, TileMap>,
     /// The particles.
     pub effects: BTreeMap<String, Effect>,
-    /// Those of the engine.
-    pub ready_effects: BTreeSet<ReadyEffect>,
     /// The fonts of the texts.
     pub fonts: BTreeMap<String, Font>,
     /// The small picture of a pixel art level.
@@ -48,8 +45,7 @@ impl Art {
     /// one that draws. The rest must already be there.
     pub fn prepare(&mut self) {
         self.shapes = self.shapes();
-        let shows_flames =
-            known(&self.effects, &self.ready_effects).values().any(Known::has_flames);
+        let shows_flames = self.effects.values().any(|it| it.made_of == Matter::Flames);
         if shows_flames && self.shapes.flames.is_none() {
             self.shapes.flames = Some(flames::pictures().into());
         }

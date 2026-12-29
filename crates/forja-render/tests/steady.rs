@@ -13,8 +13,8 @@ use forja_render::{
     Art, Frame, Image, Item, PlacedEffect, PlacedModel, PlacedSprite, Renderer, SheetArt,
 };
 use forja_schema::{
-    Animation, Camera, Emitter, Look, ModelAnimation, Pixels, Projection, ReadyEffect, Shape,
-    Sheet, Sprite, Sun,
+    Animation, Camera, Emitter, Look, ModelAnimation, Pixels, Projection, Shape, Sheet, Sprite,
+    Sun, parse_scene,
 };
 use glam::Quat;
 
@@ -152,8 +152,9 @@ fn a_line_thinner_than_a_pixel_stays_whole() {
 #[test]
 fn flames_are_not_blurred_with_those_of_before() {
     let mut renderer = renderer();
-    let ready_effects = [ReadyEffect::Fire].into();
-    renderer.load(&Art { ready_effects, ..Art::default() }).unwrap();
+    let scene = include_str!("../../../scripts/pictures/flames.json");
+    let effects = parse_scene(scene).unwrap().effects;
+    renderer.load(&Art { effects, ..Art::default() }).unwrap();
     let emitter = Emitter { effect: "fire".to_string(), start: 0 };
     let item = Item { position: [0.0, -1.5, 0.0], ..item(1, 0.0, [1.5, 0.1, 1.5]) };
     let effects = vec![PlacedEffect { item, seed: 7, emitter, trail: Vec::new() }];
