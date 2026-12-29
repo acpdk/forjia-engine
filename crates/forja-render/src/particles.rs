@@ -473,7 +473,11 @@ fn create_pipeline(
             module: &shader,
             entry_point: Some(stage.entry_point()),
             compilation_options: Default::default(),
-            targets: &stage.targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
+            targets: &stage
+                .targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING))
+                .into_iter()
+                .map(|it| it.map(|it| wgpu::ColorTargetState { write_mask: if stage == Stage::Room { it.write_mask } else { wgpu::ColorWrites::COLOR }, ..it }))
+                .collect::<Vec<_>>(),
         }),
         multiview_mask: None,
         cache: None,

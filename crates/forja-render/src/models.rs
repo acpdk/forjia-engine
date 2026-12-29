@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::BTreeMap;
 use std::hash::DefaultHasher;
 use std::ops::Range;
@@ -99,6 +99,16 @@ struct Part {
     cut: Option<Cut>,
 }
 
+/// EXPERIMENT: which models to draw, by how much they matter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    All,
+    /// All but those that matter wholly.
+    Rest,
+    /// Those that matter something.
+    Focus,
+}
+
 /// The models of one picture, ready to draw.
 pub(crate) struct Prepared<'a> {
     places: wgpu::Buffer,
@@ -109,6 +119,10 @@ pub(crate) struct Prepared<'a> {
     see_through: Vec<(&'a Loaded, Range<u32>)>,
     /// What `places` has.
     things: Places,
+    /// How much each one matters, and which are drawn now.
+    focus: Vec<f32>,
+    pub(crate) wanted: Cell<Wanted>,
+    lax_shadows: f32,
     /// What moves a point of each model to its place.
     matrices: Vec<Mat4>,
     /// Whether each model may not be as it is at rest.
@@ -370,6 +384,7 @@ impl Models {
         let (mut things, mut steps) = (Places::default(), Steps::default());
         let mut poses = Vec::new();
         let (mut matrices, mut are_moving) = (Vec::new(), Vec::new());
+        let mut focus = Vec::new();
         // An empty buffer cannot be bound, so there is always one bone.
         let mut bones = pose_bytes(&[Mat4::IDENTITY], &[]);
         let mut last_bones = bones.clone();
@@ -380,7 +395,11 @@ impl Models {
             let Some(loaded) = self.loaded.get(name) else { continue };
             let first = next;
             for placed in places {
-                let mut bytes = place_bytes(placed, loaded);
+                let weight = frame.intent.as_ref().map_or(1.0, |intent| {
+                    intent.focus.get(&placed.item.id).copied().unwrap_or(0.0)
+                });
+                focus.push(weight);
+                let mut bytes = place_bytes(placed, loaded, weight);
                 bytes.extend(bone_count.to_le_bytes());
                 let mut ball = loaded.ball_at_rest(placed);
                 let mut mark = mark_of(name);
@@ -415,7 +434,8 @@ impl Models {
             solid.push((loaded, first..next));
         }
         for Broken { id, color, pose, ball, shard } in broken {
-            let mut bytes = row_bytes(Mat4::IDENTITY, *color);
+            focus.push(0.0);
+            let mut bytes = row_bytes(Mat4::IDENTITY, *color, 1.0);
             bytes.extend(bone_count.to_le_bytes());
             bone_count = bone_count.saturating_add(u32::try_from(pose.len()).unwrap_or(u32::MAX));
             let pose = pose_bytes(pose, &[]);
@@ -465,6 +485,9 @@ impl Models {
             solid,
             see_through: see_through.collect(),
             things,
+            focus,
+            wanted: Cell::new(Wanted::All),
+            lax_shadows: frame.intent.as_ref().map_or(1.0, |intent| intent.shadows),
             matrices,
             are_moving,
             moves,
@@ -523,6 +546,14 @@ impl Models {
             if let Some(moves) = moves {
                 seen = moves.among(seen);
             }
+            if prepared.wanted.get() != Wanted::All {
+                seen = seen
+                    .into_iter()
+                    .flatten()
+                    .filter(|it| prepared.is_wanted(*it))
+                    .map(|it| it..it + 1)
+                    .collect();
+            }
             if seen.is_empty() {
                 continue;
             }
@@ -540,7 +571,10 @@ impl Models {
                     pass.set_vertex_buffer(2, holds.slice(..));
                 }
                 pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                for (indices, places) in part.detail.choose(&seen, sight) {
+                for (indices, places) in part.detail.choose(&seen, sight, |place| {
+                    let is_rest = prepared.focus.get(place as usize).is_none_or(|it| *it <= 0.0);
+                    if stage == Stage::Shadows && is_rest { prepared.lax_shadows } else { 1.0 }
+                }) {
                     for indices in indices {
                         pass.draw_indexed(indices, 0, places.clone());
                     }
@@ -555,6 +589,15 @@ impl Prepared<'_> {
     pub(crate) fn choices(&self, sight: &Sight) -> Option<Seen<'_>> {
         let are_seen = |places| !self.things.seen(places, sight).is_empty();
         self.choices.as_ref().map(|choices| choices.seen(are_seen))
+    }
+
+    fn is_wanted(&self, place: u32) -> bool {
+        let focus = self.focus.get(place as usize).copied().unwrap_or(0.0);
+        match self.wanted.get() {
+            Wanted::All => true,
+            Wanted::Rest => focus < 1.0,
+            Wanted::Focus => focus > 0.0,
+        }
     }
 
     fn whole(&self, place: u32) -> Option<Placed> {
@@ -691,13 +734,13 @@ impl Part {
 }
 
 /// The three rows that move a point of the model to its place, and the colour that multiplies it.
-fn place_bytes(placed: &PlacedModel, loaded: &Loaded) -> Vec<u8> {
-    row_bytes(place_of(placed, loaded), placed.item.color)
+fn place_bytes(placed: &PlacedModel, loaded: &Loaded, weight: f32) -> Vec<u8> {
+    row_bytes(place_of(placed, loaded), placed.item.color, weight)
 }
 
-fn row_bytes(place: Mat4, [r, g, b]: [f32; 3]) -> Vec<u8> {
+fn row_bytes(place: Mat4, [r, g, b]: [f32; 3], weight: f32) -> Vec<u8> {
     let rows = [place.row(0), place.row(1), place.row(2)].map(|row| row.to_array());
-    to_bytes(&[rows.as_flattened(), &[r, g, b, 1.0]].concat())
+    to_bytes(&[rows.as_flattened(), &[r, g, b, weight]].concat())
 }
 
 /// Moves a point of the model to its place.

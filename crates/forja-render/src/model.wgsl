@@ -27,7 +27,8 @@ struct Corner {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
-    @location(4) tint: vec3f,
+    // The last number is how much the model matters.
+    @location(4) tint: vec4f,
     // 1 for models with bones.
     @location(5) @interpolate(flat) is_figure: f32,
 }
@@ -56,8 +57,8 @@ fn corner_of(in: Vertex, place: Place) -> Corner {
     out.world = world;
     out.normal = vec4f(in.normal, 0) * rows;
     out.uv = in.uv;
-    out.color = in.color * place.tint;
-    out.tint = place.tint.rgb;
+    out.color = in.color * vec4f(place.tint.rgb, 1);
+    out.tint = place.tint;
     return out;
 }
 
@@ -226,13 +227,14 @@ fn seen(in: Corner, is_front: bool) -> Seen {
         if is_thin { lit += through * lamp_at(index, in.world, -normal).light; }
     }
     if view.style.x * in.is_figure > 0 { lit += edge_light(in.world, normal, eye); }
-    let whole = lit + glow * material.emissive.rgb * in.tint;
+    let whole = lit + glow * material.emissive.rgb * in.tint.rgb;
     return seen_in_room(vec4f(through_fog(whole, in.world), alpha), (matt + shine) * open, in.world);
 }
 
 @fragment
 fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
-    return seen(in, is_front).light;
+    let light = seen(in, is_front).light;
+    return vec4f(light.rgb, light.a * select(in.tint.a, 1.0, material.is_see_through > 0));
 }
 
 @fragment

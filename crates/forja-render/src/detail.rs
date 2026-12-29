@@ -57,10 +57,15 @@ impl Detail {
 
     /// For each place, the simplest patches whose mistakes are not seen, without those out of
     /// `sight`. Places that follow each other with the same patches are together.
-    pub(crate) fn choose(&self, places: &[Placed], sight: &Sight) -> Vec<Choice> {
+    pub(crate) fn choose(
+        &self,
+        places: &[Placed],
+        sight: &Sight,
+        lax: impl Fn(u32) -> f32,
+    ) -> Vec<Choice> {
         let mut found: Vec<Choice> = Vec::new();
         for placed in places {
-            let indices = self.choose_one(placed, sight);
+            let indices = self.choose_one(placed, sight, UNSEEN * lax(placed.place));
             let after = placed.place.saturating_add(1);
             match found.last_mut() {
                 Some((last, places)) if places.end == placed.place && *last == indices => {
@@ -72,7 +77,7 @@ impl Detail {
         found
     }
 
-    fn choose_one(&self, placed: &Placed, sight: &Sight) -> Vec<Range<u32>> {
+    fn choose_one(&self, placed: &Placed, sight: &Sight, unseen: f32) -> Vec<Range<u32>> {
         let scale = placed.matrix.x_axis.truncate().length();
         let place = |ball: Ball| {
             if placed.moves {
@@ -86,7 +91,7 @@ impl Detail {
         let is_unseen = |step: &Step| {
             let ball = place(Ball { middle: step.middle, radius: step.radius });
             // Without a mistake it does not matter that the camera is inside the ball.
-            step.mistake <= 0.0 || step.mistake * scale * sight.pixels_of_metre(ball) <= UNSEEN
+            step.mistake <= 0.0 || step.mistake * scale * sight.pixels_of_metre(ball) <= unseen
         };
         let mut found: Vec<Range<u32>> = Vec::new();
         let chosen = self.patches.choose(is_unseen);
@@ -165,12 +170,12 @@ mod tests {
             at(5, 0.0, -9.0),
         ];
         let one = |indices: Range<u32>| Vec::from([indices]);
-        let found = detail.choose(&places, &sight);
+        let found = detail.choose(&places, &sight, |_| 1.0);
         let expected = [(6..9, 0..2), (0..6, 2..3), (0..3, 3..4), (6..9, 5..6)]
             .map(|(it, places)| (one(it), places));
         assert_eq!(found, expected);
         // With bones the whole model decides, and none of it is left out.
         let moves = Placed { moves: true, ..at(0, 1.6, -1.5) };
-        assert_eq!(detail.choose(&[moves], &sight), [(one(0..6), 0..1)]);
+        assert_eq!(detail.choose(&[moves], &sight, |_| 1.0), [(one(0..6), 0..1)]);
     }
 }

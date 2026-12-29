@@ -261,7 +261,9 @@ fn contact_at(pixel: vec4f) -> f32 {
     if view.sky_horizon.w == 0 { return 1.0; }
     let size = vec2i(textureDimensions(contact));
     let away = metres_away(pixel.z);
-    let at = pixel.xy / 2 - 0.5;
+    // EXPERIMENT: what matters may have more pixels than twice those of the shade.
+    let share = select(vec2f(0.5), vec2f(size) / view.air.zw, view.air.z > f32(size.x) * 2 + 1);
+    let at = pixel.xy * share - 0.5;
     let part = fract(at);
     var sum = vec2f(0);
     for (var index = 0; index < 4; index++) {

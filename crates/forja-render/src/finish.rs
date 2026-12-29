@@ -33,6 +33,8 @@ struct Small {
     edges: wgpu::RenderPipeline,
     enlarge: wgpu::RenderPipeline,
     sharpen: wgpu::RenderPipeline,
+    join: wgpu::RenderPipeline,
+    gather: wgpu::RenderPipeline,
     /// The same for a picture that was not enlarged.
     sharpen_light: wgpu::RenderPipeline,
 }
@@ -53,6 +55,13 @@ impl Small {
         Self {
             finish: pipeline(&shader, "finish", LIGHT, &[]),
             edges: pipeline(&edges, "fragment", LIGHT, &[]),
+            gather: pipeline(&shader, "gather", LIGHT, &[]),
+            join: create_pipeline(
+                device,
+                (&shader, "join", &[]),
+                COLOR,
+                Some(wgpu::BlendState::ALPHA_BLENDING),
+            ),
             enlarge: pipeline(&enlarge, "enlarge", LIGHT, &[]),
             sharpen: pipeline(&enlarge, "sharpen", COLOR, &[]),
             sharpen_light: pipeline(&enlarge, "sharpen", COLOR, &[("IS_LIGHT", 1.0)]),
@@ -145,10 +154,23 @@ impl Finish {
         look: Option<&Look>,
         (light, size, picture): (&wgpu::TextureView, (u32, u32), &wgpu::Texture),
         (keeps_pixels, is_steady): (bool, bool),
+        focus: Option<(&wgpu::TextureView, &wgpu::TextureView)>,
     ) {
         let full = (picture.width(), picture.height());
         let spread = look.filter(|look| look.glow > 0.0);
-        let spread = spread.and_then(|_| self.spread(device, encoder, light, size));
+        let gathered = spread.and(focus).map(|(near, _)| {
+            let all = create_step(device, LIGHT, size);
+            let steps = self.small.get_or_init(|| Small::new(device));
+            let sources = [
+                (0, wgpu::BindingResource::TextureView(light)),
+                (1, wgpu::BindingResource::Sampler(&self.sampler)),
+                (2, wgpu::BindingResource::TextureView(near)),
+            ];
+            fill(device, encoder, &steps.gather, &sources, (&all, 0.0));
+            all
+        });
+        let source = gathered.as_ref().unwrap_or(light);
+        let spread = spread.and_then(|_| self.spread(device, encoder, source, size));
         // A picture that is enlarged hides them after that.
         let hides_bands = if keeps_pixels || size != full || is_steady { 0.0 } else { 1.0 };
         let numbers = look.map_or([[0.0; 4]; 3], |look| {
@@ -188,11 +210,18 @@ impl Finish {
                 small = smooth;
             }
             let large = create_step(device, LIGHT, full);
+            let mid = focus.map_or(&target, |(_, mid)| mid);
             for (pipeline, source, target) in
-                [(&steps.enlarge, &small, &large), (&steps.sharpen, &large, &target)]
+                [(&steps.enlarge, &small, &large), (&steps.sharpen, &large, mid)]
             {
                 let source = [(0, wgpu::BindingResource::TextureView(source))];
                 fill(device, encoder, pipeline, &source, (target, 0.0));
+            }
+            if let Some((light, mid)) = focus {
+                let [_, sampler, glow, numbers] = entries;
+                let light = (0, wgpu::BindingResource::TextureView(light));
+                fill(device, encoder, &steps.join, &[light, sampler, glow, numbers], (mid, 1.0));
+                fill(device, encoder, &self.edges, &self.source(mid), (&target, 0.0));
             }
             return;
         }

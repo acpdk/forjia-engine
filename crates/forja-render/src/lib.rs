@@ -20,6 +20,7 @@ mod grid;
 mod hairs;
 mod images;
 mod ink;
+mod intent;
 mod items;
 mod kept;
 mod labels;
@@ -72,7 +73,7 @@ mod world;
 pub use art::{Art, Shapes, SheetArt};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
-    Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
+    Frame, Image, Intent, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
     PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece,
     PlacedSmoke, PlacedSprite, PlacedWater,
 };

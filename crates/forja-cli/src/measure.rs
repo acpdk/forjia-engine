@@ -154,6 +154,11 @@ pub(crate) fn measure<G: Game>(
         (on_card(true).map_err(render_failure)?, on_card(false).map_err(render_failure)?);
     let mut without = Map::new();
     for (name, leave_out) in PARTS {
+        // EXPERIMENT: only the whole picture, which is much sooner.
+        #[allow(clippy::disallowed_methods, reason = "an experiment")]
+        if std::env::var_os("FORJA_QUICK").is_some() {
+            break;
+        }
         let mut less = frame.clone();
         leave_out(&mut less);
         without.insert(name.to_owned(), milliseconds(time(&less)?.0));

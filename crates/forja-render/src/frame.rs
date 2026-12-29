@@ -58,6 +58,19 @@ pub struct Frame {
     pub tick: u64,
     /// Seconds that a tick lasts.
     pub tick_seconds: f32,
+    /// EXPERIMENT: what matters in the picture. Nothing draws everything alike.
+    pub intent: Option<Intent>,
+}
+
+/// EXPERIMENT: spends more where the game wants the player to look.
+#[derive(Clone, Debug, Default)]
+pub struct Intent {
+    /// The share of the width and height at which what does not matter is drawn. Less than 1.
+    pub rest: f32,
+    /// How many times more wrong the shape of what does not matter may be in shadows.
+    pub shadows: f32,
+    /// How much each model matters by its `id`, from 0 to 1. Those that are not here do not.
+    pub focus: BTreeMap<u64, f32>,
 }
 
 /// A sprite to draw, as wide and high as an item.
@@ -286,6 +299,7 @@ impl Frame {
             texts: Vec::new(),
             tick: 0,
             tick_seconds: 0.0,
+            intent: None,
         }
     }
 

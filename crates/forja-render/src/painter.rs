@@ -20,7 +20,7 @@ use crate::lamp_shadows::LampShadow;
 use crate::letters::Letters;
 use crate::mirrors::{Mirrors, Surfaces};
 use crate::mistakes::Watch;
-use crate::models::Models;
+use crate::models::{Models, Wanted};
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
@@ -381,6 +381,8 @@ impl Painter {
         is_alone: bool,
     ) {
         let resolution = self.resolution(frame).map_or(1.0, |it| it.min(self.most_resolution));
+        let whole = resolution;
+        let resolution = frame.intent.as_ref().map_or(resolution, |it| it.rest);
         let (width, height) = (
             finish::share_of(picture.width(), resolution),
             finish::share_of(picture.height(), resolution),
@@ -466,20 +468,23 @@ impl Painter {
         let size = (width, height);
         let full = (picture.width(), picture.height());
         let mut joined = None;
+        let mut focus = None;
         let last = past.map_or(matrix, |past| past.matrix);
         for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let has_grid = grid.is_some();
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
             let eye = Eye { camera: &camera, size, has_grid, resolution, shift, last, many };
-            let (depth, moves) = self.draw_seen(
+            let (depth, moves, seen_focus) = self.draw_seen(
                 encoder,
                 frame,
                 &things,
                 eye,
                 (maps.as_ref(), rooms, world.as_ref()),
                 &light,
+                (full, whole),
             );
+            focus = seen_focus;
             joined = is_steady.then(|| {
                 let (light, camera, is_same) = (&light, &camera, is_alone);
                 let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last };
@@ -494,12 +499,16 @@ impl Painter {
         }
         self.models.keep_broken(broken);
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
+        let mid = focus
+            .as_ref()
+            .map(|_| self.create_picture(full.0, full.1).create_view(&Default::default()));
         self.finish.apply(
             &self.device,
             encoder,
             frame.look.as_ref(),
             (light.0, light.1, picture),
             (self.small_size.is_some(), is_steady),
+            focus.as_ref().zip(mid.as_ref()),
         );
         self.end_stage(encoder, "finish");
     }
@@ -535,7 +544,9 @@ impl Painter {
             Option<&Around>,
         ),
         light: &wgpu::TextureView,
-    ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
+        (full, whole): ((u32, u32), f32),
+    ) -> (wgpu::TextureView, Option<wgpu::TextureView>, Option<wgpu::TextureView>) {
+        let near_eye = Eye { size: full, resolution: whole, many: None, ..eye };
         let eye_size = eye.size;
         let camera = eye.camera.position.into();
         let (width, height) = eye_size;
@@ -595,7 +606,12 @@ impl Painter {
             || has_water
             || !things.particles.is_empty()
             || !things.smoke.is_empty();
-        let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
+        let has_focus =
+            frame.intent.as_ref().is_some_and(|it| it.focus.values().any(|it| *it > 0.0));
+        if has_focus {
+            things.models.wanted.set(Wanted::Rest);
+        }
+        let keeps_depth = has_focus || goes_on || look.is_some_and(|look| look.steady);
         let mut pass =
             self.draw_lit(encoder, frame, things, targets, lit, (keeps_depth, Some(from)));
         if goes_on {
@@ -636,9 +652,39 @@ impl Painter {
         drop(pass);
         // Without what goes over the others, the same pass draws both.
         self.end_stage(encoder, if goes_on { "smoke, particles and labels" } else { "things" });
+        let focus = has_focus.then(|| {
+            let views =
+                self.views.prepare(&self.device, &self.queue, near_eye, frame, maps, textures);
+            let sight = Sight::new(views.matrix, full.1);
+            let target = create_step(&self.device, LIGHT, full);
+            let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+            let large = self.create_texture(DEPTH, usage, &[], full.0, full.1);
+            let large = large.create_view(&Default::default());
+            let to = (&target, &large, full);
+            let fades = frame
+                .intent
+                .iter()
+                .flat_map(|it| it.focus.values())
+                .any(|it| *it > 0.0 && *it < 1.0);
+            let mut pass = crate::intent::begin(&self.device, encoder, &depth, to, fades);
+            pass.set_bind_group(0, &views.picture, &[]);
+            things.models.wanted.set(Wanted::Focus);
+            self.models.draw(&mut pass, stage, &things.models, &sight, false);
+            self.models.draw(&mut pass, stage, &things.models, &sight, true);
+            things.models.wanted.set(Wanted::All);
+            drop(pass);
+            if !things.particles.is_empty() {
+                let mut pass = begin_again(encoder, &target, &large);
+                pass.set_bind_group(0, &views.picture, &[]);
+                let all = (&things.particles, things.particles.all());
+                self.particles.draw(&self.device, &mut pass, all, &large);
+            }
+            self.end_stage(encoder, "focus");
+            target
+        });
         let moves =
             things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
-        (depth, moves)
+        (depth, moves, focus)
     }
 
     /// Writes how each pixel shines. `depth` has everything.

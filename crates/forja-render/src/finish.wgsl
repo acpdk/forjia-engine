@@ -103,6 +103,24 @@ fn graded(light: vec3f) -> vec3f {
     return max(mix(grey, color, look.saturation), vec3f(0));
 }
 
+// EXPERIMENT: the light of everything, small, from which the glow comes. `glow` has what matters.
+@fragment
+fn gather(in: Corner) -> @location(0) vec4f {
+    let near = textureSampleLevel(glow, smoothly, in.at, 0);
+    let far = textureLoad(source, vec2u(in.clip.xy), 0).rgb;
+    return vec4f(far * (1 - near.a) + near.rgb * near.a, 1);
+}
+
+// EXPERIMENT: what matters, over the rest that was enlarged.
+@fragment
+fn join(in: Corner) -> @location(0) vec4f {
+    let light = textureLoad(source, vec2u(in.clip.xy), 0);
+    if light.a <= 0 { discard; }
+    let spread = textureSampleLevel(glow, smoothly, in.at, 0).rgb;
+    let color = select(light.rgb, tone(graded(mix(light.rgb, spread, look.glow))), look.is_asked > 0);
+    return vec4f(without_bands(color, in.clip.xy), light.a);
+}
+
 @fragment
 fn finish(in: Corner) -> @location(0) vec4f {
     let light = textureLoad(source, vec2u(in.clip.xy), 0).rgb;

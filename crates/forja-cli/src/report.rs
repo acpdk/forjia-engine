@@ -72,6 +72,37 @@ pub(crate) fn with_warnings<S: Serialize>(envelope: Envelope, world: &World<S>) 
     }
 }
 
+/// EXPERIMENT: what matters, from `FORJA_INTENT`, such as `rest=0.5,shadows=4;0:hero+door;300~12:guard`:
+/// the tick at which each group starts to matter, and in how many ticks.
+#[allow(clippy::disallowed_methods, clippy::arithmetic_side_effects, reason = "an experiment")]
+fn intent_at(tick: u64) -> Option<forja_render::Intent> {
+    let text = std::env::var("FORJA_INTENT").ok()?;
+    let mut parts = text.split(';');
+    let mut intent = forja_render::Intent { rest: 0.5, shadows: 1.0, ..Default::default() };
+    for (name, value) in parts.next()?.split(',').filter_map(|it| it.split_once('=')) {
+        match name {
+            "rest" => intent.rest = value.parse().ok()?,
+            "shadows" => intent.shadows = value.parse().ok()?,
+            _ => return None,
+        }
+    }
+    for (when, names) in parts.filter_map(|it| it.split_once(':')) {
+        let (start, fade) = when.split_once('~').unwrap_or((when, "0"));
+        let (start, fade): (u64, u64) = (start.parse().ok()?, fade.parse().ok()?);
+        if tick < start {
+            break;
+        }
+        let share = if fade == 0 { 1.0 } else { ((tick - start) as f32 / fade as f32).min(1.0) };
+        intent.focus.values_mut().for_each(|it| *it *= 1.0 - share);
+        for name in names.split('+').filter(|it| !it.is_empty()) {
+            let weight = intent.focus.entry(number_of(name)).or_insert(0.0);
+            // One that already mattered goes on as it was.
+            *weight = (*weight + share).min(1.0);
+        }
+    }
+    Some(intent)
+}
+
 /// What the camera sees now.
 pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let mut frame = Frame::new(world.camera.clone(), world.background);
@@ -89,6 +120,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let holes = world.smoke_holes();
     let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
     frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
+    frame.intent = intent_at(world.tick());
     for (name, body) in &world.bodies {
         let id = number_of(name);
         let item = Item {
