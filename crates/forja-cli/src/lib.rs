@@ -19,6 +19,8 @@ mod envelope;
 mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod judge;
+#[cfg(not(target_arch = "wasm32"))]
+mod see;
 mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]

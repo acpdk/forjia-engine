@@ -21,9 +21,11 @@ mod compare;
 mod file;
 mod geometry;
 mod paths;
+mod space;
 mod surface;
 mod tree;
 
 pub use compare::{Difference, Tile, compare, engine_light, shown};
 pub use paths::{Judge, Point, Reference};
+pub use space::{Meeting, Space, triangles_of};
 pub use surface::environment;

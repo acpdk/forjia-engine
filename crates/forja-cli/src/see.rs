@@ -1,0 +1,145 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use clap::Args;
+use forja_core::{Body, Game, World};
+use forja_eyes::{Moment, Thing, Walk, line_up};
+use forja_judge::triangles_of;
+use forja_render::{Art, Frame, Renderer};
+use serde_json::{Value, json};
+
+use crate::commands::Files;
+use crate::envelope::Envelope;
+use crate::files::{check_output_path, write_png, write_text};
+use crate::report::{frame_of, number_of, render_failure};
+
+/// Ticks between two looks at what moves.
+const STEP: u64 = 6;
+
+#[derive(Args)]
+pub(crate) struct SeeOptions {
+    #[command(flatten)]
+    files: Files,
+    /// The moment to look at. What moves is followed from here to the end of the log
+    #[arg(long, default_value_t = 1)]
+    tick: u64,
+    /// File to write with the text, ending in .txt; without it the text is in the answer
+    #[arg(long)]
+    text: Option<PathBuf>,
+    /// Picture to write, ending in .png, with the things of each kind side by side. A second one ends
+    /// in `-2.png`, and so on
+    #[arg(long)]
+    lineup: Option<PathBuf>,
+    /// Picture to write, ending in .png, with what breaks a rule beside something that does not
+    #[arg(long)]
+    marked: Option<PathBuf>,
+}
+
+/// Tells an agent what rules a level follows and what breaks them.
+pub(crate) fn see<G: Game>(game: &G, options: &SeeOptions) -> Result<Envelope, Envelope> {
+    let SeeOptions { files, tick, text, lineup, marked } = options;
+    for (path, extension) in [(text, "txt"), (lineup, "png"), (marked, "png")] {
+        path.as_ref().map_or(Ok(()), |it| check_output_path(it, extension))?;
+    }
+    let (levels, inputs) = files.read(game)?;
+    let mut replay = files.from.replay_until(game, &levels, &inputs, *tick)?;
+    let world = replay.world();
+    let art = levels.load_art(world.level(), world.look.as_ref())?;
+    let frame = frame_of::<G>(world);
+    let mut things = things_of(world, &frame, &art);
+    let start: BTreeMap<String, Body> = world.bodies.clone();
+
+    let mut walks: BTreeMap<String, Walk> = BTreeMap::new();
+    loop {
+        let world = replay.world();
+        for (id, body) in &world.bodies {
+            let walk = walks.entry(id.clone()).or_insert_with(|| Walk { id: id.clone(), moments: Vec::new() });
+            walk.moments.push(Moment { tick: world.tick(), place: body.position, turn: body.rotation });
+        }
+        let goes_on = (0..STEP).fold(true, |goes_on, _| goes_on && replay.step());
+        if !goes_on {
+            break;
+        }
+    }
+    walks.retain(|id, walk| {
+        let from = start.get(id).map(|it| it.position);
+        walk.moments.iter().any(|it| from.is_none_or(|from| it.place.distance(from) > 0.001))
+    });
+    for thing in &mut things {
+        thing.moves = walks.contains_key(&thing.id);
+    }
+    let walks: Vec<Walk> = walks.into_values().collect();
+    let seen = forja_eyes::see(&things, &walks, G::TICK_SECONDS);
+
+    let mut pictures = Vec::new();
+    if lineup.is_some() || marked.is_some() {
+        let ids: BTreeMap<u64, usize> =
+            things.iter().enumerate().map(|(index, it)| (number_of(&it.id), index)).collect();
+        let mut renderer = Renderer::new().map_err(render_failure)?;
+        renderer.load(&art).map_err(render_failure)?;
+        for (out, only_marked) in [(lineup, false), (marked, true)] {
+            let Some(out) = out else { continue };
+            for (index, page) in line_up(&frame, &ids, &things, &seen, only_marked).iter().enumerate() {
+                let path = match index {
+                    0 => out.clone(),
+                    _ => out.with_extension(format!("{}.png", index.saturating_add(1))),
+                };
+                let mut image = renderer.render(&page.frame, page.size.0, page.size.1).map_err(render_failure)?;
+                page.sign(&mut image);
+                write_png(&path, &image)?;
+                pictures.push(path.display().to_string());
+            }
+        }
+    }
+    let summary = format!("{} of {} things break a rule of the level", seen.breaks.len(), things.len());
+    let shown = match text {
+        Some(path) => {
+            write_text(path, &seen.text)?;
+            Value::Null
+        }
+        None => Value::from(seen.text),
+    };
+    Ok(Envelope::success(summary, json!({ "text": shown, "pictures": pictures })))
+}
+
+fn things_of<S>(world: &World<S>, frame: &Frame, art: &Art) -> Vec<Thing> {
+    let mut triangles = triangles_of(frame, &art.models);
+    fn short(value: Value) -> Value {
+        match value {
+            Value::Number(it) if it.is_f64() => json!((it.as_f64().unwrap_or_default() * 100.0).round() / 100.0),
+            Value::Array(list) => list.into_iter().map(short).collect(),
+            Value::Object(fields) => fields.into_iter().map(|(key, it)| (key, short(it))).collect(),
+            value => value,
+        }
+    }
+    let name = |value: Value| match short(value) {
+        Value::Array(list) => {
+            format!("[{}]", list.into_iter().map(|it| it.to_string()).collect::<Vec<_>>().join(", "))
+        }
+        value => value.to_string().replace('"', ""),
+    };
+    let thing = |(id, body): (&String, &Body)| {
+        let mut traits = vec![("shape", name(json!(body.shape))), ("color", name(json!(body.color)))];
+        let mut add = |key: &'static str, value: Option<Value>| traits.extend(value.map(|it| (key, name(it))));
+        add("model", body.model.as_ref().map(|it| json!(it)));
+        add("animation", body.animation.as_ref().map(|it| json!(it.name)));
+        add("lamp", body.lamp.as_ref().map(|it| json!(it)));
+        add("water", body.water.as_ref().map(|it| json!(it)));
+        add("effect", body.emitter.as_ref().map(|it| json!(it.effect)));
+        add("tags", (!body.tags.is_empty()).then(|| json!(body.tags)));
+        add("speed", body.values.get("speed").map(|it| json!(it)));
+        let values: BTreeMap<_, _> = body.values.iter().filter(|it| !matches!(it.0.as_str(), "path" | "speed")).collect();
+        add("values", (!values.is_empty()).then(|| json!(values)));
+        Thing {
+            id: id.clone(),
+            model: body.model.clone(),
+            place: body.position,
+            turn: body.rotation,
+            size: body.size,
+            traits,
+            triangles: triangles.remove(&number_of(id)).unwrap_or_default(),
+            moves: false,
+        }
+    };
+    world.bodies.iter().map(thing).collect()
+}

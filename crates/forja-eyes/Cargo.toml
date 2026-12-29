@@ -1,0 +1,18 @@
+[package]
+name = "forja-eyes"
+description = "Tells an agent what a level is like: its rules, what breaks them, and pictures made for an agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forja-assets.workspace = true
+forja-render.workspace = true
+forja-schema.workspace = true
+glam.workspace = true
+forja-judge.workspace = true

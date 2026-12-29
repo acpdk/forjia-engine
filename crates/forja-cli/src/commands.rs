@@ -25,6 +25,7 @@ use {
     crate::bot::{BotOptions, bot},
     crate::files::{check_output_path, write_png},
     crate::judge::{JudgeOptions, judge},
+    crate::see::{SeeOptions, see},
     crate::listen::listen,
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
@@ -97,6 +98,9 @@ enum Command {
     /// wrong, how much and because of which light
     #[cfg(not(target_arch = "wasm32"))]
     Judge(JudgeOptions),
+    /// Tell what rules the level follows and what breaks them, in words and in pictures made for an agent
+    #[cfg(not(target_arch = "wasm32"))]
+    See(SeeOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
@@ -202,6 +206,8 @@ impl Cli {
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Judge(options) => judge(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::See(options) => see(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
