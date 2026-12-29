@@ -15,6 +15,7 @@ mod cull;
 mod detail;
 mod error;
 mod finish;
+mod flames;
 mod frame;
 mod grid;
 mod hairs;
@@ -43,6 +44,7 @@ mod past;
 #[cfg(not(target_arch = "wasm32"))]
 mod picture;
 mod pyramid;
+mod ready;
 mod reflections;
 mod rounds;
 mod screen;

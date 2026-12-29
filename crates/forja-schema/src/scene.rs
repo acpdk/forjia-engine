@@ -13,8 +13,8 @@ use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
     Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap,
-    Value, Water, Wind, Worn,
+    ModelAnimation, Pixels, ReadyEffect, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text,
+    TileMap, Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -114,6 +114,10 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_EFFECTS))]
     pub effects: BTreeMap<String, Effect>,
+    /// Effects of the engine that this level shows, or that the rules may start. An entity uses one by
+    /// its name in `emitter`, and the width of its box says how large it is.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub ready_effects: BTreeSet<ReadyEffect>,
     /// The fonts of the texts: a name for each `.ttf` or `.otf` file, with paths like those of
     /// `models`.
     #[serde(

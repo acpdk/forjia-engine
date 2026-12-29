@@ -20,7 +20,13 @@ struct Corner {
     @location(6) @interpolate(flat) toward: vec2f,
     // The two cells of its image that are mixed and how much of the second; -1 without image.
     @location(7) @interpolate(flat) cells: vec3f,
+    // The colour of a flame where it is cold or of the fire of a blast, and what the puff is made of.
+    @location(8) @interpolate(flat) other: vec4f,
 }
+
+// What a puff is made of, as `Matter` of the schema.
+const FLAMES = 1.0;
+const BLAST = 2.0;
 
 // Noise that changes across a puff, and in all its life.
 const FOLDS = 2.4;
@@ -48,6 +54,7 @@ fn vertex(
     @location(6) reached: vec3f,
     // The cells of `Corner`, and how much it is turned.
     @location(7) cells: vec4f,
+    @location(8) other: vec4f,
 ) -> Corner {
     let at = vec2f(f32(index >> 1), f32(index & 1)) * 2 - 1;
     // The first two rows of the matrix are the right and the top of the picture.
@@ -69,7 +76,7 @@ fn vertex(
     let has_sun = max(view.sun_color.r, max(view.sun_color.g, view.sun_color.b)) > 0;
     let source = select(vec3f(0, 1, 0), view.sun.xyz, has_sun);
     let toward = vec2f(dot(source, wide), dot(source, long)) * look.w;
-    return Corner(clip, at, color * vec4f(light, 1), hides, world, look.xyz, size, toward, cells.xyz);
+    return Corner(clip, at, color * vec4f(light, 1), hides, world, look.xyz, size, toward, cells.xyz, other);
 }
 
 // Light on a corner of a puff, which is a ball: the picture joins those of the four.
@@ -114,14 +121,15 @@ fn thickness(in: Corner, image: vec4f) -> vec2f {
     return vec2f(left * left * (3 - 2 * left), deep);
 }
 
-// The colour of its image here, or white.
-fn image_at(in: Corner) -> vec4f {
+// The colour of its image here, or white. `step` is how much `at` changes in a pixel to the right and
+// in one down.
+fn image_at(in: Corner, step: vec4f) -> vec4f {
     // Half of them are seen from the other side, so that they do not look the same.
     let side = select(1.0, -1.0, in.noise.x < 0.5);
     let uv = vec2f(in.at.x * side, -in.at.y) / 2 + 0.5;
-    let across = dpdx(uv);
-    let down = dpdy(uv);
     if in.cells.x < 0 { return vec4f(1); }
+    let across = step.xy * vec2f(side, -1) / 2;
+    let down = step.zw * vec2f(side, -1) / 2;
     let first = textureSampleGrad(images, image_sampler, uv, i32(in.cells.x), across, down);
     let second = textureSampleGrad(images, image_sampler, uv, i32(in.cells.y), across, down);
     // By their opacity, so that what is hidden does not colour the rest.
@@ -131,16 +139,83 @@ fn image_at(in: Corner) -> vec4f {
     return vec4f(mixed.rgb / max(mixed.a, 0.0001), mixed.a);
 }
 
-@fragment
-fn fragment(in: Corner) -> @location(0) vec4f {
-    let image = image_at(in);
+// Cells that the air of a flame goes from one picture to the next at most, as in `flames.rs`, and the
+// cells of a picture.
+const FASTEST = 12.0;
+const AIR = vec2f(64, 128);
+// Heat at which a flame starts to be seen, at which it hides what is behind, and at which it has the
+// colour of its hottest places.
+const SEEN = 0.05;
+const SOLID = 0.3;
+const HOTTEST = 0.95;
+// How much of what is behind the coldest parts of a flame hide: not all, so that flames that
+// cross each other join, but most, because red light over what is bright ends pink.
+const THIN = 0.7;
+
+// The heat of a flame here, between the two pictures: each one is moved as its air goes, so that the
+// flame climbs and does not melt from one into the other.
+fn heat_of(in: Corner, step: vec4f) -> f32 {
+    let side = select(1.0, -1.0, in.noise.x < 0.5);
+    let uv = vec2f(in.at.x * side, in.at.y) / 2 + 0.5;
+    let across = step.xy * vec2f(side, 1) / 2;
+    let down = step.zw * vec2f(side, 1) / 2;
+    let way = textureSampleGrad(images, image_sampler, uv, i32(in.cells.x), across, down).ba;
+    let gone = (way * 2 - 1) * FASTEST / AIR;
+    let part = in.cells.z;
+    let first = textureSampleGrad(images, image_sampler, uv - gone * part, i32(in.cells.x), across, down).r;
+    let second = textureSampleGrad(images, image_sampler, uv + gone * (1 - part), i32(in.cells.y), across, down).r;
+    // It grows from nothing and goes out by getting colder, so that it ends as thin tongues. Its foot
+    // is round, and nothing is cut at the sides or at the top.
+    let life = in.noise.y;
+    let young = saturate(1 - life / 0.22);
+    let old = saturate((life - 0.6) / 0.4);
+    let foot = saturate(1 - (in.at.y + 1 - in.at.x * in.at.x * 0.35) / 0.16);
+    let edge = saturate((max(abs(in.at.x), in.at.y) - 0.8) / 0.2);
+    return mix(first, second, part) - young * young - old * 0.9 - foot * foot - edge;
+}
+
+// What a puff gives to the picture.
+struct Shown {
+    light: vec3f,
+    // How much of it there is, and the share of that which hides what is behind.
+    alpha: f32,
+    hides: f32,
+}
+
+fn flame(in: Corner, step: vec4f) -> Shown {
+    let heat = heat_of(in, step);
+    let share = smoothstep(SEEN, HOTTEST, heat);
+    // From one colour to the other as hot things do, whose light grows much faster than their heat.
+    let color = in.other.rgb * pow(max(in.color.rgb, vec3f(0.0001)) / max(in.other.rgb, vec3f(0.0001)), vec3f(share));
+    return Shown(color, smoothstep(SEEN, SOLID, heat), mix(THIN, 1.0, share));
+}
+
+// The light of the fire that is left inside a blast: it goes out from its edges and its folds.
+fn fire_in(in: Corner, inside: f32) -> vec3f {
+    let heat = saturate(1.25 - in.noise.y * 2.6 - noise_at(in, in.at) * 0.9 + inside * 0.35);
+    let hottest = max(max(in.other.r, max(in.other.g, in.other.b)), 0.0001);
+    let share = max(in.other.rgb / hottest, vec3f(0.0001));
+    return in.other.rgb * heat * heat * pow(share, vec3f(1 - heat));
+}
+
+fn puff(in: Corner, step: vec4f) -> Shown {
+    let image = image_at(in, step);
     let thick = thickness(in, image);
-    var alpha = in.color.a * thick.x;
     // The thin edge of a flame is colder: its colour goes on in the same way.
     let hottest = max(max(in.color.r, max(in.color.g, in.color.b)), 0.0001);
     // Direct3D gives no number for 0 raised to 0.
     let share = max(in.color.rgb / hottest, vec3f(0.0001));
-    let color = in.color.rgb * pow(share, vec3f(1 - thick.y)) * curls(in) * image.rgb;
+    var color = in.color.rgb * pow(share, vec3f(1 - thick.y)) * curls(in) * image.rgb;
+    if in.other.a == BLAST { color = in.color.rgb * curls(in) + fire_in(in, thick.y); }
+    return Shown(color, thick.x, in.hides);
+}
+
+@fragment
+fn fragment(in: Corner) -> @location(0) vec4f {
+    let step = vec4f(dpdx(in.at), dpdy(in.at));
+    var seen: Shown;
+    if in.other.a == FLAMES { seen = flame(in, step); } else { seen = puff(in, step); }
+    var alpha = in.color.a * seen.alpha;
     // It ends softly where it meets something solid.
     let behind = metres_away(textureLoad(depths, vec2i(in.clip.xy), 0));
     alpha *= saturate((behind - metres_away(in.clip.z)) / max(in.size * 0.25, 0.001));
@@ -148,6 +223,6 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     if view.sky_ground.w < 0 { alpha *= smoothstep(0.5, 1.5, distance(in.world, view.place.xyz)); }
     // Fog hides light, and only what hides something takes its colour.
     let fog = fog_before(in.world);
-    let light = color * fog.a + fog.rgb * in.hides;
-    return vec4f(light * alpha, alpha * in.hides);
+    let light = seen.light * fog.a + fog.rgb * seen.hides;
+    return vec4f(light * alpha, alpha * seen.hides);
 }

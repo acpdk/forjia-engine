@@ -3,20 +3,25 @@ use std::f32::consts::TAU;
 use std::hash::{DefaultHasher, Hash};
 use std::ops::Range;
 
-use forja_schema::Effect;
+use forja_schema::{Effect, Matter, Wind};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::flames;
 use crate::frame::{item_bytes, to_bytes};
 use crate::images::{Image, Images};
+use crate::ready::{Known, Layer, known};
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
 use crate::smoke::may_hide;
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, PlacedEffect, RenderError};
+use crate::{Art, Frame, Item, PlacedEffect, RenderError};
 
 const VERTICES: u32 = 4;
-const BYTES_PER_PARTICLE: u64 = 92;
+const BYTES_PER_PARTICLE: u64 = 108;
+/// How fast hot air climbs over a fire a metre high, in metres per second. It grows with the square root
+/// of the height.
+const CLIMBS: f32 = 2.2;
 /// Most particles of one picture.
 pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 
@@ -26,7 +31,7 @@ pub(crate) struct Particles {
     pipeline: LatePipeline,
     depths: wgpu::BindGroupLayout,
     images: Images,
-    effects: BTreeMap<String, Effect>,
+    effects: BTreeMap<String, Known>,
 }
 
 /// The particles of one picture, ready to draw.
@@ -54,6 +59,10 @@ struct Particle {
     /// Where its noise is, the part of its life that has passed, how ragged it is and 1 when light
     /// falls on it.
     look: [f32; 4],
+    /// The colour that a flame has where it is cold, or the fire of a blast.
+    other: [f32; 3],
+    /// What it is made of, as the shader counts it.
+    matter: f32,
     /// The two cells of its image that are mixed and how much of the second, or -1 without image.
     cells: [f32; 3],
     /// How much it is turned in the picture, in radians.
@@ -90,18 +99,21 @@ impl Particles {
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
-        if !art.effects.is_empty() {
+        if !art.effects.is_empty() || !art.ready_effects.is_empty() {
             // Now and not with the first one, which may come in the middle of a game.
             LatePipeline::force(&self.pipeline);
         }
+        self.effects = known(&art.effects, &art.ready_effects);
         self.images.load(device, queue, art);
-        self.effects = art.effects.clone();
+        if self.effects.values().any(Known::has_flames) {
+            self.images.load_flames(device, queue, &art.shapes);
+        }
     }
 
     /// Refuses a picture that would keep the computer busy for too long.
     pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
         let effects = frame.effects.iter().filter_map(|it| self.effects.get(&it.emitter.effect));
-        let count = effects.fold(0_usize, |sum, effect| sum.saturating_add(effect.count as usize));
+        let count = effects.fold(0_usize, |sum, effect| sum.saturating_add(effect.count()));
         if count > MAX_PICTURE_PARTICLES { Err(RenderError::TooManyParticles) } else { Ok(()) }
     }
 
@@ -110,29 +122,36 @@ impl Particles {
         let mut particles: Vec<Drawn<'_>> = Vec::new();
         let mut effects = Vec::new();
         for placed in &frame.effects {
-            let Some(effect) = self.effects.get(&placed.emitter.effect) else { continue };
+            let Some(known) = self.effects.get(&placed.emitter.effect) else { continue };
             let ticks = frame.tick.checked_sub(placed.emitter.start);
             let Some(ticks) = ticks else { continue };
-            let seconds = ticks as f64 * f64::from(frame.tick_seconds);
-            let moment = Moment { seconds, tick: frame.tick, tick_seconds: frame.tick_seconds };
-            let mut born: Vec<Particle> = (0..effect.count)
-                .filter_map(|index| particle(effect, placed, index, moment))
-                .collect();
-            if effect.lit {
-                shade(&mut born, frame);
-            }
-            let bytes = item_bytes(&placed.item);
-            let mark = mark_of((&placed.emitter.effect, placed.seed, bytes, seconds.to_bits()));
-            effects.extend(ball_around(&born).map(|ball| (ball, mark)));
-            let image = self.images.of(effect);
-            if let Some(image) = image {
-                for particle in &mut born {
-                    particle.cells = image.cells_at(particle.look[1]);
+            let since = ticks as f64 * f64::from(frame.tick_seconds);
+            let [width, _, depth] = placed.item.size;
+            for (number, layer) in (0..).zip(known.layers(width.max(depth))) {
+                let seconds = since - f64::from(layer.wait);
+                let moment = Moment { seconds, tick: frame.tick, tick_seconds: frame.tick_seconds };
+                let effect = &layer.effect;
+                let placed = Placed::new(placed, &layer, number, frame.wind.as_ref());
+                let mut born: Vec<Particle> = (0..effect.count)
+                    .filter_map(|index| particle(effect, &placed, index, moment))
+                    .collect();
+                if effect.lit {
+                    shade(&mut born, frame);
                 }
+                let bytes = item_bytes(&placed.item);
+                let name = &placed.effect.emitter.effect;
+                let mark = mark_of((name, number, placed.seed, bytes, seconds.to_bits()));
+                effects.extend(ball_around(&born).map(|ball| (ball, mark)));
+                let image = self.images.of(effect);
+                if let Some(image) = image.filter(|_| effect.made_of != Matter::Flames) {
+                    for particle in &mut born {
+                        particle.cells = image.cells_at(particle.look[1]);
+                    }
+                }
+                let away = |it: &Particle| frame.distance(it.centre.to_array());
+                let is_clear = |it: &Particle| !may_hide(frame, it.centre);
+                particles.extend(born.iter().map(|it| ((is_clear(it), away(it)), *it, image)));
             }
-            let away = |it: &Particle| frame.distance(it.centre.to_array());
-            let is_clear = |it: &Particle| !may_hide(frame, it.centre);
-            particles.extend(born.iter().map(|it| ((is_clear(it), away(it)), *it, image)));
         }
         // Without smoke that fills rooms all are clear, so only the distance counts.
         particles.sort_by(|((a, far), ..), ((b, near), ..)| a.cmp(b).then(near.total_cmp(far)));
@@ -243,6 +262,49 @@ impl Particle {
             .chain(self.reached)
             .chain(self.cells)
             .chain([self.angle])
+            .chain(self.other)
+            .chain([self.matter])
+    }
+}
+
+/// Where the particles of a layer are born.
+struct Placed<'a> {
+    effect: &'a PlacedEffect,
+    item: Item,
+    seed: u64,
+    /// The speed of the air that moves them, and how much it changes.
+    air: Vec3,
+    gusts: f32,
+}
+
+impl<'a> Placed<'a> {
+    /// `number` is that of the layer.
+    fn new(effect: &'a PlacedEffect, layer: &Layer, number: u64, wind: Option<&Wind>) -> Self {
+        let mut item = effect.item;
+        item.size = item.size.map(|it| it * layer.within);
+        let air = wind.map_or(Vec3::ZERO, |wind| {
+            Vec3::from(wind.direction).normalize_or_zero() * (wind.speed * layer.effect.wind)
+        });
+        if layer.above > 0.0 {
+            // Over flames that lean, which are about twice as high.
+            let up = Vec3::Y + air / (CLIMBS * (2.0 * layer.above).sqrt());
+            item.position = (Vec3::from(item.position) + up * layer.above).into();
+        }
+        // The first one keeps the way that it always had.
+        let seed = effect.seed ^ number.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        Self { effect, item, seed, air, gusts: wind.map_or(0.0, |wind| wind.gusts) }
+    }
+
+    /// The air at some seconds of the game. Gusts are some metres long and go with it.
+    #[allow(clippy::disallowed_methods, reason = "only the picture depends on it")]
+    fn air_at(&self, seconds: f64) -> Vec3 {
+        if self.air == Vec3::ZERO {
+            return Vec3::ZERO;
+        }
+        let along = self.air.normalize_or_zero().dot(Vec3::from(self.item.position));
+        let gone = seconds * f64::from(self.air.length()) - f64::from(along);
+        let wave = |metres: f64| (gone / metres).fract() as f32 * TAU;
+        self.air * (1.0 + self.gusts * 0.4 * (wave(6.1).sin() + wave(3.7).sin()))
     }
 }
 
@@ -280,13 +342,13 @@ fn shade(particles: &mut [Particle], frame: &Frame) {
 }
 
 /// Where the item was `age` seconds before `moment`, and how it was turned.
-fn place_at_birth(placed: &PlacedEffect, moment: Moment, age: f32) -> (Vec3, Quat) {
+fn place_at_birth(placed: &Placed<'_>, moment: Moment, age: f32) -> (Vec3, Quat) {
     let item = &placed.item;
     let now = (Vec3::from(item.position), Quat::from_array(item.rotation));
     let born = moment.tick as f64 - f64::from(age / moment.tick_seconds);
-    let after = placed.trail.partition_point(|it| it.tick as f64 <= born);
+    let after = placed.effect.trail.partition_point(|it| it.tick as f64 <= born);
     let place = |at: usize| {
-        let past = placed.trail.get(at)?;
+        let past = placed.effect.trail.get(at)?;
         Some((Vec3::from(past.position), Quat::from_array(past.rotation), past.tick as f64))
     };
     let Some(before) = after.checked_sub(1).and_then(place).or_else(|| place(0)) else {
@@ -297,9 +359,10 @@ fn place_at_birth(placed: &PlacedEffect, moment: Moment, age: f32) -> (Vec3, Qua
     (before.0.lerp(next.0, part), before.1.slerp(next.1, part))
 }
 
-/// The way of a particle after `age` seconds, from where it was born with the speed `start`.
+/// The way of a particle after `age` seconds, from where it was born with the speed `start`, in `air`
+/// that moves.
 #[allow(clippy::disallowed_methods, reason = "only the picture depends on it")]
-fn travel(effect: &Effect, start: Vec3, age: f32) -> Vec3 {
+fn travel(effect: &Effect, (start, air): (Vec3, Vec3), age: f32) -> Vec3 {
     let gravity = Vec3::from(effect.gravity);
     let slowed = effect.drag * age;
     // Below this the exact formula loses its digits, and the air has done nothing yet.
@@ -308,7 +371,7 @@ fn travel(effect: &Effect, start: Vec3, age: f32) -> Vec3 {
     }
     // How long it would take at its first speed.
     let as_if = (1.0 - (-slowed).exp()) / effect.drag;
-    start * as_if + gravity * (age - as_if) / effect.drag
+    start * as_if + (gravity / effect.drag + air) * (age - as_if)
 }
 
 /// How much a particle is turned after `age` seconds. `chances` say how it starts and how fast it
@@ -345,12 +408,7 @@ fn swirl(place: Vec3, seconds: f32) -> Vec3 {
 
 /// Particle number `index` at `moment`, if it is alive.
 #[allow(clippy::disallowed_methods, reason = "only the picture depends on it")]
-fn particle(
-    effect: &Effect,
-    placed: &PlacedEffect,
-    index: u32,
-    moment: Moment,
-) -> Option<Particle> {
+fn particle(effect: &Effect, placed: &Placed<'_>, index: u32, moment: Moment) -> Option<Particle> {
     let life = f64::from(effect.life);
     let wait = if effect.once { 0.0 } else { life * f64::from(index) / f64::from(effect.count) };
     let lives = (moment.seconds - wait) / life;
@@ -375,8 +433,9 @@ fn particle(
     let from = middle + turn * within;
     // The air is the same again after an hour, or its waves would lose their digits.
     let seconds = (moment.tick as f64 * f64::from(moment.tick_seconds) % 3600.0) as f32;
+    let air = placed.air_at(moment.tick as f64 * f64::from(moment.tick_seconds) - f64::from(age));
     let way_at = |age: f32| {
-        let straight = travel(effect, start, age);
+        let straight = travel(effect, (start, air), age);
         if effect.swirl == 0.0 {
             return straight;
         }
@@ -390,18 +449,49 @@ fn particle(
 
     let between = |[first, last]: [f32; 2]| mix(first, last, part);
     let [first, last] = effect.color.map(Vec3::from);
-    let color = first.lerp(last, part) * Vec3::from(item.color);
-    Some(Particle {
+    let own = Vec3::from(item.color);
+    let color = match effect.made_of {
+        Matter::Puffs => first.lerp(last, part),
+        Matter::Flames => first,
+        Matter::Blast => last,
+    };
+    let puff = Particle {
         centre: from + moved,
         size: between(effect.size),
-        color: color.extend(between(effect.opacity)).to_array(),
+        color: (color * own).extend(between(effect.opacity)).to_array(),
         hides: if effect.adds_light { 0.0 } else { 1.0 },
         stretch: going * (effect.stretch - 1.0),
         angle: angle_of(effect, age, [random.next(), random.next()]),
         look: [random.next(), part, effect.ragged, if effect.lit { 1.0 } else { 0.0 }],
         reached: [1.0; 3],
         cells: [-1.0, -1.0, 0.0],
-    })
+        other: (if effect.made_of == Matter::Blast { first } else { last } * own).to_array(),
+        matter: f32::from(effect.made_of as u8),
+    };
+    if effect.made_of != Matter::Flames {
+        return Some(puff);
+    }
+    let air = placed.air_at(f64::from(seconds));
+    let tall = 2.0 * puff.size * effect.stretch;
+    Some(flame(puff, (turn * way, air), tall, age))
+}
+
+/// A particle as a flame `tall` metres high that stands where it is and goes along `way`, in `air` that
+/// moves. `puff.look` says from which picture it starts.
+fn flame(puff: Particle, (way, air): (Vec3, Vec3), tall: f32, age: f32) -> Particle {
+    // Pictures in a second of a flame a metre high.
+    const PACE: f32 = 45.0;
+    let slower = tall.max(0.001).sqrt();
+    let along = (way + air / (CLIMBS * slower)).normalize_or(Vec3::Y);
+    let count = flames::PICTURES as f32;
+    let at = (puff.look[0] * 97.0).fract() * count + age * PACE / slower;
+    let first = at.floor();
+    Particle {
+        centre: puff.centre + along * tall / 2.0,
+        stretch: along * (tall / puff.size.max(0.0001) - 1.0),
+        cells: [first % count, (first + 1.0) % count, at - first],
+        ..puff
+    }
 }
 
 fn mix(first: f32, last: f32, part: f32) -> f32 {
@@ -459,7 +549,7 @@ fn create_pipeline(
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![
                     0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32, 4 => Float32x4, 5 => Float32x3,
-                    6 => Float32x3, 7 => Float32x4
+                    6 => Float32x3, 7 => Float32x4, 8 => Float32x4
                 ],
             })],
         },
@@ -485,7 +575,7 @@ mod tests {
     use forja_schema::{Emitter, Shape};
 
     use super::*;
-    use crate::{Item, PastPlace};
+    use crate::PastPlace;
 
     fn effect() -> Effect {
         Effect {
@@ -508,6 +598,8 @@ mod tests {
             trail: false,
             image: None,
             spin: [0.0; 2],
+            made_of: Matter::Puffs,
+            wind: 0.0,
         }
     }
 
@@ -527,7 +619,10 @@ mod tests {
     fn alive(effect: &Effect, placed: &PlacedEffect, seconds: f64) -> Vec<Particle> {
         let tick = (seconds * 100.0).round() as u64;
         let moment = Moment { seconds, tick, tick_seconds: 0.01 };
-        (0..effect.count).filter_map(|index| particle(effect, placed, index, moment)).collect()
+        let layer = Layer { effect: effect.clone(), within: 1.0, above: 0.0, wait: 0.0 };
+        let wind = Wind { direction: [1.0, 0.0, 0.0], speed: 2.0, gusts: 0.0 };
+        let placed = Placed::new(placed, &layer, 0, Some(&wind));
+        (0..effect.count).filter_map(|index| particle(effect, &placed, index, moment)).collect()
     }
 
     #[test]
@@ -553,12 +648,12 @@ mod tests {
     #[test]
     fn the_air_slows_a_particle_to_a_steady_speed() {
         let thrown = Effect { drag: 2.0, gravity: [4.0, 0.0, 0.0], life: 60.0, ..effect() };
-        let at = |age| travel(&thrown, Vec3::Y * 3.0, age);
+        let at = |age| travel(&thrown, (Vec3::Y * 3.0, Vec3::ZERO), age);
         assert!(at(40.0).distance(Vec3::new(79.0, 1.5, 0.0)) < 0.01, "{}", at(40.0));
         // Almost no air is as none.
         let light = Effect { drag: 0.009, ..thrown.clone() };
         let none = Effect { drag: 0.0, ..thrown };
-        let [a, b] = [&light, &none].map(|it| travel(it, Vec3::Y * 3.0, 1.2));
+        let [a, b] = [&light, &none].map(|it| travel(it, (Vec3::Y * 3.0, Vec3::ZERO), 1.2));
         assert!(a.distance(b) < 0.03, "{a} {b}");
     }
 

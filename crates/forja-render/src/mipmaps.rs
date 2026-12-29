@@ -127,6 +127,6 @@ impl Mipmaps {
     }
 }
 
-fn format_of(is_color: bool) -> wgpu::TextureFormat {
+pub(crate) fn format_of(is_color: bool) -> wgpu::TextureFormat {
     if is_color { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm }
 }

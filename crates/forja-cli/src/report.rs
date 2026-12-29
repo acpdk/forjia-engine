@@ -78,6 +78,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
+    frame.wind = world.wind.clone();
     frame.texts = world.texts.values().cloned().collect();
     if let Some((name, entry)) = world.open_menu_entry() {
         frame
