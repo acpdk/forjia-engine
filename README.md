@@ -32,10 +32,10 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
-| `measure SCENE --inputs FILE [--width W] [--height H]` | How long each of the 60 pictures of every second of the log takes on this computer, without a window |
+| `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--tear] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -51,11 +51,18 @@ Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next
 `play` shows 60 pictures in each second, or on a faster screen the whole share of its rate nearest above it:
 60 of 120 and 72 of 144. No picture is cut in two, unless `--tear` asks for it to show each one a little sooner.
 
+A game for competitions can ask for more with `Game::PICTURES_PER_SECOND`, and a player with `--fps N`. A slower
+screen shows as many as it can. The rate of pictures never changes the game. It cannot be higher than
+`Game::TICKS_PER_SECOND`, 120 unless the game says otherwise, because two pictures of one tick are equal. More
+ticks also read the devices more often, but the same inputs then give another play, so the game
+chooses them once for everybody. With 720 ticks, pictures move evenly on screens of 60, 120, 144, 240 and 360.
+
 `play` gives these times in milliseconds, each with its `middle` one, `percentile_99`, which 1 of 100 passes,
 and the `longest`. A game that feels smooth has them all near the middle one:
 
 - `pictures.between_ms`: from one picture to the next. `per_second` is how many there were.
-- `pictures.late`: stutters, which are pictures that came more than 25 ms after the one before. `worst` has
+- `pictures.late`: stutters, which are pictures that came 1.5 times later than they should after the one
+  before: more than 25 ms at 60 per second. `worst` has
   the tick of the longest 5: use `capture` there to see what was in the picture.
 - `pictures.ticks_between`: how many pictures were each number of ticks after the one before. With 120
   ticks per second all but a few are 2; other numbers make what moves shake.
@@ -68,7 +75,7 @@ and the `longest`. A game that feels smooth has them all near the middle one:
 - `rules_ms`: the rules and the physics of a tick.
 
 `measure` without `--tick` gives `draw_ms` and `rules_ms` of a play that nobody watches, as fast as the
-computer can. There `late` counts the pictures that took more than 1/60 of a second.
+computer can. There `late` counts the pictures that took longer than there is for each, 1/60 of a second.
 
 ### How long each part of a picture takes
 

@@ -8,7 +8,7 @@ use std::{thread, time::Instant};
 
 use clap::Args;
 use forja_audio::Volumes;
-use forja_core::{Game, Input, Simulation};
+use forja_core::{Game, Input, MAX_TICKS_PER_SECOND, Simulation};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
 use forja_render::{Art, WindowRenderer};
 use forja_schema::{Forces, Look};
@@ -21,7 +21,7 @@ use crate::files::read_bindings;
 use crate::levels::LevelFiles;
 use crate::pace::Pace;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::pace::fits_ticks;
+use crate::pace::Rate;
 use crate::report::{describe, frame_of, render_failure, status_name, with_warnings};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::resolution::ready_to_enlarge;
@@ -63,7 +63,11 @@ pub(crate) struct PlayOptions {
     /// Never cut a picture, which is what happens without it too
     #[arg(long, hide = true)]
     vsync: bool,
-    /// Always draw every pixel, also when the computer cannot show 60 pictures per second with them
+    /// Pictures to show in a second instead of those that the game asks for, up to its ticks. A slower
+    /// screen shows fewer
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_TICKS_PER_SECOND)))]
+    fps: Option<u32>,
+    /// Always draw every pixel, also when the computer cannot show enough pictures per second with them
     #[arg(long)]
     keep_resolution: bool,
     #[arg(long)]
@@ -101,6 +105,13 @@ impl PlayOptions {
             forces.push = -forces.push;
         }
         forces
+    }
+
+    /// How often pictures of a game `G` should come.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn rate<G: Game>(&self, platform: &Platform) -> Rate {
+        let wanted = self.fps.unwrap_or(G::PICTURES_PER_SECOND).min(G::TICKS_PER_SECOND);
+        Rate { wanted, screen: platform.screen_rate(), tears: self.tear }
     }
 
     fn volumes(&self) -> Volumes {
@@ -143,7 +154,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     let clock = Clock::start();
     let screen = Screen::start(renderer, window, clock, options.keep_resolution);
     #[cfg(target_arch = "wasm32")]
-    if let Some(picture) = picture_of(&platform, &simulation, clock.now()) {
+    if let Some(picture) = picture_of(&platform, &simulation, (options, clock.now())) {
         screen.warm_up(&picture).await;
     }
     platform.show_window().map_err(platform_failure)?;
@@ -196,7 +207,13 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     }
     let ticks = simulation.world().ticks_played();
     let summary = format!("{} after {ticks} ticks", status_name(status));
-    let envelope = with_warnings(Envelope::success(summary, data), simulation.world());
+    let mut envelope = with_warnings(Envelope::success(summary, data), simulation.world());
+    if options.fps.is_some_and(|fps| fps > G::TICKS_PER_SECOND) {
+        envelope = envelope.with_warning(format!(
+            "`--fps` was {0}, because the game has {0} ticks per second and more pictures would show the same",
+            G::TICKS_PER_SECOND
+        ));
+    }
     Ok(sound.warnings().into_iter().fold(envelope, Envelope::with_warning))
 }
 
@@ -238,13 +255,13 @@ async fn run<G: Game>(
         }
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
-        if let Some(picture) = picture_of(platform, simulation, input_at) {
+        if let Some(picture) = picture_of(platform, simulation, (options, input_at)) {
             screen.show(picture);
         }
         pace.played(clock.now());
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(begun) = screen.last_begun()
-            && fits_ticks(platform.screen_rate(), G::TICKS_PER_SECOND)
+            && options.rate::<G>(platform).fits_ticks(G::TICKS_PER_SECOND)
         {
             pace.follow(begun);
         }
@@ -274,10 +291,11 @@ fn art_of(
 
 /// The game as it is now. A phone has no place to draw since a moment before it says that the game is
 /// hidden.
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a page has no such option"))]
 fn picture_of<G: Game>(
     platform: &Platform,
     simulation: &Simulation<'_, G>,
-    input_at: Duration,
+    (options, input_at): (&PlayOptions, Duration),
 ) -> Option<Picture> {
     Some(Picture {
         frame: frame_of::<G>(simulation.world()),
@@ -286,7 +304,7 @@ fn picture_of<G: Game>(
         size: platform.window_pixels(),
         input_at,
         #[cfg(not(target_arch = "wasm32"))]
-        screen_rate: platform.screen_rate(),
+        rate: options.rate::<G>(platform),
     })
 }
 

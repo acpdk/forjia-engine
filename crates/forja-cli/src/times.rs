@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
-/// A picture that comes later than this after the one before it is a stutter: at 60 per second, the
+/// A picture that comes this many times later than it should after the one before it is a stutter: the
 /// place of one was left empty.
-const LATE: Duration = Duration::from_millis(25);
+const LATE: f64 = 1.5;
 /// The longest waits, which are listed with their tick.
 const WORST_SHOWN: usize = 5;
 /// Times are counted in steps, so a play of any length takes the same memory. The first ones, up to half a
@@ -61,6 +61,8 @@ pub(crate) struct Shown {
     pub(crate) tick: u64,
     /// When the devices were read for it.
     pub(crate) input_at: Duration,
+    /// The longest time that should pass between it and the one before.
+    pub(crate) apart: Duration,
     /// When its drawing began and ended. A browser does not say when it ended.
     pub(crate) drawn: Option<(Duration, Duration)>,
     /// The share of the width and height of the window that was drawn, if it may change.
@@ -153,7 +155,7 @@ impl PictureTimes {
         let wait = picture.at.saturating_sub(last);
         self.between.note(wait);
         self.watched = self.watched.saturating_add(wait);
-        if wait > LATE {
+        if wait > picture.apart.mul_f64(LATE) {
             self.late = self.late.saturating_add(1);
             self.worst.push((wait, picture.tick));
             self.worst.sort_by_key(|(wait, _)| Reverse(*wait));
@@ -212,6 +214,7 @@ mod tests {
         times.note(&Shown {
             tick,
             input_at: at - 5 * MS,
+            apart: 16 * MS,
             drawn,
             resolution: Some(if tick < 150 { 1.0 } else { 0.8 }),
             given_at: at,

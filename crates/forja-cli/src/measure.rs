@@ -9,7 +9,6 @@ use serde_json::{Map, Value, json};
 use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::levels::LevelFiles;
-use crate::pace::PICTURES_PER_SECOND;
 use crate::report::{frame_of, render_failure};
 use crate::times::{Clock, Spread, milliseconds};
 
@@ -75,12 +74,13 @@ pub(crate) fn measure_play<G: Game>(
     let mut renderer = Renderer::new().map_err(render_failure)?;
     let (mut draw, mut rules) = (Spread::default(), Spread::default());
     let (mut late, mut worst) = (0_u64, (Duration::ZERO, 0));
-    let limit = Duration::from_secs(1).checked_div(PICTURES_PER_SECOND).unwrap_or_default();
+    let limit = Duration::from_secs(1).checked_div(G::PICTURES_PER_SECOND).unwrap_or_default();
     let first = replay.world().ticks_played();
     let mut level = None;
     for picture in 0_u64.. {
         let ticks = picture.saturating_mul(G::TICKS_PER_SECOND.into());
-        let tick = first.saturating_add(ticks.checked_div(PICTURES_PER_SECOND.into()).unwrap_or(0));
+        let tick =
+            first.saturating_add(ticks.checked_div(G::PICTURES_PER_SECOND.into()).unwrap_or(0));
         if !play_until(&mut replay, tick, &mut rules) {
             break;
         }

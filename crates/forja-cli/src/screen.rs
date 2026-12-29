@@ -6,7 +6,7 @@ use forja_platform::SurfaceHandle;
 use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
-use crate::pace::{PicturePace, budget};
+use crate::pace::{PicturePace, Rate};
 use crate::resolution::Resolution;
 use crate::times::{Clock, PictureTimes, Shown};
 
@@ -32,8 +32,7 @@ pub(crate) struct Picture {
     pub(crate) size: (u32, u32),
     /// When the devices were read for it.
     pub(crate) input_at: Duration,
-    /// Pictures that its screen shows in a second, if it is known.
-    pub(crate) screen_rate: Option<f64>,
+    pub(crate) rate: Rate,
 }
 
 #[derive(Default)]
@@ -64,7 +63,7 @@ impl Screen {
             loop {
                 let asked = clock.now();
                 let Some((art, picture, was_hidden)) = source.take(asked) else { break };
-                pace.begun(clock.now(), picture.screen_rate);
+                pace.begun(clock.now(), picture.rate);
                 if was_hidden {
                     times.stopped();
                 }
@@ -92,12 +91,13 @@ impl Screen {
                 if is_drawn {
                     if let Some(most) = most {
                         let time = ended.saturating_sub(begun);
-                        resolution.note(time, budget(picture.screen_rate), most);
+                        resolution.note(time, picture.rate.budget(), most);
                     }
                     let (tick, input_at) = (picture.frame.tick, picture.input_at);
                     times.note(&Shown {
                         tick,
                         input_at,
+                        apart: picture.rate.apart(),
                         drawn: Some((begun, ended)),
                         resolution: share,
                         given_at,
