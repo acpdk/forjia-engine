@@ -21,7 +21,7 @@ fn wall(lamps: Vec<PlacedLamp>) -> Frame {
 fn lamp(position: [f32; 3], color: [f32; 3], reach: f32) -> PlacedLamp {
     let (rotation, size) = ([0.0, 0.0, 0.0, 1.0], [0.0; 3]);
     let item = Item { id: 0, shape: Shape::Box, position, rotation, size, color: [1.0; 3] };
-    PlacedLamp { lamp: Lamp { color, reach, shadows: false }, item }
+    PlacedLamp { lamp: Lamp { color, reach, ..Lamp::default() }, item }
 }
 
 fn with_shadows(mut placed: PlacedLamp) -> PlacedLamp {

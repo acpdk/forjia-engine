@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::art::uneven_images;
 use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_inputs, read_promises, read_sounds};
+use crate::flat::lost_shadows;
 use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
@@ -297,10 +298,11 @@ fn check<G: Game>(
     let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
         "levels": levels.names().collect::<Vec<_>>() });
     let envelope = Envelope::success("No mistakes found", data);
-    let uneven = levels.scenes().flat_map(|(file, scene)| {
-        uneven_images(scene).into_iter().map(move |warning| format!("{file}: {warning}"))
+    let warnings = levels.scenes().flat_map(|(file, scene)| {
+        let warnings = uneven_images(scene).into_iter().chain(lost_shadows(scene));
+        warnings.map(move |warning| format!("{file}: {warning}"))
     });
-    Ok(uneven.fold(envelope, Envelope::with_warning))
+    Ok(warnings.fold(envelope, Envelope::with_warning))
 }
 
 fn play<G: Game>(
@@ -720,7 +722,7 @@ pub(crate) mod tests {
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         let on_card = &of["milliseconds_on_card"];
         assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 18, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 19, "{answer}");
     }
 
     #[test]

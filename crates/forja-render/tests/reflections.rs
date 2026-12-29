@@ -176,7 +176,7 @@ fn the_sky_does_not_light_a_closed_room() {
 fn light_takes_the_colour_of_a_wall_to_what_is_near_it() {
     // It lights the middle of the red wall alone, two metres away from it.
     let item = thing(Vec3::new(-3.0, 0.0, 0.0), Quat::IDENTITY, Vec3::splat(0.1), [1.0; 3]);
-    let lamp = Lamp { color: [9.0; 3], reach: 3.5, shadows: false };
+    let lamp = Lamp { color: [9.0; 3], reach: 3.5, ..Lamp::default() };
     let image =
         Renderer::new().unwrap().render(&closed(vec![PlacedLamp { lamp, item }]), SIDE, SIDE);
     let image = image.unwrap();

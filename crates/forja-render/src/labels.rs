@@ -23,6 +23,7 @@ const LAYOUT: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
 pub(crate) struct Labels {
     picture: LatePipeline,
     around: LatePipeline,
+    flat: LatePipeline,
     room: LatePipeline,
     pictures: wgpu::BindGroupLayout,
 }
@@ -78,6 +79,7 @@ impl Labels {
         Self {
             picture: late(Stage::Picture),
             around: late(Stage::Around),
+            flat: late(Stage::Flat),
             room: late(Stage::Room),
             pictures,
         }
@@ -150,6 +152,7 @@ impl Labels {
         pass.set_pipeline(match stage {
             Stage::Room => &self.room,
             Stage::Around => &self.around,
+            Stage::Flat => &self.flat,
             _ => &self.picture,
         });
         pass.set_bind_group(1, pictures, &[]);

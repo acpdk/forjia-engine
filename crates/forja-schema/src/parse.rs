@@ -250,9 +250,12 @@ mod tests {
         let mut scene = scene();
         scene["entities"][0]["lamp"] = json!({"color": [9, 4, 1], "reach": 8});
         assert!(parse_scene(&scene.to_string()).is_ok());
-        for (field, value, code) in
-            [("color", json!([-1, 0, 0]), "bad_light"), ("reach", json!(0), "bad_reach")]
-        {
+        for (field, value, code) in [
+            ("color", json!([-1, 0, 0]), "bad_light"),
+            ("reach", json!(0), "bad_reach"),
+            ("softness", json!(11), "bad_softness"),
+            ("softness", json!(0.3), "bad_softness"),
+        ] {
             let mut bad = scene.clone();
             bad["entities"][0]["lamp"][field] = value;
             let found = parse_scene(&bad.to_string()).unwrap_err();
@@ -261,6 +264,15 @@ mod tests {
                 (code, &*format!("entities[0].lamp.{field}"))
             );
         }
+        scene["entities"][0]["lamp"]["flat_shadows"] = json!(true);
+        scene["entities"][0]["lamp"]["softness"] = json!(0.3);
+        assert!(parse_scene(&scene.to_string()).is_ok());
+        scene["entities"][0]["blocks_light"] = json!(true);
+        let found = parse_scene(&scene.to_string()).unwrap_err();
+        assert_eq!(
+            (found[0].code, &*found[0].path),
+            ("nothing_blocks_light", "entities[0].blocks_light")
+        );
     }
 
     #[test]

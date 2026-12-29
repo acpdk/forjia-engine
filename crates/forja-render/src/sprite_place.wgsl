@@ -5,7 +5,8 @@ override HAS_TILES: bool = true;
 struct Sheet {
     cell: vec2u,
     columns: u32,
-    has_relief: u32,
+    // 0 when it receives no light, 1 with `relief`, and 2 when all of it looks at every light.
+    light: u32,
 }
 @group(1) @binding(0) var<uniform> sheet: Sheet;
 // For each tile of a map, 0 when it is empty, or 1 plus the place of its cell in `cells`.
@@ -24,6 +25,7 @@ struct Corner {
     @location(6) world: vec3f,
     // How much of it is seen, and its `MIX_` below.
     @location(7) @interpolate(flat) paint: vec2f,
+    @location(8) @interpolate(flat) blocks: vec2f,
 }
 
 struct Place {
@@ -35,6 +37,8 @@ struct Place {
     @location(4) cell: f32,
     @location(5) offset: vec2f,
     @location(6) flip: f32,
+    // Its number in `flat_shadows` or 0, and the metres that the light goes into it.
+    @location(7) blocks: vec2f,
     @location(8) paint: vec2f,
 }
 
@@ -53,6 +57,7 @@ fn corner_of(index: u32, place: Place) -> Corner {
     out.up = normalize(place.up);
     out.front = normalize(cross(place.across, place.up));
     out.paint = place.paint;
+    out.blocks = place.blocks;
     return out;
 }
 
@@ -91,10 +96,16 @@ fn spot_of(in: Corner) -> Spot {
     return Spot(place, at - vec2f(place), cell);
 }
 
-// The light on an image whose relief is `bump`. `contact` is how much of the light from all sides
-// reaches it.
-fn lit_by_relief(in: Corner, bump: vec3f, is_front: bool, contact: f32) -> vec3f {
+// The light on an image that receives it, whose relief is `bump` if it has one. `contact` is how much
+// of the light from all sides reaches it.
+fn light_on(in: Corner, bump: vec3f, is_front: bool, contact: f32) -> vec3f {
     let front = select(-in.front, in.front, is_front);
+    own_blocker = in.blocks;
+    if sheet.light == 2 {
+        return light_around(in.world, front) * contact
+            + view.sun_color.rgb * unshaded(sun_at(in.world, front, 1))
+            + even_lamps_on(in.clip, in.world, front);
+    }
     let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
     return light_around(in.world, normal) * contact + sun_on(in.world, normal)
         + lamps_on(in.clip, in.world, normal);

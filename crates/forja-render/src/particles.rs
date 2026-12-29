@@ -24,6 +24,7 @@ pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 /// each particle is depends only on the tick.
 pub(crate) struct Particles {
     pipeline: LatePipeline,
+    flat: LatePipeline,
     depths: wgpu::BindGroupLayout,
     images: Images,
     effects: BTreeMap<String, Effect>,
@@ -81,12 +82,13 @@ impl Particles {
             }],
         });
         let images = Images::new(device);
-        let pipeline = {
+        let late = |stage| {
             let layouts = [&views.layout, &depths, &images.layout].map(Clone::clone);
             let device = device.clone();
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts)))
+            LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts, stage)))
         };
-        Self { pipeline, depths, images, effects: BTreeMap::new() }
+        let (pipeline, flat) = (late(Stage::Around), late(Stage::Flat));
+        Self { pipeline, flat, depths, images, effects: BTreeMap::new() }
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
@@ -163,7 +165,7 @@ impl Particles {
     pub(crate) fn draw(
         &self,
         device: &wgpu::Device,
-        pass: &mut wgpu::RenderPass<'_>,
+        (pass, stage): (&mut wgpu::RenderPass<'_>, Stage),
         (prepared, some): (&Prepared, Range<u32>),
         depth: &wgpu::TextureView,
     ) {
@@ -176,7 +178,7 @@ impl Particles {
                     resource: wgpu::BindingResource::TextureView(depth),
                 }],
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(if stage == Stage::Flat { &self.flat } else { &self.pipeline });
             pass.set_bind_group(1, &depth, &[]);
             pass.set_vertex_buffer(0, prepared.places.slice(..));
             for (places, image) in &prepared.runs {
@@ -427,6 +429,7 @@ impl Random {
 fn create_pipeline(
     device: &wgpu::Device,
     layouts: &[wgpu::BindGroupLayout; 3],
+    stage: Stage,
 ) -> wgpu::RenderPipeline {
     let shader = Stage::compile(
         device,
@@ -438,14 +441,13 @@ fn create_pipeline(
         bind_group_layouts: &layouts.each_ref().map(Some),
         immediate_size: 0,
     });
-    let stage = Stage::Picture;
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("particles"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: None,
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: BYTES_PER_PARTICLE,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -464,7 +466,7 @@ fn create_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some(stage.entry_point()),
-            compilation_options: Default::default(),
+            compilation_options: stage.options(),
             targets: &stage.targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
         }),
         multiview_mask: None,

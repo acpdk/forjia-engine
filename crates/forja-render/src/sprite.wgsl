@@ -20,8 +20,8 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let color = textureLoad(image, pixel, 0);
     if color.a < 0.5 { discard; }
     let base = color.rgb * in.tint;
-    if sheet.has_relief == 0 { return Seen(vec4f(through_fog(base, in.world), 1), vec4f(0)); }
-    let light = lit_by_relief(in, bump_at(pixel), is_front, contact_at(in.clip));
+    if sheet.light == 0 { return Seen(vec4f(through_fog(base, in.world), 1), vec4f(0)); }
+    let light = light_on(in, bump_at(pixel), is_front, contact_at(in.clip));
     return seen_in_room(vec4f(through_fog(base * light, in.world), 1), base, in.world);
 }
 
@@ -42,7 +42,7 @@ fn fragment_painted(in: Corner, @builtin(front_facing) is_front: bool) -> @locat
     let color = textureLoad(image, pixel, 0);
     if color.a < 0.5 { discard; }
     var light = vec3f(1);
-    if sheet.has_relief != 0 { light = lit_by_relief(in, bump_at(pixel), is_front, 1); }
+    if sheet.light != 0 { light = light_on(in, bump_at(pixel), is_front, 1); }
     return painted(in, vec4f(color.rgb * in.tint * light, 1));
 }
 

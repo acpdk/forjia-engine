@@ -129,6 +129,10 @@ pub struct Body {
     /// colours mix. The rules may change it in every tick, for example to make it fade.
     #[serde(default, skip_serializing_if = "Paint::is_default")]
     pub paint: Paint,
+    /// Whether its sprite or map stops the light of the lamps with `flat_shadows`. The rules may
+    /// change it, such as for a door of glass.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks_light: bool,
     /// The particles that come out of it. To start them, give them the tick of the world.
     pub emitter: Option<Emitter>,
     /// Letters on it or above it.
@@ -524,6 +528,7 @@ impl Default for Body {
             sprite: None,
             map: None,
             paint: Paint::default(),
+            blocks_light: false,
             emitter: None,
             label: None,
             lamp: None,
@@ -572,6 +577,7 @@ impl From<&Entity> for Body {
             sprite: entity.sprite.clone(),
             map: entity.map.clone(),
             paint: entity.paint,
+            blocks_light: entity.blocks_light,
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
@@ -724,6 +730,7 @@ mod tests {
                 sprite: None,
                 map: None,
                 paint: Paint::default(),
+                blocks_light: false,
                 emitter: None,
                 label: None,
                 lamp: None,

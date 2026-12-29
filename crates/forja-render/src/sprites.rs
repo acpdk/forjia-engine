@@ -2,14 +2,15 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use forja_schema::{Blend, Paint, Sheet, TileMap};
+use forja_schema::{Paint, Sheet, TileMap};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::flat_shadows::number_of_map;
 use crate::frame::to_bytes;
 use crate::grid::Grid;
 use crate::order::Turn;
-use crate::paints::{Mix, paint_numbers};
+use crate::paints::{Mix, casts_shadow, paint_numbers};
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::sprite_drawers::{AllDrawers, Kind};
@@ -18,13 +19,11 @@ use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;
-pub(crate) const NUMBERS: usize = 18;
+pub(crate) const NUMBERS: usize = 20;
 /// The cell of a map, whose tiles say their own.
 const EACH_TILE: f32 = -1.0;
 /// Places of `cells` in the shader, one for each animation of a sheet.
 const CELLS: usize = forja_schema::MAX_ANIMATIONS;
-/// What is less opaque than this casts no shadow, like a pixel.
-const CASTS: f32 = 0.5;
 
 /// Draws the sprites and tile maps that were loaded before.
 pub(crate) struct Sprites {
@@ -149,11 +148,13 @@ impl Sprites {
         grid: Option<&Grid>,
         past: Option<&Past>,
     ) -> Prepared<'a> {
-        let sprites = frame.sprites.iter().filter_map(|placed| {
+        let sprites = (1_u32..).zip(&frame.sprites).filter_map(|(number, placed)| {
             let (sheet, cell) = self.cell_of(placed, frame.tick)?;
-            let PlacedSprite { sprite, item, paint } = placed;
+            let PlacedSprite { sprite, item, paint, blocks_light } = placed;
             let cell = sheet.number_of(cell) as f32;
-            let place = Place::new(item, grid, cell, sprite.flipped, paint);
+            // Its own edges leave all of it in the light.
+            let blocks = if *blocks_light { [number as f32, f32::MAX] } else { [0.0; 2] };
+            let place = Place::new(item, grid, cell, sprite.flipped, blocks, paint);
             let mark = mark_of(&sprite.sheet);
             let placed = Placed { sheet, tiles: None, place, item, paint: *paint, mark };
             Some((sprite.sheet.as_str(), placed))
@@ -167,8 +168,8 @@ impl Sprites {
                 painted.push(placed);
             }
         }
-        let maps =
-            frame.maps.iter().filter_map(|it| self.place_map(device, it, (frame.tick, grid)));
+        let maps = frame.maps.iter().enumerate();
+        let maps = maps.filter_map(|(index, _)| self.place_map(device, (frame, index), grid));
         let (maps, painted_maps): (Vec<_>, Vec<_>) = maps.partition(Placed::is_solid);
         // Maps are usually behind, so at the same distance they go first.
         let turn = |it: Placed<'a>| (Turn::new(frame, it.item.position.into(), it.paint.layer), it);
@@ -202,7 +203,7 @@ impl Sprites {
                 batch: placed.batch(places),
                 is_smooth: placed.sheet.sheet.smooth,
                 mix: Mix::of(placed.paint.blend),
-                has_shadow: placed.paint.blend == Blend::Over && placed.paint.opacity >= CASTS,
+                has_shadow: casts_shadow(&placed.paint),
             }
         });
         let painted = painted.collect();
@@ -217,16 +218,23 @@ impl Sprites {
     fn place_map<'a>(
         &'a self,
         device: &wgpu::Device,
-        PlacedMap { map: name, item, paint }: &'a PlacedMap,
-        (tick, grid): (u64, Option<&Grid>),
+        (frame, index): (&'a Frame, usize),
+        grid: Option<&Grid>,
     ) -> Option<Placed<'a>> {
+        let PlacedMap { map: name, item, paint, blocks_light } = frame.maps.get(index)?;
         let map = self.maps.get(name)?;
         let sheet = self.sheets.get(&map.sheet)?;
-        let cell = |it: &forja_schema::Animation| it.cell_after(tick).unwrap_or_default();
+        let cell = |it: &forja_schema::Animation| it.cell_after(frame.tick).unwrap_or_default();
         let animations = sheet.sheet.animations.values();
         let cells: Vec<u32> = animations.map(|it| sheet.number_of(cell(it))).collect();
         let tiles = Some(bind_tiles(device, &self.tiles, &map.tiles, &cells));
-        let place = Place::new(item, grid, EACH_TILE, false, paint);
+        // The light goes a tile into the ground.
+        let [width, height, _] = item.size;
+        let (columns, rows) = (map.tiles.texture().width(), map.tiles.texture().height());
+        let deep = (width / columns as f32).min(height / rows as f32);
+        let number = number_of_map(frame, index) as f32;
+        let blocks = if *blocks_light { [number, deep] } else { [0.0; 2] };
+        let place = Place::new(item, grid, EACH_TILE, false, blocks, paint);
         Some(Placed { sheet, tiles, place, item, paint: *paint, mark: mark_of((name, cells)) })
     }
 
@@ -366,7 +374,16 @@ fn put_nearest_first(frame: &Frame, group: &mut [Placed<'_>]) {
 struct Place([f32; NUMBERS]);
 
 impl Place {
-    fn new(item: &Item, grid: Option<&Grid>, cell: f32, is_flipped: bool, paint: &Paint) -> Self {
+    /// `blocks` has the number that it has in the flat shadows, and how many metres the light goes
+    /// into it.
+    fn new(
+        item: &Item,
+        grid: Option<&Grid>,
+        cell: f32,
+        is_flipped: bool,
+        [number, deep]: [f32; 2],
+        paint: &Paint,
+    ) -> Self {
         let turn = Quat::from_array(item.rotation);
         let [width, height, _] = item.size;
         let [x, y, z] = item.position;
@@ -378,7 +395,7 @@ impl Place {
         let [opacity, mix] = paint_numbers(paint);
         Self([
             x, y, z, right_x, right_y, right_z, up_x, up_y, up_z, red, green, blue, cell, offset.x,
-            offset.y, flip, opacity, mix,
+            offset.y, flip, number, deep, opacity, mix,
         ])
     }
 }

@@ -251,6 +251,11 @@ pub struct Entity {
     /// is seen and how their colours mix.
     #[serde(default, skip_serializing_if = "Paint::is_default")]
     pub paint: Paint,
+    /// Whether what is opaque of its `sprite` or `map` stops the light of the lamps with
+    /// `flat_shadows`, across x and y and whatever the z of each thing. Leave it out for
+    /// backgrounds and for what only decorates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks_light: bool,
     /// Particles that come out of its box. Its model, sprite or map is drawn too, but not its
     /// shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -456,6 +461,14 @@ impl Entity {
             }
         }
         check_values(&format!("{path}.values"), &self.values, found);
+        if self.blocks_light && self.sprite.is_none() && self.map.is_none() {
+            found.push(Diagnostic::new(
+                "nothing_blocks_light",
+                format!("{path}.blocks_light"),
+                "this entity has no `sprite` and no `map`, and only they block light like this",
+                "Remove it: a shape or a model already stops the light of a lamp with `shadows`.",
+            ));
+        }
         check_coordinates(&format!("{path}.position"), &self.position, found);
         check_color(&format!("{path}.color"), self.color, found);
         if let Some(lamp) = &self.lamp {

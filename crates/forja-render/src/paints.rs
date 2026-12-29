@@ -18,6 +18,11 @@ pub(crate) fn paint_numbers(paint: &Paint) -> [f32; 2] {
     [paint.opacity, mix]
 }
 
+/// Whether what has this paint casts shadows, like a pixel that is as opaque.
+pub(crate) fn casts_shadow(paint: &Paint) -> bool {
+    paint.blend == Blend::Over && paint.opacity >= 0.5
+}
+
 /// What the graphics card does with what a shader gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mix {
@@ -62,6 +67,7 @@ impl Mix {
 pub(crate) struct Painters {
     picture: [LatePipeline; 3],
     around: [LatePipeline; 3],
+    flat: [LatePipeline; 3],
 }
 
 impl Painters {
@@ -72,12 +78,15 @@ impl Painters {
     {
         let all =
             |stage| [Mix::Over, Mix::Multiply, Mix::Screen].map(|mix| create(stage, mix.state()));
-        Self { picture: all(Stage::Picture), around: all(Stage::Around) }
+        Self { picture: all(Stage::Picture), around: all(Stage::Around), flat: all(Stage::Flat) }
     }
 
     pub(crate) fn get(&self, stage: Stage, mix: Mix) -> &LatePipeline {
-        let [over, multiply, screen] =
-            if stage == Stage::Around { &self.around } else { &self.picture };
+        let [over, multiply, screen] = match stage {
+            Stage::Around => &self.around,
+            Stage::Flat => &self.flat,
+            _ => &self.picture,
+        };
         match mix {
             Mix::Over => over,
             Mix::Multiply => multiply,

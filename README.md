@@ -505,7 +505,8 @@ shows its middle.
   behind. Give a different z to things that cross: the nearest to the camera wins. For soft edges and
   layers, see [drawings in high resolution](#drawings-in-high-resolution).
 - `palette` limits the whole picture to those colours. Without it any colour is possible.
-- `relief` is a normal map: with it the sheet receives the light of the `sun`.
+- `relief` is a normal map: with it the sheet receives the light of the `sun` and the lamps. `"lit": true`
+  receives it without one, evenly.
 - Positions stay exact in the rules. With an orthographic camera, the camera, sprites and maps are only
   moved to a whole pixel when they are drawn, so nothing shakes.
 - Rules change what is seen with `body.sprite`: `sprite.play("walk", world.tick())` starts an animation
@@ -541,10 +542,47 @@ is behind. Both also work in pixel art, for example for a soft light, and nothin
 - `opacity` goes from 0 to 1. `blend` is `over`, `add` for fire and light, `multiply` for shadows and stains,
   or `screen` for mist. Particles have their own in their effect.
 - Rules change them with `body.paint`, for example `body.paint.opacity -= 0.01` to fade.
+- For shadows, see [shadows in a flat level](#shadows-in-a-flat-level).
 - What hides things as a whole costs less than what is mixed with what is behind: use `smooth`, `opacity` and
   other layers where they are seen.
 - An image casts a shadow when it hides at least half of the light: with `blend` `over` and an `opacity` from 0.5.
 - Limits: a smooth sheet shows up to 256 different cells.
+
+## Shadows in a flat level
+
+In a level of sprites and tile maps, the light of a `lamp` with `flat_shadows` stops at the entities with
+`blocks_light`: walls, ground, characters. The shadow has the shape of the drawing, in pixel art and in high
+resolution.
+
+```json
+"sheets": {"cave": {"image": "art/cave.png", "lit": true, "cell": [16, 16],
+                    "animations": {"back": {"cells": [0]}, "rock": {"cells": [1]}}}},
+"sun": {"direction": [0, 1, 1], "color": [0, 0, 0], "ambient": [0.15, 0.17, 0.25]},
+"entities": [
+  {"id": "wall", "position": [4, 0, 0], "size": [8, 9, 0.1], "color": [1, 1, 1], "map": "wall", "blocks_light": true},
+  {"id": "torch", "position": [0, 1, 0.3], "size": [0.2, 0.2, 0.2], "color": [1, 1, 1],
+   "lamp": {"color": [6, 3.5, 1.5], "reach": 12, "flat_shadows": true}}
+]
+```
+
+- `"lit": true` makes a sheet receive the light of the sun and the lamps evenly. Use it, or a `relief`, for all
+  that must be dark in the shadows. A sheet without them keeps its colours. In the dark a lit sheet is black, so give
+  the `sun` some `ambient`.
+- Only x and y count: a background is in the shadow of a wall whatever the z of each. Leave `blocks_light`
+  out for backgrounds and for what only decorates.
+- Only pixels at least half opaque stop the light. What has an `opacity` below 0.5, or a `blend` that is not
+  `over`, stops none.
+- What casts a shadow is lit itself: a sprite whole, and a map up to one tile into the ground. A lamp inside
+  something, such as the torch in a hand, lights out of it.
+- `"softness": 0.3` in the lamp is its width in metres, and makes the edge of a shadow softer the farther it is
+  from what casts it. Without it the edges are sharp, as pixel art wants. On a computer without a graphics card
+  soft edges cost much more than sharp ones.
+- `check` warns when nothing blocks the light, no lamp asks for it or no sheet receives it.
+- Rules change `body.blocks_light`, for a door that opens, and `body.lamp`.
+- `shadows` is another thing: it is for 3D levels, and costs more. Shapes and models receive these shadows but cast
+  none. Water, smoke, fog and reflections do not receive them, and a `look` with `bounced_light` has none.
+- A game without `flat_shadows` spends nothing on them. The first picture with one prepares them, so put it in the scene
+  from the start and not in a rule later.
 
 ## Controls
 

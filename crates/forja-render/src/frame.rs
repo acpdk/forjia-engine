@@ -69,6 +69,8 @@ pub struct PlacedSprite {
     pub item: Item,
     /// How it goes over what is behind.
     pub paint: Paint,
+    /// Whether it stops the light of the lamps with `flat_shadows`.
+    pub blocks_light: bool,
 }
 
 /// A tile map to draw, as wide and high as an item.
@@ -80,6 +82,8 @@ pub struct PlacedMap {
     pub item: Item,
     /// How it goes over what is behind.
     pub paint: Paint,
+    /// Whether its tiles stop the light of the lamps with `flat_shadows`.
+    pub blocks_light: bool,
 }
 
 /// Water that fills an item up to its top.

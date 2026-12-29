@@ -20,9 +20,9 @@ fn fragment_painted(in: Corner, @builtin(front_facing) is_front: bool) -> @locat
     let image = textureSampleGrad(images, smoothing, spot.within, spot.cell, across, down);
     if image.a == 0 { discard; }
     var light = vec3f(1);
-    if sheet.has_relief != 0 {
+    if sheet.light != 0 {
         let bump = textureSampleGrad(reliefs, smoothing, spot.within, spot.cell, across, down);
-        light = lit_by_relief(in, bump.xyz * 2 - 1, is_front, 1);
+        light = light_on(in, bump.xyz * 2 - 1, is_front, 1);
     }
     return painted(in, vec4f(image.rgb * in.tint * light, image.a));
 }

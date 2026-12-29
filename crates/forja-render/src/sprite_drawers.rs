@@ -71,6 +71,7 @@ impl AllDrawers {
         let all = [
             Stage::Picture,
             Stage::Around,
+            Stage::Flat,
             Stage::Room,
             Stage::Depth,
             Stage::Shadows,
@@ -158,7 +159,7 @@ fn create_pipeline(
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![
                     0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
-                    5 => Float32x2, 6 => Float32, 8 => Float32x2
+                    5 => Float32x2, 6 => Float32, 7 => Float32x2, 8 => Float32x2
                 ],
             }),
             (stage == Stage::Moved).then_some(Moves::LAYOUT),
