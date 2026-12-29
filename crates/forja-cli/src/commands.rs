@@ -13,7 +13,7 @@ use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
 use crate::promises::Watch;
-use crate::report::{describe, status_name, unwritable_state, with_warnings};
+use crate::report::{describe, describe_effects, status_name, unwritable_state, with_warnings};
 use crate::save::{SaveOptions, SavedGame};
 
 #[cfg(target_arch = "wasm32")]
@@ -383,11 +383,14 @@ fn capture<G: Game>(
     let frame = frame_of::<G>(replay.world());
     let image = renderer.render_with(&frame, &marks, width, height).map_err(render_failure)?;
     write_png(out, &image)?;
+    let shown = renderer.count_particles(&frame, width, height);
+    let (effects, unknown) = describe_effects(replay.world(), &shown);
     let data = json!({
         "file": out.display().to_string(), "tick": reached, "width": width, "height": height,
-        "adapter": renderer.adapter_name(),
+        "adapter": renderer.adapter_name(), "effects": effects,
     });
     let envelope = Envelope::success(format!("Saved the picture of tick {reached}"), data);
+    let envelope = unknown.into_iter().fold(envelope, Envelope::with_warning);
     Ok(warn_of_early_end(envelope, reached, tick))
 }
 
@@ -528,6 +531,26 @@ pub(crate) mod tests {
         fn status(&self, _: &World<()>) -> Status {
             Status::Playing
         }
+    }
+
+    #[test]
+    fn capture_says_how_many_particles_each_entity_shows() {
+        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 4}},
+            "ready_effects": ["fire"],
+            "entities": [{"id": "hero", "position": [0, 0, 0], "size": [1, 1, 1], "color": [1, 1, 1],
+                          "emitter": {"effect": "fire"}}]}"#;
+        let options = ["capture", "--width", "32", "--height", "32", "--tick", "0"];
+        let answer = answer(&Jumper, scene, &[], &options);
+        let effect = &answer.json["data"]["effects"][0];
+        assert_eq!((&effect["entity"], &effect["effect"]), (&json!("hero"), &json!("fire")));
+        assert!(effect["particles"].as_u64() > Some(20), "{}", answer.json);
+        assert!(
+            effect["covers"].as_f64().is_some_and(|it| it > 0.1 && it < 1.0),
+            "{}",
+            answer.json
+        );
     }
 
     #[test]

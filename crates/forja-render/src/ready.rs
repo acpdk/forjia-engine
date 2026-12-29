@@ -16,8 +16,8 @@ pub(crate) struct Layer {
 /// What a name shows.
 pub(crate) struct Known {
     layers: Vec<Layer>,
-    /// Whether the layers are those of a box of a metre, and grow with the box.
-    grows: bool,
+    /// Whether it is one of the engine: its layers are those of a box of a metre, and grow with the box.
+    pub(crate) grows: bool,
 }
 
 /// Smallest and largest box that they grow for, in metres.
@@ -95,10 +95,10 @@ const PLAIN: Effect = Effect {
 /// ends pink in the picture, because the tone curve takes what is bright to white.
 const FLAMES: Effect = Effect {
     spread: 8.0,
-    color: [[3.3, 2.5, 0.5], [1.1, 0.28, 0.015]],
+    color: [[3.0, 2.45, 0.5], [1.0, 0.33, 0.015]],
     opacity: [0.9; 2],
     made_of: Matter::Flames,
-    wind: 1.0,
+    wind: 0.5,
     ..PLAIN
 };
 
@@ -254,7 +254,7 @@ fn layers_of(ready: ReadyEffect) -> Vec<Layer> {
                     drag: 4.0,
                     swirl: 0.15,
                     size: [0.3, 0.85],
-                    color: [[8.0, 5.2, 1.5], [0.05, 0.047, 0.045]],
+                    color: [[8.5, 5.0, 1.4], [0.05, 0.047, 0.045]],
                     made_of: Matter::Blast,
                     ..CLOUD
                 })

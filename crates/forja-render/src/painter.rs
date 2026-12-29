@@ -43,6 +43,8 @@ use crate::world::{Around, World};
 use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Lowest picture where large particles may have a quarter of the pixels. In a lower one that is too few.
+const COARSE_FROM: u32 = 64;
 /// `screen.rs` also reads the bytes of a picture as they are.
 const PICTURE_VIEWS: [wgpu::TextureFormat; 1] = [wgpu::TextureFormat::Rgba8Unorm];
 
@@ -275,7 +277,7 @@ impl Painter {
         self.steady.forget();
         let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
-        self.particles.load(&self.device, &self.queue, art);
+        self.particles.load(&self.device, &self.queue, (art, &self.views));
         self.letters.load(&art.fonts);
         if !art.fonts.is_empty() {
             self.labels.get_ready();
@@ -324,6 +326,10 @@ impl Painter {
             self.steady.forget();
         }
         result
+    }
+
+    pub(crate) fn count_particles(&self, frame: &Frame, aspect: f32) -> Vec<Option<(usize, f32)>> {
+        self.particles.count(frame, aspect)
     }
 
     /// Refuses a picture that would take too long.
@@ -458,7 +464,11 @@ impl Painter {
                 frame,
                 (&camera, grid.as_ref(), self.small_size.is_some()),
             ),
-            particles: self.particles.prepare(&self.device, frame),
+            particles: self.particles.prepare(
+                &self.device,
+                frame,
+                (self.small_size.is_none() && height >= COARSE_FROM).then_some((matrix, aspect)),
+            ),
             smoke: self.smoke.prepare(&self.device, &self.queue, frame),
         };
         self.find_still(frame, &mut things);
@@ -635,6 +645,7 @@ impl Painter {
             || !things.particles.is_empty()
             || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
+        let mut coarse = None;
         let mut pass =
             self.draw_lit(encoder, frame, things, targets, lit, (keeps_depth, Some(from)));
         if goes_on {
@@ -660,18 +671,37 @@ impl Painter {
                 ink.draw(&self.device, encoder, &views.picture, (&depth, light));
                 self.end_stage(encoder, "drawn lines");
             }
+            let whole = (&depth, eye_size);
+            coarse = self.particles.draw_coarse(
+                &self.device,
+                encoder,
+                &views.picture,
+                &things.particles,
+                whole,
+            );
             pass = begin_again(encoder, light, &depth);
             pass.set_bind_group(0, &views.picture, &[]);
         }
         let stage = Stage::of_picture(frame);
         let (labels, particles) = (&things.labels, &things.particles);
         let [far_labels, near_labels] = labels.around_smoke();
-        let [far_particles, near_particles] = particles.around_smoke();
         self.labels.draw(&mut pass, stage, (labels, far_labels));
-        self.particles.draw(&self.device, &mut pass, (particles, far_particles), &depth);
+        self.particles.draw_side(
+            &self.device,
+            &mut pass,
+            (particles, false),
+            &depth,
+            coarse.as_ref(),
+        );
         self.smoke.draw(&self.device, &mut pass, &things.smoke, &depth);
         self.labels.draw(&mut pass, stage, (labels, near_labels));
-        self.particles.draw(&self.device, &mut pass, (particles, near_particles), &depth);
+        self.particles.draw_side(
+            &self.device,
+            &mut pass,
+            (particles, true),
+            &depth,
+            coarse.as_ref(),
+        );
         drop(pass);
         // Without what goes over the others, the same pass draws both.
         self.end_stage(encoder, if goes_on { "smoke, particles and labels" } else { "things" });

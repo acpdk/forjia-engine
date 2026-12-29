@@ -4,7 +4,8 @@
 use forja_assets::Texture;
 use forja_render::{Art, Frame, Item, PlacedEffect, PlacedLamp, RenderError, Renderer, SheetArt};
 use forja_schema::{
-    Animation, Camera, Effect, EffectImage, Emitter, Fog, Lamp, Projection, Shape, Sheet, Sun,
+    Animation, Camera, Effect, EffectImage, Emitter, Fog, Lamp, Look, Matter, Pixels, Projection,
+    ReadyEffect, Shape, Sheet, Sun,
 };
 
 const SIDE: u32 = 64;
@@ -44,6 +45,8 @@ fn puff(color: [f32; 3], adds_light: bool) -> Effect {
         trail: false,
         image: None,
         spin: [0.0; 2],
+        made_of: Matter::Puffs,
+        wind: 0.0,
     }
 }
 
@@ -240,4 +243,80 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
     let mixed = picture(&[("plain", -1.0), ("image", 0.0), ("plain", -2.0)], 99);
     assert_eq!(mixed[0], [0, 255, 0]);
     assert!(mixed[1][0] > 220 && mixed[1][0] == mixed[1][2], "{mixed:?}");
+}
+
+/// Every pixel of a picture of `frame`, twice as wide and high.
+fn large(art: &Art, frame: &Frame) -> Vec<[u8; 3]> {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(art).unwrap();
+    let image = renderer.render(frame, SIDE * 2, SIDE * 2).unwrap();
+    image.rgba.chunks(4).map(|it| [it[0], it[1], it[2]]).collect()
+}
+
+#[test]
+fn a_ready_fire_is_yellow_and_orange_by_day_and_by_night() {
+    let art = Art { ready_effects: [ReadyEffect::Fire].into(), ..Art::default() };
+    for (background, tick) in [([0.0; 3], 300), ([0.0; 3], 333), ([0.6, 0.7, 0.8], 300)] {
+        let mut frame = Frame { background, tick, ..frame(&[("fire", 0.0)]) };
+        frame.effects[0].item.position = [0.0, -1.0, 0.0];
+        frame.effects[0].item.size = [1.0, 0.1, 1.0];
+        frame.look = Some(Look::default());
+        // Without smoke or sky, all that is bright and warm is a flame.
+        let pixels = large(&art, &frame);
+        let flames: Vec<_> = pixels.iter().filter(|[r, _, b]| *r > 235 && r - b > 60).collect();
+        assert!(flames.len() > 300, "{}", flames.len());
+        // Pink has as much blue as green, or nearly.
+        let pink = flames.iter().filter(|[_, g, b]| g.saturating_sub(*b) < 30).count();
+        assert!(pink * 50 < flames.len(), "{pink} of {} at {tick}", flames.len());
+        assert!(pixels == large(&art, &frame), "the same tick shows the same");
+    }
+}
+
+#[test]
+fn ready_effects_that_happen_once_end() {
+    let art = Art { ready_effects: ReadyEffect::ALL.into(), ..Art::default() };
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    let alive = |name, tick| {
+        let mut frame = Frame { tick, ..frame(&[(name, 0.0)]) };
+        frame.effects[0].item.size = [1.0; 3];
+        renderer.count_particles(&frame, SIDE, SIDE)[0].unwrap()
+    };
+    for ready in ReadyEffect::ALL {
+        let ((many, covers), (late, _)) = (alive(ready.name(), 30), alive(ready.name(), 1_000));
+        assert!(many > 20 && covers > 0.001 && covers < 1.0, "{ready:?} {many} {covers}");
+        let goes_on = matches!(ready, ReadyEffect::Fire | ReadyEffect::Smoke);
+        assert_eq!(late > 0, goes_on, "{ready:?}");
+    }
+    assert_eq!(renderer.count_particles(&frame(&[("rain", 0.0)]), SIDE, SIDE), [None]);
+}
+
+#[test]
+fn large_particles_look_the_same_with_fewer_pixels() {
+    let cloud =
+        Effect { ragged: 1.0, size: [3.0; 2], opacity: [0.4; 2], ..puff([0.9, 0.3, 0.1], false) };
+    let effects = [("a".to_string(), cloud)].into();
+    let mut art = Art { effects, ..Art::default() };
+    let places: Vec<_> = (0..24).map(|it| ("a", it as f32 / 24.0)).collect();
+    let mut frame = frame(&places);
+    for (seed, placed) in (0..).zip(&mut frame.effects) {
+        placed.seed = seed;
+    }
+    // It covers half of them, so that its edge is seen through them.
+    frame.items = vec![Item {
+        size: [4.0, 9.0, 0.1],
+        position: [2.0, 0.0, 0.5],
+        color: [0.0; 3],
+        ..item(0.0)
+    }];
+    let fewer = large(&art, &frame);
+    // Pixel art keeps every pixel.
+    art.pixels = Some(Pixels { width: SIDE * 2, height: SIDE * 2, palette: Vec::new() });
+    let all = large(&art, &frame);
+    let differ = |(a, b): (&[u8; 3], &[u8; 3])| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+    let mut changes: Vec<u8> = fewer.iter().zip(&all).filter_map(differ).collect();
+    changes.sort_unstable();
+    let [middle, most] = [changes.len() / 2, changes.len() * 98 / 100].map(|it| changes[it]);
+    assert!(changes[changes.len() - 1] > 0, "it does not use fewer pixels");
+    assert!(middle <= 3 && most <= 16, "{middle} {most}");
 }

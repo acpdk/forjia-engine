@@ -241,7 +241,7 @@ mod tests {
         // FNV-1a. Another number means that every game with flames looks different.
         let mix = |sum: u64, it: &u8| (sum ^ u64::from(*it)).wrapping_mul(0x0100_0000_01b3);
         let sum = pictures().iter().flatten().fold(0xcbf2_9ce4_8422_2325, mix);
-        assert_eq!(sum, 0);
+        assert_eq!(sum, 4_762_577_277_065_366_249);
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod ball_for_tests;
 mod broken;
 mod cloths;
 mod clusters;
+mod coarse;
 mod contact;
 mod cull;
 mod detail;

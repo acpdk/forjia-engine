@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedEffect, PlacedLamp, PlacedModel, Renderer};
-use forja_schema::{Camera, Effect, Emitter, Lamp, Projection, Shape, Sky, Sun};
+use forja_schema::{Camera, Effect, Emitter, Lamp, Matter, Projection, Shape, Sky, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 100;
@@ -50,6 +50,8 @@ fn mirror() -> Renderer {
         trail: false,
         image: None,
         spin: [0.0; 2],
+        made_of: Matter::Puffs,
+        wind: 0.0,
     };
     let effects = [("spot".to_string(), spot)].into();
     renderer.load(&Art { models, effects, ..Art::default() }).unwrap();

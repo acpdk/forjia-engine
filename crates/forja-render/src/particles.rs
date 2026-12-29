@@ -1,14 +1,17 @@
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 use std::hash::{DefaultHasher, Hash};
 use std::ops::Range;
 
-use forja_schema::{Effect, Matter, Wind};
-use glam::{Quat, Vec3};
+use forja_assets::in_parallel;
+use forja_schema::{Effect, Matter, NEAR_METRES, Wind};
+use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::coarse::Coarse;
 use crate::flames;
-use crate::frame::{item_bytes, to_bytes};
+use crate::frame::{item_bytes, to_bytes, view_projection};
 use crate::images::{Image, Images};
 use crate::ready::{Known, Layer, known};
 use crate::shade::{Puff, shares_of_light};
@@ -25,10 +28,28 @@ const CLIMBS: f32 = 2.2;
 /// Most particles of one picture.
 pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 
+/// Particles that a core of the processor computes at a time.
+const BATCH: u32 = 2048;
+/// The number that sorts the particles has their place in its lowest bits, then how near they are, then
+/// whether they are small in a picture with [`Coarse`], and in the highest bit whether they are before
+/// all the smoke that fills rooms.
+const PLACE_BITS: u32 = 30;
+const PLACES: u64 = (1 << PLACE_BITS) - 1;
+const SMALL: u64 = 1 << 62;
+const CLEAR: u64 = 1 << 63;
+/// When all the large particles together cover the picture more times than this, the large ones are drawn with
+/// a quarter of the pixels. It depends on the picture and never on the device.
+const HEAVY: f32 = 6.0;
+/// The share of the height of the picture under which a particle is small, and keeps every pixel.
+const SMALL_SHARE: f32 = 0.03;
+/// The same for those that count in [`HEAVY`]: with smaller ones, fewer pixels would be seen.
+const LARGE_SHARE: f32 = 0.12;
+
 /// Draws the effects that were loaded before. Nothing is kept from one picture to the next: where
 /// each particle is depends only on the tick.
 pub(crate) struct Particles {
     pipeline: LatePipeline,
+    coarse: OnceCell<Coarse>,
     depths: wgpu::BindGroupLayout,
     images: Images,
     effects: BTreeMap<String, Known>,
@@ -38,16 +59,19 @@ pub(crate) struct Particles {
 pub(crate) struct Prepared {
     places: wgpu::Buffer,
     count: u32,
-    /// How many of them, the first, are drawn before the smoke that fills rooms.
-    behind: u32,
+    /// Those drawn before the smoke that fills rooms and those after it: the large ones and the small
+    /// ones. All are large if they are not `heavy`.
+    sides: [[Range<u32>; 2]; 2],
+    /// Whether the large ones are drawn with a quarter of the pixels.
+    heavy: bool,
     /// Those that follow one another with the same image, or without any.
     runs: Vec<(Range<u32>, wgpu::BindGroup)>,
     /// The ball around the particles of each effect, and a number that changes with them.
     effects: Vec<(Ball, u64)>,
 }
 
-/// A particle, whether it is before all the smoke that fills rooms, how far it is, and its image.
-type Drawn<'a> = ((bool, f32), Particle, Option<&'a Image>);
+/// What [`Particles::draw_coarse`] drew before the smoke that fills rooms and after it.
+pub(crate) struct Drawn([Option<wgpu::BindGroup>; 2]);
 
 /// One particle, in the order of the shader's vertex attributes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,13 +119,19 @@ impl Particles {
             let device = device.clone();
             LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts)))
         };
-        Self { pipeline, depths, images, effects: BTreeMap::new() }
+        Self { pipeline, coarse: OnceCell::new(), depths, images, effects: BTreeMap::new() }
     }
 
-    pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
+    pub(crate) fn load(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        (art, views): (&Art, &Views),
+    ) {
         if !art.effects.is_empty() || !art.ready_effects.is_empty() {
             // Now and not with the first one, which may come in the middle of a game.
             LatePipeline::force(&self.pipeline);
+            self.coarse.get_or_init(|| Coarse::new(device, views));
         }
         self.effects = known(&art.effects, &art.ready_effects);
         self.images.load(device, queue, art);
@@ -118,66 +148,179 @@ impl Particles {
     }
 
     /// From far to near, because each one is mixed with what is behind.
-    pub(crate) fn prepare(&self, device: &wgpu::Device, frame: &Frame) -> Prepared {
-        let mut particles: Vec<Drawn<'_>> = Vec::new();
+    /// With `sight`, that of the picture from the scene and its width over its height, those that cover
+    /// much of it may be drawn with a quarter of the pixels.
+    pub(crate) fn prepare(
+        &self,
+        device: &wgpu::Device,
+        frame: &Frame,
+        sight: Option<(Mat4, f32)>,
+    ) -> Prepared {
+        let shown = self.shown(&frame.effects, frame);
+        let batches: Vec<(&Shown<'_>, Range<u32>)> = shown
+            .iter()
+            .flat_map(|it| {
+                let count = it.layer.effect.count;
+                let starts = (0..count).step_by(BATCH as usize);
+                starts.map(move |first| (it, first..first.saturating_add(BATCH).min(count)))
+            })
+            .collect();
+        let born = in_parallel(&batches, |(it, some)| it.born(frame, some.clone(), sight));
+        let covered: f32 = born.iter().map(|(_, covered)| covered).sum();
+        let heavy = covered > HEAVY;
+        let mut born = born.into_iter();
+        let mut particles: Vec<Particle> = Vec::new();
+        let mut order: Vec<u64> = Vec::new();
         let mut effects = Vec::new();
-        for placed in &frame.effects {
-            let Some(known) = self.effects.get(&placed.emitter.effect) else { continue };
-            let ticks = frame.tick.checked_sub(placed.emitter.start);
-            let Some(ticks) = ticks else { continue };
-            let since = ticks as f64 * f64::from(frame.tick_seconds);
-            let [width, _, depth] = placed.item.size;
-            for (number, layer) in (0..).zip(known.layers(width.max(depth))) {
-                let seconds = since - f64::from(layer.wait);
-                let moment = Moment { seconds, tick: frame.tick, tick_seconds: frame.tick_seconds };
-                let effect = &layer.effect;
-                let placed = Placed::new(placed, &layer, number, frame.wind.as_ref());
-                let mut born: Vec<Particle> = (0..effect.count)
-                    .filter_map(|index| particle(effect, &placed, index, moment))
-                    .collect();
-                if effect.lit {
-                    shade(&mut born, frame);
-                }
-                let bytes = item_bytes(&placed.item);
-                let name = &placed.effect.emitter.effect;
-                let mark = mark_of((name, number, placed.seed, bytes, seconds.to_bits()));
-                effects.extend(ball_around(&born).map(|ball| (ball, mark)));
-                let image = self.images.of(effect);
-                if let Some(image) = image.filter(|_| effect.made_of != Matter::Flames) {
-                    for particle in &mut born {
-                        particle.cells = image.cells_at(particle.look[1]);
-                    }
-                }
-                let away = |it: &Particle| frame.distance(it.centre.to_array());
-                let is_clear = |it: &Particle| !may_hide(frame, it.centre);
-                particles.extend(born.iter().map(|it| ((is_clear(it), away(it)), *it, image)));
+        // The place in `particles` after the last one of each layer, and its image.
+        let mut ends: Vec<(usize, Option<&Image>)> = Vec::new();
+        for it in &shown {
+            let effect = &it.layer.effect;
+            let start = particles.len();
+            for (batch, _) in born.by_ref().take(effect.count.div_ceil(BATCH) as usize) {
+                let first = particles.len();
+                let places = (first as u64..).zip(&batch);
+                order.extend(places.map(|(place, (_, from_far))| from_far | place));
+                particles.extend(batch.into_iter().map(|(particle, _)| particle));
             }
+            let own = particles.get_mut(start..).unwrap_or_default();
+            if effect.lit {
+                shade(own, frame);
+            }
+            let image = self.images.of(effect);
+            if let Some(image) = image.filter(|_| effect.made_of != Matter::Flames) {
+                for particle in &mut *own {
+                    particle.cells = image.cells_at(particle.look[1]);
+                }
+            }
+            effects.extend(ball_around(own).map(|ball| (ball, it.mark())));
+            ends.push((particles.len(), image));
         }
-        // Without smoke that fills rooms all are clear, so only the distance counts.
-        particles.sort_by(|((a, far), ..), ((b, near), ..)| a.cmp(b).then(near.total_cmp(far)));
-        let numbers: Vec<f32> = particles.iter().flat_map(|(_, it, _)| it.fields()).collect();
+        if !heavy {
+            order.iter_mut().for_each(|it| *it &= !SMALL);
+        }
+        order.sort_unstable();
+        let place_of = |it: &u64| (it & PLACES) as usize;
+        let parts: Vec<&[u64]> = order.chunks(BATCH as usize).collect();
+        let bytes = in_parallel(&parts, |part| {
+            let sorted = part.iter().filter_map(|it| particles.get(place_of(it)));
+            to_bytes(&sorted.flat_map(Particle::fields).collect::<Vec<f32>>())
+        });
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("particles"),
-            contents: &to_bytes(&numbers),
+            contents: &bytes.concat(),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let behind = particles.partition_point(|((is_clear, _), ..)| !is_clear);
-        let [count, behind] =
-            [particles.len(), behind].map(|it| u32::try_from(it).unwrap_or(u32::MAX));
-        let same = |(.., a): &Drawn<'_>, (.., b): &Drawn<'_>| match (a, b) {
-            (Some(a), Some(b)) => std::ptr::eq(*a, *b),
+        let small = |it: usize| u32::try_from(it).unwrap_or(u32::MAX);
+        let until = |bits: u64| small(order.partition_point(|it| *it < bits));
+        let [first, second, third] = [SMALL, CLEAR, CLEAR | SMALL].map(until);
+        let count = small(order.len());
+        let sides = [[0..first, first..second], [second..third, third..count]];
+        let image_of = |it: &u64| {
+            let layer = ends.partition_point(|(end, _)| *end <= place_of(it));
+            ends.get(layer).and_then(|(_, image)| *image)
+        };
+        let has_images = ends.iter().any(|(_, image)| image.is_some());
+        let same = |a: &u64, b: &u64| match (image_of(a), image_of(b)) {
+            (Some(a), Some(b)) => std::ptr::eq(a, b),
             (None, None) => true,
             _ => false,
         };
         let mut runs = Vec::new();
         let mut first = 0_u32;
-        for run in particles.chunk_by(same) {
-            let end = first.saturating_add(u32::try_from(run.len()).unwrap_or(u32::MAX));
-            let image = run.first().and_then(|(.., image)| *image);
+        for run in order.chunk_by(|a, b| !has_images || same(a, b)) {
+            let end = first.saturating_add(small(run.len()));
+            let image = run.first().and_then(image_of);
             runs.push((first..end, self.images.bindings_of(image).clone()));
             first = end;
         }
-        Prepared { places, runs, count, behind, effects }
+        Prepared { places, runs, count, sides, heavy, effects }
+    }
+
+    /// How many particles each effect of `frame` has alive, and the share of a picture with this `aspect`
+    /// that they cover if nothing hides them. Nothing for one that was not loaded.
+    pub(crate) fn count(&self, frame: &Frame, aspect: f32) -> Vec<Option<(usize, f32)>> {
+        let matrix = view_projection(&frame.camera, aspect);
+        let of = |placed: &PlacedEffect| {
+            self.effects.get(&placed.emitter.effect)?;
+            let alone = [placed.clone()];
+            let shown = self.shown(&alone, frame);
+            let born = shown.iter().flat_map(|it| {
+                let all = 0..it.layer.effect.count;
+                all.filter_map(|index| particle(&it.layer.effect, &it.placed, index, it.moment))
+            });
+            let shares = born.map(|it| it.share_of(matrix, aspect).0);
+            let (count, seen_through) = shares.fold((0_usize, 1.0), |(count, left), share| {
+                (count.saturating_add(1), left * (1.0 - share))
+            });
+            Some((count, 1.0 - seen_through))
+        };
+        frame.effects.iter().map(of).collect()
+    }
+
+    /// Each layer of `effects` that has started, with where it is.
+    fn shown<'a>(&self, effects: &'a [PlacedEffect], frame: &Frame) -> Vec<Shown<'a>> {
+        let mut shown = Vec::new();
+        for placed in effects {
+            let Some(known) = self.effects.get(&placed.emitter.effect) else { continue };
+            let Some(ticks) = frame.tick.checked_sub(placed.emitter.start) else { continue };
+            let since = ticks as f64 * f64::from(frame.tick_seconds);
+            let [width, _, depth] = placed.item.size;
+            for (number, layer) in (0..).zip(known.layers(width.max(depth))) {
+                // What goes on from the first tick of the game was already so before it.
+                let was_there = known.grows && !layer.effect.once && placed.emitter.start == 0;
+                let before = if was_there { layer.effect.life } else { 0.0 };
+                let seconds = since + f64::from(before - layer.wait);
+                let moment = Moment { seconds, tick: frame.tick, tick_seconds: frame.tick_seconds };
+                let placed = Placed::new(placed, &layer, number, frame.wind.as_ref());
+                shown.push(Shown { layer, placed, moment });
+            }
+        }
+        shown
+    }
+
+    /// Draws the large ones apart, if they cover much of a picture of `size`. `depth` has everything else.
+    pub(crate) fn draw_coarse(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::BindGroup,
+        prepared: &Prepared,
+        (depth, size): (&wgpu::TextureView, (u32, u32)),
+    ) -> Option<Drawn> {
+        let coarse = self.coarse.get().filter(|_| prepared.heavy)?;
+        let small = coarse.shrink(device, encoder, view, (depth, size));
+        Some(Drawn(prepared.sides.each_ref().map(|[large, _]| {
+            let draw = |pass: &mut wgpu::RenderPass<'_>| {
+                pass.set_bind_group(0, view, &[]);
+                self.draw(device, pass, (prepared, large.clone()), &small);
+            };
+            let sources = (depth, &small, size);
+            (!large.is_empty()).then(|| coarse.draw(device, encoder, sources, draw))
+        })))
+    }
+
+    /// Draws those before the smoke that fills rooms, or those after it. The first group of bindings is
+    /// already there.
+    pub(crate) fn draw_side(
+        &self,
+        device: &wgpu::Device,
+        pass: &mut wgpu::RenderPass<'_>,
+        (prepared, is_after): (&Prepared, bool),
+        depth: &wgpu::TextureView,
+        drawn: Option<&Drawn>,
+    ) {
+        let [before, after] = &prepared.sides;
+        let [large, small] = if is_after { after } else { before };
+        match (drawn, self.coarse.get()) {
+            (Some(Drawn([before, after])), Some(coarse)) => {
+                if let Some(drawn) = if is_after { after } else { before } {
+                    coarse.join(pass, drawn);
+                }
+            }
+            _ => self.draw(device, pass, (prepared, large.clone()), depth),
+        }
+        self.draw(device, pass, (prepared, small.clone()), depth);
     }
 
     /// Draws some of them, or [`Prepared::all`]. The first group of bindings is already there.
@@ -221,11 +364,6 @@ impl Prepared {
         0..self.count
     }
 
-    /// Those that some smoke may hide, and those before all of it.
-    pub(crate) fn around_smoke(&self) -> [Range<u32>; 2] {
-        [0..self.behind, self.behind..self.count]
-    }
-
     /// Whether some may be seen.
     pub(crate) fn are_seen(&self, sight: &Sight) -> bool {
         self.effects.iter().any(|(ball, _)| sight.sees(*ball))
@@ -251,19 +389,31 @@ fn ball_around(particles: &[Particle]) -> Option<Ball> {
 }
 
 impl Particle {
-    fn fields(&self) -> impl Iterator<Item = f32> {
-        let place = self.centre.extend(self.size).to_array();
-        place
-            .into_iter()
-            .chain(self.color)
-            .chain([self.hides])
-            .chain(self.look)
-            .chain(self.stretch.to_array())
-            .chain(self.reached)
-            .chain(self.cells)
-            .chain([self.angle])
-            .chain(self.other)
-            .chain([self.matter])
+    /// The share of the picture that it covers, and that of its height that its width takes.
+    fn share_of(&self, matrix: Mat4, aspect: f32) -> (f32, f32) {
+        let middle = matrix.mul_vec4(self.centre.extend(1.0));
+        // The second row says how much larger things are seen.
+        let tall = self.size * matrix.row(1).truncate().length() / middle.w.max(NEAR_METRES) / 2.0;
+        let longer = 1.0 + self.stretch.length();
+        let [x, y] = [middle.x, middle.y].map(|it| (it / middle.w).abs());
+        let half = tall * longer;
+        if middle.w < -self.size || x > 1.0 + half * 2.0 / aspect || y > 1.0 + half * 2.0 {
+            return (0.0, tall);
+        }
+        ((tall / aspect).min(1.0) * (tall * longer).min(1.0), tall)
+    }
+
+    /// In the order of the vertex attributes.
+    fn fields(&self) -> [f32; 27] {
+        let Self { centre, size, color, hides, look, other, matter, .. } = *self;
+        let ([r, g, b, a], [noise, part, ragged, lit]) = (color, look);
+        let ([sun, around, lamps], [cell, next, mixed]) = (self.reached, self.cells);
+        let (Vec3 { x, y, z }, way) = (centre, self.stretch);
+        let [red, green, blue] = other;
+        [
+            x, y, z, size, r, g, b, a, hides, noise, part, ragged, lit, way.x, way.y, way.z, sun,
+            around, lamps, cell, next, mixed, self.angle, red, green, blue, matter,
+        ]
     }
 }
 
@@ -305,6 +455,53 @@ impl<'a> Placed<'a> {
         let gone = seconds * f64::from(self.air.length()) - f64::from(along);
         let wave = |metres: f64| (gone / metres).fract() as f32 * TAU;
         self.air * (1.0 + self.gusts * 0.4 * (wave(6.1).sin() + wave(3.7).sin()))
+    }
+}
+
+/// A layer in a picture.
+struct Shown<'a> {
+    layer: Layer,
+    placed: Placed<'a>,
+    moment: Moment,
+}
+
+impl Shown<'_> {
+    /// Those of `some` that are alive, each with its number to sort them from far to near, which has room
+    /// for its place, and how many times they cover the picture, if they have a `sight` of it.
+    fn born(
+        &self,
+        frame: &Frame,
+        some: Range<u32>,
+        sight: Option<(Mat4, f32)>,
+    ) -> (Vec<(Particle, u64)>, f32) {
+        let mut covered = 0.0;
+        let effect = &self.layer.effect;
+        let born = some.filter_map(|index| particle(effect, &self.placed, index, self.moment));
+        let numbered = born.map(|it| {
+            let far = frame.distance(it.centre.to_array()).to_bits();
+            // The bits of a number grow with it, and shrink when it is negative.
+            let near_last = if far >> 31 == 0 { !(far | 1 << 31) } else { far };
+            let clear = if may_hide(frame, it.centre) { 0 } else { CLEAR };
+            let mut number = clear | u64::from(near_last) << PLACE_BITS;
+            if let Some((matrix, aspect)) = sight {
+                let (share, tall) = it.share_of(matrix, aspect);
+                covered += if tall < LARGE_SHARE { 0.0 } else { share };
+                number |= if tall < SMALL_SHARE { SMALL } else { 0 };
+            }
+            (it, number)
+        });
+        (numbered.collect(), covered)
+    }
+
+    /// A number that changes with its particles.
+    fn mark(&self) -> u64 {
+        let PlacedEffect { emitter, item, .. } = self.placed.effect;
+        mark_of((
+            &emitter.effect,
+            self.placed.seed,
+            item_bytes(item),
+            self.moment.seconds.to_bits(),
+        ))
     }
 }
 

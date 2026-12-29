@@ -43,6 +43,29 @@ pub(crate) fn describe<S: Serialize>(
     }))
 }
 
+/// The particles of each entity in the order of [`frame_of`], to check them without looking at the
+/// picture, and a warning for each effect that nobody has.
+pub(crate) fn describe_effects<S>(
+    world: &World<S>,
+    shown: &[Option<(usize, f32)>],
+) -> (Vec<Value>, Vec<String>) {
+    let emitters = world.bodies.iter().filter_map(|(id, body)| Some((id, body.emitter.as_ref()?)));
+    let (mut described, mut unknown) = (Vec::new(), Vec::new());
+    for ((id, emitter), shown) in emitters.zip(shown) {
+        let effect = &emitter.effect;
+        match shown {
+            Some((particles, covers)) => described.push(json!({
+                "entity": id, "effect": effect, "particles": particles,
+                "covers": (covers * 1000.0).round() / 1000.0,
+            })),
+            None => unknown.push(format!(
+                "`{id}` shows nothing: neither `effects` nor `ready_effects` of the scene has `{effect}`"
+            )),
+        }
+    }
+    (described, unknown)
+}
+
 /// The menu that is open, to choose in it without a picture.
 pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Value {
     let entries = world.menus.get(name).map(|menu| &menu.entries);

@@ -327,6 +327,26 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_names_the_effects_of_the_engine_that_it_shows() {
+        let mut good = scene();
+        good["ready_effects"] = json!(["fire", "explosion"]);
+        good["entities"][0]["emitter"] = json!({"effect": "fire"});
+        assert!(parse_scene(&good.to_string()).is_ok());
+        let first = |scene: &Value| parse_scene(&scene.to_string()).unwrap_err().remove(0);
+        let mut bad = good.clone();
+        bad["entities"][0]["emitter"]["effect"] = json!("smoke");
+        let found = first(&bad);
+        assert_eq!(found.code, "unknown_effect");
+        assert!(found.fix.contains(r#""ready_effects": ["smoke"]"#), "{}", found.fix);
+        let mut bad = good.clone();
+        bad["effects"]["fire"] =
+            json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [1, 1, 1]]});
+        assert_eq!(first(&bad).code, "repeated_effect");
+        good["ready_effects"] = json!(["fireworks"]);
+        assert!(first(&good).message.contains("explosion"), "it lists them");
+    }
+
+    #[test]
     fn says_where_each_mistake_of_an_effect_is() {
         let effect =
             json!({"count": 9, "life": 1, "size": [1, 2], "color": [[1, 1, 1], [50, 0, 0]]});
@@ -364,6 +384,7 @@ mod tests {
             ("drag", json!(-1), "drag"),
             ("swirl", json!(1001), "swirl"),
             ("spin", json!([20, 10]), "spin"),
+            ("wind", json!(1.5), "wind"),
         ] {
             let mut bad = good.clone();
             bad["effects"]["fire"][field] = value;

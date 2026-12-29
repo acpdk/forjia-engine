@@ -195,7 +195,8 @@ pub struct EffectImage {
 pub struct Emitter {
     /// Name of the effect, from `effects`.
     pub effect: String,
-    /// The tick when it starts. Until then there is nothing.
+    /// The tick when it starts. Until then there is nothing. A `fire` or a `smoke` of the engine that starts at
+    /// 0 is already burning then.
     #[serde(default)]
     pub start: u64,
 }

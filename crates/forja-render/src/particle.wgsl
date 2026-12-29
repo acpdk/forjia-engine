@@ -150,7 +150,7 @@ const SOLID = 0.3;
 const HOTTEST = 0.95;
 // How much of what is behind the coldest parts of a flame hide: not all, so that flames that
 // cross each other join, but most, because red light over what is bright ends pink.
-const THIN = 0.7;
+const THIN = 0.85;
 
 // The heat of a flame here, between the two pictures: each one is moved as its air goes, so that the
 // flame climbs and does not melt from one into the other.
@@ -169,7 +169,7 @@ fn heat_of(in: Corner, step: vec4f) -> f32 {
     let life = in.noise.y;
     let young = saturate(1 - life / 0.22);
     let old = saturate((life - 0.6) / 0.4);
-    let foot = saturate(1 - (in.at.y + 1 - in.at.x * in.at.x * 0.35) / 0.16);
+    let foot = saturate(1 - (in.at.y + 1 - in.at.x * in.at.x * 0.35) / 0.1);
     let edge = saturate((max(abs(in.at.x), in.at.y) - 0.8) / 0.2);
     return mix(first, second, part) - young * young - old * 0.9 - foot * foot - edge;
 }
@@ -195,7 +195,7 @@ fn fire_in(in: Corner, inside: f32) -> vec3f {
     let heat = saturate(1.25 - in.noise.y * 2.6 - noise_at(in, in.at) * 0.9 + inside * 0.35);
     let hottest = max(max(in.other.r, max(in.other.g, in.other.b)), 0.0001);
     let share = max(in.other.rgb / hottest, vec3f(0.0001));
-    return in.other.rgb * heat * heat * pow(share, vec3f(1 - heat));
+    return in.other.rgb * heat * heat * pow(share, vec3f(1.3 * (1 - heat)));
 }
 
 fn puff(in: Corner, step: vec4f) -> Shown {

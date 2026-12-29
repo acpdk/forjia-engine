@@ -350,7 +350,26 @@ Signs, screens and names are the `label` of an entity, with the same fonts:
 
 ## Particles
 
-Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one with `emitter`:
+The engine already has the usual ones: `fire`, `smoke`, `sparks`, `dust`, `splash` and `explosion`. Name in
+`ready_effects` those that the level shows or that the rules may start, and an entity shows one with `emitter`:
+
+```json
+"ready_effects": ["fire", "explosion"],
+"entities": [{"id": "campfire", "position": [0, 0.1, 0], "size": [0.8, 0.1, 0.8], "color": [1, 1, 1],
+              "emitter": {"effect": "fire"}, "lamp": {"color": [5, 2.6, 1], "reach": 8}}]
+```
+
+- The width of the box says how large it is: 0.8 is a campfire with flames of a metre, and 4 a house that burns.
+  A larger one also moves slower, as real fire does. Height, smoke and sparks come from there: do not add them.
+- `color` of the entity multiplies its colours, and `[1, 1, 1]` leaves them as they are. `wind` moves it.
+- `fire` and `smoke` do not end, and are already burning when the game starts. The others happen once: rules start them with
+  `body.emitter = Some(Emitter { effect: "explosion".to_string(), start: world.tick() })`.
+- They light nothing: give the entity a `lamp`, and take it away when an explosion ends.
+- To check them without looking at the picture, `capture` answers with `effects`: for each entity, its
+  `particles` alive at that tick and the share of the picture that it `covers` from 0 to 1, walls apart. It
+  warns when the rules start an effect that the scene does not have.
+
+For anything else, describe your own in `effects`:
 
 ```json
 "effects": {
@@ -369,6 +388,12 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
 
 - The pairs are the start and the end of each particle, except `speed`: the slowest and the fastest.
   They are born in the box of the entity, whose shape is not drawn; its model, sprite or map is.
+- `"made_of": "flames"` makes each particle a whole flame that stands where it is born, twice as high as its
+  `size`: `{"count": 6, "life": 1.3, "size": [0.6, 0.8], "color": [[3, 2.45, 0.5], [1, 0.33, 0.015]],
+  "opacity": [0.9, 0.9], "made_of": "flames"}`. `color` is where it is hottest and where it is coldest: make
+  the cold one dark, near 1, because light that is red and bright ends pink. Change it for blue or green fire.
+- `"made_of": "blast"` makes puffs that burn first and end as smoke. `color` is their fire and their smoke.
+- `wind`, from 0 to 1, is how much the `wind` of the scene moves them. They need `drag` to follow it.
 - With `ragged` a moving noise eats their edges: flames get tongues that are redder at the end, and
   smoke gets curls. `stretch` makes them longer along the way they go, for flames, rain and sparks.
 - With `"lit": true` the sun, the sky and the lamps give their light to smoke, dust or steam, and
@@ -387,7 +412,9 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
   nearest to its middle.
 - Particles never change the game, and the same tick always shows the same ones. When the entity moves
   they move with it, or stay behind with `"trail": true`, as the smoke of a train.
-- One picture shows 200,000 particles at most.
+- One picture shows 200,000 particles at most. What costs is the part of the picture that they cover, one over
+  another: a few large ones look better than many small ones. When the large ones cover it more than 6 times,
+  they are drawn with a quarter of the pixels, on every device alike.
 
 ## Smoke that fills rooms
 
