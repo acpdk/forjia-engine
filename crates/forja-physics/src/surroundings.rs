@@ -3,6 +3,7 @@
 
 use glam::Vec3;
 
+use super::engine::AllTiles;
 use super::parry::bounding_volume::BoundingVolume;
 use super::parry::query::{DefaultQueryDispatcher, PersistentQueryDispatcher};
 use super::rapier::{
@@ -34,6 +35,7 @@ pub(crate) struct Surface {
 #[derive(Clone, Copy)]
 pub(crate) struct Surroundings<'a> {
     pub(crate) query: QueryPipeline<'a>,
+    pub(crate) tiles: &'a AllTiles,
     pub(crate) shape: &'a dyn Shape,
     pub(crate) rotation: Rotation,
 }
@@ -110,7 +112,10 @@ impl<'a> Surroundings<'a> {
             for manifold in &manifolds {
                 let normal = -moved(Vec3::ZERO, place.transform_vector(manifold.local_n1));
                 let nearest = self.nearest(manifold, &between, other.shape());
-                let nearest = nearest.filter(|(distance, _)| *distance <= reach);
+                let nearest = nearest.filter(|(distance, _)| {
+                    *distance <= reach
+                        && self.tiles.stops(*collider, &self.query, (normal, *distance))
+                });
                 found.extend(nearest.map(|(distance, point)| Surface {
                     collider: *collider,
                     normal,

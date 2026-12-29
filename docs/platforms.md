@@ -13,7 +13,8 @@ card. These rules decide what `forja-render` may use. Every change to it follows
   height when the device does not reach 60 pictures per second, but not in a browser ([debt](debt.md) E34).
 - **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
   needs a small tolerance. `scripts/check_pictures.py` makes it with five scenes, from pixel art to
-  realistic, between Linux, Windows, macOS, an emulated Android and Chrome, with the drivers of CI (E2).
+  realistic, between Linux, Windows, macOS, an emulated Android, a simulated iPhone and Chrome,
+  with the drivers of CI (E2).
 - **Not promised**: which of two surfaces is seen when they are almost in the same place, such as a
   label 0.02 millimetres over its bottle. Each graphics card chooses other pixels (E160).
 
@@ -40,8 +41,10 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 4. **The engine decides the colours.** Light is computed in linear RGB and the result is sRGB with 8
    bits. A picture is always drawn in a texture of the engine and then copied, so the format that a window
    offers does not change them. A window without a format of 8 bits per colour is refused with an error.
-5. **One texture file for every platform.** The game compresses textures as it loads them, in
-   BC if the device has it, or leaves them whole. ASTC and ETC2, for phones, are missing (E74).
+5. **One texture file for every platform.** The game compresses textures as it loads them: in BC if the
+   device has it, as computers do, and if not in ASTC and in EAC, a part of ETC2, as phones do. What the
+   device cannot read compressed stays whole. All of them keep about the same detail
+   ([measured](graphics.md)).
 6. **The simulation never depends on the processor.** No SIMD that changes a result and no sine or
    cosine of the system: `libm` computes them.
 7. **What belongs to one system stays in its crate.** Graphics in `forja-render`, sound mixing in
@@ -63,7 +66,7 @@ Windows x86-64 and macOS ARM64 run on `main` after each merge, not on pull reque
 | Windows ARM64 | DirectX 12 or Vulkan | Code checked |
 | macOS x86-64 | Metal | Code checked |
 | Android ARM64, from Android 9 | Vulkan with the default limits of WebGPU, which leaves out some older phones | Code checked; the example is packaged and played on an emulated phone with an x86-64 processor |
-| iOS ARM64, from iOS 15 | Metal | The example is packaged for real phones, and played on a simulated iPhone |
+| iOS ARM64, from iOS 15 | Metal | The example is packaged for real phones, and played on a simulated iPhone, which also draws the scenes of the comparison |
 | Browsers with WebGPU | WebGPU | The examples give the same answer as on Linux, and the minimal one is played in Chrome with keys, a finger and sound, with a software driver |
 | Consoles | One for each console | Nothing |
 

@@ -9,7 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use forja_schema::TileMap;
+use forja_schema::{TileChanges, TileMap};
 use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 
 use crate::frame::to_bytes;
@@ -44,7 +44,7 @@ type Edge = [Vec2; 2];
 #[derive(Default)]
 pub(crate) struct FlatShadows {
     sheets: BTreeMap<String, Outlines>,
-    maps: BTreeMap<String, MapEdges>,
+    maps: BTreeMap<String, LoadedMap>,
     texture: RefCell<Option<wgpu::Texture>>,
 }
 
@@ -59,8 +59,26 @@ pub(crate) struct FlatMaps {
     pub(crate) mark: u64,
 }
 
-struct MapEdges {
+struct LoadedMap {
     sheet: String,
+    map: TileMap,
+    /// 1 plus the place of each animation in the sheet.
+    numbers: BTreeMap<String, usize>,
+    first: MapEdges,
+    /// Those of the entities whose tiles the rules changed.
+    changed: RefCell<Vec<Changed>>,
+}
+
+struct Changed {
+    changes: TileChanges,
+    edges: MapEdges,
+    /// Whether the last picture had it.
+    is_used: bool,
+}
+
+/// The tiles of an entity with a map.
+#[derive(Clone)]
+struct MapEdges {
     columns: usize,
     rows: usize,
     /// 0 for an empty tile, or 1 plus the place of its animation in the sheet.
@@ -69,7 +87,7 @@ struct MapEdges {
 }
 
 /// The edges of the parts of a map that a lamp has reached.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Found {
     /// The one of each animation, as they were found.
     outlines: Vec<Arc<Outline>>,
@@ -90,7 +108,7 @@ impl FlatShadows {
             art.sheets.iter().map(|(name, it)| (name.clone(), Outlines::new(it))).collect();
         let maps = art.maps.iter().filter_map(|(name, map)| {
             let sheet = self.sheets.get(&map.sheet)?;
-            Some((name.clone(), MapEdges::new(map, sheet)))
+            Some((name.clone(), LoadedMap::new(map, sheet)))
         });
         self.maps = maps.collect();
     }
@@ -110,6 +128,8 @@ impl FlatShadows {
         asked.truncate(MAX_LAMPS);
         let mut rows = vec![0.0; frame.lamps.len()];
         let mut places: Vec<Place> = Vec::new();
+        let changed = || self.maps.values().map(|it| it.changed.borrow_mut());
+        changed().for_each(|mut maps| maps.iter_mut().for_each(|it| it.is_used = false));
         for (index, lamp) in asked {
             if let Some(row) = rows.get_mut(index) {
                 *row = places.len() as f32 / DIRECTIONS as f32 + 1.0;
@@ -121,6 +141,7 @@ impl FlatShadows {
             places.extend(coarse);
             places.extend(soft.into_iter().flatten().flatten());
         }
+        changed().for_each(|mut maps| maps.retain(|it| it.is_used));
         let bytes = to_bytes(places.as_flattened());
         let mut hasher = DefaultHasher::new();
         bytes.hash(&mut hasher);
@@ -182,13 +203,15 @@ impl FlatShadows {
                 continue;
             };
             let flat = Flat::new(&placed.item, grid, false);
-            let tile = flat.tile(map.columns, map.rows);
-            map.look(outlines, frame.tick);
-            for part in map.parts_near(tile, light, lamp.reach) {
-                for edge in part.iter() {
-                    add(&mut seen, tile.edge(*edge, light), lamp.reach, number as f32);
+            map.look_at(&placed.map, &placed.changes, |map| {
+                let tile = flat.tile(map.columns, map.rows);
+                map.look(outlines, frame.tick);
+                for part in map.parts_near(tile, light, lamp.reach) {
+                    for edge in part.iter() {
+                        add(&mut seen, tile.edge(*edge, light), lamp.reach, number as f32);
+                    }
                 }
-            }
+            });
         }
         seen
     }
@@ -214,10 +237,10 @@ pub(crate) fn create(device: &wgpu::Device, height: u32) -> wgpu::Texture {
     })
 }
 
-impl MapEdges {
+impl LoadedMap {
     fn new(map: &TileMap, outlines: &Outlines) -> Self {
-        let numbers: BTreeMap<&str, usize> =
-            outlines.sheet.animations.keys().map(String::as_str).zip(1..).collect();
+        let numbers: BTreeMap<String, usize> =
+            outlines.sheet.animations.keys().cloned().zip(1..).collect();
         let (columns, rows) = map.size();
         let mut tiles = vec![0; columns.saturating_mul(rows)];
         for (column, row, animation) in map.tiles() {
@@ -226,7 +249,61 @@ impl MapEdges {
                 *tile = *number;
             }
         }
-        Self { sheet: map.sheet.clone(), columns, rows, tiles, found: RefCell::default() }
+        let first = MapEdges { columns, rows, tiles, found: RefCell::default() };
+        let (sheet, map) = (map.sheet.clone(), map.clone());
+        Self { sheet, map, numbers, first, changed: RefCell::default() }
+    }
+
+    /// Looks at the tiles of an entity with these changes. `name` is the one of the map.
+    fn look_at<T>(
+        &self,
+        name: &str,
+        changes: &TileChanges,
+        look: impl FnOnce(&MapEdges) -> T,
+    ) -> T {
+        if changes.of(name).is_empty() {
+            return look(&self.first);
+        }
+        let mut changed = self.changed.borrow_mut();
+        let is_same = |it: &&mut Changed| it.changes.differences(changes, name).is_empty();
+        if let Some(same) = changed.iter_mut().find(is_same) {
+            same.is_used = true;
+            return look(&same.edges);
+        }
+        // Most changes are of a few tiles since the last picture.
+        let olds = changed.iter().enumerate().filter(|(_, it)| !it.is_used);
+        let old = olds.min_by_key(|(_, it)| it.changes.differences(changes, name).len());
+        let old = old.map(|(at, _)| at).map(|at| changed.swap_remove(at));
+        let (before, mut edges) = old.map_or_else(
+            || (TileChanges::default(), self.first.clone()),
+            |it| (it.changes, it.edges),
+        );
+        for (column, row) in before.differences(changes, name) {
+            let tile = changes.tile(name, &self.map, column, row);
+            let animation = tile.and_then(|it| self.map.animation(it));
+            let number = animation.and_then(|it| self.numbers.get(it)).copied();
+            edges.change(column, row, number.unwrap_or_default());
+        }
+        let found = look(&edges);
+        changed.push(Changed { changes: changes.clone(), edges, is_used: true });
+        found
+    }
+}
+
+impl MapEdges {
+    /// Changes a tile, and forgets the edges of the parts that it may touch.
+    fn change(&mut self, column: usize, row: usize, number: usize) {
+        let place = row.saturating_mul(self.columns).saturating_add(column);
+        if let Some(tile) = self.tiles.get_mut(place) {
+            *tile = number;
+        }
+        let around = |at: usize| [at.saturating_sub(1) / PART, at.saturating_add(1) / PART];
+        let parts = &mut self.found.get_mut().parts;
+        for (column, row) in
+            around(row).into_iter().flat_map(|row| around(column).map(|it| (it, row)))
+        {
+            parts.remove(&(column, row));
+        }
     }
 
     /// Forgets the edges if a tile that moves has others now.
@@ -528,6 +605,7 @@ mod tests {
             sheet: "s".to_string(),
             legend: legend.map(|(letter, name)| (letter.to_string(), name.to_string())).into(),
             rows: rows.iter().map(ToString::to_string).collect(),
+            platforms: String::new(),
         };
         Art {
             sheets: [("s".to_string(), SheetArt { sheet, image, relief: None })].into(),
@@ -545,7 +623,7 @@ mod tests {
     fn edges(rows: &[&str], part: (usize, usize)) -> Vec<Edge> {
         let mut shadows = FlatShadows::default();
         shadows.load(&art(rows));
-        let map = &shadows.maps["m"];
+        let map = &shadows.maps["m"].first;
         map.look(&shadows.sheets["s"], 0);
         let found = map.found.borrow();
         map.edges_of(part, &found.outlines)
@@ -578,7 +656,8 @@ mod tests {
         let size = [rows[0].len() as f32, rows.len() as f32];
         let (item_of_map, map) = (item(position, size), "m".to_string());
         let paint = Paint::default();
-        frame.maps = vec![PlacedMap { map, item: item_of_map, paint, blocks_light: true }];
+        let changes = TileChanges::default();
+        frame.maps = vec![PlacedMap { map, changes, item: item_of_map, paint, blocks_light: true }];
         frame.tick = tick;
         let lamp = Lamp { reach: 20.0, flat_shadows: true, ..Lamp::default() };
         let lamp = PlacedLamp { lamp, item: item([0.0; 3], [1.0; 2]) };
@@ -604,6 +683,41 @@ mod tests {
         near(around(&["###", "#.#", "###"], [0.0; 3], 0), [0.5; 4]);
         near(around(&["~.#"], [0.0; 3], 0), [0.5, open, 0.5, open]);
         near(around(&["~.#"], [0.0; 3], 10), [0.5, open, open, open]);
+    }
+
+    #[test]
+    fn the_light_goes_through_a_tile_that_the_rules_take_away() {
+        // Wide enough to have several parts, and tiles on both sides of where two of them meet.
+        let wide = "#".repeat(PART * 3);
+        let rows = vec![&*wide; PART * 3];
+        let art = art(&rows);
+        let (map, sheet) = (&art.maps["m"], &art.sheets["s"]);
+        let loaded = LoadedMap::new(map, &Outlines::new(sheet));
+        let outlines = Outlines::new(sheet);
+        let count = PART * 3;
+        let all = |edges: &MapEdges| {
+            edges.look(&outlines, 0);
+            let tile = Flat { corner: Vec2::ZERO, right: Vec2::X, down: Vec2::Y };
+            let middle = Vec2::splat(count as f32 / 2.0);
+            let parts = edges.parts_near(tile, middle, count as f32);
+            parts.iter().flat_map(|it| it.iter().copied()).collect::<Vec<_>>()
+        };
+        let whole = all(&loaded.first);
+        let mut changes = TileChanges::default();
+        for (column, row) in [(PART - 1, PART), (PART, PART), (0, 0), (count - 1, PART * 2 - 1)] {
+            changes.set(("m", map), (column, row), '.').unwrap();
+            let now = loaded.look_at("m", &changes, all);
+            // As if the map had always been so.
+            let text = |row: usize| (0..count).map(move |column| (column, row));
+            let row_of = |row| text(row).map(|(c, r)| changes.tile("m", map, c, r).unwrap());
+            let texts: Vec<String> = (0..count).map(|row| row_of(row).collect()).collect();
+            let same = TileMap { rows: texts, ..map.clone() };
+            assert_eq!(now, all(&LoadedMap::new(&same, &outlines).first), "{column} {row}");
+            assert_ne!(now, whole);
+            loaded.changed.borrow_mut().iter_mut().for_each(|it| it.is_used = false);
+        }
+        assert_eq!(loaded.changed.borrow().len(), 1);
+        assert_eq!(loaded.look_at("m", &TileChanges::default(), all), whole);
     }
 
     #[test]

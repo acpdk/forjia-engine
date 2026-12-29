@@ -4,6 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use forja_schema::{Camera, Look};
 use glam::Mat4;
 
+use crate::adapt::Adapt;
 use crate::cloths::{self, Cloths};
 use crate::coats::{self, Coats};
 use crate::contact::{Contact, create_shade};
@@ -35,6 +36,7 @@ use crate::sky::SkyPainter;
 use crate::slots::{KeptLamps, Slots};
 use crate::smoke::{self, SmokePainter};
 use crate::sprites::Sprites;
+use crate::squeeze;
 use crate::stages::{self, Stages};
 use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
@@ -90,6 +92,7 @@ pub(crate) struct Painter {
     /// Made when a scene first asks for them.
     pub(crate) contact: OnceCell<Contact>,
     pub(crate) ink: OnceCell<Ink>,
+    adapt: Adapt,
     finish: Finish,
     pub(crate) letters: Letters,
     labels: Labels,
@@ -117,6 +120,8 @@ pub(crate) struct Painter {
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
     pub(crate) most_resolution: f32,
     palette: Option<Palette>,
+    /// The light of the last picture before it had colours, only while `Some` waits for it.
+    pub(crate) wanted_light: RefCell<Option<Option<wgpu::Texture>>>,
     /// Only while a picture is measured.
     pub(crate) stages: RefCell<Option<Stages>>,
 }
@@ -222,11 +227,7 @@ impl Painter {
     ) -> Result<Self, RenderError> {
         // A software one has no memory of its own to save, and reads them slower.
         let is_software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-        let optional = if is_software {
-            wgpu::Features::empty()
-        } else {
-            wgpu::Features::TEXTURE_COMPRESSION_BC
-        };
+        let optional = if is_software { wgpu::Features::empty() } else { squeeze::FEATURES };
         let clock = if may_measure { stages::FEATURES } else { wgpu::Features::empty() };
         let descriptor = wgpu::DeviceDescriptor {
             required_features: adapter.features() & (optional | clock),
@@ -247,6 +248,7 @@ impl Painter {
         let sprites = Sprites::new(&device, &queue, &views);
         let puppets = Puppets::default();
         let particles = Particles::new(&device, &views);
+        let adapt = Adapt::new(&device);
         let finish = Finish::new(&device);
         let labels = Labels::new(&device, &views);
         let texts = Texts::new(&device, COLOR);
@@ -274,6 +276,7 @@ impl Painter {
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
             ink: OnceCell::new(),
+            adapt,
             finish,
             letters: Letters::default(),
             labels,
@@ -293,6 +296,7 @@ impl Painter {
             looks: RefCell::default(),
             most_resolution: 1.0,
             palette: None,
+            wanted_light: RefCell::default(),
             stages: RefCell::default(),
         })
     }
@@ -302,7 +306,7 @@ impl Painter {
         let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
-        self.steady.forget();
+        self.forget_last();
         self.coats.load(&self.device, art);
         let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
@@ -344,6 +348,12 @@ impl Painter {
         self.slots.forget();
     }
 
+    /// The next picture has nothing of those before.
+    fn forget_last(&self) {
+        self.steady.forget();
+        self.adapt.forget();
+    }
+
     /// The result of a picture, or the mistake in `watch`. After either error nobody knows what is
     /// in what is kept.
     pub(crate) fn end<T>(
@@ -354,7 +364,7 @@ impl Painter {
         let result = watch.end().and(result);
         if result.is_err() {
             self.forget_all();
-            self.steady.forget();
+            self.forget_last();
         }
         result
     }
@@ -424,7 +434,7 @@ impl Painter {
             let frame = Frame { look: Some(look), ..frame.clone() };
             self.draw_things(encoder, &frame, &hidden, true);
         }
-        self.steady.forget();
+        self.forget_last();
     }
 
     fn draw_texts(
@@ -452,6 +462,9 @@ impl Painter {
         );
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let light = self.create_texture(LIGHT, usage, &[], width, height);
+        if let Some(wanted) = self.wanted_light.borrow_mut().as_mut() {
+            *wanted = Some(light.clone());
+        }
         let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
@@ -487,7 +500,7 @@ impl Painter {
                 (&Sight::new(matrix, height), is_steady),
                 |hair| self.models.carry(frame, hair.on.as_ref()),
             ),
-            sprites: self.sprites.prepare(&self.device, frame, grid.as_ref(), past),
+            sprites: self.sprites.prepare((&self.device, &self.queue), frame, grid.as_ref(), past),
             puppets: self.puppets.prepare(
                 &self.device,
                 (frame, &self.sprites),
@@ -579,10 +592,17 @@ impl Painter {
         }
         self.models.keep_broken(broken);
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
+        if is_alone {
+            self.adapt.forget();
+        }
+        let exposure = self.adapt.follow(&self.device, encoder, frame, light.0);
+        if exposure.is_some() {
+            self.end_stage(encoder, "auto exposure");
+        }
         self.finish.apply(
             &self.device,
             encoder,
-            frame.look.as_ref(),
+            (frame.look.as_ref(), exposure.as_ref()),
             (light.0, light.1, picture),
             (self.small_size.is_some(), is_steady),
         );

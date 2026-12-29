@@ -14,6 +14,7 @@ mod save;
 mod simulation;
 mod smoke;
 mod soft;
+mod tiles;
 mod trails;
 mod world;
 

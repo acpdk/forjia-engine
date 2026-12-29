@@ -33,6 +33,7 @@ fn sheet(lit: bool, is_opaque: impl Fn(usize) -> bool) -> SheetArt {
 
 fn renderer(pixels: Option<Pixels>) -> Renderer {
     let map = TileMap {
+        platforms: String::new(),
         sheet: "full".to_string(),
         legend: [("#".to_string(), "still".to_string())].into(),
         rows: vec!["#.".to_string(), "##".to_string()],
@@ -142,6 +143,7 @@ fn the_tiles_of_a_map_stop_the_light_and_its_holes_do_not() {
     // Tiles of one metre around the middle; the one at the top right is empty.
     let mut frame = frame(Vec::new());
     frame.maps = vec![PlacedMap {
+        changes: Default::default(),
         map: "steps".to_string(),
         item: item([0.0; 3], 2.0),
         paint: Paint::default(),
