@@ -33,7 +33,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each of the 60 pictures of every second of the log takes on this computer, without a window |
-| `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, and without its shadows, lamps, models and other parts |
+| `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--tear] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
@@ -69,6 +69,18 @@ and the `longest`. A game that feels smooth has them all near the middle one:
 
 `measure` without `--tick` gives `draw_ms` and `rules_ms` of a play that nobody watches, as fast as the
 computer can. There `late` counts the pictures that took more than 1/60 of a second.
+
+### How long each part of a picture takes
+
+`measure` with `--tick` draws one picture many times and gives the middle times in milliseconds:
+
+- `milliseconds_on_card`: each part by the clock of the graphics card, in the order in which it draws them,
+  after `all` of them. `things` are shapes, models, sprites, cloth and hair with their light. Null when the
+  card cannot say it ([debt](docs/debt/E171.md)).
+- `milliseconds_on_card_nothing_moved`: the same when shadows and reflections are kept from the picture
+  before. What a part saves by it is the difference.
+- `milliseconds_without`: the whole picture without one thing, by the clock of the computer. It tells what is
+  inside of `things`, such as hair, and what an option adds to parts that have another name.
 
 ## The bot
 
