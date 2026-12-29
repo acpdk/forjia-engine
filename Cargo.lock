@@ -472,6 +472,16 @@ name = "forja-files"
 version = "0.1.0"
 
 [[package]]
+name = "forja-judge"
+version = "0.1.0"
+dependencies = [
+ "forja-assets",
+ "forja-render",
+ "forja-schema",
+ "glam 0.34.3",
+]
+
+[[package]]
 name = "forja-physics"
 version = "0.1.0"
 dependencies = [

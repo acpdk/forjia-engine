@@ -112,6 +112,8 @@ pub(crate) struct Painter {
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
     pub(crate) most_resolution: f32,
     palette: Option<Palette>,
+    /// The light of the last picture before it had colours, only while `Some` waits for it.
+    pub(crate) wanted_light: RefCell<Option<Option<wgpu::Texture>>>,
     /// Only while a picture is measured.
     pub(crate) stages: RefCell<Option<Stages>>,
 }
@@ -266,6 +268,7 @@ impl Painter {
             looks: RefCell::default(),
             most_resolution: 1.0,
             palette: None,
+            wanted_light: RefCell::default(),
             stages: RefCell::default(),
         })
     }
@@ -419,6 +422,9 @@ impl Painter {
         );
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let light = self.create_texture(LIGHT, usage, &[], width, height);
+        if let Some(wanted) = self.wanted_light.borrow_mut().as_mut() {
+            *wanted = Some(light.clone());
+        }
         let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));

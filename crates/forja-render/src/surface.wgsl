@@ -31,7 +31,9 @@ struct Piece {
     // that of its neighbours.
     turned: u32,
     shown: u32,
-    space: vec2u,
+    // The last change of the scene that it knows, and how many times it was computed since then.
+    knows: u32,
+    since: u32,
     // The cell that each ray met, and how far it was.
     rays: array<u32, RAYS>,
 }
@@ -50,6 +52,8 @@ struct Table {
     lost: atomic<u32>,
     before: u32,
     space: u32,
+    joined: vec3u,
+    more_space: u32,
     keys: array<atomic<u32>, PIECES>,
     saw: array<atomic<u32>, PIECES>,
     stale: array<u32, PIECES>,
@@ -71,7 +75,11 @@ struct Ask {
     whole: u32,
     // Rays traced again each time, of 64.
     again: u32,
-    is_new: u32,
+    // Whether the bounces that the cells do not have are added.
+    endless: u32,
+    // Goes up while anything that gives or stops light changes.
+    change: u32,
+    space: vec3u,
     moved: array<vec4f, 64>,
 }
 @group(1) @binding(6) var<uniform> ask: Ask;
@@ -251,7 +259,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
         if stale != 0 {
             let at = atomicAdd(&table.urgent, 1u);
             table.first[at] = slot;
-        } else if slot % turns == ask.picture % turns {
+        } else if slot % turns == ask.picture % turns && (pieces[slot].knows != ask.change || pieces[slot].since < 64 / max(ask.again, 1u)) {
             let at = atomicAdd(&table.later, 1u);
             table.second[at] = slot;
         }
@@ -262,6 +270,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
 fn count_up() {
     table.before = atomicLoad(&table.seen);
     table.groups = vec3u(min(atomicLoad(&table.urgent) + atomicLoad(&table.later), ask.most), 1, 1);
+    table.joined = vec3u(select(0u, (table.before + 63) / 64, table.groups.x > 0), 1, 1);
 }
 
 // The things near a piece, whose exact shape the first part of its rays meets.
@@ -271,6 +280,23 @@ var<workgroup> near_count: i32;
 var<workgroup> own: u32;
 var<workgroup> beginning: vec3f;
 var<workgroup> lights: array<vec3f, RAYS>;
+// The part of it that bounced once more, and how much what each ray met sends back.
+var<workgroup> bounced_part: array<vec3f, RAYS>;
+var<workgroup> sent_back: array<vec3f, RAYS>;
+
+// The cells know two bounces. Those that are missing are each one a share of the one before, which
+// is what the things around send back, so that their sum has an exact answer.
+fn with_all_bounces(sum: vec3f, once_more: vec3f, share: vec3f) -> vec3f {
+    // After a few bounces the light comes from all the place, so its colour is not that of what is near.
+    let grey = dot(share, vec3f(0.2126, 0.7152, 0.0722));
+    let part = min(mix(vec3f(grey), share, 0.25), vec3f(0.9));
+    return sum + select(vec3f(0), once_more * part / (1 - part), ask.endless != 0);
+}
+
+fn color_of_cell(cell: i32) -> vec3f {
+    let thing = 65535 - (cells[cell] & 65535);
+    return skin_at(thing, middle_of(cell)).color;
+}
 var<workgroup> is_bad: atomic<u32>;
 var<workgroup> own_level: i32;
 // Said before the rays, so that all of them leave together.
@@ -352,7 +378,7 @@ fn nearest(place: vec3f) -> Near {
 }
 
 // The cell with the light of a thing at a place.
-fn cell_of(place: vec3f, thing: u32, level: i32) -> i32 {
+fn cell_of(place: vec3f, thing: u32, normal: vec3f, level: i32) -> i32 {
     let at = (place - levels[level].xyz) / levels[level].w - 0.5;
     let first = vec3i(floor(at));
     var best = -1;
@@ -363,7 +389,8 @@ fn cell_of(place: vec3f, thing: u32, level: i32) -> i32 {
         let word = cells[cell_index(cell, level)];
         if cells_to_surface(word) >= TOUCHES { continue; }
         let off = vec3f(cell) - at;
-        let away = dot(off, off) + select(8.0, 0.0, 65535 - (word & 65535) == thing);
+        let away = dot(off, off) + select(8.0, 0.0, 65535 - (word & 65535) == thing)
+            + select(4.0, 0.0, abs(dot(normal, unpack4x8snorm(lit[cell_index(cell, level)].normal).xyz)) > 0.7);
         if away < least { least = away; best = cell_index(cell, level); }
     }
     return best;
@@ -374,17 +401,25 @@ const BACK = 2048u;
 const CELLS_OF_SKY = NOTHING << 12;
 
 // What a ray that met a thing at a place keeps: the side of the cell that looks as the thing does there.
-fn met(place: vec3f, away: f32, thing: u32, level: i32) -> u32 {
-    var cell = cell_of(place, thing, level);
-    // Too thin for its cells: the light of the larger ones.
-    if cell < 0 { cell = cell_of(place, thing, min(level + 1, LEVELS - 1)); }
-    if cell < 0 { return CELLS_OF_SKY; }
+fn met(place: vec3f, away: f32, thing: u32, level: i32, from_normal: vec3f, height: f32) -> u32 {
     let here = distance_to(thing, place);
     let slope = vec3f(
         distance_to(thing, place + vec3f(0.01, 0, 0)) - here,
         distance_to(thing, place + vec3f(0, 0.01, 0)) - here,
         distance_to(thing, place + vec3f(0, 0, 0.01)) - here,
     );
+    let looks = slope / max(length(slope), 0.00001);
+    // The cells in a corner have light of both sides of it, so it is read a little out of there, if the
+    // thing goes on.
+    let side = levels[level].w;
+    let out = place + from_normal * max(side * 1.2 - height, 0);
+    var cell = -1;
+    if abs(distance_to(thing, out)) < side * 0.1 { cell = cell_of(out, thing, looks, level); }
+    if cell >= 0 && 65535 - (cells[cell] & 65535) != thing { cell = -1; }
+    if cell < 0 { cell = cell_of(place, thing, looks, level); }
+    // Too thin for its cells: the light of the larger ones.
+    if cell < 0 { cell = cell_of(place, thing, looks, min(level + 1, LEVELS - 1)); }
+    if cell < 0 { return CELLS_OF_SKY; }
     let is_back = dot(slope, unpack4x8snorm(lit[cell].normal).xyz) < 0;
     return lasting(cell) << 12 | select(0u, BACK, is_back) | pack_far(away);
 }
@@ -402,7 +437,7 @@ fn meet(toward: vec3f, normal: vec3f, level: i32) -> u32 {
     }
     // What is so near after so many steps is met too.
     if last.away < 0.003 || (away < reach && last.away < 0.05) {
-        let word = met(beginning + toward * away, away, last.thing, level);
+        let word = met(beginning + toward * away, away, last.thing, level, normal, dot(toward, normal) * away);
         if word != CELLS_OF_SKY { return word; }
     }
     // The cells are coarse, so the rest begins above those of the own surface.
@@ -458,7 +493,7 @@ fn refresh(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         // Another place may have taken its number when the box moved.
         let far = unpack_far(word);
         let side = levels[cell / CELLS_OF_LEVEL].w;
-        must = distance(middle_of(cell), beginning + toward * far) > side * 3.5 + far * 0.01
+        must = distance(middle_of(cell), beginning + toward * far) > side * 4.5 + far * 0.01
             || cells_to_surface(cells[cell]) >= TOUCHES;
     }
     if must {
@@ -469,30 +504,42 @@ fn refresh(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         if (word >> 12) != NOTHING { cell = cell_now(word >> 12); }
     }
     if cell < 0 {
+        bounced_part[ray] = vec3f(0);
+        sent_back[ray] = vec3f(0);
         lights[ray] = select(view.ambient.rgb, sky_from(toward, 0.2), view.ambient.w > 0);
     } else {
         if !is_ready(cell / CELLS_OF_LEVEL) { atomicStore(&is_bad, 1u); }
         let surface = lit[cell];
         let is_back = (word & BACK) != 0;
         lights[ray] = unpack_light(select(surface.front, surface.back, is_back));
+        bounced_part[ray] = max(lights[ray] - unpack_light(select(surface.front_once, surface.back_once, is_back)), vec3f(0));
+        sent_back[ray] = color_of_cell(cell);
     }
     workgroupBarrier();
     if index == 0 && atomicLoad(&is_bad) == 0 {
         var sum = vec3f(0);
         var near = 0.0;
         var turned = vec3f(0);
+        var more = vec3f(0);
+        var share = vec3f(0);
         for (var other = 0; other < RAYS; other++) {
             sum += lights[other];
+            more += bounced_part[other];
+            share += sent_back[other];
             let toward = ray_of(other, pieces[slot].pattern, normal);
             let up = dot(toward, normal);
             turned += dot(lights[other], vec3f(0.2126, 0.7152, 0.0722)) * (toward - normal * up) / max(up, 0.3);
             near += 1 / max(unpack_far(pieces[slot].rays[other]), 0.02);
         }
-        pieces[slot].light = pack_light(sum / f32(RAYS));
+        pieces[slot].light = pack_light(with_all_bounces(sum, more, share / f32(RAYS)) / f32(RAYS));
         pieces[slot].near = f32(RAYS) / near;
         let bright = max(dot(sum, vec3f(0.2126, 0.7152, 0.0722)), 0.000001);
         pieces[slot].turned = pack4x8snorm(vec4f(clamp(turned / bright / 2, vec3f(-1), vec3f(1)), 0));
         pieces[slot].age += 1;
+        pieces[slot].since = select(1, pieces[slot].since + 1, pieces[slot].knows == ask.change);
+        // All its rays are new.
+        if table.stale[slot] != 0 { pieces[slot].since = 64; }
+        pieces[slot].knows = ask.change;
         table.stale[slot] = 0;
         atomicAdd(&table.done, 1u);
     }
@@ -580,6 +627,8 @@ fn exact(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i
     workgroupBarrier();
     if level < 0 { if index == 0 { textureStore(written, pixel, vec4f(light_around(spot.place, spot.normal), spot.away)); } return; }
     var sum = vec3f(0);
+    var more_sum = vec3f(0);
+    var share = vec3f(0);
     for (var more = 0; more < 16; more++) {
         let wide = (f32(more * 64 + i32(index)) + 0.5) / 1024;
         let turn = f32(more * 64 + i32(index)) * 2.3999632;
@@ -593,15 +642,23 @@ fn exact(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i
         let toward = normalize(x * flat.x + y * flat.y + normal * sqrt(1 - wide));
         let word = meet(toward, normal, level);
         if (word >> 12) == NOTHING { sum += select(view.ambient.rgb, sky_from(toward, 0.2), view.ambient.w > 0); continue; }
-        let surface = lit[cell_now(word >> 12)];
+        let cell = cell_now(word >> 12);
+        let surface = lit[cell];
         let is_back = (word & BACK) != 0;
-        sum += unpack_light(select(surface.front, surface.back, is_back));
+        let all_light = unpack_light(select(surface.front, surface.back, is_back));
+        sum += all_light;
+        more_sum += max(all_light - unpack_light(select(surface.front_once, surface.back_once, is_back)), vec3f(0));
+        share += color_of_cell(cell);
     }
     lights[index] = sum / 16;
+    bounced_part[index] = more_sum / 16;
+    sent_back[index] = share / 16;
     workgroupBarrier();
     if index == 0 {
         var all = vec3f(0);
-        for (var other = 0; other < RAYS; other++) { all += lights[other]; }
-        textureStore(written, pixel, vec4f(all / f32(RAYS), spot.away));
+        var once_more = vec3f(0);
+        var part = vec3f(0);
+        for (var other = 0; other < RAYS; other++) { all += lights[other]; once_more += bounced_part[other]; part += sent_back[other]; }
+        textureStore(written, pixel, vec4f(with_all_bounces(all, once_more, part / f32(RAYS)) / f32(RAYS), spot.away));
     }
 }

@@ -98,6 +98,21 @@ fn surfaces() {
                 println!("ALONE {what} {:.0} ms {:?}", s.elapsed().as_secs_f32() * 1000., r.surface_stats());
             }
         }
+        // The right light, from the judge.
+        "judge" => {
+            for what in what.split(',') {
+                let t: f32 = var("T", "0.5").parse().unwrap();
+                let g = at(&f, what, t);
+                let models = Default::default();
+                let paths = var("PATHS", "256").parse().unwrap();
+                let right = forja_judge::Judge::new(&g, &models).picture(w, h, paths);
+                let rgba = right.light.iter().flat_map(|it| {
+                    let c = forja_judge::shown(*it, g.look.as_ref());
+                    [c.x, c.y, c.z, 255.].map(|it| it.clamp(0., 255.) as u8)
+                });
+                save(&format!("{tag}-{what}"), &Image { width: w, height: h, rgba: rgba.collect() });
+            }
+        }
         // Pictures one after another, of which some are kept.
         "play" => {
             let keep: Vec<usize> = var("KEEP", "").split(',').filter_map(|it| it.parse().ok()).collect();

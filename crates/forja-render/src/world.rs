@@ -70,6 +70,8 @@ pub(crate) struct Latest {
     pub(crate) levels: [Option<Level>; LEVELS],
     /// One bit for each box whose cells moved and whose light is not computed yet.
     pub(crate) unready: u32,
+    /// Whether something was computed since the surfaces looked.
+    pub(crate) is_new: bool,
     /// What moved in the work that is done now, and in those that ended.
     going: Vec<[Vec3; 2]>,
     pub(crate) moved: Vec<[Vec3; 2]>,
@@ -524,6 +526,7 @@ impl World {
     ) {
         let steps = work.round.next(seconds);
         let mut latest = self.latest.borrow_mut();
+        latest.is_new = true;
         latest.things = Some(work.things.clone());
         latest.fields = Some(work.fields.clone());
         for (job, level, _) in &steps {

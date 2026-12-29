@@ -16,7 +16,7 @@ use crate::world::World;
 /// As in `surface.wgsl`.
 const PIECES: u64 = 65_536;
 const PIECE_BYTES: u64 = 320;
-const TABLE_WORDS: u64 = 12 + PIECES * 6;
+const TABLE_WORDS: u64 = 16 + PIECES * 6;
 const MOST_MOVED: usize = 32;
 
 pub(crate) struct Memories {
@@ -32,6 +32,8 @@ pub(crate) struct Memories {
     table: wgpu::Buffer,
     groups: wgpu::Buffer,
     picture: Cell<u32>,
+    change: Cell<u32>,
+    joined: wgpu::Buffer,
     is_empty: Cell<bool>,
     moved: RefCell<Vec<[Vec3; 2]>>,
 }
@@ -134,6 +136,8 @@ impl Memories {
             table: buffer(TABLE_WORDS * 4, wgpu::BufferUsages::STORAGE),
             groups: buffer(12, wgpu::BufferUsages::INDIRECT),
             picture: Cell::new(16),
+            change: Cell::new(1),
+            joined: buffer(12, wgpu::BufferUsages::INDIRECT),
             is_empty: Cell::new(true),
             moved: RefCell::default(),
         }
@@ -195,17 +199,21 @@ impl Memories {
         // The counts of the last picture, but not how many pieces were seen.
         encoder.clear_buffer(&self.table, 0, Some(40));
         let moved = joined(std::mem::take(&mut *self.moved.borrow_mut()));
-        let most = if is_empty { 65_535 } else { setting("FORJA_PIECES", 2048) };
+        if std::mem::take(&mut world.latest.borrow_mut().is_new) || !moved.is_empty() {
+            self.change.set(self.change.get().wrapping_add(1));
+        }
+        let most = if is_empty { 65_535 } else { setting("FORJA_PIECES", 1024) };
         let mut bytes: Vec<u8> = [picture, most, moved.len() as u32, world.latest.borrow().unready]
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .collect();
         bytes.extend((setting("FORJA_PIXELS", 12) as f32).to_le_bytes());
         bytes.extend(
-            [u32::from(is_empty), setting("FORJA_AGAIN", 16), 0]
+            [u32::from(is_empty), setting("FORJA_AGAIN", 16), setting("FORJA_ENDLESS", 1)]
                 .into_iter()
                 .flat_map(u32::to_le_bytes),
         );
+        bytes.extend([self.change.get(), 0, 0, 0, 0, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes));
         let mut boxes: Vec<f32> =
             moved.iter().flatten().flat_map(|it| it.extend(0.0).to_array()).collect();
         boxes.resize(MOST_MOVED * 8, 0.0);
@@ -238,18 +246,18 @@ impl Memories {
             entries: &entries,
         });
         let (width, height) = (depth.width(), depth.height());
-        let mut run = |encoder: &mut wgpu::CommandEncoder, pipeline, view, groups: Option<[u32; 2]>| {
+        let mut run = |encoder: &mut wgpu::CommandEncoder, pipeline, view, groups: Result<[u32; 2], &wgpu::Buffer>| {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, view, &[]);
             pass.set_bind_group(1, &own, &[]);
             match groups {
-                Some([x, y]) => pass.dispatch_workgroups(x, y, 1),
-                None => pass.dispatch_workgroups_indirect(&self.groups, 0),
+                Ok([x, y]) => pass.dispatch_workgroups(x, y, 1),
+                Err(groups) => pass.dispatch_workgroups_indirect(groups, 0),
             }
         };
         if setting("FORJA_SURFACES", 1) == 2 {
-            run(encoder, &self.exact, of_cells, Some([width, height]));
+            run(encoder, &self.exact, of_cells, Ok([width, height]));
             return;
         }
         let share = if is_empty { 8 } else { 16 };
@@ -261,28 +269,28 @@ impl Memories {
         }
         // Two that want the same place at once have to ask again.
         for _ in 0..if is_empty { 4 } else { 1 } {
-            run(encoder, &self.want, of_cells, Some(asked));
+            run(encoder, &self.want, of_cells, Ok(asked));
         }
         end_stage(encoder, "surfaces: find");
         if last < 2 {
             return;
         }
-        run(encoder, &self.choose, of_cells, Some([(PIECES / 64) as u32, 1]));
-        run(encoder, &self.count_up, of_cells, Some([1, 1]));
+        run(encoder, &self.choose, of_cells, Ok([(PIECES / 64) as u32, 1]));
+        run(encoder, &self.count_up, of_cells, Ok([1, 1]));
         encoder.copy_buffer_to_buffer(&self.table, 0, &self.groups, 0, 12);
+        encoder.copy_buffer_to_buffer(&self.table, 48, &self.joined, 0, 12);
         end_stage(encoder, "surfaces: choose");
         if last < 3 {
             return;
         }
-        run(encoder, &self.refresh, of_cells, None);
+        run(encoder, &self.refresh, of_cells, Err(&self.groups));
         end_stage(encoder, "surfaces: rays");
         if last < 4 {
             return;
         }
-        // As many as there may be; those without a piece end at once.
-        run(encoder, &self.smooth, of_cells, Some([(PIECES / 64) as u32, 1]));
+        run(encoder, &self.smooth, of_cells, Err(&self.joined));
         end_stage(encoder, "surfaces: join");
-        run(encoder, &self.show, of_probes, Some([width.div_ceil(8), height.div_ceil(8)]));
+        run(encoder, &self.show, of_probes, Ok([width.div_ceil(8), height.div_ceil(8)]));
         end_stage(encoder, "surfaces: show");
     }
 }
