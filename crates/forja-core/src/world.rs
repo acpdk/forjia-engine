@@ -287,6 +287,11 @@ impl<S: Serialize> World<S> {
         &self.looks.late
     }
 
+    /// The physics, for the experiment.
+    pub fn physics(&self) -> Option<&Physics> {
+        self.physics.as_ref()
+    }
+
     /// Ids of the entities with `tag`, in order.
     pub fn ids_with_tag(&self, tag: &str) -> Vec<String> {
         let tagged = self.bodies.iter().filter(|(_, body)| body.tags.contains(tag));

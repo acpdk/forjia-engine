@@ -7,6 +7,8 @@ use forja_physics::PHASES;
 use forja_schema::*;
 use std::time::Instant;
 
+mod audit;
+
 struct Crowd {
     kind: String,
 }
@@ -153,6 +155,10 @@ fn scene(kind: &str, count: usize) -> Scene {
         }
         _ => panic!("unknown scene"),
     }
+    build(all, flat, maps)
+}
+
+fn build(all: Vec<serde_json::Value>, flat: bool, _: serde_json::Value) -> Scene {
     let text = serde_json::json!({
         "format": 1, "seed": 1, "background": [0, 0, 0],
         "camera": {"position": [0, 5, 20], "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 10}},
@@ -164,6 +170,20 @@ fn scene(kind: &str, count: usize) -> Scene {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args[1] == "audit" {
+        for (wanted, name, scene) in audit::cases() {
+            let start = Instant::now();
+            let found = audit::audit(&scene, 10);
+            let kinds: std::collections::BTreeSet<_> = found.iter().filter_map(|it| it.split(':').next()).collect();
+            let right = if wanted.is_empty() { found.is_empty() } else { kinds.contains(wanted) };
+            println!("{} {name}: wanted {wanted:?} ({} ms)", if right { "OK " } else { "BAD" }, start.elapsed().as_millis());
+            found.iter().take(3).for_each(|it| println!("      {it}"));
+        }
+        return;
+    }
+    if args[1] == "slow" {
+        return audit::slow();
+    }
     let number = |n: usize, usual: usize| args.get(n).map_or(usual, |it| it.parse().unwrap());
     let (kind, count) = (args[1].clone(), number(2, 1000));
     let (ticks, repeats) = (number(3, 1200), number(4, 3));
@@ -202,6 +222,8 @@ fn main() {
         hashes.push(simulation.world().hash().unwrap());
         shape = look(simulation.world());
     }
+    let end = best.iter().rev().take(120).map(|it| it[PHASES]).sum::<f64>() / 120.0;
+    print!("last second {end:.3} ms: ");
     let mean = |n: usize| best.iter().map(|it| it[n]).sum::<f64>() / ticks as f64;
     let worst = best.iter().max_by(|a, b| a[PHASES].total_cmp(&b[PHASES])).unwrap();
     let late = best.iter().filter(|it| it[PHASES] > 8.333).count();

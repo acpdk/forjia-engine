@@ -93,8 +93,17 @@ struct Member {
     /// nothing to tell.
     rests: bool,
     /// Where it was when it last went somewhere, and for how long it has not since.
-    mean: Place,
+    around: [Place; 2],
+    restless: Real,
+    stays: Real,
     slow: bool,
+}
+
+/// How much faster than usual something at rest may tremble.
+const TREMBLING: Real = 10.0;
+
+fn usual_tremble() -> Real {
+    rapier::RigidBodyActivation::default_normalized_linear_threshold()
 }
 
 /// What the things that touch each other say about going to sleep.
@@ -154,6 +163,14 @@ impl Engine {
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
+        if crate::timing::setting("ASLEEP").is_some() {
+            for member in engine.members.values() {
+                let Some(body) = engine.world.bodies.get_mut(member.body) else { continue };
+                if member.settings.motion == Motion::Dynamic && member.velocity == Vec3::ZERO {
+                    body.sleep();
+                }
+            }
+        }
         engine
     }
 
@@ -296,6 +313,7 @@ impl Engine {
                 if let Some(body) = self.world.bodies.get_mut(handle) {
                     let activation = body.activation_mut();
                     activation.time_since_can_sleep = activation.time_until_sleep;
+                    activation.normalized_linear_threshold = usual_tremble() * TREMBLING;
                 }
             }
         }
@@ -329,6 +347,24 @@ impl Engine {
         let others = contacts.chain(overlaps).map(|(one, two)| if one == own { two } else { one });
         let names: BTreeSet<&str> = others.filter_map(|other| self.name_of(other)).collect();
         names.into_iter().collect()
+    }
+
+    /// How deep `id` is inside another solid, in metres, and in which.
+    pub(crate) fn deepest(&self, id: &str) -> Option<(f32, String)> {
+        let own = self.members.get(id)?.collider;
+        let pairs = self.world.narrow_phase.contact_pairs_with(own);
+        let depths = pairs.filter_map(|pair| {
+            let other = if pair.collider1 == own { pair.collider2 } else { pair.collider1 };
+            let points = pair.manifolds().iter().flat_map(|it| &it.points);
+            let depth = points.map(|it| -it.dist).max_by(f32::total_cmp)?;
+            Some((depth, self.name_of(other)?.to_string()))
+        });
+        depths.max_by(|one, other| one.0.total_cmp(&other.0)).filter(|it| it.0 > 0.0)
+    }
+
+    pub(crate) fn sleeps(&self, id: &str) -> bool {
+        let body = self.members.get(id).and_then(|it| self.world.bodies.get(it.body));
+        body.is_some_and(|body| body.is_sleeping())
     }
 
     pub(crate) fn hit(&self, id: &str) -> Option<Hit> {
@@ -621,7 +657,9 @@ impl Engine {
             walked: *solid.velocity,
             told: Place::of(solid),
             rests: false,
-            mean: Place::of(solid),
+            around: [Place::of(solid); 2],
+            restless: 0.0,
+            stays: 0.0,
             slow: false,
         };
         self.members.insert(solid.id.to_string(), member);
@@ -703,24 +741,30 @@ impl Member {
     /// Lets something sleep that trembles in its place. Rapier only looks at how far it goes in one
     /// step, and one thing that trembles keeps awake everything that touches it, however far.
     fn calm_down(&mut self, body: &mut RigidBody, seconds: Real) {
-        /// How long the movement is that it looks at, in seconds.
-        const WINDOW: Real = 1.0;
-        /// How fast the farthest point of something at rest may go in the mean. Rapier takes the same
-        /// for the last step alone.
-        const STILL: Real = 0.1;
-        /// The same for what sleeps only if nearly all that it touches does.
-        const SLOW: Real = 0.25;
-        /// How much faster than usual it may tremble.
-        const TREMBLING: Real = 10.0;
+        /// How often it remembers where it is, in seconds, and how far its farthest point may go from
+        /// the oldest of two places: at most as fast as what Rapier takes as rest in one step.
+        const OFTEN: Real = 0.5;
+        const FAR: Real = 0.05;
+        /// How long it has to tremble before the others may decide for it. What just began to move
+        /// has not gone far yet.
+        const GRACE: Real = 1.0;
         let reach = self.size.length() / 2.0;
-        // The mean of its last movements: what trembles goes forth and back.
-        let share = (seconds / WINDOW).min(1.0);
-        self.mean.velocity += (self.told.velocity - self.mean.velocity) * share;
-        self.mean.spin += (self.told.spin - self.mean.spin) * share;
-        let speed = self.mean.velocity.length() + self.mean.spin.length() * reach;
-        let usual = rapier::RigidBodyActivation::default_normalized_linear_threshold();
-        self.slow = speed < SLOW;
-        body.activation_mut().normalized_linear_threshold = if speed < STILL { usual * TREMBLING } else { usual };
+        let is_ready = body.activation().is_eligible_for_sleep();
+        self.restless = if is_ready { self.restless - seconds / 4.0 } else { self.restless + seconds };
+        self.restless = self.restless.clamp(0.0, GRACE * 2.0);
+        // Twice the sine of half the angle: about the angle, and the same on every system.
+        let turn = self.told.rotation * self.around[0].rotation.conjugate();
+        let turned = 2.0 * turn.xyz().length() * reach;
+        let stays = self.told.position.distance(self.around[0].position) + turned <= FAR;
+        self.stays += seconds;
+        if self.stays >= OFTEN {
+            self.around = [self.around[1], self.told];
+            self.stays = 0.0;
+        }
+        self.slow = stays && self.restless >= GRACE;
+        let usual = usual_tremble();
+        body.activation_mut().normalized_linear_threshold =
+            if self.slow { usual * TREMBLING } else { usual };
     }
 
     fn is_like(&self, solid: &Solid) -> bool {
