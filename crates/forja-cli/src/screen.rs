@@ -6,7 +6,8 @@ use forja_platform::SurfaceHandle;
 use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
-use crate::pace::PicturePace;
+use crate::pace::{PicturePace, budget};
+use crate::resolution::Resolution;
 use crate::times::{Clock, PictureTimes, Shown};
 
 /// Draws on its own thread, so that a slow graphics card never delays the input or the rules.
@@ -48,16 +49,18 @@ struct Slot {
 }
 
 impl Screen {
-    /// `renderer` draws in `window`.
+    /// `renderer` draws in `window`, always every pixel if it `keeps_resolution`.
     pub(crate) fn start(
         mut renderer: WindowRenderer,
         mut window: SurfaceHandle,
         clock: Clock,
+        keeps_resolution: bool,
     ) -> Self {
         let next = Arc::new(Next::default());
         let source = Arc::clone(&next);
         let thread = thread::spawn(move || {
             let (mut times, mut pace) = (PictureTimes::default(), PicturePace::default());
+            let mut resolution = Resolution::default();
             loop {
                 let asked = clock.now();
                 let Some((art, picture, was_hidden)) = source.take(asked) else { break };
@@ -67,11 +70,15 @@ impl Screen {
                 }
                 if let Some(art) = art {
                     renderer.load(&art)?;
+                    resolution.start_level();
                 }
                 if picture.window != window {
                     window = picture.window;
                     renderer.move_to(window.clone());
                 }
+                let most = renderer.resolution(&picture.frame).filter(|_| !keeps_resolution);
+                let share = most.map(|most| resolution.share(most));
+                renderer.limit_resolution(share.unwrap_or(1.0));
                 let begun = clock.now();
                 let is_drawn = renderer.draw(&picture.frame, &picture.marks, picture.size)?;
                 renderer.wait()?;
@@ -83,11 +90,16 @@ impl Screen {
                 let at = clock.now();
                 pace.drawn(ended, at);
                 if is_drawn {
+                    if let Some(most) = most {
+                        let time = ended.saturating_sub(begun);
+                        resolution.note(time, budget(picture.screen_rate), most);
+                    }
                     let (tick, input_at) = (picture.frame.tick, picture.input_at);
                     times.note(&Shown {
                         tick,
                         input_at,
                         drawn: Some((begun, ended)),
+                        resolution: share,
                         given_at,
                         at,
                     });
