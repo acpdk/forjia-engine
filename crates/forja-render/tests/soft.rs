@@ -169,6 +169,7 @@ fn a_bone_carries_a_cloth_and_a_hair() {
     model.color = [0.0; 3];
     let model = PlacedModel {
         model: "arm".to_string(),
+        coat: None,
         animation: Some(slide),
         expression: BTreeMap::new(),
         item: model,

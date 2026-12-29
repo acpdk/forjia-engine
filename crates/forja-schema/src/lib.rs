@@ -24,6 +24,7 @@ mod physics;
 mod promises;
 mod puppets;
 mod scene;
+mod screen;
 mod shape;
 mod sky;
 mod smoke;
@@ -78,6 +79,7 @@ pub use scene::{
     Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_MODELS,
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,
 };
+pub use screen::Screen;
 pub use shape::Shape;
 pub use sky::Sky;
 pub use smoke::Smoke;

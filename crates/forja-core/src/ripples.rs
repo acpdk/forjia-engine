@@ -92,8 +92,12 @@ fn reach_of(body: &Body) -> Vec3 {
 fn is_solid(body: &Body) -> bool {
     let is_only_light_or_smoke =
         body.emitter.is_some() || body.lamp.is_some() || body.smoke.is_some();
-    let has_shape = body.model.is_some() || body.piece.is_some() || !is_only_light_or_smoke;
-    has_shape && body.water.is_none() && body.map.is_none() && !body.room
+    let has_picture = body.sprite.is_some() || body.puppet.is_some();
+    let has_shape = body.model.is_some() || body.piece.is_some() || has_picture;
+    (has_shape || !is_only_light_or_smoke)
+        && body.water.is_none()
+        && body.map.is_none()
+        && !body.room
 }
 
 impl Ripples {

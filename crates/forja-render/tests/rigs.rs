@@ -25,7 +25,13 @@ fn placed(model: &str, animation: Option<ModelAnimation>) -> PlacedModel {
         size: [2.0; 3],
         color: [1.0; 3],
     };
-    PlacedModel { model: model.to_string(), animation, expression: BTreeMap::new(), item }
+    PlacedModel {
+        model: model.to_string(),
+        coat: None,
+        animation,
+        expression: BTreeMap::new(),
+        item,
+    }
 }
 
 fn renderer(models: &[(&str, &Glb)]) -> Renderer {

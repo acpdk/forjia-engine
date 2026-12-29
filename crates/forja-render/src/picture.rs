@@ -535,6 +535,7 @@ mod tests {
         };
         let ball = crate::PlacedModel {
             model: "ball".to_string(),
+            coat: None,
             animation: None,
             expression: Default::default(),
             item: item([0.0; 3], 2.0),

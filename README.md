@@ -362,7 +362,8 @@ fn surface(at: At, plain: Surface) -> Surface {
 }
 ```
 
-- `plain` is the shape without a material, with the `color` of its entity. Return it with what you change:
+- `plain` is the shape without a material, with the `color` of its entity, or the model as its file says,
+  with its images. Return it with what you change:
   `color`, `metallic`, `roughness`, `normal`, `glow` (light of its own, that may be above 1), `open`
   (the share of the light from all sides that arrives), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
@@ -377,7 +378,9 @@ fn surface(at: At, plain: Surface) -> Surface {
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or Chrome refuses them.
-- Only a `shape` can have a material yet, and one that does not `break`.
+- A `shape` that does not `break` or a `model` can have a material. On a model it covers all its parts,
+  and only the parts that its file makes see-through show what is behind when `opacity` is less than 1.
+  `own` does not follow the bones: on a model that moves them, place marks with `uv`.
 
 ## Text
 
@@ -571,6 +574,26 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
 - Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
 - A cloth has one colour and goes through itself, and hair falls to both sides of a line in the middle.
 - Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
+
+## The shape of the picture
+
+Without `screen` or `pixels` every screen is filled. The camera sees the same height in all of them, so
+a wider screen shows more of the level at the sides, even what the player should not see yet. `screen`
+says the narrowest and the widest shape that the picture may have:
+
+```json
+"screen": {"narrowest": [16, 9], "widest": [16, 9]}
+```
+
+- With the same shape twice, as here, every player sees the same part of the level. With two shapes,
+  such as `[4, 3]` and `[16, 9]`, the screens between both are filled: check the level with a `capture`
+  of each shape.
+- In any other screen the picture is as large as fits, with black bars around.
+- `texts` and menus stay in the picture. The buttons and sticks of `touch` stay at the corners of the
+  screen, over the bars too, where the thumbs are.
+- Each level has its own `screen`. Rules cannot read the shape of the real screen, because the same
+  inputs would then give another game in another device.
+- With `pixels` there is no `screen`: the small picture already has one shape.
 
 ## Pixel art
 

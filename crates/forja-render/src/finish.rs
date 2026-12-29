@@ -158,8 +158,11 @@ impl Finish {
             // Pixel art and drawings are made of the exact colours that somebody chose.
             let usual = if keeps_pixels || look.drawn { Colors::Vivid } else { Colors::Natural };
             let is_natural = f32::from(look.colors.unwrap_or(usual) == Colors::Natural);
-            let last = [look.saturation, hides_bands, is_natural, 0.0];
-            [first, [red, green, blue, look.contrast], last]
+            [
+                first,
+                [red, green, blue, look.contrast],
+                [look.saturation, hides_bands, is_natural, 0.0],
+            ]
         });
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("look"),

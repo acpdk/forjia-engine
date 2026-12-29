@@ -250,6 +250,7 @@ fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     let item = model.items.pop().unwrap();
     model.models = vec![PlacedModel {
         model: "cube".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item,

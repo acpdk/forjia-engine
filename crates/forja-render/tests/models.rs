@@ -49,6 +49,7 @@ fn first_texture() -> Option<TextureUse> {
 fn placed() -> PlacedModel {
     PlacedModel {
         model: "sheet".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item: cube([0.0; 3], 2.0, [1.0; 3]),
