@@ -1,0 +1,81 @@
+// What every file may use besides the functions of WGSL. All of it is written in the language itself.
+
+// ---- noise, from -1 to 1 and 0 on average
+fn fbm(p: vec3f, octaves: i32, gain: f32) -> f32 {
+    var q = p;
+    var sum = 0.0;
+    var size = 1.0;
+    for (var i = 0; i < octaves; i++) {
+        sum += noise(q) * size;
+        // Turned, so that the squares of one do not fall on those of the next.
+        q = vec3f(0.80 * q.y + 0.60 * q.z, 0.36 * q.y - 0.80 * q.x - 0.48 * q.z, 0.64 * q.z - 0.60 * q.x - 0.48 * q.y) * 2.03 + 17.3;
+        size *= gain;
+    }
+    return sum;
+}
+fn fbm(p: vec3f, octaves: i32) -> f32 { return fbm(p, octaves, 0.5); }
+fn ridge(p: vec3f, octaves: i32) -> f32 {
+    var q = p;
+    var sum = 0.0;
+    var size = 0.5;
+    for (var i = 0; i < octaves; i++) {
+        sum += (1.0 - abs(noise(q)) * 2.5) * size;
+        q = vec3f(0.80 * q.y + 0.60 * q.z, 0.36 * q.y - 0.80 * q.x - 0.48 * q.z, 0.64 * q.z - 0.60 * q.x - 0.48 * q.y) * 2.03 + 17.3;
+        size *= 0.5;
+    }
+    return sum;
+}
+fn noise3(p: vec3f) -> vec3f { return vec3f(noise(p), noise(p + 31.7), noise(p + 73.1)); }
+
+// ---- solids: metres to the surface, negative inside
+fn ball(p: vec3f, radius: f32) -> f32 { return length(p) - radius; }
+fn oval(p: vec3f, half: vec3f) -> f32 {
+    let far = length(p / half);
+    let steep = length(p / (half * half));
+    return far * (far - 1.0) / max(steep, 0.000001);
+}
+fn box(p: vec3f, half: vec3f, round: f32) -> f32 {
+    let q = abs(p) - half + round;
+    return length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - round;
+}
+fn box(p: vec3f, half: vec3f) -> f32 { return box(p, half, 0.0); }
+fn cylinder(p: vec3f, radius: f32, half_height: f32, round: f32) -> f32 {
+    let x = length(p.xz) - radius + round;
+    let y = abs(p.y) - half_height + round;
+    return min(max(x, y), 0.0) + length(vec2f(max(x, 0.0), max(y, 0.0))) - round;
+}
+fn cylinder(p: vec3f, radius: f32, half_height: f32) -> f32 { return cylinder(p, radius, half_height, 0.0); }
+fn capsule(p: vec3f, a: vec3f, b: vec3f, radius_a: f32, radius_b: f32) -> f32 {
+    let along = b - a;
+    let t = saturate(dot(p - a, along) / dot(along, along));
+    return length(p - a - along * t) - mix(radius_a, radius_b, t);
+}
+fn capsule(p: vec3f, a: vec3f, b: vec3f, radius: f32) -> f32 { return capsule(p, a, b, radius, radius); }
+fn ring(p: vec3f, radius: f32, thick: f32) -> f32 {
+    return length(vec2f(length(p.xz) - radius, p.y)) - thick;
+}
+
+// ---- how solids go together; `soft` is the metres in which one turns into the other
+fn join(a: f32, b: f32, soft: f32) -> f32 {
+    let h = max(soft - abs(a - b), 0.0) / max(soft, 0.000001);
+    return min(a, b) - h * h * soft * 0.25;
+}
+fn join(a: f32, b: f32) -> f32 { return min(a, b); }
+fn meet(a: f32, b: f32, soft: f32) -> f32 { return -join(-a, -b, soft); }
+fn meet(a: f32, b: f32) -> f32 { return max(a, b); }
+fn cut(a: f32, b: f32, soft: f32) -> f32 { return -join(-a, b, soft); }
+fn cut(a: f32, b: f32) -> f32 { return max(a, -b); }
+
+// ---- places
+fn turn_x(p: vec3f, degrees: f32) -> vec3f {
+    let c = cos(radians(degrees)); let s = sin(radians(degrees));
+    return vec3f(p.x, c * p.y + s * p.z, c * p.z - s * p.y);
+}
+fn turn_y(p: vec3f, degrees: f32) -> vec3f {
+    let c = cos(radians(degrees)); let s = sin(radians(degrees));
+    return vec3f(c * p.x - s * p.z, p.y, c * p.z + s * p.x);
+}
+fn turn_z(p: vec3f, degrees: f32) -> vec3f {
+    let c = cos(radians(degrees)); let s = sin(radians(degrees));
+    return vec3f(c * p.x + s * p.y, c * p.y - s * p.x, p.z);
+}

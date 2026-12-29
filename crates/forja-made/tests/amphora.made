@@ -1,0 +1,84 @@
+// An old clay amphora, 0.8 m, standing on its foot.
+fn egg(p: vec3f, h: vec3f) -> f32 {
+    let k0 = length(p / h);
+    let k1 = length(p / (h * h));
+    return k0 * (k0 - 1.0) / max(k1, 0.001);
+}
+fn place(p: vec3f) -> vec3f { return p + noise3(p * 3.0 + seed) * 0.004; }
+fn body(q: vec3f) -> f32 {
+    let y = q.y - 0.44;
+    return egg(vec3f(q.x, y, q.z), vec3f(0.185, select(0.42, 0.185, y > 0.0), 0.185));
+}
+fn handles(q: vec3f) -> f32 {
+    let h = vec3f(abs(q.x), q.y, q.z * 0.5);
+    let s = 0.0105;
+    var d = capsule(h, vec3f(0.045, 0.712, 0.0), vec3f(0.092, 0.727, 0.0), s);
+    d = join(d, capsule(h, vec3f(0.092, 0.727, 0.0), vec3f(0.121, 0.718, 0.0), s), 0.008);
+    d = join(d, capsule(h, vec3f(0.121, 0.718, 0.0), vec3f(0.140, 0.690, 0.0), s), 0.008);
+    d = join(d, capsule(h, vec3f(0.140, 0.690, 0.0), vec3f(0.146, 0.650, 0.0), s), 0.008);
+    d = join(d, capsule(h, vec3f(0.146, 0.650, 0.0), vec3f(0.136, 0.550, 0.0), s, 0.014), 0.008);
+    // a groove down the strap
+    return d + 0.003 * smoothstep(0.006, 0.0, abs(q.z));
+}
+fn crack(q: vec3f) -> f32 {
+    let w = q + noise3(q * 30.0) * 0.003;
+    let l = abs(noise(w * 3.0 + 2.0 + seed));
+    let where_ = smoothstep(0.2, 0.4, noise(q * 3.0 + 40.0));
+    return (1.0 - smoothstep(0.0, 0.009, l)) * where_;
+}
+// 1 where the surface has flaked off
+fn flake(q: vec3f) -> f32 { return smoothstep(0.30, 0.37, fbm(q * 9.0 + 17.0 + seed, 5)); }
+// 1 where crust from the sea or the ground remains
+fn crust(q: vec3f) -> f32 { return smoothstep(0.08, 0.4, fbm(q * 6.0 + 60.0 + seed, 5) + 0.25 * noise(q * 2.0 + 9.0)); }
+fn shape(p: vec3f) -> f32 {
+    let q = place(p);
+    let r = length(q.xz);
+    var d = body(q);
+    let neck = cylinder(q - vec3f(0.0, 0.68, 0.0), 0.054 + 0.010 * smoothstep(0.66, 0.79, q.y), 0.11, 0.004);
+    d = join(d, neck, 0.05);
+    d = join(d, cylinder(q - vec3f(0.0, 0.035, 0.0), 0.036 + 0.012 * smoothstep(0.04, 0.0, q.y), 0.035, 0.008), 0.03);
+    d = join(d, handles(q), 0.014);
+    d = join(d, cylinder(q - vec3f(0.0, 0.778, 0.0), 0.076, 0.018, 0.009), 0.008);
+    // wheel marks, on what was turned and not on the handles
+    let turned = 1.0 - smoothstep(0.0, 0.01, body(q) - 0.02) * smoothstep(0.075, 0.085, r);
+    let wheel = sin(q.y * 560.0 + 9.0 * noise(vec3f(q.x * 2.0, q.y * 22.0, q.z * 2.0)));
+    d = d - 0.00035 * turned * wheel * (0.6 + 0.6 * noise(q * 7.0));
+    d = d + 0.0012 * smoothstep(0.004, 0.0, abs(q.y - 0.585)) + 0.0012 * smoothstep(0.004, 0.0, abs(q.y - 0.570));
+    // hollow inside
+    let hole = min(body(q) + 0.012, cylinder(q - vec3f(0.0, 0.72, 0.0), 0.043 + 0.012 * smoothstep(0.74, 0.8, q.y), 0.14, 0.0));
+    d = cut(d, hole, 0.005);
+    // bites out of the mouth
+    let bite = min(ball(q - vec3f(0.055, 0.805, 0.055), 0.030), ball(q - vec3f(-0.03, 0.806, 0.072), 0.017)) + 0.009 * fbm(q * 45.0, 3);
+    d = cut(d, bite, 0.002);
+    d = d + 0.0014 * flake(q) + 0.004 * crack(q);
+    d = d - crust(q) * (0.0008 + 0.0014 * fbm(q * 90.0, 3));
+    // pits and grain
+    d = d + 0.002 * smoothstep(0.45, 0.7, noise(q * 95.0)) + 0.0005 * fbm(q * 260.0, 2);
+    return d;
+}
+fn skin(p: vec3f, n: vec3f, open: f32) -> Skin {
+    let q = place(p);
+    let big = fbm(q * 4.0 + seed, 4);
+    let mid = fbm(q * 22.0, 3);
+    let fine = noise(q * 300.0);
+    var c = mix(rgb(0x7c523d), rgb(0xa98268), 0.5 + 0.8 * big);
+    c = mix(c, rgb(0xbf9e80), saturate(mid * 0.8));
+    // smoke of the kiln on one side
+    c = mix(c, rgb(0x57392c), 0.65 * smoothstep(0.0, 0.5, q.z * -2.5 + big * 0.8));
+    // worn dark bands of slip
+    let band = smoothstep(0.012, 0.009, abs(q.y - 0.548)) + smoothstep(0.005, 0.003, abs(q.y - 0.525)) + smoothstep(0.02, 0.017, abs(q.y - 0.40));
+    let kept = smoothstep(-0.15, 0.12, fbm(q * 18.0 + 5.0, 4) + 0.1);
+    c = mix(c, rgb(0x3d2219), saturate(band) * kept * 0.8);
+    c = mix(c, rgb(0xac7452), flake(q) * 0.8);
+    // stains that run down
+    let run = smoothstep(0.05, 0.45, fbm(q * vec3f(22.0, 2.2, 22.0) + 8.0, 4));
+    c = mix(c, c * rgb(0x7d6552), run * 0.8);
+    let cr = crust(q);
+    c = mix(c, mix(rgb(0xa89c86), rgb(0xd8cfba), 0.5 + mid), cr * 0.75);
+    // earth low down and in the corners
+    let dirt = saturate(smoothstep(0.22, 0.0, q.y + 0.1 * big) * 0.7 + (1.0 - open) * 0.7);
+    c = mix(c, rgb(0x4d3d2e), dirt);
+    c = mix(c, rgb(0x1f1510), crack(q) * 0.85);
+    c = c * (1.0 + 0.10 * fine);
+    return Skin(c * mix(0.5, 1.0, open), 0.78 + 0.15 * cr + 0.08 * mid);
+}

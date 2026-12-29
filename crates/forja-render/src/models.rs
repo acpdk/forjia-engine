@@ -89,6 +89,8 @@ pub(crate) struct Loaded {
 /// The triangles of one material.
 struct Part {
     look: Look,
+    /// How a surface made by a program is drawn, in the stages where it is seen.
+    made: BTreeMap<Stage, LatePipeline>,
     material: wgpu::BindGroup,
     vertices: wgpu::Buffer,
     /// The bones that each corner follows, in a model that has them.
@@ -167,7 +169,8 @@ impl Models {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
-            include_str!("model.wgsl")
+            include_str!("model.wgsl"),
+            include_str!("not_made.wgsl")
         );
         self.pipelines.get_or_init(|| {
             let mut pipelines = BTreeMap::new();
@@ -221,7 +224,13 @@ impl Models {
             let at_rest = at_rest.unwrap_or_default();
             let part = |((mesh, patches), material)| {
                 let gpu = (device, queue, &self.shifts_layout);
-                Part::new(gpu, (mesh, patches), material, (bones, &at_rest))
+                let mut part = Part::new(gpu, (mesh, patches), material, (bones, &at_rest));
+                if let Some(made) = &mesh.material.made {
+                    part.made = made_pipelines(device, &self.layout, made, part.look);
+                    // The clusters have their own shader, which does not know the program.
+                    part.cut = None;
+                }
+                part
             };
             let parts = parts.map(part).collect();
             // Frees the copies of the textures that were made on the way to the graphics card.
@@ -534,7 +543,8 @@ impl Models {
                 seen.into_iter().flatten().filter_map(|it| prepared.whole(it)).collect();
             let parts = loaded.parts.iter().filter(|part| !is_chosen(part));
             for part in parts.filter(|part| part.look.is_see_through == is_see_through) {
-                let pipeline = self.pipelines.get().and_then(|it| it.get(&(stage, part.look)));
+                let usual = || self.pipelines.get().and_then(|it| it.get(&(stage, part.look)));
+                let pipeline = part.made.get(&stage).or_else(usual);
                 let Some(pipeline) = pipeline else { continue };
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(1, &part.material, &[]);
@@ -687,6 +697,7 @@ impl Part {
         });
         let storage = wgpu::BufferUsages::STORAGE;
         Self {
+            made: BTreeMap::new(),
             shifts,
             look,
             material,
@@ -807,6 +818,30 @@ fn pose_bytes(bones: &[Mat4], weights: &[f32]) -> Vec<u8> {
     let mut bytes = to_bytes(&numbers);
     bytes.resize(bytes.len().next_multiple_of(BYTES_PER_BONE), 0);
     bytes
+}
+
+/// The pipelines of a surface made by a program. The other stages only need its triangles.
+fn made_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    made: &str,
+    look: Look,
+) -> BTreeMap<Stage, LatePipeline> {
+    let source = [
+        include_str!("moved.wgsl"),
+        include_str!("place.wgsl"),
+        include_str!("model.wgsl"),
+        include_str!("made.wgsl"),
+        made,
+    ];
+    let shader = Stage::compile(device, "made", &source.concat());
+    let stages = [Stage::Picture, Stage::Around, Stage::Room, Stage::Shiny];
+    let pipelines = stages.map(|stage| {
+        let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+        let create = move || create_pipeline(&device, &layout, &shader, (stage, look));
+        (stage, LatePipeline::new(Box::new(create)))
+    });
+    pipelines.into_iter().collect()
 }
 
 fn create_pipeline(

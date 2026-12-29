@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use forja_assets::{Model, Rig, in_parallel};
+use forja_assets::{AssetError, Model, Rig, in_parallel};
+use forja_made::Made;
 use forja_schema::{Diagnostic, Scene, limit};
 use serde_json::{Value, json};
 
@@ -27,6 +28,34 @@ struct Total {
     textures: usize,
 }
 
+/// Most triangles of what a program describes, unless its name asks for others.
+const MADE_TRIANGLES: f32 = 500_000.0;
+
+/// Reads a model, or makes it when its file is a program. `rock.made?seed=3&triangles=100000` is
+/// another rock of the same kind, with fewer triangles.
+fn load(folder: &Path, file: &str) -> Result<Model, AssetError> {
+    let (name, wanted) = file.split_once('?').unwrap_or((file, ""));
+    if !name.ends_with(".made") {
+        return Model::load(folder, file);
+    }
+    let number = |key: &str, usual: f32| {
+        let found = wanted.split('&').find_map(|it| it.strip_prefix(key)?.strip_prefix('='));
+        found.and_then(|it| it.parse().ok()).unwrap_or(usual)
+    };
+    let bytes = forja_files::read(&folder.join(name), 1024 * 1024)
+        .map_err(|it| AssetError { message: it.to_string(), fix: "Write the file." })?;
+    let text = String::from_utf8_lossy(&bytes);
+    let triangles = number("triangles", MADE_TRIANGLES).clamp(0.0, 2_000_000.0) as usize;
+    let made = Made::read(&text, number("seed", 0.0)).and_then(|it| it.model(triangles));
+    made.map_err(|it| {
+        let line = it.line.map(|line| format!("line {line}: ")).unwrap_or_default();
+        AssetError {
+            message: format!("{line}{}. {}", it.message, it.fix),
+            fix: "Read docs/made.md.",
+        }
+    })
+}
+
 /// Reads every model of the scene at `path`.
 pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, Model>, Envelope> {
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
@@ -40,7 +69,7 @@ pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, 
         let is_over = bytes.load(Ordering::Relaxed) > MAX_SCENE_BYTES
             || bad.load(Ordering::Relaxed) >= MAX_BAD_MODELS;
         (!is_over).then(|| {
-            let model = Model::load(folder, file);
+            let model = load(folder, file);
             match &model {
                 Ok(model) => drop(bytes.fetch_add(model.graphics_bytes(), Ordering::Relaxed)),
                 Err(_) => drop(bad.fetch_add(1, Ordering::Relaxed)),
@@ -50,7 +79,7 @@ pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, 
     });
     for ((name, file), model) in files.into_iter().zip(read) {
         let at = format!("models.{name}");
-        match model.unwrap_or_else(|| Model::load(folder, file)) {
+        match model.unwrap_or_else(|| load(folder, file)) {
             Ok(model) => {
                 if let Some(limit) = total.add(&model) {
                     let fix = "Use fewer models, or simpler ones with smaller textures.";

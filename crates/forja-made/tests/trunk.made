@@ -1,0 +1,91 @@
+// A fallen old trunk along X, 3 m.
+fn bend(p: vec3f) -> vec3f {
+    let x = p.x;
+    let c = vec3f(0.0, 0.255 - 0.024 * x + 0.05 * smoothstep(0.7, 1.6, -x) + 0.02 * sin(x * 1.7 + seed), 0.07 * sin(x * 1.3 + 0.6));
+    return p - c + noise3(p * 2.2 + seed) * 0.018;
+}
+fn radius(q: vec3f) -> f32 {
+    let r = max(length(q.yz), 0.001);
+    let u = q.yz / r;
+    let flare = 0.055 * smoothstep(0.7, 1.6, -q.x);
+    return 0.235 - 0.022 * q.x + flare + 0.03 * noise(vec3f(q.x * 0.8, u * 1.3) + seed)
+        + (0.012 + flare * 0.5) * noise(vec3f(q.x * 0.4, u * 2.8) + 7.0);
+}
+// 1 where the bark is still there
+fn barked(q: vec3f) -> f32 {
+    let f = fbm(vec3f(q.x * 1.3, q.yz * 3.5) + 3.0 + seed, 4);
+    let ends = smoothstep(1.42, 1.25, abs(q.x) + 0.12 * noise(q * vec3f(2.0, 11.0, 11.0)));
+    return smoothstep(-0.27, -0.23, f) * smoothstep(0.35, 0.45, ends);
+}
+// 0 in the furrows of the bark, 1 on the plates
+fn plates(q: vec3f) -> f32 {
+    // long plates that fork, with cross breaks that are shallower
+    let w = q + noise3(q * vec3f(4.0, 10.0, 10.0)) * vec3f(0.05, 0.016, 0.016);
+    let long = smoothstep(0.02, 0.24, cells(w * vec3f(3.2, 27.0, 27.0)).edge);
+    let small = smoothstep(0.0, 0.16, abs(noise(w * vec3f(26.0, 34.0, 34.0))));
+    return long * mix(0.72, 1.0, small);
+}
+fn mossy(q: vec3f) -> f32 {
+    let up = q.y / max(length(q.yz), 0.001);
+    return smoothstep(0.05, 0.4, up * 0.65 + 0.7 * fbm(q * vec3f(2.2, 4.0, 4.0) + 11.0, 4) - 0.35);
+}
+fn shape(p: vec3f) -> f32 {
+    let q = bend(p);
+    let r = length(q.yz);
+    let bk = barked(q);
+    let pl = plates(q);
+    let m = mossy(q);
+    let fibre = fbm(q * vec3f(3.0, 55.0, 55.0), 3);
+    var d = r - radius(q) + 0.022;
+    d = d + 0.004 * fibre * (1.0 - bk);
+    d = d - bk * (0.007 + 0.017 * pl + 0.006 * fbm(q * vec3f(22.0, 80.0, 80.0), 4));
+    // broken branch
+    let a = vec3f(0.55, 0.12, 0.10);
+    let b = vec3f(0.70, 0.36, 0.27);
+    let stub = max(capsule(q, a, b, 0.062, 0.042) + 0.006 * noise(vec3f(q.x - q.y * 0.6, q.z - q.y * 0.7, q.y * 0.1) * 70.0), dot(q - b, normalize(b - a)) + 0.03 + 0.035 * noise(vec3f(q.x - q.y * 0.6, q.z - q.y * 0.7, q.y * 0.1) * 60.0));
+    d = join(d, stub, 0.05);
+    // broken ends, with splinters
+    let splint = 0.07 * noise(vec3f(q.x * 0.5, q.yz * 7.0) + seed) + 0.075 * abs(noise(vec3f(q.x, q.yz * 22.0))) + 0.03 * noise(vec3f(q.x * 2.0, q.yz * 70.0));
+    let lean = 0.35 * q.y * sign(q.x);
+    d = meet(d, (abs(q.x) - 1.42 + splint + lean) * 0.45, 0.006);
+    // rotten hollow at the wide end
+    let hole = capsule(q, vec3f(-1.7, -0.02, 0.02), vec3f(-1.05, 0.0, 0.0), 0.13, 0.05) + 0.03 * noise(q * vec3f(3.0, 13.0, 13.0)) + 0.006 * fibre;
+    d = cut(d, hole, 0.015);
+    // cracks along the bare wood
+    let crack = abs(noise(q * vec3f(0.9, 9.0, 9.0) + 21.0));
+    d = d + 0.012 * (1.0 - smoothstep(0.0, 0.07, crack)) * (1.0 - bk);
+    // moss cushions
+    d = d - m * (0.010 + 0.010 * noise(q * 30.0) + 0.004 * noise(q * 170.0));
+    return d;
+}
+fn skin(p: vec3f, n: vec3f, open: f32) -> Skin {
+    let q = bend(p);
+    let r = length(q.yz);
+    let deep = radius(q) - r;
+    let bk = barked(q) * smoothstep(0.034, 0.026, deep);
+    let pl = plates(q);
+    let big = fbm(q * 2.5 + 5.0, 3);
+    let fine = fbm(q * vec3f(30.0, 90.0, 90.0), 3);
+    var bark = mix(rgb(0x261e18), rgb(0x7a7066), pl * 0.8 + 0.25 * fine);
+    bark = mix(bark, rgb(0x8c8578), saturate(big * 0.9) * pl);
+    // wood: weathered on the flank, warm and ringed in the breaks
+    let fibre = fbm(q * vec3f(3.0, 70.0, 70.0), 3);
+    let old = mix(rgb(0x6b5a47), rgb(0xa39480), 0.5 + 0.7 * fibre);
+    let rings = 0.5 + 0.5 * sin((r + 0.012 * noise(q * vec3f(1.0, 9.0, 9.0))) * 520.0);
+    var fresh = mix(rgb(0x8a6239), rgb(0xc49a66), 0.55 * rings + 0.45 * (0.5 + fibre));
+    fresh = mix(rgb(0x4a3320), fresh, smoothstep(0.03, 0.17, r + 0.05 * big));
+    let wood = mix(old, fresh, smoothstep(0.03, 0.05, deep));
+    var c = mix(wood, bark, bk);
+    // lichen
+    let li = smoothstep(0.32, 0.42, fbm(q * 13.0 + 31.0, 3)) * bk * pl;
+    c = mix(c, rgb(0x9fa58a), li * 0.7);
+    c = mix(c, c * rgb(0xb09c88), 0.5 + 0.5 * big);
+    // damp earth low down
+    c = mix(c, c * rgb(0x8a7560), smoothstep(0.2, 0.0, p.y));
+    let m = mossy(q) * smoothstep(-0.3, 0.2, n.y);
+    var moss = mix(rgb(0x1f2a10), rgb(0x5a6630), saturate(0.45 + 0.4 * noise(q * 38.0) + 0.4 * noise(q * 150.0) + 0.3 * big));
+    // some of it dry
+    moss = mix(moss, rgb(0x7c6f3c), 0.6 * smoothstep(0.1, 0.5, fbm(q * 9.0 + 50.0, 3)));
+    c = mix(c, moss, m);
+    return Skin(c * mix(0.35, 1.0, open), mix(0.88, 0.97, m));
+}

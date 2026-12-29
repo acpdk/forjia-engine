@@ -30,6 +30,10 @@ struct Corner {
     @location(4) tint: vec3f,
     // 1 for models with bones.
     @location(5) @interpolate(flat) is_figure: f32,
+    // Where it is in the model, and how the model is turned, for surfaces made by a program.
+    @location(6) own: vec3f,
+    @location(7) @interpolate(flat) row_x: vec3f,
+    @location(8) @interpolate(flat) row_y: vec3f,
 }
 
 // Light a surface that is not metal reflects when seen from the front.
@@ -58,6 +62,9 @@ fn corner_of(in: Vertex, place: Place) -> Corner {
     out.uv = in.uv;
     out.color = in.color * place.tint;
     out.tint = place.tint.rgb;
+    out.own = in.position;
+    out.row_x = place.row_x.xyz;
+    out.row_y = place.row_y.xyz;
     return out;
 }
 
@@ -155,6 +162,7 @@ fn sharpness() -> f32 {
 }
 
 fn surface_of(in: Corner, is_front: bool) -> Surface {
+    if IS_MADE { return surface_made(in); }
     let finer = sharpness();
     let metal_rough = textureSampleBias(metal_rough_texture, metal_rough_sampler, in.uv, finer);
     var relief = textureSampleBias(normal_texture, normal_sampler, in.uv, finer).xyz * 2 - 1;

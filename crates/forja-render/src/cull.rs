@@ -163,6 +163,7 @@ impl Cull {
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
             include_str!("model.wgsl"),
+            include_str!("not_made.wgsl"),
             include_str!("cluster.wgsl"),
             include_str!("chosen.wgsl")
         );

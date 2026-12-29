@@ -1,0 +1,47 @@
+// A boulder of limestone: layers, broken faces, cracks, pits and moss where rain stays.
+fn cracks(p: vec3f) -> f32 {
+    let q = p + noise3(p * 2.0) * 0.25;
+    let c = cells(q * vec3f(1.6, 2.6, 1.6));
+    return smoothstep(0.05, 0.0, c.edge) * smoothstep(-0.25, 0.25, noise(p * 1.7 + 5.0));
+}
+fn shape(p: vec3f) -> f32 {
+    let q = p + noise3(p * 0.9 + seed) * 0.22;
+    var d = box(turn_y(q, 20.0), vec3f(0.75, 0.42, 0.55), 0.22);
+    // Faces where pieces broke off.
+    for (var i = 0; i < 9; i++) {
+        let k = f32(i) + seed * 17.0;
+        let away = normalize(vec3f(hash(vec3f(k, 1.0, 0.0)) - 0.5, hash(vec3f(k, 2.0, 0.0)) * 0.9 - 0.2, hash(vec3f(k, 3.0, 0.0)) - 0.5));
+        let far = 0.42 + 0.16 * hash(vec3f(k, 4.0, 0.0));
+        d = meet(d, dot(p / vec3f(1.3, 0.85, 1.0), away) - far + 0.03 * noise(p * 5.0 + k), 0.03);
+    }
+    // Layers of stone, some softer than others.
+    let y = p.y + 0.06 * noise(p * 1.5) + 0.12 * p.x;
+    d += 0.014 * fbm(vec3f(p.x * 1.5, y * 16.0, p.z * 1.5), 4);
+    d += 0.035 * cracks(p);
+    d -= 0.012 * ridge(p * 5.0, 4);
+    d += 0.0045 * fbm(p * 38.0, 5, 0.6);
+    // Pits.
+    let pit = cells(p * 26.0);
+    d += 0.006 * smoothstep(0.34, 0.1, pit.dist) * step(0.55, pit.id);
+    return d;
+}
+fn skin(p: vec3f, n: vec3f, open: f32) -> Skin {
+    let broad = fbm(p * 3.0 + 9.0, 5, 0.6);
+    let fine = fbm(p * 60.0, 4, 0.65);
+    var color = mix(rgb(0x857a68), rgb(0xb4a78e), smoothstep(-0.35, 0.35, broad + 0.4 * fine));
+    // Rust that came out with the water.
+    color = mix(color, rgb(0x8d6b45), 0.45 * smoothstep(0.1, 0.5, fbm(p * vec3f(4.0, 1.5, 4.0) + 40.0, 4)));
+    // Grains.
+    color *= 1.0 + 0.22 * fine + 0.10 * noise(p * 300.0);
+    // Dirt where it is deep.
+    let deep = smoothstep(0.75, 0.3, open + 0.1 * fine);
+    color = mix(color, rgb(0x3b342a), 0.75 * max(deep, cracks(p)));
+    // Lichen, in patches with an edge.
+    let spot = cells(p * 11.0 + noise3(p * 30.0) * 0.25);
+    let lichen = step(0.72, spot.id) * smoothstep(0.42, 0.3, spot.dist) * smoothstep(0.0, 0.3, broad);
+    color = mix(color, mix(rgb(0xb9b89a), rgb(0xd0ceb4), smoothstep(-0.3, 0.3, fine)), 0.8 * lichen);
+    // Moss, where it looks up and rain stays.
+    let moss = smoothstep(0.45, 0.75, n.y * 0.75 + 0.45 * broad + 0.2 * fine + 0.25 * (1.0 - open));
+    color = mix(color, mix(rgb(0x2f3a16), rgb(0x66702c), smoothstep(-0.5, 0.5, noise(p * 90.0) + fine)), moss);
+    return Skin(color, mix(0.88, 1.0, moss));
+}

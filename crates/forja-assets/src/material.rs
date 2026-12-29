@@ -27,6 +27,7 @@ impl Default for Material {
             alpha: Alpha::Opaque,
             double_sided: false,
             unlit: false,
+            made: None,
         }
     }
 }
@@ -102,6 +103,7 @@ pub(crate) fn read(material: &gltf::Material<'_>) -> Result<Material, AssetError
         },
         double_sided: material.double_sided(),
         unlit: material.unlit(),
+        made: None,
     })
 }
 

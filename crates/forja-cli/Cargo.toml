@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 clap.workspace = true
 forja-assets.workspace = true
+forja-made.workspace = true
 forja-audio.workspace = true
 forja-core.workspace = true
 forja-files.workspace = true

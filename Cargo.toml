@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 forja-schema = { path = "crates/forja-schema" }
 forja-assets = { path = "crates/forja-assets" }
+forja-made = { path = "crates/forja-made" }
 forja-files = { path = "crates/forja-files" }
 forja-core = { path = "crates/forja-core" }
 forja-audio = { path = "crates/forja-audio" }
@@ -22,7 +23,7 @@ forja-render = { path = "crates/forja-render" }
 forja-cli = { path = "crates/forja-cli" }
 assert_no_alloc = { version = "1.1.2", default-features = false }
 clap = { version = "4", features = ["derive"] }
-glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "libm", "serde", "f64", "u32"] }
+glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "libm", "serde", "f64", "i32", "u32"] }
 gltf = { version = "1.4", default-features = false, features = ["KHR_materials_emissive_strength", "KHR_materials_unlit", "extras", "names"] }
 half = "2.7"
 hound = "3.5"

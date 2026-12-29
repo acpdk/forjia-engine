@@ -444,6 +444,7 @@ dependencies = [
  "forja-audio",
  "forja-core",
  "forja-files",
+ "forja-made",
  "forja-platform",
  "forja-render",
  "forja-schema",
@@ -473,6 +474,16 @@ dependencies = [
 [[package]]
 name = "forja-files"
 version = "0.1.0"
+
+[[package]]
+name = "forja-made"
+version = "0.1.0"
+dependencies = [
+ "forja-assets",
+ "glam 0.34.3",
+ "libm",
+ "png",
+]
 
 [[package]]
 name = "forja-physics"
@@ -518,6 +529,7 @@ name = "forja-render"
 version = "0.1.0"
 dependencies = [
  "forja-assets",
+ "forja-made",
  "forja-pieces",
  "forja-schema",
  "glam 0.34.3",

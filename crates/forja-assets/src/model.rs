@@ -99,6 +99,9 @@ pub struct Material {
     pub double_sided: bool,
     /// Whether to show the base colour as it is, without light.
     pub unlit: bool,
+    /// The functions of a program that says how each place looks, instead of textures. The corners of
+    /// its triangles then keep how open they are as the first number of `uv`.
+    pub made: Option<std::sync::Arc<str>>,
 }
 
 /// What the transparency of a surface means.
