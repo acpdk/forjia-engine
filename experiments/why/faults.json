@@ -1,0 +1,23 @@
+{"note":"Written before the code that answers. `truth` is where the fault is: `line` of the edit, or a value of the scene. kind: write = the faulty line writes the state; pure = it only computes or decides; scene = data; absent = something never happens.",
+"tuned":[
+{"id":"m1","game":"minimal","kind":"pure","find":"if touches(world, PLAYER, GUARD) {","put":"if touches(world, \"coin_2\", GUARD) {","ticks":20000,"ask":"status"},
+{"id":"m2","game":"minimal","kind":"write","find":"guard_direction = random_direction(world);","put":"guard_direction = random_direction(world) * 3.0;","ticks":20000,"ask":"status"},
+{"id":"m3","game":"minimal","kind":"absent","find":"let limit = Vec3::new(ARENA_HALF, f32::MAX, ARENA_HALF);","put":"let limit = Vec3::new(3.0, f32::MAX, ARENA_HALF);","inputs":"win","ask":"status=won"},
+{"id":"m4","game":"minimal","kind":"write","find":"world.emit(\"coin_collected\", &coin);","put":"world.emit(\"coin_collected\", &coin); if let Some(it) = world.bodies.get_mut(PLAYER) { it.size *= 4.0; }","inputs":"win","ask":"status"},
+{"id":"m5","game":"minimal","kind":"scene","entity":"guard","field":"size","value":[12,1.4,12],"ticks":20000,"ask":"status"},
+{"id":"m6","game":"minimal","kind":"pure","find":"axis(Move::Up, Move::Down, Stick::Y)","put":"axis(Move::Down, Move::Up, Stick::Y)","inputs":"win","ask":"player.position"},
+{"id":"m7","game":"minimal","kind":"write","find":"coins.saturating_add(1)","put":"coins.saturating_add(2)","inputs":"win","ask":"state.coins"},
+{"id":"m8","game":"minimal","kind":"absent","find":"world.bodies.remove(&coin);","put":"","inputs":"win","ask":"status=won"},
+{"id":"l1","game":"lift","kind":"pure","find":"(world.tick() / LIFT_TICKS).is_multiple_of(2)","put":"!(world.tick() / LIFT_TICKS).is_multiple_of(2)","inputs":"flat_win","ask":"status"},
+{"id":"l2","game":"lift","kind":"write","find":"lift.velocity.y = if","put":"lift.velocity.x = 0.5; lift.velocity.y = if","inputs":"flat_win","ask":"status"},
+{"id":"l3","game":"lift","kind":"pure","find":"input.is_held(Move::Jump) && stands(world)","put":"input.is_held(Move::Jump)","hold":"jump","ticks":300,"ask":"state.jumps"},
+{"id":"l4","game":"lift","kind":"pure","find":"clamp_length_max(1.0) * PLAYER_SPEED","put":"clamp_length_max(1.0) * PLAYER_SPEED * (1.0 - 2.0 * world.state.bumps.min(1) as f32)","inputs":"flat_win","ask":"status"},
+{"id":"l5","game":"lift","kind":"scene","entity":"ground","field":"size","value":[2,1,1],"inputs":"flat_win","ask":"status"},
+{"id":"l6","game":"lift","kind":"absent","find":"const STEP: f32 = 0.05;","put":"const STEP: f32 = 0.0;","hold":"jump","ticks":300,"ask":"state.jumps"}],
+"held_out":[
+{"id":"h1","game":"minimal","kind":"write","find":"world.emit(\"coin_collected\", &coin);","put":"world.emit(\"coin_collected\", &coin); if let Some(it) = world.bodies.get_mut(GUARD) { it.position = Vec3::new(4.0, 0.0, 1.5); }","inputs":"win","ask":"status"},
+{"id":"h2","game":"lift","kind":"scene","entity":"lift","field":"physics","value":{"motion":"fixed"},"inputs":"flat_win","ask":"status=won"},
+{"id":"h3","game":"lift","kind":"write","find":"player.velocity = Vec3::new(walk.x, up, walk.z);","put":"player.velocity = Vec3::new(walk.x, up, walk.z); if jumps { player.position.y -= 3.0; }","inputs":"flat_win","ask":"status"},
+{"id":"h4","game":"minimal","kind":"write","find":"collect_coins(world);\n        if","put":"collect_coins(world); if world.tick() == 200 { let at = world.bodies[PLAYER].position; if let Some(it) = world.bodies.get_mut(GUARD) { it.position = at; } }\n        if","inputs":"win","ask":"status"},
+{"id":"h5","game":"lift","kind":"pure","find":"const LIFT_TICKS: u64 = 3 *","put":"const LIFT_TICKS: u64 = 1 *","inputs":"flat_win","ask":"status=won"},
+{"id":"h6","game":"minimal","kind":"pure","find":"0 => Vec3::X,","put":"0 => Vec3::NEG_X * 2.0,","ticks":20000,"ask":"status"}]}
