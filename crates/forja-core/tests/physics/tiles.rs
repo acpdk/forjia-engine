@@ -13,7 +13,7 @@ pub(crate) fn level(
     level: EntityPhysics,
     things: Vec<Entity>,
 ) -> Scene {
-    let wall = Animation { cells: vec![0], ticks: 1, once: false, borders: None };
+    let wall = Animation { cells: vec![0], ticks: 1, once: false };
     let sheet = Sheet {
         image: "rock.png".to_string(),
         relief: None,

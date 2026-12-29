@@ -91,24 +91,6 @@ pub struct Animation {
     /// Whether it stops at its last cell instead of starting again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub once: bool,
-    /// Makes the tiles of a map that show it join by themselves: each one gets the borders that its
-    /// neighbours leave free. Each number of `cells` is then the top left one of a block of 3 x 3 cells
-    /// with the drawing of a whole piece of ground: corners, sides and middle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub borders: Option<Borders>,
-}
-
-/// How the tiles of an animation join with their neighbours. What is outside the map always joins.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Borders {
-    /// Other animations of the sheet that leave no border beside it, such as the ore in the ground.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub joins: BTreeSet<String>,
-    /// Whether the cell to the right of the top right one has the four inner corners: what is seen
-    /// where only the tile across a corner is missing. Without it the middle one is seen there.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub inner_corners: bool,
 }
 
 /// What an entity shows of a sheet.
@@ -199,21 +181,10 @@ fn read_color(text: &str) -> Option<[u8; 3]> {
 }
 
 impl Sheet {
-    /// The different cells that its animations without borders show, in order.
+    /// The different cells that its animations show, in order.
     pub fn used_cells(&self) -> Vec<u32> {
-        let animations = self.animations.values().filter(|it| it.borders.is_none());
-        let cells = animations.flat_map(|it| it.cells.iter().copied());
+        let cells = self.animations.values().flat_map(|it| it.cells.iter().copied());
         cells.collect::<BTreeSet<_>>().into_iter().collect()
-    }
-
-    /// The top left cell of the different blocks that its animations with borders show, in order, and
-    /// whether each one has inner corners.
-    pub fn used_blocks(&self) -> BTreeSet<(u32, bool)> {
-        let borders = |it: &Animation| it.borders.as_ref().map(|borders| borders.inner_corners);
-        let animations = self.animations.values().filter_map(|it| Some((it, borders(it)?)));
-        animations
-            .flat_map(|(it, corners)| it.cells.iter().map(move |cell| (*cell, corners)))
-            .collect()
     }
 
     fn validate(&self, path: &str, found: &mut Vec<Diagnostic>) {
@@ -234,10 +205,7 @@ impl Sheet {
             ));
             return;
         }
-        let blocks = self.used_blocks();
-        let of_blocks =
-            blocks.iter().map(|(_, has_corners)| 9_usize.saturating_add(usize::from(*has_corners)));
-        let used = of_blocks.fold(self.used_cells().len(), usize::saturating_add);
+        let used = self.used_cells().len();
         if self.smooth && used > MAX_SMOOTH_CELLS {
             found.push(Diagnostic::new(
                 "too_many_smooth_cells",
@@ -252,15 +220,6 @@ impl Sheet {
             let path = format!("{path}.animations");
             check_name(&path, name, found);
             animation.validate(&format!("{path}.{name}"), found);
-            let joins = animation.borders.iter().flat_map(|borders| &borders.joins);
-            for unknown in joins.filter(|it| !self.animations.contains_key(*it)) {
-                found.push(Diagnostic::new(
-                    "unknown_animation",
-                    format!("{path}.{name}.borders.joins"),
-                    format!("the sheet has no animation `{unknown}`"),
-                    "Use a name from `animations` of the same sheet.",
-                ));
-            }
         }
     }
 }
@@ -500,7 +459,7 @@ mod tests {
     use super::*;
 
     fn animation(once: bool) -> Animation {
-        Animation { cells: vec![4, 7, 5], ticks: 10, once, borders: None }
+        Animation { cells: vec![4, 7, 5], ticks: 10, once }
     }
 
     #[test]

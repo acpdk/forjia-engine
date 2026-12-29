@@ -131,7 +131,7 @@ fn fog_covers_models_and_sprites_too() {
     let model =
         Model { meshes: vec![mesh], textures: Vec::new(), bounds, rig: None, ignored: Vec::new() };
 
-    let animation = Animation { cells: vec![0], ticks: 1, once: false, borders: None };
+    let animation = Animation { cells: vec![0], ticks: 1, once: false };
     let sheet = Sheet {
         image: "a.png".to_string(),
         relief: None,

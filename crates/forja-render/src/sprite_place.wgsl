@@ -5,8 +5,7 @@ struct Sheet {
     has_relief: u32,
 }
 @group(1) @binding(0) var<uniform> sheet: Sheet;
-// For each tile of a map, 0 when it is empty, or 1 plus the place of its cell in `cells`. One that
-// joins with its neighbours has more bits, which `tile_maps.rs` explains.
+// For each tile of a map, 0 when it is empty, or 1 plus the place of its cell in `cells`.
 @group(2) @binding(0) var tiles: texture_2d<u32>;
 @group(2) @binding(1) var<uniform> cells: array<vec4u, 64>;
 
@@ -69,27 +68,6 @@ fn vertex_moved(@builtin(vertex_index) index: u32, place: Place, step: Step) -> 
 // card rounds it to another side, and a sprite that is not drawn at its size has whole rows of them.
 const BETWEEN = 1.0 / 64;
 
-const JOINS = 1u << 24;
-const INNER_CORNERS = 1u << 25;
-const IS_SMOOTH = 1u << 26;
-
-// How many cells after the top left one of a block of 3 x 3 is the one that a quarter of a tile shows,
-// by which of the three neighbours at its corner go on with the same ground. The layers of a smooth
-// sheet have the 9 cells of the block one after another, and then the one with the inner corners.
-fn part_of_block(tile: u32, within: vec2f) -> u32 {
-    // Whole pixels, also in a cell with an odd side.
-    let side = vec2u(vec2u(within * vec2f(sheet.cell)) * 2 >= sheet.cell);
-    let is_smooth = (tile & IS_SMOOTH) != 0;
-    let beside = extractBits(tile, 16 + side.x, 1u);
-    let over = extractBits(tile, 18 + side.y, 1u);
-    let across = extractBits(tile, 20 + side.x + 2 * side.y, 1u);
-    if beside + over == 2 && across == 0 && (tile & INNER_CORNERS) != 0 {
-        return select(3u, 9u, is_smooth);
-    }
-    let part = select(side * 2, vec2u(1), vec2<bool>(beside == 1, over == 1));
-    return part.x + part.y * select(sheet.columns, 3u, is_smooth);
-}
-
 struct Spot {
     // The tile, and the place in it from 0 to 1.
     tile: vec2u,
@@ -104,9 +82,7 @@ fn spot_of(in: Corner) -> Spot {
     var cell = i32(in.cell);
     if in.cell < 0 {
         let tile = textureLoad(tiles, place, 0).r;
-        let number = (tile & 0xffff) - 1;
-        if tile > 0 { cell = i32(cells[number / 4][number % 4]); }
-        if (tile & JOINS) != 0 { cell += i32(part_of_block(tile, at - vec2f(place))); }
+        if tile > 0 { cell = i32(cells[(tile - 1) / 4][(tile - 1) % 4]); }
     }
     return Spot(place, at - vec2f(place), cell);
 }

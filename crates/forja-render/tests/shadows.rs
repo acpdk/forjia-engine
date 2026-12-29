@@ -102,7 +102,7 @@ fn the_sun_has_a_colour_and_the_rest_of_the_light_too() {
 fn a_sprite_casts_the_shadow_of_its_drawing() {
     let clear = [0; 4];
     let image = Texture { width: 2, height: 1, rgba: [[255; 4], clear].concat() };
-    let animation = Animation { cells: vec![0], ticks: 1, once: false, borders: None };
+    let animation = Animation { cells: vec![0], ticks: 1, once: false };
     let sheet = Sheet {
         image: "a.png".to_string(),
         relief: None,

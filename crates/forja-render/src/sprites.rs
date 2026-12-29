@@ -190,7 +190,7 @@ impl Sprites {
         let sheet = self.sheets.get(&sprite.sheet)?;
         let animation = sheet.sheet.animations.get(&sprite.animation)?;
         let cell = animation.cell_after(tick.saturating_sub(sprite.start))?;
-        Some((sheet, sheet.number_of(animation, cell)))
+        Some((sheet, sheet.number_of(cell)))
     }
 
     /// With a grid, each image starts at a whole pixel.
@@ -285,7 +285,7 @@ impl Sprites {
         let map = self.maps.get(name)?;
         let sheet = self.sheets.get(&map.sheet)?;
         let Tiles { view, version } = tiles?;
-        let cell = |it: &Animation| sheet.number_of(it, it.cell_after(tick).unwrap_or_default());
+        let cell = |it: &Animation| sheet.number_of(it.cell_after(tick).unwrap_or_default());
         let cells: Vec<u32> = sheet.sheet.animations.values().map(cell).collect();
         let mark = mark_of((name, &cells, version));
         let tiles = Some(bind_tiles(device, &self.tiles, &view, &cells));

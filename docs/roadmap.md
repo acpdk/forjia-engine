@@ -22,8 +22,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: 3D models with their textures, from GLB files.
 - Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief
   and palettes.
-- Done: tiles that rules change during the game, borders that join by themselves and platforms crossed from
-  below.
+- Done: tiles that rules change during the game and platforms crossed from below.
 - Done: a sun chosen by the scene, with shadows.
 - Done: contact shade, lamps with shadows, a sky that lights and is reflected, reflections and light that bounces in each room, fog, exposure, colour, glow, smooth edges and particles.
 - Done: text on screen.

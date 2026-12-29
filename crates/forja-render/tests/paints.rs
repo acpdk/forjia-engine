@@ -31,7 +31,7 @@ fn sheet(side: u32, smooth: bool, alpha: impl Fn(u32, u32) -> u8) -> SheetArt {
         0 => [0, 255, 0, 0],
         alpha => [255, 255, 255, alpha],
     };
-    let still = Animation { cells: vec![0], ticks: 10, once: false, borders: None };
+    let still = Animation { cells: vec![0], ticks: 10, once: false };
     SheetArt {
         sheet: Sheet {
             image: "a.png".to_string(),

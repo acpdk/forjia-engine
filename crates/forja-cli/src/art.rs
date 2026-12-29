@@ -164,24 +164,6 @@ fn check_cells(at: &str, sheet: &Sheet, image: &Texture, found: &mut Vec<Diagnos
                 "Use the number of a cell, left to right and then top to bottom.",
             ));
         }
-        let Some(borders) = &animation.borders else { continue };
-        let width = if borders.inner_corners { 4 } else { 3 };
-        let fits = |cell: &u32| {
-            let place = cell.checked_rem(columns).zip(cell.checked_div(columns));
-            let ends = place.map(|(x, y)| (x.saturating_add(width), y.saturating_add(3)));
-            ends.is_some_and(|(right, bottom)| right <= columns && bottom <= rows)
-        };
-        if let Some(cell) = animation.cells.iter().find(|cell| **cell < cells && !fits(cell)) {
-            found.push(Diagnostic::new(
-                "cut_borders",
-                format!("{at}.animations.{name}.cells"),
-                format!(
-                    "the block of {width} x 3 cells that starts at cell {cell} goes out of the \
-                     image, which has {columns} x {rows} cells"
-                ),
-                "With `borders`, use the number of the top left cell of the block.",
-            ));
-        }
     }
 }
 
@@ -335,12 +317,6 @@ mod tests {
             ("relief", json!("none.png"), "bad_image", "sheets.a.relief"),
             ("relief", json!("odd.png"), "relief_of_another_size", "sheets.a.relief"),
             ("cell", json!([8, 4]), "unknown_cell", "sheets.a.animations.still.cells"),
-            (
-                "animations",
-                json!({"still": {"cells": [1], "borders": {}}}),
-                "cut_borders",
-                "sheets.a.animations.still.cells",
-            ),
         ];
         let answers = cases.map(|(field, value, code, at)| {
             let answer = load(&sheet(field, value)).unwrap_err().to_json();

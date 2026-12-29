@@ -512,12 +512,12 @@ shows its middle.
   unless it is already playing, and `sprite.flipped` turns it to the other side. An animation with
   `"once": true` stops at its last cell.
 - `scene.maps` says the rules where each tile is when the game starts, with `TileMap::tiles`. With
-  [physics](#physics) the tiles also collide. Rules [change them one by one](#tiles-that-change-and-join).
+  [physics](#physics) the tiles also collide. Rules [change them one by one](#tiles-that-change).
 - Sprites and maps also work without `pixels`, with square pixels.
 - Limits: a small picture of 1024 pixels a side, 256 colours, 64 sheets that take 256 MB together, and
   64 maps of 1024 x 1024 tiles in a scene file of 16 MB.
 
-### Tiles that change and join
+### Tiles that change
 
 ```rust
 // The hero digs what is in front of it, and leaves a coin there.
@@ -533,24 +533,6 @@ if let Some((column, row)) = world.tile_at("level", front) {
   What is seen and what collides change together, and only for that entity.
 - Saved games keep the changed tiles. `run` shows them in `changed_tiles` of the entity, as
   `[row, column, tile]`.
-
-With `borders`, the engine chooses the corners, the sides and the middle of a piece of ground, also when
-a tile changes, so `rows` only says where there is ground:
-
-```json
-"rock": {"image": "art/rock.png", "cell": [16, 16], "animations": {
-  "ground": {"cells": [0], "borders": {"joins": ["ore"], "inner_corners": true}},
-  "ore": {"cells": [30]}}}
-```
-
-- A number of `cells` is then the top left one of a block of 3 x 3 cells: draw there a whole piece of
-  ground with its border around. Several numbers are an animation, as always.
-- With `inner_corners`, the cell to the right of the top right one has the four inner corners: a
-  middle whose corners show what is seen where only the tile across that corner is missing.
-- Each quarter of a tile comes from the cell that fits its corner, so ground one tile wide also
-  has both borders.
-- `joins` names animations that leave no border beside it. They keep their own drawing.
-- What is outside the map counts as ground.
 
 ## Drawings in high resolution
 

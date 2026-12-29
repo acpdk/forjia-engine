@@ -162,7 +162,7 @@ mod tests {
         let mut good = scene();
         good["pixels"] = json!({"width": 320, "height": 180, "palette": ["#000000", "#ffFFff"]});
         good["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8],
-            "animations": {"still": {"cells": [0]}, "walk": {"cells": [1, 2], "ticks": 9, "borders": {}}}}});
+            "animations": {"still": {"cells": [0]}, "walk": {"cells": [1, 2], "ticks": 9}}}});
         good["maps"] = json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"], "platforms": "#"}});
         good["entities"][0]["sprite"] = json!({"sheet": "a", "animation": "walk"});
         let read = parse_scene(&good.to_string()).unwrap();
@@ -193,12 +193,6 @@ mod tests {
             ("/maps/m/legend", json!({"#": "still", "ab": "still"}), "bad_legend", "maps.m.legend"),
             ("/maps/m/legend", json!({"#": "still", ".": "still"}), "bad_legend", "maps.m.legend"),
             ("/maps/m/platforms", json!("="), "unknown_tile", "maps.m.platforms"),
-            (
-                "/sheets/a/animations/walk/borders",
-                json!({"joins": ["still", "sand"]}),
-                "unknown_animation",
-                "sheets.a.animations.walk.borders.joins",
-            ),
             ("/maps/m/rows/1", json!("#"), "uneven_rows", "maps.m.rows[1]"),
             ("/maps/m/rows/1", json!("#?."), "unknown_tile", "maps.m.rows[1]"),
             ("/maps/m/rows", json!([]), "bad_map_size", "maps.m.rows"),

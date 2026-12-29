@@ -1,8 +1,7 @@
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
 
 use forja_assets::Texture;
-use forja_schema::{Animation, Sheet};
+use forja_schema::Sheet;
 use wgpu::util::DeviceExt;
 
 use crate::SheetArt;
@@ -19,20 +18,15 @@ pub(crate) struct SheetLayouts {
 pub(crate) struct LoadedSheet {
     pub(crate) sheet: Sheet,
     pub(crate) bindings: wgpu::BindGroup,
-    /// The first cell and the first layer of each block of cells of a smooth sheet.
-    blocks: BTreeMap<(u32, bool), u32>,
-    /// The cell that each layer has before those of the blocks, in order.
+    /// The cell that each layer of a smooth sheet has, in order.
     layers: Vec<u32>,
 }
 
 impl LoadedSheet {
-    /// The number by which the shaders know a cell of an animation of the sheet.
-    pub(crate) fn number_of(&self, animation: &Animation, cell: u32) -> u32 {
+    /// The number by which the shaders know a cell of an animation.
+    pub(crate) fn number_of(&self, cell: u32) -> u32 {
         if !self.sheet.smooth {
             return cell;
-        }
-        if let Some(borders) = &animation.borders {
-            return self.blocks.get(&(cell, borders.inner_corners)).copied().unwrap_or_default();
         }
         let layer = self.layers.binary_search(&cell).unwrap_or_default();
         u32::try_from(layer).unwrap_or_default()
@@ -94,23 +88,12 @@ impl SheetLayouts {
                 wgpu::BindingResource::TextureView(&relief),
             ];
             let bindings = bind(device, &self.pixels, resources);
-            return LoadedSheet {
-                sheet: sheet.clone(),
-                bindings,
-                blocks: BTreeMap::new(),
-                layers: Vec::new(),
-            };
+            return LoadedSheet { sheet: sheet.clone(), bindings, layers: Vec::new() };
         }
         let (mipmaps, cells) = (mipmaps.get_or_init(|| Mipmaps::new(device)), sheet.used_cells());
-        let mut blocks = BTreeMap::new();
-        let mut in_layers = cells.clone();
-        for block in sheet.used_blocks() {
-            blocks.insert(block, u32::try_from(in_layers.len()).unwrap_or(u32::MAX));
-            in_layers.extend(cells_of_block(block, columns));
-        }
         let load = |kind, format, image: &Texture| {
-            let layers = create_layers(device, sheet.cell, in_layers.len().max(1), format);
-            for (layer, cell) in (0..).zip(&in_layers) {
+            let layers = create_layers(device, sheet.cell, cells.len().max(1), format);
+            for (layer, cell) in (0..).zip(&cells) {
                 let mut cell = cut(sheet.cell, image, *cell);
                 if kind == Kind::Mixed {
                     multiply_by_opacity(&mut cell);
@@ -133,16 +116,8 @@ impl SheetLayouts {
             wgpu::BindingResource::Sampler(&sampler),
         ];
         let bindings = bind(device, &self.smooth, resources);
-        LoadedSheet { sheet: sheet.clone(), bindings, blocks, layers: cells }
+        LoadedSheet { sheet: sheet.clone(), bindings, layers: cells }
     }
-}
-
-/// The 9 cells of a block, by rows, and the one with its inner corners if it has them, as
-/// `sprite_place.wgsl` counts them.
-fn cells_of_block((first, has_inner_corners): (u32, bool), columns: u32) -> Vec<u32> {
-    let rows = (0..3_u32).map(|row| first.saturating_add(row.saturating_mul(columns)));
-    let block = rows.flat_map(|row| (0..3).map(move |column| row.saturating_add(column)));
-    block.chain(has_inner_corners.then(|| first.saturating_add(3))).collect()
 }
 
 /// Multiplies the light of each pixel by how opaque it is.

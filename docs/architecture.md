@@ -65,7 +65,6 @@ commands.
 | Particles have no memory: their place is a function of the tick | They cannot change the game nor differ between two runs |
 | A tile map is drawn as one image whose tiles the graphics card looks up | It costs the same with ten tiles as with a million |
 | Tiles that rules change belong to the entity, as a list of what differs from its map | A scene never changes, two entities may share a map, and saved games and the hash only grow with what changed |
-| Borders are chosen for each quarter of a tile, by the graphics card, from the eight neighbours that the engine writes in the image of the map | Ten cells give what whole tiles need 47 for, so an agent draws one piece of ground. Changing a tile only writes the rows around it |
 | Sprites and the camera are moved to a whole pixel only when they are drawn | The rules keep exact positions, and nothing shakes |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
 | Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
