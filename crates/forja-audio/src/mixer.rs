@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use forja_schema::{Camera, SILENCE_DB, SOUND_RATE, SoundLoop};
+use forja_schema::{Camera, MusicTrack, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
 use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Capacities};
@@ -13,6 +13,7 @@ use crate::bank::Cue;
 use crate::head::Placed;
 use crate::limiter::{Limiter, LowestGain};
 use crate::loops::{Loops, PlacedLoop};
+use crate::music::{Music, count};
 use crate::place::{Placement, place};
 use crate::rooms::{RoomBox, Rooms};
 
@@ -34,9 +35,11 @@ pub struct Mixer {
     played: BTreeMap<String, u64>,
     dropped: u64,
     for_headphones: bool,
+    music: Music,
+    music_heard: BTreeMap<String, u64>,
     lowest_gain: Arc<LowestGain>,
     /// The groups of sounds end with these.
-    _music: TrackHandle,
+    _music_track: TrackHandle,
     _manager: AudioManager<Handover>,
 }
 
@@ -68,7 +71,7 @@ impl Voices {
 }
 
 impl Mixer {
-    /// Prepares the mix, with the music already started.
+    /// Prepares the mix. Nothing is heard until something is told.
     pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Voices) {
         let (limiter, lowest_gain) = Limiter::new();
         let mut main_track = MainTrackBuilder::new().sound_capacity(0);
@@ -103,13 +106,12 @@ impl Mixer {
             rooms
         });
         let tracks = (manager.add_sub_track(music_track), manager.add_sub_track(effects_track));
-        let (Ok(mut music), Ok(mut effects)) = tracks else {
+        let (Ok(mut music_track), Ok(mut effects)) = tracks else {
             unreachable!("the capacity is enough for both tracks")
         };
-        let mut dropped = 0_u64;
-        if let Some(data) = bank.music {
-            dropped = u64::from(music.play(data).is_err());
-        }
+        let music_heard = bank.music.keys().map(|name| (name.clone(), 0)).collect();
+        let (music, players) = Music::new(bank.music);
+        let Ok(()) = music_track.play(players) else { unreachable!("the track has room for it") };
         let loops = Loops::new(bank.loops, &mut effects);
         let played = bank.cues.keys().map(|kind| (kind.clone(), 0)).collect();
         let mixer = Self {
@@ -118,10 +120,12 @@ impl Mixer {
             rooms,
             cues: bank.cues,
             played,
-            dropped,
             for_headphones: false,
+            dropped: 0,
+            music,
+            music_heard,
             lowest_gain,
-            _music: music,
+            _music_track: music_track,
             _manager: manager,
         };
         (mixer, voices)
@@ -184,6 +188,17 @@ impl Mixer {
     pub fn echoes_heard(&self) -> &BTreeMap<String, u64> {
         static NONE: BTreeMap<String, u64> = BTreeMap::new();
         self.rooms.as_ref().map_or(&NONE, |rooms| &rooms.heard)
+    }
+
+    /// Makes `tracks` the music that plays, from now on.
+    pub fn set_music(&mut self, tracks: &[MusicTrack<'_>]) {
+        count(&mut self.music_heard, tracks);
+        self.music.set(tracks);
+    }
+
+    /// For how many ticks each track of music has been heard.
+    pub fn music_heard(&self) -> &BTreeMap<String, u64> {
+        &self.music_heard
     }
 
     /// For how many ticks each loop has been heard.

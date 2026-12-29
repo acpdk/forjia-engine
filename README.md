@@ -633,7 +633,8 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
 - `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
   that is bound to them works.
 - `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
-  `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile.
+  `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile;
+  `Game::music` is.
 - One of those actions that is held when the menu opens or closes does nothing until it is released. The
   others, and the axes, reach the rules as they are: if the button that chooses also jumps, use one action
   for both, or the player jumps on leaving the menu.
@@ -787,6 +788,12 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
 - `at` is the value a layer was recorded at: at twice that value it sounds twice as fast and high.
   Between two layers both are heard. One layer is enough for a wind; an engine needs several.
 - `run` shows the loops of the last tick, none once the game has ended, and `listen` for how many ticks each was heard.
+- The one in `music` repeats during the whole game. For more, name them in `tracks`, as
+  `"tracks": {"battle": {"file": "sounds/battle.flac"}}`, and give in `Game::music` all that play now, such
+  as `vec![MusicTrack { track: "battle", volume: 1.0, seconds: 2.0 }]`. The one in `music` is called `music`.
+  A track starts when it appears, takes `seconds` to reach each new `volume`, and fades out in that time
+  when it is no longer there. At volume 0 it goes on in silence. Those that start in the same tick stay in
+  step. `listen` says for how many ticks each was heard.
 - `play --music-volume 30 --effects-volume 80` sets the two groups, in percent; events and loops are
   effects.
 - There is one format: FLAC at 48 kHz, mono or stereo. It loses nothing, starts at once, repeats

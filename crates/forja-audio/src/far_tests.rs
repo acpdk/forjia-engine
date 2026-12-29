@@ -12,7 +12,8 @@ fn sounds() -> SoundBank {
                    "far": {"files": ["caught.flac"], "fade": {"from": 1, "to": 30}}},
         "loops": {"engine": {"layers": [{"file": "coin_1.flac", "at": 1}, {"file": "caught.flac", "at": 3}]}},
         "echoes": {"hall": {"walls": "stone"}},
-        "music": {"file": "music.flac", "volume_db": -12}}"#;
+        "music": {"file": "music.flac", "volume_db": -12},
+        "tracks": {"battle": {"file": "caught.flac"}}}"#;
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/minimal/sounds");
     SoundBank::load(&parse_sounds(list).unwrap(), &folder).unwrap()
 }
@@ -67,6 +68,11 @@ fn compare_mixes(in_headphones: bool) {
         let rooms = [room("hall", 8.0), room("without_echo", 7.0)];
         near.hear_rooms(rooms, &camera);
         far.hear_rooms(rooms, &camera);
+        let volume = if tick == 200 { f32::NAN } else { f32::from(tick / 9 % 5) / 4.0 };
+        let battle = MusicTrack { track: "battle", volume, seconds: 0.1 };
+        let music = [MusicTrack::default(), battle];
+        near.set_music(&music[..usize::from(tick / 40 % 3)]);
+        far.set_music(&music[..usize::from(tick / 40 % 3)]);
         station.obey(&far.take_orders().unwrap());
         let (mut here, mut there) = ([0.0; BLOCK], [0.0; BLOCK]);
         voices.fill(&mut here);
@@ -76,11 +82,24 @@ fn compare_mixes(in_headphones: bool) {
     far.note(&station.report().unwrap());
     assert_eq!(far.played(), near.played());
     assert_eq!(far.loops_heard(), near.loops_heard());
+    assert_eq!(far.music_heard(), near.music_heard());
     assert!(far.loops_heard()["engine"] > 200);
     assert_eq!(far.echoes_heard(), near.echoes_heard());
     assert!((100..400).contains(&far.echoes_heard()["hall"]), "inside and outside");
     assert_eq!(far.most_loop_voices(), near.most_loop_voices());
     assert_eq!((far.dropped(), far.limited_db()), (near.dropped(), near.limited_db()));
+}
+
+#[test]
+fn music_is_only_told_when_it_changes() {
+    let (mut far, _) = FarMixer::new(sounds(), Volumes::default());
+    far.set_music(&[MusicTrack::default()]);
+    assert!(far.take_orders().is_some());
+    far.set_music(&[MusicTrack::default()]);
+    assert_eq!((far.take_orders(), far.music_heard()["music"]), (None, 2));
+    let (mut silent, _) = FarMixer::new(SoundBank::default(), Volumes::default());
+    silent.set_music(&[MusicTrack::default()]);
+    assert_eq!(silent.take_orders(), None, "a game without music sends nothing");
 }
 
 #[test]

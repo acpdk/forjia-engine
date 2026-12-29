@@ -3,7 +3,7 @@ use std::path::Path;
 
 use forja_audio::{CHANNELS, Mixer, Volumes};
 use forja_core::Game;
-use forja_schema::SOUND_RATE;
+use forja_schema::{SOUND_RATE, USUAL_MUSIC};
 use serde_json::{Value, json};
 
 use crate::commands::Files;
@@ -41,6 +41,8 @@ pub(crate) fn listen<G: Game>(
     let first_tick = replay.world().ticks_played();
     let mut samples = Vec::new();
     let (mut silent_events, mut silent_loops) = (BTreeSet::new(), BTreeSet::new());
+    let mut silent_music = BTreeSet::new();
+    mixer.set_music(&replay.music());
     let mut fill_until = |samples: &mut Vec<f32>, tick: u64| {
         let filled = samples.len();
         samples.resize(samples_at(tick.saturating_sub(first_tick), G::TICKS_PER_SECOND), 0.0);
@@ -52,6 +54,10 @@ pub(crate) fn listen<G: Game>(
         let world = replay.world();
         fill_until(&mut samples, world.ticks_played());
         play_new_events(&mut mixer, world);
+        let music = replay.music();
+        mixer.set_music(&music);
+        let names = music.iter().map(|each| each.track).filter(|name| *name != USUAL_MUSIC);
+        silent_music.extend(names.filter(|name| !mixer.music_heard().contains_key(*name)));
         let loops = replay.sound_loops();
         set_loops(&mut mixer, &loops, world, G::TICK_SECONDS);
         let names = loops.iter().map(|each| each.sound);
@@ -74,6 +80,7 @@ pub(crate) fn listen<G: Game>(
         "mix": describe_mix(&mixer),
         "events_without_sound": silent_events,
         "loops_without_sound": silent_loops,
+        "music_without_sound": silent_music,
     });
     let envelope = Envelope::success(format!("Saved {seconds:.1} seconds of sound"), data);
     Ok(warnings(&mixer, peak).into_iter().fold(envelope, Envelope::with_warning))
@@ -91,6 +98,7 @@ fn warnings(mixer: &Mixer, peak: f32) -> Vec<String> {
         (mixer.played(), "these events have a sound and did not happen"),
         (mixer.loops_heard(), "these loops were never heard"),
         (mixer.echoes_heard(), "the player never heard from inside these rooms of `echoes`"),
+        (mixer.music_heard(), "this music was never heard"),
     ] {
         let never = counts.iter().filter(|(_, times)| **times == 0);
         let never: Vec<&str> = never.map(|(name, _)| name.as_str()).collect();
@@ -114,7 +122,7 @@ fn decibels(strength: f32) -> f32 {
 mod tests {
     use super::*;
     use forja_core::{Input, Status, World};
-    use forja_schema::{Diagnostic, Scene, SoundLoop};
+    use forja_schema::{Diagnostic, MusicTrack, Scene, SoundLoop};
 
     /// An engine that gets faster for a second and then wins, with a wind that has no file.
     struct Engine;
@@ -138,6 +146,10 @@ mod tests {
             ["engine", "wind"]
                 .map(|sound| SoundLoop { sound, entity: "car".to_string(), strength: 1.0, value })
                 .into()
+        }
+        fn music(&self, world: &World<()>) -> Vec<MusicTrack<'static>> {
+            let track = if world.tick() < 60 { "battle" } else { "boss" };
+            vec![MusicTrack { track, ..MusicTrack::default() }]
         }
     }
 
@@ -225,7 +237,8 @@ mod tests {
         let sounds = write(
             "sounds.json",
             br#"{"format": 1, "loops": {"engine": {"layers": [{"file": "tone.flac"}]},
-                "rain": {"layers": [{"file": "tone.flac"}]}}}"#,
+                "rain": {"layers": [{"file": "tone.flac"}]}},
+                "tracks": {"battle": {"file": "tone.flac"}, "calm": {"file": "tone.flac"}}}"#,
         );
         let out = folder.join("out.wav");
         let answer =
@@ -240,6 +253,11 @@ mod tests {
             "{answer}"
         );
         assert_eq!(answer["data"]["loops_without_sound"], json!(["wind"]));
+        // The music before the first tick counts too.
+        let music = &answer["data"]["mix"]["music_heard_ticks"];
+        assert_eq!(music, &json!({"battle": 60, "calm": 0}));
+        assert_eq!(answer["data"]["music_without_sound"], json!(["boss"]));
+        assert!(answer["warnings"][1].as_str().unwrap().contains("never heard: calm"));
         assert!(answer["warnings"][0].as_str().unwrap().contains("never heard: rain"));
         let second = SOUND_RATE as usize * CHANNELS;
         assert!(samples[second / 2..second].iter().any(|sample| sample.abs() > 0.01));

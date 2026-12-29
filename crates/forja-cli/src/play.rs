@@ -259,6 +259,7 @@ async fn run<G: Game>(
         } else {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
         }
+        sound.set_music(&simulation.music());
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
         if let Some(picture) = picture_of(platform, simulation, (options, input_at, press)) {
