@@ -77,5 +77,5 @@ pub use frame::{
     PlacedSmoke, PlacedSprite, PlacedWater,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use picture::Renderer;
+pub use picture::{Renderer, Seen};
 pub use window::WindowRenderer;

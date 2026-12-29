@@ -84,6 +84,15 @@ impl Steady {
         self.last.borrow_mut().past = Some(past);
     }
 
+    /// EXPERIMENT: the depth and the moves of the last picture, when something moved.
+    pub(crate) fn seen(&self) -> Option<(wgpu::Texture, Option<wgpu::Texture>)> {
+        let last = self.last.borrow();
+        let kept = last.kept.as_ref()?;
+        let moves = kept.moves.texture();
+        let moves = (moves.width() > 1).then(|| moves.clone());
+        Some((kept.depth.texture().clone(), moves))
+    }
+
     /// How many pictures are joined before the next one.
     pub(crate) fn count(&self) -> u32 {
         self.last.borrow().count

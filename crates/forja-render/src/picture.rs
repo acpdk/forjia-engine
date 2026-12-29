@@ -13,6 +13,14 @@ use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, RenderError};
 
 const BYTES_PER_PIXEL: u32 = 4;
 
+/// EXPERIMENT: what the engine knows of a picture.
+pub struct Seen {
+    /// One 32 bit float per pixel.
+    pub depth: Vec<u8>,
+    /// Step to the right and down as a part of the picture, metres, and 1 where something moved.
+    pub moves: Option<Vec<u8>>,
+}
+
 /// Draws pictures without a window.
 pub struct Renderer {
     /// Everything below closes in a turn, which the last field ends.
@@ -94,6 +102,40 @@ impl Renderer {
         self.record(frame, (width, height), false, |encoder, picture| {
             Ok(Image { width, height, rgba: self.finish(encoder, picture)? })
         })
+    }
+
+    /// EXPERIMENT: the depth of each pixel of the last steady picture, where what moved was (4 half floats
+    /// per pixel), and how much that picture was shifted.
+    ///
+    /// # Errors
+    /// [`RenderError::Gpu`].
+    pub fn seen(&self) -> Result<Option<Seen>, RenderError> {
+        let Some((depth, moves)) = self.painter.steady.seen() else { return Ok(None) };
+        let take = |texture: &wgpu::Texture, bytes: u32| {
+            let (width, height) = (texture.width(), texture.height());
+            let row = width.saturating_mul(bytes);
+            let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+            let buffer = self.painter.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("seen"),
+                size: u64::from(padded).saturating_mul(u64::from(height)),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let layout = wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: None,
+            };
+            let mut encoder = self.painter.device.create_command_encoder(&Default::default());
+            let to = wgpu::TexelCopyBufferInfo { buffer: &buffer, layout };
+            encoder.copy_texture_to_buffer(texture.as_image_copy(), to, texture.size());
+            self.painter.queue.submit([encoder.finish()]);
+            let all = self.read(&buffer)?;
+            let rows = all.chunks(padded as usize);
+            Ok(rows.flat_map(|it| it.iter().take(row as usize)).copied().collect::<Vec<u8>>())
+        };
+        let moves = moves.map(|it| take(&it, 8)).transpose()?;
+        Ok(Some(Seen { depth: take(&depth, 4)?, moves }))
     }
 
     /// Draws `frame`. The small picture of a pixel art level is enlarged as in a window.

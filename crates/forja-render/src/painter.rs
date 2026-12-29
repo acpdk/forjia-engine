@@ -93,7 +93,7 @@ pub(crate) struct Painter {
     slots: Slots,
     /// Made when a scene first has a room.
     reflections: OnceCell<Reflections>,
-    steady: Steady,
+    pub(crate) steady: Steady,
     /// Made when a scene first has them.
     mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.

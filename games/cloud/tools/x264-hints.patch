@@ -1,0 +1,52 @@
+diff --git a/common/base.c b/common/base.c
+index 3427727..de617b7 100644
+--- a/common/base.c
++++ b/common/base.c
+@@ -1565,3 +1565,5 @@ char *x264_param2string( x264_param_t *p, int b_res )
+ 
+     return buf;
+ }
++
++int16_t (*x264_engine_hints)[2] = 0;
+diff --git a/common/mvpred.c b/common/mvpred.c
+index ecd92c0..89d383e 100644
+--- a/common/mvpred.c
++++ b/common/mvpred.c
+@@ -603,5 +603,11 @@ void x264_mb_predict_mv_ref16x16( x264_t *h, int i_list, int i_ref, int16_t (*mv
+ #undef SET_TMVP
+     }
+ 
++    if( x264_engine_hints && i_list == 0 && i_ref == 0 )
++    {
++        int xy = h->mb.i_mb_x + h->mb.i_mb_y * h->mb.i_mb_width;
++        CP32( mvc[i], x264_engine_hints[xy] );
++        i++;
++    }
+     *i_mvc = i;
+ }
+diff --git a/encoder/analyse.c b/encoder/analyse.c
+index adb63e1..4cea85c 100644
+--- a/encoder/analyse.c
++++ b/encoder/analyse.c
+@@ -1256,7 +1256,7 @@ static void mb_analyse_inter_p16x16( x264_t *h, x264_mb_analysis_t *a )
+ {
+     x264_me_t m;
+     int i_mvc;
+-    ALIGNED_ARRAY_8( int16_t, mvc,[8],[2] );
++    ALIGNED_ARRAY_8( int16_t, mvc,[10],[2] );
+     int i_halfpel_thresh = INT_MAX;
+     int *p_halfpel_thresh = (a->b_early_terminate && h->mb.pic.i_fref[0]>1) ? &i_halfpel_thresh : NULL;
+ 
+diff --git a/x264.h b/x264.h
+index b3223cd..03bf394 100644
+--- a/x264.h
++++ b/x264.h
+@@ -312,6 +312,8 @@ typedef struct x264_zone_t
+     struct x264_param_t *param;
+ } x264_zone_t;
+ 
++/* EXPERIMENT: where each macroblock was in the last picture, in quarters of a pixel. */
++X264_API extern int16_t (*x264_engine_hints)[2];
+ typedef struct x264_param_t
+ {
+     /* CPU flags */

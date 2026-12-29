@@ -53,6 +53,17 @@ use forja_core::Game;
 #[cfg(not(target_arch = "wasm32"))]
 use forja_platform::run_application;
 
+/// EXPERIMENT: what a picture shows of a world.
+pub fn experiment_frame<G: Game>(world: &forja_core::World<G::State>) -> forja_render::Frame {
+    report::frame_of::<G>(world)
+}
+
+/// EXPERIMENT: what a scene draws.
+#[allow(clippy::missing_panics_doc, clippy::panic)]
+pub fn experiment_art(path: &str, scene: &forja_schema::Scene) -> forja_render::Art {
+    art::load_art(path, scene).unwrap_or_else(|_| panic!("the art of {path} cannot be read"))
+}
+
 /// Reads the command line, plays `game` as it asks and prints the answer.
 ///
 /// Without arguments it uses the ones of `arguments.txt`, a line for each, in the folder of the
