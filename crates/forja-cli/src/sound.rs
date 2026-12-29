@@ -1,9 +1,9 @@
 //! Sound while a person plays.
 
-use forja_audio::{MAX_LOOP_VOICES, Volumes};
-use forja_core::{LEVEL_ENTERED, World};
+use forja_audio::{MAX_LOOP_VOICES, RoomBox, Volumes};
+use forja_core::{LEVEL_ENTERED, Vec3, World};
 use forja_platform::Platform;
-use forja_schema::SoundLoop;
+use forja_schema::{MusicTrack, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -27,6 +27,7 @@ impl LiveSound {
         platform: &Platform,
         sounds: &str,
         volumes: Volumes,
+        for_headphones: bool,
         buffer_frames: Option<u32>,
     ) -> Result<Self, Envelope> {
         let bank = read_sounds(sounds)?;
@@ -34,7 +35,12 @@ impl LiveSound {
             .speakers(buffer_frames)
             .and_then(|speakers| Speaking::start(speakers, bank, volumes));
         Ok(match started {
-            Ok(speaking) => Self::Playing(Box::new(speaking)),
+            Ok(mut speaking) => {
+                if for_headphones {
+                    speaking.mixer.use_headphones();
+                }
+                Self::Playing(Box::new(speaking))
+            }
             Err(error) => Self::Silent { reason: Some(error.to_string()) },
         })
     }
@@ -43,6 +49,13 @@ impl LiveSound {
     pub(crate) fn play_events<S: Serialize>(&mut self, world: &World<S>) {
         if let Self::Playing(speaking) = self {
             play_new_events(&mut speaking.mixer, world);
+        }
+    }
+
+    /// Makes `tracks` the music that plays.
+    pub(crate) fn set_music(&mut self, tracks: &[MusicTrack<'_>]) {
+        if let Self::Playing(speaking) = self {
+            speaking.mixer.set_music(tracks);
         }
     }
 
@@ -108,7 +121,7 @@ pub(crate) fn play_new_events<S: Serialize>(mixer: &mut Mixer, world: &World<S>)
     }
 }
 
-/// Makes `loops` the sounds that last, each at the place of its entity.
+/// Makes `loops` the sounds that last, each at the place of its entity, and finds the room around.
 pub(crate) fn set_loops<S: Serialize>(
     mixer: &mut Mixer,
     loops: &[SoundLoop],
@@ -117,12 +130,21 @@ pub(crate) fn set_loops<S: Serialize>(
 ) {
     let position_of = |id: &str| world.bodies.get(id).map(|body| body.position.into());
     mixer.set_loops(loops, position_of, &world.camera, tick_seconds);
+    let rooms = world.bodies.iter().filter(|(_, body)| body.room).map(|(name, body)| RoomBox {
+        name,
+        position: body.position.into(),
+        size: body.size.into(),
+        axes: [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| (body.rotation * axis).into()),
+    });
+    mixer.hear_rooms(rooms, &world.camera);
 }
 
 pub(crate) fn describe_mix(mixer: &Mixer) -> Value {
     json!({
         "played": mixer.played(),
         "loops_heard_ticks": mixer.loops_heard(),
+        "echoes_heard_ticks": mixer.echoes_heard(),
+        "music_heard_ticks": mixer.music_heard(),
         "dropped": mixer.dropped(),
         "limited_db": mixer.limited_db(),
     })

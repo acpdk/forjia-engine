@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use forja_schema::{Camera, Projection, SOUND_RATE, SoundLoop, parse_sounds};
+use forja_schema::{Camera, MusicTrack, Projection, SOUND_RATE, SoundLoop, parse_sounds};
 use kira::Frame;
 use kira::sound::static_sound::StaticSoundData;
 use serde::{Deserialize, Serialize};
 
 use crate::loops::PlacedLoop;
-use crate::{Mixer, SoundBank, Voices, Volumes};
+use crate::music::count;
+use crate::{Mixer, RoomBox, SoundBank, Voices, Volumes};
 
 const BYTES_PER_FRAME: usize = 8;
 
@@ -20,9 +21,15 @@ pub type Orders = Box<dyn Iterator<Item = Vec<u8>>>;
 #[derive(Deserialize, Serialize)]
 enum Order<'a> {
     /// A file, with its frames as they are in memory: left and right, 32 bits each.
-    Recording { file: &'a str, frames: &'a [u8] },
+    Recording {
+        file: &'a str,
+        frames: &'a [u8],
+    },
     /// The list of sounds in JSON, when all its files have arrived.
-    Start { list: &'a str, volumes: Volumes },
+    Start {
+        list: &'a str,
+        volumes: Volumes,
+    },
     Play {
         kind: &'a str,
         position: Option<[f32; 3]>,
@@ -36,6 +43,14 @@ enum Order<'a> {
         camera: Camera,
         seconds: f32,
     },
+    Headphones,
+    Rooms {
+        #[serde(borrow)]
+        rooms: Vec<RoomBox<'a>>,
+        #[serde(with = "PlainCamera")]
+        camera: Camera,
+    },
+    Music(#[serde(borrow)] Vec<MusicTrack<'a>>),
 }
 
 /// [`Camera`] is written for JSON, in a way that needs the names of its fields to be read.
@@ -59,6 +74,7 @@ enum PlainProjection {
 #[derive(Default, Deserialize, Serialize)]
 struct Report {
     loops_heard: BTreeMap<String, u64>,
+    echoes_heard: BTreeMap<String, u64>,
     most_loop_voices: usize,
     dropped: u64,
     limited_db: f32,
@@ -68,6 +84,8 @@ struct Report {
 pub struct FarMixer {
     orders: Vec<u8>,
     has_loops: bool,
+    music_heard: BTreeMap<String, u64>,
+    last_music: Vec<u8>,
     played: BTreeMap<String, u64>,
     report: Report,
 }
@@ -75,13 +93,16 @@ pub struct FarMixer {
 impl FarMixer {
     /// The game's side of the mix, and what the station needs to begin.
     pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Orders) {
-        let SoundBank { cues, loops, music, recordings, list } = bank;
+        let SoundBank { cues, loops, music, recordings, list, echoes } = bank;
         let mixer = Self {
             orders: Vec::new(),
             has_loops: !loops.is_empty(),
+            music_heard: music.keys().map(|name| (name.clone(), 0)).collect(),
+            last_music: Vec::new(),
             played: cues.keys().map(|kind| (kind.clone(), 0)).collect(),
             report: Report {
                 loops_heard: loops.keys().map(|name| (name.clone(), 0)).collect(),
+                echoes_heard: echoes.keys().map(|name| (name.clone(), 0)).collect(),
                 ..Report::default()
             },
         };
@@ -120,6 +141,34 @@ impl FarMixer {
         }
     }
 
+    /// As [`Mixer::use_headphones`].
+    pub fn use_headphones(&mut self) {
+        self.orders.extend(written(&Order::Headphones));
+    }
+
+    /// As [`Mixer::hear_rooms`].
+    pub fn hear_rooms<'a>(
+        &mut self,
+        rooms: impl IntoIterator<Item = RoomBox<'a>>,
+        camera: &Camera,
+    ) {
+        let echoes = &self.report.echoes_heard;
+        if !echoes.is_empty() {
+            let rooms = rooms.into_iter().filter(|room| echoes.contains_key(room.name)).collect();
+            self.orders.extend(written(&Order::Rooms { rooms, camera: camera.clone() }));
+        }
+    }
+
+    /// As [`Mixer::set_music`]. The station is only told of what changes.
+    pub fn set_music(&mut self, tracks: &[MusicTrack<'_>]) {
+        count(&mut self.music_heard, tracks);
+        let order = written(&Order::Music(tracks.to_vec()));
+        if !self.music_heard.is_empty() && order != self.last_music {
+            self.orders.extend(&order);
+            self.last_music = order;
+        }
+    }
+
     /// Everything to tell the station since the last time, or nothing.
     pub fn take_orders(&mut self) -> Option<Vec<u8>> {
         Some(std::mem::take(&mut self.orders)).filter(|orders| !orders.is_empty())
@@ -137,9 +186,19 @@ impl FarMixer {
         &self.played
     }
 
+    /// As [`Mixer::music_heard`], also for what the station was not told.
+    pub fn music_heard(&self) -> &BTreeMap<String, u64> {
+        &self.music_heard
+    }
+
     /// As [`Mixer::loops_heard`], until the last report.
     pub fn loops_heard(&self) -> &BTreeMap<String, u64> {
         &self.report.loops_heard
+    }
+
+    /// As [`Mixer::echoes_heard`], until the last report.
+    pub fn echoes_heard(&self) -> &BTreeMap<String, u64> {
+        &self.report.echoes_heard
     }
 
     /// As [`Mixer::most_loop_voices`], until the last report.
@@ -192,6 +251,9 @@ impl Station {
             (Order::Loops { loops, camera, seconds }, Some((mixer, _))) => {
                 mixer.loops.set(&loops, &camera, seconds);
             }
+            (Order::Headphones, Some((mixer, _))) => mixer.use_headphones(),
+            (Order::Rooms { rooms, camera }, Some((mixer, _))) => mixer.hear_rooms(rooms, &camera),
+            (Order::Music(tracks), Some((mixer, _))) => mixer.set_music(&tracks),
             (_, None) => {}
         }
     }
@@ -209,6 +271,7 @@ impl Station {
         let (mixer, _) = self.playing.as_ref()?;
         Some(written(&Report {
             loops_heard: mixer.loops_heard().clone(),
+            echoes_heard: mixer.echoes_heard().clone(),
             most_loop_voices: mixer.most_loop_voices(),
             dropped: mixer.dropped(),
             limited_db: mixer.limited_db(),

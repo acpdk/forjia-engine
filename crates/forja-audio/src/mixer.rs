@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use forja_schema::{Camera, SILENCE_DB, SOUND_RATE, SoundLoop};
+use forja_schema::{Camera, MusicTrack, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
 use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Capacities};
@@ -10,9 +10,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::SoundBank;
 use crate::bank::Cue;
+use crate::head::Placed;
 use crate::limiter::{Limiter, LowestGain};
 use crate::loops::{Loops, PlacedLoop};
+use crate::music::{Music, count};
 use crate::place::{Placement, place};
+use crate::rooms::{RoomBox, Rooms};
 
 /// The mix is stereo: each frame is a left sample and a right one.
 pub const CHANNELS: usize = 2;
@@ -26,12 +29,17 @@ const KIRA_CAPACITY: usize = 2 * MAX_VOICES;
 pub struct Mixer {
     effects: TrackHandle,
     pub(crate) loops: Loops,
+    /// Nothing in a game without echoes, which sounds as if there were no such thing.
+    rooms: Option<Rooms>,
     cues: BTreeMap<String, Cue>,
     played: BTreeMap<String, u64>,
     dropped: u64,
+    for_headphones: bool,
+    music: Music,
+    music_heard: BTreeMap<String, u64>,
     lowest_gain: Arc<LowestGain>,
     /// The groups of sounds end with these.
-    _music: TrackHandle,
+    _music_track: TrackHandle,
     _manager: AudioManager<Handover>,
 }
 
@@ -63,7 +71,7 @@ impl Voices {
 }
 
 impl Mixer {
-    /// Prepares the mix, with the music already started.
+    /// Prepares the mix. Nothing is heard until something is told.
     pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Voices) {
         let (limiter, lowest_gain) = Limiter::new();
         let mut main_track = MainTrackBuilder::new().sound_capacity(0);
@@ -88,31 +96,46 @@ impl Mixer {
             Err(never) => match never {},
         };
         let music_track = TrackBuilder::new().sound_capacity(1).volume(decibels(volumes.music));
-        let effects_track = TrackBuilder::new()
+        let mut effects_track = TrackBuilder::new()
             .sound_capacity(KIRA_CAPACITY)
             .sub_track_capacity(1)
             .volume(decibels(volumes.effects));
+        let rooms = (!bank.echoes.is_empty()).then(|| {
+            let (echo, rooms) = Rooms::new(bank.echoes);
+            effects_track.add_built_effect(Box::new(echo));
+            rooms
+        });
         let tracks = (manager.add_sub_track(music_track), manager.add_sub_track(effects_track));
-        let (Ok(mut music), Ok(mut effects)) = tracks else {
+        let (Ok(mut music_track), Ok(mut effects)) = tracks else {
             unreachable!("the capacity is enough for both tracks")
         };
-        let mut dropped = 0_u64;
-        if let Some(data) = bank.music {
-            dropped = u64::from(music.play(data).is_err());
-        }
+        let music_heard = bank.music.keys().map(|name| (name.clone(), 0)).collect();
+        let (music, players) = Music::new(bank.music);
+        let Ok(()) = music_track.play(players) else { unreachable!("the track has room for it") };
         let loops = Loops::new(bank.loops, &mut effects);
         let played = bank.cues.keys().map(|kind| (kind.clone(), 0)).collect();
         let mixer = Self {
             effects,
             loops,
+            rooms,
             cues: bank.cues,
             played,
-            dropped,
+            for_headphones: false,
+            dropped: 0,
+            music,
+            music_heard,
             lowest_gain,
-            _music: music,
+            _music_track: music_track,
             _manager: manager,
         };
         (mixer, voices)
+    }
+
+    /// From now on each sound that starts reaches the ears as around a head, which is only right with
+    /// headphones. The music does not change.
+    pub fn use_headphones(&mut self) {
+        self.for_headphones = true;
+        self.loops.for_headphones = true;
     }
 
     /// Plays the sound of an event of this `kind`, if it has one, as heard from `camera`. Without
@@ -130,7 +153,9 @@ impl Mixer {
             return;
         };
         let is_full = self.effects.num_sounds() >= MAX_VOICES;
-        if is_full || self.effects.play(sound.volume(volume_db).panning(pan)).is_err() {
+        let data = sound.volume(volume_db);
+        let placed = Placed { data, pan, for_headphones: self.for_headphones };
+        if is_full || self.effects.play(placed).is_err() {
             self.dropped = self.dropped.saturating_add(1);
         }
     }
@@ -145,6 +170,35 @@ impl Mixer {
         seconds: f32,
     ) {
         self.loops.set(&PlacedLoop::all(loops, position_of), camera, seconds);
+    }
+
+    /// Lets the events and the loops sound as in the smallest of `rooms` around the player that has an
+    /// echo. Call it after each tick.
+    pub fn hear_rooms<'a>(
+        &mut self,
+        rooms: impl IntoIterator<Item = RoomBox<'a>>,
+        camera: &Camera,
+    ) {
+        if let Some(own) = &mut self.rooms {
+            own.hear(rooms, camera);
+        }
+    }
+
+    /// For how many ticks the echo of each room has been heard.
+    pub fn echoes_heard(&self) -> &BTreeMap<String, u64> {
+        static NONE: BTreeMap<String, u64> = BTreeMap::new();
+        self.rooms.as_ref().map_or(&NONE, |rooms| &rooms.heard)
+    }
+
+    /// Makes `tracks` the music that plays, from now on.
+    pub fn set_music(&mut self, tracks: &[MusicTrack<'_>]) {
+        count(&mut self.music_heard, tracks);
+        self.music.set(tracks);
+    }
+
+    /// For how many ticks each track of music has been heard.
+    pub fn music_heard(&self) -> &BTreeMap<String, u64> {
+        &self.music_heard
     }
 
     /// For how many ticks each loop has been heard.
