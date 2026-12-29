@@ -14,6 +14,7 @@ use crate::view::{LatePipeline, Stage, Views};
 /// Squares drawn along each side of a square of the cloth, so that its folds are round.
 const FINER: usize = 3;
 const BYTES_PER_VERTEX: u64 = 44;
+const NUMBERS_PER_VERTEX: usize = 11;
 const BYTES_PER_CLOTH: u64 = 24;
 
 /// Draws cloth.
@@ -86,7 +87,7 @@ impl Cloths {
         }
         self.pipelines.get_or_init(|| self.create_pipelines(device));
         let index = |index: usize| u32::try_from(index).unwrap_or(u32::MAX).to_le_bytes();
-        let indices: Vec<u8> = indices.into_iter().flat_map(index).collect();
+        let indices = indices.into_iter().map(index).collect::<Vec<_>>().into_flattened();
         let (vertex, triangle) = (wgpu::BufferUsages::VERTEX, wgpu::BufferUsages::INDEX);
         let contents =
             [(&vertices, vertex), (&indices, triangle), (&prepared.things.bytes, vertex)];
@@ -203,22 +204,19 @@ impl Grid {
         }
         let points: Vec<Vec3> =
             cloth.points.iter().map(|it| carry.transform_point3(Vec3::from(*it))).collect();
-        let rows = points.chunks_exact(cloth.row).map(curve);
-        let rows: Vec<Vec<Vec3>> = rows.collect();
-        let row = rows.first()?.len();
-        let columns = (0..row).map(|column| {
-            curve(&rows.iter().filter_map(|row| row.get(column)).copied().collect::<Vec<_>>())
-        });
-        let columns: Vec<Vec<Vec3>> = columns.collect();
-        let count = columns.first()?.len();
-        let across = |index| columns.iter().filter_map(move |column| column.get(index)).copied();
-        Some(Self { points: (0..count).flat_map(across).collect(), row })
+        let mut fine = Vec::new();
+        for row in points.chunks_exact(cloth.row) {
+            curve(row, 1, &mut fine);
+        }
+        let row = finer(cloth.row);
+        let mut points = Vec::new();
+        curve(&fine, row, &mut points);
+        Some(Self { points, row })
     }
 
     /// Place, normal, place in the last picture and metres along the cloth of each corner.
     fn vertices(&self, last: &[Vec3]) -> Vec<u8> {
         let rows: Vec<&[Vec3]> = self.points.chunks_exact(self.row).collect();
-        let at = |row: usize, column: usize| rows.get(row)?.get(column).copied();
         let beside = |index: usize, count: usize| {
             [index.saturating_sub(1), index.saturating_add(1).min(count.saturating_sub(1))]
         };
@@ -236,19 +234,28 @@ impl Grid {
         };
         let far_across = along(rows.first().map(|row| row.to_vec()).unwrap_or_default());
         let far_down = along(rows.iter().filter_map(|row| row.first()).copied().collect());
-        let places = far_down.iter().enumerate().flat_map(|(row, down)| {
-            far_across.iter().enumerate().map(move |(column, across)| (row, column, *across, *down))
-        });
-        let vertex = |((row, column, across, down), last): ((usize, usize, f32, f32), &Vec3)| {
-            let ([left, right], [above, below]) =
-                (beside(column, self.row), beside(row, rows.len()));
-            let side = at(row, right)? - at(row, left)?;
-            let fall = at(below, column)? - at(above, column)?;
-            let normal = fall.cross(side).normalize_or(Vec3::Z);
-            let [place, normal, last] = [at(row, column)?, normal, *last].map(|it| it.to_array());
-            Some(to_bytes(&[&place[..], &normal, &last, &[across, down]].concat()))
-        };
-        places.zip(last).filter_map(vertex).flatten().collect()
+        let mut numbers = Vec::with_capacity(self.points.len().saturating_mul(NUMBERS_PER_VERTEX));
+        let mut lasts = last.iter();
+        for (row, down) in far_down.iter().enumerate() {
+            let [above, below] = beside(row, rows.len()).map(|it| rows.get(it).copied());
+            let (Some(above), Some(below), Some(own)) = (above, below, rows.get(row)) else {
+                break;
+            };
+            for (column, ((point, across), last)) in
+                own.iter().zip(&far_across).zip(&mut lasts).enumerate()
+            {
+                let [left, right] = beside(column, self.row).map(|it| own.get(it).copied());
+                let [over, under] = [above, below].map(|it| it.get(column).copied());
+                let (Some(left), Some(right)) = (left, right) else { break };
+                let (Some(over), Some(under)) = (over, under) else { break };
+                let normal = (under - over).cross(right - left).normalize_or(Vec3::Z);
+                for place in [*point, normal, *last] {
+                    numbers.extend(place.to_array());
+                }
+                numbers.extend([*across, *down]);
+            }
+        }
+        to_bytes(&numbers)
     }
 
     fn triangles(&self) -> impl Iterator<Item = usize> + use<> {
@@ -267,25 +274,35 @@ impl Grid {
     }
 }
 
-/// A curve through all of `points`, with [`FINER`] steps between each two.
-fn curve(points: &[Vec3]) -> Vec<Vec3> {
-    let at = |index: usize| points.get(index).or(points.last()).copied().unwrap_or_default();
-    let between = |index: usize| {
-        let (from, to) = (at(index), at(index.saturating_add(1)));
-        // Beyond the ends the curve goes on straight.
-        let before = index.checked_sub(1).map_or(from * 2.0 - to, at);
-        let next = index.saturating_add(2);
-        let after = if next < points.len() { at(next) } else { to * 2.0 - from };
-        (0..FINER).map(move |step| {
+/// How many points a curve through `count` has.
+fn finer(count: usize) -> usize {
+    count.saturating_sub(1).saturating_mul(FINER).saturating_add(1)
+}
+
+/// Adds to `found` curves through all of `points`, with [`FINER`] steps between each two. Those that follow
+/// each other in one curve are `apart` places away, so that there are as many curves side by side.
+fn curve(points: &[Vec3], apart: usize, found: &mut Vec<Vec3>) {
+    let rows: Vec<&[Vec3]> = points.chunks_exact(apart).collect();
+    found.reserve(finer(rows.len()).saturating_mul(apart));
+    for (index, pair) in rows.windows(2).enumerate() {
+        let [from, to] = pair else { continue };
+        let before = index.checked_sub(1).and_then(|it| rows.get(it));
+        let after = rows.get(index.saturating_add(2));
+        for step in 0..FINER {
             let part = step as f32 / FINER as f32;
-            let (one, two) = ((to - before) / 2.0, (after - from) / 2.0);
-            let bend = from * 2.0 - to * 2.0 + one + two;
-            let lean = (to - from) * 3.0 - one * 2.0 - two;
-            ((bend * part + lean) * part + one) * part + from
-        })
-    };
-    let last = points.len().saturating_sub(1);
-    (0..last).flat_map(between).chain(points.last().copied()).collect()
+            found.extend(from.iter().zip(*to).enumerate().map(|(at, (&from, &to))| {
+                // Beyond the ends the curve goes on straight.
+                let beside = |row: Option<&&[Vec3]>| row.and_then(|row| row.get(at)).copied();
+                let before = beside(before).unwrap_or(from * 2.0 - to);
+                let after = beside(after).unwrap_or(to * 2.0 - from);
+                let (one, two) = ((to - before) / 2.0, (after - from) / 2.0);
+                let bend = from * 2.0 - to * 2.0 + one + two;
+                let lean = (to - from) * 3.0 - one * 2.0 - two;
+                ((bend * part + lean) * part + one) * part + from
+            }));
+        }
+    }
+    found.extend(rows.last().into_iter().copied().flatten());
 }
 
 #[cfg(test)]
@@ -296,14 +313,30 @@ mod tests {
     fn a_curve_goes_through_its_points_without_corners() {
         let points = [[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [3.0, 0.0]];
         let points = points.map(|[x, y]| Vec3::new(x, y, 0.0));
-        let found = curve(&points);
+        let mut found = Vec::new();
+        curve(&points, 1, &mut found);
         assert_eq!(found.len(), 3 * FINER + 1);
         for (index, point) in points.iter().enumerate() {
             assert!(found[index * FINER].distance(*point) < 1e-6);
         }
-        let straight = curve(&[Vec3::ZERO, Vec3::X, Vec3::X * 2.0]);
+        let mut straight = Vec::new();
+        curve(&[Vec3::ZERO, Vec3::X, Vec3::X * 2.0], 1, &mut straight);
         for (index, point) in straight.iter().enumerate() {
             assert!(point.distance(Vec3::X * index as f32 / FINER as f32) < 1e-6, "{point}");
         }
+    }
+
+    #[test]
+    fn each_corner_has_its_place_normal_last_place_and_metres() {
+        let points = (0..6).map(|at| [(at % 3) as f32, (at / 3) as f32, 0.0].into()).collect();
+        let grid = Grid { points, row: 3 };
+        let last: Vec<Vec3> = grid.points.iter().map(|it| *it - Vec3::Z).collect();
+        let expected = grid.points.iter().flat_map(|it| {
+            // The rows go up here and not down, so the normal looks away from the camera.
+            [it.x, it.y, 0.0, 0.0, 0.0, -1.0, it.x, it.y, -1.0, it.x, it.y]
+        });
+        let expected: Vec<f32> = expected.collect();
+        assert_eq!(expected.len(), 6 * NUMBERS_PER_VERTEX);
+        assert_eq!(grid.vertices(&last), to_bytes(&expected));
     }
 }
