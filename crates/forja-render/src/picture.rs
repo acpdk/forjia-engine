@@ -172,6 +172,17 @@ impl Renderer {
         self.painter.forget();
     }
 
+    /// For each effect of `frame`, how many particles it has alive and the share of a picture of this size
+    /// that they cover, from 0 to 1, if nothing hides them. Nothing for an effect that was not loaded.
+    pub fn count_particles(
+        &self,
+        frame: &Frame,
+        width: u32,
+        height: u32,
+    ) -> Vec<Option<(usize, f32)>> {
+        self.painter.count_particles(frame, width as f32 / height.max(1) as f32)
+    }
+
     /// Draws `frame` and waits until it is done, without reading it, to measure how long it takes.
     ///
     /// # Errors

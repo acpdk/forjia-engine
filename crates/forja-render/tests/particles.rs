@@ -2,9 +2,12 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::Texture;
+use std::collections::BTreeMap;
+
 use forja_render::{Art, Frame, Item, PlacedEffect, PlacedLamp, RenderError, Renderer, SheetArt};
 use forja_schema::{
-    Animation, Camera, Effect, EffectImage, Emitter, Fog, Lamp, Projection, Shape, Sheet, Sun,
+    Animation, Camera, Effect, EffectImage, Emitter, Fog, Lamp, Look, Matter, Pixels, Projection,
+    Shape, Sheet, Sun, parse_scene,
 };
 
 const SIDE: u32 = 64;
@@ -44,6 +47,14 @@ fn puff(color: [f32; 3], adds_light: bool) -> Effect {
         trail: false,
         image: None,
         spin: [0.0; 2],
+        made_of: Matter::Puffs,
+        wind: 0.0,
+        with: Vec::new(),
+        above: 0.0,
+        within: 1.0,
+        wait: 0.0,
+        grows: false,
+        begun: false,
     }
 }
 
@@ -264,4 +275,94 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
     let mixed = picture(&[("plain", -1.0), ("image", 0.0), ("plain", -2.0)], 99);
     assert_eq!(mixed[0], [0, 255, 0]);
     assert!(mixed[1][0] > 220 && mixed[1][0] == mixed[1][2], "{mixed:?}");
+}
+
+/// A fire and an explosion, as a game describes them.
+fn examples() -> BTreeMap<String, Effect> {
+    let scene = include_str!("../../../scripts/pictures/flames.json");
+    parse_scene(scene).unwrap().effects
+}
+
+/// Every pixel of a picture of `frame`, twice as wide and high.
+fn large(art: &Art, frame: &Frame) -> Vec<[u8; 3]> {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(art).unwrap();
+    let image = renderer.render(frame, SIDE * 2, SIDE * 2).unwrap();
+    image.rgba.chunks(4).map(|it| [it[0], it[1], it[2]]).collect()
+}
+
+#[test]
+fn a_fire_is_yellow_and_orange_by_day_and_by_night() {
+    let mut effects = examples();
+    // Smoke is white in the plain light of this picture, and mixes with what is behind.
+    effects.get_mut("fire").unwrap().with.retain(|it| it != "fire_smoke");
+    let art = Art { effects, ..Art::default() };
+    for (background, tick) in [([0.0; 3], 300), ([0.0; 3], 333), ([0.6, 0.7, 0.8], 300)] {
+        let mut frame = Frame { background, tick, ..frame(&[("fire", 0.0)]) };
+        frame.effects[0].item.position = [0.0, -1.0, 0.0];
+        frame.effects[0].item.size = [1.0, 0.1, 1.0];
+        frame.look = Some(Look::default());
+        // All that is bright and warm is a flame.
+        let pixels = large(&art, &frame);
+        let flames: Vec<_> = pixels.iter().filter(|[r, _, b]| *r > 235 && r - b > 60).collect();
+        // About 300, and some fewer or more where a processor rounds in another way.
+        assert!(flames.len() > 200, "{}", flames.len());
+        // Pink has as much blue as green, or nearly. Only an edge that melts into a bright sky may.
+        let pink = flames.iter().filter(|[_, g, b]| g.saturating_sub(*b) < 30).count();
+        assert!(pink * 12 < flames.len(), "{pink} of {} at {tick}", flames.len());
+        assert!(pixels == large(&art, &frame), "the same tick shows the same");
+    }
+}
+
+#[test]
+fn an_effect_shows_others_with_it_and_grows_with_its_box() {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&Art { effects: examples(), ..Art::default() }).unwrap();
+    let alive = |name, tick, width| {
+        let mut frame = Frame { tick, ..frame(&[(name, 0.0)]) };
+        frame.effects[0].item.size = [width; 3];
+        renderer.count_particles(&frame, SIDE, SIDE)[0].unwrap()
+    };
+    // The first picture has the whole fire, with its smoke and its embers.
+    let count = |name: &str| examples()[name].count as usize;
+    let all = ["fire", "low_flames", "fire_smoke", "embers"].map(count).iter().sum::<usize>();
+    let (at_first, covers) = alive("fire", 0, 1.0);
+    assert!((all * 3 / 4..=all).contains(&at_first), "{at_first} of {all}");
+    let (_, small) = alive("fire", 0, 0.25);
+    assert!(small * 6.0 < covers && covers < 1.0, "{small} {covers}");
+    // What happens once ends, later if it is larger.
+    let explosion = |tick, width| alive("explosion", tick, width).0;
+    assert!(explosion(10, 1.0) > count("explosion"), "it has others");
+    assert_eq!([1.0, 16.0].map(|width| explosion(300, width) > 0), [false, true]);
+    assert_eq!(renderer.count_particles(&frame(&[("rain", 0.0)]), SIDE, SIDE), [None]);
+}
+
+#[test]
+fn large_particles_look_the_same_with_fewer_pixels() {
+    let cloud =
+        Effect { ragged: 1.0, size: [3.0; 2], opacity: [0.4; 2], ..puff([0.9, 0.3, 0.1], false) };
+    let effects = [("a".to_string(), cloud)].into();
+    let mut art = Art { effects, ..Art::default() };
+    let places: Vec<_> = (0..24).map(|it| ("a", it as f32 / 24.0)).collect();
+    let mut frame = frame(&places);
+    for (seed, placed) in (0..).zip(&mut frame.effects) {
+        placed.seed = seed;
+    }
+    // It covers half of them, so that its edge is seen through them.
+    frame.items = vec![Item {
+        size: [4.0, 9.0, 0.1],
+        position: [2.0, 0.0, 0.5],
+        color: [0.0; 3],
+        ..item(0.0)
+    }];
+    let fewer = large(&art, &frame);
+    // Pixel art keeps every pixel.
+    art.pixels = Some(Pixels { width: SIDE * 2, height: SIDE * 2, palette: Vec::new() });
+    let all = large(&art, &frame);
+    let differ = |(a, b): (&[u8; 3], &[u8; 3])| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+    let mut changes: Vec<u8> = fewer.iter().zip(&all).filter_map(differ).collect();
+    changes.sort_unstable();
+    let [middle, most] = [changes.len() / 2, changes.len() * 98 / 100].map(|it| changes[it]);
+    assert!(changes[changes.len() - 1] > 0, "it does not use fewer pixels");
+    assert!(middle <= 3 && most <= 16, "{middle} {most}");
 }

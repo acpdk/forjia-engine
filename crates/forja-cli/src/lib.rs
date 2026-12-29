@@ -11,6 +11,7 @@ mod ahead;
 mod art;
 #[cfg(not(target_arch = "wasm32"))]
 mod bot;
+mod colors;
 mod commands;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/common/mod.rs"]

@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forja_assets::Texture;
-use forja_schema::{Effect, EffectImage};
+use forja_schema::{Effect, EffectImage, Matter};
 
 use crate::Art;
+use crate::art::Shapes;
+use crate::flames::{self, HEIGHT, PICTURES, WIDTH};
 use crate::mipmaps::{Kind, Mipmaps};
 
 const BYTES_PER_PIXEL: usize = 4;
@@ -14,6 +16,7 @@ pub(crate) struct Images {
     /// By sheet and animation.
     loaded: BTreeMap<(String, String), Image>,
     none: wgpu::BindGroup,
+    flames: Option<Image>,
 }
 
 /// An animation in the graphics card.
@@ -51,7 +54,7 @@ impl Images {
             &layout,
             &create_layers(device, [1, 1], 1, wgpu::TextureFormat::Rgba8UnormSrgb),
         );
-        Self { layout, loaded: BTreeMap::new(), none }
+        Self { layout, loaded: BTreeMap::new(), none, flames: None }
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
@@ -85,7 +88,46 @@ impl Images {
         }
     }
 
+    /// The pictures of flames, which never change.
+    pub(crate) fn load_flames(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        done: &Shapes,
+    ) {
+        if self.flames.is_some() {
+            return;
+        }
+        let made = done.flames.clone().unwrap_or_else(|| flames::pictures().into());
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = create_layers(device, [WIDTH as u32, HEIGHT as u32], PICTURES, format);
+        for (z, whole) in (0..).zip(made.iter()) {
+            let mut pixels = whole.clone();
+            for mip_level in 0..texture.mip_level_count() {
+                let size = texture.size().mip_level_size(mip_level, wgpu::TextureDimension::D2);
+                let size = wgpu::Extent3d { depth_or_array_layers: 1, ..size };
+                let origin = wgpu::Origin3d { x: 0, y: 0, z };
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { mip_level, origin, ..texture.as_image_copy() },
+                    &pixels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size.width.saturating_mul(4)),
+                        rows_per_image: None,
+                    },
+                    size,
+                );
+                pixels = flames::half(&pixels, [size.width, size.height].map(|it| it as usize));
+            }
+        }
+        let bindings = bind(device, &self.layout, &texture);
+        self.flames = Some(Image { bindings, layers: Vec::new() });
+    }
+
     pub(crate) fn of(&self, effect: &Effect) -> Option<&Image> {
+        if effect.made_of == Matter::Flames {
+            return self.flames.as_ref();
+        }
         self.loaded.get(&key_of(effect)?)
     }
 

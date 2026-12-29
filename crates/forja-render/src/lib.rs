@@ -11,12 +11,14 @@ mod ball_for_tests;
 mod broken;
 mod cloths;
 mod clusters;
+mod coarse;
 mod coats;
 mod contact;
 mod cull;
 mod detail;
 mod error;
 mod finish;
+mod flames;
 mod flat_shadows;
 mod frame;
 mod grid;
@@ -28,6 +30,7 @@ mod kept;
 mod labels;
 mod lamp_shadows;
 mod lamps;
+mod layers;
 mod letters;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
@@ -51,6 +54,7 @@ mod picture;
 mod puppets;
 mod pyramid;
 mod reflections;
+mod ripples;
 mod rounds;
 mod screen;
 mod shade;
@@ -87,7 +91,7 @@ pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
     PlacedEffect, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
-    PlacedPiece, PlacedPuppet, PlacedSmoke, PlacedSprite, PlacedWater,
+    PlacedPiece, PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;

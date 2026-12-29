@@ -21,11 +21,15 @@ struct Water {
     near: vec4f,
     // How far it has gone, along x and z, and seconds for the foam.
     gone: vec4f,
+    // The lowest corner of the map of ripples along x and z, its side, and 1 when there are any.
+    ripples: vec4f,
     // Turns of each wave along x and z in radians per metre, how high it is over the rest, and where
     // in its turn it is now.
     waves: array<vec4f, 32>,
 }
 @group(1) @binding(4) var<uniform> water: Water;
+// For `stirred.wgsl`.
+@group(1) @binding(5) var ripples: texture_2d<f32>;
 
 const WAVES = 32;
 // How many of them are the long ones.
@@ -42,6 +46,13 @@ const STILL = 0.04;
 // How much of what is lost along a way is lost on the way down, where light comes from all sides.
 const DOWN = 0.7;
 const FOAM = vec3f(0.85);
+// What of the bend of a wave is left in the deep that is still seen.
+const LEAST_SHARP = 0.04;
+// The share of the light that the water reflects from which what the picture shows is looked for, and
+// from which all of it counts: seen from above, the sky alone looks the same.
+const LOOKS_FROM = vec2f(0.022, 0.035);
+// What is left of the light of the ground to look for the lines of the sun on it.
+const LEAST_LEFT = 0.02;
 
 struct Corner {
     @builtin(position) clip: vec4f,
@@ -61,12 +72,14 @@ struct Surface {
     lost: f32,
     // How the slope changes along x, along z, and along both.
     bend: vec3f,
+    // How white what moves in it leaves it.
+    white: f32,
 }
 
 // `across` and `down` are how far the next places looked at are: a wave shorter than that would be
 // only noise. What is `deep` under it blurs the bend of the short ones.
 fn waves_at(rest: vec2f, across: vec2f, down: vec2f, deep: f32) -> Surface {
-    var sum = Surface(vec3f(0), vec2f(0), 1, 0, vec3f(0));
+    var sum = Surface(vec3f(0), vec2f(0), 1, 0, vec3f(0), 0);
     for (var index = 0; index < WAVES; index++) {
         let wave = water.waves[index];
         // Short waves bend and come in groups, or together they would draw a grid.
@@ -78,7 +91,10 @@ fn waves_at(rest: vec2f, across: vec2f, down: vec2f, deep: f32) -> Surface {
         let seen = 1 - smoothstep(0.4, 1.8, step);
         let steep = length(turns) * wave.z;
         sum.lost += (1 - seen * seen) * steep * steep / 2;
-        if seen <= 0 || wave.z == 0 { continue; }
+        let focus = deep * 0.25 * steep * length(turns);
+        let sharp = 1 / (1 + 2 * focus * focus);
+        // Most of the waves are too short for what is far or deep, and cost nothing there.
+        if seen <= 0 || wave.z == 0 || sharp < LEAST_SHARP { continue; }
         let angle = dot(wave.xy, rest) + wave.w + 1.5 * sin(slow) * grouped;
         let group = mix(1.0, 0.85 + 0.75 * cos(slow * 1.7), grouped);
         let high = wave.z * group * cos(angle) * seen;
@@ -87,9 +103,13 @@ fn waves_at(rest: vec2f, across: vec2f, down: vec2f, deep: f32) -> Surface {
         sum.moved += vec3f(-way.x * aside * SHARP, high, -way.y * aside * SHARP);
         sum.slope -= turns * aside;
         sum.room -= SHARP * length(turns) * high;
-        let focus = deep * 0.25 * steep * length(turns);
-        sum.bend -= vec3f(turns * turns, turns.x * turns.y) * high / (1 + 2 * focus * focus);
+        sum.bend -= vec3f(turns * turns, turns.x * turns.y) * high * sharp;
     }
+    let stirred = stirred_at(water.ripples, rest, max(length(across), length(down)));
+    sum.moved.y += stirred.height;
+    sum.slope += stirred.slope;
+    sum.bend += stirred.bend;
+    sum.white = stirred.white;
     return sum;
 }
 
@@ -164,30 +184,13 @@ fn gathered(ground: vec3f, around: vec3f, pixel: f32) -> f32 {
     return mix(1.0, clamp(1 / max(area, 0.05), 0.5, 3.5), share * clear);
 }
 
-// The light of the picture at a place of the scene behind the surface, and that place.
-struct Behind {
-    color: vec3f,
-    place: vec3f,
-    is_sky: bool,
-}
-
-fn behind_at(uv: vec2f) -> Behind {
-    let seen = vec2f(uv.x, 1 - uv.y) * 2 - 1;
-    let depth = depth_at(seen);
-    let color = textureSampleLevel(light, smoothing, uv, 0).rgb;
-    return Behind(color, scene_at(vec3f(seen, depth)), depth >= 1);
-}
-
-fn picture_at(place: vec3f) -> vec2f {
-    let clip = view.view_projection * vec4f(place, 1);
-    return uv_of(clip.xy / max(clip.w, 0.0001));
-}
-
 fn foam_noise(at: vec2f) -> f32 {
     let moving = vec3f(at, water.gone.z * 0.35);
     let wide = smooth_chance(moving * vec3f(1.7, 1.7, 1));
-    return wide * 0.4 + smooth_chance(moving * vec3f(6.1, 6.1, 2) + 31) * 0.35
-        + smooth_chance(moving * vec3f(19, 19, 3) + 57) * 0.25;
+    // Thin lines around the holes of the foam, of two sizes.
+    let holes = 1 - abs(smooth_chance(moving * vec3f(4.3, 4.3, 1.5) + 31 + wide * 1.5) * 2 - 1);
+    let small = 1 - abs(smooth_chance(moving * vec3f(13, 13, 3) + 57 + wide * 3) * 2 - 1);
+    return wide * 0.3 + holes * holes * 0.4 + small * 0.3;
 }
 
 @fragment
@@ -210,14 +213,20 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     var mirror = reflect(-eye, normal);
     mirror.y = select(max(mirror.y, 0.01), min(mirror.y, -0.01), is_under);
     let near = reflected(in.world, mirror, roughness);
-    let far = mirrored_sky(in.world, mirror, roughness);
-    // Seen from its side, waves make reflections long but not wide.
-    let found = found_in_picture(in.clip, in.world, away, normal, mirror, roughness, to_eye);
+    let far = sky_behind_fog(in.world, mirror, roughness);
+    // A rough surface seen from its side shows many small ones that look more at the camera.
+    let grazing = pow(1 - to_eye, 5 / (1 + 4 * roughness * roughness));
+    let share = REFLECTION + (1 - REFLECTION) * grazing;
+    let looks = select(smoothstep(LOOKS_FROM.x, LOOKS_FROM.y, share), 1.0, is_under);
+    var found = vec4f(0);
+    if looks > 0 {
+        // Seen from its side, waves make reflections long but not wide.
+        found = found_in_picture(in.clip, in.world, away, normal, mirror, roughness, to_eye);
+        found.a *= looks;
+    }
     let around = light_around(in.world, vec3f(0, 1, 0));
     let known = select(near.rgb + far * (1 - near.a), water.color.rgb * around, is_under);
     let mirrored = mix(known, found.rgb, found.a);
-    // A rough surface seen from its side shows many small ones that look more at the camera.
-    let grazing = pow(1 - to_eye, 5 / (1 + 4 * roughness * roughness));
 
     let own = in.clip.xy / size;
     let bent = refract(-eye, normal, select(1 / SLOWER, SLOWER, is_under));
@@ -225,16 +234,17 @@ fn fragment(in: Corner) -> @location(0) vec4f {
         // Beyond some angle nothing gets out.
         let gets_out = dot(bent, bent) > 0;
         let outside = behind_at(clamp(picture_at(in.world + bent * 10), vec2f(0.001), vec2f(0.999)));
-        let share = select(1.0, REFLECTION + (1 - REFLECTION) * grazing, gets_out);
-        return vec4f(mix(outside.color, mirrored, share), 1);
+        return vec4f(mix(outside.color, mirrored, select(1.0, share, gets_out)), 1);
     }
 
     // What is under it, where the light that bends comes from.
     let straight = behind_at(own);
-    var ground = straight;
     let height = in.world.y - straight.place.y;
     let reach = min(select(height, water.half.y * 2, straight.is_sky) / max(-bent.y, 0.2), way_out(in.world, bent));
-    let uv = picture_at(in.world + bent * max(reach, 0));
+    let under = in.world + bent * max(reach, 0);
+    // What is there may be hidden behind something, and then what is seen straight on is like it.
+    var ground = Behind(straight.color, under, straight.is_sky);
+    let uv = picture_at(under);
     if all(uv > vec2f(0)) && all(uv < vec2f(1)) {
         let other = behind_at(uv);
         // Not something in front of the water, such as a post.
@@ -245,7 +255,10 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     let deep = min(max(in.world.y - ground.place.y, 0), water.half.y * 2);
     let left = left_after(through + deep * 0.5);
     let pixel = max(length(across), length(down));
-    let lines = select(gathered(ground.place, around, pixel), 1.0, ground.is_sky);
+    var lines = 1.0;
+    if !ground.is_sky && max(left.r, max(left.g, left.b)) > LEAST_LEFT {
+        lines = gathered(ground.place, around, pixel);
+    }
 
     // Foam where it meets something and where waves break.
     let high = water.near.w;
@@ -253,12 +266,20 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     // Close to a floor, or to a wall behind it.
     let shore = 1 - saturate(min(to_ground.y / (0.04 + high * 0.3), length(to_ground) / (0.15 + high * 0.6)));
     let is_shore = select(1.0, 0.0, straight.is_sky);
-    let breaks = smoothstep(0.18, 0.5, 1 - waves.room) * smoothstep(0.2, 1.0, high);
-    let amount = 0.85 * water.color.w * max(shore * is_shore, breaks);
-    let noise = foam_noise(in.rest - water.gone.xy);
-    let foam = smoothstep(1 - amount, 1.25 - amount * 0.6, noise + 0.12) * saturate(amount * 4);
+    let breaks = smoothstep(0.12, 0.5, 1 - waves.room) * smoothstep(0.2, 1.0, high);
+    // Each wave that gets to a shore leaves a line of foam that goes on to it.
+    let swell = max(high, 0.02) * 1.5;
+    let rises = to_ground.y / swell;
+    let line = fract(rises * 1.5 + water.gone.z / (1 + 2 * sqrt(high)) + in.rest.x * 0.02
+        + smooth_chance(vec3f(in.rest * 0.8, 0)) * 0.35);
+    let washes = pow(line, 4.0) * (1 - smoothstep(0.3, 1.0, rises)) * smoothstep(0.05, 0.3, high) * 0.8;
+    let amount = 0.85 * max(water.color.w * max(max(shore, washes) * is_shore, breaks), waves.white * 0.75);
+    var foam = 0.0;
+    if amount > 0.02 {
+        let noise = foam_noise(in.rest - water.gone.xy);
+        foam = smoothstep(1 - amount, 1.35 - amount * 0.7, noise + 0.2) * saturate(amount * 4);
+    }
 
-    let share = REFLECTION + (1 - REFLECTION) * grazing;
     let clear = left * (1 - share) * (1 - foam);
 
     // What it sends of the light that falls on it. All of it is added in one place: written twice, the
@@ -268,7 +289,12 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     let dull = mix(roughness, 1.0, foam);
     var added = mirrored * share * (1 - foam) + matt * around;
     let of_sun = matt + highlight(normal, eye, view.sun.xyz, dull, vec3f(REFLECTION));
-    added += of_sun * sun_on(in.world, normal);
+    let sun = view.sun_color.rgb * unshaded(sun_at(in.world, normal, 1));
+    added += of_sun * sun * faced(max(dot(normal, view.sun.xyz), 0));
+    // The sun goes through the top of a wave that is between it and the camera.
+    let crest = saturate((in.world.y - top_at()) / max(high, 0.0001) + 0.15) * smoothstep(0.2, 1.5, high);
+    let against = saturate(dot(normalize(-eye.xz), normalize(view.sun.xz + vec2f(0.0001, 0))));
+    added += water.color.rgb * sun * (crest * against * against * to_eye * (1 - foam) * 0.6);
     if are_many() {
         let side = LitSide(normal, eye, matt, vec3f(0), vec3f(REFLECTION), dull);
         added += many_lamps_on(side, in.world, in.clip);

@@ -1,10 +1,11 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
-use forja_schema::{Blend, Effect, Look, Pixels, Puppet, Screen, Sheet, TileMap};
+use forja_schema::{Blend, Effect, Look, Matter, Pixels, Puppet, Screen, Sheet, TileMap};
 
-use crate::MaterialArt;
+use crate::{MaterialArt, flames};
 
 /// Everything a level needs to be drawn, by the names that its frames use.
 #[derive(Clone, Debug, Default)]
@@ -47,6 +48,8 @@ pub struct Art {
 pub struct Shapes {
     of_models: BTreeMap<String, (Vec<Patches>, Option<Field>)>,
     bounce: bool,
+    /// The pictures of flames, if something shows them.
+    pub(crate) flames: Option<Arc<[Vec<u8>]>>,
 }
 
 impl Art {
@@ -54,6 +57,10 @@ impl Art {
     /// one that draws. The rest must already be there.
     pub fn prepare(&mut self) {
         self.shapes = self.shapes();
+        let shows_flames = self.effects.values().any(|it| it.made_of == Matter::Flames);
+        if shows_flames && self.shapes.flames.is_none() {
+            self.shapes.flames = Some(flames::pictures().into());
+        }
     }
 
     /// The shapes, that may be prepared already.
@@ -73,7 +80,11 @@ impl Art {
             (model.patches(), field)
         });
         let names = order.into_iter().map(|(name, _)| name.clone());
-        Shapes { of_models: names.zip(shapes).collect(), bounce }
+        Shapes {
+            of_models: names.zip(shapes).collect(),
+            bounce,
+            flames: self.shapes.flames.clone(),
+        }
     }
 
     /// About how much memory it takes before the graphics card has it.

@@ -12,11 +12,11 @@ use crate::smoke::may_hide;
 /// When something is drawn: first the lowest layers, and in each one what is farther.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Turn {
-    layer: i32,
+    pub(crate) layer: i32,
     /// Whether it is before all the smoke that fills rooms. It is always so out of layer 0, which has
     /// the smoke.
-    is_clear: bool,
-    away: f32,
+    pub(crate) is_clear: bool,
+    pub(crate) away: f32,
 }
 
 /// Things to draw one after another, by their places in the order of their turns.

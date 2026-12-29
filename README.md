@@ -292,6 +292,22 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
   camera or hidden, comes from the `room` or the sky, so a scene with both looks best. It costs the
   most when a large part of the picture shines.
+- `look` shows the colours of a 3D scene as an eye sees them: the same in the light and in the shadow,
+  and white little by little when very bright. Ask for nothing to get it. `"colors": "vivid"` makes them
+  stronger, as pixel art and `drawn` have them. For a scene that looks real, leave `tint` and
+  `saturation` at 1; a `contrast` of 1.1 to 1.2 is that of a photograph, and changes no colour. Then get
+  these right, in linear RGB:
+  - The light: `schema` says the colours of the sun, the sky, a fire and a bulb.
+  - The surfaces: `check` lists in `colors` the share of red, green and blue that each material of a model
+    sends back. Real ones are near these, which were measured: snow 0.85, paper 0.83, marble
+    `[0.83, 0.79, 0.75]`, concrete 0.51, sand `[0.44, 0.39, 0.23]`, brick `[0.26, 0.1, 0.06]`, terracotta
+    `[0.56, 0.21, 0.11]`, fresh asphalt 0.04, charcoal 0.02, grass `[0.11, 0.13, 0.04]`, leaves `[0.1, 0.15,
+    0.06]`, light skin `[0.54, 0.31, 0.22]`, dark skin `[0.17, 0.08, 0.06]`. Nothing is under 0.02 or over 0.9.
+  - The strength: `capture` answers with the `light` of the picture. `white` and `black` are the shares of
+    pixels that lost their shape: change `exposure` when one is over 0.02. `dark`, `middle` and `bright`
+    are the mean colours of the darkest quarter, of the half in the middle and of the brightest quarter.
+    Compare them with the surfaces that are there: under a clear sky, shadows are bluer than their
+    surface, never yellower.
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.
@@ -402,25 +418,47 @@ Signs, screens and names are the `label` of an entity, with the same fonts:
 
 ## Particles
 
-Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one with `emitter`:
+The engine has no effects of its own: it has what they are made of, and each game describes its own in
+`effects`. This is a whole campfire, with flames, smoke and embers:
 
 ```json
 "effects": {
-  "fire": {"count": 40, "life": 0.75, "spread": 3, "speed": [1, 2.4], "gravity": [0, 1, 0],
-           "size": [0.5, 0.2], "stretch": 2.4, "ragged": 1,
-           "color": [[3, 1.9, 0.6], [2, 0.5, 0.08]], "opacity": [0.7, 0.5]},
-  "smoke": {"count": 140, "life": 5, "spread": 10, "speed": [1.2, 2], "drag": 0.5,
-            "gravity": [0.25, 0.5, 0], "swirl": 1.1, "size": [0.35, 1.9], "ragged": 1, "lit": true,
-            "color": [[0.16, 0.16, 0.16], [0.4, 0.4, 0.4]], "opacity": [0.75, 0]}
+  "fire": {"count": 7, "life": 1.4, "size": [0.7, 1], "stretch": 1.25, "within": 0.4, "spread": 8,
+           "made_of": "flames", "color": [[6, 3.8, 0.7], [0.95, 0.25, 0.008]],
+           "opacity": [0.9, 0.9], "ragged": 1, "wind": 0.5, "grows": true, "begun": true,
+           "with": ["fire_smoke", "embers"]},
+  "fire_smoke": {"count": 44, "life": 3.2, "size": [0.35, 1.9], "above": 1, "within": 0.5,
+                 "speed": [0.8, 1.4], "spread": 12, "gravity": [0, 0.6, 0], "drag": 0.6, "swirl": 0.5,
+                 "color": [[0.12, 0.12, 0.12], [0.3, 0.3, 0.3]], "opacity": [0.2, 0],
+                 "ragged": 1, "lit": true, "wind": 1, "grows": true, "begun": true},
+  "embers": {"count": 26, "life": 1.7, "size": [0.013, 0.005], "above": 0.2, "within": 0.6,
+             "speed": [1, 2.8], "spread": 25, "gravity": [0, 1, 0], "drag": 0.9, "swirl": 0.6,
+             "color": [[14, 7, 2], [6, 1.2, 0.1]], "opacity": [1, 0.4], "adds_light": true,
+             "stretch": 2.5, "wind": 1, "grows": true, "begun": true}
 },
-"entities": [{"id": "flames", "position": [0, 0.4, 0], "size": [0.4, 0.1, 0.4], "color": [1, 1, 1],
-              "emitter": {"effect": "fire"}},
-             {"id": "smoke", "position": [0, 1.6, 0], "size": [0.4, 0.1, 0.4], "color": [1, 1, 1],
-              "emitter": {"effect": "smoke"}}]
+"entities": [{"id": "campfire", "position": [0, 0.1, 0], "size": [0.8, 0.1, 0.8], "color": [1, 1, 1],
+              "emitter": {"effect": "fire"}, "lamp": {"color": [5, 2.6, 1], "reach": 8}}]
 ```
 
+`scripts/pictures/flames.json` of the engine has it with an explosion beside it.
+
+- `with` shows other effects with one, in the same box. `above`, `within` and `wait` say how many metres
+  over the box, in what share of it and how many seconds later each one starts.
+- With `"grows": true` the numbers are those of a box a metre wide, and the box says how large the effect
+  is: with 0.1 the fire is that of a torch and with 4 that of a house, which also moves slower.
+- With `"begun": true` it was already there when the game starts. Without it, the first picture has nothing.
+- To check an effect without looking at the picture, `capture` answers with `effects`: for each entity,
+  its `particles` alive at that tick and about what share of the picture it `covers`, from 0 to 1. What
+  is seen through counts less, and walls do not count. It warns when the rules start an effect that the
+  scene does not have.
 - The pairs are the start and the end of each particle, except `speed`: the slowest and the fastest.
   They are born in the box of the entity, whose shape is not drawn; its model, sprite or map is.
+- `"made_of": "flames"` makes each particle a whole flame that stands where it is born, twice as high as
+  its `size`. A few are enough. `color` is where it is hottest and where it is coldest: make the cold one
+  dark, near 1, because light that is red and bright ends pink. Other colours give blue or green fire.
+  `ragged` gives it small tongues and veins, as real fire has; without it, it is smooth, as in a drawing.
+- `"made_of": "blast"` makes puffs that burn first and end as smoke. `color` is their fire and their smoke.
+- `wind`, from 0 to 1, is how much the `wind` of the scene moves them. They need `drag` to follow it.
 - With `ragged` a moving noise eats their edges: flames get tongues that are redder at the end, and
   smoke gets curls. `stretch` makes them longer along the way they go, for flames, rain and sparks.
 - With `"lit": true` the sun, the sky and the lamps give their light to smoke, dust or steam, and
@@ -439,7 +477,9 @@ Fire, smoke, sparks, rain or an explosion are `effects`, and an entity shows one
   nearest to its middle.
 - Particles never change the game, and the same tick always shows the same ones. When the entity moves
   they move with it, or stay behind with `"trail": true`, as the smoke of a train.
-- One picture shows 200,000 particles at most.
+- One picture shows 200,000 particles at most. What costs is the part of the picture that they cover, one over
+  another: a few large ones look better than many small ones. When the large ones cover it more than 6 times,
+  they are drawn with a quarter of the pixels, on every device alike.
 
 ## Smoke that fills rooms
 
@@ -478,6 +518,12 @@ the one it has where it is deep.
  "water": {"waves": 0.05, "direction": [1, 0.4], "clarity": 4, "foam": 0.5}}
 ```
 
+- Whatever moves in the water leaves rings and a wake by itself, higher the faster it goes, and a stone
+  in a river does too. `World::stir_water(place, radius, height)` does it for what is not an entity, such
+  as rain or a shot, and `World::ripples` lists them, so that a test can check them without a picture.
+- There is no kind of water in the engine: these numbers make each one. A puddle: `waves` 0.001,
+  `clarity` 3, `foam` 0. A river: 0.05, 2 and 0.6, with a `flow` of 1. A lake: 0.12, 6 and 0.5. The
+  sea: 1.2, 12 and 0.7.
 - `waves` is the height of the large ones in metres: 0.001 in a puddle, 0.02 in a pond, 0.3 in a lake
   with wind and 3 in the open sea. `direction` is where they go, along x and z.
 - `flow` is how many metres per second the water of a river goes. Turn the entity a little for its
@@ -490,8 +536,10 @@ the one it has where it is deep.
   colour of its `horizon`.
 - The camera can go into the water, and from outside its sides look as if they were of glass, which
   suits an aquarium or a game seen from the side.
+- The colour of deep water is dark: [0.03, 0.12, 0.12] in a clear lake, [0.02, 0.08, 0.12] in the sea.
 - Nothing floats or gets wet by itself: the rules, or `physics` with `"sensor": true`, decide what
-  water does. Reflections look clean with `"steady": true` in `look`; without it they have some grain.
+  water does.
+  Reflections look clean with `"steady": true` in `look`; without it they have some grain.
 
 ## Cloth and hair
 

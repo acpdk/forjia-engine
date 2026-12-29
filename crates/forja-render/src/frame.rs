@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use forja_pieces::Piece;
 use forja_schema::{
     Actor, Camera, Cloth, Coat, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
-    NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, TileChanges, Water,
+    NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, TileChanges, Water, Wind,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -44,8 +44,12 @@ pub struct Frame {
     pub rooms: Vec<Item>,
     /// All the water to draw.
     pub waters: Vec<PlacedWater>,
+    /// The rings on the water, from what moves in it.
+    pub ripples: Vec<PlacedRipple>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
+    /// The air that moves, for the particles that follow it.
+    pub wind: Option<Wind>,
     /// The smoke that fills rooms.
     pub smokes: Vec<PlacedSmoke>,
     /// The holes in it. Only the last [`MAX_PICTURE_HOLES`] are seen.
@@ -122,6 +126,19 @@ pub struct PlacedWater {
     pub water: Water,
     /// Its box, and its colour where it is deep.
     pub item: Item,
+}
+
+/// A ring that spreads over the water around the place where something moved it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedRipple {
+    /// Its middle, at the surface of the water, in metres.
+    pub position: [f32; 3],
+    /// Radius of what made it, in metres.
+    pub radius: f32,
+    /// How high it was at the start, in metres.
+    pub height: f32,
+    /// Seconds since then.
+    pub age: f32,
 }
 
 /// A light, in the middle of an item.
@@ -323,7 +340,9 @@ impl Frame {
             lamps: Vec::new(),
             rooms: Vec::new(),
             waters: Vec::new(),
+            ripples: Vec::new(),
             effects: Vec::new(),
+            wind: None,
             smokes: Vec::new(),
             smoke_holes: Vec::new(),
             cloths: Vec::new(),
@@ -429,5 +448,6 @@ pub(crate) fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
 }
 
 pub(crate) fn to_bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+    // Its size is known before, so it never grows.
+    values.iter().map(|value| value.to_le_bytes()).collect::<Vec<_>>().into_flattened()
 }
