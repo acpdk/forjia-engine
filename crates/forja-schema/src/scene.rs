@@ -13,9 +13,9 @@ use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Actor, Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Pixels, Puppet, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap,
-    Value, Water, Wind, Worn,
+    Actor, Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look,
+    Menu, ModelAnimation, Paint, Pixels, Puppet, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite,
+    Sun, Text, TileMap, Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -249,7 +249,7 @@ pub struct Entity {
     pub expression: BTreeMap<String, f32>,
     /// Image to draw instead of the shape. It fills the width and height of `size`, looks at +z
     /// before it turns, and `color` multiplies its colours. What is nearer to the camera hides
-    /// the rest, so give a different z to things that cross.
+    /// the rest, so give a different z to things that cross, or a layer with `paint`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite: Option<Sprite>,
     /// Drawn character with bones to draw instead of the shape. It takes the height of `size`, stands
@@ -260,6 +260,10 @@ pub struct Entity {
     /// does. With `physics` its tiles collide; draw what only decorates with another map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
+    /// How its sprite, map, particles or label go over what is behind: their layer, how much of them
+    /// is seen and how their colours mix.
+    #[serde(default, skip_serializing_if = "Paint::is_default")]
+    pub paint: Paint,
     /// Particles that come out of its box. Its model, sprite or map is drawn too, but not its
     /// shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,6 +385,7 @@ impl Scene {
         }
         self.check_sprites(&mut found);
         self.check_puppets(&mut found);
+        self.check_paint(&mut found);
         self.check_animations(&mut found);
         self.check_expressions(&mut found);
         self.check_effects(&mut found);

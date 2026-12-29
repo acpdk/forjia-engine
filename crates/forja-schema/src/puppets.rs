@@ -413,12 +413,7 @@ impl Puppet {
         }
     }
 
-    fn check_turns(
-        &self,
-        path: &str,
-        turns: &BTreeMap<String, f32>,
-        found: &mut Vec<Diagnostic>,
-    ) {
+    fn check_turns(&self, path: &str, turns: &BTreeMap<String, f32>, found: &mut Vec<Diagnostic>) {
         for (name, turn) in turns {
             self.check_bone(path, name, found);
             check_number(&format!("{path}.{name}"), *turn, -MAX_TURN..=MAX_TURN, found);

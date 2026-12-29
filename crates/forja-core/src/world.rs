@@ -4,9 +4,9 @@ use std::io;
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
-    Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
-    unique_names,
+    Actor, Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look,
+    Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind,
+    Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
+use crate::puppets::Puppets;
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
 use crate::trails::{Past, Trails};
@@ -63,6 +64,9 @@ pub struct World<S> {
     /// Left out of the hash because no rule sees it.
     #[serde(skip)]
     pub(crate) looks: Looks,
+    /// Left out of the hash because no rule changes it.
+    #[serde(skip)]
+    pub(crate) puppets: Puppets,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -129,6 +133,10 @@ pub struct Body {
     pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
+    /// The layer of its sprite, map, particles or label, how much of them is seen and how their
+    /// colours mix. The rules may change it in every tick, for example to make it fade.
+    #[serde(default, skip_serializing_if = "Paint::is_default")]
+    pub paint: Paint,
     /// The particles that come out of it. To start them, give them the tick of the world.
     pub emitter: Option<Emitter>,
     /// Letters on it or above it.
@@ -205,6 +213,7 @@ impl<S: Serialize> World<S> {
             tick: 0,
             trails: Trails::from(scene),
             looks: Looks::from(scene),
+            puppets: Puppets::from(scene),
             bodies: bodies.collect(),
             state,
             camera: scene.camera.clone(),
@@ -263,6 +272,7 @@ impl<S: Serialize> World<S> {
             soft,
             trails,
             looks: _,
+            puppets,
             state: (),
             tick: _,
             random: _,
@@ -276,6 +286,7 @@ impl<S: Serialize> World<S> {
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
         self.menus = menus;
+        self.puppets = puppets;
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -524,6 +535,7 @@ impl Default for Body {
             sprite: None,
             puppet: None,
             map: None,
+            paint: Paint::default(),
             emitter: None,
             label: None,
             lamp: None,
@@ -572,6 +584,7 @@ impl From<&Entity> for Body {
             sprite: entity.sprite.clone(),
             puppet: entity.puppet.clone(),
             map: entity.map.clone(),
+            paint: entity.paint,
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
@@ -724,6 +737,7 @@ mod tests {
                 sprite: None,
                 puppet: None,
                 map: None,
+                paint: Paint::default(),
                 emitter: None,
                 label: None,
                 lamp: None,

@@ -184,7 +184,7 @@ impl Prepared {
 
 impl Sheet {
     /// `right` and `down` are those of the camera.
-    fn new(PlacedLabel { label, item }: &PlacedLabel, [right, down]: [Vec3; 2]) -> Self {
+    fn new(PlacedLabel { label, item, .. }: &PlacedLabel, [right, down]: [Vec3; 2]) -> Self {
         let position = Vec3::from(item.position);
         let [_, height, depth] = item.size;
         match label.place {

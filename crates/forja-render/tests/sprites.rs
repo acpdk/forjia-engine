@@ -29,6 +29,7 @@ fn sheet(relief: Option<[u8; 3]>) -> SheetArt {
         sheet: Sheet {
             image: "a.png".to_string(),
             relief: None,
+            smooth: false,
             cell: [2, 2],
             animations: animations.map(|(name, it)| (name.to_string(), it)).into(),
         },
@@ -66,7 +67,7 @@ fn sprite(position: [f32; 3], animation: &str) -> PlacedSprite {
         flipped: false,
     };
     // As many pixels as its cell.
-    PlacedSprite { sprite, item: item(position, 0.25) }
+    PlacedSprite { sprite, item: item(position, 0.25), paint: Default::default() }
 }
 
 /// A blue picture seen from `x`, `y`.
@@ -194,7 +195,11 @@ fn an_animation_follows_the_tick() {
 #[test]
 fn a_map_draws_each_tile_in_its_place() {
     let mut frame = frame(0.0, 0.0);
-    frame.maps = vec![PlacedMap { map: "m".to_string(), item: item([0.0; 3], 0.5) }];
+    frame.maps = vec![PlacedMap {
+        map: "m".to_string(),
+        item: item([0.0; 3], 0.5),
+        paint: Default::default(),
+    }];
     let first = small(&art(&[]), &frame);
     assert_eq!(square(&first, 14, 14), [RED, GREEN, BLUE, GREY]);
     assert_eq!(square(&first, 16, 16), [RED, GREEN, BLUE, GREY]);
@@ -255,7 +260,11 @@ fn a_palette_leaves_its_colours_and_changes_the_rest_to_the_nearest() {
 fn what_was_not_loaded_is_drawn_as_its_shape() {
     let mut frame = frame(0.0, 0.0);
     frame.sprites = vec![sprite([-1.0, 0.0, 0.0], "none")];
-    frame.maps = vec![PlacedMap { map: "none".to_string(), item: item([1.0, 0.0, 0.0], 0.25) }];
+    frame.maps = vec![PlacedMap {
+        map: "none".to_string(),
+        item: item([1.0, 0.0, 0.0], 0.25),
+        paint: Default::default(),
+    }];
     assert_eq!(find(&small(&art(&[]), &frame)).2, 8);
 }
 

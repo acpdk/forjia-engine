@@ -211,6 +211,7 @@ fn a_mirror_shows_the_flames_unless_they_burn_in_the_middle_of_the_room() {
     let square = frame.items.pop().unwrap();
     let spots = |frame: &Frame| red(&renderer.render(frame, SIDE, SIDE).unwrap());
     let effect = |position: Vec3, start| PlacedEffect {
+        layer: 0,
         emitter: Emitter { effect: "spot".to_string(), start },
         item: thing(position, Quat::IDENTITY, Vec3::splat(0.001), [1.0; 3]),
         seed: 1,

@@ -17,6 +17,7 @@ forja-core = { path = "crates/forja-core" }
 forja-audio = { path = "crates/forja-audio" }
 forja-pieces = { path = "crates/forja-pieces" }
 forja-physics = { path = "crates/forja-physics" }
+forja-puppets = { path = "crates/forja-puppets" }
 forja-platform = { path = "crates/forja-platform" }
 forja-render = { path = "crates/forja-render" }
 forja-cli = { path = "crates/forja-cli" }

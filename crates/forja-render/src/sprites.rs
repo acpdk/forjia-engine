@@ -100,6 +100,17 @@ impl Sprites {
         }
     }
 
+    /// What the shaders of sprites bind after the first group.
+    pub(crate) fn layouts(&self) -> [&wgpu::BindGroupLayout; 2] {
+        [&self.layouts.sheet, &self.layouts.tiles]
+    }
+
+    /// A loaded sheet, with what draws one cell of it.
+    pub(crate) fn sheet(&self, name: &str) -> Option<(&Sheet, [&wgpu::BindGroup; 2])> {
+        let sheet = self.sheets.get(name)?;
+        Some((&sheet.sheet, [&sheet.bindings, &self.one_tile]))
+    }
+
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
         if !art.sheets.is_empty() {
             // Now and not with the first one, which may come in the middle of a game.
@@ -197,7 +208,7 @@ impl Sprites {
             let Some(sheet) = self.sheets.get(name) else { continue };
             add(&sheet.bindings, None, added, mark_of(name));
         }
-        for PlacedMap { map: name, item } in &frame.maps {
+        for PlacedMap { map: name, item, .. } in &frame.maps {
             let Some(map) = self.maps.get(name) else { continue };
             let Some(sheet) = self.sheets.get(&map.sheet) else { continue };
             let animations = sheet.sheet.animations.values();

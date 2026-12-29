@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
-use forja_schema::{Effect, Look, Pixels, Sheet, TileMap};
+use forja_schema::{Effect, Look, Pixels, Puppet, Sheet, TileMap};
 
 /// Everything a level needs to be drawn, by the names that its frames use.
 #[derive(Clone, Debug, Default)]
@@ -13,6 +13,8 @@ pub struct Art {
     pub breaks: bool,
     /// The images of sprites and tiles.
     pub sheets: BTreeMap<String, SheetArt>,
+    /// The drawn characters with bones.
+    pub puppets: BTreeMap<String, Puppet>,
     /// The tile maps.
     pub maps: BTreeMap<String, TileMap>,
     /// The particles.

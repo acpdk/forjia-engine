@@ -16,6 +16,7 @@ mod lamp;
 mod levels;
 mod menu;
 mod movement;
+mod paint;
 mod parse;
 mod physics;
 mod promises;
@@ -53,6 +54,7 @@ pub use lamp::Lamp;
 pub use levels::MAX_LEVELS;
 pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
+pub use paint::{Blend, MAX_LAYER, Paint};
 pub use parse::{
     MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_promises, parse_save, parse_scene,
     parse_sounds,
@@ -82,7 +84,7 @@ pub use sounds::{
 };
 pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
-    MAX_SHEETS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
+    MAX_SHEETS, MAX_SMOOTH_CELLS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
 };
 pub use sun::Sun;
 pub use text::{Label, LabelPlace, Text, TextPlace};
