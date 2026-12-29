@@ -45,6 +45,7 @@ pub(crate) fn describe<S: Serialize>(
 
 /// The particles of each entity in the order of [`frame_of`], to check them without looking at the
 /// picture, and a warning for each effect that nobody has.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn describe_effects<S>(
     world: &World<S>,
     shown: &[Option<(usize, f32)>],
@@ -56,7 +57,7 @@ pub(crate) fn describe_effects<S>(
         match shown {
             Some((particles, covers)) => described.push(json!({
                 "entity": id, "effect": effect, "particles": particles,
-                "covers": (covers * 1000.0).round() / 1000.0,
+                "covers": (f64::from(*covers) * 1000.0).round() / 1000.0,
             })),
             None => unknown
                 .push(format!("`{id}` shows nothing: `effects` of the scene has no `{effect}`")),

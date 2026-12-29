@@ -328,6 +328,7 @@ impl Painter {
         result
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn count_particles(&self, frame: &Frame, aspect: f32) -> Vec<Option<(usize, f32)>> {
         self.particles.count(frame, aspect)
     }

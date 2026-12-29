@@ -11,7 +11,7 @@ use wgpu::util::DeviceExt;
 
 use crate::coarse::Coarse;
 use crate::flames;
-use crate::frame::{item_bytes, to_bytes, view_projection};
+use crate::frame::{item_bytes, to_bytes};
 use crate::images::{Image, Images};
 use crate::layers::{Layers, layers};
 use crate::shade::{Puff, shares_of_light};
@@ -248,9 +248,11 @@ impl Particles {
     }
 
     /// How many particles each effect of `frame` has alive, and the share of a picture with this `aspect`
-    /// that they cover if nothing hides them, less if they are seen through. Nothing for one that was not loaded.
+    /// that they cover if nothing hides them, less if they are seen through. Nothing for one that was not
+    /// loaded.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn count(&self, frame: &Frame, aspect: f32) -> Vec<Option<(usize, f32)>> {
-        let matrix = view_projection(&frame.camera, aspect);
+        let matrix = crate::frame::view_projection(&frame.camera, aspect);
         let of = |placed: &PlacedEffect| {
             self.effects.get(&placed.emitter.effect)?;
             let alone = [placed.clone()];

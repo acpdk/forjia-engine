@@ -13,7 +13,7 @@ use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
 use crate::promises::Watch;
-use crate::report::{describe, describe_effects, status_name, unwritable_state, with_warnings};
+use crate::report::{describe, status_name, unwritable_state, with_warnings};
 use crate::save::{SaveOptions, SavedGame};
 
 #[cfg(target_arch = "wasm32")]
@@ -28,7 +28,7 @@ use {
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
     crate::pretend::measure_presses,
-    crate::report::{frame_of, render_failure},
+    crate::report::{describe_effects, frame_of, render_failure},
     crate::save::save,
     forja_render::Renderer,
     std::panic::{AssertUnwindSafe, catch_unwind},
