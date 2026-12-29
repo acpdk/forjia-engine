@@ -34,6 +34,8 @@ pub(crate) struct Engine {
     cells: Option<(Cut, Vec<Option<Cell>>)>,
     /// What touched in the game that this one goes on from, until its first step.
     touched_before: Option<BTreeSet<(String, String)>>,
+    /// Whether a step longer than nothing was made.
+    has_moved: bool,
 }
 
 /// Rapier lets nothing go faster, in metres per second.
@@ -75,6 +77,7 @@ impl Engine {
             began_touching: Vec::new(),
             cells: None,
             touched_before: None,
+            has_moved: false,
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
@@ -82,6 +85,12 @@ impl Engine {
     }
 
     pub(crate) fn step(&mut self, seconds: f32, solids: &mut [Solid]) {
+        if seconds > 0.0 && !self.has_moved {
+            if self.loses_any(solids) {
+                self.start_again(solids);
+            }
+            self.has_moved = true;
+        }
         let mut remade = BTreeSet::new();
         for solid in &*solids {
             solid.assert_moves();
@@ -325,6 +334,21 @@ impl Engine {
             .into_iter()
             .filter_map(|(one, two)| Some(pair(self.name_of(one)?, self.name_of(two)?)));
         pairs.collect()
+    }
+
+    /// Whether something that is here is not in `solids`, or has to be made again.
+    fn loses_any(&self, solids: &[Solid]) -> bool {
+        let stays = |solid: &&Solid| self.members.get(solid.id).is_some_and(|it| it.is_like(solid));
+        solids.iter().filter(stays).count() < self.members.len()
+    }
+
+    /// Rapier 0.36.1 stops the program when something was removed before its first step that moves
+    /// things: it numbers its islands again and goes on with the old numbers.
+    fn start_again(&mut self, solids: &mut [Solid]) {
+        solids.iter().for_each(Solid::assert_moves);
+        let touching = self.touching_pairs();
+        *self = Self::new(self.gravity, std::mem::take(&mut self.maps), solids);
+        self.go_on_from(Vec::new(), touching);
     }
 
     fn forget_all_but(&mut self, solids: &[Solid]) {
