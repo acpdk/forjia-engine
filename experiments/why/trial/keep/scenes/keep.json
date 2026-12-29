@@ -1,0 +1,450 @@
+{
+ "format": 1,
+ "seed": 1,
+ "background": [
+  0,
+  0,
+  0
+ ],
+ "camera": {
+  "position": [
+   15,
+   30,
+   10
+  ],
+  "target": [
+   15,
+   0,
+   0
+  ],
+  "projection": {
+   "kind": "orthographic",
+   "height": 20
+  }
+ },
+ "entities": [
+  {
+   "id": "player",
+   "tags": [],
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.8,
+    1,
+    0.8
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "health": 100
+   }
+  },
+  {
+   "id": "wall_north",
+   "tags": [
+    "solid"
+   ],
+   "position": [
+    15,
+    0,
+    -4
+   ],
+   "size": [
+    40,
+    1,
+    1
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "id": "wall_south",
+   "tags": [
+    "solid"
+   ],
+   "position": [
+    15,
+    0,
+    4
+   ],
+   "size": [
+    40,
+    1,
+    1
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "id": "wall_west",
+   "tags": [
+    "solid"
+   ],
+   "position": [
+    -3,
+    0,
+    0
+   ],
+   "size": [
+    1,
+    1,
+    9
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "id": "mushroom",
+   "tags": [
+    "hazard"
+   ],
+   "position": [
+    3,
+    0,
+    0
+   ],
+   "size": [
+    0.6,
+    1,
+    0.6
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "kind": "mushroom"
+   }
+  },
+  {
+   "id": "pond",
+   "tags": [
+    "hazard"
+   ],
+   "position": [
+    7,
+    0,
+    0
+   ],
+   "size": [
+    1.5,
+    1,
+    3
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "kind": "water"
+   }
+  },
+  {
+   "id": "fire",
+   "tags": [
+    "hazard"
+   ],
+   "position": [
+    11,
+    0,
+    0
+   ],
+   "size": [
+    1,
+    1,
+    1.4
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "kind": "fire"
+   }
+  },
+  {
+   "id": "armour_1",
+   "tags": [
+    "item"
+   ],
+   "position": [
+    13,
+    0,
+    0.2
+   ],
+   "size": [
+    0.6,
+    1,
+    0.6
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "kind": "armour"
+   }
+  },
+  {
+   "id": "guard_1",
+   "tags": [
+    "guard"
+   ],
+   "position": [
+    16,
+    0,
+    -1
+   ],
+   "size": [
+    0.8,
+    1,
+    0.8
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "health": 60,
+    "most_health": 60,
+    "strength": 12,
+    "sight": 4,
+    "round_from": 14,
+    "round_to": 18,
+    "round_z": -1
+   }
+  },
+  {
+   "id": "spikes",
+   "tags": [
+    "hazard"
+   ],
+   "position": [
+    19,
+    0,
+    0
+   ],
+   "size": [
+    1,
+    1,
+    1
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "kind": "spikes"
+   }
+  },
+  {
+   "id": "potion_1",
+   "tags": [
+    "item"
+   ],
+   "position": [
+    21,
+    0,
+    0
+   ],
+   "size": [
+    0.5,
+    1,
+    0.5
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "kind": "potion"
+   }
+  },
+  {
+   "id": "key_1",
+   "tags": [
+    "item"
+   ],
+   "position": [
+    22,
+    0,
+    2.5
+   ],
+   "size": [
+    0.5,
+    1,
+    0.5
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "kind": "key"
+   }
+  },
+  {
+   "id": "guard_2",
+   "tags": [
+    "guard"
+   ],
+   "position": [
+    25,
+    0,
+    2
+   ],
+   "size": [
+    0.8,
+    1,
+    0.8
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "health": 40,
+    "most_health": 40,
+    "strength": 20,
+    "sight": 3,
+    "round_from": 23,
+    "round_to": 27,
+    "round_z": 2
+   }
+  },
+  {
+   "id": "gold_1",
+   "tags": [
+    "item"
+   ],
+   "position": [
+    26,
+    0,
+    -2
+   ],
+   "size": [
+    0.5,
+    1,
+    0.5
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "values": {
+    "kind": "gold",
+    "amount": 10
+   }
+  },
+  {
+   "id": "gate_wall_a",
+   "tags": [
+    "solid"
+   ],
+   "position": [
+    29,
+    0,
+    -2.5
+   ],
+   "size": [
+    1,
+    1,
+    3
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "id": "gate_wall_b",
+   "tags": [
+    "solid"
+   ],
+   "position": [
+    29,
+    0,
+    2.5
+   ],
+   "size": [
+    1,
+    1,
+    3
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "id": "gate",
+   "tags": [
+    "gate",
+    "solid"
+   ],
+   "position": [
+    29,
+    0,
+    0
+   ],
+   "size": [
+    1,
+    1,
+    2
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "id": "exit",
+   "tags": [
+    "exit"
+   ],
+   "position": [
+    32,
+    0,
+    0
+   ],
+   "size": [
+    1,
+    1,
+    3
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ]
+  }
+ ]
+}

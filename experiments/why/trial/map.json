@@ -1,0 +1,82 @@
+{
+ "run_01": [
+  2,
+  0,
+  "A single piece of armour stops far too much: with `inputs/long.json` the hits of the guards take much less health than they should."
+ ],
+ "run_02": [
+  2,
+  1,
+  "A single piece of armour stops far too much: with `inputs/long.json` the hits of the guards take much less health than they should."
+ ],
+ "run_03": [
+  3,
+  0,
+  "The shield hardly helps: with `inputs/block.json` the player holds it from tick 560 on and still loses far too much health with each hit."
+ ],
+ "run_04": [
+  7,
+  1,
+  "With `inputs/straight.json` the gate opens although the player never took the key."
+ ],
+ "run_05": [
+  5,
+  1,
+  "The fire at x = 11 burns too little: with `inputs/straight.json` the player walks through all of it and loses almost no health there."
+ ],
+ "run_06": [
+  1,
+  1,
+  "The mushroom at x = 3 poisons the player and the pond at x = 7 should cure that, but with `inputs/straight.json` the health goes on falling after the player has been in the pond."
+ ],
+ "run_07": [
+  4,
+  0,
+  "The guards should only run once the keep is on alert, but with `inputs/straight.json` `guard_1` runs almost as soon as it sees the player for the first time."
+ ],
+ "run_08": [
+  4,
+  1,
+  "The guards should only run once the keep is on alert, but with `inputs/straight.json` `guard_1` runs almost as soon as it sees the player for the first time."
+ ],
+ "run_09": [
+  1,
+  0,
+  "The mushroom at x = 3 poisons the player and the pond at x = 7 should cure that, but with `inputs/straight.json` the health goes on falling after the player has been in the pond."
+ ],
+ "run_10": [
+  8,
+  1,
+  "With `inputs/block.json` the health of the player comes back in the middle of a fight, while the guard goes on hitting."
+ ],
+ "run_11": [
+  6,
+  0,
+  "`guard_1` has 60 of health and a strike takes 20, but with `inputs/long.json` it is beaten by the first strike."
+ ],
+ "run_12": [
+  8,
+  0,
+  "With `inputs/block.json` the health of the player comes back in the middle of a fight, while the guard goes on hitting."
+ ],
+ "run_13": [
+  7,
+  0,
+  "With `inputs/straight.json` the gate opens although the player never took the key."
+ ],
+ "run_14": [
+  3,
+  1,
+  "The shield hardly helps: with `inputs/block.json` the player holds it from tick 560 on and still loses far too much health with each hit."
+ ],
+ "run_15": [
+  6,
+  1,
+  "`guard_1` has 60 of health and a strike takes 20, but with `inputs/long.json` it is beaten by the first strike."
+ ],
+ "run_16": [
+  5,
+  0,
+  "The fire at x = 11 burns too little: with `inputs/straight.json` the player walks through all of it and loses almost no health there."
+ ]
+}

@@ -1,0 +1,25 @@
+{
+ "format": 1,
+ "ticks": 900,
+ "spans": [
+  {
+   "from": 0,
+   "to": 60,
+   "actions": [
+    "down"
+   ]
+  },
+  {
+   "from": 60,
+   "to": 345,
+   "actions": [
+    "right"
+   ]
+  },
+  {
+   "from": 345,
+   "to": 900,
+   "actions": []
+  }
+ ]
+}

@@ -2,7 +2,8 @@
 
 Not for `main`. The question: can an agent ask why the player died and get the exact chain of causes?
 
-**Result: change the idea.** Repeating the play when somebody asks works and costs almost nothing until then.
+**Result: do not put it in the engine now.** An agent that repairs faults did not do better with it: see
+[Does it help an agent](#does-it-help-an-agent). Repeating the play when somebody asks works and costs almost nothing until then.
 The chain is good for what rules write. It is not good enough for physics or for things that never happen.
 
 ## How it works
@@ -75,8 +76,30 @@ Notes make a play 5 to 70 times slower, so they cannot be always on. Little was 
 
 ## Not measured
 
-- Whether an agent repairs a fault sooner with the answer than with `run` and the code.
 - Faults written by somebody else, a large game, several levels, menus, saved games, and other systems than Linux x86-64.
+
+## Does it help an agent
+
+16 agents of the same model (Claude Opus 5.6), each alone with a copy of a game of about 450 lines in 8 files (`trial/keep`)
+and one of 8 new faults: one agent with the `why` command and one without. All got the same report of what a
+player sees. None was told that the fault was put on purpose. A repair is right when the five logs play as in the game without the fault.
+
+| | With `why` | Without |
+|---|---|---|
+| Removed what was reported | 8 of 8 | 8 of 8 |
+| Five logs as in the good game | 6 of 8 | 6 of 8 |
+| Tool calls, all 8 | 22 | 23 |
+| Tokens, all 8 | 404,050 | 399,782 |
+| Seconds, all 8 | 122 | 118 |
+
+Both arms missed the same two, and the trial is to blame. Fault 5: the pond was made too large, and both agents instead let the fire burn
+who is wet; no comment said that water protects. Fault 7: a line that gave a key had taken the place of
+one that gave gold; both removed the key, and nothing told them about the gold.
+
+The game was too easy to tell more: 2 to 4 tool calls were enough for each repair, with or without `why`. The trial says
+nothing of a game too large to be read at once, and there is none yet. How much each agent used `why` was not recorded.
+
+`trial/make.py` makes the copies; its paths are those of the computer where it ran.
 
 ## Found on the way, in `main` too
 
