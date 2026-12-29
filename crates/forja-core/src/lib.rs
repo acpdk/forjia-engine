@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod breaking;
+mod camera;
 mod levels;
 mod looks;
 mod menu;
@@ -16,6 +17,7 @@ mod soft;
 mod trails;
 mod world;
 
+pub use camera::{MAX_SHAKE, Seen, View};
 pub use forja_physics::{Ground, Ray, RayHit};
 pub use forja_pieces::{Cut, Piece};
 pub use glam::{EulerRot, Quat, Vec3};

@@ -14,7 +14,7 @@ use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::levels::LevelFiles;
 use crate::pace::{Pace, Rate};
-use crate::report::{frame_of, render_failure};
+use crate::report::{WHOLE_SHAKE, frame_of, render_failure};
 use crate::resolution::ready_to_enlarge;
 use crate::screen::{Easel, Picture, Screen};
 use crate::times::{Clock, Press, Spread};
@@ -103,7 +103,7 @@ pub(crate) fn measure_presses<G: Game>(
     let adapter = renderer.adapter_name().to_string();
     let world = replay.world();
     renderer.load(&art_of::<G>(&levels, world)?).map_err(render_failure)?;
-    let frame = frame_of::<G>(world);
+    let frame = frame_of::<G>(world, size, WHOLE_SHAKE);
     for _ in 0..WARM_UP {
         renderer.draw(&frame, size.0, size.1).map_err(render_failure)?;
     }
@@ -130,7 +130,7 @@ pub(crate) fn measure_presses<G: Game>(
             screen.load(art_of::<G>(&levels, world)?);
         }
         screen.show(Picture {
-            frame: frame_of::<G>(world),
+            frame: frame_of::<G>(world, size, WHOLE_SHAKE),
             marks: Vec::new(),
             window: None,
             size,

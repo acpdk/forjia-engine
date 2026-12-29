@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::levels::unknown_level;
 use crate::trails::Trails;
-use crate::world::{gravity_of, solids_of};
+use crate::world::{gravity_of, small_picture_of, solids_of};
 use crate::{Levels, Past, World};
 
 /// Far more than any game lasts, and far from where the count of ticks would stop.
@@ -91,6 +91,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         world.trails = Trails::resume(scene, trails, (world.tick(), &world.bodies));
         world.looks.start(scene, world.look.as_ref());
         world.soft.resume(gravity_of(scene));
+        world.small_picture = small_picture_of(scene);
         world.physics = scene.physics.as_ref().map(|settings| {
             // Finding what touches may change the last bit of a place, which is already right.
             let mut bodies = world.bodies.clone();

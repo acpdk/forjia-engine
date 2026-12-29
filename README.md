@@ -31,12 +31,12 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--entity ID]` | How the game ended, its events and state, and whether it [kept its promises](#promises-of-a-game) in every tick |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
-| `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
+| `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H] [--shake PERCENT]` | What the camera sees at a tick |
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--shake PERCENT] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -474,6 +474,41 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
 - Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
 - A cloth has one colour and goes through itself, and hair falls to both sides of a line in the middle.
 - Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
+
+## Camera and backdrops
+
+`follow` moves the camera with an entity, and `backdrop` makes an image go by at another speed:
+
+```json
+"follow": {"entity": "hero", "offset": [0, 1, 0], "limits": {"low": [0, 0], "high": [80, 12]}},
+"entities": [
+  {"id": "hills", "position": [0, 5, -50], "size": [20, 11.25, 1], "color": [1, 1, 1],
+   "sprite": {"sheet": "hills", "animation": "far"},
+   "backdrop": {"speed": [0.3, 0], "repeat": [true, false]}}
+]
+```
+
+- The camera keeps the direction and the distance that it has in `camera`, and is at the entity from the
+  first picture. `offset` goes from the entity to what the camera looks at.
+- `smooth` is how many seconds the camera is behind something that goes at a steady speed: 0.2 unless it
+  says otherwise, and never behind with 0. `free` is the width and height of a box in the middle of the
+  picture where the entity moves without the camera, for small steps and jumps.
+- The picture never leaves `limits`, whatever the shape of the window. They need a 2D camera: orthographic,
+  and with the same x and y in `position` and `target`. The rest also works in 3D.
+- Rules change `world.follow`, and the camera goes to the new entity little by little. After moving the
+  entity far away at once, call `world.center_camera()`.
+- `world.shake(0.03, 0.4)` shakes the picture for a hit or an explosion: at first by up to 0.03 of its height,
+  and less and less during 0.4 seconds. Nothing else moves, so the game is the same with any shake. A player who
+  gets dizzy turns it off with `play --shake 0`, or asks for less with a percentage; `capture` has it too.
+- `speed` of a `backdrop` is 0 for what stays still in the picture, 0.3 for far hills, 1 for the level and 1.5
+  for leaves in front, to the sides and up and down. The image is at its `position` when the camera looks
+  there. Give what is far a lower z.
+- With `repeat` there are always as many copies as the picture needs, side by side. `drift` moves them on
+  their own, in metres per second, such as clouds.
+- A backdrop is a `sprite` or a `map` without `physics`. The rules see it still in its `position`.
+- In pixel art everything stays on whole pixels, and the camera takes each step together with the entity that
+  it follows, so neither the entity nor the level shakes.
+- `run` answers with `camera`, before its limits, and `shake`, how far the picture may be moved then.
 
 ## Pixel art
 

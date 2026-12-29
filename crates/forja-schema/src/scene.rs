@@ -12,9 +12,9 @@ use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap,
-    Value, Water, Wind, Worn,
+    Backdrop, Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Follow, Hair, Label,
+    Lamp, Look, Menu, ModelAnimation, Pixels, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun,
+    Text, TileMap, Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -55,6 +55,9 @@ pub struct Scene {
     pub background: [f32; 3],
     /// Point of view.
     pub camera: Camera,
+    /// The entity that the camera follows. Without it only the rules move the camera.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<Follow>,
     /// The light. Without it, white light comes from above and there are no shadows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sun: Option<Sun>,
@@ -247,6 +250,10 @@ pub struct Entity {
     /// does. With `physics` its tiles collide; draw what only decorates with another map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
+    /// Makes its sprite or map a backdrop, which goes by at another speed than the level and may
+    /// repeat without end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<Backdrop>,
     /// Particles that come out of its box. Its model, sprite or map is drawn too, but not its
     /// shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -367,6 +374,8 @@ impl Scene {
             }
         }
         self.check_sprites(&mut found);
+        self.check_follow(&mut found);
+        self.check_backdrops(&mut found);
         self.check_animations(&mut found);
         self.check_expressions(&mut found);
         self.check_effects(&mut found);

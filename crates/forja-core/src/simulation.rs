@@ -239,6 +239,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         assert!(self.world.entering.is_none(), "`Game::enter` cannot enter another level");
         self.world.looks.start(scene, self.world.look.as_ref());
         self.world.start_physics(scene);
+        self.world.center_camera();
         self.world.end_tick(G::TICK_SECONDS);
     }
 }
@@ -410,6 +411,7 @@ mod tests {
             seed,
             background: [0.0; 3],
             camera,
+            follow: None,
             models: Default::default(),
             pixels: None,
             sun: None,

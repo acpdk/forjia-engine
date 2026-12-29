@@ -24,7 +24,8 @@ use crate::envelope::Envelope;
 use crate::files::{check_output_path, write_png, write_text};
 use crate::levels::LevelFiles;
 use crate::report::{
-    describe, describe_menu, frame_of, render_failure, status_name, unwritable_state, with_warnings,
+    WHOLE_SHAKE, describe, describe_menu, frame_of, render_failure, status_name, unwritable_state,
+    with_warnings,
 };
 use heard::Heard;
 use recorder::Recorder;
@@ -269,8 +270,8 @@ impl<G: Game> Table<'_, G> {
                 &mut other.insert((renderer, level.map(str::to_string))).0
             }
         };
-        let frame = frame_of::<G>(self.simulation.world());
         let (width, height) = (self.options.width, self.options.height);
+        let frame = frame_of::<G>(self.simulation.world(), (width, height), WHOLE_SHAKE);
         let image = renderer.render_with(&frame, &[], width, height).map_err(render_failure)?;
         write_png(path, &image)
     }

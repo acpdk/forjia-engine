@@ -1,4 +1,4 @@
-use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
+use forja_core::{Game, SmokeCloud, SmokeHole, Status, View, World};
 use forja_render::{
     Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedEffect, PlacedHair, PlacedHole, PlacedLabel,
     PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite, PlacedWater,
@@ -32,6 +32,8 @@ pub(crate) fn describe<S: Serialize>(
         "tick": world.ticks_played(),
         "menu": world.open_menu_entry().map(|(name, entry)| describe_menu(world, name, entry)),
         "level": world.level(),
+        "camera": { "position": world.camera.position, "target": world.camera.target },
+        "shake": world.shake_now(),
         "hash": format!("{hash:016x}"),
         "state": state,
         "forces": forces,
@@ -72,9 +74,15 @@ pub(crate) fn with_warnings<S: Serialize>(envelope: Envelope, world: &World<S>) 
     }
 }
 
-/// What the camera sees now.
-pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
-    let mut frame = Frame::new(world.camera.clone(), world.background);
+/// What the camera sees now in a picture of `size`, with this percentage of each shake.
+pub(crate) fn frame_of<G: Game>(world: &World<G::State>, size: (u32, u32), shake: u8) -> Frame {
+    let (width, height) = size;
+    let seen = world.seen(&View {
+        aspect: width.max(1) as f32 / height.max(1) as f32,
+        tick_seconds: G::TICK_SECONDS,
+        shake: f32::from(shake) / 100.0,
+    });
+    let mut frame = Frame::new(seen.camera.clone(), world.background);
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
@@ -139,6 +147,16 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.models.push(PlacedModel { model, animation, expression, item });
         } else if let Some(piece) = body.piece {
             frame.pieces.push(PlacedPiece { piece, item });
+        } else if let Some(backdrop) = &body.backdrop {
+            for (copy, position) in seen.copies(backdrop, body.position, body.size) {
+                let id = id ^ copy.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                let item = Item { id, position: position.into(), ..item };
+                if let Some(sprite) = body.sprite.clone() {
+                    frame.sprites.push(PlacedSprite { sprite, item });
+                } else if let Some(map) = body.map.clone() {
+                    frame.maps.push(PlacedMap { map, item });
+                }
+            }
         } else if let Some(sprite) = body.sprite.clone() {
             frame.sprites.push(PlacedSprite { sprite, item });
         } else if let Some(map) = body.map.clone() {
@@ -155,6 +173,9 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     }
     frame
 }
+
+/// All of each shake: what a player sees who does not ask for less.
+pub(crate) const WHOLE_SHAKE: u8 = 100;
 
 /// The number of an entity by its name: FNV-1a.
 fn number_of(name: &str) -> u64 {

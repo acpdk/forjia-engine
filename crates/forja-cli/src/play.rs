@@ -22,7 +22,7 @@ use crate::levels::LevelFiles;
 use crate::pace::Pace;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pace::Rate;
-use crate::report::{describe, frame_of, render_failure, status_name, with_warnings};
+use crate::report::{WHOLE_SHAKE, describe, frame_of, render_failure, status_name, with_warnings};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::resolution::ready_to_enlarge;
 use crate::save::SavedGame;
@@ -91,6 +91,10 @@ pub(crate) struct PlayOptions {
     /// Volume of every other sound in percent
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(..=100))]
     effects_volume: u8,
+    /// How much the picture shakes when the rules say so, in percent; 0 turns it off for who gets dizzy.
+    /// The game is the same
+    #[arg(long, default_value_t = WHOLE_SHAKE, value_parser = clap::value_parser!(u8).range(..=100))]
+    shake: u8,
     #[arg(long, default_value_t = 1280, value_parser = clap::value_parser!(u32).range(1..=16384))]
     width: u32,
     #[arg(long, default_value_t = 720, value_parser = clap::value_parser!(u32).range(1..=16384))]
@@ -300,7 +304,7 @@ fn picture_of<G: Game>(
     (options, input_at, press): (&PlayOptions, Duration, Option<Press>),
 ) -> Option<Picture> {
     Some(Picture {
-        frame: frame_of::<G>(simulation.world()),
+        frame: frame_of::<G>(simulation.world(), platform.window_pixels(), options.shake),
         marks: platform.touch_marks(),
         window: Some(platform.surface().ok()?),
         size: platform.window_pixels(),

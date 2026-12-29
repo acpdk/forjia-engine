@@ -4,15 +4,16 @@ use std::io;
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
-    Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
-    unique_names,
+    Backdrop, Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Follow, Hair, Label,
+    Lamp, Look, Menu, ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water,
+    Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
+use crate::camera::{Follower, Shaking};
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
@@ -34,8 +35,20 @@ pub struct World<S> {
     pub bodies: BTreeMap<String, Body>,
     /// The game's own state.
     pub state: S,
-    /// Point of view.
+    /// Point of view. With [`follow`](Self::follow) the engine moves it after each tick, and
+    /// [`seen`](Self::seen) says what a picture shows once inside the limits.
     pub camera: Camera,
+    /// The entity that the camera follows. The rules may change it, and the camera goes to the new
+    /// one little by little.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<Follow>,
+    #[serde(default, skip_serializing_if = "Follower::is_default")]
+    pub(crate) follower: Follower,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) shaking: Option<Shaking>,
+    /// Width and height of the small picture of a pixel art level.
+    #[serde(skip)]
+    pub(crate) small_picture: Option<(u32, u32)>,
     /// Colour behind everything.
     pub background: [f32; 3],
     /// The light.
@@ -125,6 +138,9 @@ pub struct Body {
     pub sprite: Option<Sprite>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
+    /// How its sprite or map goes by as a backdrop. Its `position` does not change with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<Backdrop>,
     /// The particles that come out of it. To start them, give them the tick of the world.
     pub emitter: Option<Emitter>,
     /// Letters on it or above it.
@@ -183,6 +199,7 @@ impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
         let mut world = Self::without_physics(scene, state);
         world.start_physics(scene);
+        world.center_camera();
         world.trails.record(0, 0.0, &world.bodies);
         world
     }
@@ -204,6 +221,10 @@ impl<S: Serialize> World<S> {
             bodies: bodies.collect(),
             state,
             camera: scene.camera.clone(),
+            follow: scene.follow.clone(),
+            follower: Follower::default(),
+            shaking: None,
+            small_picture: small_picture_of(scene),
             background: scene.background,
             sun: scene.sun.clone().unwrap_or_default(),
             sky: scene.sky.clone(),
@@ -245,6 +266,10 @@ impl<S: Serialize> World<S> {
         let World {
             bodies,
             camera,
+            follow,
+            follower,
+            shaking,
+            small_picture,
             background,
             sun,
             sky,
@@ -269,6 +294,8 @@ impl<S: Serialize> World<S> {
             entering: _,
         } = World::without_physics(scene, ());
         (self.camera, self.background, self.sun) = (camera, background, sun);
+        (self.follow, self.follower) = (follow, follower);
+        (self.shaking, self.small_picture) = (shaking, small_picture);
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
         self.menus = menus;
@@ -407,6 +434,7 @@ impl<S: Serialize> World<S> {
 
     pub(crate) fn end_tick(&mut self, seconds: f32) {
         self.tick = self.tick.saturating_add(1);
+        self.move_camera(seconds);
         self.trails.record(self.tick, seconds, &self.bodies);
     }
 
@@ -466,6 +494,11 @@ impl<S: Serialize> World<S> {
     }
 }
 
+/// The size in which a pixel art level is drawn.
+pub(crate) fn small_picture_of(scene: &Scene) -> Option<(u32, u32)> {
+    scene.pixels.as_ref().map(|pixels| (pixels.width, pixels.height))
+}
+
 /// What pulls the cloth and the hair of `scene` down.
 pub(crate) fn gravity_of(scene: &Scene) -> Vec3 {
     scene.physics.as_ref().map_or(EARTH, |physics| physics.gravity.into())
@@ -519,6 +552,7 @@ impl Default for Body {
             expression: BTreeMap::new(),
             sprite: None,
             map: None,
+            backdrop: None,
             emitter: None,
             label: None,
             lamp: None,
@@ -566,6 +600,7 @@ impl From<&Entity> for Body {
             expression: entity.expression.clone(),
             sprite: entity.sprite.clone(),
             map: entity.map.clone(),
+            backdrop: entity.backdrop.clone(),
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
@@ -717,6 +752,7 @@ mod tests {
                 expression: BTreeMap::new(),
                 sprite: None,
                 map: None,
+                backdrop: None,
                 emitter: None,
                 label: None,
                 lamp: None,

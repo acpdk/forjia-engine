@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::levels::LevelFiles;
-use crate::report::{frame_of, render_failure};
+use crate::report::{WHOLE_SHAKE, frame_of, render_failure};
 use crate::times::{Clock, Spread, milliseconds};
 
 /// Pictures that are drawn before measuring, while the driver prepares its shaders.
@@ -90,7 +90,7 @@ pub(crate) fn measure_play<G: Game>(
             level = Some(now);
         }
         let start = Clock::start();
-        let frame = frame_of::<G>(replay.world());
+        let frame = frame_of::<G>(replay.world(), size, WHOLE_SHAKE);
         renderer.draw(&frame, size.0, size.1).map_err(render_failure)?;
         let time = start.now();
         draw.note(time);
@@ -144,7 +144,7 @@ pub(crate) fn measure<G: Game>(
     let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
     load::<G>(&mut renderer, &levels, replay.world())?;
-    let frame = frame_of::<G>(replay.world());
+    let frame = frame_of::<G>(replay.world(), size, WHOLE_SHAKE);
     let time =
         |frame: &Frame| time_of(&renderer, frame, size, pictures, true).map_err(render_failure);
     let (middle, slowest) = time(&frame)?;

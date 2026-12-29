@@ -13,7 +13,7 @@ use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
 use crate::promises::Watch;
-use crate::report::{describe, status_name, unwritable_state, with_warnings};
+use crate::report::{WHOLE_SHAKE, describe, status_name, unwritable_state, with_warnings};
 use crate::save::{SaveOptions, SavedGame};
 
 #[cfg(target_arch = "wasm32")]
@@ -91,6 +91,9 @@ enum Command {
         /// Also draw the touch buttons and sticks of this file, as a phone does
         #[arg(long)]
         bindings: Option<String>,
+        /// How much the picture shakes when the rules say so, in percent; 0 turns it off
+        #[arg(long, default_value_t = WHOLE_SHAKE, value_parser = clap::value_parser!(u8).range(..=100))]
+        shake: u8,
     },
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
@@ -186,12 +189,13 @@ impl Cli {
             }
             Command::Verify { files } => verify(game, &files),
             #[cfg(not(target_arch = "wasm32"))]
-            Command::Capture { files, tick, out, width, height, bindings } => {
-                capture(game, &files, tick, &out, (width, height), bindings.as_deref())
+            Command::Capture { files, tick, out, width, height, bindings, shake } => {
+                let extras = (bindings.as_deref(), shake);
+                capture(game, &files, tick, &out, (width, height), extras)
             }
             #[cfg(target_arch = "wasm32")]
-            Command::Capture { files, tick, bindings, .. } => {
-                capture(game, &files, tick, bindings.as_deref()).await
+            Command::Capture { files, tick, bindings, shake, .. } => {
+                capture(game, &files, tick, (bindings.as_deref(), shake)).await
             }
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
@@ -370,7 +374,7 @@ fn capture<G: Game>(
     tick: u64,
     out: &std::path::Path,
     (width, height): (u32, u32),
-    bindings: Option<&str>,
+    (bindings, shake): (Option<&str>, u8),
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "png")?;
     let (levels, inputs) = files.read(game)?;
@@ -380,7 +384,7 @@ fn capture<G: Game>(
     let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let frame = frame_of::<G>(replay.world());
+    let frame = frame_of::<G>(replay.world(), (width, height), shake);
     let image = renderer.render_with(&frame, &marks, width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let data = json!({
@@ -565,6 +569,79 @@ pub(crate) mod tests {
             let found = [pixel(16, 14), pixel(14, 14), pixel(15, 17), pixel(17, 17)];
             assert_eq!(found, [hero, blue, blue, black], "tick {tick}");
         }
+    }
+
+    /// Walks to the right with `hero`, and shakes the picture in the third tick.
+    struct Shaker;
+
+    impl Game for Shaker {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            if let Some(hero) = world.bodies.get_mut("hero") {
+                hero.position.x += 2.0;
+            }
+            if world.tick() == 2 {
+                world.shake(0.25, 9.0);
+            }
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    fn capture_shows_the_camera_that_follows_the_backdrops_and_the_shake() {
+        let mut image = Vec::new();
+        let mut encoder = png::Encoder::new(&mut image, 4, 1);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[250, 10, 20, 30]).unwrap();
+        writer.finish().unwrap();
+        // One pixel for each metre. The hills go by at half the speed and repeat every four pixels.
+        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 1],
+            "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                       "projection": {"kind": "orthographic", "height": 16}},
+            "follow": {"entity": "hero", "smooth": 0}, "pixels": {"width": 16, "height": 16},
+            "sheets": {"a": {"image": "a.png", "cell": [4, 1], "animations": {"far": {"cells": [0]}}}},
+            "entities": [
+                {"id": "hero", "position": [0.5, 0.5, 1], "size": [1, 1, 1], "color": [1, 0, 0]},
+                {"id": "hills", "position": [0, 0, 0], "size": [4, 16, 1], "color": [1, 1, 1],
+                 "sprite": {"sheet": "a", "animation": "far"},
+                 "backdrop": {"speed": [0.5, 0], "repeat": [true, false]}}]}"#;
+        let files = [("a.png", &image[..])];
+        let row = |tick: &str, shake: &str| {
+            let options = ["capture", "--width", "16", "--height", "16", "--tick", tick];
+            let options = [&options[..], &["--shake", shake]].concat();
+            let answer = answer(&Shaker, scene, &files, &options);
+            assert_eq!(answer.json["ok"], true, "{}", answer.json);
+            let decoder = png::Decoder::new(std::io::Cursor::new(answer.picture));
+            let mut reader = decoder.read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut rgba).unwrap();
+            (0..16).map(|x| rgba[(2 * 16 + x) * 4]).collect::<Vec<_>>()
+        };
+        let hills = |first: usize| -> Vec<u8> {
+            [250, 10, 20, 30].into_iter().cycle().skip(first).take(16).collect()
+        };
+        // Two metres of the camera are one pixel of the hills.
+        for (tick, first) in [("0", 2), ("1", 3), ("2", 4)] {
+            assert_eq!(row(tick, "100"), hills(first), "tick {tick}");
+        }
+        assert_eq!(row("3", "0"), hills(5), "a player without shakes");
+        let is_shaken =
+            [("3", 5), ("4", 6), ("5", 7)].map(|(tick, still)| row(tick, "100") != hills(still));
+        assert!(is_shaken.contains(&true), "{is_shaken:?}");
+        let told = answer(&Shaker, scene, &files, &["run"]).json;
+        assert_eq!(told["data"]["camera"]["target"], json!([10.5, 0.5, 1.0]), "{told}");
+        assert!(told["data"]["shake"].as_f64().unwrap() > 0.2, "{told}");
     }
 
     /// From the second tick, 1 tick a second, makes the model of `hero` bend and shows all of each

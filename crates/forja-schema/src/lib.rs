@@ -4,11 +4,13 @@
 #![forbid(unsafe_code)]
 
 mod air;
+mod backdrop;
 mod bindings;
 mod breaks;
 mod cloth;
 mod diagnostic;
 mod effects;
+mod follow;
 mod forces;
 mod hair;
 mod input;
@@ -35,6 +37,7 @@ mod values;
 mod water;
 
 pub use air::{Fog, Look};
+pub use backdrop::Backdrop;
 pub use bindings::{AxisBinding, Bindings, MAX_CONTROLS, unknown_control};
 pub use breaks::{
     Breaks, MAX_HIT_SPEED, MAX_PIECE_SECONDS, MAX_PIECES, MAX_SCENE_PIECES, MIN_HIT_SPEED,
@@ -42,6 +45,7 @@ pub use breaks::{
 pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES};
+pub use follow::{Follow, ViewLimits};
 pub use forces::Forces;
 pub use hair::{Cover, HAIR_LOCKS, Hair};
 pub use input::{

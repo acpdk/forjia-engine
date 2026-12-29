@@ -14,7 +14,7 @@ pub(crate) async fn capture<G: Game>(
     game: &G,
     files: &Files,
     tick: u64,
-    bindings: Option<&str>,
+    (bindings, shake): (Option<&str>, u8),
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
     let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
@@ -32,7 +32,7 @@ pub(crate) async fn capture<G: Game>(
     let marks = marks_of::<G>(bindings, &art, size)?;
     let mut renderer = WindowRenderer::open(window, false).await.map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let frame = frame_of::<G>(replay.world());
+    let frame = frame_of::<G>(replay.world(), size, shake);
     let is_shown = renderer.show_alone(&frame, &marks, size).map_err(render_failure)?;
     renderer.all_shown().await;
     platform.show_window().map_err(platform_failure)?;
