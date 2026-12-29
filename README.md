@@ -35,6 +35,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
+| `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
@@ -270,6 +271,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   light around bright things, and what is brighter than white keeps its shape and colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
   which is what pixel art usually wants.
+- `look` with `"auto_exposure": {}` follows how bright the picture is, as an eye that enters a cave and
+  gets used to the dark. It multiplies `exposure`, from `least` (0.25) to `most` (4): a lower `most`,
+  such as 1.5, keeps the night darker. It does nine tenths of the change in `brighten_seconds` (1.5) or
+  `darken_seconds` (0.5) of the game, with any number of pictures per second. The first picture of a
+  level and `capture` are already used to their light. Bright places still look brighter than dark ones.
 - `look` also smooths the steps at the edges of things, except in pixel art. `"smooth_edges": false`
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
@@ -814,6 +820,8 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
 - `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
   the way, such as the ground under the feet.
 - Physics look for what touches before they move things, so these answers can be one tick late.
+- `Game::step` runs before the physics of its tick, so it learns of a hit one tick later. Report hits in
+  `Game::after_physics`, which runs right after them, and their sound comes one tick sooner.
 - Nothing goes faster than 400 metres per second, and at 120 ticks per second only balls turn faster
   than 94 radians per second. Below 60 ticks per second collisions get worse.
 - `fast` stops a small dynamic thing at a thin wall. It does not help against a wall that comes fast,
@@ -1023,6 +1031,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
+| `crates/forja-judge` | The right light of a picture, computed slowly in the processor, to compare with |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
 | `crates/forja-station` | The mix as a program of its own, for the thread of a browser that feeds the speakers |
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |

@@ -92,8 +92,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS,
-        MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion, Shape,
+        AutoExposure, EntityPhysics, InputSpan, Look, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES,
+        MAX_MODELS, MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion,
+        Shape,
     };
     use serde_json::{Value, json};
 
@@ -503,7 +504,9 @@ mod tests {
         };
         let good = read("fog", json!({"visibility": 80, "color": [0, 0, 1], "height": 3}));
         assert_eq!(good.unwrap().fog.unwrap().height, Some(3.0));
-        assert_eq!(read("look", json!({})).unwrap().look.unwrap().exposure, 1.0);
+        assert_eq!(read("look", json!({})).unwrap().look, Some(Look::default()));
+        let look = read("look", json!({"auto_exposure": {}})).unwrap().look.unwrap();
+        assert_eq!(look.auto_exposure, Some(AutoExposure::default()));
         for (field, value, code, path) in [
             ("fog", json!({"visibility": 0}), "bad_fog", "fog.visibility"),
             ("fog", json!({"visibility": 9, "height": -1}), "bad_fog", "fog.height"),
@@ -515,6 +518,19 @@ mod tests {
                 "sky.top",
             ),
             ("look", json!({"exposure": 101}), "bad_look", "look.exposure"),
+            ("look", json!({"auto_exposure": {"most": 0}}), "bad_look", "look.auto_exposure.most"),
+            (
+                "look",
+                json!({"auto_exposure": {"least": 2, "most": 1}}),
+                "bad_look",
+                "look.auto_exposure.least",
+            ),
+            (
+                "look",
+                json!({"auto_exposure": {"darken_seconds": -1}}),
+                "bad_look",
+                "look.auto_exposure.darken_seconds",
+            ),
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
             ("other_looks", json!([{}, {"glow": 1.5}]), "bad_look", "other_looks[1].glow"),
             ("other_looks", json!([{"many_lamps": true}]), "bad_look", "other_looks[0].many_lamps"),

@@ -410,7 +410,7 @@ impl<S: Serialize> World<S> {
         self.soft.get(id)
     }
 
-    /// Ends the tick: the physics move everything, what was hit breaks, and then the smoke, the
+    /// After the rules of a tick: the physics move everything, what was hit breaks, and then the smoke, the
     /// cloth and the hair move.
     pub(crate) fn advance(&mut self, seconds: f32) {
         self.soft.start(&self.bodies);
@@ -421,7 +421,6 @@ impl<S: Serialize> World<S> {
         self.break_what_was_hit();
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
         self.soft.advance((self.tick, seconds), &mut self.bodies, self.wind.as_ref());
-        self.end_tick(seconds);
     }
 
     pub(crate) fn end_tick(&mut self, seconds: f32) {
@@ -788,12 +787,12 @@ mod tests {
         world.emit("found", "coin");
         world.bodies.remove("coin");
         world.emit("gone", "coin");
-        world.advance(0.1);
+        world.end_tick(0.1);
         let new = |world: &World<()>| -> Vec<_> {
             world.new_events().map(|event| (event.kind, event.position)).collect()
         };
         assert_eq!(new(&world), [("found", Some(Vec3::new(3.0, 0.0, 0.0))), ("gone", None)]);
-        world.advance(0.1);
+        world.end_tick(0.1);
         assert_eq!(new(&world), []);
     }
 }
