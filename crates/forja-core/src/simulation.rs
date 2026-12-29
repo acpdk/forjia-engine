@@ -39,6 +39,11 @@ pub trait Game {
     /// Advances the game by one tick with what the player does in it. Then the physics of the
     /// scene, if it has any, move the entities with the velocity the rules left them.
     fn step(&self, world: &mut World<Self::State>, input: &Input<Self>);
+    /// What the rules do as soon as the physics have moved everything, still in the same tick. Report
+    /// here what hit something: [`Self::step`] only finds out one tick later, and so would the sound.
+    /// A velocity given here moves things in the next tick. It is not called while a menu is open, nor
+    /// for what already touches when a level starts.
+    fn after_physics(&self, _world: &mut World<Self::State>) {}
     /// Prepares a level that the rules entered with [`World::enter`], before anything moves in it.
     /// `world` already is the new one, with the state that the game had. `before` are the entities
     /// of the one left, such as a player whose health goes on. What touches is found afterwards, so
@@ -200,8 +205,12 @@ impl<'a, G: Game> Simulation<'a, G> {
             self.step_menu(input);
         } else if goes_on {
             self.step_rules(input);
+            if self.world.entering.is_none() {
+                self.world.advance(G::TICK_SECONDS);
+                self.game.after_physics(&mut self.world);
+            }
             match self.world.entering.take() {
-                None => self.world.advance(G::TICK_SECONDS),
+                None => self.world.end_tick(G::TICK_SECONDS),
                 Some(level) => self.enter(level),
             }
             self.world.menu.end_tick();
