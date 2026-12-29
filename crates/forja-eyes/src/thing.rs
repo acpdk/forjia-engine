@@ -41,6 +41,48 @@ impl Thing {
         around((0..8).map(corner))
     }
 
+    /// The turns around y after which it looks the same: one in how many degrees.
+    fn period(&self) -> f32 {
+        let is = |shape: &str| self.traits.iter().any(|it| it.0 == "shape" && it.1 == shape);
+        let is_square = (self.size.x - self.size.z).abs() < self.size.x * 0.01;
+        match &self.model {
+            None if is("ball") && is_square => 1.0,
+            None if is_square => 90.0,
+            None => 180.0,
+            Some(_) => 360.0,
+        }
+    }
+
+    /// Degrees between two headings that can be seen in this thing.
+    pub(crate) fn between(&self, a: f32, b: f32) -> f32 {
+        let period = self.period();
+        let off = (a - b).rem_euclid(period);
+        off.min(period - off)
+    }
+
+    /// Degrees between two turns that can be seen in this thing.
+    pub(crate) fn apart(&self, a: Quat, b: Quat) -> f32 {
+        let period = self.period();
+        let turns = (360.0 / period) as u32;
+        (0..turns)
+            .map(|it| a * Quat::from_rotation_y((it as f32 * period).to_radians()))
+            .map(|it| it.angle_between(b).to_degrees())
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// The two ends of its longest side.
+    pub(crate) fn ends(&self) -> [Vec3; 2] {
+        let long = self.size.max_element();
+        let side = if self.size.x == long {
+            Vec3::X
+        } else if self.size.z == long {
+            Vec3::Z
+        } else {
+            Vec3::Y
+        };
+        [-0.5, 0.5].map(|it| self.place + self.turn * (side * long * it))
+    }
+
     /// Degrees that it is turned around y: 0 looks at +z and 90 at +x.
     pub(crate) fn heading(&self) -> f32 {
         let front = self.turn * Vec3::Z;

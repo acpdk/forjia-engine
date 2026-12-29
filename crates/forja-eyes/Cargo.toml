@@ -14,5 +14,5 @@ workspace = true
 forja-assets.workspace = true
 forja-render.workspace = true
 forja-schema.workspace = true
-glam.workspace = true
+glam = { workspace = true, features = ["i32"] }
 forja-judge.workspace = true

@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use clap::Args;
 use forja_core::{Body, Game, World};
-use forja_eyes::{Moment, Seen, Thing, Walk, line_up};
+use forja_eyes::{Level, Moment, Thing, Walk, line_up, see_change};
 use forja_judge::triangles_of;
 use forja_render::{Art, Frame, Renderer};
 use serde_json::{Value, json};
@@ -45,7 +45,33 @@ pub(crate) fn see<G: Game>(game: &G, options: &SeeOptions) -> Result<Envelope, E
     for (path, extension) in [(text, "txt"), (lineup, "png"), (marked, "png")] {
         path.as_ref().map_or(Ok(()), |it| check_output_path(it, extension))?;
     }
-    let Look { things, frame, art, mut seen } = look(game, files, *tick)?;
+    let seconds = G::TICK_SECONDS;
+    let (Look { things, frame, art, .. }, alarm, seen) = match before {
+        None => {
+            let look = look(game, files, *tick)?;
+            let seen = forja_eyes::see(&look.things, &look.walks, seconds);
+            (look, None, seen)
+        }
+        Some(before) => {
+            let old = Files {
+                scene: before.clone(),
+                inputs: files.inputs.clone(),
+                from: SavedGame::default(),
+            };
+            let old = look(game, &old, *tick)?;
+            // The old level is looked at while the new one is read.
+            let (seen, now) = std::thread::scope(|scope| {
+                let seen = scope.spawn(|| forja_eyes::see(&old.things, &old.walks, seconds));
+                let now = look(game, files, *tick);
+                (seen.join(), now)
+            });
+            let seen = seen.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            let old = Level { things: old.things, walks: old.walks, seen };
+            let Look { things, walks, frame, art } = now?;
+            let (new, alarm) = see_change(&old, things, walks, seconds);
+            (Look { things: new.things, walks: new.walks, frame, art }, Some(alarm), new.seen)
+        }
+    };
 
     let mut pictures = Vec::new();
     if lineup.is_some() || marked.is_some() {
@@ -71,37 +97,41 @@ pub(crate) fn see<G: Game>(game: &G, options: &SeeOptions) -> Result<Envelope, E
             }
         }
     }
-    let mut summary =
-        format!("{} of {} things break a rule of the level", seen.breaks.len(), things.len());
-    if let Some(before) = before {
-        let files = Files {
-            scene: before.clone(),
-            inputs: files.inputs.clone(),
-            from: SavedGame::default(),
-        };
-        let old: BTreeSet<String> =
-            look(game, &files, *tick)?.seen.breaks.into_iter().map(|it| it.1).collect();
-        let new: Vec<String> =
-            seen.breaks.into_iter().map(|it| it.1).filter(|it| !old.contains(it)).collect();
-        summary = format!("The change made {} things break a rule of the level", new.len());
-        seen.text = new.join("\n");
-    }
+    let (summary, told) = match alarm {
+        Some(alarm) => (
+            format!("The change made {} things break a rule of the level", alarm.broken.len()),
+            alarm.text,
+        ),
+        None => (
+            format!("{} of {} things break a rule of the level", seen.breaks.len(), things.len()),
+            seen.text,
+        ),
+    };
     let shown = match text {
         Some(path) => {
-            write_text(path, &seen.text)?;
+            write_text(path, &told)?;
             Value::Null
         }
-        None => Value::from(seen.text),
+        None => Value::from(told),
     };
     Ok(Envelope::success(summary, json!({ "text": shown, "pictures": pictures })))
 }
 
-/// A level at a moment and what is seen of it.
+/// A level at a moment and how it moves from there.
 struct Look {
     things: Vec<Thing>,
+    walks: Vec<Walk>,
     frame: Frame,
     art: Art,
-    seen: Seen,
+}
+
+pub(crate) fn level_of<G: Game>(
+    game: &G,
+    scene: &str,
+    inputs: &str,
+) -> Result<(Vec<Thing>, Vec<Walk>), Envelope> {
+    let files = Files { scene: scene.into(), inputs: inputs.into(), from: SavedGame::default() };
+    look(game, &files, 1).map(|it| (it.things, it.walks))
 }
 
 fn look<G: Game>(game: &G, files: &Files, tick: u64) -> Result<Look, Envelope> {
@@ -139,8 +169,7 @@ fn look<G: Game>(game: &G, files: &Files, tick: u64) -> Result<Look, Envelope> {
         thing.moves = walks.contains_key(&thing.id);
     }
     let walks: Vec<Walk> = walks.into_values().collect();
-    let seen = forja_eyes::see(&things, &walks, G::TICK_SECONDS);
-    Ok(Look { things, frame, art, seen })
+    Ok(Look { things, walks, frame, art })
 }
 
 fn things_of<S>(world: &World<S>, frame: &Frame, art: &Art) -> Vec<Thing> {

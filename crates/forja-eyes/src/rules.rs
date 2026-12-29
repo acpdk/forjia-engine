@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{EulerRot, Quat, Vec3};
 
@@ -19,6 +19,10 @@ const MOST: f32 = 0.6;
 #[derive(Clone, Debug)]
 pub(crate) struct Break {
     pub(crate) thing: usize,
+    /// Which rule it breaks. It stays the same when the numbers of the level change a little.
+    pub(crate) rule: &'static str,
+    /// The other things that the rule is about.
+    pub(crate) with: Vec<usize>,
     pub(crate) why: String,
     pub(crate) mend: Option<String>,
 }
@@ -31,6 +35,28 @@ pub(crate) struct Rules {
     pub(crate) breaks: Vec<Break>,
     /// Beside which thing each one has its place.
     pub(crate) beside: BTreeMap<usize, usize>,
+    pub(crate) known: Known,
+}
+
+/// Rules that held before a change. After it they need fewer things that follow them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Known {
+    /// The step of the rows of a kind.
+    steps: BTreeMap<String, Vec3>,
+    /// The places of a kind beside another one.
+    slots: BTreeMap<(String, String), Vec<Vec3>>,
+    /// Kinds whose things all had their place beside another kind.
+    all_beside: BTreeSet<(String, String)>,
+    /// What was the same in all of a kind.
+    same: BTreeSet<(String, &'static str)>,
+}
+
+impl Known {
+    /// Whether `count` of `all` is a rule. Fewer are enough for what was one before.
+    fn is_rule(&self, kind: &str, name: &'static str, count: usize, all: usize) -> bool {
+        (count >= 3 && count as f32 >= MOST * all as f32)
+            || (count >= 2 && count * 2 > all && self.same.contains(&(kind.into(), name)))
+    }
 }
 
 pub(crate) type Kinds<'a> = BTreeMap<&'a str, Vec<usize>>;
@@ -84,7 +110,7 @@ struct Beside {
     cost: f32,
 }
 
-pub(crate) fn find(things: &[Thing]) -> Rules {
+pub(crate) fn find(things: &[Thing], known: &Known) -> Rules {
     let kinds = kinds_of(things);
     let mut rules = Rules::default();
     let mut turned = vec![false; things.len()];
@@ -92,7 +118,7 @@ pub(crate) fn find(things: &[Thing]) -> Rules {
     for (kind, members) in &kinds {
         let still: Vec<usize> = members.iter().copied().filter(|it| !things[*it].moves).collect();
         twins(things, &still, &mut rules);
-        traits(things, kind, members, &mut rules);
+        traits(things, kind, members, known, &mut rules);
         if still.len() < 3 {
             continue;
         }
@@ -102,14 +128,34 @@ pub(crate) fn find(things: &[Thing]) -> Rules {
             .filter_map(|(other, theirs)| {
                 let theirs: Vec<usize> =
                     theirs.iter().copied().filter(|it| !things[*it].moves).collect();
-                Some((*other, beside(things, &still, &theirs)?, theirs))
+                let slots = known.slots.get(&((*kind).to_string(), (*other).to_string()));
+                Some((*other, beside(things, &still, &theirs, slots)?, theirs))
             })
             .min_by(|a, b| a.1.cost.total_cmp(&b.1.cost));
         if let Some((other, found, theirs)) = best {
-            tell_beside(things, kind, other, &found, &theirs, &mut rules, &mut moved, &mut turned);
+            let places = found.slots.iter().map(|it| it.place).collect();
+            rules.known.slots.insert(((*kind).to_string(), other.to_string()), places);
+            let pair = ((*kind).to_string(), other.to_string());
+            let was_all = known.all_beside.contains(&pair);
+            if found.alone.is_empty() || was_all {
+                rules.known.all_beside.insert(pair);
+            }
+            tell_beside(
+                things,
+                kind,
+                other,
+                &found,
+                &still,
+                &theirs,
+                &mut rules,
+                &mut moved,
+                &mut turned,
+                was_all,
+            );
         }
-        row(things, kind, &still, &mut rules, &mut moved);
-        facing(things, kind, &still, &kinds, &turned, &mut rules);
+        row(things, kind, &still, known.steps.get(*kind), &mut rules, &mut moved);
+        chain(things, kind, &still, known, &mut rules);
+        facing(things, kind, &still, &kinds, &turned, known, &mut rules);
     }
     blame(things, moved, &mut rules);
     rules
@@ -123,7 +169,12 @@ struct Shift {
     why: String,
 }
 
-fn beside(things: &[Thing], own: &[usize], theirs: &[usize]) -> Option<Beside> {
+fn beside(
+    things: &[Thing],
+    own: &[usize],
+    theirs: &[usize],
+    known: Option<&Vec<Vec3>>,
+) -> Option<Beside> {
     if theirs.len() < 2 {
         return None;
     }
@@ -141,6 +192,7 @@ fn beside(things: &[Thing], own: &[usize], theirs: &[usize]) -> Option<Beside> {
     let mut slots: Vec<Slot> = Vec::new();
     let is_enough =
         |count: usize| count >= 3 || (count == 2 && (theirs.len() == 2 || own.len() <= 8));
+    let mut known = known.into_iter().flatten();
     loop {
         let open: Vec<&(usize, usize, Vec3)> =
             pairs.iter().filter(|it| left.contains(&it.0)).collect();
@@ -157,7 +209,10 @@ fn beside(things: &[Thing], own: &[usize], theirs: &[usize]) -> Option<Beside> {
             // Among equal ones, the nearest.
             (it.1.len(), -(it.0.length() * 1000.0) as i64)
         });
-        let Some((place, taken)) = best.filter(|it| is_enough(it.1.len())) else { break };
+        // A place of before is one with a single thing in it too.
+        let before = known.by_ref().map(|it| (*it, at(*it))).find(|it| !it.1.is_empty());
+        let best = before.or_else(|| best.filter(|it| is_enough(it.1.len())));
+        let Some((place, taken)) = best else { break };
         left.retain(|it| !taken.iter().any(|taken| taken.0 == *it));
         slots.push(Slot { place, taken });
     }
@@ -177,10 +232,12 @@ fn tell_beside(
     kind: &str,
     other: &str,
     found: &Beside,
+    own: &[usize],
     theirs: &[usize],
     rules: &mut Rules,
     moved: &mut Vec<Shift>,
     turned: &mut [bool],
+    was_all: bool,
 ) {
     let places: Vec<String> = found.slots.iter().take(6).map(|it| metres(it.place)).collect();
     let more = if found.slots.len() > 6 { ", ..." } else { "" };
@@ -201,7 +258,9 @@ fn tell_beside(
             taken.push((index, *b));
         }
         let turn = |(a, b): &(usize, usize)| things[*b].turn.inverse() * things[*a].turn;
-        let angle = |a: Quat, b: Quat| a.angle_between(b).to_degrees();
+        // All of a kind look the same after the same turns.
+        let sample = &things[slot.taken[0].0];
+        let angle = |a: Quat, b: Quat| sample.apart(a, b);
         let same =
             |it: Quat| slot.taken.iter().filter(|other| angle(turn(other), it) < SAME_TURN).count();
         let Some(usual) = slot.taken.iter().map(turn).max_by_key(|it| same(*it)) else { continue };
@@ -218,6 +277,8 @@ fn tell_beside(
                     .clone();
                 rules.breaks.push(Break {
                     thing: pair.0,
+                    rule: "turn",
+                    with: vec![pair.1],
                     why: format!("is turned {off:.0} degrees from how {kin} and {} more are beside their {other}", same(usual) - 1),
                     mend: Some(format!("rotation {}", degrees(things[pair.1].turn * usual))),
                 });
@@ -252,6 +313,15 @@ fn tell_beside(
             None => late.push(*a),
         }
     }
+    for a in late.into_iter().filter(|_| was_all) {
+        rules.breaks.push(Break {
+            thing: a,
+            rule: "alone",
+            with: Vec::new(),
+            why: format!("has no {other} beside it, and the {} others do", own.len() - 1),
+            mend: None,
+        });
+    }
     // Who has fewer than the others.
     let count = |b: usize| taken.iter().filter(|it| it.1 == b).count();
     let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
@@ -275,10 +345,17 @@ fn tell_beside(
         let mend = (!free.is_empty()).then(|| format!("add a {kind} at {}", free.join(" and ")));
         rules.breaks.push(Break {
             thing: *b,
+            rule: "count",
+            with: theirs_near(things, *b, own),
             why: format!("has {} {kind} beside it and the others {usual}", count(*b)),
             mend,
         });
     }
+}
+
+fn theirs_near(things: &[Thing], own: usize, theirs: &[usize]) -> Vec<usize> {
+    let far = |it: &usize| things[*it].place.distance(things[own].place);
+    theirs.iter().copied().filter(|it| far(it) < 5.0).collect()
 }
 
 /// Moves of several things that are explained by one: the one that they are beside.
@@ -299,6 +376,8 @@ fn blame(things: &[Thing], moved: Vec<Shift>, rules: &mut Rules) {
                 alike.iter().map(|it| things[moved[*it].thing].id.as_str()).collect();
             rules.breaks.push(Break {
                 thing: b,
+                rule: "place",
+                with: alike.iter().map(|it| moved[*it].thing).collect(),
                 why: format!(
                     "is {} from its place: {} are where it should have them",
                     way(by),
@@ -312,6 +391,8 @@ fn blame(things: &[Thing], moved: Vec<Shift>, rules: &mut Rules) {
     for (shift, _) in moved.iter().zip(&done).filter(|it| !*it.1) {
         rules.breaks.push(Break {
             thing: shift.thing,
+            rule: "place",
+            with: shift.beside.into_iter().collect(),
             why: shift.why.clone(),
             mend: Some(format!("position {}", metres(things[shift.thing].place - shift.by))),
         });
@@ -342,6 +423,8 @@ fn twins(things: &[Thing], own: &[usize], rules: &mut Rules) {
             {
                 rules.breaks.push(Break {
                     thing: *b,
+                    rule: "twin",
+                    with: vec![*a],
                     why: format!("is in the same place as {}", one.id),
                     mend: Some("remove one of them".into()),
                 });
@@ -351,11 +434,11 @@ fn twins(things: &[Thing], own: &[usize], rules: &mut Rules) {
 }
 
 /// What nearly all of a kind have, or each one shares with its neighbours.
-fn traits(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules) {
+fn traits(things: &[Thing], kind: &str, own: &[usize], known: &Known, rules: &mut Rules) {
     let size = |it: &Thing| format!("{:.2} x {:.2} x {:.2}", it.size.x, it.size.y, it.size.z);
     let mut all: Vec<(&'static str, Vec<String>)> =
         vec![("size", own.iter().map(|it| size(&things[*it])).collect())];
-    let names: std::collections::BTreeSet<&'static str> =
+    let names: BTreeSet<&'static str> =
         own.iter().flat_map(|it| things[*it].traits.iter().map(|it| it.0)).collect();
     for name in names {
         let of = |thing: &Thing| {
@@ -371,9 +454,10 @@ fn traits(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules) {
         let many = count(usual);
         if many == own.len() {
             same.push(format!("{name} {usual}"));
+            rules.known.same.insert((kind.into(), name));
             continue;
         }
-        if many >= 3 && many as f32 >= MOST * own.len() as f32 {
+        if known.is_rule(kind, name, many, own.len()) {
             same.push(format!("{name} {usual} ({many} of {})", own.len()));
             // Three of the same are another variety, not a mistake.
             for (value, thing) in
@@ -381,13 +465,15 @@ fn traits(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules) {
             {
                 rules.breaks.push(Break {
                     thing: *thing,
+                    rule: name,
+                    with: Vec::new(),
                     why: format!("has {name} {value} and {many} others {usual}"),
                     mend: Some(format!("{name} {usual}")),
                 });
             }
             continue;
         }
-        let distinct: std::collections::BTreeSet<&String> = values.iter().collect();
+        let distinct: BTreeSet<&String> = values.iter().collect();
         if name == "size" {
             odd_size(things, own, rules);
         }
@@ -414,6 +500,8 @@ fn traits(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules) {
                 if values[a] == values[b] {
                     rules.breaks.push(Break {
                         thing: own[n],
+                        rule: name,
+                        with: vec![own[a], own[b]],
                         why: format!(
                             "has {name} {} and its neighbours, such as {}, {}",
                             values[n], things[own[a]].id, values[a]
@@ -439,6 +527,8 @@ fn odd_size(things: &[Thing], own: &[usize], rules: &mut Rules) {
         if size > high * 1.4 || size < low / 1.4 {
             rules.breaks.push(Break {
                 thing: *a,
+                rule: "size",
+                with: Vec::new(),
                 why: format!(
                     "measures {size:.2} at most and the others between {low:.2} and {high:.2}"
                 ),
@@ -449,7 +539,14 @@ fn odd_size(things: &[Thing], own: &[usize], rules: &mut Rules) {
 }
 
 /// Things at equal steps.
-fn row(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules, moved: &mut Vec<Shift>) {
+fn row(
+    things: &[Thing],
+    kind: &str,
+    own: &[usize],
+    known: Option<&Vec3>,
+    rules: &mut Rules,
+    moved: &mut Vec<Shift>,
+) {
     if own.len() < 5 {
         return;
     }
@@ -468,14 +565,10 @@ fn row(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules, moved: &m
     let at =
         |spot: Vec3, room: f32| own.iter().copied().find(|it| place(*it).distance(spot) < room);
     let votes = |step: Vec3| steps.iter().filter(|it| it.distance(step) < SAME).count();
-    let Some(step) =
-        steps.iter().copied().max_by_key(|it| (votes(*it), -(it.length() * 1000.0) as i64))
-    else {
-        return;
-    };
-    if votes(step) * 2 < own.len() || votes(step) < 4 {
-        return;
-    }
+    let best = steps.iter().copied().max_by_key(|it| (votes(*it), -(it.length() * 1000.0) as i64));
+    let best = best.filter(|it| votes(*it) * 2 >= own.len() && votes(*it) >= 4);
+    let Some(step) = best.or(known.copied().filter(|it| votes(*it) >= 2)) else { return };
+    rules.known.steps.insert(kind.into(), step);
     rules
         .told
         .entry(kind.into())
@@ -511,11 +604,62 @@ fn row(things: &[Thing], kind: &str, own: &[usize], rules: &mut Rules, moved: &m
                 }
                 None if goes_on && side == step => rules.breaks.push(Break {
                     thing: *a,
+                    rule: "gap",
+                    with: at(spot + side, SAME).into_iter().collect(),
                     why: format!("has no {kind} after it, and the row goes on after the gap"),
                     mend: Some(format!("add a {kind} at {}", metres(spot))),
                 }),
                 _ => {}
             }
+        }
+    }
+}
+
+/// Long things that go on from the end of one to the end of the next, such as the parts of a fence.
+fn chain(things: &[Thing], kind: &str, own: &[usize], known: &Known, rules: &mut Rules) {
+    let long = |it: usize| things[it].size.max_element();
+    let mut sides: Vec<f32> = things[own[0]].size.to_array().into();
+    sides.sort_by(f32::total_cmp);
+    if own.len() < 4 || sides[2] < sides[1] * 1.5 {
+        return;
+    }
+    let was = known.same.contains(&(kind.into(), "chain"));
+    // For each end the nearest end of another one.
+    let mut near: Vec<(usize, usize, f32)> = Vec::new();
+    for a in own {
+        for end in things[*a].ends() {
+            let others = own.iter().filter(|it| *it != a);
+            let far = others.flat_map(|b| things[*b].ends().map(|it| (*a, *b, it.distance(end))));
+            near.extend(far.min_by(|a, b| a.2.total_cmp(&b.2)));
+        }
+    }
+    let is_joined = |it: &&(usize, usize, f32)| it.2 < long(it.0) * 0.06;
+    let mut gaps: Vec<f32> = near.iter().filter(is_joined).map(|it| it.2).collect();
+    let joined: BTreeSet<usize> = near.iter().filter(is_joined).map(|it| it.0).collect();
+    if (joined.len() as f32) < MOST * own.len() as f32 {
+        return;
+    }
+    gaps.sort_by(f32::total_cmp);
+    let most = gaps[(gaps.len() - 1) * 9 / 10];
+    rules.known.same.insert((kind.into(), "chain"));
+    rules
+        .told
+        .entry(kind.into())
+        .or_default()
+        .push(format!("in chains, with at most {most:.2} m from the end of one to the next"));
+    let reach = if was { 0.75 } else { 0.4 };
+    for (a, b, gap) in near {
+        if gap > (most * 1.6).max(0.015) && gap < long(a) * reach {
+            rules.breaks.push(Break {
+                thing: a,
+                rule: "chain",
+                with: vec![b],
+                why: format!(
+                    "ends {gap:.2} m away from the end of {} and the others at most {most:.2}",
+                    things[b].id
+                ),
+                mend: None,
+            });
         }
     }
 }
@@ -527,12 +671,15 @@ fn facing(
     own: &[usize],
     kinds: &Kinds<'_>,
     turned: &[bool],
+    known: &Known,
     rules: &mut Rules,
 ) {
-    let gap = |a: f32, b: f32| ((a - b + 540.0).rem_euclid(360.0) - 180.0).abs();
+    let sample = &things[own[0]];
+    let gap = |a: f32, b: f32| sample.between(a, b);
     let varied =
         own.iter().any(|it| gap(things[*it].heading(), things[own[0]].heading()) > SAME_TURN);
     if !varied {
+        rules.known.same.insert((kind.into(), "facing"));
         if things[own[0]].heading().abs() > SAME_TURN {
             rules
                 .told
@@ -566,12 +713,14 @@ fn facing(
     let best = points
         .flat_map(|(name, point)| [(name.clone(), point, 0.0), (name, point, 180.0)])
         .max_by_key(|it| fits(it.1, it.2));
-    let is_rule = |count: usize| count >= 3 && count as f32 >= MOST * own.len() as f32;
+    let is_rule = |count: usize| known.is_rule(kind, "facing", count, own.len());
     let mut say = |it: usize, right: f32, rule: &str| {
         let off = gap(right, things[it].heading());
         if off >= SAME_TURN && !turned[it] {
             rules.breaks.push(Break {
                 thing: it,
+                rule: "facing",
+                with: Vec::new(),
                 why: format!(
                     "looks to {:.0} degrees, {off:.0} away from {rule}",
                     things[it].heading()

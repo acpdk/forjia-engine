@@ -372,9 +372,12 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 name = "eyes"
 version = "0.1.0"
 dependencies = [
+ "forja-assets",
  "forja-cli",
  "forja-core",
+ "forja-eyes",
  "forja-schema",
+ "glam 0.34.3",
  "serde",
 ]
 

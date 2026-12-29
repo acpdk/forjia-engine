@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use crate::contacts::{Contacts, TOUCH, contacts_of};
+use crate::contacts::{Before, Contacts, TOUCH, contacts_of, shared};
 use crate::motion::{Walk, tell as tell_motion};
-use crate::rules::{Break, Kinds, find, kinds_of, metres};
+use crate::rules::{Break, Kinds, Known, Rules, find, kinds_of, metres};
 use crate::thing::Thing;
 
 /// What an agent sees.
@@ -13,34 +13,44 @@ pub struct Seen {
     pub breaks: Vec<(usize, String)>,
     /// Beside which thing each one has its place.
     pub beside: BTreeMap<usize, usize>,
+    pub(crate) found: Vec<Break>,
+    pub(crate) known: Known,
+    /// How fast each thing that moves goes.
+    pub(crate) speeds: BTreeMap<usize, f32>,
+    pub(crate) raw: Vec<Contacts>,
+    pub(crate) contacts: Vec<Contacts>,
 }
 
 /// Looks at a level. `walks` are the things that move and `seconds` what a tick lasts.
 pub fn see(things: &[Thing], walks: &[Walk], seconds: f32) -> Seen {
+    look(things, walks, seconds, &Known::default(), None)
+}
+
+pub(crate) fn look(
+    things: &[Thing],
+    walks: &[Walk],
+    seconds: f32,
+    known: &Known,
+    before: Option<&Before<'_>>,
+) -> Seen {
     let kinds = kinds_of(things);
-    let contacts = contacts_of(things);
-    let mut rules = find(things);
+    let raw = contacts_of(things, before);
+    let contacts = shared(&raw);
+    let mut rules = find(things, known);
     touching(things, &kinds, &contacts, &mut rules.told, &mut rules.breaks);
     crossing(things, &contacts, &mut rules.breaks);
-    let (moving, wrong) = tell_motion(things, walks, seconds);
+    let (moving, wrong, speeds) = tell_motion(things, walks, seconds);
     rules.breaks.extend(wrong);
 
-    let mut breaks: BTreeMap<usize, Vec<Break>> = BTreeMap::new();
-    for found in rules.breaks {
+    let mut breaks: BTreeMap<usize, Vec<&Break>> = BTreeMap::new();
+    for found in &rules.breaks {
         breaks.entry(found.thing).or_default().push(found);
     }
     let breaks: Vec<(usize, String)> = breaks
         .into_iter()
         .map(|(thing, found)| {
-            let mut why: Vec<String> = Vec::new();
-            for it in found {
-                let mend = it.mend.map(|it| format!(" -> {it}")).unwrap_or_default();
-                let line = format!("{}{mend}", it.why);
-                if !why.contains(&line) {
-                    why.push(line);
-                }
-            }
-            (thing, format!("{}: {}", things[thing].id, why.join("; ")))
+            let line = line_of(&things[thing], found.into_iter());
+            (thing, line)
         })
         .collect();
     let mut text = format!(
@@ -68,17 +78,31 @@ pub fn see(things: &[Thing], walks: &[Walk], seconds: f32) -> Seen {
             text += &format!("- {line}\n");
         }
     }
-    Seen { text, breaks, beside: rules.beside }
+    let Rules { breaks: found, beside, known, .. } = rules;
+    Seen { text, breaks, beside, found, known, speeds, raw, contacts }
+}
+
+/// What is said of a thing.
+pub(crate) fn line_of<'a>(thing: &Thing, found: impl Iterator<Item = &'a Break>) -> String {
+    let mut why: Vec<String> = Vec::new();
+    for it in found {
+        let mend = it.mend.as_ref().map(|it| format!(" -> {it}")).unwrap_or_default();
+        let line = format!("{}{mend}", it.why);
+        if !why.contains(&line) {
+            why.push(line);
+        }
+    }
+    format!("{}: {}", thing.id, why.join("; "))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Held {
+pub(crate) enum Held {
     Stands,
     Touches,
     Floats,
 }
 
-fn held(it: &Contacts) -> Held {
+pub(crate) fn held(it: &Contacts) -> Held {
     let touches = |gap: f32| gap < TOUCH;
     if it.under.is_some_and(|it| touches(it.1)) {
         Held::Stands
@@ -136,6 +160,7 @@ fn touching(
             line += &format!(", {middle:.2} m high");
         }
         told.entry((*kind).to_string()).or_default().push(line);
+        let leaning = drawn.iter().filter(|it| contacts[**it].leans.is_some()).count();
         for a in drawn {
             let it = &contacts[a];
             let now = held(it);
@@ -143,7 +168,10 @@ fn touching(
             let drop =
                 |gap: f32| format!("position {}", metres(things[a].place - glam::Vec3::Y * gap));
             let mut say =
-                |why: String, mend: Option<String>| breaks.push(Break { thing: a, why, mend });
+                |rule: &'static str, with: Vec<usize>, why: String, mend: Option<String>| {
+                    breaks.push(Break { thing: a, rule, with, why, mend });
+                };
+            let below_it: Vec<usize> = it.under.map(|it| it.0).into_iter().collect();
             if now == Held::Floats && !(is_rule && usual == Held::Floats) {
                 let near = it
                     .nearest
@@ -153,6 +181,8 @@ fn touching(
                     below.as_ref().map(|it| format!(", and it is {}", it.0)).unwrap_or_default();
                 let mend = below.filter(|_| usual == Held::Stands).map(|it| drop(it.1));
                 say(
+                    "held",
+                    below_it.clone(),
                     format!(
                         "touches nothing: {}{under}",
                         near.unwrap_or_else(|| "nothing is near".into())
@@ -162,6 +192,8 @@ fn touching(
             } else if is_rule && usual == Held::Floats {
                 if let Some((_, gap)) = it.under.filter(|it| (it.1 - middle).abs() > 0.02) {
                     say(
+                        "height",
+                        below_it.clone(),
                         format!("is {gap:.2} m high and the others {middle:.2}"),
                         Some(drop(gap - middle)),
                     );
@@ -170,13 +202,28 @@ fn touching(
                 let is_hung = it.over.is_some_and(|it| it.1.abs() < TOUCH);
                 if let Some((text, gap)) = below.filter(|it| it.1 > TOUCH && !is_hung) {
                     say(
+                        "held",
+                        below_it.clone(),
                         format!("does not rest on what is under it: it is {text}"),
                         Some(drop(gap)),
                     );
                 }
             }
+            if let Some(over) = it.leans.filter(|_| leaning * 2 <= members.len() || leaning < 3) {
+                say(
+                    "balance",
+                    below_it.clone(),
+                    format!("would fall: its middle is {over:.2} m past the edge of what holds it"),
+                    None,
+                );
+            }
             if let Some(b) = it.hidden_in {
-                say(format!("is all inside {}, so nobody sees it", things[b].id), None);
+                say(
+                    "hidden",
+                    vec![b],
+                    format!("is all inside {}, so nobody sees it", things[b].id),
+                    None,
+                );
             }
         }
     }
@@ -208,6 +255,8 @@ fn crossing(things: &[Thing], contacts: &[Contacts], breaks: &mut Vec<Break>) {
                     if is_rule { format!(", and the others {usual:.2}") } else { String::new() };
                 breaks.push(Break {
                     thing: a,
+                    rule: "into",
+                    with: vec![b],
                     why: format!("goes {depth:.2} m into {}{more}", things[b].id),
                     mend: None,
                 });
@@ -220,6 +269,8 @@ fn crossing(things: &[Thing], contacts: &[Contacts], breaks: &mut Vec<Break>) {
         for b in it.flush.iter().filter(|b| **b > a && look(**b) != look(a)) {
             breaks.push(Break {
                 thing: a,
+                rule: "flush",
+                with: vec![*b],
                 why: format!("shares a surface with {}, and both flicker there", things[*b].id),
                 mend: None,
             });

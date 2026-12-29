@@ -9,6 +9,7 @@
     reason = "no game runs this crate and nothing here changes one"
 )]
 
+mod alarm;
 mod contacts;
 mod letters;
 mod lineup;
@@ -17,6 +18,7 @@ mod rules;
 mod tell;
 mod thing;
 
+pub use alarm::{Alarm, Level, see_change};
 pub use lineup::{Lineup, line_up};
 pub use motion::{Moment, Walk};
 pub use tell::{Seen, see};

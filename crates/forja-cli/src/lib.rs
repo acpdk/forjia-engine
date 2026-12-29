@@ -71,6 +71,20 @@ pub fn run<G: Game>(game: &'static G) -> ExitCode {
     ExitCode::from(run_application(|| answer(game)))
 }
 
+/// The things of a level as `see` looks at them, and how they move while `inputs` lasts.
+///
+/// # Errors
+///
+/// What is wrong with the files.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn level_of<G: Game>(
+    game: &G,
+    scene: &str,
+    inputs: &str,
+) -> Result<(Vec<forja_eyes::Thing>, Vec<forja_eyes::Walk>), String> {
+    see::level_of(game, scene, inputs).map_err(|it| it.summary().to_string())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn answer<G: Game>(game: &G) -> u8 {
     let envelope = match commands::Cli::try_parse_from(launch::command_line()) {
