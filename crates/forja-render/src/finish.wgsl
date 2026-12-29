@@ -45,7 +45,7 @@ fn read_kept(at: vec2f) -> vec3f {
         // Most places are the middle of a pixel or the corner of four.
         let share = sides.x * sides.y;
         let pixel = clamp(vec2i(start) + corner, vec2i(0), size - 1);
-        sum += from_few_bits(textureLoad(source, pixel, 0).rgb) * share;
+        sum += from_few_bits(textureLoad(source, pixel, 0)) * share;
     }
     return sum;
 }
@@ -126,8 +126,8 @@ fn graded(light: vec3f) -> vec3f {
 
 @fragment
 fn finish(in: Corner) -> @location(0) vec4f {
-    let kept = textureLoad(source, vec2u(in.clip.xy), 0).rgb;
-    let light = select(kept, from_few_bits(kept), IS_KEPT);
+    let kept = textureLoad(source, vec2u(in.clip.xy), 0);
+    let light = select(kept.rgb, from_few_bits(kept), IS_KEPT);
     if look.is_asked == 0 { return vec4f(light, 1); }
     let spread = textureSampleLevel(glow, smoothly, in.at, 0).rgb;
     let color = tone(graded(mix(light, spread, look.glow)));

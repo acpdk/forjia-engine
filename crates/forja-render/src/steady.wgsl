@@ -93,7 +93,7 @@ fn last_at(at: vec2f) -> vec4f {
             let across = vec4f(before.x, first.x, second.x, after.x);
             let down = vec4f(before.y, first.y, second.y, after.y);
             let place = clamp(vec2i(start) + vec2i(x, y) - 1, vec2i(0), last_pixel);
-            sum += vec4f(tame(from_few_bits(textureLoad(last, place, 0).rgb)), 1) * (across[x] * down[y]);
+            sum += vec4f(tame(from_few_bits(textureLoad(last, place, 0))), 1) * (across[x] * down[y]);
         }
     }
     let count = textureSampleLevel(last_counts, smoothly, at, 0).r * MOST;
@@ -141,7 +141,7 @@ fn joined(light: vec3f, count: f32, pixel: vec2f) -> Joined {
         chance[index] = fract(52.9829189 * fract(dot(place, ways)) + steps.picture * 0.6180340 + f32(index) * 0.7548777);
     }
     let counts = floor(count / MOST * 255 + chance.w) / 255;
-    return Joined(vec4f(to_few_bits(light, chance.xyz), 1), vec4f(counts, 0, 0, 0));
+    return Joined(to_few_bits(light, chance.xyz), vec4f(counts, 0, 0, 0));
 }
 
 @fragment
