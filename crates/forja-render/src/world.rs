@@ -288,7 +288,7 @@ impl World {
             gather: step(
                 &gather,
                 "gather",
-                &[(0, Read), (3, Read), (4, Picture), (5, Number), (6, Write)],
+                &[(0, Read), (3, Read), (4, Picture), (5, Number), (6, Write), (7, Read)],
             ),
             wipe: step(&fill, "wipe", &[(0, Write), (1, Read), (2, Read), (3, Read)]),
             memory: RefCell::new(Memory::new(device, create_probes(device))),
@@ -542,6 +542,7 @@ impl World {
                     (4, written),
                     number.clone(),
                     (6, memory.buffer.as_entire_binding()),
+                    (7, memory.mixing.as_entire_binding()),
                 ]
             };
             let pass = &mut pass;

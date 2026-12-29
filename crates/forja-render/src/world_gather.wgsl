@@ -105,6 +105,15 @@ const NOTHING = 1048575u;
 // Whether it must send all its rays again, and whether something that it sees changed.
 var<workgroup> is_whole: u32;
 var<workgroup> is_new: atomic<u32>;
+var<workgroup> is_moved: atomic<u32>;
+var<workgroup> any_moved: u32;
+// The mean light on each side is a matrix of 64 pixels by 128 rays. It is nearly the product of two
+// thin ones, of 16 numbers for each pixel and for each ray. What is far has few rays for each pixel.
+// For 128 rays and then for 32: the first, the second, and 16 rays with their weights.
+@group(1) @binding(7) var<storage, read> mixing: array<u32>;
+const THIN = 16;
+var<workgroup> parts: array<vec3f, 64>;
+var<workgroup> mixed: array<vec3f, THIN>;
 var<workgroup> differs: atomic<u32>;
 var<workgroup> traced: atomic<u32>;
 
@@ -137,8 +146,13 @@ fn gather(
             sent = rays;
             atomicStore(&memory[M_PLACE + own], u32(place + 1) | u32(rays) << 8);
         }
-        if is_whole != 0 { atomicStore(&is_new, 1u); atomicStore(&differs, 1u); }
-        if !is_first && recall(M_SEEN_NEW + own) == recall(M_STAMP) { atomicStore(&is_new, 1u); }
+        if recall(M_SKY) != 0 { atomicStore(&is_new, 1u); }
+        if is_whole != 0 { atomicStore(&is_new, 1u); atomicStore(&is_moved, 1u); atomicStore(&differs, 1u); }
+        let seen_new = recall(M_SEEN_NEW + own);
+        if !is_first && seen_new / 2 == recall(M_STAMP) {
+            atomicStore(&is_new, 1u);
+            atomicStore(&is_moved, seen_new & 1);
+        }
     }
     let whole = workgroupUniformLoad(&is_whole) != 0;
     let place = workgroupUniformLoad(&moved);
@@ -158,7 +172,7 @@ fn gather(
                 let hit = trace(start, toward, level, 10000);
                 let away = min(surface_along(hit, start, toward) / gap + TOLERANCE, PROBE_SIGHT);
                 let now = select(u32(hit.cell), NOTHING, hit.cell < 0) << 12 | u32(clamp(away / PROBE_SIGHT, 0, 1) * 4095 + 0.5);
-                if now != word { atomicStore(&memory[at], now); atomicStore(&is_new, 1u); }
+                if now != word { atomicStore(&memory[at], now); atomicStore(&is_new, 1u); atomicStore(&is_moved, 1u); }
                 word = now;
                 atomicStore(&traced, 1u);
             }
@@ -175,44 +189,60 @@ fn gather(
     if index == 0 {
         if atomicLoad(&traced) != 0 { count(1); }
         any_new = atomicLoad(&is_new);
+        any_moved = atomicLoad(&is_moved);
         if any_new != 0 {
             count(select(5, 2, is_first));
-            if is_first { atomicStore(&memory[M_SEEN_NEW + own], recall(M_STAMP)); }
+            if is_first { atomicStore(&memory[M_SEEN_NEW + own], recall(M_STAMP) * 2 + any_moved); }
         }
     }
     if workgroupUniformLoad(&any_new) == 0 { return; }
-    let toward = unfold(vec4f(vec2f(pixel.xy) + 0.5, 0, 0), f32(PROBE_SIDE));
-    var light = vec4f(0);
-    var far = vec3f(0);
-    for (var ray = 0; ray < amount; ray++) {
-        let facing = max(dot(rays[ray], toward), 0);
-        light += vec4f(found[ray].rgb, 1) * facing;
-        let near = facing * facing * facing * facing;
-        let nearer = near * near * near * near;
-        far += vec3f(found[ray].a, found[ray].a * found[ray].a, 1) * nearer * nearer;
+    let has_moved = workgroupUniformLoad(&any_moved) != 0;
+    let table = select(4096, 0, amount == RAYS);
+    let lane = i32(index);
+    var part = vec3f(0);
+    if place >= 0 {
+        for (var ray = lane / THIN; ray < amount; ray += 4) {
+            part += found[ray].rgb * bitcast<f32>(mixing[table + 1024 + lane % THIN * RAYS + ray]);
+        }
+    }
+    parts[index] = part;
+    workgroupBarrier();
+    if lane < THIN { mixed[lane] = parts[lane] + parts[lane + 16] + parts[lane + 32] + parts[lane + 48]; }
+    workgroupBarrier();
+    var light = vec3f(0);
+    for (var number = 0; number < THIN; number++) {
+        light += mixed[number] * bitcast<f32>(mixing[table + lane * THIN + number]);
+    }
+    var seen = vec2f(0);
+    if has_moved && place >= 0 {
+        for (var number = 0; number < 16; number++) {
+            let word = mixing[table + 3072 + lane * 16 + number];
+            let away = found[word & 255].a;
+            seen += vec2f(away, away * away) * (f32(word >> 8) / 16777215);
+        }
     }
     let corner = vec2i(pixel.xy);
     // The probe beside it may read a little of this one, so even without rays these are numbers.
-    let known = vec4f(light.rgb / max(light.a, 0.0001), f32(place));
-    let seen = far.xy / max(far.z, 1e-20);
+    let known = vec4f(max(light, vec3f(0)), f32(place));
     if box.z == 0 {
         // Goes on to other things only if it changed.
         let at = M_ONCE + own * 128 + i32(index);
         let packed = pack_light(known.rgb);
         let old_seen = unpack2x16float(recall(at + 64));
-        let is_near = all(abs(seen - old_seen) <= vec2f(0.002 + number(M_CLOSE)));
+        let is_near = !has_moved || all(abs(seen - old_seen) <= vec2f(0.002 + number(M_CLOSE)));
         if !is_close(packed, recall(at)) || !is_near { atomicStore(&differs, 1u); }
         workgroupBarrier();
         if atomicLoad(&differs) == 0 { return; }
         atomicStore(&memory[at], packed);
-        atomicStore(&memory[at + 64], pack2x16float(seen));
+        if has_moved { atomicStore(&memory[at + 64], pack2x16float(seen)); }
         if index == 0 {
             atomicStore(&memory[M_PROBE_NEW + own], recall(M_STAMP));
             count_new();
         }
     }
     textureStore(written, probe_square(probe, level, 0) + corner, known);
-    textureStore(written, probe_square(probe, level, 1) + corner, vec4f(seen, 0, 0));
+    // How far things are does not change with the light.
+    if has_moved { textureStore(written, probe_square(probe, level, 1) + corner, vec4f(seen, 0, 0)); }
 }
 
 fn count_new() { atomicAdd(&memory[M_STATS + 3], 1u); }

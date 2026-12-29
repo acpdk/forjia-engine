@@ -10,7 +10,9 @@ use crate::world::{LEVELS, Level};
 use crate::{Frame, PlacedLamp};
 
 /// As in `world_memory.wgsl`.
-const WORDS: u64 = 3_118_336;
+const WORDS: u64 = 3_118_976;
+const GROUPS: u64 = 3_118_336;
+const IN_GROUP: usize = 8;
 const MOST_BOXES: usize = 128;
 const BOXES: usize = 256;
 const STATS: u64 = 192;
@@ -18,6 +20,8 @@ const MOST_LAMPS: usize = 16;
 
 pub(crate) struct Memory {
     pub(crate) buffer: wgpu::Buffer,
+    /// See `world_gather.wgsl`.
+    pub(crate) mixing: wgpu::Buffer,
     /// The light after it bounced once.
     pub(crate) once: wgpu::TextureView,
     close: f32,
@@ -47,11 +51,19 @@ impl Memory {
                 | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
+        let mixing = wgpu::util::DeviceExt::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("mixing"),
+                contents: include_bytes!("mixing.bin"),
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
         let close = std::env::var("FORJA_CLOSE").ok().and_then(|it| it.parse().ok()).unwrap_or(0.0);
         let margin =
             std::env::var("FORJA_MARGIN").ok().and_then(|it| it.parse().ok()).unwrap_or(5.0);
         let (slots, lamps) = Default::default();
-        Self { buffer, once, close, margin, stamp: 0, slots, levels: None, lamps, sky: 0 }
+        Self { buffer, mixing, once, close, margin, stamp: 0, slots, levels: None, lamps, sky: 0 }
     }
 
     /// Everything is new.
@@ -119,11 +131,12 @@ impl Memory {
         let moved = lamps.iter().filter(|it| is_gone(&self.lamps, it));
         let moved = moved.chain(self.lamps.iter().filter(|it| is_gone(&lamps, it)));
         let mut spheres: Vec<[f32; 4]> = moved.map(|it| it.0).collect();
-        let whole = self.levels.is_none()
-            || sky != self.sky
-            || spheres.len() > MOST_LAMPS
-            || boxes.len() > MOST_BOXES;
-        boxes.truncate(MOST_BOXES);
+        let is_dark = sky != self.sky || spheres.len() > MOST_LAMPS;
+        let whole = self.levels.is_none();
+        gather_near(&mut boxes);
+        let together = boxes.len().div_ceil(MOST_BOXES).max(1);
+        let boxes: Vec<_> = boxes.chunks(together).map(around_all).collect();
+        let mut groups = vec![0_u32; LEVELS * MOST_BOXES / IN_GROUP * 8];
         spheres.truncate(MOST_LAMPS);
         self.stamp += 1;
         let mut words = vec![0_u32; BOXES + LEVELS * MOST_BOXES * 8];
@@ -136,10 +149,12 @@ impl Memory {
             // The rays of a box go on to the larger ones.
             let has_moved = |last: [Level; LEVELS]| last[level..] != levels[level..];
             words[184 + level] = (whole || self.levels.is_none_or(has_moved)).into();
+            let mut wide = Vec::new();
             for (index, bounds) in boxes.iter().enumerate() {
                 let around = levels[level..].iter().find(|it| it.has(*bounds));
                 let more = around.or(levels.last()).map_or(0.0, |it| it.cell * self.margin);
                 let [low, high] = [bounds[0] - more, bounds[1] + more];
+                wide.push([low, high]);
                 let at = BOXES + (level * MOST_BOXES + index) * 8;
                 for (word, number) in words[at..]
                     .iter_mut()
@@ -148,7 +163,18 @@ impl Memory {
                     *word = number.to_bits();
                 }
             }
+            for (index, group) in wide.chunks(IN_GROUP).enumerate() {
+                let [low, high] = around_all(group);
+                let at = (level * MOST_BOXES / IN_GROUP + index) * 8;
+                let numbers = [low.extend(0.0).to_array(), high.extend(0.0).to_array()].concat();
+                for (word, number) in groups[at..].iter_mut().zip(numbers) {
+                    *word = number.to_bits();
+                }
+            }
         }
+        let groups: Vec<u8> = groups.into_iter().flat_map(u32::to_le_bytes).collect();
+        queue.write_buffer(&self.buffer, GROUPS * 4, &groups);
+        words[189] = is_dark.into();
         words[122] = self.close.to_bits();
         words[123] = spheres.len() as u32;
         for (word, number) in words[128..].iter_mut().zip(spheres.iter().flatten()) {
@@ -186,4 +212,23 @@ fn lamp_of(it: &PlacedLamp) -> ([f32; 4], u64) {
     let mut hasher = DefaultHasher::new();
     format!("{:?}{:?}", it.lamp, it.item).hash(&mut hasher);
     ([x, y, z, it.lamp.reach], hasher.finish())
+}
+
+fn around_all(boxes: &[[Vec3; 2]]) -> [Vec3; 2] {
+    let none = [Vec3::INFINITY, Vec3::NEG_INFINITY];
+    boxes.iter().fold(none, |all, it| [all[0].min(it[0]), all[1].max(it[1])])
+}
+
+/// Orders the boxes so that each [`IN_GROUP`] of them are near each other.
+fn gather_near(boxes: &mut [[Vec3; 2]]) {
+    if boxes.len() <= IN_GROUP {
+        return;
+    }
+    let [low, high] = around_all(boxes);
+    let axis = (high - low).max_position();
+    boxes.sort_by(|a, b| (a[0] + a[1])[axis].total_cmp(&(b[0] + b[1])[axis]));
+    let half = (boxes.len() / 2).next_multiple_of(IN_GROUP);
+    let (first, second) = boxes.split_at_mut(half);
+    gather_near(first);
+    gather_near(second);
 }

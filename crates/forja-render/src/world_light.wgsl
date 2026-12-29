@@ -98,7 +98,7 @@ fn light_up(
     if order == 0 {
         let block = block_of(cell_index(cell, level));
         let is_new = (recall(M_CHANGED + block / 32) >> u32(block % 32) & 1) != 0;
-        let due = recall(M_WHOLE + level) != 0 || is_new || meets(kept, M_CHANGED) || meets_lamp(vec3i(group), level);
+        let due = recall(M_WHOLE + level) != 0 || recall(M_SKY) != 0 || is_new || meets(kept, M_CHANGED) || meets_lamp(vec3i(group), level);
         is_due = u32(due);
         if due { atomicStore(&memory[M_CELLS_NEW + own], recall(M_STAMP)); count(0); }
     }

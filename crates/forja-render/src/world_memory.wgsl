@@ -12,9 +12,12 @@ const M_LAMP = 128;
 const M_STATS = 192;
 // Whether each box must be done whole.
 const M_WHOLE = 184;
+// Whether the sun or the sky changed, which moves no ray.
+const M_SKY = 189;
 // What moved, as boxes, for the rays that begin in each of the five boxes.
 const M_BOX = 256;
 const MOST_BOXES = 128;
+const M_GROUP = 3118336;
 // One bit for each cell whose light changed: straight from the lamps, and with what bounced.
 const M_BIT_ONCE = 5376;
 const M_BIT = 25856;
@@ -76,16 +79,25 @@ fn is_marked(mask: i32, index: i32) -> bool {
 
 fn number(at: i32) -> f32 { return bitcast<f32>(recall(at)); }
 
-// Whether something that moved is, or was, on the way of a ray from a place in a box.
+// Whether a ray crosses one of the boxes in the memory.
+fn enters(at: i32, start: vec3f, turned: vec3f, reach: f32) -> bool {
+    let low = (vec3f(number(at), number(at + 1), number(at + 2)) - start) * turned;
+    let high = (vec3f(number(at + 4), number(at + 5), number(at + 6)) - start) * turned;
+    let into = min(low, high);
+    let out = max(low, high);
+    return max(max(into.x, into.y), max(into.z, 0)) <= min(min(out.x, out.y), min(out.z, reach));
+}
+
+// Whether something that moved is, or was, on the way of a ray from a place in a box. Each group has
+// the box around 8 of them.
 fn is_crossed(start: vec3f, toward: vec3f, reach: f32, level: i32) -> bool {
     let turned = 1 / select(toward, vec3f(1e-6), abs(toward) < vec3f(1e-6));
-    for (var index = 0; index < i32(recall(M_BOXES)); index++) {
-        let at = M_BOX + (level * MOST_BOXES + index) * 8;
-        let low = (vec3f(number(at), number(at + 1), number(at + 2)) - start) * turned;
-        let high = (vec3f(number(at + 4), number(at + 5), number(at + 6)) - start) * turned;
-        let into = min(low, high);
-        let out = max(low, high);
-        if max(max(into.x, into.y), max(into.z, 0)) <= min(min(out.x, out.y), min(out.z, reach)) { return true; }
+    let count = i32(recall(M_BOXES));
+    for (var first = 0; first < count; first += 8) {
+        if !enters(M_GROUP + level * MOST_BOXES + first, start, turned, reach) { continue; }
+        for (var index = first; index < min(first + 8, count); index++) {
+            if enters(M_BOX + (level * MOST_BOXES + index) * 8, start, turned, reach) { return true; }
+        }
     }
     return false;
 }
