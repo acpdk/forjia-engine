@@ -1,5 +1,5 @@
 use forja_pieces::Piece;
-use forja_schema::{EntityPhysics, Shape, TileMap};
+use forja_schema::{EntityPhysics, Shape, TileChanges, TileMap};
 use glam::{Quat, Vec3};
 use serde::Serialize;
 
@@ -15,6 +15,8 @@ pub struct Solid<'a> {
     pub piece: Option<&'a Piece>,
     /// Name of the tile map it collides with instead.
     pub map: Option<&'a str>,
+    /// The tiles of it that are not the ones of the scene.
+    pub tiles: &'a TileChanges,
     /// Full width, height and depth, in metres.
     pub size: Vec3,
     /// Centre, in metres.

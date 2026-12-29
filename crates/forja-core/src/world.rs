@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
+use std::sync::Arc;
 
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
-    Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
-    unique_names,
+    Actor, Breaks, Camera, Cloth, Coat, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp,
+    Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, TileChanges,
+    TileMap, Value, Water, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
+use crate::puppets::Puppets;
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
 use crate::trails::{Past, Trails};
@@ -63,6 +65,12 @@ pub struct World<S> {
     /// Left out of the hash because no rule sees it.
     #[serde(skip)]
     pub(crate) looks: Looks,
+    /// The tile maps of the scene. Left out of the hash because nothing changes them.
+    #[serde(skip)]
+    pub(crate) maps: Arc<BTreeMap<String, TileMap>>,
+    /// Left out of the hash because no rule changes it.
+    #[serde(skip)]
+    pub(crate) puppets: Puppets,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -111,6 +119,9 @@ pub struct Body {
     pub size: Vec3,
     /// Linear RGB from 0 to 1.
     pub color: [f32; 3],
+    /// How its shape looks, instead of a plain colour. [`Coat::set`] changes its numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Coat>,
     /// Name of the model to draw instead of the shape, from the scene. The rules may change it.
     pub model: Option<String>,
     /// The animation that the model plays; without it the model is at rest.
@@ -123,8 +134,23 @@ pub struct Body {
     pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
+    /// The drawn character with bones to draw instead of the shape. `animation` says what it does, and
+    /// [`World::bone`] where its bones are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
+    /// The tiles of its map that [`World::set_tile`] changed.
+    #[serde(default, skip_serializing_if = "TileChanges::is_empty")]
+    pub changed_tiles: TileChanges,
+    /// The layer of its sprite, map, particles or label, how much of them is seen and how their
+    /// colours mix. The rules may change it in every tick, for example to make it fade.
+    #[serde(default, skip_serializing_if = "Paint::is_default")]
+    pub paint: Paint,
+    /// Whether its sprite or map stops the light of the lamps with `flat_shadows`. The rules may
+    /// change it, such as for a door of glass.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks_light: bool,
     /// The particles that come out of it. To start them, give them the tick of the world.
     pub emitter: Option<Emitter>,
     /// Letters on it or above it.
@@ -190,7 +216,7 @@ impl<S: Serialize> World<S> {
     /// Finds what touches where the bodies are now, and hangs the cloth and the hair there.
     pub(crate) fn start_physics(&mut self, scene: &Scene) {
         self.physics = scene.physics.as_ref().map(|settings| {
-            Physics::new(settings, scene.maps.clone(), &mut solids_of(&mut self.bodies))
+            Physics::new(settings, self.maps.clone(), &mut solids_of(&mut self.bodies))
         });
         self.soft.start(&self.bodies);
     }
@@ -201,6 +227,7 @@ impl<S: Serialize> World<S> {
             tick: 0,
             trails: Trails::from(scene),
             looks: Looks::from(scene),
+            puppets: Puppets::from(scene),
             bodies: bodies.collect(),
             state,
             camera: scene.camera.clone(),
@@ -213,6 +240,7 @@ impl<S: Serialize> World<S> {
             texts: scene.texts.clone(),
             random: Pcg32::seed_from_u64(scene.seed),
             physics: None,
+            maps: Arc::new(scene.maps.clone()),
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
@@ -258,7 +286,9 @@ impl<S: Serialize> World<S> {
             smokes,
             soft,
             trails,
+            maps,
             looks: _,
+            puppets,
             state: (),
             tick: _,
             random: _,
@@ -271,7 +301,7 @@ impl<S: Serialize> World<S> {
         (self.camera, self.background, self.sun) = (camera, background, sun);
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
-        self.menus = menus;
+        (self.menus, self.maps, self.puppets) = (menus, maps, puppets);
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -391,7 +421,7 @@ impl<S: Serialize> World<S> {
         self.soft.get(id)
     }
 
-    /// Ends the tick: the physics move everything, what was hit breaks, and then the smoke, the
+    /// After the rules of a tick: the physics move everything, what was hit breaks, and then the smoke, the
     /// cloth and the hair move.
     pub(crate) fn advance(&mut self, seconds: f32) {
         self.soft.start(&self.bodies);
@@ -402,7 +432,6 @@ impl<S: Serialize> World<S> {
         self.break_what_was_hit();
         self.smokes.advance((self.tick, seconds), &self.bodies, self.physics.as_ref());
         self.soft.advance((self.tick, seconds), &mut self.bodies, self.wind.as_ref());
-        self.end_tick(seconds);
     }
 
     pub(crate) fn end_tick(&mut self, seconds: f32) {
@@ -479,6 +508,7 @@ pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
             shape: body.shape,
             piece: body.piece.as_ref(),
             map: body.map.as_deref(),
+            tiles: &body.changed_tiles,
             size: body.size,
             position: &mut body.position,
             rotation: &mut body.rotation,
@@ -514,11 +544,16 @@ impl Default for Body {
             color: [1.0; 3],
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
+            material: None,
             model: None,
             animation: None,
             expression: BTreeMap::new(),
             sprite: None,
+            puppet: None,
             map: None,
+            changed_tiles: TileChanges::default(),
+            paint: Paint::default(),
+            blocks_light: false,
             emitter: None,
             label: None,
             lamp: None,
@@ -561,11 +596,16 @@ impl From<&Entity> for Body {
             shape: entity.shape,
             size: entity.size.into(),
             color: entity.color,
+            material: entity.material.clone(),
             model: entity.model.clone(),
             animation: entity.animation.clone(),
             expression: entity.expression.clone(),
             sprite: entity.sprite.clone(),
+            puppet: entity.puppet.clone(),
             map: entity.map.clone(),
+            changed_tiles: TileChanges::default(),
+            paint: entity.paint,
+            blocks_light: entity.blocks_light,
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
@@ -712,11 +752,15 @@ mod tests {
                 shape: Shape::Box,
                 size: [1.0; 3],
                 color: [0.0; 3],
+                material: None,
                 model: None,
                 animation: None,
                 expression: BTreeMap::new(),
                 sprite: None,
+                puppet: None,
                 map: None,
+                paint: Paint::default(),
+                blocks_light: false,
                 emitter: None,
                 label: None,
                 lamp: None,
@@ -760,12 +804,12 @@ mod tests {
         world.emit("found", "coin");
         world.bodies.remove("coin");
         world.emit("gone", "coin");
-        world.advance(0.1);
+        world.end_tick(0.1);
         let new = |world: &World<()>| -> Vec<_> {
             world.new_events().map(|event| (event.kind, event.position)).collect()
         };
         assert_eq!(new(&world), [("found", Some(Vec3::new(3.0, 0.0, 0.0))), ("gone", None)]);
-        world.advance(0.1);
+        world.end_tick(0.1);
         assert_eq!(new(&world), []);
     }
 }

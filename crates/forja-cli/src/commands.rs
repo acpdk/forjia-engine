@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::art::uneven_images;
 use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_inputs, read_promises, read_sounds};
+use crate::flat::lost_shadows;
 use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
@@ -24,6 +25,7 @@ use crate::page_capture::capture;
 use {
     crate::bot::{BotOptions, bot},
     crate::files::{check_output_path, write_png},
+    crate::judge::{JudgeOptions, judge},
     crate::listen::listen,
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
@@ -92,6 +94,10 @@ enum Command {
         #[arg(long)]
         bindings: Option<String>,
     },
+    /// Compute slowly the right light of a tick, and tell which things the picture of the engine shows
+    /// wrong, how much and because of which light
+    #[cfg(not(target_arch = "wasm32"))]
+    Judge(JudgeOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
@@ -199,6 +205,8 @@ impl Cli {
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
+            Command::Judge(options) => judge(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
                 match (tick, screen) {
@@ -302,10 +310,11 @@ fn check<G: Game>(
     let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
         "levels": levels.names().collect::<Vec<_>>() });
     let envelope = Envelope::success("No mistakes found", data);
-    let uneven = levels.scenes().flat_map(|(file, scene)| {
-        uneven_images(scene).into_iter().map(move |warning| format!("{file}: {warning}"))
+    let warnings = levels.scenes().flat_map(|(file, scene)| {
+        let warnings = uneven_images(scene).into_iter().chain(lost_shadows(scene));
+        warnings.map(move |warning| format!("{file}: {warning}"))
     });
-    Ok(uneven.fold(envelope, Envelope::with_warning))
+    Ok(warnings.fold(envelope, Envelope::with_warning))
 }
 
 fn play<G: Game>(
@@ -725,7 +734,7 @@ pub(crate) mod tests {
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         let on_card = &of["milliseconds_on_card"];
         assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 18, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 20, "{answer}");
     }
 
     #[test]

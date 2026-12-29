@@ -18,7 +18,8 @@ bot: a program that holds controls ◄──► the same step, one JSON line eac
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`, `schema ← platform`,
+Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,
+`schema ← puppets ← core`, `puppets ← render`, `schema ← platform`,
 `schema ← audio`, `files ← assets ← render`, `files ← audio`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
 commands.
@@ -66,10 +67,14 @@ commands.
 | Everything is drawn as light, and one last step turns it into a picture | Glow and exposure need what is brighter than white, and the shaders of things do not know about them |
 | Particles have no memory: their place is a function of the tick | They cannot change the game nor differ between two runs |
 | A tile map is drawn as one image whose tiles the graphics card looks up | It costs the same with ten tiles as with a million |
+| Tiles that rules change belong to the entity, as a list of what differs from its map | A scene never changes, two entities may share a map, and saved games and the hash only grow with what changed |
 | Sprites and the camera are moved to a whole pixel only when they are drawn | The rules keep exact positions, and nothing shakes |
+| What hides everything behind it is drawn first and from near to far, and only the rest is put in order and mixed | A game that asks for no `paint` nor `smooth` pays nothing for them, and its picture stays the same |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
 | Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
 | The tiles of a map that collide are joined in large boxes, and touches on a side that another tile covers are ignored | Things trip where two tiles meet otherwise, also with the voxels of Rapier. In 3D this needs the touches of each box apart, so Rapier does not join them; a map of a million tiles is ready in 0.1 s, or 0.5 s when no two tiles touch |
+| A map collides in parts of about 4,096 tiles | Changing a tile only makes its part again: about 1 ms at worst, in a map of a million tiles |
+| A platform lets things through by where they are and how they move when they touch it, not by a memory of who is crossing | A game that is saved while something crosses goes on in the same way |
 | What breaks is cut when it breaks, by a few numbers that its pieces carry, instead of a file with the pieces | An agent only writes how many and how strong, pieces are smaller where it was hit, and the physics, the picture and the hash need no more than those numbers |
 | Pieces are what is nearer to one point than to the others (Voronoi) | They have flat sides and no hollows, the shape that physics handle fast, and together they fill the whole. The cuts are written in `forja-pieces`, because no library that was found promises the same bits on every system |
 | A character is moved by `walker.rs` with the contacts of Rapier, not with its character controller | That controller takes any slope as ground, mixes the speed of a lift with that of the character and uses shape casts, which were off by more than a millimetre in 1 of 8 slanted cases. The normals of the contacts were right in all of 400,000 |
@@ -83,6 +88,7 @@ commands.
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 
 The techniques the graphics will use, and those left out: [graphics.md](graphics.md).
+How an agent finds out where the light of a picture is wrong: [judge.md](judge.md).
 
 ## Compared with an existing engine
 

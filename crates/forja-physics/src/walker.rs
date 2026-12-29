@@ -8,6 +8,7 @@
 use forja_schema::Character;
 use glam::{Quat, Vec3};
 
+use super::engine::AllTiles;
 use super::rapier::{Collider, ColliderHandle, Pose, QueryPipeline, Real};
 use super::surroundings::{PARALLEL, SKIN, Surface, Surroundings};
 use super::{crease, moved, rapier, vector};
@@ -61,7 +62,7 @@ struct Slide {
 
 impl<'a> Walker<'a> {
     pub(crate) fn new(
-        query: QueryPipeline<'a>,
+        (query, tiles): (QueryPipeline<'a>, &'a AllTiles),
         own: &'a Collider,
         gravity: Vec3,
         climbs: &Character,
@@ -77,7 +78,7 @@ impl<'a> Walker<'a> {
         // Cosines of `glam` are the same on every system.
         let slope = Quat::from_rotation_z((climbs.slope + TOLERANCE).to_radians()) * Vec3::Y;
         Self {
-            around: Surroundings { query, shape: own.shape(), rotation },
+            around: Surroundings { query, tiles, shape: own.shape(), rotation },
             up,
             half_height: up.and_then(feet).unwrap_or_default(),
             step: climbs.step,

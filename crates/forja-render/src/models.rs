@@ -167,21 +167,13 @@ impl Models {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
+            include_str!("surface.wgsl"),
             include_str!("model.wgsl")
         );
         self.pipelines.get_or_init(|| {
             let mut pipelines = BTreeMap::new();
             let shader = Stage::compile(device, "models", source);
-            let stages = [
-                Stage::Picture,
-                Stage::Around,
-                Stage::Room,
-                Stage::Depth,
-                Stage::Shadows,
-                Stage::Moved,
-                Stage::Shiny,
-            ];
-            for stage in stages {
+            for stage in Stage::ALL {
                 for number in 0..8 {
                     let is_set = |bit| number & bit != 0;
                     let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
@@ -192,7 +184,7 @@ impl Models {
                         create_pipeline(&device, &layout, &shader, (stage, look))
                     }));
                     // Only these are for every game.
-                    if !matches!(stage, Stage::Around | Stage::Room | Stage::Shiny) {
+                    if !matches!(stage, Stage::Around | Stage::Flat | Stage::Room | Stage::Shiny) {
                         LatePipeline::force(&pipeline);
                     }
                     pipelines.insert((stage, look), pipeline);

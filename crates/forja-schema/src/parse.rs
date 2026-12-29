@@ -92,8 +92,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        EntityPhysics, InputSpan, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES, MAX_MODELS,
-        MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion, Shape,
+        AutoExposure, EntityPhysics, InputSpan, Look, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES,
+        MAX_MODELS, MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion,
+        Shape,
     };
     use serde_json::{Value, json};
 
@@ -202,8 +203,7 @@ mod tests {
         good["pixels"] = json!({"width": 320, "height": 180, "palette": ["#000000", "#ffFFff"]});
         good["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8],
             "animations": {"still": {"cells": [0]}, "walk": {"cells": [1, 2], "ticks": 9}}}});
-        good["maps"] =
-            json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"]}});
+        good["maps"] = json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"], "platforms": "#"}});
         good["entities"][0]["sprite"] = json!({"sheet": "a", "animation": "walk"});
         let read = parse_scene(&good.to_string()).unwrap();
         assert_eq!(read.sheets["a"].animations["still"].ticks, 1);
@@ -232,6 +232,7 @@ mod tests {
             ("/maps/m/legend/#", json!("fly"), "unknown_animation", "maps.m.legend"),
             ("/maps/m/legend", json!({"#": "still", "ab": "still"}), "bad_legend", "maps.m.legend"),
             ("/maps/m/legend", json!({"#": "still", ".": "still"}), "bad_legend", "maps.m.legend"),
+            ("/maps/m/platforms", json!("="), "unknown_tile", "maps.m.platforms"),
             ("/maps/m/rows/1", json!("#"), "uneven_rows", "maps.m.rows[1]"),
             ("/maps/m/rows/1", json!("#?."), "unknown_tile", "maps.m.rows[1]"),
             ("/maps/m/rows", json!([]), "bad_map_size", "maps.m.rows"),
@@ -264,6 +265,103 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_a_puppet_is() {
+        let mut good = scene();
+        good["sheets"] = json!({"parts": {"image": "a.png", "cell": [8, 8],
+            "animations": {"arm": {"cells": [0]}, "fist": {"cells": [1]}}}});
+        good["puppets"] = json!({"hero": {"sheet": "parts", "height": 100,
+            "bones": {"chest": {"at": [0, 60]}, "arm": {"at": [5, 90], "of": "chest"},
+                      "forearm": {"at": [5, 70], "of": "arm"}},
+            "parts": [{"name": "arm", "drawing": "arm", "at": [5, 70], "bones": ["arm", "forearm"]}],
+            "animations": {"wave": {"ticks": 60, "poses": [
+                {"tick": 0, "turn": {"arm": 0}},
+                {"tick": 30, "turn": {"arm": 90}, "move": {"chest": [0, 2]}, "way": "straight",
+                 "scale": {"forearm": [1, 1.2]}, "drawing": {"arm": "fist"}}]}}}});
+        good["entities"][0]["puppet"] = json!({"name": "hero", "turn": {"arm": 5}});
+        good["entities"][0]["animation"] = json!({"name": "wave"});
+        let read = parse_scene(&good.to_string()).unwrap();
+        assert_eq!(parse_scene(&json!(read).to_string()).unwrap(), read);
+
+        let hero = "puppets.hero";
+        let cases = [
+            ("sheet", json!("b"), "unknown_sheet", "sheet"),
+            ("height", json!(0), "bad_puppet", "height"),
+            ("parts", json!([]), "bad_puppet", "parts"),
+            ("bones/arm/of", json!("leg"), "unknown_bone", "bones.arm.of"),
+            ("bones/chest/of", json!("forearm"), "bones_in_a_circle", "bones.arm.of"),
+            ("bones/arm/at", json!([1e9, 0]), "bad_puppet", "bones.arm.at"),
+            ("bones/forearm/of", json!("chest"), "bones_not_in_a_row", "parts[0].bones"),
+            ("parts/0/bones", json!(["leg"]), "unknown_bone", "parts[0].bones"),
+            ("parts/0/bones", json!([]), "bad_puppet", "parts[0].bones"),
+            ("parts/0/drawing", json!("leg"), "unknown_animation", "parts[0].drawing"),
+            ("parts/0/scale", json!([1, 0]), "bad_puppet", "parts[0].scale"),
+            ("parts/0/bend", json!(0), "bad_puppet", "parts[0].bend"),
+            ("parts/0/color", json!([1, 2, 1]), "bad_color", "parts[0].color"),
+            ("animations/wave/ticks", json!(20), "bad_pose_tick", "animations.wave.poses[1].tick"),
+            ("animations/wave/poses", json!([]), "bad_puppet", "animations.wave.poses"),
+            (
+                "animations/wave/poses/0/turn",
+                json!({"leg": 3}),
+                "unknown_bone",
+                "animations.wave.poses[0].turn",
+            ),
+            (
+                "animations/wave/poses/0/turn",
+                json!({"arm": 9999}),
+                "bad_puppet",
+                "animations.wave.poses[0].turn.arm",
+            ),
+            (
+                "animations/wave/poses/1/drawing",
+                json!({"leg": "fist"}),
+                "unknown_part",
+                "animations.wave.poses[1].drawing",
+            ),
+            (
+                "animations/wave/poses/1/drawing",
+                json!({"arm": "leg"}),
+                "unknown_animation",
+                "animations.wave.poses[1].drawing.arm",
+            ),
+        ];
+        let codes = |scene: &Value| -> Vec<_> {
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            found.into_iter().map(|it| (it.code, it.path)).collect()
+        };
+        for (pointer, value, code, path) in cases {
+            let mut scene = good.clone();
+            let puppet = &mut scene["puppets"]["hero"];
+            let (folder, field) = pointer.rsplit_once('/').unwrap_or(("", pointer));
+            let folder = if folder.is_empty() { String::new() } else { format!("/{folder}") };
+            puppet.pointer_mut(&folder).unwrap()[field] = value;
+            assert_eq!(codes(&scene), [(code, format!("{hero}.{path}"))], "{pointer}");
+        }
+        let two = json!([good["puppets"]["hero"]["parts"][0], good["puppets"]["hero"]["parts"][0]]);
+        for (pointer, value, code, path) in [
+            ("/puppets/hero/parts", two, "duplicate_part", "puppets.hero.parts[1].name"),
+            ("/entities/0/puppet/name", json!("b"), "unknown_puppet", "entities[0].puppet.name"),
+            (
+                "/entities/0/puppet/turn",
+                json!({"leg": 1}),
+                "unknown_bone",
+                "entities[0].puppet.turn",
+            ),
+            (
+                "/entities/0/animation/name",
+                json!("run"),
+                "unknown_animation",
+                "entities[0].animation.name",
+            ),
+        ] {
+            let mut scene = good.clone();
+            *scene.pointer_mut(pointer).unwrap() = value;
+            assert_eq!(codes(&scene), [(code, path.to_string())], "{pointer}");
+        }
+        good["entities"][0]["sprite"] = json!({"sheet": "parts", "animation": "arm"});
+        assert_eq!(codes(&good), [("several_looks", "entities[0]".to_string())]);
+    }
+
+    #[test]
     fn says_where_each_mistake_of_the_sun_is() {
         let sun = json!({"direction": [0, 2, 0], "color": [1, 1, 1], "ambient": [0, 0, 0]});
         let read = |field: &str, value: Value| {
@@ -289,9 +387,12 @@ mod tests {
         let mut scene = scene();
         scene["entities"][0]["lamp"] = json!({"color": [9, 4, 1], "reach": 8});
         assert!(parse_scene(&scene.to_string()).is_ok());
-        for (field, value, code) in
-            [("color", json!([-1, 0, 0]), "bad_light"), ("reach", json!(0), "bad_reach")]
-        {
+        for (field, value, code) in [
+            ("color", json!([-1, 0, 0]), "bad_light"),
+            ("reach", json!(0), "bad_reach"),
+            ("softness", json!(11), "bad_softness"),
+            ("softness", json!(0.3), "bad_softness"),
+        ] {
             let mut bad = scene.clone();
             bad["entities"][0]["lamp"][field] = value;
             let found = parse_scene(&bad.to_string()).unwrap_err();
@@ -300,6 +401,15 @@ mod tests {
                 (code, &*format!("entities[0].lamp.{field}"))
             );
         }
+        scene["entities"][0]["lamp"]["flat_shadows"] = json!(true);
+        scene["entities"][0]["lamp"]["softness"] = json!(0.3);
+        assert!(parse_scene(&scene.to_string()).is_ok());
+        scene["entities"][0]["blocks_light"] = json!(true);
+        let found = parse_scene(&scene.to_string()).unwrap_err();
+        assert_eq!(
+            (found[0].code, &*found[0].path),
+            ("nothing_blocks_light", "entities[0].blocks_light")
+        );
     }
 
     #[test]
@@ -433,7 +543,9 @@ mod tests {
         };
         let good = read("fog", json!({"visibility": 80, "color": [0, 0, 1], "height": 3}));
         assert_eq!(good.unwrap().fog.unwrap().height, Some(3.0));
-        assert_eq!(read("look", json!({})).unwrap().look.unwrap().exposure, 1.0);
+        assert_eq!(read("look", json!({})).unwrap().look, Some(Look::default()));
+        let look = read("look", json!({"auto_exposure": {}})).unwrap().look.unwrap();
+        assert_eq!(look.auto_exposure, Some(AutoExposure::default()));
         for (field, value, code, path) in [
             ("fog", json!({"visibility": 0}), "bad_fog", "fog.visibility"),
             ("fog", json!({"visibility": 9, "height": -1}), "bad_fog", "fog.height"),
@@ -445,6 +557,19 @@ mod tests {
                 "sky.top",
             ),
             ("look", json!({"exposure": 101}), "bad_look", "look.exposure"),
+            ("look", json!({"auto_exposure": {"most": 0}}), "bad_look", "look.auto_exposure.most"),
+            (
+                "look",
+                json!({"auto_exposure": {"least": 2, "most": 1}}),
+                "bad_look",
+                "look.auto_exposure.least",
+            ),
+            (
+                "look",
+                json!({"auto_exposure": {"darken_seconds": -1}}),
+                "bad_look",
+                "look.auto_exposure.darken_seconds",
+            ),
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
             ("other_looks", json!([{}, {"glow": 1.5}]), "bad_look", "other_looks[1].glow"),
             ("other_looks", json!([{"many_lamps": true}]), "bad_look", "other_looks[0].many_lamps"),
@@ -456,6 +581,64 @@ mod tests {
             ("look", json!({"tint": [1, 1, 2]}), "bad_color", "look.tint"),
         ] {
             let found = read(field, value).unwrap_err();
+            assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
+        }
+    }
+
+    #[test]
+    fn says_where_each_mistake_of_the_materials_is() {
+        let read = |place: &str, value: Value| {
+            let mut scene = scene();
+            scene["materials"] = json!({"lava": {"file": "lava.wgsl",
+                "numbers": {"heat": 0.5, "tint": [1, 0, 0]}}});
+            scene["entities"][0]["material"] = json!({"name": "lava", "numbers": {"heat": 2}});
+            if !place.is_empty() {
+                let (parent, field) = place.rsplit_once('/').unwrap();
+                scene.pointer_mut(parent).unwrap()[field] = value;
+            }
+            parse_scene(&scene.to_string())
+        };
+        let good = read("", json!(0)).unwrap();
+        let coat = good.entities[0].material.as_ref().unwrap();
+        assert_eq!(coat.numbers["heat"].parts(), [2.0]);
+        assert_eq!(serde_json::to_value(coat).unwrap()["numbers"], json!({"heat": 2.0}));
+        let many: serde_json::Map<_, _> = (0..33).map(|it| (format!("n{it}"), json!(1))).collect();
+        let (own, all) = ("/entities/0/material", "/materials/lava/numbers");
+        for (place, value, code, path) in [
+            (format!("{own}/name"), json!("ice"), "unknown_material", "entities[0].material.name"),
+            (
+                format!("{own}/numbers/heat"),
+                json!([1, 2]),
+                "wrong_material_number",
+                "entities[0].material.numbers.heat",
+            ),
+            (
+                format!("{own}/numbers/cold"),
+                json!(1),
+                "wrong_material_number",
+                "entities[0].material.numbers.cold",
+            ),
+            (
+                format!("{all}/heat"),
+                json!(2_000_000),
+                "bad_material_number",
+                "materials.lava.numbers.heat",
+            ),
+            (
+                format!("{all}/9a"),
+                json!(1),
+                "bad_material_number_name",
+                "materials.lava.numbers.9a",
+            ),
+            (all.into(), json!(many), "too_many_material_numbers", "materials.lava.numbers"),
+            (
+                "/entities/0/water".into(),
+                json!({}),
+                "material_without_shape",
+                "entities[0].material",
+            ),
+        ] {
+            let found = read(&place, value).unwrap_err();
             assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
         }
     }

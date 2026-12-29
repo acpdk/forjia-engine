@@ -1,8 +1,8 @@
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedEffect, PlacedHair, PlacedHole, PlacedLabel,
-    PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite, PlacedWater,
-    RenderError,
+    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedCoat, PlacedEffect, PlacedHair, PlacedHole,
+    PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedPuppet, PlacedSmoke,
+    PlacedSprite, PlacedWater, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -50,11 +50,16 @@ pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Va
     json!({ "name": name, "chosen": names.get(entry), "entries": names })
 }
 
-/// An entity as the rules see it. One of cloth or hair also says how that is.
+/// An entity as the rules see it. One of cloth or hair also says how that is, and a puppet where its
+/// bones are.
 fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
     let mut entity = json!(world.bodies.get(id));
     if let (Some(fields), Some(soft)) = (entity.as_object_mut(), world.soft_thing(id)) {
         fields.insert("soft".into(), json!(soft.report()));
+    }
+    let bones = world.bones(id);
+    if let Some(fields) = entity.as_object_mut().filter(|_| !bones.is_empty()) {
+        fields.insert("bones".into(), json!(bones));
     }
     entity
 }
@@ -103,7 +108,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             frame.lamps.push(PlacedLamp { lamp, item });
         }
         if let Some(label) = body.label.clone() {
-            frame.labels.push(PlacedLabel { label, item });
+            frame.labels.push(PlacedLabel { label, item, layer: body.paint.layer });
         }
         if let Some(water) = body.water.clone() {
             frame.waters.push(PlacedWater { water, item });
@@ -117,7 +122,13 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
                 position: past.position.into(),
                 rotation: past.rotation.to_array(),
             });
-            frame.effects.push(PlacedEffect { emitter, item, seed: id, trail: trail.collect() });
+            frame.effects.push(PlacedEffect {
+                emitter,
+                item,
+                layer: body.paint.layer,
+                seed: id,
+                trail: trail.collect(),
+            });
         }
         let soft = world.soft_thing(name).map(|soft| {
             let worn = body.worn.as_ref();
@@ -140,9 +151,19 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         } else if let Some(piece) = body.piece {
             frame.pieces.push(PlacedPiece { piece, item });
         } else if let Some(sprite) = body.sprite.clone() {
-            frame.sprites.push(PlacedSprite { sprite, item });
+            let blocks_light = body.blocks_light;
+            frame.sprites.push(PlacedSprite { sprite, item, paint: body.paint, blocks_light });
+        } else if let Some(actor) = body.puppet.clone() {
+            let animation = body.animation.clone();
+            frame.puppets.push(PlacedPuppet { actor, animation, item, paint: body.paint });
         } else if let Some(map) = body.map.clone() {
-            frame.maps.push(PlacedMap { map, item });
+            frame.maps.push(PlacedMap {
+                map,
+                changes: body.changed_tiles.clone(),
+                item,
+                paint: body.paint,
+                blocks_light: body.blocks_light,
+            });
         } else if body.emitter.is_none()
             && body.lamp.is_none()
             && body.smoke.is_none()
@@ -150,14 +171,17 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             && !body.room
             && !has_hair
         {
-            frame.items.push(item);
+            match body.material.clone() {
+                Some(coat) => frame.coats.push(PlacedCoat { coat, item }),
+                None => frame.items.push(item),
+            }
         }
     }
     frame
 }
 
 /// The number of an entity by its name: FNV-1a.
-fn number_of(name: &str) -> u64 {
+pub(crate) fn number_of(name: &str) -> u64 {
     name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })

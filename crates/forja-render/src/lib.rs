@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod adapt;
 mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
@@ -10,11 +11,13 @@ mod ball_for_tests;
 mod broken;
 mod cloths;
 mod clusters;
+mod coats;
 mod contact;
 mod cull;
 mod detail;
 mod error;
 mod finish;
+mod flat_shadows;
 mod frame;
 mod grid;
 mod hairs;
@@ -36,12 +39,16 @@ mod mipmaps;
 mod mirrors;
 mod mistakes;
 mod models;
+mod order;
+mod outlines;
 mod painter;
+mod paints;
 mod palette;
 mod particles;
 mod past;
 #[cfg(not(target_arch = "wasm32"))]
 mod picture;
+mod puppets;
 mod pyramid;
 mod reflections;
 mod rounds;
@@ -52,6 +59,8 @@ mod sight;
 mod sky;
 mod slots;
 mod smoke;
+mod sprite_drawers;
+mod sprite_sheets;
 mod sprites;
 mod squeeze;
 #[cfg_attr(
@@ -63,6 +72,7 @@ mod steady;
 mod still;
 mod texts;
 mod things;
+mod tile_maps;
 #[cfg(not(target_arch = "wasm32"))]
 mod turns;
 mod view;
@@ -72,11 +82,12 @@ mod window;
 mod world;
 
 pub use art::{Art, Shapes, SheetArt};
+pub use coats::{MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
-    Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedEffect,
-    PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece,
-    PlacedSmoke, PlacedSprite, PlacedWater,
+    Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
+    PlacedEffect, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
+    PlacedPiece, PlacedPuppet, PlacedSmoke, PlacedSprite, PlacedWater,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;

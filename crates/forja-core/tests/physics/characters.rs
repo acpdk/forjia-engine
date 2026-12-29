@@ -406,6 +406,7 @@ fn without_gravity_a_character_goes_everywhere_and_along_walls() {
 fn a_character_walks_on_the_tiles_of_a_map() {
     let rows = ["..........", "......####", "...#######", "##########"];
     let map = TileMap {
+        platforms: String::new(),
         sheet: "rock".to_string(),
         legend: [("#".to_string(), "wall".to_string())].into(),
         rows: rows.map(str::to_string).to_vec(),
