@@ -697,6 +697,8 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
 - `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
   the way, such as the ground under the feet.
 - Physics look for what touches before they move things, so these answers can be one tick late.
+- `Game::step` runs before the physics of its tick, so it learns of a hit one tick later. Report hits in
+  `Game::after_physics`, which runs right after them, and their sound comes one tick sooner.
 - Nothing goes faster than 400 metres per second, and at 120 ticks per second only balls turn faster
   than 94 radians per second. Below 60 ticks per second collisions get worse.
 - `fast` stops a small dynamic thing at a thin wall. It does not help against a wall that comes fast,
