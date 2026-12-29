@@ -101,7 +101,10 @@ fn is_hidden(cluster: Cluster, rows: mat3x4f) -> bool {
     let last = vec2u(min(right_bottom, sight.size - 1)) / 2;
     // The level in which it takes 2 x 2 numbers at most.
     let wide = max(last.x - first.x, last.y - first.y);
-    let level = select(firstLeadingBit(wide * 2 - 1), 0, wide == 0);
+    let fitting = select(firstLeadingBit(wide * 2 - 1), 0, wide == 0);
+    // It always exists where this is computed. The SwiftShader of the Android emulator also reads the
+    // level of the clusters beside it that do not get here, and one that does not exist ends the emulator.
+    let level = min(fitting, textureNumLevels(depths) - 1);
     let a = first >> vec2u(level);
     let b = last >> vec2u(level);
     let farthest = max(

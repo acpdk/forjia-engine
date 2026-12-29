@@ -18,12 +18,19 @@ THERE = "/data/local/tmp/pictures"
 SECONDS = 300
 
 
+def last_log():
+    """What the device says, because a program that the system stops says nothing itself."""
+    command = ["adb", "logcat", "-d", "-t", "200"]
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=30).stdout
+    except subprocess.TimeoutExpired:
+        return "The device does not answer. An emulator may have ended: a shader can end its graphics driver."
+
+
 def adb(*command):
     done = subprocess.run(["adb", *command], capture_output=True, text=True, timeout=SECONDS)
     if done.returncode != 0:
-        # A program that the system stops says nothing itself.
-        log = subprocess.run(["adb", "logcat", "-d", "-t", "200"], capture_output=True, text=True, timeout=SECONDS)
-        sys.exit(f"adb {command[0]}: exit code {done.returncode}\n{done.stdout}{done.stderr}\n{log.stdout}")
+        sys.exit(f"adb {command[0]}: exit code {done.returncode}\n{done.stdout}{done.stderr}\n{last_log()}")
     return done.stdout
 
 
