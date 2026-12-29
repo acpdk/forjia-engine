@@ -51,6 +51,7 @@ mod picture;
 mod puppets;
 mod pyramid;
 mod reflections;
+mod ripples;
 mod rounds;
 mod screen;
 mod shade;
@@ -87,7 +88,7 @@ pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
     PlacedEffect, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
-    PlacedPiece, PlacedPuppet, PlacedSmoke, PlacedSprite, PlacedWater,
+    PlacedPiece, PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;
