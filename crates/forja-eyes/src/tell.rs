@@ -138,7 +138,8 @@ fn touching(
                     say(format!("is {gap:.2} m high and the others {middle:.2}"), Some(drop(gap - middle)));
                 }
             } else if is_rule && usual == Held::Stands && now == Held::Touches {
-                if let Some((text, gap)) = below.filter(|it| it.1 > TOUCH) {
+                let is_hung = it.over.is_some_and(|it| it.1.abs() < TOUCH);
+                if let Some((text, gap)) = below.filter(|it| it.1 > TOUCH && !is_hung) {
                     say(format!("does not rest on what is under it: it is {text}"), Some(drop(gap)));
                 }
             }
@@ -166,9 +167,11 @@ fn crossing(things: &[Thing], contacts: &[Contacts], breaks: &mut Vec<Break>) {
         let fewest = of_kind(one).min(of_kind(two)).max(1);
         let is_rule = pairs.len() >= 3 && pairs.len() * 2 >= fewest;
         for (a, b, depth) in pairs {
-            let is_odd = if is_rule { depth > usual * 1.5 + 0.02 } else { depth > 0.012 };
+            let is_odd = if is_rule { depth > usual * 3.0 + 0.04 } else { depth > 0.012 };
             if is_odd && !told.contains(&(b, a)) {
                 told.push((a, b));
+                let size = |it: usize| things[it].size.max_element();
+                let (a, b) = if size(a) > size(b) { (b, a) } else { (a, b) };
                 let more = if is_rule { format!(", and the others {usual:.2}") } else { String::new() };
                 breaks.push(Break { thing: a, why: format!("goes {depth:.2} m into {}{more}", things[b].id), mend: None });
             }

@@ -137,7 +137,8 @@ fn look(space: &Space, things: &[Thing], own: usize, thing: &Thing) -> Contacts 
     }
     let mut inside: Vec<(usize, usize)> = Vec::new();
     for (point, normal) in &points {
-        let start = *point - *normal * 0.002;
+        // Not on the very surface, where what is outside and inside is chance.
+        let start = *point - *normal * 0.002 + (thing.place - *point).normalize_or_zero() * 0.003;
         // In a thing, every way leads out of it. The shortest one is how deep the point is.
         let mut candidates: Vec<(usize, f32, u32)> = Vec::new();
         for side in SIDES {

@@ -106,7 +106,10 @@ fn things_of<S>(world: &World<S>, frame: &Frame, art: &Art) -> Vec<Thing> {
     let mut triangles = triangles_of(frame, &art.models);
     fn short(value: Value) -> Value {
         match value {
-            Value::Number(it) if it.is_f64() => json!((it.as_f64().unwrap_or_default() * 100.0).round() / 100.0),
+            Value::Number(it) if it.is_f64() => {
+                let round = (it.as_f64().unwrap_or_default() * 100.0).round() / 100.0;
+                if round.fract() == 0.0 { json!(round as i64) } else { json!(round) }
+            }
             Value::Array(list) => list.into_iter().map(short).collect(),
             Value::Object(fields) => fields.into_iter().map(|(key, it)| (key, short(it))).collect(),
             value => value,
@@ -119,7 +122,13 @@ fn things_of<S>(world: &World<S>, frame: &Frame, art: &Art) -> Vec<Thing> {
         value => value.to_string().replace('"', ""),
     };
     let thing = |(id, body): (&String, &Body)| {
-        let mut traits = vec![("shape", name(json!(body.shape))), ("color", name(json!(body.color)))];
+        let mut traits = Vec::new();
+        if body.model.is_none() {
+            traits.push(("shape", name(json!(body.shape))));
+        }
+        if body.model.is_none() || body.color != [1.0; 3] {
+            traits.push(("color", name(json!(body.color))));
+        }
         let mut add = |key: &'static str, value: Option<Value>| traits.extend(value.map(|it| (key, name(it))));
         add("model", body.model.as_ref().map(|it| json!(it)));
         add("animation", body.animation.as_ref().map(|it| json!(it.name)));
