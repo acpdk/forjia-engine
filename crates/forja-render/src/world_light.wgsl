@@ -82,6 +82,14 @@ fn light_up(@builtin(global_invocation_id) id: vec3u) {
     );
 }
 
+// The light from all sides that this box and the larger ones know, so that a change in a smaller one
+// does not reach them.
+fn arrived(place: vec3f, normal: vec3f, level: i32) -> vec3f {
+    let around = arriving_from(level, place, normal);
+    let sky = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
+    return around.rgb + sky * (1 - around.a);
+}
+
 // Adds the light that the probes found, once.
 @compute @workgroup_size(4, 4, 4)
 fn bounce(@builtin(global_invocation_id) id: vec3u) {
@@ -92,8 +100,8 @@ fn bounce(@builtin(global_invocation_id) id: vec3u) {
     let color = skin_at(surface.thing, surface.place).color;
     let index = cell_index(cell, level);
     let before = lit[index];
-    let front = color * light_around(surface.place, surface.normal);
-    let back = color * light_around(surface.place, -surface.normal);
+    let front = color * arrived(surface.place, surface.normal, level);
+    let back = color * arrived(surface.place, -surface.normal, level);
     lit[index].front = pack_light(unpack_light(before.front) + front);
     lit[index].back = pack_light(unpack_light(before.back) + back);
 }
