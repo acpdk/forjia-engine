@@ -9,7 +9,7 @@ use kira::sound::static_sound::StaticSoundData;
 use serde::{Deserialize, Serialize};
 
 use crate::loops::PlacedLoop;
-use crate::{Mixer, SoundBank, Voices, Volumes};
+use crate::{Mixer, RoomBox, SoundBank, Voices, Volumes};
 
 const BYTES_PER_FRAME: usize = 8;
 
@@ -36,6 +36,12 @@ enum Order<'a> {
         camera: Camera,
         seconds: f32,
     },
+    Rooms {
+        #[serde(borrow)]
+        rooms: Vec<RoomBox<'a>>,
+        #[serde(with = "PlainCamera")]
+        camera: Camera,
+    },
 }
 
 /// [`Camera`] is written for JSON, in a way that needs the names of its fields to be read.
@@ -59,6 +65,7 @@ enum PlainProjection {
 #[derive(Default, Deserialize, Serialize)]
 struct Report {
     loops_heard: BTreeMap<String, u64>,
+    echoes_heard: BTreeMap<String, u64>,
     most_loop_voices: usize,
     dropped: u64,
     limited_db: f32,
@@ -75,13 +82,14 @@ pub struct FarMixer {
 impl FarMixer {
     /// The game's side of the mix, and what the station needs to begin.
     pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Orders) {
-        let SoundBank { cues, loops, music, recordings, list } = bank;
+        let SoundBank { cues, loops, music, recordings, list, echoes } = bank;
         let mixer = Self {
             orders: Vec::new(),
             has_loops: !loops.is_empty(),
             played: cues.keys().map(|kind| (kind.clone(), 0)).collect(),
             report: Report {
                 loops_heard: loops.keys().map(|name| (name.clone(), 0)).collect(),
+                echoes_heard: echoes.keys().map(|name| (name.clone(), 0)).collect(),
                 ..Report::default()
             },
         };
@@ -120,6 +128,19 @@ impl FarMixer {
         }
     }
 
+    /// As [`Mixer::hear_rooms`].
+    pub fn hear_rooms<'a>(
+        &mut self,
+        rooms: impl IntoIterator<Item = RoomBox<'a>>,
+        camera: &Camera,
+    ) {
+        let echoes = &self.report.echoes_heard;
+        if !echoes.is_empty() {
+            let rooms = rooms.into_iter().filter(|room| echoes.contains_key(room.name)).collect();
+            self.orders.extend(written(&Order::Rooms { rooms, camera: camera.clone() }));
+        }
+    }
+
     /// Everything to tell the station since the last time, or nothing.
     pub fn take_orders(&mut self) -> Option<Vec<u8>> {
         Some(std::mem::take(&mut self.orders)).filter(|orders| !orders.is_empty())
@@ -140,6 +161,11 @@ impl FarMixer {
     /// As [`Mixer::loops_heard`], until the last report.
     pub fn loops_heard(&self) -> &BTreeMap<String, u64> {
         &self.report.loops_heard
+    }
+
+    /// As [`Mixer::echoes_heard`], until the last report.
+    pub fn echoes_heard(&self) -> &BTreeMap<String, u64> {
+        &self.report.echoes_heard
     }
 
     /// As [`Mixer::most_loop_voices`], until the last report.
@@ -192,6 +218,7 @@ impl Station {
             (Order::Loops { loops, camera, seconds }, Some((mixer, _))) => {
                 mixer.loops.set(&loops, &camera, seconds);
             }
+            (Order::Rooms { rooms, camera }, Some((mixer, _))) => mixer.hear_rooms(rooms, &camera),
             (_, None) => {}
         }
     }
@@ -209,6 +236,7 @@ impl Station {
         let (mixer, _) = self.playing.as_ref()?;
         Some(written(&Report {
             loops_heard: mixer.loops_heard().clone(),
+            echoes_heard: mixer.echoes_heard().clone(),
             most_loop_voices: mixer.most_loop_voices(),
             dropped: mixer.dropped(),
             limited_db: mixer.limited_db(),
