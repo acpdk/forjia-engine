@@ -917,6 +917,23 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   takes to be heard, and `late_mixes` is `null` in those that do not count cuts.
 - When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
 
+### Echo of a room
+
+An entity with `"room": true` can have an echo, which `sounds.json` gives by its id:
+
+```json
+"echoes": {"hall": {"walls": "stone"}, "bedroom": {"walls": "wood", "volume_db": -6}}
+```
+
+- `walls` is `tile`, `stone`, `wood` or `cloth`, from the longest echo to the shortest. How long it lasts and
+  when it comes back follow from the size of the box: nothing has to be computed before.
+- It is heard while the player hears from inside the box: the camera, or what it looks at when far things
+  do not look smaller. In the smallest one, when a room is inside another. A camera above a room hears none.
+- Events and loops have it, and the music does not. The sound itself is neither changed nor delayed.
+- `listen` says in `echoes_heard_ticks` for how long each was heard. A game without `echoes` sounds as
+  before, to the last bit.
+- All sounds share the echo of the place where the player hears, wherever they come from.
+
 The sounds of the example were made by a program for this repository and have its license.
 
 ## Fast builds and final builds

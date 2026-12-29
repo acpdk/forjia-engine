@@ -79,8 +79,8 @@ pub use smoke::Smoke;
 pub use soft::{MAX_SOFT, Wind, Worn};
 pub use sound_loop::SoundLoop;
 pub use sounds::{
-    Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, SILENCE_DB,
-    SOUND_FIX, SOUND_RATE, SoundCue, Sounds,
+    Fade, LoopCue, LoopLayer, MAX_CUES, MAX_LAYERS, MAX_VARIANTS, MAX_VOLUME_DB, Music, RoomEcho,
+    SILENCE_DB, SOUND_FIX, SOUND_RATE, SoundCue, Sounds, Walls,
 };
 pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,

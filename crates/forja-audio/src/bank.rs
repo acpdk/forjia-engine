@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
-use forja_schema::{Diagnostic, Fade, SOUND_FIX, SOUND_RATE, Sounds};
+use forja_schema::{Diagnostic, Fade, RoomEcho, SOUND_FIX, SOUND_RATE, Sounds};
 use kira::sound::static_sound::StaticSoundData;
 
 /// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
@@ -18,6 +18,7 @@ pub struct SoundBank {
     /// Each file once, and the list that says what it is for.
     pub(crate) recordings: BTreeMap<String, StaticSoundData>,
     pub(crate) list: Option<Sounds>,
+    pub(crate) echoes: BTreeMap<String, RoomEcho>,
 }
 
 /// What is heard when an event happens.
@@ -82,7 +83,8 @@ impl SoundBank {
             let data = load("music.file", &music.file)?;
             Some(data.volume(music.volume_db).loop_region(..))
         });
-        Self { cues, loops, music, ..Self::default() }
+        let echoes = sounds.echoes.clone();
+        Self { cues, loops, music, echoes, ..Self::default() }
     }
 }
 
