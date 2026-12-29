@@ -7,6 +7,8 @@ struct Lit {
     back: u32,
 }
 @group(1) @binding(3) var<storage, read_write> lit: array<Lit>;
+// The box to light.
+@group(1) @binding(5) var<uniform> box: vec4u;
 
 // Cells from a surface to where its rays begin, so that they do not meet it.
 const RAISED = 1.6;
@@ -68,8 +70,8 @@ fn has_surface(cell: vec3i, level: i32) -> bool {
 
 @compute @workgroup_size(4, 4, 4)
 fn light_up(@builtin(global_invocation_id) id: vec3u) {
-    let level = i32(id.z) / WORLD_CELLS.z;
-    let cell = vec3i(vec2i(id.xy), i32(id.z) % WORLD_CELLS.z);
+    let level = i32(box.x);
+    let cell = vec3i(id);
     if !has_surface(cell, level) { return; }
     let surface = surface_in(cell, level);
     let skin = skin_at(surface.thing, surface.place);
@@ -83,8 +85,8 @@ fn light_up(@builtin(global_invocation_id) id: vec3u) {
 // Adds the light that the probes found, once.
 @compute @workgroup_size(4, 4, 4)
 fn bounce(@builtin(global_invocation_id) id: vec3u) {
-    let level = i32(id.z) / WORLD_CELLS.z;
-    let cell = vec3i(vec2i(id.xy), i32(id.z) % WORLD_CELLS.z);
+    let level = i32(box.x);
+    let cell = vec3i(id);
     if !has_surface(cell, level) { return; }
     let surface = surface_in(cell, level);
     let color = skin_at(surface.thing, surface.place).color;

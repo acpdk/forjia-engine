@@ -26,9 +26,9 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input\|bindings\|sounds` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
+| `schema scene\|input\|bindings\|sounds\|promises` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
 | `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
-| `run SCENE --inputs FILE [--expect won\|lost\|playing] [--entity ID]` | How the game ended, its events and state |
+| `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--entity ID]` | How the game ended, its events and state, and whether it [kept its promises](#promises-of-a-game) in every tick |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
@@ -62,6 +62,9 @@ chooses them once for everybody. With 720 ticks, pictures move evenly on screens
 and the `longest`. A game that feels smooth has them all near the middle one:
 
 - `pictures.between_ms`: from one picture to the next. `per_second` is how many there were.
+- `pictures.change_ms`: how much longer or shorter each picture stayed than the one before it. `uneven` counts
+  those of more than 4 ms, or of half a picture on a screen of more than 120. Players feel a game as slow as its
+  longest pictures when this is high, though none is late.
 - `pictures.late`: stutters, which are pictures that came 1.5 times later than they should after the one
   before: more than 25 ms at 60 per second. `worst` has
   the tick of the longest 5: use `capture` there to see what was in the picture.
@@ -276,7 +279,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   the sky does not enter a house. It works in any level, open or closed, and needs no `room`; where there
   is one, the room counts. Models with bones receive this light but do not change it. It is for
   computers with a capable graphics card, and has not been measured on one yet: `measure` says what
-  it takes. When something that it reaches moves, all of it is computed again.
+  it takes. When something changes, the light goes to the new one little by little, in about a third of
+  a second at any rate of pictures, so that no picture waits for all of it.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
@@ -566,6 +570,33 @@ An entity may carry what only the rules understand, such as its health. The engi
 - Limits: 64 for each entity, texts of 256 letters, and numbers up to 2^53 - 1. They
   are those of a scene: the rules may go beyond them.
 
+## Promises of a game
+
+A game may end well after it broke its own rules, such as a health that went below zero for one tick.
+`run --promises FILE` checks what must always be true, before the first tick and after each one:
+
+```json
+{"format": 1, "promises": {
+  "health_in_range": {"tag": "enemy", "value": "values.health", "at_least": 0, "at_most": 3},
+  "coins_come_from_collecting": {"value": "coins", "changes": "only_up", "changes_with": "coin_collected"},
+  "player_never_jumps_far": {"entity": "player", "value": "position.0", "most_change": 0.034}}}
+```
+
+- `value` is a place in what `run` shows, with dots: of the entity, of each entity with the `tag`, or of
+  `state` when there is neither. `position.1` is the height.
+- A promise keeps every condition it has: `at_least`, `at_most`, `one_of`, `changes` (`never`, `only_up` or
+  `only_down`), `most_change` in one tick, and `changes_with`, the kind of event without which it stays as
+  it is. `schema promises` explains them, and [the example](games/minimal/promises.json) uses them.
+- A broken promise makes `run` exit with 1, whatever `--expect` says. The game is still played to its end,
+  and `data.promises` has for each one how many values were `checked`, how many were `broken`, and the
+  `first` of those: its tick, for `capture`, its entity, and the value before and after.
+- An entity that is not there is not checked. A promise that never found its value gives a warning, because
+  it is probably misspelt.
+- In a new level the entities are others, so nothing is compared with those of the level before. The state
+  goes on.
+- Write the promises from what the game should do, not from what the rules do, and before the rules when
+  possible.
+
 ## Levels
 
 Each level is a scene. A scene names the ones that the rules can go to from it, which are files beside it:
@@ -836,7 +867,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 
 | Path | What |
 |---|---|
-| `crates/forja-schema` | Scene, input, bindings and sounds formats, limits and diagnostics |
+| `crates/forja-schema` | Scene, input, bindings, sounds and promises formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
 | `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |

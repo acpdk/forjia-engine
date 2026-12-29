@@ -3,16 +3,17 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use forja_core::{Game, MAX_TICKS_PER_SECOND, Status, controls_of, first_difference};
 use forja_render::Art;
-use forja_schema::{Bindings, InputLog, Scene, Sounds, TouchMark};
+use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
 use crate::envelope::Envelope;
-use crate::files::{read_bindings, read_inputs, read_sounds};
+use crate::files::{read_bindings, read_inputs, read_promises, read_sounds};
 use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
-use crate::report::{describe, status_name, with_warnings};
+use crate::promises::Watch;
+use crate::report::{describe, status_name, unwritable_state, with_warnings};
 use crate::save::{SaveOptions, SavedGame};
 
 #[cfg(target_arch = "wasm32")]
@@ -62,6 +63,9 @@ enum Command {
         /// Exit with 1 unless the game ends like this
         #[arg(long)]
         expect: Option<Ending>,
+        /// Exit with 1 when the game breaks something that this file promises, in any tick
+        #[arg(long)]
+        promises: Option<String>,
         /// Show this entity in the answer; may be repeated
         #[arg(long)]
         entity: Vec<String>,
@@ -152,6 +156,7 @@ enum Format {
     Input,
     Bindings,
     Sounds,
+    Promises,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -176,7 +181,9 @@ impl Cli {
             Command::Check { scene, inputs, bindings, sounds } => {
                 check(game, &scene, inputs.as_deref(), bindings.as_deref(), sounds.as_deref())
             }
-            Command::Run { files, expect, entity } => play(game, &files, expect, &entity),
+            Command::Run { files, expect, promises, entity } => {
+                play(game, &files, expect, promises.as_deref(), &entity)
+            }
             Command::Verify { files } => verify(game, &files),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Capture { files, tick, out, width, height, bindings } => {
@@ -241,6 +248,7 @@ fn schema<G: Game>(format: Format) -> Envelope {
         Format::Input => schemars::schema_for!(InputLog),
         Format::Bindings => schemars::schema_for!(Bindings),
         Format::Sounds => schemars::schema_for!(Sounds),
+        Format::Promises => schemars::schema_for!(Promises),
     };
     let controls = controls_of::<G>();
     let data = json!({
@@ -299,6 +307,7 @@ fn play<G: Game>(
     game: &G,
     files: &Files,
     expect: Option<Ending>,
+    promises: Option<&str>,
     shown: &[String],
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
@@ -310,18 +319,36 @@ fn play<G: Game>(
     if let Some(id) = shown.iter().find(|id| !is_known(id)) {
         return Err(Envelope::bad_input(format!("the scene has no entity `{id}`"), Value::Null));
     }
-    replay.run_until(u64::MAX);
+    let promises = promises.map(read_promises).transpose()?;
+    let mut watch = promises.as_ref().map(Watch::new);
+    if let Some(watch) = &mut watch {
+        let mut goes_on = true;
+        while goes_on {
+            watch.look(replay.world()).map_err(|error| unwritable_state(&error))?;
+            goes_on = replay.step();
+        }
+    } else {
+        replay.run_until(u64::MAX);
+    }
     let status = replay.status();
-    let data = describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
+    let mut data =
+        describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
+    if let (Some(watch), Some(fields)) = (&watch, data.as_object_mut()) {
+        fields.insert("promises".into(), watch.describe());
+    }
     let summary = format!("{} after {} ticks", status_name(status), replay.world().ticks_played());
-    let envelope = match expect.map(Status::from) {
-        Some(expected) if expected != status => {
+    let broken = watch.as_ref().and_then(Watch::first_broken);
+    let envelope = match (expect.map(Status::from), broken) {
+        (_, Some((tick, broken))) => Envelope::check_failed(format!("{summary}; {broken}"), data)
+            .with_next(format!("Use `capture` with `--tick {tick}` to see it.")),
+        (Some(expected), None) if expected != status => {
             Envelope::check_failed(format!("{summary}; expected {}", status_name(expected)), data)
                 .with_next("Use `capture` at the tick of the last event to see what happened.")
         }
         _ => Envelope::success(summary, data),
     };
-    Ok(with_warnings(envelope, replay.world()))
+    let unused = watch.iter().flat_map(Watch::never_checked);
+    Ok(with_warnings(unused.fold(envelope, Envelope::with_warning), replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {

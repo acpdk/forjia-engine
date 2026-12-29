@@ -447,6 +447,11 @@ impl Views {
         }
     }
 
+    /// What takes the place of the light around the camera when there is none.
+    pub(crate) fn no_world(&self) -> &Around {
+        &self.no_world
+    }
+
     /// Where the shadows are drawn, the maps two by two.
     pub(crate) fn shadows(&self, device: &wgpu::Device) -> &wgpu::TextureView {
         let side = SIDE.saturating_mul(2);
@@ -785,7 +790,7 @@ fn no_world(device: &wgpu::Device) -> Around {
     (levels, create_step(device, LIGHT, (1, 1)))
 }
 
-fn create_map(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::TextureView {
+pub(crate) fn create_map(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shadows"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },

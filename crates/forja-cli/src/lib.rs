@@ -34,6 +34,7 @@ mod page_capture;
 mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod pretend;
+mod promises;
 mod report;
 #[cfg(not(target_arch = "wasm32"))]
 mod resolution;
