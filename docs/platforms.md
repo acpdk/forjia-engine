@@ -13,7 +13,8 @@ card. These rules decide what `forja-render` may use. Every change to it follows
   height when the device does not reach 60 pictures per second, but not in a browser ([debt](debt.md) E34).
 - **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
   needs a small tolerance. `scripts/check_pictures.py` makes it with five scenes, from pixel art to
-  realistic, between Linux, Windows, macOS, an emulated Android and Chrome, with the drivers of CI (E2).
+  realistic, between Linux, Windows, macOS, an emulated Android, a simulated iPhone and Chrome,
+  with the drivers of CI (E2).
 - **Not promised**: which of two surfaces is seen when they are almost in the same place, such as a
   label 0.02 millimetres over its bottle. Each graphics card chooses other pixels (E160).
 
@@ -63,7 +64,7 @@ Windows x86-64 and macOS ARM64 run on `main` after each merge, not on pull reque
 | Windows ARM64 | DirectX 12 or Vulkan | Code checked |
 | macOS x86-64 | Metal | Code checked |
 | Android ARM64, from Android 9 | Vulkan with the default limits of WebGPU, which leaves out some older phones | Code checked; the example is packaged and played on an emulated phone with an x86-64 processor |
-| iOS ARM64, from iOS 15 | Metal | The example is packaged for real phones, and played on a simulated iPhone |
+| iOS ARM64, from iOS 15 | Metal | The example is packaged for real phones, and played on a simulated iPhone, which also draws the scenes of the comparison |
 | Browsers with WebGPU | WebGPU | The examples give the same answer as on Linux, and the minimal one is played in Chrome with keys, a finger and sound, with a software driver |
 | Consoles | One for each console | Nothing |
 

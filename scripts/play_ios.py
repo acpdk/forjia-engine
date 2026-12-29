@@ -51,6 +51,11 @@ def simctl(*command, **options):
     return run("xcrun", "simctl", *command, **options)
 
 
+def home_of(phone):
+    """A folder of the Mac that the programs of the phone write in."""
+    return Path(simctl("getenv", phone, "SIMULATOR_SHARED_RESOURCES_DIRECTORY", text=True).strip(), "tmp")
+
+
 def numbers(version):
     """Of a version such as `18-5`."""
     return [int(part) for part in version.split("-")]
@@ -201,7 +206,7 @@ def play(phone, package, folder):
     """What went wrong, or nothing."""
     # What the game writes goes to a file of the phone: `simctl launch --console` ends with nothing
     # written when the game does.
-    home = Path(simctl("getenv", phone, "SIMULATOR_SHARED_RESOURCES_DIRECTORY", text=True).strip(), "tmp")
+    home = home_of(phone)
     answer, errors = home / "answer.json", home / "errors.txt"
     for old in (answer, errors):
         old.unlink(missing_ok=True)

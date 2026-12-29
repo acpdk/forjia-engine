@@ -43,20 +43,26 @@ def build_program(game, target):
     library = Path(resources.strip(), "lib/darwin", CLANG_LIBRARIES[target])
     if SDKS[target] == "iphoneos":
         return built_program(game, target, [library], environment)
-    with tempfile.TemporaryDirectory() as folder:
-        return built_program(game, target, [library], environment, for_simulator(Path(folder)))
+    return built_program(game, target, [library], environment, for_simulator())
 
 
-def for_simulator(folder):
+def for_simulator():
     """wgpu 31.0.1 asks a simulated iPhone for something that ends the program (E93), so there it is
     built from a copy that does not, with its own list of versions."""
-    graphics = folder / "wgpu-hal"
-    shutil.copytree(source_of("wgpu-hal"), graphics)
-    adapter = graphics / "src/metal/adapter.rs"
-    code = adapter.read_text()
-    if code.count(PROBE_ALLOWED) != 1:
-        sys.exit("wgpu-hal changed: if it no longer needs `for_simulator`, remove it, and E93")
-    adapter.write_text(code.replace(PROBE_ALLOWED, PROBE_ALLOWED + ' && !cfg!(target_abi = "sim")'))
+    source = source_of("wgpu-hal")
+    folder = ROOT / "target/for-simulator"
+    graphics = folder / source.name
+    # The next game uses the same copy, so that Cargo does not compile it again.
+    if not graphics.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder) as unfinished:
+            copy = shutil.copytree(source, Path(unfinished, source.name))
+            adapter = copy / "src/metal/adapter.rs"
+            code = adapter.read_text()
+            if code.count(PROBE_ALLOWED) != 1:
+                sys.exit("wgpu-hal changed: if it no longer needs `for_simulator`, remove it, and E93")
+            adapter.write_text(code.replace(PROBE_ALLOWED, PROBE_ALLOWED + ' && !cfg!(target_abi = "sim")'))
+            copy.rename(graphics)
     shutil.copy(ROOT / "Cargo.lock", folder)
     settings = {"patch.crates-io.wgpu-hal.path": graphics, "resolver.lockfile-path": folder / "Cargo.lock"}
     return [part for name, value in settings.items() for part in ("--config", f'{name}="{value}"')]
