@@ -77,6 +77,36 @@ fn check_copies() {
     eprintln!("arena hash {:#x}", hash(&collector::Collector(0), ARENA));
 }
 
+/// Plays written by hand that reach the faults that no way found, so they can be found.
+fn by_hand() {
+    fn fires<G: Game>(game: &G, files: [&str; 3], spans: &str) -> Option<(u64, String)> {
+        let scene = parse_scene(files[0]).unwrap();
+        let promises = parse_promises(files[2]).unwrap();
+        let text = format!(r#"{{"format":1,"ticks":1200,"spans":[{spans}]}}"#);
+        let log = parse_input_log(&text, &controls_of::<G>()).unwrap();
+        play(&Setup { game, scene: &scene, promises: &promises }, &log, false).broken
+    }
+    let hold = |from: u64, ticks: u64, what: &str| format!(r#"{{"from":{from},"to":{},{what}}}"#, from + ticks);
+    let press = |name: &str| format!(r#""actions":["{name}"]"#);
+    let walk = |x: i32| format!(r#""axes":{{"x":{x}}}"#);
+    // The guard may be in the way, so each play waits a different time.
+    let first = |spans: &dyn Fn(u64) -> Vec<String>, fault: u8| {
+        (0..300).step_by(10).find_map(|wait| fires(&collector::Collector(fault), ARENA, &spans(wait).join(",")))
+    };
+    println!("arena 4: {:?}", first(&|w| vec![hold(w, 120, &press("up")), hold(w + 120, 240, &press("right")),
+        hold(w + 360, 120, &press("down")), hold(w + 480, 200, &press("left"))], 4));
+    println!("arena 6: {:?}", first(&|w| vec![hold(w, 240, &walk(1)), hold(w + 180, 60, &press("left")), hold(w + 180, 60, &press("right"))], 6));
+    println!("arena 8: {:?}", first(&|w| vec![hold(w, 20, &press("left")), hold(w + 20, 262, &press("up")), hold(w + 282, 305, &press("right")),
+        hold(w + 587, 420.min(1200 - w - 587), &press("left")), hold(w + 587, 420.min(1200 - w - 587), &press("down"))], 8));
+    for stop in (500..640).step_by(5) {
+        let spans = [hold(0, 90, &walk(1)), hold(30, 1, &press("jump")), hold(340, stop - 340, &walk(1)), hold(stop, 500, &press("jump"))];
+        if let Some(found) = fires(&climber::Climber(6), FLAT, &spans.join(",")) {
+            println!("flat 6: {found:?}");
+            break;
+        }
+    }
+}
+
 fn speed<G: Game>(game: &G, name: &str, files: [&str; 3]) {
     let scene = parse_scene(files[0]).unwrap();
     let good = parse_input_log(files[1], &controls_of::<G>()).unwrap();
@@ -111,11 +141,15 @@ fn main() {
         speed(&climber::Climber(0), "full", FULL);
         return;
     }
+    if args.get(3).is_some_and(|it| it == "hand") {
+        return by_hand();
+    }
+    let is_hard = args.get(3).is_some_and(|it| it == "hard");
     let mut jobs: Vec<Box<dyn Fn() -> String + Send + Sync>> = Vec::new();
     for seed in 0..seeds {
-        for way in 0..WAYS.len() {
+        for way in if is_hard { 1..4 } else { 0..WAYS.len() } {
             let faults = |all: &[(u8, &str, &str)]| -> Vec<u8> {
-                if is_clean { vec![0] } else { all.iter().map(|it| it.0).collect() }
+                if is_clean { vec![0] } else if is_hard { all.iter().filter(|it| if all.len() == 8 { [4, 6, 8].contains(&it.0) } else { it.0 >= 5 }).map(|it| it.0).collect() } else { all.iter().map(|it| it.0).collect() }
             };
             for fault in faults(collector::FAULTS).into_iter().filter(|_| args.get(4).is_none()) {
                 jobs.push(Box::new(move || one(&collector::Collector(fault), &collector::Collector(0), "arena", ARENA, fault, way, seed, most)));
