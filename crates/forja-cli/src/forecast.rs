@@ -277,4 +277,139 @@ mod tests {
             assert!(knows[0] <= waits[0] + 1.0 && knows[1] >= waits[1], "{name}");
         }
     }
+
+    /// A picture that was really drawn: its time at the whole size, and the part of it at 0.5 and 0.75.
+    struct Shot {
+        full: f64,
+        small: [f64; 2],
+    }
+
+    impl Shot {
+        fn time(&self, share: f32) -> f64 {
+            let (x, [half, most]) = (f64::from(share * share), self.small);
+            self.full
+                * if x < 0.5625 {
+                    half + (most - half) * (x - 0.25) / 0.3125
+                } else {
+                    most + (1.0 - most) * (x - 0.5625) / 0.4375
+                }
+        }
+    }
+
+    /// The times that `trace` of the branch claude/project-thread-8hqdbg wrote, read as its `contest` does.
+    fn shots_of(path: &std::path::Path) -> Vec<Shot> {
+        let read = |path: &std::path::Path| -> Vec<Vec<f64>> {
+            let text = std::fs::read_to_string(path).unwrap();
+            text.lines()
+                .map(|it| it.split(',').filter_map(|it| it.parse().ok()).collect())
+                .collect()
+        };
+        let name = path.to_str().unwrap().replace(".txt", "-ratio.txt");
+        let ratios = read(name.as_ref());
+        let shot = |row: Vec<f64>| {
+            let next = ratios.partition_point(|it| it[0] < row[0]);
+            let from = next.saturating_sub(2).min(ratios.len() - 5);
+            let part = |column: usize| {
+                middle_of(
+                    &ratios[from..from + 5].iter().map(|it| it[column] / it[4]).collect::<Vec<_>>(),
+                )
+            };
+            let half = part(6).clamp(0.25, 1.0);
+            Shot { full: row[4], small: [half, part(5).clamp(half, 1.0)] }
+        };
+        read(path).into_iter().map(shot).collect()
+    }
+
+    type Choose<'a> = &'a mut dyn FnMut(Option<Duration>, f64) -> f32;
+
+    /// Avoidable late pictures and pictures over 1.5 budgets in percent, middle share, changes in 1,000.
+    fn replay(shots: &[Shot], budget: f64, share: Choose<'_>) -> [f64; 4] {
+        let (mut sums, mut before, mut time) = ([0.0; 4], 1.0, None);
+        for (index, shot) in shots.iter().enumerate() {
+            let now = share(time, shot.full);
+            let took = shot.time(now);
+            time = Some(Duration::from_secs_f64(took / budget * BUDGET.as_secs_f64()));
+            if index >= 30 {
+                let is_avoidable = shot.time(LEAST) <= budget;
+                sums[0] += f64::from(u8::from(took > budget && is_avoidable)) * 100.0;
+                sums[1] += f64::from(u8::from(took > budget * 1.5)) * 100.0;
+                sums[2] += f64::from(now);
+                sums[3] += f64::from(u8::from(now != before)) * 1000.0;
+            }
+            before = now;
+        }
+        sums.map(|it| it / (shots.len() - 30) as f64)
+    }
+
+    /// FORJA_TIMES=FOLDER cargo test -p forja-cli --lib real_pictures -- --ignored --nocapture
+    #[test]
+    #[ignore = "it needs the times that another branch measured"]
+    fn on_real_pictures_against_the_last_four() {
+        use crate::resolution_last::Resolution as LastFour;
+        let folder = std::path::PathBuf::from(std::env::var("FORJA_TIMES").unwrap());
+        for kind in ["lava-test-2", "lava-test-c", "swift-test-c"] {
+            let mut files: Vec<_> =
+                std::fs::read_dir(&folder).unwrap().map(|it| it.unwrap().path()).collect();
+            files.retain(|it| {
+                let name = it.file_name().unwrap().to_str().unwrap();
+                name.starts_with(kind) && !name.contains("ratio")
+            });
+            let plays: Vec<_> = files.iter().map(|it| shots_of(it)).collect();
+            let usual = middle_of(&plays.iter().flatten().map(|it| it.full).collect::<Vec<_>>());
+            for budget in [1.25, 1.6, 2.2] {
+                eprintln!(
+                    "{kind} x{} budget {budget}: avoidable late %, very late %, share, changes in 1000",
+                    plays.len()
+                );
+                for way in [
+                    "main",
+                    "last four",
+                    "last four, 7 % less time",
+                    "last four, 14 % less time",
+                    "forecast",
+                    "forecast, work less a third",
+                    "forecast, exact work",
+                ] {
+                    let mut sum = [0.0; 4];
+                    for shots in &plays {
+                        let (mut old, mut four, mut it) =
+                            (Resolution::default(), LastFour::default(), Forecast::default());
+                        let mut choose = |time: Option<Duration>, full: f64| {
+                            if let Some(time) = time {
+                                match way {
+                                    "main" => old.note(time, BUDGET, 1.0),
+                                    "last four" => four.note(time, BUDGET, 1.0),
+                                    // As sharp as the forecast, or less.
+                                    "last four, 7 % less time" => {
+                                        four.note(time, BUDGET.mul_f64(0.93), 1.0);
+                                    }
+                                    "last four, 14 % less time" => {
+                                        four.note(time, BUDGET.mul_f64(0.86), 1.0);
+                                    }
+                                    _ => it.note(time, BUDGET),
+                                }
+                            }
+                            match way {
+                                "main" => return old.share(1.0),
+                                "last four"
+                                | "last four, 7 % less time"
+                                | "last four, 14 % less time" => {
+                                    return four.share(1.0);
+                                }
+                                "forecast, exact work" => it.about_to_draw(full),
+                                "forecast, work less a third" => {
+                                    it.about_to_draw(usual + (full - usual) * 0.67);
+                                }
+                                _ => {}
+                            }
+                            it.share()
+                        };
+                        let one = replay(shots, usual * budget, &mut choose);
+                        sum = std::array::from_fn(|at| sum[at] + one[at] / plays.len() as f64);
+                    }
+                    eprintln!("  {way:30} {sum:.2?}");
+                }
+            }
+        }
+    }
 }

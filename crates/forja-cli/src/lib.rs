@@ -37,6 +37,8 @@ mod play;
 mod report;
 #[cfg(not(target_arch = "wasm32"))]
 mod resolution;
+#[cfg(test)]
+mod resolution_last;
 mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
