@@ -14,7 +14,10 @@ pub(crate) const MAX_LIGHT: f32 = 100.0;
 pub struct Sun {
     /// The direction towards the sun, of any length: `[0, 1, 0]` is straight above.
     pub direction: [f32; 3],
-    /// Light on a surface that looks at the sun. Above 1 it needs `look` not to be cut.
+    /// Light on a surface that looks at the sun. Above 1 it needs `look` not to be cut. The real one
+    /// is `[1, 0.89, 0.75]` when high, `[1, 0.73, 0.5]` low in the sky and `[1, 0.58, 0.26]` at its
+    /// end, times how strong it is: 5 to 10 times the light of the sky. The sky is
+    /// `[0.41, 0.54, 1]` when clear and `[0.77, 0.8, 1]` with clouds.
     #[schemars(inner(range(min = 0, max = MAX_LIGHT)))]
     pub color: [f32; 3],
     /// Light on every surface, also in the shadow.

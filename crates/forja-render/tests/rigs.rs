@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use common::{Glb, arm, face};
 use forja_assets::Model;
 use forja_render::{Art, Frame, Image, Item, PlacedModel, RenderError, Renderer};
-use forja_schema::{Camera, Look, ModelAnimation, Projection, Shape, Sun};
+use forja_schema::{Camera, Colors, Look, ModelAnimation, Projection, Shape, Sun};
 use serde_json::json;
 
 const SIDE: u32 = 100;
@@ -289,7 +289,8 @@ fn in_a_drawing_a_figure_has_a_bright_edge_where_it_turns_away() {
         placed.item.rotation = rotation;
         let mut frame = frame(vec![placed], 0);
         frame.sun = Sun { color: [0.0; 3], ambient: [0.3; 3], ..Sun::default() };
-        frame.look = Some(Look { drawn, contact_shade: false, ..Look::default() });
+        let colors = Some(Colors::Vivid);
+        frame.look = Some(Look { drawn, colors, contact_shade: false, ..Look::default() });
         pixel(&renderer.render(&frame, SIDE, SIDE).unwrap(), 50, 49)[1]
     };
     let facing = [0.0, 0.0, 0.0, 1.0];

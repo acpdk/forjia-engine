@@ -116,6 +116,8 @@ fn capture_writes_a_picture_and_refuses_a_bad_size() {
     };
     let (code, answer) = capture("320");
     assert_eq!((code, &answer["data"]["tick"]), (0, &Value::from(343)));
+    let light = &answer["data"]["light"];
+    assert!(light["white"].as_f64() < Some(0.5) && light["bright"][1].as_f64() > Some(0.0));
     assert_eq!(answer["warnings"].as_array().unwrap().len(), 1);
     assert!(std::fs::read(&picture).unwrap().starts_with(b"\x89PNG"));
     std::fs::remove_file(&picture).unwrap();
@@ -203,6 +205,7 @@ fn check_describes_each_model_and_says_which_file_is_wrong() {
     let coin = &answer["data"]["models"]["coin"];
     assert_eq!((code, &coin["triangles"]), (0, &Value::from(124)));
     assert_eq!((&coin["textures"], &coin["largest_texture_side"]), (&1.into(), &64.into()));
+    assert_eq!(coin["colors"].as_array().map(Vec::len), Some(1));
 
     let folder = std::env::temp_dir().join(format!("forja-models-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
