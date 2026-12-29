@@ -240,6 +240,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   light around bright things, and what is brighter than white keeps its shape and colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
   which is what pixel art usually wants.
+- `look` with `"auto_exposure": {}` follows how bright the picture is, as an eye that enters a cave and
+  gets used to the dark. It multiplies `exposure`, from `least` (0.25) to `most` (4): a lower `most`,
+  such as 1.5, keeps the night darker. It does nine tenths of the change in `brighten_seconds` (1.5) or
+  `darken_seconds` (0.5) of the game, with any number of pictures per second. The first picture of a
+  level and `capture` are already used to their light. Bright places still look brighter than dark ones.
 - `look` also smooths the steps at the edges of things, except in pixel art. `"smooth_edges": false`
   turns it off, for flat drawings whose pixels should stay sharp.
 - `look` darkens corners and what is under things, where less light from all sides arrives, except in
