@@ -9,6 +9,9 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod recent;
+
+use std::sync::Arc;
 
 use forja_schema::{MAX_PIECES, MIN_SOLID_SIZE, Shape};
 use glam::Vec3;
@@ -78,6 +81,12 @@ impl Cut {
     pub fn cells(&self) -> Vec<Option<Cell>> {
         let points = self.points();
         points.iter().map(|own| self.around(*own, &points)).collect()
+    }
+
+    /// The same as [`cells`](Self::cells). The rules, the physics and the picture ask for those of
+    /// what has just broken one after another, and only the first one waits for them.
+    pub fn shared_cells(&self) -> Arc<[Option<Cell>]> {
+        recent::cells_of(self)
     }
 
     /// What is nearer to `own` than to the other points.
