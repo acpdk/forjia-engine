@@ -6,11 +6,15 @@
 @group(1) @binding(2) var reliefs: texture_2d_array<f32>;
 @group(1) @binding(3) var smoothing: sampler;
 
+// A little less than the size of a pixel, so that a drawing at about its size is read once, and not
+// mixed with its half, which takes longer and is less sharp.
+const SHARPER = 0.8;
+
 @fragment
 fn fragment_painted(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
     // Before leaving out any pixel, and across the tiles, where nothing jumps.
-    let across = dpdx(in.tile);
-    let down = dpdy(in.tile);
+    let across = dpdx(in.tile) * SHARPER;
+    let down = dpdy(in.tile) * SHARPER;
     let spot = spot_of(in);
     if spot.cell < 0 { discard; }
     let image = textureSampleGrad(images, smoothing, spot.within, spot.cell, across, down);
@@ -25,8 +29,8 @@ fn fragment_painted(in: Corner, @builtin(front_facing) is_front: bool) -> @locat
 
 @fragment
 fn shadow(in: Corner) {
-    let across = dpdx(in.tile);
-    let down = dpdy(in.tile);
+    let across = dpdx(in.tile) * SHARPER;
+    let down = dpdy(in.tile) * SHARPER;
     let spot = spot_of(in);
     if spot.cell < 0 { discard; }
     if textureSampleGrad(images, smoothing, spot.within, spot.cell, across, down).a < 0.5 { discard; }
