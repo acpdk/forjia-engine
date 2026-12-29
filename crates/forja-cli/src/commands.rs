@@ -25,6 +25,7 @@ use crate::page_capture::capture;
 use {
     crate::bot::{BotOptions, bot},
     crate::files::{check_output_path, write_png},
+    crate::judge::{JudgeOptions, judge},
     crate::listen::listen,
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
@@ -93,6 +94,10 @@ enum Command {
         #[arg(long)]
         bindings: Option<String>,
     },
+    /// Compute slowly the right light of a tick, and tell which things the picture of the engine shows
+    /// wrong, how much and because of which light
+    #[cfg(not(target_arch = "wasm32"))]
+    Judge(JudgeOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
@@ -199,6 +204,8 @@ impl Cli {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Command::Save(options) => save(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Judge(options) => judge(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
@@ -727,7 +734,7 @@ pub(crate) mod tests {
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         let on_card = &of["milliseconds_on_card"];
         assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 19, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 20, "{answer}");
     }
 
     #[test]

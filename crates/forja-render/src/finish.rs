@@ -68,7 +68,7 @@ fn with_bands(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderM
     })
 }
 
-fn create_pipeline(
+pub(crate) fn create_pipeline(
     device: &wgpu::Device,
     (shader, entry_point, constants): (&wgpu::ShaderModule, &str, &[(&str, f64)]),
     format: wgpu::TextureFormat,
@@ -135,14 +135,15 @@ impl Finish {
         }
     }
 
-    /// Writes `light`, of `size`, in `picture`, and enlarges it if it is smaller. Without a look, the light as it is. With
-    /// `keeps_pixels` edges are never smoothed and colours are never mixed. One that `is_steady` has
-    /// smooth edges already.
+    /// Writes `light`, of `size`, in `picture`, and enlarges it if it is smaller. Without a look, the
+    /// light as it is. `exposure` is a pixel that multiplies the one of the look. With `keeps_pixels`
+    /// edges are never smoothed and colours are never mixed. One that `is_steady` has smooth edges
+    /// already.
     pub(crate) fn apply(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        look: Option<&Look>,
+        (look, exposure): (Option<&Look>, Option<&wgpu::Texture>),
         (light, size, picture): (&wgpu::TextureView, (u32, u32), &wgpu::Texture),
         (keeps_pixels, is_steady): (bool, bool),
     ) {
@@ -153,14 +154,19 @@ impl Finish {
         let hides_bands = if keeps_pixels || size != full || is_steady { 0.0 } else { 1.0 };
         let numbers = look.map_or([[0.0; 4]; 3], |look| {
             let [red, green, blue] = look.tint;
-            let first = [look.exposure, look.glow, 1.0, hides_bands];
-            [first, [red, green, blue, look.contrast], [look.saturation, 0.0, 0.0, 0.0]]
+            let first = [1.0, look.exposure, look.glow, 1.0];
+            [first, [red, green, blue, look.contrast], [look.saturation, hides_bands, 0.0, 0.0]]
         });
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("look"),
             contents: &to_bytes(numbers.as_flattened()),
-            usage: wgpu::BufferUsages::UNIFORM,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        if let Some(exposure) = exposure {
+            let numbers =
+                wgpu::TexelCopyBufferInfo { buffer: &numbers, layout: Default::default() };
+            encoder.copy_texture_to_buffer(exposure.as_image_copy(), numbers, exposure.size());
+        }
         let glow = spread.as_ref().unwrap_or(&self.nothing);
         let entries = [
             (0, wgpu::BindingResource::TextureView(light)),

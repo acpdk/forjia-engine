@@ -28,7 +28,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: shadows of sprites and tiles in a flat level, with sharp or soft edges.
 - Done: drawn characters that move and bend with bones.
 - Done: a sun chosen by the scene, with shadows.
-- Done: contact shade, lamps with shadows, a sky that lights and is reflected, reflections and light that bounces in each room, fog, exposure, colour, glow, smooth edges and particles.
+- Done: contact shade, lamps with shadows, a sky that lights and is reflected, reflections and light that bounces in each room, fog, exposure, also one that follows the light, colour, glow, smooth edges and particles.
 - Done: text on screen.
 - Done: equal results on Linux x86-64 and ARM64, Windows x86-64 and macOS ARM64.
 - The same picture on every system, within a small tolerance, by [the graphics rules](platforms.md).

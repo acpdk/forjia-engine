@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use forja_core::{Game, Input, Ray, Status, Vec3, World};
+use forja_core::{Game, Input, Status, Vec3, World};
 use forja_schema::{Diagnostic, Scene};
 use serde::{Deserialize, Serialize};
 
@@ -15,8 +15,6 @@ const JUMP_SPEED: f32 = 5.0;
 const LIFT_SPEED: f32 = 1.0;
 /// The lift goes up during this time, and then down.
 const LIFT_TICKS: u64 = 3 * Climber::TICKS_PER_SECOND as u64;
-/// The player stands on what is this close below, in metres.
-const STEP: f32 = 0.05;
 /// Falling lower than this loses.
 const LOWEST: f32 = -5.0;
 
@@ -105,12 +103,10 @@ impl Game for Climber {
     }
 }
 
-/// Whether the player has something under the feet and is not already going up from it.
+/// Whether the player has ground under the feet and is not already going up from it.
 fn stands(world: &World<Climb>) -> bool {
-    let Some(player) = world.bodies.get(PLAYER) else { return false };
-    let length = player.size.y / 2.0 + STEP;
-    let down = Ray { from: player.position, direction: Vec3::NEG_Y, length };
-    player.velocity.y < JUMP_SPEED / 2.0 && world.cast_ray(&down, PLAYER).is_some()
+    let rises = world.bodies.get(PLAYER).is_some_and(|it| it.velocity.y >= JUMP_SPEED / 2.0);
+    !rises && world.ground_under(PLAYER).is_some()
 }
 
 fn count_bumps(world: &mut World<Climb>) {

@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod adapt;
 mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
