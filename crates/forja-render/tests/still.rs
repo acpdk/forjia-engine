@@ -22,7 +22,7 @@ fn yard(ball: f32, posts: usize) -> Frame {
     let place = |it: usize| (it % 16) as f32 * 0.8 - 6.0;
     let post = |it| thing(Shape::Box, [place(it), 0.5, place(it / 16)], [0.2, 1.0, 0.2]);
     items.extend((0..posts).map(post));
-    let lamp = Lamp { color: [3.0; 3], reach: 12.0, shadows: true };
+    let lamp = Lamp { color: [3.0; 3], reach: 12.0, shadows: true, ..Lamp::default() };
     let lamps = vec![PlacedLamp { lamp, item: thing(Shape::Box, [2.0, 3.0, 0.0], [0.1; 3]) }];
     let sun = Sun { direction: [1.0, 2.0, 0.5], color: [0.5; 3], shadows: true, ..Sun::default() };
     Frame { items, lamps, sun, ..Frame::new(camera, [0.0; 3]) }
