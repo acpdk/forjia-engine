@@ -102,6 +102,7 @@ fn surface_of(in: Corner, is_front: bool) -> Surface {
     plain.cutoff = 0.5;
     plain.normal = normalize(in.normal);
     plain.roughness = 1;
+    plain.shine = PLAIN_SHINE;
     plain.open = 1;
     return coated(plain, in.world, in.uv, in.thing);
 }

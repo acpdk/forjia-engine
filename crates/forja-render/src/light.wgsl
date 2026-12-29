@@ -357,6 +357,12 @@ struct Ray {
     toward: vec3f,
 }
 
+// What a surface reflects seen from its side: all, unless it reflects less from the front than any real
+// material does.
+fn grazed(reflection: vec3f) -> f32 {
+    return saturate(max(reflection.r, max(reflection.g, reflection.b)) * 50);
+}
+
 // Highlight of the light: GGX with the height-correlated Smith term, as in the glTF definition.
 fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection: vec3f) -> vec3f {
     let half_way = normalize(eye + light);
@@ -371,7 +377,7 @@ fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection
     let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
         + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
     let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
-    let fresnel = reflection + (1 - reflection) * grazing;
+    let fresnel = reflection + (grazed(reflection) - reflection) * grazing;
     return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
 }
 

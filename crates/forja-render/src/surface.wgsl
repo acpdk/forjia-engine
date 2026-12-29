@@ -1,8 +1,8 @@
 // The light on a surface, whatever draws it. It goes after `light.wgsl` and beside a shader that says
 // what `Corner` is, with its place as `clip` and `world`, and what `surface_of` gives for it.
 
-// Light a surface that is not metal reflects when seen from the front.
-const PLAIN_REFLECTION = 0.04;
+// What nearly every surface that is not metal reflects.
+const PLAIN_SHINE = 0.04;
 // The share of the light on the other side of a see-through surface that comes out of this one, as in
 // the glass of a lantern.
 const GOES_THROUGH = 0.5;
@@ -22,6 +22,8 @@ struct Surface {
     // From 0 to 1.
     metallic: f32,
     roughness: f32,
+    // The share of the light that it reflects seen from the front, where it is not metal: 0 is chalk.
+    shine: f32,
     // Light of its own, which may be brighter than 1.
     glow: vec3f,
     // How much of the light from all sides arrives, from 0 to 1.
@@ -38,7 +40,7 @@ struct Surface {
 fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
     let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
     let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
-    return reflection * (-1.04 * a + r.z) + 1.04 * a + r.w;
+    return reflection * (-1.04 * a + r.z) + (1.04 * a + r.w) * grazed(reflection);
 }
 
 // The bright edge of a figure in a drawing, which tells it from what is behind: the light from above
@@ -55,7 +57,7 @@ fn toward_eye(place: vec3f) -> vec3f {
 
 // The colour that it reflects seen from the front.
 fn reflection_of(surface: Surface) -> vec3f {
-    return mix(vec3f(PLAIN_REFLECTION), surface.color, saturate(surface.metallic));
+    return mix(vec3f(surface.shine), surface.color, saturate(surface.metallic));
 }
 
 fn roughness_of(surface: Surface) -> f32 {

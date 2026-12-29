@@ -128,6 +128,7 @@ fn plain_surface(in: Corner, is_front: bool) -> Surface {
     out.normal = select(-normal, normal, is_front);
     out.metallic = material.metallic * metal_rough.b;
     out.roughness = material.roughness * metal_rough.g;
+    out.shine = PLAIN_SHINE;
     out.glow = glow * material.emissive.rgb * in.tint;
     out.open = mix(1.0, shade, material.occlusion);
     out.cutoff = material.alpha_cutoff;
