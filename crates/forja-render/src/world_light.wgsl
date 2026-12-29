@@ -5,6 +5,9 @@ struct Lit {
     // Of the side that looks at `normal`, and of the other.
     front: u32,
     back: u32,
+    // Only what came straight.
+    front_once: u32,
+    back_once: u32,
 }
 @group(1) @binding(3) var<storage, read_write> lit: array<Lit>;
 // The box to light.
@@ -68,18 +71,72 @@ fn has_surface(cell: vec3i, level: i32) -> bool {
     return cells_to_surface(cells[cell_index(cell, level)]) < TOUCHES;
 }
 
+var<workgroup> is_due: u32;
+
+// Whether a lamp that changed reaches a group of cells.
+fn meets_lamp(group: vec3i, level: i32) -> bool {
+    let side = levels[level].w;
+    let middle = levels[level].xyz + (vec3f(group) + 0.5) * 4 * side;
+    for (var index = 0; index < i32(recall(M_LAMPS)); index++) {
+        let at = M_LAMP + index * 4;
+        let place = vec3f(bitcast<f32>(recall(at)), bitcast<f32>(recall(at + 1)), bitcast<f32>(recall(at + 2)));
+        if distance(place, middle) < bitcast<f32>(recall(at + 3)) + side * 4 { return true; }
+    }
+    return false;
+}
+
 @compute @workgroup_size(4, 4, 4)
-fn light_up(@builtin(global_invocation_id) id: vec3u) {
+fn light_up(
+    @builtin(global_invocation_id) id: vec3u,
+    @builtin(workgroup_id) group: vec3u,
+    @builtin(local_invocation_index) order: u32,
+) {
     let level = i32(box.x);
     let cell = vec3i(id);
-    if !has_surface(cell, level) { return; }
-    let surface = surface_in(cell, level);
-    let skin = skin_at(surface.thing, surface.place);
-    lit[cell_index(cell, level)] = Lit(
-        pack4x8snorm(vec4f(surface.normal, 0)),
-        pack_light(skin.color * straight(surface.place, surface.normal, level) + skin.glow),
-        pack_light(skin.color * straight(surface.place, -surface.normal, level) + skin.glow),
-    );
+    let own = place_in(vec3i(group), level);
+    let kept = M_CELLS_PATH + own * MASK;
+    if order == 0 {
+        let block = block_of(cell_index(cell, level));
+        let is_new = (recall(M_CHANGED + block / 32) >> u32(block % 32) & 1) != 0;
+        let due = recall(M_WHOLE + level) != 0 || is_new || meets(kept, M_CHANGED) || meets_lamp(vec3i(group), level);
+        is_due = u32(due);
+        if due { atomicStore(&memory[M_CELLS_NEW + own], recall(M_STAMP)); count(0); }
+    }
+    if workgroupUniformLoad(&is_due) == 0 { return; }
+    if has_surface(cell, level) {
+        let surface = surface_in(cell, level);
+        let skin = skin_at(surface.thing, surface.place);
+        let index = cell_index(cell, level);
+        let normal = pack4x8snorm(vec4f(surface.normal, 0));
+        let front = pack_light(skin.color * straight(surface.place, surface.normal, level) + skin.glow);
+        let back = pack_light(skin.color * straight(surface.place, -surface.normal, level) + skin.glow);
+        let before = lit[index];
+        if normal != before.normal || !is_close(front, before.front_once) || !is_close(back, before.back_once) {
+            lit[index].normal = normal;
+            lit[index].front_once = front;
+            lit[index].back_once = back;
+            mark(M_BIT_ONCE, index);
+        }
+    }
+    workgroupBarrier();
+    if order < u32(MASK) { atomicStore(&memory[kept + i32(order)], atomicLoad(&path[order])); }
+}
+
+// Whether a probe that lights this group of cells is new, in its box or in the larger ones where it
+// is near an edge.
+fn has_new_probe(group: vec3i, first: i32) -> bool {
+    let middle = levels[first].xyz + (vec3f(group) + 0.5) * 4 * levels[first].w;
+    let stamp = recall(M_STAMP);
+    for (var level = first; level < LEVELS; level++) {
+        let at = vec3i(floor((middle - levels[level].xyz) / (levels[level].w * 4)));
+        for (var index = 0; index < 27; index++) {
+            let probe = at + vec3i(index % 3, index / 3 % 3, index / 9) - 1;
+            if any(probe < vec3i(0)) || any(probe >= PROBES) { continue; }
+            if recall(M_PROBE_NEW + place_in(probe, level)) == stamp { return true; }
+        }
+        if all(at > vec3i(1)) && all(at < PROBES - 2) { return false; }
+    }
+    return false;
 }
 
 // The light from all sides that this box and the larger ones know, so that a change in a smaller one
@@ -92,16 +149,29 @@ fn arrived(place: vec3f, normal: vec3f, level: i32) -> vec3f {
 
 // Adds the light that the probes found, once.
 @compute @workgroup_size(4, 4, 4)
-fn bounce(@builtin(global_invocation_id) id: vec3u) {
+fn bounce(
+    @builtin(global_invocation_id) id: vec3u,
+    @builtin(workgroup_id) group: vec3u,
+    @builtin(local_invocation_index) order: u32,
+) {
     let level = i32(box.x);
     let cell = vec3i(id);
+    if order == 0 {
+        let is_new = recall(M_CELLS_NEW + place_in(vec3i(group), level)) == recall(M_STAMP);
+        is_due = u32(is_new || has_new_probe(vec3i(group), level));
+        if is_due != 0 { count(4); }
+    }
+    if workgroupUniformLoad(&is_due) == 0 { return; }
     if !has_surface(cell, level) { return; }
     let surface = surface_in(cell, level);
     let color = skin_at(surface.thing, surface.place).color;
     let index = cell_index(cell, level);
     let before = lit[index];
-    let front = color * arrived(surface.place, surface.normal, level);
-    let back = color * arrived(surface.place, -surface.normal, level);
-    lit[index].front = pack_light(unpack_light(before.front) + front);
-    lit[index].back = pack_light(unpack_light(before.back) + back);
+    let front = pack_light(unpack_light(before.front_once) + color * arrived(surface.place, surface.normal, level));
+    let back = pack_light(unpack_light(before.back_once) + color * arrived(surface.place, -surface.normal, level));
+    if !is_close(front, before.front) || !is_close(back, before.back) {
+        lit[index].front = front;
+        lit[index].back = back;
+        mark(M_BIT, index);
+    }
 }

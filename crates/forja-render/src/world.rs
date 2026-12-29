@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 
 use crate::Frame;
 use crate::frame::to_bytes;
+use crate::memory::Memory;
 use crate::painter::LIGHT;
 use crate::rounds::{Clock, Ramp, Round};
 use crate::things::Thing;
@@ -35,7 +36,7 @@ const JOBS_ACROSS: u32 = 256;
 const MAX_THINGS: usize = 65_535;
 const CELLS_PER_LEVEL: u64 = 64 * 32 * 64;
 const BYTES_PER_CELL: u64 = 4;
-const BYTES_PER_LIT: u64 = 12;
+const BYTES_PER_LIT: u64 = 20;
 
 /// The light that arrives from all sides around the camera, in any scene: the sun, the sky and the
 /// lamps, as things stop it and send it to each other. What did not change is not computed again, and
@@ -55,6 +56,8 @@ pub(crate) struct World {
     light_up: Program,
     bounce: Program,
     gather: Program,
+    wipe: Program,
+    memory: RefCell<Memory>,
     state: RefCell<State>,
 }
 
@@ -88,6 +91,7 @@ struct Work {
     fields: wgpu::Buffer,
     /// The blocks to write of each box that changed, and how many there are.
     blocks: [Option<(wgpu::Buffer, u32)>; LEVELS],
+    wiped: [Option<(wgpu::Buffer, u32)>; LEVELS],
 }
 
 /// A job for a box, and which of the [`SLICES`] of its probes.
@@ -145,9 +149,9 @@ enum Kind {
 
 /// A box around the camera.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Level {
+pub(crate) struct Level {
     corner: Vec3,
-    cell: f32,
+    pub(crate) cell: f32,
 }
 
 /// What `around.wgsl` reads: the boxes and the probes.
@@ -247,12 +251,14 @@ impl World {
         let light = concat!(
             include_str!("world.wgsl"),
             include_str!("trace.wgsl"),
+            include_str!("world_memory.wgsl"),
             include_str!("things.wgsl"),
             include_str!("world_light.wgsl")
         );
         let gather = concat!(
             include_str!("world.wgsl"),
             include_str!("trace.wgsl"),
+            include_str!("world_memory.wgsl"),
             include_str!("things.wgsl"),
             include_str!("world_gather.wgsl")
         );
@@ -261,7 +267,7 @@ impl World {
         let step =
             |shader, name, kinds: &[(u32, Kind)]| Program::new(device, views, shader, name, kinds);
         use Kind::{Number, Picture, Read, Write};
-        let of_light = [(0, Read), (1, Read), (2, Read), (3, Write), (5, Number)];
+        let of_light = [(0, Read), (1, Read), (2, Read), (3, Write), (5, Number), (6, Write)];
         let buffer = |bytes: u64| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("world"),
@@ -279,13 +285,27 @@ impl World {
             fill: step(&fill, "fill", &[(0, Write), (1, Read), (2, Read), (3, Read)]),
             light_up: step(&light, "light_up", &of_light),
             bounce: step(&light, "bounce", &of_light),
-            gather: step(&gather, "gather", &[(0, Read), (3, Read), (4, Picture), (5, Number)]),
+            gather: step(
+                &gather,
+                "gather",
+                &[(0, Read), (3, Read), (4, Picture), (5, Number), (6, Write)],
+            ),
+            wipe: step(&fill, "wipe", &[(0, Write), (1, Read), (2, Read), (3, Read)]),
+            memory: RefCell::new(Memory::new(device, create_probes(device))),
             state: RefCell::default(),
         }
     }
 
+    /// How many groups of cells were lit, probes sent rays, read their light again and changed,
+    /// groups got what bounced, and probes ended, since the beginning.
+    pub(crate) fn copy_stats(&self, encoder: &mut wgpu::CommandEncoder, to: &wgpu::Buffer) {
+        let range = Memory::stats_range();
+        encoder.copy_buffer_to_buffer(&self.memory.borrow().buffer, range.start, to, 0, 24);
+    }
+
     pub(crate) fn forget(&self) {
         self.state.take();
+        self.memory.borrow_mut().forget();
     }
 
     /// Computes the light of a picture, or what is due in it of the one that changed. With `is_alone`
@@ -315,6 +335,7 @@ impl World {
         if is_whole && state.work.take().is_some() {
             // Nobody knows how much of it was done.
             state.levels = Default::default();
+            self.memory.borrow_mut().forget();
         }
         if state.work.is_none() && state.levels != marks.map(Some) {
             let target =
@@ -328,12 +349,13 @@ impl World {
                     _ => Change::All,
                 }
             });
+            encoder.clear_buffer(&self.memory.borrow().buffer, 5376 * 4, Some(40960 * 4));
             self.keep(encoder, target, &changes);
             state.work = Some(self.start(
                 (device, queue),
                 views,
-                (levels, view),
-                (&things, fields),
+                (levels, view, frame),
+                (std::mem::take(&mut things), fields),
                 (&changes, target),
             ));
         }
@@ -375,10 +397,13 @@ impl World {
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         views: &Views,
-        (levels, view): ([Level; LEVELS], WorldView),
-        (things, fields): (&[Thing], &wgpu::Buffer),
+        (levels, view, frame): ([Level; LEVELS], WorldView, &Frame),
+        (things, fields): (Vec<Thing>, &wgpu::Buffer),
         (changes, target): (&[Change; LEVELS], usize),
     ) -> Work {
+        let sky = view.mark_sky();
+        let (due, things) = self.memory.borrow_mut().change(queue, (frame, sky, &levels), things);
+        let things = &things[..];
         let numbers: Vec<f32> =
             levels.iter().flat_map(|it| it.corner.extend(it.cell).to_array()).collect();
         let buffer = |label, contents: &[u8], usage| {
@@ -388,16 +413,22 @@ impl World {
         let storage = wgpu::BufferUsages::STORAGE;
         let numbers = buffer("levels", &to_bytes(&numbers), wgpu::BufferUsages::UNIFORM);
         let [first, second] = &self.probes;
-        let (written, other) = if target == 0 { (first, second) } else { (second, first) };
+        let other = if target == 0 { second } else { first };
         let around = |probes: &wgpu::TextureView| (numbers.clone(), probes.clone());
         // What gathers the light reads none from the probes, and may not have there what it writes.
-        let [dark, lit_once] =
-            views.bind_world(device, queue, view, [&around(other), &around(written)]);
+        let [dark, lit_once] = views.bind_world(
+            device,
+            queue,
+            view,
+            [&around(other), &around(&self.memory.borrow().once)],
+        );
         let blocks = std::array::from_fn(|index| {
             let level = levels.get(index).filter(|_| changes.get(index) == Some(&Change::All))?;
             let box_number = u32::try_from(index).unwrap_or(0);
             let of_thing = |(place, thing): (u32, &Thing)| {
-                level.blocks_of(thing.bounds).map(move |block| [place, block << 8 | box_number])
+                let due = due[index];
+                let blocks = level.blocks_of(thing.bounds).filter(move |it| due[*it as usize]);
+                blocks.map(move |block| [place, block << 8 | box_number])
             };
             let blocks: Vec<[u32; 2]> = (0..).zip(things).flat_map(of_thing).collect();
             let count = u32::try_from(blocks.len()).unwrap_or(u32::MAX);
@@ -405,6 +436,15 @@ impl World {
             let blocks = if blocks.is_empty() { vec![[0; 2]] } else { blocks };
             let bytes: Vec<u8> = blocks.iter().flatten().flat_map(|it| it.to_le_bytes()).collect();
             Some((buffer("blocks", &bytes, storage), count))
+        });
+        let wiped = std::array::from_fn(|index| {
+            let all = (0_u32..).zip(due[index]).filter(|it| it.1);
+            let blocks: Vec<u8> = all
+                .flat_map(|(block, _)| [0, block << 8 | index as u32])
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            let count = (blocks.len() / 8) as u32;
+            (count > 0).then(|| (buffer("wiped", &blocks, storage), count))
         });
         let things: Vec<u8> = things.iter().flat_map(|it| it.bytes.iter().copied()).collect();
         let things = if things.is_empty() { vec![0; 112] } else { things };
@@ -429,6 +469,7 @@ impl World {
             things: buffer("things", &things, storage),
             fields: fields.clone(),
             blocks,
+            wiped,
         }
     }
 
@@ -438,7 +479,7 @@ impl World {
         let (to, from) = if target == 0 { (first, second) } else { (second, first) };
         let size = from.texture().size();
         let height = size.height.div_ceil(LEVELS as u32);
-        for (level, _) in (0_u32..).zip(changes).filter(|(_, it)| **it == Change::None) {
+        for (level, _) in (0_u32..).zip(changes) {
             let origin = wgpu::Origin3d { y: level.saturating_mul(height), ..Default::default() };
             let rows = |texture| wgpu::TexelCopyTextureInfo {
                 texture,
@@ -460,10 +501,7 @@ impl World {
         seconds: f32,
     ) {
         let steps = work.round.next(seconds);
-        for (_, level, _) in steps.iter().filter(|(job, ..)| *job == Job::Fill) {
-            let bytes = CELLS_PER_LEVEL.saturating_mul(BYTES_PER_CELL);
-            encoder.clear_buffer(&self.cells, bytes.saturating_mul(*level as u64), Some(bytes));
-        }
+        let memory = self.memory.borrow();
         let (cells, lit) = (self.cells.as_entire_binding(), self.lit.as_entire_binding());
         let (things, fields) = (work.things.as_entire_binding(), work.fields.as_entire_binding());
         let Some(probes) = self.probes.get(work.target) else { return };
@@ -472,9 +510,10 @@ impl World {
         let deep = deep / SLICES;
         for (job, level, slice) in steps {
             let number = u32::try_from(level).unwrap_or(0);
+            let is_last = u32::from(job == Job::Gather);
             let number = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("box"),
-                contents: &[number, slice.saturating_mul(deep), 0, 0]
+                contents: &[number, slice.saturating_mul(deep), is_last, 0]
                     .map(u32::to_le_bytes)
                     .concat(),
                 usage: wgpu::BufferUsages::UNIFORM,
@@ -482,15 +521,41 @@ impl World {
             let number = (5, number.as_entire_binding());
             let of_light = || {
                 let [things, fields] = [&things, &fields].map(Clone::clone);
-                [(0, cells.clone()), (1, things), (2, fields), (3, lit.clone()), number.clone()]
+                [
+                    (0, cells.clone()),
+                    (1, things),
+                    (2, fields),
+                    (3, lit.clone()),
+                    number.clone(),
+                    (6, memory.buffer.as_entire_binding()),
+                ]
             };
             let of_probes = || {
-                let written = wgpu::BindingResource::TextureView(probes);
-                [(0, cells.clone()), (3, lit.clone()), (4, written), number.clone()]
+                let written = wgpu::BindingResource::TextureView(if is_last == 0 {
+                    &memory.once
+                } else {
+                    probes
+                });
+                [
+                    (0, cells.clone()),
+                    (3, lit.clone()),
+                    (4, written),
+                    number.clone(),
+                    (6, memory.buffer.as_entire_binding()),
+                ]
             };
             let pass = &mut pass;
             match job {
                 Job::Fill => {
+                    if let Some(Some((wiped, count))) = work.wiped.get(level) {
+                        let resources = [
+                            (0, cells.clone()),
+                            (1, things.clone()),
+                            (2, fields.clone()),
+                            (3, wiped.as_entire_binding()),
+                        ];
+                        self.wipe.run(device, pass, &work.dark, &resources, [*count, 1, 2]);
+                    }
                     let Some(Some((blocks, count))) = work.blocks.get(level) else { continue };
                     let resources = [
                         (0, cells.clone()),
@@ -627,8 +692,13 @@ impl Level {
         self.corner + Vec3::from(CELLS.map(|it| it as f32)) * (self.cell / 2.0)
     }
 
+    pub(crate) fn has(&self, [low, high]: [Vec3; 2]) -> bool {
+        let far = self.corner + Vec3::from(CELLS.map(|it| it as f32)) * self.cell;
+        low.cmpgt(self.corner + self.cell * 2.0).all() && high.cmplt(far - self.cell * 2.0).all()
+    }
+
     /// The blocks that some cell near the box may need, or none when it is too small to matter.
-    fn blocks_of(&self, [low, high]: [Vec3; 2]) -> impl Iterator<Item = u32> + use<> {
+    pub(crate) fn blocks_of(&self, [low, high]: [Vec3; 2]) -> impl Iterator<Item = u32> + use<> {
         let is_small = (high - low).max_element() < self.cell / 2.0;
         let at = |place: Vec3, more: f32| {
             (((place - self.corner) / self.cell + more) / BLOCK).floor().to_array()

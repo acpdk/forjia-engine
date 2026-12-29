@@ -4,6 +4,8 @@ struct Lit {
     normal: u32,
     front: u32,
     back: u32,
+    front_once: u32,
+    back_once: u32,
 }
 @group(1) @binding(3) var<storage, read> lit: array<Lit>;
 @group(1) @binding(4) var written: texture_storage_2d<rgba16float, write>;
@@ -86,14 +88,25 @@ fn surface_along(hit: Hit, start: vec3f, toward: vec3f) -> f32 {
     return clamp(dot(place - start, normal) / falls, hit.away - side, hit.away + side * 1.5);
 }
 
-fn light_from(hit: Hit, toward: vec3f) -> vec3f {
-    if hit.cell < 0 {
+// The light of a cell, or of the sky. Only that of the own box may still be without what bounced.
+fn light_from(cell: i32, toward: vec3f) -> vec3f {
+    if cell < 0 {
         return select(view.ambient.rgb, sky_from(toward, 0.2), view.ambient.w > 0);
     }
-    let surface = lit[hit.cell];
+    let surface = lit[cell];
     let is_back = dot(unpack4x8snorm(surface.normal).xyz, toward) > 0;
+    if box.z == 0 && cell / CELLS_OF_LEVEL == i32(box.x) {
+        return unpack_light(select(surface.front_once, surface.back_once, is_back));
+    }
     return unpack_light(select(surface.front, surface.back, is_back));
 }
+
+const NOTHING = 1048575u;
+// Whether it must send all its rays again, and whether something that it sees changed.
+var<workgroup> is_whole: u32;
+var<workgroup> is_new: atomic<u32>;
+var<workgroup> differs: atomic<u32>;
+var<workgroup> traced: atomic<u32>;
 
 @compute @workgroup_size(8, 8)
 fn gather(
@@ -103,28 +116,75 @@ fn gather(
 ) {
     let level = i32(box.x);
     let probe = vec3i(group + vec3u(0, 0, box.y));
+    let own = place_in(probe, level);
     let gap = levels[level].w * CELLS_PER_PROBE;
     let middle = levels[level].xyz + (vec3f(probe) + 0.5) * gap;
+    let is_first = box.z == 0;
     if index == 0 {
-        moved = free_place(middle, level);
-        sent = select(FEW_RAYS, RAYS, lights_surface(middle, level));
+        // Something moved among the cells that say where it is and how many rays it sends.
+        let wide = vec3f(LIGHTS + BAND + 1) * levels[level].w;
+        let is_near = touches(middle, wide, level);
+        let whole = is_first && (recall(M_WHOLE + level) != 0 || is_near);
+        let known = recall(M_PLACE + own);
+        moved = i32(known & 255) - 1;
+        sent = i32(known >> 8);
+        is_whole = 0;
+        if whole {
+            let place = free_place(middle, level);
+            let rays = select(FEW_RAYS, RAYS, lights_surface(middle, level));
+            is_whole = u32(recall(M_WHOLE + level) != 0 || place != moved || rays != sent);
+            moved = place;
+            sent = rays;
+            atomicStore(&memory[M_PLACE + own], u32(place + 1) | u32(rays) << 8);
+        }
+        if is_whole != 0 { atomicStore(&is_new, 1u); atomicStore(&differs, 1u); }
+        if !is_first && recall(M_SEEN_NEW + own) == recall(M_STAMP) { atomicStore(&is_new, 1u); }
     }
+    let whole = workgroupUniformLoad(&is_whole) != 0;
     let place = workgroupUniformLoad(&moved);
-    let count = workgroupUniformLoad(&sent);
+    let amount = workgroupUniformLoad(&sent);
     let start = middle + step_to(max(place, 0)) * gap;
     if place >= 0 {
-        for (var ray = i32(index); ray < count; ray += 64) {
-            let toward = ray_of(ray, count);
-            let hit = trace(start, toward, level, 10000);
+        for (var ray = i32(index); ray < amount; ray += 64) {
+            let toward = ray_of(ray, amount);
+            let at = M_RAYS + own * RAYS + ray;
+            var word = recall(at);
+            var far = f32(word & 4095) / 4095 * PROBE_SIGHT * gap;
+            // What is kept of the distance ends soon, so the cell says it.
+            if (word & 4095) == 4095 {
+                if (word >> 12) == NOTHING { far = 1e9; } else { far = distance(start, middle_of(i32(word >> 12))) ; }
+            }
+            if is_first && (whole || is_crossed(start, toward, far, level)) {
+                let hit = trace(start, toward, level, 10000);
+                let away = min(surface_along(hit, start, toward) / gap + TOLERANCE, PROBE_SIGHT);
+                let now = select(u32(hit.cell), NOTHING, hit.cell < 0) << 12 | u32(clamp(away / PROBE_SIGHT, 0, 1) * 4095 + 0.5);
+                if now != word { atomicStore(&memory[at], now); atomicStore(&is_new, 1u); }
+                word = now;
+                atomicStore(&traced, 1u);
+            }
+            let cell = select(i32(word >> 12), -1, (word >> 12) == NOTHING);
+            if cell >= 0 {
+                let mask = select(M_BIT, M_BIT_ONCE, is_first && cell / CELLS_OF_LEVEL == level);
+                if is_marked(mask, cell) { atomicStore(&is_new, 1u); }
+            }
             rays[ray] = toward;
-            found[ray] = vec4f(light_from(hit, toward), min(surface_along(hit, start, toward) / gap + TOLERANCE, PROBE_SIGHT));
+            found[ray] = vec4f(light_from(cell, toward), f32(word & 4095) / 4095 * PROBE_SIGHT);
         }
     }
     workgroupBarrier();
+    if index == 0 {
+        if atomicLoad(&traced) != 0 { count(1); }
+        any_new = atomicLoad(&is_new);
+        if any_new != 0 {
+            count(select(5, 2, is_first));
+            if is_first { atomicStore(&memory[M_SEEN_NEW + own], recall(M_STAMP)); }
+        }
+    }
+    if workgroupUniformLoad(&any_new) == 0 { return; }
     let toward = unfold(vec4f(vec2f(pixel.xy) + 0.5, 0, 0), f32(PROBE_SIDE));
     var light = vec4f(0);
     var far = vec3f(0);
-    for (var ray = 0; ray < count; ray++) {
+    for (var ray = 0; ray < amount; ray++) {
         let facing = max(dot(rays[ray], toward), 0);
         light += vec4f(found[ray].rgb, 1) * facing;
         let near = facing * facing * facing * facing;
@@ -134,6 +194,44 @@ fn gather(
     let corner = vec2i(pixel.xy);
     // The probe beside it may read a little of this one, so even without rays these are numbers.
     let known = vec4f(light.rgb / max(light.a, 0.0001), f32(place));
+    let seen = far.xy / max(far.z, 1e-20);
+    if box.z == 0 {
+        // Goes on to other things only if it changed.
+        let at = M_ONCE + own * 128 + i32(index);
+        let packed = pack_light(known.rgb);
+        let old_seen = unpack2x16float(recall(at + 64));
+        let is_near = all(abs(seen - old_seen) <= vec2f(0.002 + number(M_CLOSE)));
+        if !is_close(packed, recall(at)) || !is_near { atomicStore(&differs, 1u); }
+        workgroupBarrier();
+        if atomicLoad(&differs) == 0 { return; }
+        atomicStore(&memory[at], packed);
+        atomicStore(&memory[at + 64], pack2x16float(seen));
+        if index == 0 {
+            atomicStore(&memory[M_PROBE_NEW + own], recall(M_STAMP));
+            count_new();
+        }
+    }
     textureStore(written, probe_square(probe, level, 0) + corner, known);
-    textureStore(written, probe_square(probe, level, 1) + corner, vec4f(far.xy / max(far.z, 1e-20), 0, 0));
+    textureStore(written, probe_square(probe, level, 1) + corner, vec4f(seen, 0, 0));
+}
+
+fn count_new() { atomicAdd(&memory[M_STATS + 3], 1u); }
+
+var<workgroup> any_new: u32;
+
+fn middle_of(index: i32) -> vec3f {
+    let inside = index % CELLS_OF_LEVEL;
+    let cell = vec3i(inside, inside / WORLD_CELLS.x, inside / (WORLD_CELLS.x * WORLD_CELLS.y)) % WORLD_CELLS;
+    return cell_middle(cell, index / CELLS_OF_LEVEL);
+}
+
+// Whether something that moved is less than `wide` from a place.
+fn touches(middle: vec3f, wide: vec3f, level: i32) -> bool {
+    for (var index = 0; index < i32(recall(M_BOXES)); index++) {
+        let at = M_BOX + (level * MOST_BOXES + index) * 8;
+        let low = vec3f(number(at), number(at + 1), number(at + 2));
+        let high = vec3f(number(at + 4), number(at + 5), number(at + 6));
+        if all(low < middle + wide) && all(high > middle - wide) { return true; }
+    }
+    return false;
 }

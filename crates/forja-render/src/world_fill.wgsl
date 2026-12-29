@@ -23,3 +23,14 @@ fn fill(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) insid
     let near = u32((BAND - max(distance, -DEEP)) / (BAND + DEEP) * 65534) + 1;
     atomicMax(&cells[cell_index(cell, level)], (near << 16) | (65535 - job.x));
 }
+
+// Empties the blocks that changed, before they are written again.
+@compute @workgroup_size(8, 8, 4)
+fn wipe(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) inside: vec3u) {
+    let index = group.x + group.y * JOBS_ACROSS;
+    if index >= arrayLength(&jobs) { return; }
+    let job = jobs[index];
+    let block = vec3u(job.y >> 8, job.y >> 11, job.y >> 13) & vec3u(7, 3, 7);
+    let cell = vec3i(block * 8 + inside + vec3u(0, 0, group.z * 4));
+    atomicStore(&cells[cell_index(cell, i32(job.y & 255))], 0u);
+}

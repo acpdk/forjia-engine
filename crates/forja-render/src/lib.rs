@@ -32,6 +32,7 @@ mod letters_for_tests;
 mod many;
 mod marks;
 mod material;
+mod memory;
 mod mipmaps;
 mod mirrors;
 mod mistakes;

@@ -22,6 +22,7 @@ fn trace(start: vec3f, toward: vec3f, first: i32, reach: f32) -> Hit {
         let side = levels[level].w;
         let cell = vec3i((place - levels[level].xyz) / side);
         last = cell_index(cell, level);
+        remember(last);
         let distance = cells_to_surface(cells[last]);
         if distance < TOUCHES { return Hit(away, last); }
         // The nearest surface may be on this side of the middle of the cell.

@@ -70,7 +70,7 @@ pub(crate) struct Painter {
     /// The same for water.
     water: OnceCell<WaterPainter>,
     /// Made when a scene first asks for its light.
-    world: OnceCell<World>,
+    pub(crate) world: OnceCell<World>,
     items: Items,
     models: Models,
     cloths: Cloths,

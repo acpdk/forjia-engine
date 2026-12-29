@@ -189,6 +189,14 @@ impl WorldView {
         Self { numbers, lamps: LampTiles::new(&frame.lamps, Some(&shadows), None, middle, (1, 1)) }
     }
 
+    /// The same without the lamps.
+    pub(crate) fn mark_sky(&self) -> u64 {
+        use std::hash::Hasher;
+        let mut hasher = DefaultHasher::new();
+        self.numbers.hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// Adds the light to `hasher`.
     pub(crate) fn mark(&self, hasher: &mut DefaultHasher) {
         (&self.numbers, &self.lamps.lamps).hash(hasher);
