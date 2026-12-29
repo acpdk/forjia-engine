@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+use std::sync::Arc;
 
 use forja_physics::Physics;
 use forja_schema::{Diagnostic, FORMAT_VERSION, MAX_FILE_BYTES, parse_save};
@@ -91,11 +92,13 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         world.trails = Trails::resume(scene, trails, (world.tick(), &world.bodies));
         world.looks.start(scene, world.look.as_ref());
         world.soft.resume(gravity_of(scene));
+        world.maps = Arc::new(scene.maps.clone());
+        let maps = &world.maps;
         world.physics = scene.physics.as_ref().map(|settings| {
             // Finding what touches may change the last bit of a place, which is already right.
             let mut bodies = world.bodies.clone();
             let solids = &mut solids_of(&mut bodies);
-            Physics::resume(settings, scene.maps.clone(), solids, began_touching, touching)
+            Physics::resume(settings, maps.clone(), solids, began_touching, touching)
         });
         Ok(world)
     }

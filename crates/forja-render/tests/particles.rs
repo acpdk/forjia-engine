@@ -233,7 +233,7 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
         [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 0]];
     let rows = [[blue, blue, red, red, green, green], [blue, blue, clear, clear, clear, clear]];
     let image = Texture { width: 6, height: 2, rgba: rows.as_flattened().concat() };
-    let burn = Animation { cells: vec![1, 2, 2], ticks: 9, once: false };
+    let burn = Animation { cells: vec![1, 2, 2], ticks: 9, once: false, borders: None };
     let animations = [("burn".to_string(), burn)].into();
     let sheet =
         Sheet { image: String::new(), relief: None, smooth: false, cell: [2, 2], animations };

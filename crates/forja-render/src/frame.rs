@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use forja_pieces::Piece;
 use forja_schema::{
     Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
-    Paint, Projection, Shape, Sky, Sprite, Sun, Text, Water,
+    Paint, Projection, Shape, Sky, Sprite, Sun, Text, TileChanges, Water,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -76,6 +76,8 @@ pub struct PlacedSprite {
 pub struct PlacedMap {
     /// Its name when it was loaded. Without a map of that name the item is drawn.
     pub map: String,
+    /// Its tiles that are not the ones of the scene.
+    pub changes: TileChanges,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
     /// How it goes over what is behind.

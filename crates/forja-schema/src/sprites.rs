@@ -91,6 +91,24 @@ pub struct Animation {
     /// Whether it stops at its last cell instead of starting again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub once: bool,
+    /// Makes the tiles of a map that show it join by themselves: each one gets the borders that its
+    /// neighbours leave free. Each number of `cells` is then the top left one of a block of 3 x 3 cells
+    /// with the drawing of a whole piece of ground: corners, sides and middle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub borders: Option<Borders>,
+}
+
+/// How the tiles of an animation join with their neighbours. What is outside the map always joins.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Borders {
+    /// Other animations of the sheet that leave no border beside it, such as the ore in the ground.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub joins: BTreeSet<String>,
+    /// Whether the cell to the right of the top right one has the four inner corners: what is seen
+    /// where only the tile across a corner is missing. Without it the middle one is seen there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inner_corners: bool,
 }
 
 /// What an entity shows of a sheet.
@@ -122,6 +140,10 @@ pub struct TileMap {
     /// The rows from top to bottom, all with the same number of characters: one for each tile.
     #[schemars(length(min = 1, max = MAX_MAP_SIDE))]
     pub rows: Vec<String>,
+    /// The characters of `legend` that are thin platforms, such as `"="`. With `physics`, things
+    /// stand on their top and cross them from below and from the sides.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub platforms: String,
 }
 
 fn one() -> u32 {
@@ -177,10 +199,21 @@ fn read_color(text: &str) -> Option<[u8; 3]> {
 }
 
 impl Sheet {
-    /// The different cells that its animations show, in order.
+    /// The different cells that its animations without borders show, in order.
     pub fn used_cells(&self) -> Vec<u32> {
-        let cells = self.animations.values().flat_map(|it| it.cells.iter().copied());
+        let animations = self.animations.values().filter(|it| it.borders.is_none());
+        let cells = animations.flat_map(|it| it.cells.iter().copied());
         cells.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// The top left cell of the different blocks that its animations with borders show, in order, and
+    /// whether each one has inner corners.
+    pub fn used_blocks(&self) -> BTreeSet<(u32, bool)> {
+        let borders = |it: &Animation| it.borders.as_ref().map(|borders| borders.inner_corners);
+        let animations = self.animations.values().filter_map(|it| Some((it, borders(it)?)));
+        animations
+            .flat_map(|(it, corners)| it.cells.iter().map(move |cell| (*cell, corners)))
+            .collect()
     }
 
     fn validate(&self, path: &str, found: &mut Vec<Diagnostic>) {
@@ -201,7 +234,10 @@ impl Sheet {
             ));
             return;
         }
-        let used = self.used_cells().len();
+        let blocks = self.used_blocks();
+        let of_blocks =
+            blocks.iter().map(|(_, has_corners)| 9_usize.saturating_add(usize::from(*has_corners)));
+        let used = of_blocks.fold(self.used_cells().len(), usize::saturating_add);
         if self.smooth && used > MAX_SMOOTH_CELLS {
             found.push(Diagnostic::new(
                 "too_many_smooth_cells",
@@ -216,6 +252,15 @@ impl Sheet {
             let path = format!("{path}.animations");
             check_name(&path, name, found);
             animation.validate(&format!("{path}.{name}"), found);
+            let joins = animation.borders.iter().flat_map(|borders| &borders.joins);
+            for unknown in joins.filter(|it| !self.animations.contains_key(*it)) {
+                found.push(Diagnostic::new(
+                    "unknown_animation",
+                    format!("{path}.{name}.borders.joins"),
+                    format!("the sheet has no animation `{unknown}`"),
+                    "Use a name from `animations` of the same sheet.",
+                ));
+            }
         }
     }
 }
@@ -273,13 +318,26 @@ impl TileMap {
         [width / columns as f32, height / rows as f32, depth]
     }
 
+    /// The character of a tile, with its column and row from the top left; nothing outside the map.
+    pub fn tile(&self, column: usize, row: usize) -> Option<char> {
+        self.rows.get(row)?.chars().nth(column)
+    }
+
+    /// The animation that a character means; nothing for an empty tile.
+    pub fn animation(&self, tile: char) -> Option<&str> {
+        self.legend.get(&*tile.encode_utf8(&mut [0; 4])).map(String::as_str)
+    }
+
+    /// Whether a tile may have this character.
+    pub fn knows(&self, tile: char) -> bool {
+        EMPTY.contains(&tile) || self.animation(tile).is_some()
+    }
+
     /// The animation of every tile that is not empty, with its column and row from the top left.
     pub fn tiles(&self) -> impl Iterator<Item = (usize, usize, &str)> {
         self.rows.iter().enumerate().flat_map(move |(row, text)| {
             text.chars().enumerate().filter_map(move |(column, character)| {
-                let mut name = [0; 4];
-                let animation = self.legend.get(&*character.encode_utf8(&mut name))?;
-                Some((column, row, animation.as_str()))
+                Some((column, row, self.animation(character)?))
             })
         })
     }
@@ -298,6 +356,14 @@ impl TileMap {
                 ));
             }
             check_animation(&at, sheets, &self.sheet, animation, found);
+        }
+        if let Some(unknown) = self.platforms.chars().find(|it| self.animation(*it).is_none()) {
+            found.push(Diagnostic::new(
+                "unknown_tile",
+                format!("{path}.platforms"),
+                format!("`legend` has no `{unknown}`"),
+                "Write only characters of `legend`, one after another, such as `=`.",
+            ));
         }
         check_sheet(path, sheets, &self.sheet, found);
         self.check_rows(path, found);
@@ -327,10 +393,7 @@ impl TileMap {
                     "Give every row the same length; `.` is an empty tile.",
                 ));
             }
-            let is_known = |it: &char| {
-                EMPTY.contains(it) || self.legend.contains_key(&*it.encode_utf8(&mut [0; 4]))
-            };
-            if let Some(unknown) = row.chars().find(|it| !is_known(it)) {
+            if let Some(unknown) = row.chars().find(|it| !self.knows(*it)) {
                 found.push(Diagnostic::new(
                     "unknown_tile",
                     at,
@@ -437,7 +500,7 @@ mod tests {
     use super::*;
 
     fn animation(once: bool) -> Animation {
-        Animation { cells: vec![4, 7, 5], ticks: 10, once }
+        Animation { cells: vec![4, 7, 5], ticks: 10, once, borders: None }
     }
 
     #[test]
@@ -468,6 +531,7 @@ mod tests {
             sheet: "rock".to_string(),
             legend: [("ñ".to_string(), "wall".to_string())].into(),
             rows: vec![".ñ".to_string(), "ñ ".to_string()],
+            platforms: String::new(),
         };
         assert_eq!(map.size(), (2, 2));
         assert_eq!(map.tiles().collect::<Vec<_>>(), [(1, 0, "wall"), (0, 1, "wall")]);

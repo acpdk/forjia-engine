@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
+use std::sync::Arc;
 
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
     Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, Value, Water, Wind, Worn,
-    unique_names,
+    ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, TileChanges, TileMap,
+    Value, Water, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -63,6 +64,9 @@ pub struct World<S> {
     /// Left out of the hash because no rule sees it.
     #[serde(skip)]
     pub(crate) looks: Looks,
+    /// The tile maps of the scene. Left out of the hash because nothing changes them.
+    #[serde(skip)]
+    pub(crate) maps: Arc<BTreeMap<String, TileMap>>,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -125,6 +129,9 @@ pub struct Body {
     pub sprite: Option<Sprite>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
+    /// The tiles of its map that [`World::set_tile`] changed.
+    #[serde(default, skip_serializing_if = "TileChanges::is_empty")]
+    pub changed_tiles: TileChanges,
     /// The layer of its sprite, map, particles or label, how much of them is seen and how their
     /// colours mix. The rules may change it in every tick, for example to make it fade.
     #[serde(default, skip_serializing_if = "Paint::is_default")]
@@ -194,7 +201,7 @@ impl<S: Serialize> World<S> {
     /// Finds what touches where the bodies are now, and hangs the cloth and the hair there.
     pub(crate) fn start_physics(&mut self, scene: &Scene) {
         self.physics = scene.physics.as_ref().map(|settings| {
-            Physics::new(settings, scene.maps.clone(), &mut solids_of(&mut self.bodies))
+            Physics::new(settings, self.maps.clone(), &mut solids_of(&mut self.bodies))
         });
         self.soft.start(&self.bodies);
     }
@@ -217,6 +224,7 @@ impl<S: Serialize> World<S> {
             texts: scene.texts.clone(),
             random: Pcg32::seed_from_u64(scene.seed),
             physics: None,
+            maps: Arc::new(scene.maps.clone()),
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
@@ -262,6 +270,7 @@ impl<S: Serialize> World<S> {
             smokes,
             soft,
             trails,
+            maps,
             looks: _,
             state: (),
             tick: _,
@@ -275,7 +284,7 @@ impl<S: Serialize> World<S> {
         (self.camera, self.background, self.sun) = (camera, background, sun);
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
-        self.menus = menus;
+        (self.menus, self.maps) = (menus, maps);
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -483,6 +492,7 @@ pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
             shape: body.shape,
             piece: body.piece.as_ref(),
             map: body.map.as_deref(),
+            tiles: &body.changed_tiles,
             size: body.size,
             position: &mut body.position,
             rotation: &mut body.rotation,
@@ -523,6 +533,7 @@ impl Default for Body {
             expression: BTreeMap::new(),
             sprite: None,
             map: None,
+            changed_tiles: TileChanges::default(),
             paint: Paint::default(),
             emitter: None,
             label: None,
@@ -571,6 +582,7 @@ impl From<&Entity> for Body {
             expression: entity.expression.clone(),
             sprite: entity.sprite.clone(),
             map: entity.map.clone(),
+            changed_tiles: TileChanges::default(),
             paint: entity.paint,
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),

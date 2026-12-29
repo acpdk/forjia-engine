@@ -117,6 +117,7 @@ fn piece_of(whole: &Body, piece: Piece, cell: &Cell, hit: Option<&Hit>) -> Optio
         sensor: false,
         turns: true,
         fast: false,
+        drops: false,
         character: None,
         ..it.clone()
     });

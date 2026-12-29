@@ -2,7 +2,7 @@
 //! numbers become the game's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
@@ -11,20 +11,21 @@ use glam::{Quat, Vec3};
 use super::rapier::{
     ActiveCollisionTypes, ActiveEvents, ActiveHooks, CoefficientCombineRule, Collider,
     ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, ContactModificationContext,
-    ContactPair, EventHandler, Group, InteractionGroups, InteractionTestMode, PhysicsHooks,
-    PhysicsWorld, Pose, QueryFilter, Real, RigidBody, RigidBodyBuilder, RigidBodyHandle,
-    RigidBodySet, SoftBodySet, SoftBodyTearEvent, Vector,
+    ContactPair, EventHandler, Group, InteractionGroups, InteractionTestMode, PairFilterContext,
+    PhysicsHooks, PhysicsWorld, Pose, QueryFilter, QueryPipeline, Real, RigidBody,
+    RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SharedShape, SoftBodySet, SoftBodyTearEvent,
+    SolverFlags, Vector,
 };
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
 use super::{collider, hull, moved, rapier, rotation, spin, spun, turned, vector, weighed};
-use crate::tiles::Tiles;
+use crate::tiles::{Kind, Tiles, Visitor, looks_up};
 use crate::{Ground, Hit, Ray, RayHit, Solid};
 
 pub(crate) struct Engine {
     world: PhysicsWorld,
     gravity: Vec3,
-    maps: BTreeMap<String, TileMap>,
+    maps: Arc<BTreeMap<String, TileMap>>,
     members: BTreeMap<String, Member>,
     /// The number of a collider is its place in Rapier; two never share it at the same time.
     names: BTreeMap<u32, String>,
@@ -42,7 +43,11 @@ const MAX_SPEED: Real = 400.0;
 /// What Rapier knows of a solid, to notice what the rules change.
 struct Member {
     body: RigidBodyHandle,
+    /// The only one, or the first of a map.
     collider: ColliderHandle,
+    /// The rest of a large map or one with platforms: in the same order as its parts, those of
+    /// each kind.
+    more: Vec<ColliderHandle>,
     shape: Shape,
     piece: Option<(Cut, u32)>,
     map: Option<String>,
@@ -58,7 +63,7 @@ struct Member {
 impl Engine {
     pub(crate) fn new(
         gravity: Vec3,
-        maps: BTreeMap<String, TileMap>,
+        maps: Arc<BTreeMap<String, TileMap>>,
         solids: &mut [Solid],
     ) -> Self {
         let mut world = PhysicsWorld { gravity: vector(gravity), ..PhysicsWorld::default() };
@@ -105,6 +110,11 @@ impl Engine {
             characters.sort_by(|one, other| depth(other).total_cmp(&depth(one)));
             characters.into_iter().for_each(|solid| self.walk(solid, seconds));
         }
+        // Going from a part of a map to another one is not to begin to touch it.
+        for (id, _) in self.members.iter().filter(|(_, member)| !member.more.is_empty()) {
+            remade.extend(self.touching(id).into_iter().map(|it| pair(it, id)));
+        }
+        self.tiles.seconds = seconds;
         let began = Began::default();
         self.world.step_with_events(&self.tiles, &began);
         self.assert_finite();
@@ -140,13 +150,15 @@ impl Engine {
             return others.collect();
         }
         let Some(member) = self.members.get(id) else { return Vec::new() };
-        let own = member.collider;
-        let contacts = self.world.narrow_phase.contact_pairs_with(own);
-        let contacts = contacts.filter(|pair| pair.has_any_active_contact());
-        let contacts = contacts.map(|pair| (pair.collider1, pair.collider2));
-        let overlaps = self.world.narrow_phase.intersection_pairs_with(own);
-        let overlaps = overlaps.filter(|(.., overlap)| *overlap).map(|(one, two, _)| (one, two));
-        let others = contacts.chain(overlaps).map(|(one, two)| if one == own { two } else { one });
+        let others = member.colliders().flat_map(|own| {
+            let contacts = self.world.narrow_phase.contact_pairs_with(own);
+            let contacts = contacts.filter(|pair| pair.has_any_active_contact());
+            let contacts = contacts.map(|pair| (pair.collider1, pair.collider2));
+            let overlaps = self.world.narrow_phase.intersection_pairs_with(own);
+            let overlaps = overlaps.filter(|(.., overlap)| *overlap);
+            let pairs = contacts.chain(overlaps.map(|(one, two, _)| (one, two)));
+            pairs.map(move |(one, two)| if one == own { two } else { one })
+        });
         let names: BTreeSet<&str> = others.filter_map(|other| self.name_of(other)).collect();
         names.into_iter().collect()
     }
@@ -158,9 +170,10 @@ impl Engine {
         if body.is_dynamic() && body.is_sleeping() {
             return None;
         }
-        let own = member.collider;
-        let hits = self.world.narrow_phase.contact_pairs_with(own);
-        let hits = hits.filter_map(|pair| self.hit_of(pair, own, member.velocity));
+        let hits = member.colliders().flat_map(|own| {
+            let pairs = self.world.narrow_phase.contact_pairs_with(own);
+            pairs.filter_map(move |pair| self.hit_of(pair, own, member.velocity))
+        });
         let mut hit = hits.max_by(|a, b| a.push.length().total_cmp(&b.push.length()))?;
         if body.is_dynamic() {
             // What rests is held up by a push in every step.
@@ -229,8 +242,10 @@ impl Engine {
         if !ray.from.is_finite() || ray.length.is_nan() {
             return None;
         }
-        let wanted = |handle: ColliderHandle, _: &Collider| {
+        let wanted = |handle: ColliderHandle, collider: &Collider| {
             self.name_of(handle).is_some_and(|name| !ignored(name))
+                // A platform only stops what comes from above.
+                && (!self.tiles.is_platform(handle) || direction.dot(up_of(collider)) < 0.0)
         };
         let world = &self.world;
         let query = world.broad_phase.as_query_pipeline(
@@ -302,10 +317,10 @@ impl Engine {
             world.narrow_phase.query_dispatcher(),
             &world.bodies,
             &world.colliders,
-            QueryFilter::new().exclude_sensors().exclude_collider(own),
+            QueryFilter::new().exclude_sensors().exclude_collider(own).groups(groups_of(settings)),
         );
         let climbs = settings.character.clone().unwrap_or_default();
-        Some(Walker::new(query, world.colliders.get(own)?, self.gravity, &climbs))
+        Some(Walker::new((query, &self.tiles), world.colliders.get(own)?, self.gravity, &climbs))
     }
 
     pub(crate) fn ground_under(&self, id: &str) -> Option<Ground> {
@@ -337,9 +352,12 @@ impl Engine {
 
     fn forget(&mut self, id: &str) {
         if let Some(member) = self.members.remove(id) {
-            let (number, _) = member.collider.into_raw_parts();
-            self.names.remove(&number);
-            self.tiles.0.remove(&number);
+            for collider in member.colliders() {
+                let (number, _) = collider.into_raw_parts();
+                self.names.remove(&number);
+                self.tiles.parts.remove(&number);
+                self.tiles.maps.remove(&number);
+            }
             self.world.remove_body(member.body);
         }
     }
@@ -361,10 +379,43 @@ impl Engine {
                 if body.angvel() != spin(*solid.spin) {
                     body.set_angvel(spin(*solid.spin), true);
                 }
+                if let Some(map) = solid.map {
+                    self.follow_tiles(solid, map);
+                }
             }
             _ => {
                 self.forget(solid.id);
                 self.add(solid);
+            }
+        }
+    }
+
+    /// Makes again the parts of a map in which the rules changed some tile.
+    fn follow_tiles(&mut self, solid: &Solid, name: &str) {
+        let Some(member) = self.members.get(solid.id) else { return };
+        let (first, _) = member.collider.into_raw_parts();
+        let tiles = self.tiles.maps.get_mut(&first).zip(self.maps.get(name));
+        let Some((tiles, map)) = tiles else { return };
+        let changed = tiles.follow(name, map, solid.tiles);
+        if changed.is_empty() {
+            return;
+        }
+        let handles: Vec<_> = member.colliders().collect();
+        for ((part, kind), handle) in kinds_of(tiles).zip(handles) {
+            if !changed.contains(&part) {
+                continue;
+            }
+            // What rested on a tile sleeps, and would stay in the air.
+            let pairs = self.world.narrow_phase.contact_pairs_with(handle);
+            let near: Vec<_> = pairs.flat_map(|it| [it.collider1, it.collider2]).collect();
+            let near = near.into_iter().filter_map(|it| self.world.colliders.get(it)?.parent());
+            for body in near.filter(|it| *it != member.body).collect::<Vec<_>>() {
+                self.world.wake_up(body, true);
+            }
+            if let Some(collider) = self.world.colliders.get_mut(handle) {
+                let shape = shape_of(tiles, part, kind);
+                collider.set_enabled(shape.is_some());
+                shape.into_iter().for_each(|shape| collider.set_shape(shape));
             }
         }
     }
@@ -385,38 +436,55 @@ impl Engine {
             // A ball sweeps nothing new when it turns, so a wheel may turn as fast as it likes.
             .allow_fast_rotation(solid.shape == Shape::Ball)
             .ccd_enabled(settings.fast)
-            .soft_ccd_prediction(look_ahead(settings));
+            .soft_ccd_prediction(look_ahead(settings, self.has_platforms()));
         let body = if settings.turns { body } else { body.lock_rotations() };
-        let tiles = map.map(|map| Tiles::new(map, solid.size));
-        let collider = match &tiles {
-            Some(tiles) => tiles_collider(tiles, solid.size),
-            None => collider(solid.shape, solid.size),
-        };
-        let collider = collider.density(settings.density);
+        let tiles =
+            solid.map.zip(map).map(|(name, map)| Tiles::new(name, map, solid.size, solid.tiles));
+        let mut parts = tiles.iter().flat_map(|tiles| {
+            kinds_of(tiles).map(|(part, kind)| tiles_collider(tiles, (part, kind), solid))
+        });
+        let collider = parts.next().unwrap_or_else(|| {
+            let whole = collider(solid.shape, solid.size).density(settings.density);
+            whole.collision_groups(groups_of(settings))
+        });
         let piece = solid.piece.and_then(|it| piece_collider(self.cell_of(it)?, settings.density));
+        let piece = piece.map(|it| it.collision_groups(groups_of(settings)));
         let collider = piece.unwrap_or(collider);
+        let piece_or_whole = collider;
         let is_character = settings.motion == Motion::Character;
-        let collider = collider
-            // It touches what it leaves a gap with.
-            .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
-            .sensor(settings.sensor)
-            .friction(settings.friction)
-            .restitution(settings.bounce)
-            .restitution_combine_rule(CoefficientCombineRule::Max)
-            .active_events(ActiveEvents::COLLISION_EVENTS)
-            // Without this a kinematic player would never notice a fixed coin.
-            .active_collision_types(
-                ActiveCollisionTypes::all().difference(ActiveCollisionTypes::FIXED_FIXED),
-            );
-        let (body, collider) = self.world.insert(body, collider);
-        let (number, _) = collider.into_raw_parts();
-        self.names.insert(number, solid.id.to_string());
+        let finish = |collider: ColliderBuilder| {
+            collider
+                // It touches what it leaves a gap with.
+                .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
+                .sensor(settings.sensor)
+                .friction(settings.friction)
+                .restitution(settings.bounce)
+                .restitution_combine_rule(CoefficientCombineRule::Max)
+                .active_events(ActiveEvents::COLLISION_EVENTS)
+                // Without this a kinematic player would never notice a fixed coin.
+                .active_collision_types(
+                    ActiveCollisionTypes::all().difference(ActiveCollisionTypes::FIXED_FIXED),
+                )
+        };
+        let more: Vec<_> = parts.map(finish).collect();
+        let (body, collider) = self.world.insert(body, finish(piece_or_whole));
+        let more: Vec<_> =
+            more.into_iter().map(|it| self.world.insert_collider(it, Some(body))).collect();
+        let (first, _) = collider.into_raw_parts();
+        let handles = || std::iter::once(collider).chain(more.iter().copied());
+        for handle in handles() {
+            self.names.insert(handle.into_raw_parts().0, solid.id.to_string());
+        }
         if let Some(tiles) = tiles {
-            self.tiles.0.insert(number, tiles);
+            for ((part, kind), handle) in kinds_of(&tiles).zip(handles()) {
+                self.tiles.parts.insert(handle.into_raw_parts().0, PartOf { first, part, kind });
+            }
+            self.tiles.maps.insert(first, tiles);
         }
         let member = Member {
             body,
             collider,
+            more,
             shape: solid.shape,
             piece: solid.piece.map(name_of_piece),
             map: solid.map.map(str::to_string),
@@ -426,6 +494,10 @@ impl Engine {
             walked: *solid.velocity,
         };
         self.members.insert(solid.id.to_string(), member);
+    }
+
+    fn has_platforms(&self) -> bool {
+        self.maps.values().any(|map| !map.platforms.is_empty())
     }
 
     fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
@@ -453,57 +525,191 @@ impl Engine {
     }
 }
 
-/// Every tile in one collider.
-fn tiles_collider(tiles: &Tiles, size: Vec3) -> ColliderBuilder {
-    /// No map stops another one, and comparing all their tiles is slow.
-    const MAPS: Group = Group::GROUP_2;
-    let boxes = tiles.boxes().map(|(centre, size)| {
+/// No map stops another one, and comparing all their tiles is slow.
+const MAPS: Group = Group::GROUP_2;
+/// The platforms of the maps.
+const PLATFORMS: Group = Group::GROUP_3;
+
+/// What something that is not a map collides with.
+fn groups_of(settings: &EntityPhysics) -> InteractionGroups {
+    let with = if settings.drops { !PLATFORMS } else { Group::ALL };
+    InteractionGroups::new(Group::ALL, with, InteractionTestMode::And)
+}
+
+/// Each collider of a map, in order.
+fn kinds_of(tiles: &Tiles) -> impl Iterator<Item = (usize, Kind)> + use<> {
+    let platforms = tiles.has_platforms().then_some(Kind::Platform);
+    tiles.parts().flat_map(move |part| {
+        std::iter::once(Kind::Solid).chain(platforms).map(move |kind| (part, kind))
+    })
+}
+
+/// The tiles of one kind in a part of a map; nothing when it has none.
+fn shape_of(tiles: &Tiles, part: usize, kind: Kind) -> Option<SharedShape> {
+    let boxes = tiles.boxes(part, kind).map(|(centre, size)| {
         let place = Pose::from_parts(vector(centre), rotation(Quat::IDENTITY));
         (place, collider(Shape::Box, size).shape)
     });
     let boxes: Vec<_> = boxes.collect();
-    if boxes.is_empty() {
-        return collider(Shape::Box, size).enabled(false);
-    }
-    ColliderBuilder::compound(boxes)
-        .collision_groups(InteractionGroups::new(MAPS, !MAPS, InteractionTestMode::And))
-        .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
+    (!boxes.is_empty()).then(|| SharedShape::compound(boxes))
 }
 
-/// The tiles of every solid that has a map, by the number of its collider.
+fn tiles_collider(tiles: &Tiles, (part, kind): (usize, Kind), solid: &Solid) -> ColliderBuilder {
+    let shape = shape_of(tiles, part, kind);
+    let is_there = shape.is_some();
+    let (own, hooks) = if kind == Kind::Platform {
+        (PLATFORMS, ActiveHooks::MODIFY_SOLVER_CONTACTS | ActiveHooks::FILTER_CONTACT_PAIRS)
+    } else {
+        (MAPS, ActiveHooks::MODIFY_SOLVER_CONTACTS)
+    };
+    let whole = collider(Shape::Box, solid.size);
+    // Nothing pushes a map. Adding up all its tiles takes 40 ms in the largest one, and Rapier does it
+    // again when one changes.
+    let mass = whole.shape.mass_properties(solid.settings.density);
+    shape
+        .map_or(whole, ColliderBuilder::new)
+        .mass_properties(mass)
+        .enabled(is_there)
+        .collision_groups(InteractionGroups::new(
+            own,
+            !(MAPS | PLATFORMS),
+            InteractionTestMode::And,
+        ))
+        .active_hooks(hooks)
+}
+
+/// Where the top of a map looks.
+fn up_of(map: &Collider) -> Vector {
+    map.position().transform_vector(vector(Vec3::Y))
+}
+
+/// The tiles of every solid that has a map.
 #[derive(Default)]
-struct AllTiles(BTreeMap<u32, Tiles>);
+pub(crate) struct AllTiles {
+    /// By the number of the first collider of each one.
+    maps: BTreeMap<u32, Tiles>,
+    /// By the number of each collider.
+    parts: BTreeMap<u32, PartOf>,
+    /// How long a step is.
+    seconds: Real,
+}
+
+/// What a collider has of a map.
+#[derive(Clone, Copy)]
+struct PartOf {
+    first: u32,
+    part: usize,
+    kind: Kind,
+}
+
+impl AllTiles {
+    fn of(&self, collider: ColliderHandle) -> Option<(&Tiles, PartOf)> {
+        let part = self.parts.get(&collider.into_raw_parts().0)?;
+        Some((self.maps.get(&part.first)?, *part))
+    }
+
+    pub(crate) fn is_platform(&self, collider: ColliderHandle) -> bool {
+        self.of(collider).is_some_and(|(_, part)| part.kind == Kind::Platform)
+    }
+
+    /// Whether a surface of a collider stops a character. The top of a platform only does when it was
+    /// over it before the platform moved.
+    pub(crate) fn stops(
+        &self,
+        collider: ColliderHandle,
+        among: &QueryPipeline,
+        (normal, distance): (Vec3, Real),
+    ) -> bool {
+        if self.maps.is_empty() || !self.is_platform(collider) {
+            return true;
+        }
+        let Some(map) = among.colliders.get(collider) else { return true };
+        let body = map.parent().and_then(|body| among.bodies.get(body));
+        let speed = body.map_or(0.0, |body| moved(Vec3::ZERO, body.linvel()).dot(normal));
+        let own = map.position().inverse_transform_vector(vector(normal));
+        looks_up(moved(Vec3::ZERO, own)) && distance >= -SKIN - speed.max(0.0) * self.seconds
+    }
+
+    /// How a collider moves near the one of a map.
+    fn visitor(
+        (bodies, colliders): (&RigidBodySet, &ColliderSet),
+        (visitor, map): (ColliderHandle, ColliderHandle),
+    ) -> Option<Visitor> {
+        let (visitor, map) = (colliders.get(visitor)?, colliders.get(map)?);
+        let bounds = visitor.shape().compute_aabb(&map.position().inv_mul(visitor.position()));
+        let middle = visitor.position().translation;
+        let velocity = |it: &Collider| {
+            let body = it.parent().and_then(|body| bodies.get(body));
+            body.map_or(Vec3::ZERO, |body| moved(Vec3::ZERO, body.velocity_at_point(middle)))
+        };
+        let velocity = vector(velocity(visitor) - velocity(map));
+        Some(Visitor {
+            low: moved(Vec3::ZERO, bounds.mins),
+            high: moved(Vec3::ZERO, bounds.maxs),
+            velocity: moved(Vec3::ZERO, map.position().inverse_transform_vector(velocity)),
+        })
+    }
+}
 
 impl PhysicsHooks for AllTiles {
-    /// Forgets the contacts that [`Tiles::hides`] says are false.
+    /// Keeps the platforms that something crosses out of its way, also when it moves fast.
+    fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
+        let (one, two) = (context.collider1, context.collider2);
+        let (map, other) = if self.is_platform(one) { (one, two) } else { (two, one) };
+        let visitor = Self::visitor((context.bodies, context.colliders), (other, map));
+        let holds = self.of(map).zip(visitor).is_none_or(|((tiles, part), visitor)| {
+            part.kind != Kind::Platform || tiles.may_hold(&visitor, self.seconds)
+        });
+        holds.then(SolverFlags::default)
+    }
+
+    /// Forgets the contacts that [`Tiles::hides`] says are false, and those with a platform that does
+    /// not hold.
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
-        let tiles_of = |collider: ColliderHandle| self.0.get(&collider.into_raw_parts().0);
-        let (one, two) = (tiles_of(context.collider1), tiles_of(context.collider2));
+        let (one, two) = (self.of(context.collider1), self.of(context.collider2));
         let is_first = one.is_some();
-        let handle = if is_first { context.collider1 } else { context.collider2 };
-        let Some(place) = context.colliders.get(handle).map(|map| *map.position()) else { return };
-        let (Some(tiles), Some(contacts)) = (one.or(two), context.rigid_mut()) else { return };
+        let (map, other) = (context.collider1, context.collider2);
+        let (map, other) = if is_first { (map, other) } else { (other, map) };
+        let Some(place) = context.colliders.get(map).map(|map| *map.position()) else { return };
+        let Some((tiles, part)) = one.or(two) else { return };
+        let visitor = if tiles.has_platforms() {
+            Self::visitor((context.bodies, context.colliders), (other, map))
+        } else {
+            None
+        };
+        let Some(contacts) = context.rigid_mut() else { return };
         let (block, normal) = if is_first {
             (contacts.manifold.subshape1, contacts.manifold.local_n1)
         } else {
             (contacts.manifold.subshape2, contacts.manifold.local_n2)
         };
-        let normal = moved(Vec3::ZERO, normal);
+        let (block, normal) = ((part.part, block as usize), moved(Vec3::ZERO, normal));
         contacts.solver_contacts.retain(|contact| {
             let point = if is_first { contact.anchor1 } else { contact.anchor2 };
             let point = moved(Vec3::ZERO, place.inverse_transform_point(point));
-            !tiles.hides(block as usize, point, normal)
+            if part.kind == Kind::Platform {
+                visitor.is_some_and(|it| tiles.holds(block, point, normal, &it))
+            } else {
+                !tiles.hides(block, point, normal, visitor.as_ref())
+            }
         });
     }
 }
 
 /// How far ahead a solid looks for what it will hit, in metres; Rapier never looks further than it
 /// moves in a step. Its other way to stop fast solids misses some 3D boxes when used alone.
-fn look_ahead(settings: &EntityPhysics) -> Real {
-    if settings.fast { MAX_SPEED } else { 0.0 }
+///
+/// Where there are platforms everything looks ahead: what falls would end inside one, and nothing
+/// would tell it from what comes from below.
+fn look_ahead(settings: &EntityPhysics, has_platforms: bool) -> Real {
+    if settings.fast || has_platforms { MAX_SPEED } else { 0.0 }
 }
 
 impl Member {
+    fn colliders(&self) -> impl Iterator<Item = ColliderHandle> + '_ {
+        std::iter::once(self.collider).chain(self.more.iter().copied())
+    }
+
     fn is_like(&self, solid: &Solid) -> bool {
         self.shape == solid.shape
             && self.piece == solid.piece.map(name_of_piece)

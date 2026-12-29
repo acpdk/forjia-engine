@@ -16,7 +16,7 @@ use forja_schema::{
 use glam::Quat;
 
 const SIDE: u32 = 128;
-const STILL: Animation = Animation { cells: Vec::new(), ticks: 1, once: false };
+const STILL: Animation = Animation { cells: Vec::new(), ticks: 1, once: false, borders: None };
 
 /// 32 pixels a metre, on grey, with the same light everywhere.
 fn frame(steady: bool) -> Frame {

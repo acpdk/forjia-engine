@@ -30,6 +30,7 @@ mod sounds;
 mod sprites;
 mod sun;
 mod text;
+mod tiles;
 mod touch;
 mod unique;
 mod values;
@@ -78,11 +79,13 @@ pub use sounds::{
     SOUND_FIX, SOUND_RATE, SoundCue, Sounds,
 };
 pub use sprites::{
-    Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
-    MAX_SHEETS, MAX_SMOOTH_CELLS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
+    Animation, Borders, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS,
+    MAX_PICTURE_SIDE, MAX_SHEETS, MAX_SMOOTH_CELLS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet,
+    Sprite, TileMap,
 };
 pub use sun::Sun;
 pub use text::{Label, LabelPlace, Text, TextPlace};
+pub use tiles::{ChangedTile, TileChanges};
 pub use touch::{
     Corner, MAX_TOUCH_AREAS, MIN_TOUCH_RADIUS, TouchArea, TouchKind, TouchLabel, TouchMark,
 };

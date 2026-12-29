@@ -4,11 +4,16 @@ use forja_schema::{Animation, Sheet, TileMap};
 
 use super::*;
 
-const SHAPES: [Shape; 3] = [Shape::Box, Shape::Ball, Shape::Capsule];
+pub(crate) const SHAPES: [Shape; 3] = [Shape::Box, Shape::Ball, Shape::Capsule];
 
 /// A scene with a map called `level`, with tiles of one metre, centred in the origin.
-fn level(space: Space, rows: Vec<String>, level: EntityPhysics, things: Vec<Entity>) -> Scene {
-    let wall = Animation { cells: vec![0], ticks: 1, once: false };
+pub(crate) fn level(
+    space: Space,
+    rows: Vec<String>,
+    level: EntityPhysics,
+    things: Vec<Entity>,
+) -> Scene {
+    let wall = Animation { cells: vec![0], ticks: 1, once: false, borders: None };
     let sheet = Sheet {
         image: "rock.png".to_string(),
         relief: None,
@@ -17,8 +22,10 @@ fn level(space: Space, rows: Vec<String>, level: EntityPhysics, things: Vec<Enti
         animations: [("wall".to_string(), wall)].into(),
     };
     let size = [rows[0].len() as f32, rows.len() as f32, 4.0];
-    let legend = [("#".to_string(), "wall".to_string())].into();
-    let map = TileMap { sheet: "rock".to_string(), legend, rows };
+    let legend = ["#", "="].map(|it| (it.to_string(), "wall".to_string())).into();
+    // Without them nothing in a level looks ahead, unless it asks for it.
+    let platforms = if rows.iter().any(|row| row.contains('=')) { "=" } else { "" };
+    let map = TileMap { sheet: "rock".to_string(), legend, rows, platforms: platforms.to_string() };
     let level = Entity { size, map: Some("m".to_string()), ..cube("level", [0.0; 3], level) };
     let scene = Scene {
         sheets: [("rock".to_string(), sheet)].into(),
@@ -30,11 +37,16 @@ fn level(space: Space, rows: Vec<String>, level: EntityPhysics, things: Vec<Enti
     scene
 }
 
-fn rows(rows: &[&str]) -> Vec<String> {
+pub(crate) fn rows(rows: &[&str]) -> Vec<String> {
     rows.iter().map(|row| row.to_string()).collect()
 }
 
-fn thing(shape: Shape, width: f32, position: [f32; 3], physics: EntityPhysics) -> Entity {
+pub(crate) fn thing(
+    shape: Shape,
+    width: f32,
+    position: [f32; 3],
+    physics: EntityPhysics,
+) -> Entity {
     let height = if shape == Shape::Capsule { 2.0 * width } else { width };
     Entity { shape, size: [width, height, width], ..cube("thing", position, physics) }
 }
@@ -367,5 +379,128 @@ fn a_map_that_cannot_collide_says_who_has_it() {
             let message = panic.downcast_ref::<String>().unwrap();
             assert!(message.contains(complaint), "{message}");
         }
+    }
+}
+
+#[test]
+fn rules_open_and_close_single_tiles_under_what_rests() {
+    fn dig(world: &mut World<()>) {
+        match world.tick() {
+            // Long enough for what rests to sleep.
+            600 => world.set_tile("level", 1, 1, '.'),
+            // In the middle of the way down.
+            660 => world.set_tile("level", 1, 3, '#'),
+            _ => {}
+        }
+    }
+    for space in SPACES {
+        for shape in SHAPES {
+            let still = EntityPhysics { turns: false, ..dynamic() };
+            let things = vec![thing(shape, 0.8, [-0.5, 1.0, 0.0], still)];
+            let level = level(space, rows(&["....", "####", "....", "...."]), fixed(), things);
+            let bottom_after = |ticks| {
+                let thing = after(&level, ticks, dig, "thing");
+                thing.position.y - thing.size.y / 2.0
+            };
+            assert!((bottom_after(600) - 1.0).abs() < 0.001, "{space:?} {shape:?}");
+            assert!(bottom_after(640) < 0.9, "{space:?} {shape:?}");
+            let end = bottom_after(900);
+            assert!((end + 1.0).abs() < 0.001, "{space:?} {shape:?} {end}");
+        }
+    }
+}
+
+#[test]
+fn a_change_of_tiles_does_not_make_what_rests_touch_again() {
+    fn change_beside(world: &mut World<()>) {
+        if world.tick() > SECOND {
+            let tile = if world.tick().is_multiple_of(2) { '.' } else { '#' };
+            world.set_tile("level", 3, 1, tile);
+            let began = world.began_touching();
+            assert!(began.is_empty(), "{} {began:?}", world.tick());
+            assert_eq!(world.touching("thing"), ["level"], "{}", world.tick());
+        }
+    }
+    for space in SPACES {
+        for tiles in ["###.", "===."] {
+            let things = vec![thing(Shape::Box, 0.8, [-1.5, 0.4, 0.0], dynamic())];
+            let level = level(space, rows(&["....", tiles]), fixed(), things);
+            let end = after(&level, 2 * SECOND, change_beside, "thing").position.y;
+            assert!((end - 0.4).abs() < 0.001, "{space:?} {tiles} {end}");
+        }
+    }
+}
+
+#[test]
+fn a_map_of_many_parts_is_one_thing() {
+    fn roll(world: &mut World<()>) {
+        let (one, two) = ("level".to_string(), "thing".to_string());
+        let again = world.tick() > SECOND && world.began_touching().contains(&(one, two));
+        assert!(!again, "it touched it all the time: {}", world.tick());
+        if world.tick() == SECOND {
+            world.bodies.get_mut("thing").unwrap().velocity.y = -10.0;
+        }
+    }
+    // Each part has 4 rows of so many columns.
+    let wall = vec!["#".repeat(1_000); 80];
+    for space in SPACES {
+        let smooth = EntityPhysics { friction: 0.0, turns: false, ..dynamic() };
+        let things = vec![thing(Shape::Box, 0.8, [500.4, 38.0, 0.0], smooth)];
+        let physics = Some(ScenePhysics { space, gravity: [-10.0, 0.0, 0.0] });
+        let wall = Scene {
+            physics,
+            ..level(space, wall.clone(), EntityPhysics { friction: 0.0, ..fixed() }, things)
+        };
+        let end = after(&wall, 6 * SECOND, roll, "thing");
+        assert!((end.velocity.y + 10.0).abs() < 0.1, "{space:?} {end:?}");
+        assert!((end.position.x - 500.4).abs() < 0.02 && end.position.y < -11.0, "{end:?}");
+    }
+}
+
+#[test]
+fn the_rules_find_a_tile_by_its_place() {
+    let mut turned = level(Space::Full, rows(&["#..", "..#"]), fixed(), Vec::new());
+    turned.entities[0].position = [10.0, 0.0, 0.0];
+    turned.entities[0].size = [6.0, 4.0, 1.0];
+    at_the_start(&turned, |world| {
+        assert_eq!(world.tile_at("level", Vec3::new(7.5, 1.5, 9.0)), Some((0, 0)));
+        assert_eq!(world.tile_at("level", Vec3::new(12.5, -1.5, 0.0)), Some((2, 1)));
+        assert_eq!(world.tile_at("level", Vec3::new(6.9, 1.5, 0.0)), None);
+        assert_eq!(world.tile_at("level", Vec3::new(7.5, -2.1, 0.0)), None);
+        assert_eq!(world.tile_centre("level", 2, 1), Some(Vec3::new(12.0, -1.0, 0.0)));
+        assert_eq!(world.tile_centre("level", 3, 1), None);
+        assert_eq!([0, 1, 3].map(|it| world.tile("level", it, 0)), [Some('#'), Some('.'), None]);
+        assert_eq!(world.tile("moon", 0, 0), None);
+    });
+    turned.entities[0].rotation = [0.0, 0.0, 90.0];
+    at_the_start(&turned, |world| {
+        // The top left corner is now at the bottom left.
+        let centre = world.tile_centre("level", 0, 0).unwrap();
+        assert!(centre.distance(Vec3::new(9.0, -2.0, 0.0)) < 1e-5, "{centre}");
+        assert_eq!(world.tile_at("level", centre), Some((0, 0)));
+    });
+}
+
+#[test]
+fn a_tile_that_cannot_change_says_why() {
+    let cases: [(Rule, &str); 4] = [
+        (|world| world.set_tile("moon", 0, 0, '#'), "`moon`, which does not exist"),
+        (|world| world.set_tile("thing", 0, 0, '#'), "`thing`, which has no `map`"),
+        (
+            |world| world.set_tile("level", 1, 0, '#'),
+            "`level`: the map `m` has no column 1 in row 0",
+        ),
+        (
+            |world| world.set_tile("level", 0, 0, 'z'),
+            "`level`: the `legend` of the map `m` has no `z`",
+        ),
+    ];
+    for (rule, complaint) in cases {
+        let level =
+            level(Space::Flat, rows(&["#"]), fixed(), vec![cube("thing", [9.0; 3], fixed())]);
+        let play = || after(&level, 1, rule, "level");
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(play)).unwrap_err();
+        let message = panic.downcast_ref::<String>().unwrap();
+        assert!(message.contains(complaint), "{message}");
     }
 }

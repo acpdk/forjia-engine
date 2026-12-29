@@ -3,7 +3,10 @@
 
 use forja_assets::Texture;
 use forja_render::{Art, Frame, Image, Item, PlacedMap, PlacedSprite, Renderer, SheetArt};
-use forja_schema::{Animation, Camera, Pixels, Projection, Shape, Sheet, Sprite, TileMap};
+use forja_schema::{
+    Animation, Borders, Camera, Paint, Pixels, Projection, Shape, Sheet, Sprite, TileChanges,
+    TileMap,
+};
 use glam::{Quat, Vec3};
 
 const RED: [u8; 3] = [200, 0, 0];
@@ -23,7 +26,8 @@ fn sheet(relief: Option<[u8; 3]>) -> SheetArt {
     let white = solid(WHITE);
     let rows = [solid(RED), solid(GREEN), white, white, clear, solid(GREY), white, white];
     let texture = |rgba| Texture { width: 4, height: 2, rgba };
-    let animation = |cells: &[u32]| Animation { cells: cells.to_vec(), ticks: 10, once: false };
+    let animation =
+        |cells: &[u32]| Animation { cells: cells.to_vec(), ticks: 10, once: false, borders: None };
     let animations = [("blink", animation(&[0, 1])), ("still", animation(&[0]))];
     SheetArt {
         sheet: Sheet {
@@ -41,6 +45,7 @@ fn sheet(relief: Option<[u8; 3]>) -> SheetArt {
 fn art(palette: &[&str]) -> Art {
     let palette = palette.iter().map(ToString::to_string).collect();
     let map = TileMap {
+        platforms: String::new(),
         sheet: "a".to_string(),
         legend: [("#".to_string(), "still".to_string()), ("b".to_string(), "blink".to_string())]
             .into(),
@@ -197,6 +202,7 @@ fn a_map_draws_each_tile_in_its_place() {
     let mut frame = frame(0.0, 0.0);
     frame.maps = vec![PlacedMap {
         map: "m".to_string(),
+        changes: TileChanges::default(),
         item: item([0.0; 3], 0.5),
         paint: Default::default(),
     }];
@@ -262,6 +268,7 @@ fn what_was_not_loaded_is_drawn_as_its_shape() {
     frame.sprites = vec![sprite([-1.0, 0.0, 0.0], "none")];
     frame.maps = vec![PlacedMap {
         map: "none".to_string(),
+        changes: TileChanges::default(),
         item: item([1.0, 0.0, 0.0], 0.25),
         paint: Default::default(),
     }];
@@ -279,4 +286,183 @@ fn a_sprite_also_works_without_a_small_picture_and_in_perspective() {
     assert_eq!(pixel(&small(&art, &frame), 16, 16), WHITE);
     art.pixels = None;
     assert_eq!(pixel(&draw(&art, &frame, 100, 60), 50, 30), WHITE);
+}
+
+/// The numbers from 0 to 23 as colours that no other one looks like.
+fn color_of(cell: usize) -> [u8; 3] {
+    let cell = u8::try_from(cell).unwrap();
+    [55 + cell % 4 * 60, 55 + cell / 4 % 4 * 60, 55 + cell / 16 * 60]
+}
+
+/// 6 x 4 cells, each of one colour. `ground` is a block at cell 1, with its inner corners in 4, and
+/// after 10 ticks at cell 7. `ore` is cell 23.
+fn ground(smooth: bool, borders: Borders) -> SheetArt {
+    let (columns, rows, side) = (6, 4, 8);
+    let pixels = (0..rows * side).flat_map(|y| (0..columns * side).map(move |x| (x, y)));
+    let rgba = pixels.flat_map(|(x, y)| {
+        let [red, green, blue] = color_of(y / side * columns + x / side);
+        [red, green, blue, 255]
+    });
+    let rgba = rgba.collect();
+    let animation = |cells: &[u32], borders| Animation {
+        cells: cells.to_vec(),
+        ticks: 10,
+        once: false,
+        borders,
+    };
+    let animations = [
+        ("ground".to_string(), animation(&[1, 7], Some(borders))),
+        ("ore".to_string(), animation(&[23], None)),
+    ];
+    SheetArt {
+        sheet: Sheet {
+            image: "a.png".to_string(),
+            relief: None,
+            smooth,
+            cell: [side as u32; 2],
+            animations: animations.into(),
+        },
+        image: Texture { width: (columns * side) as u32, height: (rows * side) as u32, rgba },
+        relief: None,
+    }
+}
+
+/// The cell that a quarter of a tile of ground shows, from what a person would say of its corner.
+fn cell_of_quarter(is_ground: impl Fn(i32, i32) -> bool, right: bool, low: bool) -> usize {
+    let (x, y) = (if right { 1 } else { -1 }, if low { 1 } else { -1 });
+    let (beside, over) = (is_ground(x, 0), is_ground(0, y));
+    if beside && over && !is_ground(x, y) {
+        return 3;
+    }
+    let part = |is_free: bool, is_end: bool| if !is_free { 1 } else { usize::from(is_end) * 2 };
+    part(!beside, right) + part(!over, low) * 6
+}
+
+#[test]
+fn ground_gets_its_borders_from_its_neighbours() {
+    // Every group of neighbours that a tile may have is somewhere, also at the edges of the map.
+    let is_ground = |column: i32, row: i32| (column * 7 + row * row * 5 + column * row) % 11 < 7;
+    let is_ore = |column: i32, row: i32| (column + row * 3) % 7 == 0;
+    let text = |row: i32| -> String {
+        let tile = |column| match (is_ground(column, row), is_ore(column, row)) {
+            (true, true) => 'o',
+            (true, false) => '#',
+            _ => '.',
+        };
+        (0..16).map(tile).collect()
+    };
+    let map = TileMap {
+        sheet: "a".to_string(),
+        legend: [("#", "ground"), ("o", "ore")]
+            .map(|(tile, name)| (tile.to_string(), name.to_string()))
+            .into(),
+        rows: (0..16).map(text).collect(),
+        platforms: String::new(),
+    };
+    for smooth in [false, true] {
+        let sheet =
+            ground(smooth, Borders { joins: ["ore".to_string()].into(), inner_corners: true });
+        let mut seen = std::collections::BTreeSet::new();
+        let art = Art {
+            sheets: [("a".to_string(), sheet)].into(),
+            maps: [("m".to_string(), map.clone())].into(),
+            ..Art::default()
+        };
+        let mut frame = frame(0.0, 0.0);
+        frame.maps = vec![PlacedMap {
+            map: "m".to_string(),
+            changes: TileChanges::default(),
+            item: item([0.0; 3], 4.0),
+            paint: Paint::default(),
+        }];
+        for (tick, first) in [(0, 1), (10, 7)] {
+            frame.tick = tick;
+            // Each tile is 16 pixels wide.
+            let image = draw(&art, &frame, 256, 256);
+            for (x, y) in (0..32).flat_map(|y| (0..32).map(move |x| (x, y))) {
+                let (column, row) = (x / 2, y / 2);
+                let found = pixel(&image, x as u32 * 8 + 4, y as u32 * 8 + 4);
+                let near = |right, down| {
+                    let (column, row) = (column + right, row + down);
+                    let is_outside = [column, row].iter().any(|it| !(0..16).contains(it));
+                    is_outside || is_ground(column, row)
+                };
+                let expected = match (is_ground(column, row), is_ore(column, row)) {
+                    (false, _) => BLUE,
+                    (true, true) => color_of(23),
+                    (true, false) => {
+                        let part = cell_of_quarter(near, x % 2 == 1, y % 2 == 1);
+                        seen.insert(part);
+                        color_of(first + part)
+                    }
+                };
+                assert_eq!(found, expected, "{smooth} {tick}: tile {column} {row}, {x} {y}");
+            }
+        }
+        assert_eq!(seen.len(), 10, "{seen:?}");
+    }
+}
+
+type Changed<'a> = &'a [(usize, usize, char)];
+
+#[test]
+fn a_changed_tile_is_drawn_as_if_the_map_had_always_been_so() {
+    let map = |rows: &[&str]| TileMap {
+        sheet: "a".to_string(),
+        legend: [("#".to_string(), "ground".to_string()), ("o".to_string(), "ore".to_string())]
+            .into(),
+        rows: rows.iter().map(|it| it.to_string()).collect(),
+        platforms: String::new(),
+    };
+    let first = map(&["####", "####", "..#.", "####"]);
+    let steps: [(Changed, TileMap); 4] = [
+        (&[(1, 1, '.')], map(&["####", "#.##", "..#.", "####"])),
+        (&[(3, 2, 'o'), (0, 0, '.')], map(&[".###", "#.##", "..#o", "####"])),
+        (&[], map(&[".###", "#.##", "..#o", "####"])),
+        (&[(1, 1, '#'), (3, 2, '.'), (0, 0, '#')], first.clone()),
+    ];
+    for has_borders in [true, false] {
+        let mut sheet = ground(false, Borders::default());
+        if !has_borders {
+            sheet.sheet.animations.get_mut("ground").unwrap().borders = None;
+        }
+        let art = |map: &TileMap| Art {
+            sheets: [("a".to_string(), sheet.clone())].into(),
+            maps: [("m".to_string(), map.clone())].into(),
+            ..Art::default()
+        };
+        let placed = |x: f32, changes: &TileChanges| PlacedMap {
+            map: "m".to_string(),
+            changes: changes.clone(),
+            item: item([x, 0.0, 0.0], 1.0),
+            paint: Paint::default(),
+        };
+        let mut renderer = Renderer::new().unwrap();
+        renderer.load(&art(&first)).unwrap();
+        let none = TileChanges::default();
+        let (mut changes, mut before) = (none.clone(), none.clone());
+        for (changed, expected) in &steps {
+            for (column, row, tile) in *changed {
+                changes.set(("m", &first), (*column, *row), *tile).unwrap();
+            }
+            // One that never changes, the one that changes, and one that is a step behind.
+            let mut frame = frame(0.0, 0.0);
+            frame.maps = vec![placed(-1.2, &none), placed(0.0, &changes), placed(1.2, &before)];
+            let image = renderer.render(&frame, 256, 256).unwrap();
+            let alone = |x: f32, map: &TileMap| {
+                let mut frame = self::frame(0.0, 0.0);
+                frame.maps = vec![placed(x, &none)];
+                draw(&art(map), &frame, 256, 256)
+            };
+            for (x, map) in [(-1.2, &first), (0.0, expected)] {
+                let alone = alone(x, map);
+                let left = ((x + 2.0 - 0.5) * 64.0) as u32;
+                for (x, y) in (96..160).flat_map(|y| (left..left + 64).map(move |x| (x, y))) {
+                    assert_eq!(pixel(&image, x, y), pixel(&alone, x, y), "{changed:?} {x} {y}");
+                }
+            }
+            before = changes.clone();
+        }
+        assert_eq!(changes, none);
+    }
 }

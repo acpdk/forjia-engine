@@ -31,7 +31,7 @@ fn sheet(side: u32, smooth: bool, alpha: impl Fn(u32, u32) -> u8) -> SheetArt {
         0 => [0, 255, 0, 0],
         alpha => [255, 255, 255, alpha],
     };
-    let still = Animation { cells: vec![0], ticks: 10, once: false };
+    let still = Animation { cells: vec![0], ticks: 10, once: false, borders: None };
     SheetArt {
         sheet: Sheet {
             image: "a.png".to_string(),
@@ -47,6 +47,7 @@ fn sheet(side: u32, smooth: bool, alpha: impl Fn(u32, u32) -> u8) -> SheetArt {
 
 fn art() -> Art {
     let map = TileMap {
+        platforms: String::new(),
         sheet: "smooth".to_string(),
         legend: [("#".to_string(), "still".to_string())].into(),
         rows: vec!["###".to_string(); 3],
@@ -152,7 +153,12 @@ fn a_small_drawing_shows_the_average_of_its_pixels() {
 fn copies_side_by_side_leave_no_line() {
     let copy = |x| sprite("smooth", item([x, 0.0, 0.0], 1.3, WHITE), NONE);
     let copies = draw(&frame(vec![copy(-1.3), copy(0.0), copy(1.3)]));
-    let map = PlacedMap { map: "m".to_string(), item: item([0.0; 3], 3.9, WHITE), paint: NONE };
+    let map = PlacedMap {
+        map: "m".to_string(),
+        changes: Default::default(),
+        item: item([0.0; 3], 3.9, WHITE),
+        paint: NONE,
+    };
     let map = draw(&Frame { maps: vec![map], ..frame(vec![]) });
     for x in 2..62 {
         assert_eq!(pixel(&copies, x, SIDE / 2), [255; 3], "copies, at {x}");
