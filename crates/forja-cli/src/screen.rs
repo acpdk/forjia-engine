@@ -6,6 +6,7 @@ use forja_platform::SurfaceHandle;
 use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
+use crate::pace::PicturePace;
 use crate::times::{Clock, PictureTimes, Shown};
 
 /// Draws on its own thread, so that a slow graphics card never delays the input or the rules.
@@ -30,6 +31,8 @@ pub(crate) struct Picture {
     pub(crate) size: (u32, u32),
     /// When the devices were read for it.
     pub(crate) input_at: Duration,
+    /// Pictures that its screen shows in a second, if it is known.
+    pub(crate) screen_rate: Option<f64>,
 }
 
 #[derive(Default)]
@@ -40,6 +43,8 @@ struct Slot {
     /// Whether the player could not see the game before the next picture.
     was_hidden: bool,
     is_closed: bool,
+    /// When the last picture began, if nobody has asked yet.
+    begun: Option<Duration>,
 }
 
 impl Screen {
@@ -52,8 +57,11 @@ impl Screen {
         let next = Arc::new(Next::default());
         let source = Arc::clone(&next);
         let thread = thread::spawn(move || {
-            let mut times = PictureTimes::default();
-            while let Some((art, picture, was_hidden)) = source.take() {
+            let (mut times, mut pace) = (PictureTimes::default(), PicturePace::default());
+            loop {
+                let asked = clock.now();
+                let Some((art, picture, was_hidden)) = source.take(asked) else { break };
+                pace.begun(clock.now(), picture.screen_rate);
                 if was_hidden {
                     times.stopped();
                 }
@@ -65,12 +73,26 @@ impl Screen {
                     renderer.move_to(window.clone());
                 }
                 let begun = clock.now();
-                if renderer.show(&picture.frame, &picture.marks, picture.size)? {
-                    renderer.wait()?;
-                    let at = clock.now();
-                    let (tick, drawn) = (picture.frame.tick, Some((begun, at)));
-                    times.note(&Shown { tick, input_at: picture.input_at, drawn, at });
+                let is_drawn = renderer.draw(&picture.frame, &picture.marks, picture.size)?;
+                renderer.wait()?;
+                let ended = clock.now();
+                renderer.present()?;
+                let given_at = clock.now();
+                // The next picture is chosen as late as possible, so that its input is new.
+                renderer.begin()?;
+                let at = clock.now();
+                pace.drawn(ended, at);
+                if is_drawn {
+                    let (tick, input_at) = (picture.frame.tick, picture.input_at);
+                    times.note(&Shown {
+                        tick,
+                        input_at,
+                        drawn: Some((begun, ended)),
+                        given_at,
+                        at,
+                    });
                 }
+                thread::sleep(pace.left(clock.now()));
             }
             Ok(times)
         });
@@ -81,6 +103,11 @@ impl Screen {
     pub(crate) fn show(&self, picture: Picture) {
         self.next.lock().picture = Some(picture);
         self.next.changed.notify_one();
+    }
+
+    /// When the last picture began, once.
+    pub(crate) fn last_begun(&self) -> Option<Duration> {
+        self.next.lock().begun.take()
     }
 
     /// Loads the art of another level before the next picture. Those not drawn yet are forgotten.
@@ -109,9 +136,10 @@ impl Screen {
 }
 
 impl Next {
-    /// Waits for a picture; nothing once the screen is closed.
-    fn take(&self) -> Option<(Option<Art>, Picture, bool)> {
+    /// Waits for a picture to begin with it `now`; nothing once the screen is closed.
+    fn take(&self, now: Duration) -> Option<(Option<Art>, Picture, bool)> {
         let mut slot = self.lock();
+        slot.begun = Some(now);
         while slot.picture.is_none() && !slot.is_closed {
             slot = self.changed.wait(slot).unwrap_or_else(PoisonError::into_inner);
         }

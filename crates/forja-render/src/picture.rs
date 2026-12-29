@@ -272,7 +272,8 @@ mod tests {
 
                 let window = window_texture(device, format, width, height);
                 let mut encoder = device.create_command_encoder(&Default::default());
-                screen.show(&renderer.painter, &mut encoder, (&frame, false), &[], &window);
+                screen.draw(&renderer.painter, &mut encoder, (&frame, false), (width, height));
+                screen.copy(&renderer.painter, &mut encoder, &[], &window);
                 let mut shown = renderer.finish(encoder, &window).unwrap();
                 if [Bgra8Unorm, Bgra8UnormSrgb].contains(&format) {
                     shown.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
@@ -315,7 +316,8 @@ mod tests {
             let window = window_texture(device, Rgba8Unorm, width, height);
             let mut encoder = device.create_command_encoder(&Default::default());
             let frame = Frame::new(camera.clone(), [background; 3]);
-            screen.show(&renderer.painter, &mut encoder, (&frame, false), marks, &window);
+            screen.draw(&renderer.painter, &mut encoder, (&frame, false), (width, height));
+            screen.copy(&renderer.painter, &mut encoder, marks, &window);
             renderer.finish(encoder, &window).unwrap()
         };
         let at = |rgba: &[u8], x: u32, y: u32| rgba[((y * width + x) * BYTES_PER_PIXEL) as usize];
@@ -375,7 +377,8 @@ mod tests {
         let mut screen = Screen::new(&renderer.painter, Rgba8Unorm).unwrap();
         let window = window_texture(device, Rgba8Unorm, width, height);
         let mut encoder = device.create_command_encoder(&Default::default());
-        screen.show(&renderer.painter, &mut encoder, (&frame, false), &[stick, button], &window);
+        screen.draw(&renderer.painter, &mut encoder, (&frame, false), (width, height));
+        screen.copy(&renderer.painter, &mut encoder, &[stick, button], &window);
         assert!(renderer.finish(encoder, &window).unwrap() == with.rgba);
     }
 
