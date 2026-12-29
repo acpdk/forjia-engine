@@ -247,7 +247,9 @@ impl Models {
             let (images, corners) = (images.get(name)?.clone(), material.corners);
             Some((name.clone(), LoadedCoat { pipelines, numbers, has_holes, images, corners }))
         };
-        self.coats = art.materials.iter().filter_map(load).collect();
+        // A model already reads nearly all the textures that every graphics card allows.
+        let materials = art.materials.iter().filter(|(_, it)| !it.sees_behind);
+        self.coats = materials.filter_map(load).collect();
     }
 
     /// Uploads the images of the materials of the game, by the name of each material.

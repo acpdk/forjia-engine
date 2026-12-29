@@ -19,7 +19,13 @@ fn material(body: &str) -> MaterialArt {
         ("heat".to_string(), MaterialNumber::One(0.5)),
         ("tint".to_string(), MaterialNumber::Three([0.0, 1.0, 0.0])),
     ];
-    MaterialArt { source, numbers: numbers.into(), images: BTreeMap::new(), corners: None }
+    MaterialArt {
+        source,
+        numbers: numbers.into(),
+        images: BTreeMap::new(),
+        corners: None,
+        sees_behind: false,
+    }
 }
 
 fn coat(numbers: &[(&str, MaterialNumber)]) -> Coat {
@@ -225,9 +231,15 @@ fn an_image_of_relief_turns_the_surface() {
 fn says_the_line_of_each_mistake() {
     let mistake = |source: &str| {
         let numbers = material("").numbers;
-        MaterialArt { source: source.to_string(), numbers, images: BTreeMap::new(), corners: None }
-            .check()
-            .unwrap_err()
+        MaterialArt {
+            source: source.to_string(),
+            numbers,
+            images: BTreeMap::new(),
+            corners: None,
+            sees_behind: false,
+        }
+        .check()
+        .unwrap_err()
     };
     let begin = "fn surface(at: At, plain: Surface) -> Surface {\n";
     for (body, line, words) in [

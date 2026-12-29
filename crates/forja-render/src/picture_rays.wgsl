@@ -1,5 +1,5 @@
 // Rays over the depth of the picture, until something is in front of them. A shader that uses this
-// has `to_scene`, `depths`, `light` and `smoothing`.
+// has `to_scene`, `depths`, `picture` and `smoothing`.
 
 // Places looked at along a ray as long as the picture is high, the fewest along a shorter one, and
 // how many times the last step is halved.
@@ -79,13 +79,13 @@ fn hit(start: vec3f, end: vec3f, first: f32) -> vec2f {
 
 // The light of the picture around a place of it, as far as `radius` to each side and up.
 fn blurred(at: vec2f, radius: vec2f, turn: f32) -> vec3f {
-    let size = vec2f(textureDimensions(light));
-    if radius.y < 0.75 { return textureSampleLevel(light, smoothing, at, 0).rgb; }
+    let size = vec2f(textureDimensions(picture));
+    if radius.y < 0.75 { return textureSampleLevel(picture, smoothing, at, 0).rgb; }
     var sum = vec4f(0);
     for (var index = 0; index < BLURS; index++) {
         let angle = (f32(index) * 0.381966 + turn) * 6.2831853;
         let away = sqrt((f32(index) + 0.5) / f32(BLURS)) * radius;
-        let color = textureSampleLevel(light, smoothing, at + vec2f(cos(angle), sin(angle)) * away / size, 0).rgb;
+        let color = textureSampleLevel(picture, smoothing, at + vec2f(cos(angle), sin(angle)) * away / size, 0).rgb;
         // One very bright pixel would leave its shape in the blur.
         let weight = 1 / (1 + max(color.r, max(color.g, color.b)));
         sum += vec4f(color, 1) * weight;

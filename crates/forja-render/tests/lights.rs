@@ -15,7 +15,13 @@ const REAL: &str = "fn light(at: At, facing: f32, clear: f32) -> vec3f {
 fn material(light: &str) -> MaterialArt {
     let source =
         format!("fn surface(at: At, plain: Surface) -> Surface {{\n    return plain;\n}}\n{light}");
-    MaterialArt { source, numbers: BTreeMap::new(), images: BTreeMap::new(), corners: None }
+    MaterialArt {
+        source,
+        numbers: BTreeMap::new(),
+        images: BTreeMap::new(),
+        corners: None,
+        sees_behind: false,
+    }
 }
 
 fn item(shape: Shape, position: [f32; 3], size: [f32; 3]) -> Item {

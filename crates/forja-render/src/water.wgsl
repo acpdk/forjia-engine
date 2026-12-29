@@ -4,7 +4,7 @@
 @group(1) @binding(0) var<uniform> to_scene: mat4x4f;
 // The picture and its depth before this water.
 @group(1) @binding(1) var depths: texture_depth_2d;
-@group(1) @binding(2) var light: texture_2d<f32>;
+@group(1) @binding(2) var picture: texture_2d<f32>;
 @group(1) @binding(3) var smoothing: sampler;
 
 // `water.rs` writes it.

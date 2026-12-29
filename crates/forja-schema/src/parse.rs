@@ -680,6 +680,14 @@ mod tests {
             let found = read(&place, value).unwrap_err();
             assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
         }
+        let mut scene = scene();
+        scene["models"] = json!({"glass": "glass.glb"});
+        scene["materials"] = json!({"clear": {"file": "clear.wgsl", "sees_behind": true}});
+        scene["entities"][0]["material"] = json!({"name": "clear"});
+        assert!(parse_scene(&scene.to_string()).unwrap().materials["clear"].sees_behind);
+        scene["entities"][0]["model"] = json!("glass");
+        let found = parse_scene(&scene.to_string()).unwrap_err();
+        assert_eq!(found[0].code, "model_that_sees_behind");
     }
 
     #[test]

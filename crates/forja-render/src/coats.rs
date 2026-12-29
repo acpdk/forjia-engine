@@ -9,9 +9,10 @@ use crate::frame::to_bytes;
 use crate::items::{self, create_pipeline};
 use crate::models::MAX_PICTURE_TRIANGLES;
 use crate::past::Past;
-use crate::sight::{Places, Sight, mark_of};
+use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::through::Through;
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, RenderError, bends};
+use crate::{Art, Frame, Item, PlacedCoat, RenderError, bends};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -24,6 +25,8 @@ pub struct MaterialArt {
     pub images: BTreeMap<String, ImageArt>,
     /// Whether it moves the corners of things.
     pub corners: Option<MaterialCorners>,
+    /// Whether it reads what the picture has behind it. Only shapes can have it.
+    pub sees_behind: bool,
 }
 
 /// An image that a material reads.
@@ -53,6 +56,12 @@ const BEFORE: &str = concat!(
     include_str!("at.wgsl"),
     include_str!("coat.wgsl")
 );
+/// What goes after them for a material that sees what is behind.
+const THROUGH: &str = concat!(
+    include_str!("picture_rays.wgsl"),
+    include_str!("behind.wgsl"),
+    include_str!("through.wgsl")
+);
 /// The same for models.
 const BEFORE_OF_MODELS: &str = concat!(
     include_str!("moved.wgsl"),
@@ -76,6 +85,7 @@ pub(crate) const BINDING_OF_MODELS: u32 = 2;
 pub(crate) struct Coats {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
+    through: Through,
     loaded: BTreeMap<String, Loaded>,
 }
 
@@ -86,6 +96,7 @@ struct Loaded {
     has_holes: bool,
     images: CoatImages,
     corners: Option<MaterialCorners>,
+    sees_behind: bool,
 }
 
 /// The things of one material in a picture.
@@ -95,13 +106,20 @@ struct Group<'a> {
     coats: wgpu::BindGroup,
 }
 
-/// All of them.
+/// Those that see nothing behind them.
 pub(crate) struct Prepared<'a>(Vec<Group<'a>>);
+
+/// A thing that sees what is behind it, ready to draw.
+pub(crate) struct Behind<'a> {
+    group: Group<'a>,
+    pub(crate) ball: Ball,
+}
 
 impl MaterialArt {
     /// What the graphics card runs for shapes.
     fn shader(&self) -> String {
-        self.after(BEFORE, (1, 0))
+        let through = if self.sees_behind { THROUGH } else { "" };
+        self.after(&[BEFORE, through].concat(), (1, 0))
     }
 
     /// The same for models.
@@ -139,7 +157,9 @@ impl MaterialArt {
         let images = CoatImages::declare((group, binding.saturating_add(1)), self.images.iter());
         let bends = bends::declare(self.corners.as_ref());
         let own = [before, &numbers, &images, &bends, &self.source].concat();
-        if self.has_light() { Stage::source_with(OWN_SHARE, &own) } else { Stage::source(&own) }
+        let share = if self.has_light() { OWN_SHARE } else { Stage::SHARE };
+        let alone = if own.contains("fn from_picture(") { "" } else { Stage::ALONE };
+        Stage::source_with(share, alone, &own)
     }
 
     /// Whether the file says how the surface takes light.
@@ -161,7 +181,7 @@ impl MaterialArt {
             }
         }
         self.check_in(&self.shader())?;
-        self.check_in(&self.shader_of_models())
+        if self.sees_behind { Ok(()) } else { self.check_in(&self.shader_of_models()) }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -220,7 +240,8 @@ impl Coats {
             bind_group_layouts: &[Some(&views.layout), Some(&layout)],
             immediate_size: 0,
         });
-        Self { layout, pipeline_layout, loaded: BTreeMap::new() }
+        let through = Through::new(device, views, &layout);
+        Self { layout, pipeline_layout, through, loaded: BTreeMap::new() }
     }
 
     pub(crate) fn load(
@@ -233,14 +254,17 @@ impl Coats {
         let load = |(material, images): (&MaterialArt, &CoatImages)| {
             let shader = Stage::compile_whole(device, "material of the game", material.shader());
             let has_holes = material.has_holes();
+            let sees_behind = material.sees_behind;
+            let layout =
+                if sees_behind { &self.through.pipeline_layout } else { &self.pipeline_layout };
             let pipelines = Stage::ALL.map(|stage| {
-                let (device, layout, shader) =
-                    (device.clone(), self.pipeline_layout.clone(), shader.clone());
+                let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
                 let pipeline = LatePipeline::new(Box::new(move || {
                     create_pipeline(&device, &layout, &shader, stage, has_holes)
                 }));
                 // The others are for some games, and wait until they are used.
-                let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
+                let is_common = stage == Stage::Picture
+                    || (!sees_behind && matches!(stage, Stage::Depth | Stage::Shadows));
                 if is_common || (stage == Stage::Around && bounces) {
                     LatePipeline::force(&pipeline);
                 }
@@ -252,6 +276,7 @@ impl Coats {
                 has_holes,
                 images: images.clone(),
                 corners: material.corners,
+                sees_behind,
             }
         };
         let loaded = art.materials.iter().filter_map(|(name, material)| {
@@ -276,47 +301,97 @@ impl Coats {
         missing.map(|it| it.item)
     }
 
+    /// Those that see nothing behind them, which hide what is there.
+    pub(crate) fn solid<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = &'a PlacedCoat> {
+        frame.coats.iter().filter(|it| !self.sees_behind(it))
+    }
+
+    fn sees_behind(&self, placed: &PlacedCoat) -> bool {
+        self.loaded.get(&placed.coat.name).is_some_and(|it| it.sees_behind)
+    }
+
     pub(crate) fn prepare(
         &self,
         device: &wgpu::Device,
         frame: &Frame,
         past: Option<&Past>,
     ) -> Prepared<'_> {
-        let seconds = seconds_of(frame);
-        let groups = self.loaded.iter().filter_map(|(name, loaded)| {
+        let groups = self.loaded.iter().filter(|(_, it)| !it.sees_behind);
+        let groups = groups.filter_map(|(name, loaded)| {
             let mut placed: Vec<_> =
                 frame.coats.iter().filter(|it| it.coat.name == *name).collect();
             if placed.is_empty() {
                 return None;
             }
             placed.sort_by_key(|it| it.item.shape != Shape::Box);
-            let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
-            let changes = loaded.has_holes || loaded.corners.is_some();
-            let mark = |bytes: &[u8]| if changes { mark_of(bytes) } else { 0 };
-            let bytes: Vec<_> = placed
-                .iter()
-                .map(|it| {
-                    coat_bytes(
-                        (&it.coat, &it.item),
-                        (&loaded.numbers, loaded.corners.as_ref()),
-                        seconds,
-                    )
-                })
-                .collect();
-            let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
-            let coats = create_coats(device, (0, ago_of(past, seconds)), &bytes.concat());
-            let resources =
-                [coats.as_entire_binding()].into_iter().chain(loaded.images.resources());
-            let coats = bind(device, &self.layout, resources);
-            let items = items::Prepared::new(
-                device,
-                things,
-                (boxes, loaded.corners.as_ref(), seconds),
-                past,
-            );
-            Some(Group { loaded, items, coats })
+            Some(self.group(device, loaded, &placed, (seconds_of(frame), past)))
         });
         Prepared(groups.collect())
+    }
+
+    /// Those that `sight` sees and that see what is behind them, the farthest first.
+    pub(crate) fn prepare_behind(
+        &self,
+        device: &wgpu::Device,
+        frame: &Frame,
+        sight: &Sight,
+    ) -> Vec<Behind<'_>> {
+        let mut things: Vec<_> = frame
+            .coats
+            .iter()
+            .filter_map(|it| {
+                let loaded = self.loaded.get(&it.coat.name).filter(|it| it.sees_behind)?;
+                let mut ball = Ball::around(&it.item);
+                ball.radius += loaded.corners.map_or(0.0, |it| it.reach);
+                let away = frame.distance(it.item.position);
+                sight.sees(ball).then_some((away, ball, loaded, it))
+            })
+            .collect();
+        things.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let prepare = |(_, ball, loaded, placed)| {
+            let group = self.group(device, loaded, &[placed], (seconds_of(frame), None));
+            Behind { group, ball }
+        };
+        things.into_iter().map(prepare).collect()
+    }
+
+    /// Draws them.
+    pub(crate) fn through(&self) -> &Through {
+        &self.through
+    }
+
+    /// `placed` has the boxes first.
+    fn group<'a>(
+        &self,
+        device: &wgpu::Device,
+        loaded: &'a Loaded,
+        placed: &[&PlacedCoat],
+        (seconds, past): (f32, Option<&Past>),
+    ) -> Group<'a> {
+        let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
+        let corners = loaded.corners.as_ref();
+        let changes = loaded.has_holes || corners.is_some();
+        let mark = |bytes: &[u8]| if changes { mark_of(bytes) } else { 0 };
+        let numbers = (&loaded.numbers, corners);
+        let bytes: Vec<_> =
+            placed.iter().map(|it| coat_bytes((&it.coat, &it.item), numbers, seconds)).collect();
+        let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
+        let coats = create_coats(device, (0, ago_of(past, seconds)), &bytes.concat());
+        let resources = [coats.as_entire_binding()].into_iter().chain(loaded.images.resources());
+        let coats = bind(device, &self.layout, resources);
+        let items = items::Prepared::new(device, things, (boxes, corners, seconds), past);
+        Group { loaded, items, coats }
+    }
+}
+
+impl Behind<'_> {
+    /// All but the group of the material is already there.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, stage: Stage) {
+        let Group { loaded, items, coats } = &self.group;
+        let Some(pipeline) = loaded.pipelines.get(&stage) else { return };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, coats, &[]);
+        items.draw_all(pass);
     }
 }
 

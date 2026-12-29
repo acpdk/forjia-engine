@@ -49,7 +49,13 @@ fn art(body: &str) -> Art {
         models: models.map(|(name, model)| (name.to_string(), model)).into(),
         materials: [(
             "own".to_string(),
-            MaterialArt { source, numbers, images: BTreeMap::new(), corners: None },
+            MaterialArt {
+                source,
+                numbers,
+                images: BTreeMap::new(),
+                corners: None,
+                sees_behind: false,
+            },
         )]
         .into(),
         ..Art::default()

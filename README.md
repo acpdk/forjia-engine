@@ -407,6 +407,25 @@ fn surface(at: At, plain: Surface) -> Surface {
   looks at the light, 0 at its side and -1 where it looks away, and `clear` is what is not in the shadow,
   from 0 to 1. A real surface is `vec3f(max(facing, 0) * clear)`. `light_from(at, direction)`, also in
   `surface`, is the light that comes from all sides on what looks there, for a bright edge in `glow`.
+- `"sees_behind": true` is for glass, water, hot air or a shield: what is behind is already in the
+  picture, and the file reads it. This is a glass that bends it and takes some of its colour:
+
+  ```wgsl
+  fn surface(at: At, plain: Surface) -> Surface {
+      let bent = refract(-at.to_eye, at.normal, 1 / 1.5);
+      let behind = behind_at(picture_at(at.world + bent * 0.1));
+      var out = plain;
+      out.color = vec3f(0);
+      out.roughness = 0.05;
+      out.glow = behind.color * vec3f(0.8, 0.95, 0.85);
+      return out;
+  }
+  ```
+
+  `picture_at(place)` is where a place of the scene is in the picture. `behind_at` gives the `color` that is
+  there, its `place` and whether it `is_sky`, so `distance(behind.place, at.world)` is how much water there
+  is. The surface also reflects the picture. Those that are nearer see the others. Only a `shape` can have
+  it, it leaves no shadow, and what is hidden or out of the picture is not there to be found.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`

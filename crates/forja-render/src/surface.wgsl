@@ -83,9 +83,10 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let mirror = reflect(-eye, normal);
     let near = reflected(in.world, mirror, roughness);
     let shine = reflected_share(max(dot(normal, eye), 0), roughness, reflection);
-    if view.ambient.w > 0 || near.a > 0 || has_around() {
+    let found = from_picture(in.clip, in.world, normal, mirror, roughness);
+    if view.ambient.w > 0 || near.a + found.a > 0 || has_around() {
         let far = mirrored_sky(in.world, mirror, roughness);
-        let mirrored = near.rgb + far * (1 - near.a);
+        let mirrored = mix(near.rgb + far * (1 - near.a), found.rgb, found.a);
         ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
     }
     var lit = ambient + direct * sun_on(in.world, normal);

@@ -56,6 +56,10 @@ pub struct Material {
     /// `fn corner(at: At) -> vec3f`, which says where the corner at `at.own` goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corners: Option<MaterialCorners>,
+    /// Whether it reads what the picture has behind it, as glass, water and hot air do, with
+    /// `behind_at(picture_at(place))`. It costs more, only shapes can have it, and they leave no shadow.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sees_behind: bool,
 }
 
 /// How a material moves the corners of things.
@@ -271,6 +275,14 @@ impl Scene {
                 ));
                 continue;
             };
+            if material.sees_behind && entity.model.is_some() {
+                found.push(Diagnostic::new(
+                    "model_that_sees_behind",
+                    &at,
+                    "only a `shape` can have a material with `sees_behind`",
+                    "Give the material to a `shape` in the place of the glass or the water.",
+                ));
+            }
             for (name, number) in &coat.numbers {
                 let at = format!("{at}.numbers.{name}");
                 number.check(&at, found);

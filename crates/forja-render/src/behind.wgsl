@@ -11,7 +11,7 @@ struct Behind {
 fn behind_at(uv: vec2f) -> Behind {
     let seen = vec2f(uv.x, 1 - uv.y) * 2 - 1;
     let depth = depth_at(seen);
-    let color = textureSampleLevel(light, smoothing, uv, 0).rgb;
+    let color = textureSampleLevel(picture, smoothing, uv, 0).rgb;
     return Behind(color, scene_at(vec3f(seen, depth)), depth >= 1);
 }
 
