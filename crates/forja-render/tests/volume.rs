@@ -88,7 +88,7 @@ fn fog_shines_around_the_sun_and_covers_the_sky() {
 #[test]
 fn a_lamp_shines_in_the_fog_around_it_but_not_behind_a_wall() {
     let mut frame = frame(DEEP, sun([0.0, 1.0, 0.0], 0.0, BLACK), Vec::new());
-    let lamp = Lamp { color: [9.0; 3], reach: 12.0, shadows: true };
+    let lamp = Lamp { color: [9.0; 3], reach: 12.0, shadows: true, ..Lamp::default() };
     frame.lamps = vec![PlacedLamp { lamp, item: cuboid([0.0; 3], [0.1; 3]) }];
     let row = |frame: &Frame| {
         let image = draw(frame);

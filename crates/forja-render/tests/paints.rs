@@ -37,6 +37,7 @@ fn sheet(side: u32, smooth: bool, alpha: impl Fn(u32, u32) -> u8) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth,
+            lit: false,
             cell: [side, side],
             animations: [("still".to_string(), still)].into(),
         },
@@ -76,7 +77,12 @@ fn item(position: [f32; 3], side: f32, color: [f32; 3]) -> Item {
 
 fn sprite(sheet: &str, item: Item, paint: Paint) -> PlacedSprite {
     let (sheet, animation) = (sheet.to_string(), "still".to_string());
-    PlacedSprite { sprite: Sprite { sheet, animation, start: 0, flipped: false }, item, paint }
+    PlacedSprite {
+        sprite: Sprite { sheet, animation, start: 0, flipped: false },
+        item,
+        paint,
+        blocks_light: false,
+    }
 }
 
 fn frame(sprites: Vec<PlacedSprite>) -> Frame {
@@ -158,6 +164,7 @@ fn copies_side_by_side_leave_no_line() {
         changes: Default::default(),
         item: item([0.0; 3], 3.9, WHITE),
         paint: NONE,
+        blocks_light: false,
     };
     let map = draw(&Frame { maps: vec![map], ..frame(vec![]) });
     for x in 2..62 {

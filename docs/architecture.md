@@ -18,7 +18,8 @@ bot: a program that holds controls ◄──► the same step, one JSON line eac
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
 ```
 
-Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`, `schema ← platform`,
+Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,
+`schema ← puppets ← core`, `puppets ← render`, `schema ← platform`,
 `schema ← audio`, `files ← assets ← render`, `files ← audio`, and `cli` joins them. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
 commands.
@@ -66,6 +67,7 @@ commands.
 | A tile map is drawn as one image whose tiles the graphics card looks up | It costs the same with ten tiles as with a million |
 | Tiles that rules change belong to the entity, as a list of what differs from its map | A scene never changes, two entities may share a map, and saved games and the hash only grow with what changed |
 | Sprites and the camera are moved to a whole pixel only when they are drawn | The rules keep exact positions, and nothing shakes |
+| What hides everything behind it is drawn first and from near to far, and only the rest is put in order and mixed | A game that asks for no `paint` nor `smooth` pays nothing for them, and its picture stays the same |
 | Physics use Rapier, one library for 2D and one for 3D, from the same source file in `forja-physics` | A scene chooses with one word and the rules stay the same; both are always linked, which adds less than 0.1 s to a rebuild |
 | Entities are the truth of the physics: rules write `position`, `velocity` or `physics` and the engine carries it to Rapier and back | There is no second set of objects to keep in step, and removing an entity is enough |
 | The tiles of a map that collide are joined in large boxes, and touches on a side that another tile covers are ignored | Things trip where two tiles meet otherwise, also with the voxels of Rapier. In 3D this needs the touches of each box apart, so Rapier does not join them; a map of a million tiles is ready in 0.1 s, or 0.5 s when no two tiles touch |

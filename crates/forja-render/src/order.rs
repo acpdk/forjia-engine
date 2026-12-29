@@ -23,6 +23,7 @@ pub(crate) struct Turn {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     Images(Range<usize>),
+    Puppets(Range<usize>),
     Labels(Range<u32>),
     Particles(Range<u32>),
     /// The smoke that fills rooms.
@@ -58,25 +59,34 @@ enum Mark {
     Layer,
     Smoke,
     Image(usize),
+    Puppet(usize),
 }
 
 impl Order {
     /// Each list has the turns of its things, already in order. At the same distance images go first,
-    /// and then letters. Images may be left out with `is_seen`.
+    /// then puppets, and then letters. Images may be left out with `is_seen`.
     pub(crate) fn new(
         images: &[Turn],
         is_seen: impl Fn(usize) -> bool,
+        puppets: &[Turn],
         labels: &[Turn],
         particles: &[Turn],
     ) -> Self {
-        let layers: BTreeSet<i32> =
-            images.iter().chain(labels).chain(particles).map(|it| it.layer).collect();
+        let layers: BTreeSet<i32> = images
+            .iter()
+            .chain(puppets)
+            .chain(labels)
+            .chain(particles)
+            .map(|it| it.layer)
+            .collect();
         let start = |layer, is_clear| Turn { layer, is_clear, away: f32::INFINITY };
         let starts = layers.into_iter().map(|layer| (start(layer, false), Mark::Layer));
         let images = images.iter().enumerate().filter(|(index, _)| is_seen(*index));
         let images = images.map(|(index, turn)| (*turn, Mark::Image(index)));
+        let puppets = puppets.iter().enumerate().map(|(index, turn)| (*turn, Mark::Puppet(index)));
+        let smoke = [(start(0, true), Mark::Smoke)];
         let mut marks: Vec<(Turn, Mark)> =
-            starts.chain([(start(0, true), Mark::Smoke)]).chain(images).collect();
+            starts.chain(smoke).chain(images).chain(puppets).collect();
         marks.sort_by(|(a, _), (b, _)| a.compare(b));
 
         let mut order = Self { behind: Vec::new(), among: Vec::new(), front: Vec::new() };
@@ -88,6 +98,7 @@ impl Order {
                 Mark::Layer => {}
                 Mark::Smoke => order.among.push(Part::Smoke),
                 Mark::Image(index) => order.add_image(turn.layer, index),
+                Mark::Puppet(index) => order.add_puppet(turn.layer, index),
             }
         }
         order.add(labels.until(None), Part::Labels);
@@ -115,6 +126,17 @@ impl Order {
         match parts.last_mut() {
             Some(Part::Images(places)) if places.end == index => places.end = after,
             _ => parts.push(Part::Images(index..after)),
+        }
+    }
+}
+
+impl Order {
+    fn add_puppet(&mut self, layer: i32, index: usize) {
+        let parts = self.of_layer(layer);
+        let after = index.saturating_add(1);
+        match parts.last_mut() {
+            Some(Part::Puppets(places)) if places.end == index => places.end = after,
+            _ => parts.push(Part::Puppets(index..after)),
         }
     }
 }
@@ -154,7 +176,7 @@ mod tests {
     }
 
     fn order(images: &[Turn], labels: &[Turn], particles: &[Turn]) -> Order {
-        Order::new(images, |_| true, labels, particles)
+        Order::new(images, |_| true, &[], labels, particles)
     }
 
     #[test]
@@ -210,7 +232,7 @@ mod tests {
     #[test]
     fn what_is_not_seen_is_left_out() {
         let images = [turn(0, 3.0), turn(0, 2.0), turn(0, 1.0)];
-        let found = Order::new(&images, |index| index != 1, &[], &[]);
+        let found = Order::new(&images, |index| index != 1, &[], &[], &[]);
         assert_eq!(found.among, [Part::Smoke, Part::Images(0..1), Part::Images(2..3)]);
     }
 }

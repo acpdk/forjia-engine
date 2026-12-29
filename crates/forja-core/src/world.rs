@@ -5,8 +5,8 @@ use std::sync::Arc;
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
-    Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, TileChanges, TileMap,
+    Actor, Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look,
+    Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, TileChanges, TileMap,
     Value, Water, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
+use crate::puppets::Puppets;
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
 use crate::trails::{Past, Trails};
@@ -67,6 +68,9 @@ pub struct World<S> {
     /// The tile maps of the scene. Left out of the hash because nothing changes them.
     #[serde(skip)]
     pub(crate) maps: Arc<BTreeMap<String, TileMap>>,
+    /// Left out of the hash because no rule changes it.
+    #[serde(skip)]
+    pub(crate) puppets: Puppets,
     #[serde(skip)]
     events: VecDeque<Event>,
     events_total: u64,
@@ -127,6 +131,10 @@ pub struct Body {
     pub expression: BTreeMap<String, f32>,
     /// The sprite to draw instead of the shape. [`Sprite::play`] changes its animation.
     pub sprite: Option<Sprite>,
+    /// The drawn character with bones to draw instead of the shape. `animation` says what it does, and
+    /// [`World::bone`] where its bones are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
     /// The tiles of its map that [`World::set_tile`] changed.
@@ -136,6 +144,10 @@ pub struct Body {
     /// colours mix. The rules may change it in every tick, for example to make it fade.
     #[serde(default, skip_serializing_if = "Paint::is_default")]
     pub paint: Paint,
+    /// Whether its sprite or map stops the light of the lamps with `flat_shadows`. The rules may
+    /// change it, such as for a door of glass.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks_light: bool,
     /// The particles that come out of it. To start them, give them the tick of the world.
     pub emitter: Option<Emitter>,
     /// Letters on it or above it.
@@ -212,6 +224,7 @@ impl<S: Serialize> World<S> {
             tick: 0,
             trails: Trails::from(scene),
             looks: Looks::from(scene),
+            puppets: Puppets::from(scene),
             bodies: bodies.collect(),
             state,
             camera: scene.camera.clone(),
@@ -272,6 +285,7 @@ impl<S: Serialize> World<S> {
             trails,
             maps,
             looks: _,
+            puppets,
             state: (),
             tick: _,
             random: _,
@@ -284,7 +298,7 @@ impl<S: Serialize> World<S> {
         (self.camera, self.background, self.sun) = (camera, background, sun);
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
-        (self.menus, self.maps) = (menus, maps);
+        (self.menus, self.maps, self.puppets) = (menus, maps, puppets);
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -532,9 +546,11 @@ impl Default for Body {
             animation: None,
             expression: BTreeMap::new(),
             sprite: None,
+            puppet: None,
             map: None,
             changed_tiles: TileChanges::default(),
             paint: Paint::default(),
+            blocks_light: false,
             emitter: None,
             label: None,
             lamp: None,
@@ -581,9 +597,11 @@ impl From<&Entity> for Body {
             animation: entity.animation.clone(),
             expression: entity.expression.clone(),
             sprite: entity.sprite.clone(),
+            puppet: entity.puppet.clone(),
             map: entity.map.clone(),
             changed_tiles: TileChanges::default(),
             paint: entity.paint,
+            blocks_light: entity.blocks_light,
             emitter: entity.emitter.clone(),
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
@@ -734,8 +752,10 @@ mod tests {
                 animation: None,
                 expression: BTreeMap::new(),
                 sprite: None,
+                puppet: None,
                 map: None,
                 paint: Paint::default(),
+                blocks_light: false,
                 emitter: None,
                 label: None,
                 lamp: None,

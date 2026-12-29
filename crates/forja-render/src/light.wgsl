@@ -45,6 +45,8 @@ struct Lamp {
     color: vec4f,
     // Where the maps begin for each axis, and which is the first.
     maps: vec4f,
+    // 1 plus its row in `flat_shadows`, or 0 without one; and half its width there.
+    flat_row: vec4f,
 }
 @group(0) @binding(3) var<uniform> lamps: array<Lamp, 128>;
 // The lamps that reach each tile of the picture, one for each bit.
@@ -371,8 +373,126 @@ fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection
     return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
 }
 
+// For each lamp of a flat level two rows, or four if it is soft. The first has, in each direction, 1 divided by how far the
+// nearest edge is along the axis of its side, and the number of what has it. The second has, for each
+// `COARSE` directions, the nearest edge that may shade there. The others have the directions joined in
+// groups of 2 to 128, whose number has half the share that the edges take added. As in
+// `flat_shadows.rs`.
+@group(0) @binding(16) var flat_shadows: texture_2d<f32>;
+const FLAT_SIDE = 1024.0;
+const DIRECTIONS = 4096;
+const COARSE = 16;
+// Most groups of directions that are read to each side for a soft edge.
+const SOFT_STEPS = 32;
+
+// The number in `flat_shadows` of what is being drawn, or 0, and the metres that light goes into it.
+// Whether any lamp has them. Without it, the pipelines of `Stage` leave this code out.
+override KNOWS_FLAT: bool = false;
+var<private> own_blocker: vec2f = vec2f(0);
+
+// Whether the light gets to a place through a direction, from 0 to 1. The place is so many metres
+// away along the axis of its side, and `stretch` times more in a straight line.
+fn past_edge(edge: vec2f, away: f32, stretch: f32) -> f32 {
+    if edge.x * away <= 1 { return 1.0; }
+    if own_blocker.x == 0 || edge.y != own_blocker.x { return 0.0; }
+    let left = saturate(1 - (away - 1 / edge.x) * stretch / own_blocker.y);
+    return left * left;
+}
+
+// How much of a lamp reaches a place across x and y, `away` from it.
+fn flat_shadow(lamp: Lamp, away: vec2f) -> f32 {
+    let row = i32(lamp.flat_row.x) - 1;
+    // The sides follow each other counter-clockwise from the right.
+    var side = 0;
+    var seen = away;
+    if abs(away.y) > abs(away.x) { side = 1; seen = vec2f(away.y, -away.x); }
+    if seen.x < 0 { side += 2; seen = -seen; }
+    if seen.x < 0.001 { return 1.0; }
+    let slope = seen.y / seen.x;
+    let stretch = sqrt(1 + slope * slope);
+    let at = (f32(side) + slope * 0.5 + 0.5) * FLAT_SIDE - 0.5;
+    let nearest = textureLoad(flat_shadows, vec2i(i32(at + 0.5) / COARSE % (DIRECTIONS / COARSE), row + 1), 0).x;
+    if nearest * seen.x <= 1 { return 1.0; }
+    // Half the directions that the soft edge of the nearest thing takes here.
+    let around = lamp.flat_row.y * (nearest - 1 / seen.x) * stretch * FLAT_SIDE / 2;
+    if around < 1 {
+        let first = i32(floor(at)) + DIRECTIONS;
+        let a = textureLoad(flat_shadows, vec2i(first % DIRECTIONS, row), 0).xy;
+        let b = textureLoad(flat_shadows, vec2i((first + 1) % DIRECTIONS, row), 0).xy;
+        return mix(past_edge(a, seen.x, stretch), past_edge(b, seen.x, stretch), fract(at));
+    }
+    return soft_shadow(lamp.flat_row.y, row, seen.x, stretch, at, around);
+}
+
+// The share of a wide lamp that is seen from a place, `away` along the axis of its side and in the
+// direction `at`. Each group of directions that is read hides the part of the lamp that is behind its
+// edges. They are larger the farther they are from the direction of the place, because only what is near
+// the lamp matters there.
+fn soft_shadow(half_width: f32, row: i32, away: f32, stretch: f32, at: f32, around: f32) -> f32 {
+    let middle = i32(floor(at + 0.5));
+    // Directions that an edge right at the lamp would take, for each unit of the first number.
+    let wide = half_width * stretch * FLAT_SIDE / 2;
+    var hidden = 0.0;
+    // To the left and to the right at once.
+    var places = vec2i(middle) + DIRECTIONS;
+    for (var index = 0; index < SOFT_STEPS; index++) {
+        let gone = abs(places - middle - DIRECTIONS);
+        let are_near = vec2f(gone) <= vec2f(around + 1);
+        if !any(are_near) { break; }
+        // As large as its place allows, and up to a part of how far it is.
+        let levels = min(min(firstTrailingBit(places), firstLeadingBit(max(gone / 2, vec2i(1)))), vec2i(7));
+        let sizes = vec2i(1) << vec2u(levels);
+        places.x -= sizes.x;
+        let starts = vec2f(places - DIRECTIONS) - at - 0.5;
+        if are_near.x { hidden += hidden_by(row, levels.x, places.x, starts.x, f32(sizes.x), wide, away, stretch); }
+        if are_near.y { hidden += hidden_by(row, levels.y, places.y, starts.y, f32(sizes.y), wide, away, stretch); }
+        places.y += sizes.y;
+        if hidden >= 1 { return 0.0; }
+    }
+    return 1 - hidden;
+}
+
+// The share of the lamp that the edges in a group of directions hide. It starts so many directions to the
+// left of the place.
+fn hidden_by(row: i32, level: i32, place: i32, start: f32, size: f32, wide: f32, away: f32, stretch: f32) -> f32 {
+    let index = place % DIRECTIONS;
+    if level == 0 {
+        let edge = textureLoad(flat_shadows, vec2i(index, row), 0).xy;
+        return covered(edge, start, size, wide, away, stretch);
+    }
+    // The groups of each size go after the ones of half of it.
+    let column = DIRECTIONS - ((2 * DIRECTIONS) >> u32(level)) + (index >> u32(level));
+    let near = textureLoad(flat_shadows, vec2i(column, row + 2), 0).xy;
+    if near.x == 0 { return 0.0; }
+    let number = floor(near.y);
+    let share = (near.y - number) * 2;
+    let hidden = covered(vec2f(near.x, number), start, size, wide, away, stretch) * share;
+    if share > 0.99 { return hidden; }
+    let far = textureLoad(flat_shadows, vec2i(column, row + 3), 0).xy;
+    let other = floor(far.y);
+    return hidden + covered(vec2f(far.x, other), start, size, wide, away, stretch) * (far.y - other) * 2;
+}
+
+// The same for an edge that takes all of them.
+fn covered(edge: vec2f, start: f32, size: f32, wide: f32, away: f32, stretch: f32) -> f32 {
+    // How many directions to each side the lamp takes, seen from the place through the edge.
+    let half = wide * (edge.x - 1 / away);
+    if half <= 0 { return 0.0; }
+    let both = min(start + size, half) - max(start, -half);
+    if both <= 0 { return 0.0; }
+    return both / (2 * half) * (1 - past_edge(edge, away, stretch));
+}
+
 // How much of a lamp reaches a place, which is `away` from it, whose surface looks at `normal`.
 fn lamp_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
+    if !KNOWS_FLAT || lamp.flat_row.x == 0 { return deep_shadow(lamp, away, normal); }
+    let light = flat_shadow(lamp, away.xy);
+    if light <= 0 { return 0.0; }
+    return light * deep_shadow(lamp, away, normal);
+}
+
+// The same for what has depth.
+fn deep_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     if lamp.color.w == 0 { return 1.0; }
     // The part of the map without the margin.
     let part = 1 - 2 * SHADOW_MARGIN / lamp.color.w;
@@ -433,6 +553,20 @@ fn next_lamp(left: ptr<function, vec4u>) -> u32 {
     if bits.z != 0 { (*left).z = bits.z & (bits.z - 1); return 64 + firstTrailingBit(bits.z); }
     if bits.w != 0 { (*left).w = bits.w & (bits.w - 1); return 96 + firstTrailingBit(bits.w); }
     return 128;
+}
+
+// Light of the lamps on something flat that looks at all of them. `normal` is its front.
+fn even_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
+    var left = lamps_near(pixel);
+    var sum = vec3f(0);
+    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
+        let lamp = lamps[index];
+        let away = place - lamp.place;
+        let share = lamp_share(lamp, length(away), 0.1);
+        if share <= 0 { continue; }
+        sum += lamp.color.rgb * share * unshaded(lamp_shadow(lamp, away, normal));
+    }
+    return sum;
 }
 
 fn lamps_near(pixel: vec4f) -> vec4u {

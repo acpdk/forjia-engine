@@ -8,6 +8,10 @@ use crate::SheetArt;
 use crate::images::{copy_layer, create_layers, create_sampler, cut, view_of_layers};
 use crate::mipmaps::{Kind, Mipmaps};
 
+/// How a sheet receives light, as in `sprite_place.wgsl`; 0 when it does not.
+const BY_RELIEF: u32 = 1;
+const EVENLY: u32 = 2;
+
 /// The bindings of the sheets, of those in pixels and of the smooth ones.
 pub(crate) struct SheetLayouts {
     pub(crate) pixels: wgpu::BindGroupLayout,
@@ -64,7 +68,12 @@ impl SheetLayouts {
         let SheetArt { sheet, image, relief } = art;
         let [width, height] = sheet.cell;
         let columns = image.width.checked_div(width).unwrap_or_default().max(1);
-        let numbers = [width, height, columns, u32::from(relief.is_some())];
+        let light = match relief {
+            Some(_) => BY_RELIEF,
+            None if sheet.lit => EVENLY,
+            None => 0,
+        };
+        let numbers = [width, height, columns, light];
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sheet"),
             contents: &numbers.map(u32::to_le_bytes).concat(),

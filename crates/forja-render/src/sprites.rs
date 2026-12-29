@@ -1,54 +1,34 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
 
-use forja_schema::{Animation, Blend, Paint};
+use forja_schema::{Animation, Paint};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::flat_shadows::number_of_map;
 use crate::frame::to_bytes;
 use crate::grid::Grid;
 use crate::order::Turn;
-use crate::paints::{Mix, Painters, paint_numbers};
+use crate::paints::{Mix, casts_shadow, paint_numbers};
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::sprite_drawers::{AllDrawers, Kind};
 use crate::sprite_sheets::{LoadedSheet, SheetLayouts, create_layout, upload};
 use crate::tile_maps::{LoadedMap, Tiles};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedMap, PlacedSprite};
+use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;
-const NUMBERS: usize = 18;
+pub(crate) const NUMBERS: usize = 20;
 /// The cell of a map, whose tiles say their own.
 const EACH_TILE: f32 = -1.0;
 /// Places of `cells` in the shader, one for each animation of a sheet.
 const CELLS: usize = forja_schema::MAX_ANIMATIONS;
-/// What is less opaque than this casts no shadow, like a pixel.
-const CASTS: f32 = 0.5;
-
-const PIXELS: &str = concat!(
-    include_str!("moved.wgsl"),
-    include_str!("sprite_place.wgsl"),
-    include_str!("sprite.wgsl")
-);
-const SMOOTH: &str = concat!(
-    include_str!("moved.wgsl"),
-    include_str!("sprite_place.wgsl"),
-    include_str!("sprite_smooth.wgsl")
-);
 
 /// Draws the sprites and tile maps that were loaded before.
 pub(crate) struct Sprites {
-    picture: LatePipeline,
-    around: LatePipeline,
-    room: LatePipeline,
-    depth: LatePipeline,
-    shadows: LatePipeline,
-    moved: LatePipeline,
-    smooth_shadows: LatePipeline,
-    /// What is mixed with what is behind, in pixels and smooth.
-    painters: [Painters; 2],
+    drawers: AllDrawers,
     layouts: SheetLayouts,
     tiles: wgpu::BindGroupLayout,
     sheets: BTreeMap<String, LoadedSheet>,
@@ -111,59 +91,37 @@ impl Sprites {
             multisampled: false,
         };
         let tiles = create_layout(device, "tiles", &[places, numbers]);
-        let program = |label, source, sheet| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(&views.layout), Some(sheet), Some(&tiles)],
-                immediate_size: 0,
-            });
-            Program { device: device.clone(), label, source, layout, shader: Arc::default() }
-        };
-        let pixels = program("sprites", PIXELS, &layouts.pixels);
-        let smooth = program("smooth sprites", SMOOTH, &layouts.smooth);
-        let late = |stage| pixels.late(stage, None);
-        let painters =
-            [&pixels, &smooth].map(|it| Painters::new(|stage, blend| it.late(stage, Some(blend))));
+        let drawers = AllDrawers::new(device, &views.layout, &layouts, &tiles);
         let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
         let one_tile = bind_tiles(device, &tiles, &tile, &[]);
-        Self {
-            picture: late(Stage::Picture),
-            around: late(Stage::Around),
-            room: late(Stage::Room),
-            depth: late(Stage::Depth),
-            shadows: late(Stage::Shadows),
-            moved: late(Stage::Moved),
-            smooth_shadows: smooth.late(Stage::Shadows, None),
-            painters,
-            layouts,
-            tiles,
-            sheets: BTreeMap::new(),
-            maps: BTreeMap::new(),
-            one_tile,
-        }
+        Self { drawers, layouts, tiles, sheets: BTreeMap::new(), maps: BTreeMap::new(), one_tile }
+    }
+
+    /// What the shaders of sheets in pixels and of smooth ones bind after the first group.
+    pub(crate) fn layouts(&self) -> [[&wgpu::BindGroupLayout; 2]; 2] {
+        [&self.layouts.pixels, &self.layouts.smooth].map(|sheet| [sheet, &self.tiles])
+    }
+
+    /// A loaded sheet.
+    pub(crate) fn sheet(&self, name: &str) -> Option<&LoadedSheet> {
+        self.sheets.get(name)
+    }
+
+    /// Binds a sheet to draw single cells of it.
+    pub(crate) fn bind_sheet(&self, pass: &mut wgpu::RenderPass<'_>, sheet: &LoadedSheet) {
+        pass.set_bind_group(1, &sheet.bindings, &[]);
+        pass.set_bind_group(2, &self.one_tile, &[]);
     }
 
     pub(crate) fn load(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, art: &Art) {
         // Now and not with the first one, which may come in the middle of a game.
-        let has = |smooth| art.sheets.values().any(|it| it.sheet.smooth == smooth);
-        let [pixels, smooth] = &self.painters;
-        if has(false) {
-            for pipeline in [&self.picture, &self.depth, &self.shadows, &self.moved] {
-                LatePipeline::force(pipeline);
-            }
-            pixels.get_ready(Mix::Over);
-        }
-        if has(true) {
-            LatePipeline::force(&self.smooth_shadows);
-            smooth.get_ready(Mix::Over);
-        }
-        for blend in &art.blends {
-            if has(false) {
-                pixels.get_ready(Mix::of(*blend));
-            }
-            if has(true) {
-                smooth.get_ready(Mix::of(*blend));
-            }
+        let is_smooth = |name| art.sheets.get(name).map(|it: &SheetArt| it.sheet.smooth);
+        let sprites =
+            art.sheets.values().map(|it| Kind { is_smooth: it.sheet.smooth, has_tiles: false });
+        let maps = art.maps.values().filter_map(|it| is_smooth(&it.sheet));
+        let maps = maps.map(|is_smooth| Kind { is_smooth, has_tiles: true });
+        for kind in sprites.chain(maps) {
+            self.drawers.of(kind).get_ready(&art.blends);
         }
         let mipmaps = OnceCell::new();
         let sheets = art.sheets.iter();
@@ -201,10 +159,12 @@ impl Sprites {
         grid: Option<&Grid>,
         past: Option<&Past>,
     ) -> Prepared<'a> {
-        let sprites = frame.sprites.iter().filter_map(|placed| {
+        let sprites = (1_u32..).zip(&frame.sprites).filter_map(|(number, placed)| {
             let (sheet, cell) = self.cell_of(placed, frame.tick)?;
-            let PlacedSprite { sprite, item, paint } = placed;
-            let place = Place::new(item, grid, cell as f32, sprite.flipped, paint);
+            let PlacedSprite { sprite, item, paint, blocks_light } = placed;
+            // Its own edges leave all of it in the light.
+            let blocks = if *blocks_light { [number as f32, f32::MAX] } else { [0.0; 2] };
+            let place = Place::new(item, grid, cell as f32, sprite.flipped, blocks, paint);
             let mark = mark_of(&sprite.sheet);
             let placed = Placed { sheet, tiles: None, place, item, paint: *paint, mark };
             Some((sprite.sheet.as_str(), placed))
@@ -218,8 +178,9 @@ impl Sprites {
                 painted.push(placed);
             }
         }
-        let maps = frame.maps.iter().zip(self.tiles_of((device, queue), frame));
-        let maps = maps.filter_map(|it| self.place_map(device, it, (frame.tick, grid)));
+        let maps = self.tiles_of((device, queue), frame).into_iter().enumerate();
+        let maps =
+            maps.filter_map(|(index, tiles)| self.place_map(device, (frame, index), tiles?, grid));
         let (maps, painted_maps): (Vec<_>, Vec<_>) = maps.partition(Placed::is_solid);
         // Maps are usually behind, so at the same distance they go first.
         let turn = |it: Placed<'a>| (Turn::new(frame, it.item.position.into(), it.paint.layer), it);
@@ -234,6 +195,9 @@ impl Sprites {
             place..things.count()
         };
         let mut solid: Vec<Batch<'_>> = Vec::new();
+        for group in by_sheet.values_mut() {
+            put_nearest_first(frame, group);
+        }
         for group in by_sheet.into_values().chain(maps.into_iter().map(|map| vec![map])) {
             let mut batch: Option<Batch<'_>> = None;
             for mut placed in group {
@@ -250,7 +214,7 @@ impl Sprites {
                 batch: placed.batch(places),
                 is_smooth: placed.sheet.sheet.smooth,
                 mix: Mix::of(placed.paint.blend),
-                has_shadow: placed.paint.blend == Blend::Over && placed.paint.opacity >= CASTS,
+                has_shadow: casts_shadow(&placed.paint),
             }
         });
         let painted = painted.collect();
@@ -279,17 +243,25 @@ impl Sprites {
     fn place_map<'a>(
         &'a self,
         device: &wgpu::Device,
-        (PlacedMap { map: name, item, paint, .. }, tiles): (&'a PlacedMap, Option<Tiles>),
-        (tick, grid): (u64, Option<&Grid>),
+        (frame, index): (&'a Frame, usize),
+        Tiles { view, version }: Tiles,
+        grid: Option<&Grid>,
     ) -> Option<Placed<'a>> {
+        let PlacedMap { map: name, item, paint, blocks_light, .. } = frame.maps.get(index)?;
         let map = self.maps.get(name)?;
         let sheet = self.sheets.get(&map.sheet)?;
-        let Tiles { view, version } = tiles?;
-        let cell = |it: &Animation| sheet.number_of(it.cell_after(tick).unwrap_or_default());
-        let cells: Vec<u32> = sheet.sheet.animations.values().map(cell).collect();
+        let cell = |it: &Animation| it.cell_after(frame.tick).unwrap_or_default();
+        let animations = sheet.sheet.animations.values();
+        let cells: Vec<u32> = animations.map(|it| sheet.number_of(cell(it))).collect();
         let mark = mark_of((name, &cells, version));
         let tiles = Some(bind_tiles(device, &self.tiles, &view, &cells));
-        let place = Place::new(item, grid, EACH_TILE, false, paint);
+        // The light goes a tile into the ground.
+        let [width, height, _] = item.size;
+        let (columns, rows) = (view.texture().width(), view.texture().height());
+        let deep = (width / columns as f32).min(height / rows as f32);
+        let number = number_of_map(frame, index) as f32;
+        let blocks = if *blocks_light { [number, deep] } else { [0.0; 2] };
+        let place = Place::new(item, grid, EACH_TILE, false, blocks, paint);
         Some(Placed { sheet, tiles, place, item, paint: *paint, mark })
     }
 
@@ -305,23 +277,18 @@ impl Sprites {
         if stage == Stage::Moved && moves.is_none() {
             return;
         }
-        let pipeline = match stage {
-            Stage::Picture => &self.picture,
-            Stage::Around => &self.around,
-            Stage::Room => &self.room,
-            Stage::Depth => &self.depth,
-            Stage::Shadows => &self.shadows,
-            Stage::Moved => &self.moved,
-            Stage::Shiny => return,
-        };
         pass.set_vertex_buffer(0, prepared.places.slice(..));
         if let Some(moves) = moves {
             pass.set_vertex_buffer(1, moves.buffer.slice(..));
         }
-        if !prepared.solid.is_empty() {
-            pass.set_pipeline(pipeline);
-        }
+        let mut has_tiles = None;
         for batch in &prepared.solid {
+            if has_tiles != Some(batch.tiles.is_some()) {
+                let kind = Kind { is_smooth: false, has_tiles: batch.tiles.is_some() };
+                let Some(pipeline) = self.drawers.of(kind).solid(stage) else { return };
+                pass.set_pipeline(pipeline);
+                has_tiles = Some(kind.has_tiles);
+            }
             self.bind(pass, batch);
             let places = vec![batch.places.clone()];
             for places in moves.map_or(places.clone(), |moves| moves.among(places)) {
@@ -329,11 +296,8 @@ impl Sprites {
             }
         }
         if stage == Stage::Shadows {
-            for is_smooth in [false, true] {
-                let pipeline = if is_smooth { &self.smooth_shadows } else { &self.shadows };
-                let wanted = |it: &&Painted<'_>| it.has_shadow && it.is_smooth == is_smooth;
-                self.draw_runs(pass, prepared.painted.iter().filter(wanted), |_| pipeline);
-            }
+            let some = prepared.painted.iter().filter(|it| it.has_shadow);
+            self.draw_runs(pass, some, |it| self.drawers.of(it.kind()).solid(stage));
         }
     }
 
@@ -345,12 +309,10 @@ impl Sprites {
         stage: Stage,
         (prepared, some): (&Prepared<'_>, Range<usize>),
     ) {
-        let [pixels, smooth] = &self.painters;
         pass.set_vertex_buffer(0, prepared.places.slice(..));
         let some = prepared.painted.get(some).unwrap_or_default();
-        self.draw_runs(pass, some.iter(), |it| {
-            (if it.is_smooth { smooth } else { pixels }).get(stage, it.mix)
-        });
+        let pipeline = |it: &Painted<'_>| Some(self.drawers.of(it.kind()).painted(stage, it.mix));
+        self.draw_runs(pass, some.iter(), pipeline);
     }
 
     /// Draws things in their order, those that follow each other and bind the same at once.
@@ -358,7 +320,7 @@ impl Sprites {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         some: impl Iterator<Item = &'a Painted<'a>>,
-        pipeline_of: impl Fn(&Painted<'_>) -> &'a LatePipeline,
+        pipeline_of: impl Fn(&Painted<'_>) -> Option<&'a LatePipeline>,
     ) {
         let mut some = some.peekable();
         let mut last: Option<&LatePipeline> = None;
@@ -369,7 +331,7 @@ impl Sprites {
             {
                 places.end = next.batch.places.end;
             }
-            let pipeline = pipeline_of(first);
+            let Some(pipeline) = pipeline_of(first) else { continue };
             if !last.is_some_and(|last| std::ptr::eq(last, pipeline)) {
                 pass.set_pipeline(pipeline);
                 last = Some(pipeline);
@@ -394,6 +356,10 @@ impl Prepared<'_> {
 }
 
 impl Painted<'_> {
+    fn kind(&self) -> Kind {
+        Kind { is_smooth: self.is_smooth, has_tiles: self.batch.tiles.is_some() }
+    }
+
     /// Whether both can be drawn at once.
     fn goes_with(&self, other: &Self) -> bool {
         self.mix == other.mix
@@ -416,11 +382,35 @@ impl<'a> Placed<'a> {
     }
 }
 
+/// So that most of what is hidden is never painted. The picture is the same, because each one looks
+/// straight at the camera; when some does not, all stay as they came.
+fn put_nearest_first(frame: &Frame, group: &mut [Placed<'_>]) {
+    let ahead = Vec3::from(frame.camera.target) - Vec3::from(frame.camera.position);
+    let is_across = |side: Vec3| side.dot(ahead).abs() <= f32::EPSILON * ahead.length();
+    let faces = |item: &Item| {
+        let turn = Quat::from_array(item.rotation);
+        is_across(turn * Vec3::X) && is_across(turn * Vec3::Y)
+    };
+    if group.iter().all(|it| faces(it.item)) {
+        let away = |it: &Placed<'_>| frame.distance(it.item.position);
+        group.sort_by(|one, other| away(one).total_cmp(&away(other)));
+    }
+}
+
 /// Where an image goes, as the shader's vertex attributes expect it.
 struct Place([f32; NUMBERS]);
 
 impl Place {
-    fn new(item: &Item, grid: Option<&Grid>, cell: f32, is_flipped: bool, paint: &Paint) -> Self {
+    /// `blocks` has the number that it has in the flat shadows, and how many metres the light goes
+    /// into it.
+    fn new(
+        item: &Item,
+        grid: Option<&Grid>,
+        cell: f32,
+        is_flipped: bool,
+        [number, deep]: [f32; 2],
+        paint: &Paint,
+    ) -> Self {
         let turn = Quat::from_array(item.rotation);
         let [width, height, _] = item.size;
         let [x, y, z] = item.position;
@@ -432,30 +422,8 @@ impl Place {
         let [opacity, mix] = paint_numbers(paint);
         Self([
             x, y, z, right_x, right_y, right_z, up_x, up_y, up_z, red, green, blue, cell, offset.x,
-            offset.y, flip, opacity, mix,
+            offset.y, flip, number, deep, opacity, mix,
         ])
-    }
-}
-
-/// A shader, compiled when something first needs it, and what it binds.
-struct Program {
-    device: wgpu::Device,
-    label: &'static str,
-    source: &'static str,
-    layout: wgpu::PipelineLayout,
-    shader: Arc<OnceLock<wgpu::ShaderModule>>,
-}
-
-impl Program {
-    /// With `blend`, what is mixed with what is behind.
-    fn late(&self, stage: Stage, blend: Option<wgpu::BlendState>) -> LatePipeline {
-        let (device, layout, shader) =
-            (self.device.clone(), self.layout.clone(), Arc::clone(&self.shader));
-        let (label, source) = (self.label, self.source);
-        LatePipeline::new(Box::new(move || {
-            let shader = shader.get_or_init(|| Stage::compile(&device, label, source));
-            create_pipeline(&device, (&layout, shader), stage, blend)
-        }))
     }
 }
 
@@ -481,49 +449,5 @@ fn bind_tiles(
             },
             wgpu::BindGroupEntry { binding: 1, resource: cells.as_entire_binding() },
         ],
-    })
-}
-
-fn create_pipeline(
-    device: &wgpu::Device,
-    (layout, shader): (&wgpu::PipelineLayout, &wgpu::ShaderModule),
-    stage: Stage,
-    blend: Option<wgpu::BlendState>,
-) -> wgpu::RenderPipeline {
-    let entry_point = if blend.is_some() { "fragment_painted" } else { stage.entry_point() };
-    let targets = stage.targets(blend);
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("sprites"),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some(stage.vertex_entry_point()),
-            compilation_options: stage.options(),
-            buffers: &[
-            Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<[f32; NUMBERS]>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
-                    5 => Float32x2, 6 => Float32, 8 => Float32x2
-                ],
-            }),
-            (stage == Stage::Moved).then_some(Moves::LAYOUT),
-            ],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..Default::default()
-        },
-        depth_stencil: stage.depth(blend.is_none()),
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(entry_point),
-            compilation_options: stage.options(),
-            targets: &targets,
-        }),
-        multiview_mask: None,
-        cache: None,
     })
 }

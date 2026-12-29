@@ -77,9 +77,9 @@ impl<S: Serialize> World<S> {
                 .filter(|it| it.is_finite()),
         };
         let mut ids = Vec::new();
-        for (number, cell) in (0..).zip(cut.cells()) {
+        for (number, cell) in (0..).zip(cut.shared_cells().iter()) {
             let piece = Piece { cut, number, seconds_left: breaks.lasts };
-            let Some(body) = cell.and_then(|it| piece_of(&whole, piece, &it, hit)) else {
+            let Some(body) = cell.as_ref().and_then(|it| piece_of(&whole, piece, it, hit)) else {
                 continue;
             };
             // The rules may have an entity with that name, or give a new one the name of the whole.

@@ -9,6 +9,7 @@ mod breaking;
 mod levels;
 mod looks;
 mod menu;
+mod puppets;
 mod save;
 mod simulation;
 mod smoke;
@@ -22,6 +23,7 @@ pub use forja_pieces::{Cut, Piece};
 pub use glam::{EulerRot, Quat, Vec3};
 pub use levels::Levels;
 pub use menu::{MenuChoice, MenuControls};
+pub use puppets::BonePlace;
 pub use save::SaveError;
 pub use simulation::{
     Divergence, Game, Input, LEVEL_ENTERED, Replay, Simulation, Status, controls_of,

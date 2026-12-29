@@ -1,8 +1,8 @@
 use forja_core::{Game, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
     Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedEffect, PlacedHair, PlacedHole, PlacedLabel,
-    PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedSmoke, PlacedSprite, PlacedWater,
-    RenderError,
+    PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedPuppet, PlacedSmoke, PlacedSprite,
+    PlacedWater, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -50,11 +50,16 @@ pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Va
     json!({ "name": name, "chosen": names.get(entry), "entries": names })
 }
 
-/// An entity as the rules see it. One of cloth or hair also says how that is.
+/// An entity as the rules see it. One of cloth or hair also says how that is, and a puppet where its
+/// bones are.
 fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
     let mut entity = json!(world.bodies.get(id));
     if let (Some(fields), Some(soft)) = (entity.as_object_mut(), world.soft_thing(id)) {
         fields.insert("soft".into(), json!(soft.report()));
+    }
+    let bones = world.bones(id);
+    if let Some(fields) = entity.as_object_mut().filter(|_| !bones.is_empty()) {
+        fields.insert("bones".into(), json!(bones));
     }
     entity
 }
@@ -146,13 +151,18 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         } else if let Some(piece) = body.piece {
             frame.pieces.push(PlacedPiece { piece, item });
         } else if let Some(sprite) = body.sprite.clone() {
-            frame.sprites.push(PlacedSprite { sprite, item, paint: body.paint });
+            let blocks_light = body.blocks_light;
+            frame.sprites.push(PlacedSprite { sprite, item, paint: body.paint, blocks_light });
+        } else if let Some(actor) = body.puppet.clone() {
+            let animation = body.animation.clone();
+            frame.puppets.push(PlacedPuppet { actor, animation, item, paint: body.paint });
         } else if let Some(map) = body.map.clone() {
             frame.maps.push(PlacedMap {
                 map,
                 changes: body.changed_tiles.clone(),
                 item,
                 paint: body.paint,
+                blocks_light: body.blocks_light,
             });
         } else if body.emitter.is_none()
             && body.lamp.is_none()

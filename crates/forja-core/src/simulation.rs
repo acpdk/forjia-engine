@@ -420,6 +420,7 @@ mod tests {
             other_looks: Vec::new(),
             sheets: Default::default(),
             maps: Default::default(),
+            puppets: Default::default(),
             effects: Default::default(),
             fonts: Default::default(),
             texts: Default::default(),
