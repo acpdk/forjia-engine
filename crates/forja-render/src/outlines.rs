@@ -173,8 +173,7 @@ fn follow(sides: &mut [u8], row: usize, first: usize) -> Vec<Vec2> {
     // It goes on through the side that is there. Around a hole the first one goes down.
     let side = sides.get(first).copied().unwrap_or_default();
     let (mut place, mut way) = (first, side.trailing_zeros().try_into().unwrap_or(0_u8));
-    loop {
-        let Some(side) = sides.get_mut(place) else { break };
+    while let Some(side) = sides.get_mut(place) {
         // To the right first, so that two pixels that only touch at a corner are two things.
         let turns = [1, 0, 3].map(|turn: u8| way.wrapping_add(turn) % 4);
         let Some(next) = turns.into_iter().find(|it| *side & 1_u8.wrapping_shl((*it).into()) != 0)

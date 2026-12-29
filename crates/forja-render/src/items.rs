@@ -16,6 +16,7 @@ const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 pub(crate) struct Items {
     picture: wgpu::RenderPipeline,
     around: LatePipeline,
+    flat: LatePipeline,
     room: LatePipeline,
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
@@ -51,6 +52,7 @@ impl Items {
         Self {
             picture: pipeline(Stage::Picture),
             around: late(Stage::Around),
+            flat: late(Stage::Flat),
             room: late(Stage::Room),
             depth: pipeline(Stage::Depth),
             shadows: pipeline(Stage::Shadows),
@@ -90,6 +92,7 @@ impl Items {
         pass.set_pipeline(match stage {
             Stage::Picture => &self.picture,
             Stage::Around => &self.around,
+            Stage::Flat => &self.flat,
             Stage::Room => &self.room,
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,

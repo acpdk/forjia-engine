@@ -386,6 +386,8 @@ const COARSE = 16;
 const SOFT_STEPS = 32;
 
 // The number in `flat_shadows` of what is being drawn, or 0, and the metres that light goes into it.
+// Whether any lamp has them. Without it, the pipelines of `Stage` leave this code out.
+override KNOWS_FLAT: bool = false;
 var<private> own_blocker: vec2f = vec2f(0);
 
 // Whether the light gets to a place through a direction, from 0 to 1. The place is so many metres
@@ -483,7 +485,7 @@ fn covered(edge: vec2f, start: f32, size: f32, wide: f32, away: f32, stretch: f3
 
 // How much of a lamp reaches a place, which is `away` from it, whose surface looks at `normal`.
 fn lamp_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
-    if lamp.flat_row.x == 0 { return deep_shadow(lamp, away, normal); }
+    if !KNOWS_FLAT || lamp.flat_row.x == 0 { return deep_shadow(lamp, away, normal); }
     let light = flat_shadow(lamp, away.xy);
     if light <= 0 { return 0.0; }
     return light * deep_shadow(lamp, away, normal);

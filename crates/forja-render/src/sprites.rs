@@ -40,6 +40,7 @@ const SMOOTH: &str = concat!(
 pub(crate) struct Sprites {
     picture: LatePipeline,
     around: LatePipeline,
+    flat: LatePipeline,
     room: LatePipeline,
     depth: LatePipeline,
     shadows: LatePipeline,
@@ -132,6 +133,7 @@ impl Sprites {
         Self {
             picture: late(Stage::Picture),
             around: late(Stage::Around),
+            flat: late(Stage::Flat),
             room: late(Stage::Room),
             depth: late(Stage::Depth),
             shadows: late(Stage::Shadows),
@@ -307,6 +309,7 @@ impl Sprites {
         let pipeline = match stage {
             Stage::Picture => &self.picture,
             Stage::Around => &self.around,
+            Stage::Flat => &self.flat,
             Stage::Room => &self.room,
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,

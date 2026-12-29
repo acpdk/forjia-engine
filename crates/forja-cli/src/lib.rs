@@ -17,6 +17,7 @@ mod commands;
 mod common;
 mod envelope;
 mod files;
+mod flat;
 mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]

@@ -9,7 +9,7 @@ use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
 use crate::finish::{self, Finish, create_step};
-use crate::flat_shadows::FlatShadows;
+use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
@@ -490,7 +490,11 @@ impl Painter {
         if !is_many {
             self.slots.forget();
         }
-        let flat = self.flat_shadows.update((&self.device, &self.queue), frame, grid.as_ref());
+        let flat = if Stage::of_picture(frame) == Stage::Flat {
+            self.flat_shadows.update((&self.device, &self.queue), frame, grid.as_ref())
+        } else {
+            FlatMaps::default()
+        };
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         for (index, room) in (0..).zip(&rooms) {
             let map =
@@ -718,7 +722,7 @@ impl Painter {
                 Part::Labels(some) => self.labels.draw(pass, stage, (&things.labels, some.clone())),
                 Part::Particles(some) => {
                     let some = (&things.particles, some.clone());
-                    self.particles.draw(&self.device, pass, some, depth);
+                    self.particles.draw(&self.device, (pass, stage), some, depth);
                 }
                 Part::Smoke => self.smoke.draw(&self.device, pass, &things.smoke, depth),
             }
@@ -987,7 +991,7 @@ impl Painter {
                 let mut pass = begin_again(encoder, &light, &depth);
                 pass.set_bind_group(0, view, &[]);
                 let all = (&things.particles, things.particles.all());
-                self.particles.draw(&self.device, &mut pass, all, &depth);
+                self.particles.draw(&self.device, (&mut pass, Stage::Room), all, &depth);
             }
         }
         reflections.join(&self.device, encoder, index);

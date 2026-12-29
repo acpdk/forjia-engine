@@ -29,6 +29,8 @@ pub(crate) enum Stage {
     Picture,
     /// The picture with the light that bounces around the camera.
     Around,
+    /// The picture with lamps that have `flat_shadows`.
+    Flat,
     Room,
     Depth,
     Shadows,
@@ -232,7 +234,7 @@ impl Stage {
     /// function with that name.
     pub(crate) fn entry_point(self) -> &'static str {
         match self {
-            Self::Picture | Self::Around => "fragment",
+            Self::Picture | Self::Around | Self::Flat => "fragment",
             Self::Room => "fragment_in_room",
             Self::Depth | Self::Shadows => "shadow",
             Self::Moved => "moved",
@@ -245,16 +247,25 @@ impl Stage {
         if self == Self::Moved { "vertex_moved" } else { "vertex" }
     }
 
-    /// Leaves out of the shader the light that only [`Self::Around`] has.
+    /// Leaves out of the shader the light that only [`Self::Around`] has, and the shadows that only
+    /// [`Self::Flat`] has.
     pub(crate) fn options(self) -> wgpu::PipelineCompilationOptions<'static> {
-        let constants: &[_] = if self == Self::Around { &[] } else { &[("KNOWS_AROUND", 0.0)] };
+        let constants: &[_] = match self {
+            Self::Around => &[],
+            Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0)],
+            _ => &[("KNOWS_AROUND", 0.0)],
+        };
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
     }
 
     /// The one that draws `frame`.
     pub(crate) fn of_picture(frame: &Frame) -> Self {
         let has_around = frame.look.as_ref().is_some_and(|look| look.bounced_light);
-        if has_around { Self::Around } else { Self::Picture }
+        match frame.lamps.iter().any(|it| it.lamp.flat_shadows) {
+            _ if has_around => Self::Around,
+            true => Self::Flat,
+            false => Self::Picture,
+        }
     }
 
     pub(crate) fn targets(
@@ -264,7 +275,7 @@ impl Stage {
         let write_mask = wgpu::ColorWrites::ALL;
         let target = |format| Some(wgpu::ColorTargetState { format, blend, write_mask });
         match self {
-            Self::Picture | Self::Around => vec![target(LIGHT)],
+            Self::Picture | Self::Around | Self::Flat => vec![target(LIGHT)],
             Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
             Self::Moved => vec![Some(MOVES.into())],
@@ -274,7 +285,7 @@ impl Stage {
 
     /// Whether it needs the colour of things.
     pub(crate) fn is_lit(self) -> bool {
-        matches!(self, Self::Picture | Self::Around | Self::Room)
+        matches!(self, Self::Picture | Self::Around | Self::Flat | Self::Room)
     }
 
     /// Whether it only draws what the picture already shows.
@@ -284,11 +295,9 @@ impl Stage {
 
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {
         let bias = match self {
-            Self::Picture | Self::Around | Self::Room | Self::Depth | Self::Moved | Self::Shiny => {
-                Default::default()
-            }
             // Pushes the shadow into the thing, more where the light grazes it.
             Self::Shadows => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            _ => Default::default(),
         };
         Some(wgpu::DepthStencilState {
             format: DEPTH,

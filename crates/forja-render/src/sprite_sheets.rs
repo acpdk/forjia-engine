@@ -68,7 +68,11 @@ impl SheetLayouts {
         let SheetArt { sheet, image, relief } = art;
         let [width, height] = sheet.cell;
         let columns = image.width.checked_div(width).unwrap_or_default().max(1);
-        let light = if relief.is_some() { BY_RELIEF } else { u32::from(sheet.lit) * EVENLY };
+        let light = match relief {
+            Some(_) => BY_RELIEF,
+            None if sheet.lit => EVENLY,
+            None => 0,
+        };
         let numbers = [width, height, columns, light];
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sheet"),

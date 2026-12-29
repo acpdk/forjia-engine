@@ -105,9 +105,6 @@ impl FlatShadows {
     ) -> FlatMaps {
         let asked = frame.lamps.iter().enumerate().filter(|(_, it)| it.lamp.flat_shadows);
         let mut asked: Vec<(usize, &PlacedLamp)> = asked.collect();
-        if asked.is_empty() {
-            return FlatMaps::default();
-        }
         let eye = Vec3::from(frame.camera.position);
         asked.sort_by(|(_, a), (_, b)| reach_from(a, eye).total_cmp(&reach_from(b, eye)));
         asked.truncate(MAX_LAMPS);
@@ -497,4 +494,129 @@ fn coarse(seen: &[Place], softness: f32) -> Vec<Place> {
         }
     }
     nearest
+}
+
+#[cfg(test)]
+#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
+mod tests {
+    use forja_assets::Texture;
+    use forja_schema::{Animation, Camera, Lamp, Paint, Projection, Shape, Sheet};
+
+    use super::*;
+    use crate::{PlacedMap, SheetArt};
+
+    /// A map of `rows` whose `#` are full, whose `=` are full only below, and whose `~` are full in
+    /// ticks 0 to 9 and empty in the next 10.
+    fn art(rows: &[&str]) -> Art {
+        // Three cells side by side: full, full below, and empty.
+        let opaque = |x: usize, y: usize| x / 4 == 0 || (x / 4 == 1 && y >= 2);
+        let pixels = (0..4).flat_map(|y| (0..12).map(move |x| (x, y)));
+        let rgba = pixels.flat_map(|(x, y)| [255, 255, 255, if opaque(x, y) { 255 } else { 0 }]);
+        let moves = |cells: &[u32]| Animation { cells: cells.to_vec(), ticks: 10, once: false };
+        let animations = [("full", moves(&[0])), ("low", moves(&[1])), ("blinks", moves(&[0, 2]))];
+        let sheet = Sheet {
+            image: "a.png".to_string(),
+            relief: None,
+            smooth: false,
+            lit: true,
+            cell: [4, 4],
+            animations: animations.map(|(name, it)| (name.to_string(), it)).into(),
+        };
+        let image = Texture { width: 12, height: 4, rgba: rgba.collect() };
+        let legend = [("#", "full"), ("=", "low"), ("~", "blinks")];
+        let map = TileMap {
+            sheet: "s".to_string(),
+            legend: legend.map(|(letter, name)| (letter.to_string(), name.to_string())).into(),
+            rows: rows.iter().map(ToString::to_string).collect(),
+        };
+        Art {
+            sheets: [("s".to_string(), SheetArt { sheet, image, relief: None })].into(),
+            maps: [("m".to_string(), map)].into(),
+            ..Art::default()
+        }
+    }
+
+    fn item(position: [f32; 3], [width, height]: [f32; 2]) -> Item {
+        let size = [width, height, 0.1];
+        let rotation = [0.0, 0.0, 0.0, 1.0];
+        Item { id: 0, shape: Shape::Box, position, rotation, size, color: [1.0; 3] }
+    }
+
+    fn edges(rows: &[&str], part: (usize, usize)) -> Vec<Edge> {
+        let mut shadows = FlatShadows::default();
+        shadows.load(&art(rows));
+        let map = &shadows.maps["m"];
+        map.look(&shadows.sheets["s"], 0);
+        let found = map.found.borrow();
+        map.edges_of(part, &found.outlines)
+    }
+
+    #[test]
+    fn tiles_side_by_side_are_one_block() {
+        let edges_of = |rows: &[&str]| edges(rows, (0, 0));
+        assert_eq!(edges_of(&["###", "###"]).len(), 4);
+        // Nothing between a full tile and one that is full below, up to where it is.
+        assert_eq!(edges_of(&["#.#"]).len(), 8);
+        let stairs = edges_of(&["#..", "##.", "###"]);
+        assert_eq!(stairs.len(), 8, "{stairs:?}");
+        // A block larger than a part has no edge between parts.
+        let wide = "#".repeat(PART * 2);
+        let rows = vec![&*wide; PART * 2];
+        assert_eq!(edges(&rows, (0, 0)).len(), 2);
+        // Going around what is opaque, its sides say how large it is.
+        let area = |edges: &[Edge]| edges.iter().map(|[a, b]| a.perp_dot(*b) / 2.0).sum::<f32>();
+        assert_eq!(area(&stairs), 6.0);
+    }
+
+    /// How far the light of a lamp in the middle goes to the right, up, to the left and down.
+    fn around(rows: &[&str], position: [f32; 3], tick: u64) -> [f32; 4] {
+        let mut shadows = FlatShadows::default();
+        shadows.load(&art(rows));
+        let projection = Projection::Orthographic { height: 9.0 };
+        let camera = Camera { position: [0.0, 0.0, 9.0], target: [0.0; 3], projection };
+        let mut frame = Frame::new(camera, [0.0; 3]);
+        let size = [rows[0].len() as f32, rows.len() as f32];
+        let (item_of_map, map) = (item(position, size), "m".to_string());
+        let paint = Paint::default();
+        frame.maps = vec![PlacedMap { map, item: item_of_map, paint, blocks_light: true }];
+        frame.tick = tick;
+        let lamp = Lamp { reach: 20.0, flat_shadows: true, ..Lamp::default() };
+        let lamp = PlacedLamp { lamp, item: item([0.0; 3], [1.0; 2]) };
+        let seen = shadows.seen_from(&lamp, &frame, None);
+        std::array::from_fn(|face| {
+            let [near, number] = seen[face * SIDE + SIDE / 2];
+            assert_eq!(number > 0.0, near > 0.0);
+            1.0 / near
+        })
+    }
+
+    #[test]
+    fn the_light_goes_up_to_the_nearest_edge_that_looks_at_the_lamp() {
+        let open = f32::INFINITY;
+        let near = |found: [f32; 4], expected: [f32; 4]| {
+            let is_near = |(a, b): (&f32, &f32)| a == b || (a - b).abs() < 0.001;
+            assert!(found.iter().zip(&expected).all(is_near), "{found:?} {expected:?}");
+        };
+        near(around(&["#"], [3.0, 0.0, 5.0], 0), [2.5, open, open, open]);
+        near(around(&["#"], [0.0, -3.0, 0.0], 0), [open, open, open, 2.5]);
+        near(around(&["="], [0.0, -3.0, 0.0], 0), [open, open, open, 3.0]);
+        near(around(&["...", ".#.", "..."], [0.0; 3], 0), [open; 4]);
+        near(around(&["###", "#.#", "###"], [0.0; 3], 0), [0.5; 4]);
+        near(around(&["~.#"], [0.0; 3], 0), [0.5, open, 0.5, open]);
+        near(around(&["~.#"], [0.0; 3], 10), [0.5, open, open, open]);
+    }
+
+    #[test]
+    fn joined_directions_say_how_much_is_hidden() {
+        let mut seen = vec![[0.0; 2]; DIRECTIONS];
+        seen[..2].fill([0.5, 3.0]);
+        seen[2] = [0.1, 4.0];
+        let [near, far] = joined(&seen);
+        // Pairs, and after them groups of four: half of the directions near, and one far.
+        assert_eq!(near[..2], [[0.5, 3.5], [0.1, 4.25]]);
+        assert_eq!(near[DIRECTIONS / 2], [0.5, 3.25]);
+        assert_eq!(far[DIRECTIONS / 2], [0.1, 4.125]);
+        assert_eq!(coarse(&seen, 0.0)[0], [0.5, 0.0]);
+        assert_eq!(coarse(&seen, 0.0)[DIRECTIONS / COARSE / 2], [0.0; 2]);
+    }
 }

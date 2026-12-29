@@ -131,6 +131,7 @@ impl Cloths {
         let stages = [
             Stage::Picture,
             Stage::Around,
+            Stage::Flat,
             Stage::Room,
             Stage::Depth,
             Stage::Shadows,
