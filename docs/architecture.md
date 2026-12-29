@@ -82,6 +82,7 @@ commands.
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 
 The techniques the graphics will use, and those left out: [graphics.md](graphics.md).
+How an agent finds out where the light of a picture is wrong: [judge.md](judge.md).
 
 ## Compared with an existing engine
 

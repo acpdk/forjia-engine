@@ -21,6 +21,7 @@ forja-physics = { path = "crates/forja-physics" }
 forja-platform = { path = "crates/forja-platform" }
 forja-render = { path = "crates/forja-render" }
 forja-cli = { path = "crates/forja-cli" }
+forja-judge = { path = "crates/forja-judge" }
 assert_no_alloc = { version = "1.1.2", default-features = false }
 clap = { version = "4", features = ["derive"] }
 glam = { version = "0.34.3", default-features = false, features = ["std", "scalar-math", "libm", "serde", "f64", "u32"] }
@@ -74,6 +75,10 @@ debug = false
 
 # Reading a large model is work on every byte, like in a library.
 [profile.dev.package.forja-assets]
+opt-level = 3
+
+# Following paths of light is millions of rays for one picture.
+[profile.dev.package.forja-judge]
 opt-level = 3
 
 [profile.dev.build-override]
