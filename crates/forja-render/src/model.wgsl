@@ -208,7 +208,15 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     if view.ambient.w > 0 || near.a > 0 || has_around() {
         let far = mirrored_sky(in.world, mirror, roughness);
         let mirrored = near.rgb + far * (1 - near.a);
-        ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
+        var from_all = light_around(in.world, normal);
+        if textureDimensions(remembered).x > 1 {
+            // The memory knows the surface without its relief, which turns the light as the probes say.
+            let plain = select(-1.0, 1.0, is_front) * normalize(in.normal);
+            let bright = vec3f(0.2126, 0.7152, 0.0722);
+            let turned = dot(from_all, bright) / max(dot(light_around(in.world, plain), bright), 0.0001);
+            from_all = light_on(in.clip, in.world, plain) * clamp(turned, 0.25, 4.0);
+        }
+        ambient = (matt * from_all + mirrored * shine) * open;
     }
     var lit = ambient + direct * sun_on(in.world, normal);
     let is_thin = material.is_see_through > 0;

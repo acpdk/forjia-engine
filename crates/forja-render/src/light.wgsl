@@ -274,6 +274,35 @@ fn contact_at(pixel: vec4f) -> f32 {
     return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
 }
 
+// EXPERIMENT: the light from all sides that surfaces remember, as `surface.wgsl` writes it at half the
+// pixels, and how far each one is. One pixel when there is none.
+@group(0) @binding(16) var remembered: texture_2d<f32>;
+
+// The light from all sides on what is drawn in a pixel, with what the contact shade leaves of it.
+fn light_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
+    let size = vec2i(textureDimensions(remembered));
+    if size.x > 1 {
+        let away = metres_away(pixel.z);
+        let at = pixel.xy / 2 - 0.5;
+        let part = fract(at);
+        var sum = vec4f(0);
+        // Two pixels beside each other are at different distances on a surface seen from its side.
+        let toward = normalize(view.place.xyz - place);
+        let slope = 1 / max(abs(dot(toward, normal)), 0.05);
+        let step = away * slope * 4 / (length(transpose(view.view_projection)[1].xyz) * f32(size.y) * 2);
+        for (var index = 0; index < 4; index++) {
+            let corner = vec2i(index & 1, index >> 1);
+            let light = textureLoad(remembered, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0);
+            let beside = mix(1 - part, part, vec2f(corner));
+            let weight = (beside.x * beside.y + 0.01) * max(1 - abs(light.a - away) / (step * 2 + 0.01), 0);
+            sum += vec4f(light.rgb, 1) * weight;
+        }
+        if sum.a > 0.0001 { return sum.rgb / sum.a; }
+        return light_around(place, normal);
+    }
+    return light_around(place, normal) * contact_at(pixel);
+}
+
 // The light that arrives from all sides at places spread through each room, as in `bounce.wgsl`.
 @group(0) @binding(10) var bounces: texture_2d_array<f32>;
 

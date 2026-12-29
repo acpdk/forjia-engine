@@ -55,6 +55,7 @@ pub(crate) struct Views {
     no_shadows: wgpu::TextureView,
     /// Takes the place of the contact shade.
     no_contact: wgpu::TextureView,
+    no_remembered: wgpu::TextureView,
     no_reflections: wgpu::TextureView,
     no_volume: wgpu::TextureView,
     no_world: Around,
@@ -94,6 +95,8 @@ pub(crate) struct Prepared {
     pub(crate) volume: Option<wgpu::BindGroup>,
     /// The camera without contact shade, to measure it.
     pub(crate) depth: wgpu::BindGroup,
+    /// To compute what surfaces remember: with the boxes of the cells, and with the probes.
+    pub(crate) surfaces: Option<[wgpu::BindGroup; 2]>,
     pub(crate) shadows: ShadowViews,
 }
 
@@ -212,6 +215,7 @@ struct Textures<'a> {
     bounces: &'a wgpu::TextureView,
     volume: &'a wgpu::TextureView,
     world: &'a Around,
+    remembered: &'a wgpu::TextureView,
 }
 
 impl Stage {
@@ -430,6 +434,14 @@ impl Views {
                 ),
                 lamps_entry(MANY_LAMPS),
                 lamps_entry(MANY_LAMPS.saturating_add(1)),
+                entry(
+                    REMEMBERED,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -444,6 +456,7 @@ impl Views {
             sampler,
             no_shadows: create_map(device, (1, 1)),
             no_contact: create_shade(device, wgpu::Extent3d::default()),
+            no_remembered: create_step(device, LIGHT, (1, 1)),
             no_reflections: reflections::no_reflections(device),
             no_volume: create_cells(device, true),
             no_world: no_world(device),
@@ -485,6 +498,7 @@ impl Views {
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms, world): Lit<'_>,
+        remembered: Option<(&wgpu::TextureView, &wgpu::Buffer)>,
     ) -> Prepared {
         let still = view_projection(camera, size.0 as f32 / size.1 as f32);
         let matrix = moved(still, shift, size);
@@ -521,8 +535,18 @@ impl Views {
         if volume.is_some() {
             textures.volume = self.volume(device);
         }
+        let surfaces = remembered.map(|(view, levels)| {
+            let cells = (levels.clone(), self.no_world.1.clone());
+            let of_cells = Textures { world: &cells, ..self.nothing() };
+            let of_probes = Textures { world: textures.world, ..self.nothing() };
+            let both =
+                [&of_cells, &of_probes].map(|it| self.bind(device, &numbers, it, &lights));
+            textures.remembered = view;
+            both
+        });
         Prepared {
             matrix,
+            surfaces,
             volume,
             picture: self.bind(device, &numbers, &textures, &lights),
             depth: self.bind(device, &numbers, &self.nothing(), &lights),
@@ -619,6 +643,7 @@ impl Views {
             bounces: &self.no_reflections,
             volume: &self.no_volume,
             world: &self.no_world,
+            remembered: &self.no_remembered,
         }
     }
 
@@ -668,6 +693,7 @@ impl Views {
         let entries: Vec<_> = (0..)
             .zip(resources)
             .chain(many)
+            .chain([(REMEMBERED, wgpu::BindingResource::TextureView(textures.remembered))])
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
             .collect();
         let layout = &self.layout;
@@ -710,6 +736,9 @@ impl Lights {
         Self { lamps, tiles: tiles.create_view(&Default::default()), rooms, many: None }
     }
 }
+
+/// The binding of the light that surfaces remember.
+const REMEMBERED: u32 = 16;
 
 /// The binding of the lamps when they are many. The one of their cells goes after it.
 const MANY_LAMPS: u32 = 14;

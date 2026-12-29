@@ -27,6 +27,8 @@ pub(crate) struct Memory {
     levels: Option<[Level; LEVELS]>,
     lamps: Vec<([f32; 4], u64)>,
     sky: u64,
+    /// What moved, before and after, in the last change.
+    pub(crate) moved: Vec<[Vec3; 2]>,
 }
 
 struct Slot {
@@ -51,7 +53,7 @@ impl Memory {
         let margin =
             std::env::var("FORJA_MARGIN").ok().and_then(|it| it.parse().ok()).unwrap_or(5.0);
         let (slots, lamps) = Default::default();
-        Self { buffer, once, close, margin, stamp: 0, slots, levels: None, lamps, sky: 0 }
+        Self { buffer, once, close, margin, stamp: 0, slots, levels: None, lamps, sky: 0, moved: Vec::new() }
     }
 
     /// Everything is new.
@@ -123,6 +125,7 @@ impl Memory {
             || sky != self.sky
             || spheres.len() > MOST_LAMPS
             || boxes.len() > MOST_BOXES;
+        self.moved.clone_from(&boxes);
         boxes.truncate(MOST_BOXES);
         spheres.truncate(MOST_LAMPS);
         self.stamp += 1;

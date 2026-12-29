@@ -32,6 +32,7 @@ use crate::slots::{KeptLamps, Slots};
 use crate::smoke::{self, SmokePainter};
 use crate::sprites::Sprites;
 use crate::stages::{self, Stages};
+use crate::surfaces::Memories as Surfaces2;
 use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
 use crate::texts::Texts;
@@ -82,6 +83,7 @@ pub(crate) struct Painter {
     smoke: SmokePainter,
     /// Made when a scene first asks for them.
     pub(crate) contact: OnceCell<Contact>,
+    pub(crate) surfaces: OnceCell<Surfaces2>,
     pub(crate) ink: OnceCell<Ink>,
     finish: Finish,
     pub(crate) letters: Letters,
@@ -243,6 +245,7 @@ impl Painter {
             particles,
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
+            surfaces: OnceCell::new(),
             ink: OnceCell::new(),
             finish,
             letters: Letters::default(),
@@ -302,6 +305,9 @@ impl Painter {
         }
         if let Some(world) = self.world.get() {
             world.forget();
+        }
+        if let Some(surfaces) = self.surfaces.get() {
+            surfaces.forget();
         }
     }
 
@@ -505,7 +511,7 @@ impl Painter {
                 &things,
                 eye,
                 (maps.as_ref(), rooms, world.as_ref()),
-                &light,
+                (&light, is_alone),
             );
             joined = is_steady.then(|| {
                 let (light, camera, is_same) = (&light, &camera, is_alone);
@@ -567,7 +573,7 @@ impl Painter {
             Option<view::Rooms<'_>>,
             Option<&Around>,
         ),
-        light: &wgpu::TextureView,
+        (light, is_alone): (&wgpu::TextureView, bool),
     ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
         let eye_size = eye.size;
         let camera = eye.camera.position.into();
@@ -581,14 +587,39 @@ impl Painter {
             height: height.div_ceil(2),
             depth_or_array_layers: 1,
         };
-        let contact = has_contact.then(|| create_shade(&self.device, half));
+        let surfaces = self.world.get().filter(|_| world.is_some()).and_then(|world| {
+            let surfaces =
+                self.surfaces.get_or_init(|| Surfaces2::new(&self.device, &self.views));
+            surfaces.begin(&self.device, world, (half.width, half.height))
+        });
+        // The surfaces already know what is near them.
+        let contact =
+            (has_contact && surfaces.is_none()).then(|| create_shade(&self.device, half));
         let textures = (contact.as_ref(), rooms, world);
-        let views = self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures);
+        let remembered = surfaces.as_ref().map(|it| (&it.target, &it.levels));
+        let views =
+            self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures, remembered);
         // The same one for the shade of contact, though smaller, so that its surfaces are the same.
         let sight = Sight::new(views.matrix, height);
         if let Some(contact) = &contact {
-            self.draw_contact(encoder, things, (&views, &sight), (half, contact));
+            let depth = self.draw_half_depth(encoder, things, (&views, &sight), half);
+            let measure = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
+            measure.shade(&self.device, encoder, &views.depth, &depth, contact);
             self.end_stage(encoder, "contact shade");
+        }
+        if let (Some(begun), Some(groups), Some(world), Some(surfaces)) =
+            (surfaces, &views.surfaces, self.world.get(), self.surfaces.get())
+        {
+            let depth = self.draw_half_depth(encoder, things, (&views, &sight), half);
+            self.end_stage(encoder, "half depth");
+            surfaces.compute(
+                (&self.device, &self.queue),
+                encoder,
+                groups,
+                world,
+                (&begun, &depth, is_alone),
+                |encoder, name| self.end_stage(encoder, name),
+            );
         }
         if let Some(maps) = maps {
             self.draw_sun_shadows(encoder, things, (maps, &views.shadows));
@@ -915,14 +946,14 @@ impl Painter {
         reflections.join(&self.device, encoder, index);
     }
 
-    /// Measures in `target`, of `size`, the light from all sides that reaches each place.
-    fn draw_contact(
+    /// How far things are, for the contact shade and for the surfaces that remember.
+    fn draw_half_depth(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
         (views, sight): (&view::Prepared, &Sight),
-        (size, target): (wgpu::Extent3d, &wgpu::TextureView),
-    ) {
+        size: wgpu::Extent3d,
+    ) -> wgpu::Texture {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
         let depth = self.create_texture(DEPTH, usage, &[], size.width, size.height);
         let depth_view = depth.create_view(&Default::default());
@@ -955,8 +986,7 @@ impl Painter {
             let targets = (None, &depth_view, &views.depth);
             drop(self.draw_rest(encoder, chosen, Stage::Depth, targets));
         }
-        let contact = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
-        contact.shade(&self.device, encoder, &views.depth, &depth, target);
+        depth
     }
 
     /// Draws what the sun sees in each map, two by two in one texture.

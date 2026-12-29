@@ -58,7 +58,27 @@ pub(crate) struct World {
     gather: Program,
     wipe: Program,
     memory: RefCell<Memory>,
+    /// What the cells have now, for the surfaces that remember.
+    pub(crate) latest: RefCell<Latest>,
     state: RefCell<State>,
+}
+
+#[derive(Default)]
+pub(crate) struct Latest {
+    pub(crate) things: Option<wgpu::Buffer>,
+    pub(crate) fields: Option<wgpu::Buffer>,
+    pub(crate) levels: [Option<Level>; LEVELS],
+    /// One bit for each box whose cells moved and whose light is not computed yet.
+    pub(crate) unready: u32,
+    /// What moved in the work that is done now, and in those that ended.
+    going: Vec<[Vec3; 2]>,
+    pub(crate) moved: Vec<[Vec3; 2]>,
+}
+
+impl World {
+    pub(crate) fn buffers(&self) -> [&wgpu::Buffer; 2] {
+        [&self.cells, &self.lit]
+    }
 }
 
 #[derive(Default)]
@@ -150,7 +170,7 @@ enum Kind {
 /// A box around the camera.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Level {
-    corner: Vec3,
+    pub(crate) corner: Vec3,
     pub(crate) cell: f32,
 }
 
@@ -292,6 +312,7 @@ impl World {
             ),
             wipe: step(&fill, "wipe", &[(0, Write), (1, Read), (2, Read), (3, Read)]),
             memory: RefCell::new(Memory::new(device, create_probes(device))),
+            latest: RefCell::default(),
             state: RefCell::default(),
         }
     }
@@ -404,6 +425,7 @@ impl World {
         let sky = view.mark_sky();
         let (due, things) = self.memory.borrow_mut().change(queue, (frame, sky, &levels), things);
         let things = &things[..];
+        self.latest.borrow_mut().going.clone_from(&self.memory.borrow().moved);
         let numbers: Vec<f32> =
             levels.iter().flat_map(|it| it.corner.extend(it.cell).to_array()).collect();
         let buffer = |label, contents: &[u8], usage| {
@@ -501,6 +523,26 @@ impl World {
         seconds: f32,
     ) {
         let steps = work.round.next(seconds);
+        let mut latest = self.latest.borrow_mut();
+        latest.things = Some(work.things.clone());
+        latest.fields = Some(work.fields.clone());
+        for (job, level, _) in &steps {
+            let new = work.around.levels.get(*level).copied();
+            if let Some(old) = latest.levels.get_mut(*level) {
+                if *job == Job::Fill && *old != new {
+                    *old = new;
+                    latest.unready |= 1 << level;
+                }
+            }
+            if *job == Job::Bounce {
+                latest.unready &= !(1 << level);
+            }
+        }
+        if work.round.is_over() {
+            let moved = std::mem::take(&mut latest.going);
+            latest.moved.extend(moved);
+        }
+        drop(latest);
         let memory = self.memory.borrow();
         let (cells, lit) = (self.cells.as_entire_binding(), self.lit.as_entire_binding());
         let (things, fields) = (work.things.as_entire_binding(), work.fields.as_entire_binding());
