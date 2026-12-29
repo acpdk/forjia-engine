@@ -790,7 +790,7 @@ fn no_world(device: &wgpu::Device) -> Around {
     (levels, create_step(device, LIGHT, (1, 1)))
 }
 
-fn create_map(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::TextureView {
+pub(crate) fn create_map(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shadows"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },

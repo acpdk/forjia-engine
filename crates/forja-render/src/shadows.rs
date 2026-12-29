@@ -20,6 +20,8 @@ pub(crate) struct ShadowMap {
     pub(crate) matrix: Mat4,
     /// Metres that one of its pixels measures.
     pub(crate) pixel: f32,
+    /// Whole pixels that it has moved to the right and down from the centre of the scene.
+    pub(crate) origin: (i32, i32),
 }
 
 /// The maps that cover what the camera sees of `items`, the finest first.
@@ -133,14 +135,12 @@ fn look_from(sun: Vec3, middle: Vec3, radius: f32, (lowest, highest): (f32, f32)
     let up = sun.cross(across);
     let pixel = 2.0 * radius / SIDE as f32;
     // Moves by whole pixels, so that the edges of the shadows do not shake.
-    let row = |axis: Vec3| {
-        let start = (middle.dot(axis) / pixel).floor() * pixel;
-        (axis / radius).extend(-start / radius)
-    };
+    let start = |axis: Vec3| (middle.dot(axis) / pixel).floor();
+    let row = |axis: Vec3| (axis / radius).extend(-start(axis) * pixel / radius);
     let depth = highest - lowest;
     let away = (-sun / depth).extend(highest / depth);
     let matrix = Mat4::from_cols(row(across), row(up), away, Vec4::W).transpose();
-    ShadowMap { matrix, pixel }
+    ShadowMap { matrix, pixel, origin: (start(across) as i32, -start(up) as i32) }
 }
 
 #[cfg(test)]
