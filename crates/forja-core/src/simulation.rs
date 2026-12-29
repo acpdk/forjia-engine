@@ -22,6 +22,11 @@ pub trait Game {
     /// Ticks in one second of game time, from 1 to [`MAX_TICKS_PER_SECOND`]. An input waits for
     /// the next tick, so a faster game answers sooner and costs more.
     const TICKS_PER_SECOND: u32 = 120;
+    /// Pictures that `play` should show in a second, up to [`Self::TICKS_PER_SECOND`], because one without
+    /// a new tick would show the same. A slower screen or computer shows fewer. They change nothing in
+    /// the game. 60 are enough for most; in a competition more are seen sooner.
+    const PICTURES_PER_SECOND: u32 =
+        if Self::TICKS_PER_SECOND < 60 { Self::TICKS_PER_SECOND } else { 60 };
     /// The actions that move in menus and choose. A game without them cannot open any.
     const MENU_CONTROLS: Option<MenuControls<Self::Action>> = None;
     /// Game time of one tick, in seconds.
@@ -140,6 +145,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         let levels = levels.into();
         const {
             assert!(G::TICKS_PER_SECOND >= 1 && G::TICKS_PER_SECOND <= MAX_TICKS_PER_SECOND);
+            assert!(G::PICTURES_PER_SECOND >= 1 && G::PICTURES_PER_SECOND <= G::TICKS_PER_SECOND);
         }
         Self { game, levels, world: World::new(levels.first, game.start(levels.first)) }
     }

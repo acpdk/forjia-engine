@@ -9,8 +9,8 @@ use std::time::Duration;
 /// skipped.
 const LONGEST_CATCH_UP: Duration = Duration::from_millis(250);
 
-/// Pictures that a game should show in a second.
-pub(crate) const PICTURES_PER_SECOND: u32 = 60;
+/// Pictures in a second of the slowest usual screen.
+const USUAL: u32 = 60;
 /// A screen this much slower than a whole number of times that rate still counts as it, such as one of
 /// 59.94.
 const RATE_ERROR: f64 = 0.05;
@@ -96,8 +96,9 @@ pub(crate) struct PicturePace {
     /// The least time that pictures would wait for the screen if they began at once, in each of the last
     /// seconds, with the newest first.
     spare: [Duration; REMEMBERED],
-    /// Pictures of the newest of those seconds.
+    /// Pictures of the newest of those seconds, and how many it should have.
     counted: u32,
+    wanted: u32,
     /// How much later than at once the last picture began.
     delay: Duration,
 }
@@ -108,9 +109,10 @@ impl PicturePace {
         self.next.saturating_sub(now)
     }
 
-    /// Notes that a picture begins now, on a screen that shows `screen_rate` in a second.
-    pub(crate) fn begun(&mut self, now: Duration, screen_rate: Option<f64>) {
-        let step = step_of(screen_rate, self.free < FREE_PICTURES);
+    /// Notes that a picture begins now.
+    pub(crate) fn begun(&mut self, now: Duration, rate: Rate) {
+        self.wanted = rate.wanted;
+        let step = rate.step(self.free < FREE_PICTURES);
         // After a late one the next ones are not hurried: they would be as uneven.
         if now.saturating_sub(self.next).saturating_mul(2) > step {
             self.next = now;
@@ -134,8 +136,7 @@ impl PicturePace {
         if let Some(newest) = self.spare.first_mut() {
             *newest = if self.counted == 0 { spare } else { spare.min(*newest) };
         }
-        self.counted =
-            self.counted.saturating_add(1).checked_rem(PICTURES_PER_SECOND).unwrap_or_default();
+        self.counted = self.counted.saturating_add(1).checked_rem(self.wanted).unwrap_or_default();
         let least = self.spare.iter().min().copied().unwrap_or_default();
         self.delay =
             if waited > LONGEST_FREE { least.saturating_sub(MARGIN) } else { Duration::ZERO };
@@ -143,27 +144,54 @@ impl PicturePace {
     }
 }
 
-/// Time that a picture has to be drawn, so that none is missing.
-pub(crate) fn budget(screen_rate: Option<f64>) -> Duration {
-    step_of(screen_rate, false)
+/// How often pictures should come.
+#[derive(Clone, Copy)]
+pub(crate) struct Rate {
+    /// Pictures in a second that the game or the player asks for.
+    pub(crate) wanted: u32,
+    /// Those that the screen shows, if it is known.
+    pub(crate) screen: Option<f64>,
+    /// Whether the screen takes each picture at once, though it is cut in two.
+    pub(crate) tears: bool,
 }
 
-/// Whether pictures `screen_rate` apart always go on by the same number of ticks, or nearly.
-pub(crate) fn fits_ticks(screen_rate: Option<f64>, ticks_per_second: u32) -> bool {
-    let ticks = step_of(screen_rate, false).as_secs_f64() * f64::from(ticks_per_second);
-    ticks >= 1.0 - MOST_MOVED && (ticks - ticks.round()).abs() <= ticks * MOST_MOVED
-}
+impl Rate {
+    /// Time that a picture has to be drawn, so that none is missing.
+    pub(crate) fn budget(self) -> Duration {
+        let unknown = self.screen().is_none() && !self.tears;
+        let wanted = if unknown { self.wanted.min(USUAL) } else { self.wanted };
+        Self { wanted, ..self }.step(false)
+    }
 
-/// Time from one picture to the next: as many whole turns of the screen as fit in 60 pictures per second
-/// or a few more. A screen of 144 shows 72, because 60 would stay 2 turns some times and 3 others. If the
-/// screen holds each picture, a little less.
-fn step_of(screen_rate: Option<f64>, may_hold: bool) -> Duration {
-    let wanted = f64::from(PICTURES_PER_SECOND);
-    let rate = screen_rate.filter(|rate| rate.is_finite() && *rate >= 1.0).unwrap_or(wanted);
-    let turns = (rate / wanted + RATE_ERROR).floor().max(1.0);
-    let sooner = if turns > 1.0 || !may_hold { 1.0 } else { SOONER };
-    // A slower screen holds the pictures by itself.
-    Duration::from_secs_f64(sooner * turns / rate.max(wanted * (1.0 - RATE_ERROR)))
+    /// The longest time that should pass from one picture to the next.
+    pub(crate) fn apart(self) -> Duration {
+        self.budget().max(Duration::from_secs(1).checked_div(self.wanted).unwrap_or_default())
+    }
+
+    /// Whether pictures always go on by the same number of ticks, or nearly.
+    pub(crate) fn fits_ticks(self, ticks_per_second: u32) -> bool {
+        let ticks = self.step(false).as_secs_f64() * f64::from(ticks_per_second);
+        ticks >= 1.0 - MOST_MOVED && (ticks - ticks.round()).abs() <= ticks * MOST_MOVED
+    }
+
+    /// The rate of the screen, if it is known and holds the pictures.
+    fn screen(self) -> Option<f64> {
+        let slowest = if self.tears { f64::from(self.wanted) } else { 1.0 };
+        self.screen.filter(|rate| rate.is_finite() && *rate >= slowest)
+    }
+
+    /// Time from one picture to the next: as many whole turns of the screen as fit in the wanted pictures
+    /// per second or a few more. For 60, a screen of 144 shows 72, because 60 would stay 2 turns some times
+    /// and 3 others. If the screen holds each picture, a little less.
+    fn step(self, may_hold: bool) -> Duration {
+        let wanted = f64::from(self.wanted.max(1));
+        let rate = self.screen().unwrap_or(wanted);
+        let turns = (rate / wanted + RATE_ERROR).floor().max(1.0);
+        let sooner = if turns > 1.0 || !may_hold { 1.0 } else { SOONER };
+        // A slower screen holds the pictures by itself.
+        let slowest = wanted.min(USUAL.into()) * (1.0 - RATE_ERROR);
+        Duration::from_secs_f64(sooner * turns / rate.max(slowest))
+    }
 }
 
 #[cfg(test)]
@@ -171,6 +199,15 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    fn rate(wanted: u32, screen: Option<f64>) -> Rate {
+        Rate { wanted, screen, tears: false }
+    }
+
+    /// Pictures in a second.
+    fn shown(rate: Rate) -> f64 {
+        (1.0 / rate.step(false).as_secs_f64() * 10.0).round() / 10.0
+    }
 
     #[test]
     fn plays_at_the_rate_of_the_game_and_makes_up_short_delays() {
@@ -186,14 +223,39 @@ mod tests {
 
     #[test]
     fn pictures_stay_equally_long_on_any_screen() {
-        let rate = |screen| (1.0 / step_of(screen, true).as_secs_f64() * 10.0).round() / 10.0;
+        let shown =
+            |screen| (1.0 / rate(60, screen).step(true).as_secs_f64() * 10.0).round() / 10.0;
         // The screen holds each picture, and the clock is a little faster.
-        assert_eq!([None, Some(60.0), Some(59.94)].map(rate), [61.2, 61.2, 61.2]);
-        assert_eq!([Some(75.0), Some(100.0)].map(rate), [76.5, 102.0]);
+        assert_eq!([None, Some(60.0), Some(59.94)].map(shown), [61.2, 61.2, 61.2]);
+        assert_eq!([Some(75.0), Some(100.0)].map(shown), [76.5, 102.0]);
         // The clock holds them for a whole number of turns.
-        let fast = [119.88, 120.0, 144.0, 165.0, 240.0].map(|screen| rate(Some(screen)));
+        let fast = [119.88, 120.0, 144.0, 165.0, 240.0].map(|screen| shown(Some(screen)));
         assert_eq!(fast, [59.9, 60.0, 72.0, 82.5, 60.0]);
-        assert_eq!([Some(30.0), Some(0.0), Some(f64::NAN)].map(rate), [58.2, 61.2, 61.2]);
+        assert_eq!([Some(30.0), Some(0.0), Some(f64::NAN)].map(shown), [58.2, 61.2, 61.2]);
+    }
+
+    #[test]
+    fn a_game_that_asks_for_more_pictures_gets_what_the_screen_can_show() {
+        let on = |wanted, screens: [f64; 4]| screens.map(|it| shown(rate(wanted, Some(it))));
+        assert_eq!(on(120, [60.0, 120.0, 144.0, 240.0]), [60.0, 120.0, 144.0, 120.0]);
+        assert_eq!(on(240, [60.0, 144.0, 240.0, 360.0]), [60.0, 144.0, 240.0, 360.0]);
+        assert_eq!(shown(rate(30, Some(60.0))), 30.0);
+        let tears = Rate { tears: true, ..rate(240, Some(60.0)) };
+        assert_eq!(shown(tears), 240.0, "a screen that is not waited for does not hold them");
+    }
+
+    #[test]
+    fn a_picture_is_late_by_what_the_game_and_the_screen_ask_for() {
+        let millis = |time: Duration| (time.as_secs_f64() * 1e4).round() / 10.0;
+        let times = |wanted, screen| {
+            let rate = rate(wanted, screen);
+            (millis(rate.budget()), millis(rate.apart()))
+        };
+        assert_eq!(times(60, Some(60.0)), (16.7, 16.7));
+        assert_eq!(times(60, Some(144.0)), (13.9, 16.7));
+        assert_eq!(times(240, Some(60.0)), (16.7, 16.7), "the screen has no place for more");
+        assert_eq!(times(240, Some(240.0)), (4.2, 4.2));
+        assert_eq!(times(240, None), (16.7, 16.7), "nobody knows if it has");
     }
 
     #[test]
@@ -202,7 +264,7 @@ mod tests {
         let mut show = |pictures: u32, by_screen: bool| {
             let first = now;
             for _ in 0..pictures {
-                pace.begun(now, Some(60.0));
+                pace.begun(now, rate(60, Some(60.0)));
                 pace.drawn(now, now + if by_screen { 2 * MS } else { Duration::ZERO });
                 now += pace.left(now);
             }
@@ -223,7 +285,7 @@ mod tests {
         let mut show = |pictures: u32, work: Duration| {
             let mut age = Duration::ZERO;
             for _ in 0..pictures {
-                pace.begun(now, Some(60.0));
+                pace.begun(now, rate(60, Some(60.0)));
                 let (begun, ended) = (now, now + work);
                 let last = taken;
                 while taken < ended || taken == last {
@@ -265,17 +327,19 @@ mod tests {
             let age = *begin - *ready;
             assert!(age > SPARE / 2 && age < 2 * SPARE, "{age:?}");
         }
-        let is_even = |rate| fits_ticks(Some(rate), 120);
+        let is_even = |screen| rate(60, Some(screen)).fits_ticks(120);
         assert_eq!([60.0, 59.94, 120.0, 240.0].map(is_even), [true; 4]);
         assert_eq!([75.0, 144.0, 165.0].map(is_even), [false; 3]);
-        assert!(!fits_ticks(None, 50), "fewer ticks than pictures");
+        let is_even = |screen| rate(120, Some(screen)).fits_ticks(720);
+        assert_eq!([60.0, 120.0, 144.0, 240.0, 360.0].map(is_even), [true; 5]);
+        assert!(!rate(60, None).fits_ticks(50), "fewer ticks than pictures");
     }
 
     #[test]
     fn a_late_picture_does_not_hurry_the_next_ones() {
         let mut pace = PicturePace::default();
-        let screen = Some(120.0);
-        let step = step_of(screen, true);
+        let screen = rate(60, Some(120.0));
+        let step = screen.step(true);
         assert_eq!(pace.left(Duration::ZERO), Duration::ZERO);
         pace.begun(Duration::ZERO, screen);
         assert_eq!(pace.left(5 * MS), step - 5 * MS);
