@@ -59,9 +59,13 @@ pub struct Sheet {
     pub image: String,
     /// Another PNG of the same size with the direction each pixel looks at (a normal map: red to
     /// the right, green up, blue to the front). With it the sheet receives light; without it the
-    /// colours are the ones of `image`.
+    /// colours are the ones of `image`, unless it is `lit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relief: Option<String>,
+    /// Whether it receives light without a `relief`: the sun and the lamps light every pixel as if it
+    /// looked at them, so a lamp may have the same z. In the dark it is black.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lit: bool,
     /// Whether it is a drawing in high resolution instead of pixel art: its half transparent pixels
     /// are seen so, and it has no steps when it is larger or smaller than its cell or turned. Leave
     /// a clear pixel around each drawing, or its sides are cut straight.

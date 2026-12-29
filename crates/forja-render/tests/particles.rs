@@ -169,7 +169,7 @@ fn light_falls_on_a_lit_puff() {
     assert!(near > far + 12, "{near} {far}");
     assert!(at(&left, 21, 32)[0] > at(&left, 42, 32)[0] + 12);
     // A lamp too.
-    let lamp = Lamp { color: [4.0; 3], reach: 9.0, shadows: false };
+    let lamp = Lamp { color: [4.0; 3], reach: 9.0, ..Lamp::default() };
     let lit = picture(smoke, |frame| {
         frame.sun = Sun { color: [0.0; 3], ambient: [0.0; 3], ..Sun::default() };
         frame.lamps = vec![PlacedLamp { lamp: lamp.clone(), item: item(2.0) }];
@@ -219,8 +219,14 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
     let image = Texture { width: 6, height: 2, rgba: rows.as_flattened().concat() };
     let burn = Animation { cells: vec![1, 2, 2], ticks: 9, once: false };
     let animations = [("burn".to_string(), burn)].into();
-    let sheet =
-        Sheet { image: String::new(), relief: None, smooth: false, cell: [2, 2], animations };
+    let sheet = Sheet {
+        image: String::new(),
+        relief: None,
+        smooth: false,
+        lit: false,
+        cell: [2, 2],
+        animations,
+    };
     let sheets = [("a".to_string(), SheetArt { sheet, image, relief: None })].into();
     let image = EffectImage { sheet: "a".to_string(), animation: "burn".to_string() };
     let shown = Effect { image: Some(image), once: true, life: 1.0, ..puff([1.0; 3], false) };

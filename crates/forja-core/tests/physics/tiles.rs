@@ -13,6 +13,7 @@ fn level(space: Space, rows: Vec<String>, level: EntityPhysics, things: Vec<Enti
         image: "rock.png".to_string(),
         relief: None,
         smooth: false,
+        lit: false,
         cell: [8, 8],
         animations: [("wall".to_string(), wall)].into(),
     };

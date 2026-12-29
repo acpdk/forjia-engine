@@ -30,6 +30,7 @@ fn sheet(relief: Option<[u8; 3]>) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth: false,
+            lit: false,
             cell: [2, 2],
             animations: animations.map(|(name, it)| (name.to_string(), it)).into(),
         },
@@ -67,7 +68,12 @@ fn sprite(position: [f32; 3], animation: &str) -> PlacedSprite {
         flipped: false,
     };
     // As many pixels as its cell.
-    PlacedSprite { sprite, item: item(position, 0.25), paint: Default::default() }
+    PlacedSprite {
+        sprite,
+        item: item(position, 0.25),
+        paint: Default::default(),
+        blocks_light: false,
+    }
 }
 
 /// A blue picture seen from `x`, `y`.
@@ -199,6 +205,7 @@ fn a_map_draws_each_tile_in_its_place() {
         map: "m".to_string(),
         item: item([0.0; 3], 0.5),
         paint: Default::default(),
+        blocks_light: false,
     }];
     let first = small(&art(&[]), &frame);
     assert_eq!(square(&first, 14, 14), [RED, GREEN, BLUE, GREY]);
@@ -264,6 +271,7 @@ fn what_was_not_loaded_is_drawn_as_its_shape() {
         map: "none".to_string(),
         item: item([1.0, 0.0, 0.0], 0.25),
         paint: Default::default(),
+        blocks_light: false,
     }];
     assert_eq!(find(&small(&art(&[]), &frame)).2, 8);
 }

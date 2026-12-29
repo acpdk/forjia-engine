@@ -9,6 +9,7 @@ use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
 use crate::finish::{self, Finish, create_step};
+use crate::flat_shadows::FlatShadows;
 use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
@@ -78,6 +79,7 @@ pub(crate) struct Painter {
     /// Made when a scene first asks for it, because it takes a while.
     pub(crate) cull: OnceCell<Cull>,
     sprites: Sprites,
+    flat_shadows: FlatShadows,
     particles: Particles,
     smoke: SmokePainter,
     /// Made when a scene first asks for them.
@@ -240,6 +242,7 @@ impl Painter {
             hairs,
             cull: OnceCell::new(),
             sprites,
+            flat_shadows: FlatShadows::default(),
             particles,
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
@@ -275,6 +278,7 @@ impl Painter {
         self.steady.forget();
         let result = self.models.load(&self.device, &self.queue, art);
         self.sprites.load(&self.device, &self.queue, art);
+        self.flat_shadows.load(art);
         self.particles.load(&self.device, &self.queue, art);
         self.letters.load(&art.fonts);
         if !art.fonts.is_empty() {
@@ -479,11 +483,12 @@ impl Painter {
         if !is_many {
             self.slots.forget();
         }
+        let flat = self.flat_shadows.update((&self.device, &self.queue), frame, grid.as_ref());
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         for (index, room) in (0..).zip(&rooms) {
             let map =
                 boxes.as_ref().and_then(|boxes| shadows::map_of_room(&frame.sun, room, boxes));
-            let view = RoomView::new(room, frame, map, many.as_ref());
+            let view = RoomView::new(room, frame, map, (many.as_ref(), &flat));
             self.draw_room(encoder, frame, &things, (index, room, view));
             self.end_stage(encoder, "rooms");
         }
@@ -504,7 +509,8 @@ impl Painter {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let has_grid = grid.is_some();
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
-            let eye = Eye { camera: &camera, size, has_grid, resolution, shift, last, many };
+            let eye =
+                Eye { camera: &camera, size, has_grid, resolution, shift, last, many, flat: &flat };
             let (depth, moves) = self.draw_seen(
                 encoder,
                 frame,

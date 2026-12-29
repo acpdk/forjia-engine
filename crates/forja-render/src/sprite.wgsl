@@ -1,7 +1,8 @@
 struct Sheet {
     cell: vec2u,
     columns: u32,
-    has_relief: u32,
+    // 0 when it receives no light, 1 with `relief`, and 2 when all of it looks at every light.
+    light: u32,
 }
 @group(1) @binding(0) var<uniform> sheet: Sheet;
 @group(1) @binding(1) var image: texture_2d<f32>;
@@ -20,6 +21,7 @@ struct Corner {
     @location(4) @interpolate(flat) up: vec3f,
     @location(5) @interpolate(flat) front: vec3f,
     @location(6) world: vec3f,
+    @location(7) @interpolate(flat) blocks: vec2f,
 }
 
 struct Place {
@@ -31,6 +33,8 @@ struct Place {
     @location(4) cell: f32,
     @location(5) offset: vec2f,
     @location(6) flip: f32,
+    // Its number in `flat_shadows` or 0, and the metres that the light goes into it.
+    @location(7) blocks: vec2f,
 }
 
 fn corner_of(index: u32, place: Place) -> Corner {
@@ -43,6 +47,7 @@ fn corner_of(index: u32, place: Place) -> Corner {
     out.tile = vec2f(column, corner.y) * vec2f(textureDimensions(tiles));
     out.world = world;
     out.tint = place.tint;
+    out.blocks = place.blocks;
     out.cell = place.cell;
     out.across = select(1.0, -1.0, place.flip > 0) * normalize(place.across);
     out.up = normalize(place.up);
@@ -84,10 +89,16 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let color = textureLoad(image, pixel, 0);
     if color.a < 0.5 { discard; }
     let base = color.rgb * in.tint;
-    if sheet.has_relief == 0 { return Seen(vec4f(through_fog(base, in.world), 1), vec4f(0)); }
+    if sheet.light == 0 { return Seen(vec4f(through_fog(base, in.world), 1), vec4f(0)); }
 
-    let bump = textureLoad(relief, pixel, 0).xyz * 2 - 1;
+    own_blocker = in.blocks;
     let front = select(-in.front, in.front, is_front);
+    if sheet.light == 2 {
+        let light = light_around(in.world, front) * contact_at(in.clip)
+            + view.sun_color.rgb * unshaded(sun_at(in.world, front, 1)) + even_lamps_on(in.clip, in.world, front);
+        return seen_in_room(vec4f(through_fog(base * light, in.world), 1), base, in.world);
+    }
+    let bump = textureLoad(relief, pixel, 0).xyz * 2 - 1;
     let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
     let light = light_around(in.world, normal) * contact_at(in.clip) + sun_on(in.world, normal)
         + lamps_on(in.clip, in.world, normal);

@@ -5,6 +5,7 @@ use forja_schema::{Sheet, TileMap};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::flat_shadows::number_of_map;
 use crate::frame::to_bytes;
 use crate::grid::Grid;
 use crate::past::{Moves, Past, Steps};
@@ -13,9 +14,12 @@ use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;
-const BYTES_PER_PLACE: u64 = 64;
+const BYTES_PER_PLACE: u64 = 72;
 /// The cell of a map, whose tiles say their own.
 const EACH_TILE: f32 = -1.0;
+/// How a sheet receives light, as in `sprite.wgsl`; 0 when it does not.
+const BY_RELIEF: u32 = 1;
+const EVENLY: u32 = 2;
 /// Places of `cells` in the shader, one for each animation of a sheet.
 const CELLS: usize = forja_schema::MAX_ANIMATIONS;
 
@@ -129,7 +133,8 @@ impl Sprites {
     ) -> wgpu::BindGroup {
         let [width, height] = sheet.cell;
         let columns = image.width.checked_div(width).unwrap_or_default().max(1);
-        let numbers = [width, height, columns, u32::from(relief.is_some())];
+        let light = if relief.is_some() { BY_RELIEF } else { u32::from(sheet.lit) * EVENLY };
+        let numbers = [width, height, columns, light];
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sheet"),
             contents: &numbers.map(u32::to_le_bytes).concat(),
@@ -178,9 +183,11 @@ impl Sprites {
         past: Option<&Past>,
     ) -> Prepared<'_> {
         let mut by_sheet: BTreeMap<&str, Vec<(Place, &Item)>> = BTreeMap::new();
-        for placed in &frame.sprites {
+        for (number, placed) in (1_u32..).zip(&frame.sprites) {
             let Some(cell) = self.cell_of(placed, frame.tick) else { continue };
-            let place = Place::new(&placed.item, grid, cell as f32, placed.sprite.flipped);
+            // Its own edges leave all of it in the light.
+            let blocks = if placed.blocks_light { [number as f32, f32::MAX] } else { [0.0; 2] };
+            let place = Place::new(&placed.item, grid, cell as f32, placed.sprite.flipped, blocks);
             by_sheet.entry(&placed.sprite.sheet).or_default().push((place, &placed.item));
         }
         let (mut things, mut steps) = (Places::default(), Steps::default());
@@ -197,14 +204,22 @@ impl Sprites {
             let Some(sheet) = self.sheets.get(name) else { continue };
             add(&sheet.bindings, None, added, mark_of(name));
         }
-        for PlacedMap { map: name, item, .. } in &frame.maps {
+        for (index, PlacedMap { map: name, item, blocks_light, .. }) in
+            frame.maps.iter().enumerate()
+        {
             let Some(map) = self.maps.get(name) else { continue };
             let Some(sheet) = self.sheets.get(&map.sheet) else { continue };
             let animations = sheet.sheet.animations.values();
             let cells: Vec<u32> =
                 animations.map(|it| it.cell_after(frame.tick).unwrap_or_default()).collect();
             let tiles = bind_tiles(device, &self.layouts, &map.tiles, &cells);
-            let place = (Place::new(item, grid, EACH_TILE, false), item);
+            // The light goes a tile into the ground.
+            let [width, height, _] = item.size;
+            let (columns, rows) = (map.tiles.texture().width(), map.tiles.texture().height());
+            let deep = (width / columns as f32).min(height / rows as f32);
+            let number = number_of_map(frame, index) as f32;
+            let blocks = if *blocks_light { [number, deep] } else { [0.0; 2] };
+            let place = (Place::new(item, grid, EACH_TILE, false, blocks), item);
             add(&sheet.bindings, Some(tiles), vec![place], mark_of((name, cells)));
         }
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -251,10 +266,18 @@ impl Sprites {
 }
 
 /// Where an image goes, as the shader's vertex attributes expect it.
-struct Place([f32; 16]);
+struct Place([f32; 18]);
 
 impl Place {
-    fn new(item: &Item, grid: Option<&Grid>, cell: f32, is_flipped: bool) -> Self {
+    /// `blocks` has the number that it has in the flat shadows, and how many metres the light goes
+    /// into it.
+    fn new(
+        item: &Item,
+        grid: Option<&Grid>,
+        cell: f32,
+        is_flipped: bool,
+        [number, deep]: [f32; 2],
+    ) -> Self {
         let turn = Quat::from_array(item.rotation);
         let [width, height, _] = item.size;
         let [x, y, z] = item.position;
@@ -265,7 +288,7 @@ impl Place {
         let flip = f32::from(u8::from(is_flipped));
         Self([
             x, y, z, right_x, right_y, right_z, up_x, up_y, up_z, red, green, blue, cell, offset.x,
-            offset.y, flip,
+            offset.y, flip, number, deep,
         ])
     }
 }
@@ -395,7 +418,7 @@ fn create_pipeline(
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![
                     0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32,
-                    5 => Float32x2, 6 => Float32
+                    5 => Float32x2, 6 => Float32, 7 => Float32x2
                 ],
             }),
             (stage == Stage::Moved).then_some(Moves::LAYOUT),
