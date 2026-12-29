@@ -40,6 +40,23 @@ pub(crate) struct Spread {
     longest: Duration,
 }
 
+/// A key, button or finger that went down. Times are those of the clock of the play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Press {
+    pub(crate) at: Duration,
+    /// When the devices were read for the tick that uses it.
+    pub(crate) read_at: Duration,
+}
+
+/// How long after a press each thing happened.
+#[derive(Default)]
+struct PressTimes {
+    read: Spread,
+    drawing: Spread,
+    picture: Spread,
+    screen: Spread,
+}
+
 /// When the pictures of a play were shown and what they took.
 #[derive(Default)]
 pub(crate) struct PictureTimes {
@@ -50,6 +67,7 @@ pub(crate) struct PictureTimes {
     last_wait: Option<Duration>,
     draw: Spread,
     input: Spread,
+    presses: PressTimes,
     /// Together, all the times between two pictures.
     watched: Duration,
     late: u64,
@@ -69,6 +87,8 @@ pub(crate) struct Shown {
     pub(crate) tick: u64,
     /// When the devices were read for it.
     pub(crate) input_at: Duration,
+    /// Those that no picture showed before.
+    pub(crate) presses: Vec<Press>,
     /// The longest time that should pass between it and the one before.
     pub(crate) apart: Duration,
     /// When its drawing began and ended. A browser does not say when it ended.
@@ -145,10 +165,36 @@ impl Spread {
     }
 }
 
+impl PressTimes {
+    fn note(&mut self, press: &Press, picture: &Shown) {
+        let after = |moment: Duration| moment.saturating_sub(press.at);
+        self.read.note(after(press.read_at));
+        self.picture.note(after(picture.given_at));
+        // A browser says neither when it draws nor when the screen takes the picture.
+        if let Some((begun, _)) = picture.drawn {
+            self.drawing.note(after(begun));
+            self.screen.note(after(picture.at));
+        }
+    }
+
+    fn describe(&self) -> Value {
+        json!({
+            "count": self.picture.count,
+            "to_read_ms": self.read.describe(),
+            "to_drawing_ms": self.drawing.describe(),
+            "to_picture_ms": self.picture.describe(),
+            "to_screen_ms": self.screen.describe(),
+        })
+    }
+}
+
 impl PictureTimes {
     pub(crate) fn note(&mut self, picture: &Shown) {
         self.shown = self.shown.saturating_add(1);
         self.input.note(picture.given_at.saturating_sub(picture.input_at));
+        for press in &picture.presses {
+            self.presses.note(press, picture);
+        }
         if let Some((start, end)) = picture.drawn {
             self.draw.note(end.saturating_sub(start));
         }
@@ -182,6 +228,13 @@ impl PictureTimes {
         (self.last, self.last_wait) = (None, None);
     }
 
+    /// The middle time from a press until the screen takes its picture.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn press_to_screen(&self) -> Option<Duration> {
+        let times = &self.presses.screen;
+        (times.count > 0).then(|| times.percentile(50))
+    }
+
     pub(crate) fn shown(&self) -> u64 {
         self.shown
     }
@@ -198,6 +251,7 @@ impl PictureTimes {
             "ticks_between": self.ticks_between,
             "draw_ms": self.draw.describe(),
             "input_to_picture_ms": self.input.describe(),
+            "presses": self.presses.describe(),
             "resolution": self.resolution.map(|(least, last, changes)| {
                 json!({ "least": hundredths(least), "last": hundredths(last), "changes": changes })
             }),
@@ -230,6 +284,7 @@ mod tests {
         times.note(&Shown {
             tick,
             input_at: at - 5 * MS,
+            presses: Vec::new(),
             apart: 16 * MS,
             drawn,
             resolution: Some(if tick < 150 { 1.0 } else { 0.8 }),
@@ -278,6 +333,7 @@ mod tests {
                 times.note(&Shown {
                     tick: picture,
                     input_at: at,
+                    presses: Vec::new(),
                     apart: apart * MS,
                     drawn: None,
                     resolution: None,
@@ -291,6 +347,32 @@ mod tests {
         };
         assert_eq!([uneven(16, 2), uneven(16, 3)], [0, 98]);
         assert_eq!([uneven(4, 0), uneven(4, 1), uneven(5, 2)], [0, 0, 98]);
+    }
+
+    #[test]
+    fn a_play_says_how_long_after_each_press_its_picture_came() {
+        let mut times = PictureTimes::default();
+        assert_eq!(times.describe()["presses"]["to_picture_ms"], Value::Null);
+        let mut picture = Shown {
+            tick: 1,
+            input_at: 108 * MS,
+            presses: [100, 104].map(|at| Press { at: at * MS, read_at: 108 * MS }).to_vec(),
+            apart: 16 * MS,
+            drawn: Some((110 * MS, 113 * MS)),
+            resolution: None,
+            given_at: 114 * MS,
+            at: 120 * MS,
+        };
+        times.note(&picture);
+        let of = |middle, longest| json!({"middle": middle, "percentile_99": longest, "longest": longest});
+        let told = json!({
+            "count": 2, "to_read_ms": of(4.0, 8.0), "to_drawing_ms": of(6.0, 10.0),
+            "to_picture_ms": of(10.0, 14.0), "to_screen_ms": of(16.0, 20.0),
+        });
+        assert_eq!(times.describe()["presses"], told);
+        picture.presses.clear();
+        times.note(&picture);
+        assert_eq!(times.describe()["presses"], told, "a picture without presses adds nothing");
     }
 
     #[test]

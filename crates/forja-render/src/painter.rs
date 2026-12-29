@@ -312,6 +312,12 @@ impl Painter {
         self.small_size.is_none().then(|| frame.look.as_ref().map_or(1.0, |look| look.resolution))
     }
 
+    /// The same, if its pixels need not stay as they are.
+    pub(crate) fn resolution_that_may_change(&self, frame: &Frame) -> Option<f32> {
+        let is_smooth = frame.look.as_ref().is_none_or(|look| look.smooth_edges);
+        self.resolution(frame).filter(|_| is_smooth)
+    }
+
     /// The picture to draw for a window or file of `size`.
     pub(crate) fn picture_size(&self, size: (u32, u32)) -> (u32, u32) {
         self.small_size.unwrap_or(size)
