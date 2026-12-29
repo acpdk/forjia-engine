@@ -194,6 +194,7 @@ fn before_a_mirror(place: LabelPlace) -> (Art, Frame) {
     let room = Item { position: [0.0, 0.0, 2.0], size: [10.0; 3], ..item };
     frame.models = vec![PlacedModel {
         model: "mirror".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item,

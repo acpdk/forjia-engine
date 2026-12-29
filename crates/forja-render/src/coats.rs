@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use forja_schema::{MaterialNumber, Shape};
+use forja_schema::{Coat, MaterialNumber, Shape};
 use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
@@ -8,7 +8,7 @@ use crate::items::{self, create_pipeline};
 use crate::past::Past;
 use crate::sight::{Places, Sight, mark_of};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedCoat};
+use crate::{Art, Frame, Item};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -34,8 +34,21 @@ const BEFORE: &str = concat!(
     include_str!("noise.wgsl"),
     include_str!("shape.wgsl"),
     include_str!("surface.wgsl"),
+    include_str!("at.wgsl"),
     include_str!("coat.wgsl")
 );
+/// The same for models.
+const BEFORE_OF_MODELS: &str = concat!(
+    include_str!("moved.wgsl"),
+    include_str!("noise.wgsl"),
+    include_str!("place.wgsl"),
+    include_str!("surface.wgsl"),
+    include_str!("model.wgsl"),
+    include_str!("at.wgsl"),
+    include_str!("coat_model.wgsl")
+);
+/// Where a material finds its numbers in the third group of bindings of a model, after the bones.
+pub(crate) const BINDING_OF_MODELS: u32 = 2;
 
 /// Draws the shapes that have a material of the game.
 pub(crate) struct Coats {
@@ -62,8 +75,23 @@ struct Group<'a> {
 pub(crate) struct Prepared<'a>(Vec<Group<'a>>);
 
 impl MaterialArt {
-    /// What the graphics card runs, without the light that every shader has. The file goes last.
+    /// What the graphics card runs for shapes, without the light that every shader has.
     fn shader(&self) -> String {
+        self.after(BEFORE, (1, 0))
+    }
+
+    /// The same for models.
+    pub(crate) fn shader_of_models(&self) -> String {
+        self.after(BEFORE_OF_MODELS, (2, BINDING_OF_MODELS))
+    }
+
+    /// Whether its shadow may change without the thing.
+    pub(crate) fn has_holes(&self) -> bool {
+        ["opacity", "cutoff"].iter().any(|it| self.source.contains(it))
+    }
+
+    /// The file goes last, after what says its numbers and where they are.
+    fn after(&self, before: &str, (group, binding): (u32, u32)) -> String {
         // A structure cannot be empty, nor a list.
         let mut fields = String::from("    unused: f32,\n");
         let mut values = String::from("0");
@@ -75,14 +103,16 @@ impl MaterialArt {
                 MaterialNumber::Four(_) => ("vec4f", "xyzw"),
             };
             fields.push_str(&format!("    {name}: {kind},\n"));
-            values.push_str(&format!(", coats[thing].numbers[{index}].{parts}"));
+            values.push_str(&format!(", coats.all[thing].numbers[{index}].{parts}"));
         }
         let count = self.numbers.len().max(1);
         let numbers = format!(
-            "const COUNT = {count};\nstruct Numbers {{\n{fields}}}\n\
+            "const COUNT = {count};\n\
+             @group({group}) @binding({binding}) var<storage, read> coats: Coats;\n\
+             struct Numbers {{\n{fields}}}\n\
              fn numbers_of(thing: u32) -> Numbers {{\n    return Numbers({values});\n}}\n"
         );
-        [BEFORE, &numbers, &self.source].concat()
+        [before, &numbers, &self.source].concat()
     }
 
     /// Looks for mistakes without a graphics card.
@@ -91,9 +121,6 @@ impl MaterialArt {
     /// With the first mistake.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn check(&self) -> Result<(), MaterialMistake> {
-        use wgpu::naga::front::wgsl;
-        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
-
         for (line, text) in (1..).zip(self.source.lines()) {
             if text.split("//").next().is_some_and(|code| code.contains('@')) {
                 let message =
@@ -101,7 +128,16 @@ impl MaterialArt {
                 return Err(MaterialMistake { line: Some(line), message: message.to_string() });
             }
         }
-        let whole = Stage::source(&self.shader());
+        self.check_in(&self.shader())?;
+        self.check_in(&self.shader_of_models())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_in(&self, shader: &str) -> Result<(), MaterialMistake> {
+        use wgpu::naga::front::wgsl;
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let whole = Stage::source(shader);
         let before = whole.len().saturating_sub(self.source.len());
         let first = whole.get(..before).unwrap_or_default().matches('\n').count();
         let mistake = |at: Option<wgpu::naga::SourceLocation>, message: String| {
@@ -154,7 +190,7 @@ impl Coats {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |material: &MaterialArt| {
             let shader = Stage::compile(device, "material of the game", &material.shader());
-            let has_holes = ["opacity", "cutoff"].iter().any(|it| material.source.contains(it));
+            let has_holes = material.has_holes();
             let pipelines = Stage::ALL.map(|stage| {
                 let (device, layout, shader) =
                     (device.clone(), self.pipeline_layout.clone(), shader.clone());
@@ -185,7 +221,7 @@ impl Coats {
         frame: &Frame,
         past: Option<&Past>,
     ) -> Prepared<'_> {
-        let seconds = (frame.tick as f64 * f64::from(frame.tick_seconds)) as f32;
+        let seconds = seconds_of(frame);
         let groups = self.loaded.iter().filter_map(|(name, loaded)| {
             let mut placed: Vec<_> =
                 frame.coats.iter().filter(|it| it.coat.name == *name).collect();
@@ -195,14 +231,12 @@ impl Coats {
             placed.sort_by_key(|it| it.item.shape != Shape::Box);
             let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
             let mark = |bytes: &[u8]| if loaded.has_holes { mark_of(bytes) } else { 0 };
-            let bytes: Vec<_> =
-                placed.iter().map(|it| coat_bytes(it, &loaded.numbers, seconds)).collect();
+            let bytes: Vec<_> = placed
+                .iter()
+                .map(|it| coat_bytes((&it.coat, &it.item), &loaded.numbers, seconds))
+                .collect();
             let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
-            let coats = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("coats"),
-                contents: &bytes.concat(),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+            let coats = create_coats(device, 0, &bytes.concat());
             let coats = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("coats"),
                 layout: &self.layout,
@@ -242,10 +276,26 @@ impl Prepared<'_> {
     }
 }
 
-/// The `Coat` of `coat.wgsl`. A number that the material does not have, or with more or fewer parts,
+/// Since the game began.
+pub(crate) fn seconds_of(frame: &Frame) -> f32 {
+    (frame.tick as f64 * f64::from(frame.tick_seconds)) as f32
+}
+
+/// The `Coats` of `at.wgsl`, from the thing with the number `first`.
+pub(crate) fn create_coats(device: &wgpu::Device, first: u32, coats: &[u8]) -> wgpu::Buffer {
+    // The list begins where four numbers end.
+    let start = [first, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes);
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("coats"),
+        contents: &start.chain(coats.iter().copied()).collect::<Vec<u8>>(),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
+}
+
+/// The `Coat` of `at.wgsl`. A number that the material does not have, or with more or fewer parts,
 /// changes nothing that it should not.
-fn coat_bytes(
-    PlacedCoat { coat, item }: &PlacedCoat,
+pub(crate) fn coat_bytes(
+    (coat, item): (&Coat, &Item),
     numbers: &BTreeMap<String, MaterialNumber>,
     seconds: f32,
 ) -> Vec<u8> {

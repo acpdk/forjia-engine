@@ -147,7 +147,8 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         }
         if let Some(model) = body.model.clone() {
             let (animation, expression) = (body.animation.clone(), body.expression.clone());
-            frame.models.push(PlacedModel { model, animation, expression, item });
+            let coat = body.material.clone();
+            frame.models.push(PlacedModel { model, animation, expression, coat, item });
         } else if let Some(piece) = body.piece {
             frame.pieces.push(PlacedPiece { piece, item });
         } else if let Some(sprite) = body.sprite.clone() {

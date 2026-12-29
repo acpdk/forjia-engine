@@ -105,6 +105,7 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
             let item = item(id, place(step) * moves, [2.0; 3]);
             let model = PlacedModel {
                 model: "arm".to_string(),
+                coat: None,
                 animation: animation.clone(),
                 expression: BTreeMap::new(),
                 item,
@@ -116,8 +117,13 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
         lag(&renderer, |step| {
             let expression = [("shape_2".to_string(), f32::from(step) * 0.05)].into();
             let item = item(id, 0.0, [2.0; 3]);
-            let model =
-                PlacedModel { model: "face".to_string(), animation: None, expression, item };
+            let model = PlacedModel {
+                model: "face".to_string(),
+                coat: None,
+                animation: None,
+                expression,
+                item,
+            };
             Frame { models: vec![model], ..frame(true) }
         })
     };

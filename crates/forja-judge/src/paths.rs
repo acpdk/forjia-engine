@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use forja_assets::{Model, in_parallel};
-use forja_render::{Frame, PlacedLamp};
+use forja_render::{Frame, PlacedLamp, PlacedModel};
 use forja_schema::{NEAR_METRES, Projection};
 use glam::{Mat3, Quat, Vec3};
 
@@ -93,8 +93,10 @@ impl<'a> Judge<'a> {
 
     /// Names of what `frame` has and the judge does not see. Leave it out of the fast picture too.
     pub fn leaves_out(frame: &Frame) -> Vec<&'static str> {
+        let is_coated = !frame.coats.is_empty() || frame.models.iter().any(|it| it.coat.is_some());
         let all = [
             ("fog", frame.fog.is_some()),
+            ("materials of the game", is_coated),
             ("water", !frame.waters.is_empty()),
             ("particles", !frame.effects.is_empty()),
             ("smoke", !frame.smokes.is_empty()),
@@ -110,9 +112,15 @@ impl<'a> Judge<'a> {
         all.into_iter().filter(|(_, is_there)| *is_there).map(|(name, _)| name).collect()
     }
 
-    /// The same frame with only what the judge sees.
+    /// The same frame with only what the judge sees. What has a material of the game stays, because it
+    /// gives shadow and light to the rest, and looks as it does without one.
     pub fn seen_part(frame: &Frame) -> Frame {
+        let plain = frame.coats.iter().map(|it| it.item);
+        let uncoated = |it: &PlacedModel| PlacedModel { coat: None, ..it.clone() };
         Frame {
+            items: frame.items.iter().copied().chain(plain).collect(),
+            coats: Vec::new(),
+            models: frame.models.iter().map(uncoated).collect(),
             fog: None,
             waters: Vec::new(),
             effects: Vec::new(),

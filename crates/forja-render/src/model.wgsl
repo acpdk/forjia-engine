@@ -28,12 +28,13 @@ struct Corner {
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
     @location(4) tint: vec3f,
-    // 1 for models with bones.
-    @location(5) @interpolate(flat) is_figure: f32,
+    // 1 for models with bones, and the number of its place.
+    @location(5) @interpolate(flat) kind: vec2u,
 }
 
 struct Vertex {
     @builtin(vertex_index) corner: u32,
+    @builtin(instance_index) place: u32,
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
@@ -50,6 +51,7 @@ fn corner_of(in: Vertex, place: Place) -> Corner {
     out.uv = in.uv;
     out.color = in.color * place.tint;
     out.tint = place.tint.rgb;
+    out.kind = vec2u(0, in.place);
     return out;
 }
 
@@ -67,7 +69,7 @@ fn posed_corner_of(in: Vertex, place: Place, hold: Hold) -> Corner {
     posed.position = vec4f(position, 1) * pose;
     posed.normal = turn_normal(normal, pose);
     var out = corner_of(posed, place);
-    out.is_figure = 1;
+    out.kind.x = 1;
     return out;
 }
 
@@ -145,17 +147,6 @@ fn plain_surface(in: Corner, is_front: bool) -> Surface {
     out.cutoff = material.alpha_cutoff;
     out.is_thin = material.is_see_through > 0;
     out.is_unlit = material.is_unlit > 0;
-    out.edge = in.is_figure;
+    out.edge = f32(in.kind.x);
     return out;
-}
-
-fn surface_of(in: Corner, is_front: bool) -> Surface {
-    return plain_surface(in, is_front);
-}
-
-// Leaves out the holes of the surface.
-@fragment
-fn shadow(in: Corner) {
-    let base = textureSample(base_texture, base_sampler, in.uv).a * material.base_color.a * in.color.a;
-    if base < material.alpha_cutoff { discard; }
 }
