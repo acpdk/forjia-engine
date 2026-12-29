@@ -69,6 +69,18 @@ pub struct AutoExposure {
     pub darken_seconds: f32,
 }
 
+/// How strong light becomes a colour of the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Colors {
+    /// As an eye sees them, for a realistic scene. A colour looks the same in the light and in the
+    /// shadow, and what is very bright gets white little by little: fire is orange, then yellow, then
+    /// white. `contrast` makes no colour stronger.
+    Natural,
+    /// Stronger in the shadows and with more `contrast`, and pale when very bright.
+    Vivid,
+}
+
 /// How the light of the scene becomes a picture, as in a camera. With it, light brighter than white
 /// keeps its shape and colour instead of turning into a flat stain.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -114,6 +126,9 @@ pub struct Look {
     /// it. Pixel art goes without it.
     #[serde(default)]
     pub mirrors: bool,
+    /// Without it, `vivid` in pixel art and with `drawn`, and `natural` in the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colors: Option<Colors>,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
     /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
     #[serde(default = "white")]
@@ -163,6 +178,7 @@ impl Default for Look {
             contact_shade: yes(),
             bounced_light: false,
             mirrors: false,
+            colors: None,
             tint: white(),
             saturation: one(),
             contrast: one(),

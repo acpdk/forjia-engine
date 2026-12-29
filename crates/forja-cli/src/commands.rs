@@ -7,6 +7,8 @@ use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::colors::describe_picture;
 use crate::envelope::Envelope;
 use crate::files::{read_bindings, read_inputs, read_promises, read_sounds};
 use crate::flat::lost_shadows;
@@ -399,7 +401,7 @@ fn capture<G: Game>(
     write_png(out, &image)?;
     let data = json!({
         "file": out.display().to_string(), "tick": reached, "width": width, "height": height,
-        "adapter": renderer.adapter_name(),
+        "adapter": renderer.adapter_name(), "light": describe_picture(&image),
     });
     let envelope = Envelope::success(format!("Saved the picture of tick {reached}"), data);
     Ok(warn_of_early_end(envelope, reached, tick))

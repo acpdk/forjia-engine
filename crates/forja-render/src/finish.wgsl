@@ -13,6 +13,8 @@ struct Look {
     saturation: f32,
     // 1 when smooth changes of colour must not show bands.
     hides_bands: f32,
+    // 1 for natural colours, 0 for vivid ones.
+    is_natural: f32,
 }
 // Whether this is the first step, which reads the light of the scene.
 override IS_FIRST: bool = false;
@@ -80,7 +82,7 @@ fn grow(in: Corner) -> @location(0) vec4f {
     return vec4f(sum, 1);
 }
 
-// The Khronos PBR Neutral tone curve: it takes away the 4 % that every surface reflects, leaves
+// For vivid colours, the Khronos PBR Neutral tone curve: it takes away the 4 % that every surface reflects, leaves
 // colours as they are until near white, and brings there little by little what is brighter.
 fn tone(light: vec3f) -> vec3f {
     let start = 0.8 - 0.04;
@@ -94,16 +96,48 @@ fn tone(light: vec3f) -> vec3f {
     return mix(base * new_peak / peak, vec3f(new_peak), white);
 }
 
+const LUMINANCE = vec3f(0.2126, 0.7152, 0.0722);
+// Up to this light natural colours stay exactly as they are.
+const SHOULDER = 0.6;
+// The share that each colour takes of the light of all, as the cells of an eye or of a camera do.
+const SHARED = 0.12;
+
+// Brings light over `SHOULDER` under 1 little by little, without a corner.
+fn below_white(light: vec3f) -> vec3f {
+    let room = 1 - SHOULDER;
+    let high = 1 - room * room / max(light + 1 - 2 * SHOULDER, vec3f(room));
+    return select(high, light, light < vec3f(SHOULDER));
+}
+
+// Strong light as an eye and a camera see it. Two answers are mixed, as in "Driving Toward Reality:
+// Physically Based Tone Mapping and Perceptual Fidelity in Gran Turismo 7". With a curve for each of
+// red, green and blue, fire goes from orange to yellow and to white, but the sky loses its blue. With
+// one curve for the three, the sky and skin keep their colour, but nothing gets white.
+fn tone_naturally(light: vec3f) -> vec3f {
+    let joined = mix(light, vec3f(dot(light, LUMINANCE)), SHARED);
+    let curved = below_white(joined);
+    let apart = (curved - dot(curved, LUMINANCE) * SHARED) / (1 - SHARED);
+    let peak = max(light.r, max(light.g, light.b));
+    let kept = light * (below_white(vec3f(peak)).r / max(peak, 0.0001));
+    // The brighter, the less of its own colour it keeps.
+    return max(mix(apart, kept, 0.6 / (1 + peak * peak / 16)), vec3f(0));
+}
+
 // The light with the colour that the scene asks for. It is changed before the tone curve, so that
 // nothing is cut.
 fn graded(light: vec3f) -> vec3f {
     var color = light * look.exposure * look.adapted * look.tint;
     if look.contrast != 1 {
         // 0.18 is the light of a middle grey.
-        color = 0.18 * pow(max(color, vec3f(0)) / 0.18, vec3f(look.contrast));
+        if look.is_natural > 0 {
+            // The three together, so that contrast makes no colour stronger.
+            let bright = max(dot(color, LUMINANCE), 0.000001);
+            color *= pow(bright / 0.18, look.contrast - 1);
+        } else {
+            color = 0.18 * pow(max(color, vec3f(0)) / 0.18, vec3f(look.contrast));
+        }
     }
-    let grey = vec3f(dot(color, vec3f(0.2126, 0.7152, 0.0722)));
-    return max(mix(grey, color, look.saturation), vec3f(0));
+    return max(mix(vec3f(dot(color, LUMINANCE)), color, look.saturation), vec3f(0));
 }
 
 @fragment
@@ -111,7 +145,9 @@ fn finish(in: Corner) -> @location(0) vec4f {
     let light = textureLoad(source, vec2u(in.clip.xy), 0).rgb;
     if look.is_asked == 0 { return vec4f(light, 1); }
     let spread = textureSampleLevel(glow, smoothly, in.at, 0).rgb;
-    let color = tone(graded(mix(light, spread, look.glow)));
+    let asked = graded(mix(light, spread, look.glow));
+    var color: vec3f;
+    if look.is_natural > 0 { color = tone_naturally(asked); } else { color = tone(asked); }
     if look.hides_bands == 0 { return vec4f(color, 1); }
     return vec4f(without_bands(color, in.clip.xy), 1);
 }

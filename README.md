@@ -292,6 +292,22 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
   camera or hidden, comes from the `room` or the sky, so a scene with both looks best. It costs the
   most when a large part of the picture shines.
+- `look` shows the colours of a 3D scene as an eye sees them: the same in the light and in the shadow,
+  and white little by little when very bright. Ask for nothing to get it. `"colors": "vivid"` makes them
+  stronger, as pixel art and `drawn` have them. For a scene that looks real, leave `tint` and
+  `saturation` at 1; a `contrast` of 1.1 to 1.2 is that of a photograph, and changes no colour. Then get
+  these right, in linear RGB:
+  - The light: `schema` says the colours of the sun, the sky, a fire and a bulb.
+  - The surfaces: `check` lists in `colors` the share of red, green and blue that each material of a model
+    sends back. Real ones are near these, which were measured: snow 0.85, paper 0.83, marble
+    `[0.83, 0.79, 0.75]`, concrete 0.51, sand `[0.44, 0.39, 0.23]`, brick `[0.26, 0.1, 0.06]`, terracotta
+    `[0.56, 0.21, 0.11]`, fresh asphalt 0.04, charcoal 0.02, grass `[0.11, 0.13, 0.04]`, leaves `[0.1, 0.15,
+    0.06]`, light skin `[0.54, 0.31, 0.22]`, dark skin `[0.17, 0.08, 0.06]`. Nothing is under 0.02 or over 0.9.
+  - The strength: `capture` answers with the `light` of the picture. `white` and `black` are the shares of
+    pixels that lost their shape: change `exposure` when one is over 0.02. `dark`, `middle` and `bright`
+    are the mean colours of the darkest quarter, of the half in the middle and of the brightest quarter.
+    Compare them with the surfaces that are there: under a clear sky, shadows are bluer than their
+    surface, never yellower.
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.

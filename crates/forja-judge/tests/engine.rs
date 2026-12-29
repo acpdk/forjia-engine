@@ -5,13 +5,12 @@
 
 use std::collections::BTreeMap;
 
-use forja_judge::{Judge, compare};
+use forja_judge::{Judge, compare, shown};
 use forja_render::{Frame, Item, PlacedLamp, Renderer};
-use forja_schema::{Camera, Lamp, Projection, Shape, Sun};
+use forja_schema::{Camera, Colors, Lamp, Look, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
-#[test]
-fn the_engine_and_the_judge_agree_on_light_that_does_not_bounce() {
+fn lit_things() -> Frame {
     let thing = |shape, position, size, color, degrees: f32| Item {
         id: 1,
         shape,
@@ -27,7 +26,7 @@ fn the_engine_and_the_judge_agree_on_light_that_does_not_bounce() {
     let sun = Sun { direction, color, ambient: [0.0; 3], shadows: true };
     let lamp = Lamp { color: [2.0, 1.0, 0.5], reach: 6.0, shadows: true, ..Lamp::default() };
     let bulb = thing(Shape::Box, [-2.0, 1.5, 1.0], [0.1; 3], [1.0; 3], 0.0);
-    let frame = Frame {
+    Frame {
         sun,
         items: vec![
             thing(Shape::Box, [0.0, -0.5, 0.0], [30.0, 1.0, 30.0], [0.5; 3], 0.0),
@@ -37,7 +36,12 @@ fn the_engine_and_the_judge_agree_on_light_that_does_not_bounce() {
         ],
         lamps: vec![PlacedLamp { lamp, item: bulb }],
         ..Frame::new(camera, [0.1, 0.2, 0.3])
-    };
+    }
+}
+
+#[test]
+fn the_engine_and_the_judge_agree_on_light_that_does_not_bounce() {
+    let frame = lit_things();
     let models = BTreeMap::new();
     let (width, height) = (192, 108);
     let right = Judge::new(&frame, &models).picture(width, height, 16);
@@ -50,4 +54,28 @@ fn the_engine_and_the_judge_agree_on_light_that_does_not_bounce() {
     assert!(same.tiles < 1.5, "{} levels", same.tiles);
     assert!((same.brightness - 1.0).abs() < 0.005, "{}", same.brightness);
     assert!(found.tiles > same.tiles * 2.0, "bounces are seen: {}", found.tiles);
+}
+
+#[test]
+fn the_judge_shows_light_with_the_colours_of_the_engine() {
+    let (width, height) = (96, 54);
+    let renderer = Renderer::new().unwrap();
+    for (colors, drawn) in
+        [(None, false), (None, true), (Some(Colors::Vivid), false), (Some(Colors::Natural), true)]
+    {
+        // Strong enough for the whole tone curve.
+        let look =
+            Look { exposure: 3.0, contrast: 1.2, glow: 0.0, colors, drawn, ..Look::default() };
+        let frame = Frame { look: Some(look), ..lit_things() };
+        let light = renderer.light(&frame, width, height).unwrap();
+        let picture = renderer.render(&frame, width, height).unwrap();
+        let pixels = light.into_iter().zip(picture.rgba.as_chunks::<4>().0);
+        let is_like = |(light, [red, green, blue, _]): (_, &[u8; 4])| {
+            let asked = Vec3::from([*red, *green, *blue].map(f32::from));
+            (shown(Vec3::from(light), frame.look.as_ref()) - asked).abs().max_element() < 2.0
+        };
+        let alike = pixels.filter(|it| is_like(*it)).count();
+        // The picture has smooth edges, and its light does not.
+        assert!(alike > 96 * 54 * 85 / 100, "{colors:?}, drawn: {drawn}, {alike}");
+    }
 }

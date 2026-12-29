@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use forja_render::{Frame, RenderError, Renderer};
-use forja_schema::Look;
+use forja_schema::{Colors, Look};
 use glam::Vec3;
 
 use crate::Reference;
@@ -177,7 +177,11 @@ pub fn compare(
 /// The levels of a screen, from 0 to 255, that show a light with a look, as `finish.wgsl` does but for the
 /// glow, which reads the pixels around.
 pub fn shown(light: Vec3, look: Option<&Look>) -> Vec3 {
-    let light = look.map_or(light, |look| tone(graded(light, look)));
+    let light = look.map_or(light, |look| {
+        let is_natural = is_natural(look);
+        let light = graded(light, look, is_natural);
+        if is_natural { tone_naturally(light) } else { tone(light) }
+    });
     Vec3::from(light.clamp(Vec3::ZERO, Vec3::ONE).to_array().map(encoded)) * 255.0
 }
 
@@ -185,12 +189,40 @@ fn encoded(light: f32) -> f32 {
     if light <= 0.003_130_8 { light * 12.92 } else { 1.055 * light.powf(1.0 / 2.4) - 0.055 }
 }
 
-fn graded(light: Vec3, look: &Look) -> Vec3 {
+/// Pixel art, which is also vivid without `colors`, has to say so.
+fn is_natural(look: &Look) -> bool {
+    let usual = if look.drawn { Colors::Vivid } else { Colors::Natural };
+    look.colors.unwrap_or(usual) == Colors::Natural
+}
+
+fn graded(light: Vec3, look: &Look, is_natural: bool) -> Vec3 {
     let mut color = light * look.exposure * Vec3::from(look.tint);
     if look.contrast != 1.0 {
-        color = 0.18 * (color.max(Vec3::ZERO) / 0.18).powf(look.contrast);
+        if is_natural {
+            let bright = brightness(color).max(0.000_001);
+            color *= (bright / 0.18).powf(look.contrast - 1.0);
+        } else {
+            color = 0.18 * (color.max(Vec3::ZERO) / 0.18).powf(look.contrast);
+        }
     }
     Vec3::splat(brightness(color)).lerp(color, look.saturation).max(Vec3::ZERO)
+}
+
+/// The curve of natural colours, with the numbers of `finish.wgsl`.
+fn tone_naturally(light: Vec3) -> Vec3 {
+    let shared = 0.12;
+    let joined = light.lerp(Vec3::splat(brightness(light)), shared);
+    let curved = joined.map(below_white);
+    let apart = (curved - brightness(curved) * shared) / (1.0 - shared);
+    let peak = light.max_element();
+    let kept = light * (below_white(peak) / peak.max(0.0001));
+    apart.lerp(kept, 0.6 / (1.0 + peak * peak / 16.0)).max(Vec3::ZERO)
+}
+
+fn below_white(light: f32) -> f32 {
+    let shoulder = 0.6;
+    let room = 1.0 - shoulder;
+    if light < shoulder { light } else { 1.0 - room * room / (light + 1.0 - 2.0 * shoulder) }
 }
 
 /// The Khronos PBR Neutral tone curve.

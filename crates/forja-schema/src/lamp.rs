@@ -15,7 +15,9 @@ const MAX_SOFTNESS: f32 = 10.0;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Lamp {
-    /// Light on a surface one metre away. At two metres there is a quarter of it.
+    /// Light on a surface one metre away. At two metres there is a quarter of it. That of a candle or
+    /// a fire is really `[1, 0.24, 0]` times how strong it is, and that of a warm bulb `[1, 0.42, 0.1]`.
+    /// Eyes get used to it, so with no other light they look less orange: `[1, 0.5, 0.2]`.
     #[schemars(inner(range(min = 0, max = MAX_LIGHT)))]
     pub color: [f32; 3],
     /// Metres at which nothing of it is left. The shorter it is, the faster the game runs.
