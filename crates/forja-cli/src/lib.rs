@@ -43,6 +43,7 @@ mod save;
 mod screen;
 mod sound;
 mod times;
+mod value_at;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};
