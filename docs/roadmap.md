@@ -32,6 +32,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 
 - The twelve operations of ForjIA's engine contract, and `engine-forjia` in ForjIA. Done here: `games/starter`,
   the project that ForjIA copies, and games that open without a command line.
+- Done: what a game promises, checked in every tick of a play.
 - Done: a bot that plays step by step without a window, for ForjIA.
 - Done: animated models, with bones or by parts, that change from one animation to another little by little,
   and faces with expressions.
