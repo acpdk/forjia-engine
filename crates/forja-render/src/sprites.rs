@@ -197,7 +197,7 @@ impl Sprites {
             let Some(sheet) = self.sheets.get(name) else { continue };
             add(&sheet.bindings, None, added, mark_of(name));
         }
-        for PlacedMap { map: name, item } in &frame.maps {
+        for PlacedMap { map: name, item, .. } in &frame.maps {
             let Some(map) = self.maps.get(name) else { continue };
             let Some(sheet) = self.sheets.get(&map.sheet) else { continue };
             let animations = sheet.sheet.animations.values();

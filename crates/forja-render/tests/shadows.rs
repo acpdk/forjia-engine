@@ -106,6 +106,7 @@ fn a_sprite_casts_the_shadow_of_its_drawing() {
     let sheet = Sheet {
         image: "a.png".to_string(),
         relief: None,
+        smooth: false,
         cell: [2, 1],
         animations: [("still".to_string(), animation)].into(),
     };
@@ -116,7 +117,7 @@ fn a_sprite_casts_the_shadow_of_its_drawing() {
     let mut item = item(Shape::Box, [0.0, 1.0, 0.0], [2.0, 2.0, 1.0]);
     item.rotation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2).to_array();
     let mut frame = from_above(sun([0.0, 1.0, 1.0]), vec![floor(30.0)]);
-    frame.sprites = vec![PlacedSprite { sprite, item }];
+    frame.sprites = vec![PlacedSprite { sprite, item, paint: Default::default() }];
     let image = draw(&Art { sheets, ..Art::default() }, &frame);
     let light = at(&image, 3.0, 0.0);
     assert!(at(&image, -0.5, -1.5) < light - 60, "under the solid half");

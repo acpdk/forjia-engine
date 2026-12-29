@@ -98,6 +98,7 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         expression: Default::default(),
         sprite: None,
         map: None,
+        paint: Default::default(),
         emitter: None,
         label: None,
         lamp: None,

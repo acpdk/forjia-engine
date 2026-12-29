@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use forja_pieces::Piece;
 use forja_schema::{
     Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
-    Projection, Shape, Sky, Sprite, Sun, Text, Water,
+    Paint, Projection, Shape, Sky, Sprite, Sun, Text, Water,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -67,6 +67,8 @@ pub struct PlacedSprite {
     pub sprite: Sprite,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
 }
 
 /// A tile map to draw, as wide and high as an item.
@@ -76,6 +78,8 @@ pub struct PlacedMap {
     pub map: String,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
 }
 
 /// Water that fills an item up to its top.
@@ -103,6 +107,8 @@ pub struct PlacedLabel {
     pub label: Label,
     /// What has them. Its shape and colour say nothing here.
     pub item: Item,
+    /// Higher layers go over lower ones. Things that are not mixed with what is behind are in 0.
+    pub layer: i32,
 }
 
 /// Particles to draw, born in the box of an item.
@@ -112,6 +118,8 @@ pub struct PlacedEffect {
     pub emitter: Emitter,
     /// Where they come from. White leaves their colours as they are.
     pub item: Item,
+    /// Higher layers go over lower ones. Things that are not mixed with what is behind are in 0.
+    pub layer: i32,
     /// Makes the same effect look different in each place.
     pub seed: u64,
     /// Where the item was, oldest first, for particles that stay behind. It went straight from

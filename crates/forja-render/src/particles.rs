@@ -521,7 +521,7 @@ mod tests {
             color: [1.0; 3],
         };
         let emitter = Emitter { effect: "a".to_string(), start: 0 };
-        PlacedEffect { emitter, item, seed, trail: Vec::new() }
+        PlacedEffect { emitter, item, layer: 0, seed, trail: Vec::new() }
     }
 
     fn alive(effect: &Effect, placed: &PlacedEffect, seconds: f64) -> Vec<Particle> {

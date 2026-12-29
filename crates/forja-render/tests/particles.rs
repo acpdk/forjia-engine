@@ -51,6 +51,7 @@ fn frame(places: &[(&str, f32)]) -> Frame {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let placed = |(name, z): &(&str, f32)| PlacedEffect {
+        layer: 0,
         emitter: Emitter { effect: name.to_string(), start: 0 },
         item: item(*z),
         seed: 0,
@@ -218,7 +219,8 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
     let image = Texture { width: 6, height: 2, rgba: rows.as_flattened().concat() };
     let burn = Animation { cells: vec![1, 2, 2], ticks: 9, once: false };
     let animations = [("burn".to_string(), burn)].into();
-    let sheet = Sheet { image: String::new(), relief: None, cell: [2, 2], animations };
+    let sheet =
+        Sheet { image: String::new(), relief: None, smooth: false, cell: [2, 2], animations };
     let sheets = [("a".to_string(), SheetArt { sheet, image, relief: None })].into();
     let image = EffectImage { sheet: "a".to_string(), animation: "burn".to_string() };
     let shown = Effect { image: Some(image), once: true, life: 1.0, ..puff([1.0; 3], false) };

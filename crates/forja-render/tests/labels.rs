@@ -47,7 +47,7 @@ fn board(text: &str, place: LabelPlace) -> (Item, PlacedLabel) {
         color: [1.0, 0.0, 0.0],
         outline: None,
     };
-    (item, PlacedLabel { label, item })
+    (item, PlacedLabel { label, item, layer: 0 })
 }
 
 /// Two metres of the scene in 200 pixels, on blue, with the same light everywhere.

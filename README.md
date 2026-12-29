@@ -502,7 +502,8 @@ shows its middle.
 - Here a metre is `180 / 11.25` = 16 pixels, so a cell of 16 x 16 measures 1 x 1 metre. `check` warns
   when the pixels of an image would not all be the same size, and says the right `size`.
 - **The only format is PNG.** A pixel less than half opaque is not drawn; the others hide what is
-  behind. Give a different z to things that cross: the nearest to the camera wins.
+  behind. Give a different z to things that cross: the nearest to the camera wins. For soft edges and
+  layers, see [drawings in high resolution](#drawings-in-high-resolution).
 - `palette` limits the whole picture to those colours. Without it any colour is possible.
 - `relief` is a normal map: with it the sheet receives the light of the `sun`.
 - Positions stay exact in the rules. With an orthographic camera, the camera, sprites and maps are only
@@ -515,6 +516,34 @@ shows its middle.
 - Sprites and maps also work without `pixels`, with square pixels.
 - Limits: a small picture of 1024 pixels a side, 256 colours, 64 sheets that take 256 MB together, and
   64 maps of 1024 x 1024 tiles in a scene file of 16 MB.
+
+## Drawings in high resolution
+
+A sheet with `"smooth": true` is a drawing and not pixel art, and `paint` says how an entity goes over what
+is behind. Both also work in pixel art, for example for a soft light, and nothing changes without them.
+
+```json
+"sheets": {"glow": {"image": "art/glow.png", "smooth": true, "cell": [256, 256],
+                    "animations": {"still": {"cells": [0]}}}},
+"entities": [
+  {"id": "torch_light", "position": [2, 1, 0], "size": [3, 3, 1], "color": [1, 0.7, 0.3],
+   "sprite": {"sheet": "glow", "animation": "still"},
+   "paint": {"layer": 2, "opacity": 0.8, "blend": "add"}}
+]
+```
+
+- `smooth` shows half transparent pixels as they are, and the drawing has no steps when it is larger or
+  smaller than its cell or turned. Leave a clear pixel around each drawing. A side that is opaque up to the edge of
+  its cell is cut straight, so that two pieces of a background side by side show no line between them.
+- `layer` goes from -1000 to 1000. Higher layers go over lower ones whatever their z, and everything else, 3D
+  things too, is in 0. In a layer, what is nearer to the camera goes over the rest. It also works for
+  particles and labels. `texts` and menus are over everything.
+- `opacity` goes from 0 to 1. `blend` is `over`, `add` for fire and light, `multiply` for shadows and stains,
+  or `screen` for mist. Particles have their own in their effect.
+- Rules change them with `body.paint`, for example `body.paint.opacity -= 0.01` to fade.
+- What hides things as a whole costs less than what is mixed with what is behind: use `smooth`, `opacity` and
+  other layers where they are seen.
+- Limits: a smooth sheet shows up to 256 different cells.
 
 ## Controls
 
