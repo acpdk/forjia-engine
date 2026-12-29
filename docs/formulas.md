@@ -88,4 +88,4 @@ of what others published was wide enough to say that nobody did the same.
 With the software driver a picture takes the same time as before, also when metal fills it: one instruction
 fewer is not seen.
 
-Not measured: the time on a real graphics card, flicker in a moving picture (only in the formula), and cloth and hair, which have their own reflection.
+Not measured: the time on a real graphics card, and cloth and hair, which have their own reflection.
