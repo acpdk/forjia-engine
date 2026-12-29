@@ -69,7 +69,7 @@ fn address(name: &str) -> String {
     [FOLDER.to_string()].into_iter().chain(parts).collect::<Vec<_>>().join("/")
 }
 
-async fn bring(address: &str) -> Result<Vec<u8>, PlatformError> {
+pub(super) async fn bring(address: &str) -> Result<Vec<u8>, PlatformError> {
     receive(address, ask(address)?).await
 }
 

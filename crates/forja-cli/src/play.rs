@@ -82,9 +82,9 @@ pub(crate) struct PlayOptions {
     #[arg(long)]
     sounds: Option<String>,
     /// Sound prepared at a time, in frames: less is heard sooner, more avoids cuts on a slow
-    /// computer. 128 is 2.7 ms at 48 kHz
-    #[arg(long, default_value_t = 128, value_parser = clap::value_parser!(u32).range(16..=8192))]
-    sound_buffer: u32,
+    /// computer. 128, or 2.7 ms at 48 kHz, unless said otherwise; a browser chooses its own
+    #[arg(long, value_parser = clap::value_parser!(u32).range(16..=8192))]
+    sound_buffer: Option<u32>,
     /// Volume of the music in percent; 50 sounds about half as loud
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(..=100))]
     music_volume: u8,

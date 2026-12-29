@@ -35,12 +35,16 @@ def output(*command, **options):
 
 
 def find_package(folder):
-    """The Cargo package in `folder`, and the versions of the crates that it is locked to."""
+    """The Cargo package in `folder`, the versions of the crates that it is locked to, and the folder
+    of the engine that it uses, which is not always this one, and the one for what is built."""
     manifest = folder.resolve() / "Cargo.toml"
     command = ["cargo", "metadata", "--format-version=1", "--locked", "--manifest-path", manifest]
-    packages = json.loads(output(*command))["packages"]
+    found = json.loads(output(*command))
+    packages = found["packages"]
+    commands = next(it for it in packages if it["name"] == "forja-cli")
     game = next(it for it in packages if Path(it["manifest_path"]) == manifest)
-    return game["name"], {it["name"]: it["version"] for it in packages}
+    versions = {it["name"]: it["version"] for it in packages}
+    return game["name"], versions, Path(commands["manifest_path"]).parents[2], found["target_directory"]
 
 
 def check_tool(version):
@@ -54,20 +58,29 @@ def check_tool(version):
                  f"    cargo install wasm-bindgen-cli --locked --version {version}")
 
 
-def build(name, folder, debug):
+def build(name, folder, debug, kind="bin", target=None):
+    """The program of a package, whose Cargo project is in `folder`."""
     flags = f"CARGO_TARGET_{TARGET.replace('-', '_').upper()}_RUSTFLAGS"
     # wasm-bindgen reads what `strip` would take away, and takes away the names itself.
     environment = os.environ | {flags: f"-Clink-arg=-zstack-size={STACK_BYTES}",
                                 "CARGO_PROFILE_RELEASE_STRIP": "false"}
-    command = ["cargo", "build", "-p", name, "--bins", "--target", TARGET, "--locked"]
+    command = ["cargo", "build", "-p", name, "--target", TARGET, "--locked"]
+    command += ["--target-dir", target] if target else []
     command += ["--message-format=json-render-diagnostics"] + ([] if debug else ["--release"])
     lines = output(*command, cwd=folder, env=environment).splitlines()
     artifacts = [it for it in map(json.loads, lines) if it["reason"] == "compiler-artifact"]
-    files = [file for it in artifacts if "bin" in it["target"]["kind"] for file in it["filenames"]]
+    files = [file for it in artifacts if kind in it["target"]["kind"] for file in it["filenames"]]
     return next(file for file in files if file.endswith(".wasm"))
 
 
-def package(options, name, program):
+def bind(program, out, name, debug):
+    """Writes `name.js` and `name_bg.wasm`, which a page or one of its threads can load."""
+    names = ["--keep-debug"] if debug else ["--remove-name-section", "--remove-producers-section"]
+    output("wasm-bindgen", program, "--target", "web", "--no-typescript", *names, "--out-dir", out,
+           "--out-name", name)
+
+
+def package(options, name, engine, program, station):
     out = options.out
     if out.exists():
         if any(out.iterdir()) and not (out / MARK).exists():
@@ -80,10 +93,10 @@ def package(options, name, program):
     (out / "files.json").write_text(json.dumps(listed))
     page = (ENGINE / "web/index.html").read_text()
     (out / "index.html").write_text(page.replace("GAME_NAME", html.escape(name)))
-    shutil.copy(ENGINE / "web/speakers.js", out / MARK)
-    names = ["--keep-debug"] if options.debug else ["--remove-name-section", "--remove-producers-section"]
-    output("wasm-bindgen", program, "--target", "web", "--no-typescript", *names, "--out-dir",
-           out, "--out-name", "game")
+    for file in (MARK, "text.js"):
+        shutil.copy(engine / "web" / file, out / file)
+    bind(program, out, "game", options.debug)
+    bind(station, out, "station", options.debug)
 
 
 def main():
@@ -93,9 +106,12 @@ def main():
     parser.add_argument("--debug", action="store_true", help="build sooner a slower and larger game")
     parser.add_argument("arguments", nargs="+", help="command line of the game")
     options = parser.parse_args()
-    name, versions = find_package(options.game)
+    name, versions, engine, target = find_package(options.game)
     check_tool(versions["wasm-bindgen"])
-    package(options, name, build(name, options.game, options.debug))
+    program = build(name, options.game, options.debug)
+    # The game and the thread of its speakers only understand each other with the same engine.
+    station = build("forja-station", engine, options.debug, "cdylib", target)
+    package(options, name, engine, program, station)
     print(options.out)
 
 

@@ -6,11 +6,12 @@ use forja_schema::{Camera, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
 use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Capacities};
+use serde::{Deserialize, Serialize};
 
 use crate::SoundBank;
 use crate::bank::Cue;
 use crate::limiter::{Limiter, LowestGain};
-use crate::loops::Loops;
+use crate::loops::{Loops, PlacedLoop};
 use crate::place::{Placement, place};
 
 /// The mix is stereo: each frame is a left sample and a right one.
@@ -35,7 +36,7 @@ pub struct Mixer {
 }
 
 /// How loud the player wants each group, from 0 to 1. Half sounds about half as loud.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Volumes {
     /// The music.
     pub music: f32,
@@ -143,7 +144,7 @@ impl Mixer {
         camera: &Camera,
         seconds: f32,
     ) {
-        self.loops.set(loops, position_of, camera, seconds);
+        self.loops.set(&PlacedLoop::all(loops, position_of), camera, seconds);
     }
 
     /// For how many ticks each loop has been heard.
