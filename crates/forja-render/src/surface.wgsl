@@ -125,11 +125,45 @@ fn step_along(pixel: vec2i, way: vec2i, middle: vec3f) -> vec3f {
     return seen_at(pixel + way).xyz - middle;
 }
 
+// The exact normal of the shape that is at a place. The depth of the picture gives a wrong one where two
+// surfaces meet, and one for each triangle of a ball. Models keep the one of the depth.
+fn normal_of(place: vec3f, seen: vec3f, near: f32) -> vec3f {
+    let level = level_with(place, 0);
+    if level < 0 { return seen; }
+    let first = vec3i(floor((place - levels[level].xyz) / levels[level].w - 0.5));
+    var best = -2.0;
+    var normal = seen;
+    var last = 65535u;
+    for (var index = 0; index < 8; index++) {
+        let cell = clamp(first + vec3i(index & 1, (index >> 1) & 1, index >> 2), vec3i(0), WORLD_CELLS - 1);
+        let word = cells[cell_index(cell, level)];
+        let thing = 65535 - (word & 65535);
+        if word == 0 || thing == last { continue; }
+        last = thing;
+        if things[thing].half.w == 3 || all(things[thing].half == vec4f(0)) { continue; }
+        let here = distance_to(thing, place);
+        if abs(here) > near { continue; }
+        let step = 0.002;
+        let slope = vec3f(
+            distance_to(thing, place + vec3f(step, 0, 0)) - distance_to(thing, place - vec3f(step, 0, 0)),
+            distance_to(thing, place + vec3f(0, step, 0)) - distance_to(thing, place - vec3f(0, step, 0)),
+            distance_to(thing, place + vec3f(0, 0, step)) - distance_to(thing, place - vec3f(0, 0, step)),
+        );
+        let steep = length(slope);
+        if steep < 0.0001 { continue; }
+        let agrees = dot(slope / steep, seen);
+        // What looks away from the camera is not what is seen.
+        if agrees > best && dot(slope, toward_camera(place)) > 0 { best = agrees; normal = slope / steep; }
+    }
+    return normal;
+}
+
 fn spot_at(pixel: vec2i) -> Spot {
     let middle = seen_at(pixel);
     let across = step_along(pixel, vec2i(1, 0), middle.xyz);
     let down = step_along(pixel, vec2i(0, 1), middle.xyz);
-    return Spot(middle.xyz, normalize(cross(down, across)), middle.w);
+    let normal = normalize(cross(down, across));
+    return Spot(middle.xyz, normal_of(middle.xyz, normal, middle.w * 0.002 + 0.01), middle.w);
 }
 
 // The side of the pieces for what is so far away, as a power of two.
@@ -347,19 +381,25 @@ fn ray_of(index: i32, pattern: u32, normal: vec3f) -> vec3f {
 }
 
 fn find_near(place: vec3f, level: i32) {
-    near_count = 0;
+    var found: array<u32, MOST_NEAR>;
+    var count = 0;
     let middle = vec3i((place - levels[level].xyz) / levels[level].w);
     for (var index = 0; index < 125; index++) {
-        // From the middle outwards is not needed: eight are enough in almost every place.
-        let cell = middle + vec3i(index % 5, index / 5 % 5, index / 25) - 2;
-        if any(cell < vec3i(0)) || any(cell >= WORLD_CELLS) { continue; }
+        // Eight are enough in almost every place.
+        let cell = clamp(middle + vec3i(index % 5, index / 5 % 5, index / 25) - 2, vec3i(0), WORLD_CELLS - 1);
         let word = cells[cell_index(cell, level)];
-        if cells_to_surface(word) >= 2 { continue; }
         let thing = 65535 - (word & 65535);
-        var is_known = false;
-        for (var other = 0; other < near_count; other++) { is_known |= near_things[other] == thing; }
-        if !is_known && near_count < MOST_NEAR { near_things[near_count] = thing; near_count++; }
+        var is_new = cells_to_surface(word) < 2 && count < MOST_NEAR;
+        for (var other = 0; other < MOST_NEAR; other++) {
+            if other < count && found[other] == thing { is_new = false; }
+        }
+        if is_new {
+            found[count] = thing;
+            count += 1;
+        }
     }
+    near_count = count;
+    for (var index = 0; index < MOST_NEAR; index++) { near_things[index] = found[index]; }
 }
 
 struct Near {
@@ -399,6 +439,34 @@ fn cell_of(place: vec3f, thing: u32, normal: vec3f, level: i32) -> i32 {
 const NOTHING = 1048575u;
 const BACK = 2048u;
 const CELLS_OF_SKY = NOTHING << 12;
+
+// How far the nearest thing is that is not the surface under a place.
+fn free_beside(place: vec3f, normal: vec3f) -> f32 {
+    var best = 1.0;
+    for (var index = 0; index < near_count; index++) {
+        let away = distance_to(near_things[index], place);
+        // That of the own surface grows as much as the step away from it.
+        let raised = distance_to(near_things[index], place + normal * 0.01);
+        if raised - away < 0.0095 { best = min(best, away); }
+    }
+    return max(best - 0.02, 0);
+}
+
+// A place a little away from everything near, as in a corner, where it would touch the other side.
+fn freed(place: vec3f) -> vec3f {
+    var at = place;
+    for (var step = 0; step < 3; step++) {
+        let near = nearest(at);
+        if near.away > 0.008 || near.away < -0.05 { return at; }
+        let slope = vec3f(
+            distance_to(near.thing, at + vec3f(0.002, 0, 0)) - distance_to(near.thing, at - vec3f(0.002, 0, 0)),
+            distance_to(near.thing, at + vec3f(0, 0.002, 0)) - distance_to(near.thing, at - vec3f(0, 0.002, 0)),
+            distance_to(near.thing, at + vec3f(0, 0, 0.002)) - distance_to(near.thing, at - vec3f(0, 0, 0.002)),
+        );
+        at += slope / max(length(slope), 0.00001) * (0.01 - near.away);
+    }
+    return at;
+}
 
 // What a ray that met a thing at a place keeps: the side of the cell that looks as the thing does there.
 fn met(place: vec3f, away: f32, thing: u32, level: i32, from_normal: vec3f, height: f32) -> u32 {
@@ -470,12 +538,24 @@ fn refresh(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         else {
             let normal = unpack4x8snorm(pieces[own].normal).xyz;
             find_near(pieces[own].place, level);
-            var start = pieces[own].place + normal * 0.01;
-            if nearest(start).away < 0.005 { start = pieces[own].seed + normal * 0.01; }
+            // From what the pixel saw towards the middle of the piece, until something is in the way,
+            // because the middle may be in the wall beside it, or behind it.
+            var start = pieces[own].seed + normal * 0.01;
+            let way = pieces[own].place + normal * 0.01 - start;
+            let whole = length(way);
+            var gone = 0.0;
+            for (var step = 0; step < 16 && gone < whole; step++) {
+                // Its own surface is always as near as this.
+                let ahead = nearest(start + way / whole * min(gone + 0.02, whole)).away;
+                if ahead < 0.009 { break; }
+                gone = min(gone + max(ahead, 0.02), whole);
+                if ahead < 0.011 { gone = min(gone + free_beside(start + way / whole * gone, normal), whole); }
+            }
+            if whole > 0.0001 { start += way / whole * gone; }
             // The mesh may be a little under its own field, but what is deeper is in a thing that
             // is no longer there, or not yet.
             let away = nearest(start).away;
-            beginning = start + normal * clamp(0.01 - away, 0, 0.05);
+            beginning = freed(start + normal * clamp(0.01 - away, 0, 0.05));
             if nearest(beginning).away < -0.01 { is_out = 1; }
         }
     }
@@ -608,8 +688,8 @@ fn show(@builtin(global_invocation_id) id: vec3u) {
     var light = sum.rgb / max(sum.a, 0.0001);
     // What has no memory yet has the light of the probes.
     let known = saturate(sum.a * 20);
-    if known < 1 { light = mix(light_around(spot.place, spot.normal), light, known); }
-    textureStore(written, pixel, vec4f(light, spot.away));
+    // The others get it from the probes.
+    textureStore(written, pixel, vec4f(light, select(-1000.0, spot.away, known >= 1)));
 }
 
 // To compare: every pixel sends 1024 rays through the same cells, with nothing kept.
@@ -622,7 +702,7 @@ fn exact(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i
     if index == 0 {
         if level >= 0 { find_near(spot.place, level); }
         let start = spot.place + spot.normal * 0.01;
-        beginning = start + spot.normal * clamp(0.01 - nearest(start).away, 0, 0.25);
+        beginning = freed(start + spot.normal * clamp(0.01 - nearest(start).away, 0, 0.25));
     }
     workgroupBarrier();
     if level < 0 { if index == 0 { textureStore(written, pixel, vec4f(light_around(spot.place, spot.normal), spot.away)); } return; }

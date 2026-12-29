@@ -173,6 +173,22 @@ impl Renderer {
         bytes.as_chunks().0.iter().map(|it| u32::from_le_bytes(*it)).collect()
     }
 
+    /// Every piece of surface, 80 words each, to look for mistakes.
+    pub fn surface_pieces(&self) -> Vec<u32> {
+        let Some(surfaces) = self.painter.surfaces.get() else { return Vec::new() };
+        let buffer = self.painter.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: surfaces.pieces.size(),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.painter.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&surfaces.pieces, 0, &buffer, 0, buffer.size());
+        self.painter.queue.submit([encoder.finish()]);
+        let bytes = self.read(&buffer).unwrap();
+        bytes.as_chunks().0.iter().map(|it| u32::from_le_bytes(*it)).collect()
+    }
+
     /// See `Memories::copy_stats`.
     pub fn surface_stats(&self) -> Vec<u32> {
         let buffer = self.painter.device.create_buffer(&wgpu::BufferDescriptor {

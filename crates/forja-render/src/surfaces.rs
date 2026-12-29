@@ -28,7 +28,7 @@ pub(crate) struct Memories {
     smooth: wgpu::ComputePipeline,
     show: wgpu::ComputePipeline,
     exact: wgpu::ComputePipeline,
-    pieces: wgpu::Buffer,
+    pub(crate) pieces: wgpu::Buffer,
     table: wgpu::Buffer,
     groups: wgpu::Buffer,
     picture: Cell<u32>,
@@ -52,13 +52,15 @@ fn setting(name: &str, usual: u32) -> u32 {
 
 impl Memories {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
-        let source = concat!(
+        let shared = concat!(
             include_str!("world.wgsl"),
             include_str!("trace.wgsl"),
-            include_str!("things.wgsl"),
-            include_str!("surface.wgsl")
+            include_str!("things.wgsl")
         );
-        let module = Stage::compile(device, "surface", source);
+        // To try changes without building.
+        let own = std::env::var("FORJA_SHADER").ok().and_then(|it| std::fs::read_to_string(it).ok());
+        let own = own.unwrap_or_else(|| include_str!("surface.wgsl").to_string());
+        let module = Stage::compile(device, "surface", &format!("{shared}{own}"));
         let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -185,7 +187,7 @@ impl Memories {
         &self,
         (device, _queue): (&wgpu::Device, &wgpu::Queue),
         encoder: &mut wgpu::CommandEncoder,
-        [of_cells, of_probes]: &[wgpu::BindGroup; 2],
+        [of_cells, _]: &[wgpu::BindGroup; 2],
         world: &World,
         (begun, depth, is_alone): (&Begun, &wgpu::Texture, bool),
         end_stage: impl Fn(&mut wgpu::CommandEncoder, &'static str),
@@ -290,7 +292,7 @@ impl Memories {
         }
         run(encoder, &self.smooth, of_cells, Err(&self.joined));
         end_stage(encoder, "surfaces: join");
-        run(encoder, &self.show, of_probes, Ok([width.div_ceil(8), height.div_ceil(8)]));
+        run(encoder, &self.show, of_cells, Ok([width.div_ceil(8), height.div_ceil(8)]));
         end_stage(encoder, "surfaces: show");
     }
 }

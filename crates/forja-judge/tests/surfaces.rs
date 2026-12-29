@@ -95,6 +95,10 @@ fn surfaces() {
                 let s = std::time::Instant::now();
                 let i = r.render(&at(&f, what, 0.5), w, h).unwrap();
                 save(&format!("{tag}-{what}"), &i);
+                if let Ok(to) = std::env::var("DUMP") {
+                    let all = r.surface_pieces();
+                    std::fs::write(to, all.iter().flat_map(|it| it.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+                }
                 println!("ALONE {what} {:.0} ms {:?}", s.elapsed().as_secs_f32() * 1000., r.surface_stats());
             }
         }
