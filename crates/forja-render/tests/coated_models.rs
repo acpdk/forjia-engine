@@ -47,8 +47,11 @@ fn art(body: &str) -> Art {
     Art {
         coated_models: [("ball".to_string(), "own".to_string())].into(),
         models: models.map(|(name, model)| (name.to_string(), model)).into(),
-        materials: [("own".to_string(), MaterialArt { source, numbers, images: BTreeMap::new() })]
-            .into(),
+        materials: [(
+            "own".to_string(),
+            MaterialArt { source, numbers, images: BTreeMap::new(), corners: None },
+        )]
+        .into(),
         ..Art::default()
     }
 }

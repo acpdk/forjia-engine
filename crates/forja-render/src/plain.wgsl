@@ -1,5 +1,16 @@
 // How a model without a material of the game looks. It goes after `model.wgsl`.
 
+const BENDS = false;
+
+struct Bent {
+    world: vec3f,
+    normal: vec3f,
+}
+
+fn bent_corner(rest: Bent, uv: vec2f, place: u32, is_last: bool) -> Bent {
+    return rest;
+}
+
 fn surface_of(in: Corner, is_front: bool) -> Surface {
     return plain_surface(in, is_front);
 }

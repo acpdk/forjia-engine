@@ -133,7 +133,8 @@ fn load_materials(
                 return materials;
             }
         }
-        let art = MaterialArt { source, numbers: material.numbers.clone(), images };
+        let (numbers, corners) = (material.numbers.clone(), material.corners);
+        let art = MaterialArt { source, numbers, images, corners };
         // A browser has no reader of its own, and says the mistake when it draws.
         #[cfg(not(target_arch = "wasm32"))]
         if let Err(mistake) = art.check() {
