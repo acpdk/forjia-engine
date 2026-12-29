@@ -71,8 +71,6 @@ impl Game for Yard {
                 if input.is_held(Action::Smash) {
                     world.break_apart(&jar, Some(at));
                 } else {
-                    // Something asleep swallows the hit whole and does not break: a mistake of the engine.
-                    world.bodies.get_mut(&jar).unwrap().spin.y = 0.01;
                     // Flies about a third of a second, whatever the distance.
                     let from = at + Vec3::Y * 1.5;
                     let shot = Body {
@@ -80,11 +78,17 @@ impl Game for Yard {
                         size: Vec3::splat(0.4),
                         position: from,
                         velocity: (to - from) * 3.0 + Vec3::Y * 1.6,
-                        physics: Some(physics(20.0)),
+                        physics: Some(physics(20_000.0)),
                         ..Body::default()
                     };
                     world.bodies.insert(format!("shot-{}", world.state.shots), shot);
                 }
+            }
+        }
+        if tick % 120 == 0 {
+            // Without this the heap falls asleep and costs nothing.
+            for (_, body) in world.bodies.iter_mut().filter(|(id, _)| id.starts_with("crate-")) {
+                body.velocity.y += 3.0;
             }
         }
         let state = &world.state;
@@ -110,7 +114,7 @@ fn jar(position: Vec3, pieces: u32) -> Body {
         size: Vec3::splat(1.0),
         position,
         color: [0.8, 0.4, 0.2],
-        physics: Some(physics(1.0)),
+        physics: Some(physics(1_000.0)),
         breaks: Some(Breaks { pieces, hit_speed: Some(3.0), lasts: Some(1.0) }),
         ..Body::default()
     }
@@ -132,10 +136,10 @@ pub fn scene(crates: u32, falls_every: u64, pieces: u32, look: serde_json::Value
     }
     // A heap that keeps falling over itself.
     for it in 0..crates {
-        let (x, z, y) = (it % 10, (it / 10) % 10, it / 100);
+        let (x, z, y) = (it % 20, (it / 20) % 20, it / 400);
         let turn = (it * 37 % 90) as f32;
-        entities.push(json!({"id":format!("crate-{it}"),"position":[20.0 + x as f32 * 0.9 + (y % 3) as f32 * 0.2,
-            0.6 + y as f32 * 1.1, z as f32 * 0.9],"rotation":[0,turn,0],"size":[0.8,0.8,0.8],
+        entities.push(json!({"id":format!("crate-{it}"),"position":[20.0 + x as f32 * 1.45 + (y % 3) as f32 * 0.2,
+            0.8 + y as f32 * 1.45, z as f32 * 1.45],"rotation":[0,turn,0],"size":[0.8,0.8,0.8],
             "color":[0.6,0.5,0.3],"physics":{"motion":"dynamic"}}));
     }
     let scene = json!({"format":1,"seed":falls_every * 1000 + u64::from(pieces),

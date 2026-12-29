@@ -20,7 +20,7 @@ use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
 pub use cell::{Cell, Face};
-pub use memo::{Key, Memo, forget_all, set_memo, set_oracle_thread, stats};
+pub use memo::{Key, Memo, forget_all, is_memo_on, set_memo, set_oracle_thread, set_shared_out, for_each_piece, stats};
 
 static CELLS: Memo<Key, Arc<Vec<Option<Cell>>>> = Memo::new();
 
@@ -83,7 +83,7 @@ impl Cut {
     /// that is smaller than anything that collides.
     pub fn cells(&self) -> Vec<Option<Cell>> {
         let points = self.points();
-        points.iter().map(|own| self.around(*own, &points)).collect()
+        for_each_piece(points.len(), |it| self.around(*points.get(it)?, &points))
     }
 
     /// The numbers that decide the pieces, as bits.

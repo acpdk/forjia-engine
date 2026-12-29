@@ -68,7 +68,7 @@ pub(crate) struct Engine {
 }
 
 /// The shapes of pieces, which only depend on their cut.
-static HULLS: forja_pieces::Memo<(forja_pieces::Key, u32, u32), Option<ColliderBuilder>> =
+static HULLS: forja_pieces::Memo<(forja_pieces::Key, u32), Arc<Vec<Option<ColliderBuilder>>>> =
     forja_pieces::Memo::new();
 
 /// Rapier lets nothing go faster, in metres per second.
@@ -430,8 +430,20 @@ impl Engine {
         };
         let collider = collider.density(settings.density);
         let piece = solid.piece.and_then(|it| {
-            let key = (it.cut.key(), it.number, settings.density.to_bits());
-            HULLS.get(key, || piece_collider(self.cell_of(it)?, settings.density))
+            let key = (it.cut.key(), settings.density.to_bits());
+            let cells = self.cells_of(it);
+            if !forja_pieces::is_memo_on() {
+                // As it was before the experiment.
+                let cell = cells.get(it.number as usize)?.as_ref()?;
+                return piece_collider(cell, settings.density);
+            }
+            let all = || {
+                forja_pieces::for_each_piece(cells.len(), |at| {
+                    piece_collider(cells.get(at)?.as_ref()?, settings.density)
+                })
+            };
+            let hulls = HULLS.get(key, || Arc::new(all()));
+            hulls.get(it.number as usize)?.clone()
         });
         let collider = piece.unwrap_or(collider);
         let is_character = settings.motion == Motion::Character;
@@ -467,12 +479,11 @@ impl Engine {
         self.members.insert(solid.id.to_string(), member);
     }
 
-    fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
+    fn cells_of(&mut self, piece: &Piece) -> Arc<Vec<Option<Cell>>> {
         if self.cells.as_ref().is_none_or(|(cut, _)| *cut != piece.cut) {
             self.cells = Some((piece.cut, piece.cut.shared_cells()));
         }
-        let (_, cells) = self.cells.as_ref()?;
-        cells.get(piece.number as usize)?.as_ref()
+        self.cells.as_ref().map(|(_, cells)| Arc::clone(cells)).unwrap_or_default()
     }
 
     fn report(&self, solid: &mut Solid) {

@@ -1,4 +1,4 @@
-//! EXPERIMENT. `future play|predict|cost ...`: see `docs/experiments/future.md`.
+//! EXPERIMENT. `future play|predict|cost ...`: see `README.md`.
 #![allow(missing_docs, clippy::all, clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod draw;
@@ -41,18 +41,26 @@ fn main() {
 
 fn setting(kind: &str, crates: u32) -> (forja_schema::Scene, Option<&str>) {
     let falls = if kind == "falls" { 120 } else { 0 };
-    (game::scene(crates, falls, 64, serde_json::Value::Null), (kind != "falls").then_some(kind))
+    (game::scene(crates, falls, std::env::var("PIECES").map_or(64, |it| it.parse().unwrap()), serde_json::Value::Null), (kind != "falls").then_some(kind))
 }
 
 /// Plays in real time, so that the other thread has the time that it would have.
 fn play(mode: &str, kind: &str, crates: u32, horizon: u64, ticks: u64) {
-    let (scene, action) = setting(kind, crates);
-    let inputs = game::inputs(ticks, action);
+    let (scene, action) = setting(kind.trim_start_matches("stick-"), crates);
+    let mut inputs = game::inputs(ticks, action);
+    if kind.starts_with("stick-") {
+        // A thumb never holds a stick still.
+        for (tick, frame) in inputs.iter_mut().enumerate() {
+            let shake = (tick * 7919 % 101) as f32 / 101.0 * 0.04;
+            frame.axes.values_mut().for_each(|it| *it = *it * 0.9 + shake);
+        }
+    }
     forja_pieces::set_memo(mode != "none");
+    forja_pieces::set_shared_out(mode.starts_with("four"));
     let mut real = Simulation::new(&Yard, &scene);
     let (mut all, mut breaking, mut late) = (Vec::new(), Vec::new(), 0);
     let work = thread::scope(|scope| {
-        let oracle = (mode == "oracle").then(|| oracle::start(scope, (&scene).into(), horizon));
+        let oracle = mode.ends_with("oracle").then(|| oracle::start(scope, (&scene).into(), horizon, mode.contains("patient")));
         thread::sleep(Duration::from_millis(300));
         let start = Instant::now();
         for (tick, frame) in inputs.iter().enumerate() {
@@ -151,14 +159,3 @@ fn predict(kind: &str, crates: u32, ticks: u64) {
     }
 }
 
-#[test]
-fn look() {
-    let (scene, action) = setting("fire", 0);
-    let mut play = Simulation::new(&Yard, &scene);
-    for frame in game::inputs(150, action) {
-        play.step(&Input::from(&frame));
-        let w = play.world();
-        if let Some(s) = w.bodies.get("shot-1") { if w.tick()>96 && w.tick()<106 { let j=&w.bodies["jar-6"]; println!("{} {:?} {:?} JAR {:?} {:?} {:?}", w.tick(), s.position, s.velocity, j.position, j.velocity, w.touching("shot-1")); } }
-    }
-    println!("{:?}", play.world().events().collect::<Vec<_>>()); for (k, b) in &play.world().bodies { println!("BODY {k} {:?} {:?} {:?}", b.position, b.velocity, b.breaks) }
-}

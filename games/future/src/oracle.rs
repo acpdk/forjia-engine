@@ -10,6 +10,9 @@ use forja_schema::InputFrame;
 
 use crate::game::Yard;
 
+/// Fewest ticks between two guesses, unless a button changes.
+const PATIENCE: u64 = 10;
+
 #[derive(Default, Debug)]
 pub struct Work {
     pub busy: Duration,
@@ -29,18 +32,21 @@ pub fn start<'s, 'e>(
     scope: &'s Scope<'s, 'e>,
     levels: Levels<'e>,
     horizon: u64,
+    patient: bool,
 ) -> (Sender<InputFrame>, ScopedJoinHandle<'s, Work>) {
     let (tell, told) = channel();
-    (tell, scope.spawn(move || run(levels, horizon, &told)))
+    (tell, scope.spawn(move || run(levels, horizon, patient, &told)))
 }
 
-fn run(levels: Levels<'_>, horizon: u64, told: &Receiver<InputFrame>) -> Work {
+fn run(levels: Levels<'_>, horizon: u64, patient: bool, told: &Receiver<InputFrame>) -> Work {
     forja_pieces::set_oracle_thread();
     let mut work = Work::default();
     let mut follower = Simulation::new(&Yard, levels);
     let mut ahead: Option<Simulation<'_, Yard>> = None;
     let mut held = InputFrame::default();
     let mut next = None;
+    // The guess goes on from an input that is no longer held, and when it began.
+    let (mut is_stale, mut began) = (false, 0);
     'play: loop {
         let Some(frame) = next.take().or_else(|| told.recv().ok()) else { break };
         let start = Instant::now();
@@ -51,7 +57,12 @@ fn run(levels: Levels<'_>, horizon: u64, told: &Receiver<InputFrame>) -> Work {
                 a.world().tick().saturating_sub(follower.world().tick())
             }));
             if it != held {
-                ahead = None;
+                // A stick changes a little in every tick: to start again each time would never get far.
+                // A wrong guess does no harm, so it goes on for a while.
+                is_stale = true;
+                if it.actions != held.actions || !patient {
+                    ahead = None;
+                }
                 held = it;
             }
             follower.step(&Input::from(&held));
@@ -60,10 +71,14 @@ fn run(levels: Levels<'_>, horizon: u64, told: &Receiver<InputFrame>) -> Work {
             frame = told.try_recv().ok();
         }
         work.most_behind = work.most_behind.max(behind);
+        if is_stale && follower.world().tick() >= began + PATIENCE {
+            ahead = None;
+        }
         if horizon > 0 {
             let input = Input::from(&held);
             let guess = ahead.get_or_insert_with(|| {
                 let start = Instant::now();
+                (is_stale, began) = (false, follower.world().tick());
                 let fork = follower.fork();
                 work.forks += 1;
                 work.fork_time += start.elapsed();
