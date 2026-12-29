@@ -278,9 +278,13 @@ fn contact_at(pixel: vec4f) -> f32 {
 // pixels, and how far each one is. One pixel when there is none.
 @group(0) @binding(16) var remembered: texture_2d<f32>;
 
+// How models read it: 0 turned as their relief says, 1 without their relief, and 2 not at all.
+const MODEL_LIGHT = 0;
+
 // The light from all sides on what is drawn in a pixel, with what the contact shade leaves of it.
 fn light_kept_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
-    let size = vec2i(textureDimensions(remembered));
+    // The other half of it has the normals.
+    let size = vec2i(textureDimensions(remembered)) / vec2i(2, 1);
     if size.x > 1 {
         let away = metres_away(pixel.z);
         let at = pixel.xy / 2 - 0.5;
@@ -292,13 +296,17 @@ fn light_kept_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
         let step = away * slope * 4 / (length(transpose(view.view_projection)[1].xyz) * f32(size.y) * 2);
         for (var index = 0; index < 4; index++) {
             let corner = vec2i(index & 1, index >> 1);
-            let light = textureLoad(remembered, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0);
+            let beside_it = clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1);
+            let light = textureLoad(remembered, beside_it, 0);
+            let looks = textureLoad(remembered, beside_it + vec2i(size.x, 0), 0).xyz;
             let beside = mix(1 - part, part, vec2f(corner));
-            let weight = (beside.x * beside.y + 0.01) * max(1 - abs(light.a - away) / (step * 2 + 0.01), 0);
+            let weight = (beside.x * beside.y + 0.01) * max(1 - abs(light.a - away) / (step * 2 + 0.01), 0)
+                * saturate(dot(looks, normal) * 2 - 1);
             sum += vec4f(light.rgb, 1) * weight;
         }
-        if sum.a > 0.0001 { return sum.rgb / sum.a; }
-        return light_around(place, normal);
+        // The memory knows what is near, so it comes with no contact shade, and this is 1.
+        if sum.a > 0.0001 { return sum.rgb / sum.a * contact_at(pixel); }
+        return light_around(place, normal) * contact_at(pixel);
     }
     return light_around(place, normal) * contact_at(pixel);
 }

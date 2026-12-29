@@ -1,5 +1,6 @@
 //! EXPERIMENT: surfaces with memory. See `surface.wgsl`. These variables change it:
-//! `FORJA_SURFACES` is 0 for none, as without it, 1 for the memory and 2 for the light that it should end in;
+//! `FORJA_SURFACES` is 0 for none, as without it, 1 for the memory, 2 for the light that it should end in
+//! and 3 for that of the probes at half the pixels, which keeps nothing. `FORJA_MODEL` is `MODEL_LIGHT`;
 //! `FORJA_PIECES` is how many are computed in a picture, `FORJA_PIXELS` how large each one is, and
 //! `FORJA_AGAIN` how many of the 64 rays are traced again each time.
 #![allow(clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
@@ -33,6 +34,7 @@ pub(crate) struct Memories {
     smooth: wgpu::ComputePipeline,
     show: wgpu::ComputePipeline,
     exact: wgpu::ComputePipeline,
+    halve: wgpu::ComputePipeline,
     pub(crate) pieces: wgpu::Buffer,
     table: wgpu::Buffer,
     groups: wgpu::Buffer,
@@ -53,7 +55,7 @@ pub(crate) struct Begun {
     fields: wgpu::Buffer,
 }
 
-fn setting(name: &str, usual: u32) -> u32 {
+pub(crate) fn setting(name: &str, usual: u32) -> u32 {
     std::env::var(name).ok().and_then(|it| it.parse().ok()).unwrap_or(usual)
 }
 
@@ -141,6 +143,7 @@ impl Memories {
             smooth: pipeline("smooth_out"),
             show: pipeline("show"),
             exact: pipeline("exact"),
+            halve: pipeline("halve"),
             layout,
             pieces: buffer(PIECES * PIECE_BYTES, wgpu::BufferUsages::STORAGE),
             table: buffer(TABLE_WORDS * 4, wgpu::BufferUsages::STORAGE),
@@ -213,7 +216,7 @@ impl Memories {
         &self,
         (device, _queue): (&wgpu::Device, &wgpu::Queue),
         encoder: &mut wgpu::CommandEncoder,
-        [of_cells, _]: &[wgpu::BindGroup; 2],
+        [of_cells, of_probes]: &[wgpu::BindGroup; 2],
         world: &World,
         (begun, depth, is_alone): (&Begun, &wgpu::Texture, bool),
         end_stage: impl Fn(&mut wgpu::CommandEncoder, &'static str),
@@ -303,6 +306,11 @@ impl Memories {
             run(encoder, &self.exact, of_cells, Ok([width, height]));
             return;
         }
+        if setting("FORJA_SURFACES", 0) == 3 {
+            run(encoder, &self.halve, of_probes, Ok([width.div_ceil(8), height.div_ceil(8)]));
+            end_stage(encoder, "half light");
+            return;
+        }
         let share = if is_empty { 8 } else { 16 };
         let asked = [width.div_ceil(share), height.div_ceil(share)];
         // To find which step fails.
@@ -352,7 +360,8 @@ fn joined(mut boxes: Vec<[Vec3; 2]>, most: usize) -> Vec<[Vec3; 2]> {
 fn create_light(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("remembered"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        // Its right half has the normals.
+        size: wgpu::Extent3d { width: width * 2, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,

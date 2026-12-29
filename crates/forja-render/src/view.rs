@@ -228,6 +228,8 @@ impl Stage {
             source,
         ]
         .concat();
+        let of_models = format!("MODEL_LIGHT = {}", crate::surfaces::setting("FORJA_MODEL", 0));
+        let source = source.replace("MODEL_LIGHT = 0", &of_models);
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
             source: wgpu::ShaderSource::Wgsl(source.into()),

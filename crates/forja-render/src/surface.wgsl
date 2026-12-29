@@ -668,6 +668,10 @@ fn smooth_out(@builtin(global_invocation_id) id: vec3u) {
     pieces[slot].shown = pack_light(sum.rgb / sum.a);
 }
 
+fn write_normal(pixel: vec2i, normal: vec3f) {
+    textureStore(written, pixel + vec2i(i32(textureDimensions(depths).x), 0), vec4f(normal, 0));
+}
+
 // The light at each pixel, from the pieces around it, and how far it is.
 @compute @workgroup_size(8, 8)
 fn show(@builtin(global_invocation_id) id: vec3u) {
@@ -675,6 +679,7 @@ fn show(@builtin(global_invocation_id) id: vec3u) {
     if any(pixel >= vec2i(textureDimensions(depths))) { return; }
     let spot = spot_at(pixel);
     if spot.away > FAR * 0.9 { textureStore(written, pixel, vec4f(0, 0, 0, FAR)); return; }
+    write_normal(pixel, spot.normal);
     let side = side_for(spot.away);
     let at = spot.place / side - 0.5;
     let first = floor(at);
@@ -709,6 +714,7 @@ fn exact(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i
     if spot.away > FAR * 0.9 { if index == 0 { textureStore(written, pixel, vec4f(0, 0, 0, FAR)); } return; }
     let level = level_with(spot.place, 0);
     if index == 0 {
+        write_normal(pixel, spot.normal);
         if level >= 0 { find_near(spot.place, level); }
         let start = spot.place + spot.normal * 0.01;
         beginning = freed(start + spot.normal * clamp(0.01 - nearest(start).away, 0, 0.25));
@@ -751,4 +757,15 @@ fn exact(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i
         for (var other = 0; other < RAYS; other++) { all += lights[other]; once_more += last_part[other]; part += part_before[other]; }
         textureStore(written, pixel, vec4f(with_all_bounces(all, once_more, part) / f32(RAYS), spot.away));
     }
+}
+
+// The light of the probes, at half the pixels, with nothing kept.
+@compute @workgroup_size(8, 8)
+fn halve(@builtin(global_invocation_id) id: vec3u) {
+    let pixel = vec2i(id.xy);
+    if any(pixel >= vec2i(textureDimensions(depths))) { return; }
+    let spot = spot_at(pixel);
+    if spot.away > FAR * 0.9 { textureStore(written, pixel, vec4f(0, 0, 0, FAR)); return; }
+    write_normal(pixel, spot.normal);
+    textureStore(written, pixel, vec4f(light_around(spot.place, spot.normal), spot.away));
 }

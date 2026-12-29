@@ -601,23 +601,28 @@ impl Painter {
             surfaces.begin(&self.device, world, (half.width, half.height))
         });
         // The surfaces already know what is near them.
-        let contact = (has_contact && surfaces.is_none()).then(|| create_shade(&self.device, half));
+        let contact = (has_contact
+            && (surfaces.is_none() || crate::surfaces::setting("FORJA_SURFACES", 0) == 3))
+            .then(|| create_shade(&self.device, half));
         let textures = (contact.as_ref(), rooms, world);
         let remembered = surfaces.as_ref().map(|it| (&it.target, &it.levels));
         let views =
             self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures, remembered);
         // The same one for the shade of contact, though smaller, so that its surfaces are the same.
         let sight = Sight::new(views.matrix, height);
+        let mut shared_depth = None;
         if let Some(contact) = &contact {
             let depth = self.draw_half_depth(encoder, things, (&views, &sight), half);
             let measure = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
             measure.shade(&self.device, encoder, &views.depth, &depth, contact);
             self.end_stage(encoder, "contact shade");
+            shared_depth = Some(depth);
         }
         if let (Some(begun), Some(groups), Some(world), Some(surfaces)) =
             (surfaces, &views.surfaces, self.world.get(), self.surfaces.get())
         {
-            let depth = self.draw_half_depth(encoder, things, (&views, &sight), half);
+            let depth = shared_depth
+                .unwrap_or_else(|| self.draw_half_depth(encoder, things, (&views, &sight), half));
             self.end_stage(encoder, "half depth");
             surfaces.compute(
                 (&self.device, &self.queue),

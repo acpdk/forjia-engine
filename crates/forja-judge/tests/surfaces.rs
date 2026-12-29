@@ -71,7 +71,7 @@ fn at(f: &Frame, what: &str, t: f32) -> Frame {
             g.camera.target[2] += t * 5.;
         }
         // Forty statues and chests of thousands of triangles.
-        "models" | "modelcube" => {
+        "models" | "modelcube" | "modelcam" => {
             for i in 0..40 {
                 let (k, a) = (i as f32, i as f32 * 2.4);
                 let r = 1. + k * 0.11;
@@ -86,6 +86,10 @@ fn at(f: &Frame, what: &str, t: f32) -> Frame {
                     expression: Default::default(),
                     item,
                 });
+            }
+            if what == "modelcam" {
+                g.camera.position[0] -= t * 1.5;
+                g.camera.target[0] += t * 2.;
             }
             if what == "modelcube" {
                 g.items.push(b([-1.5 + t, 0.4, 1.8], [0.5; 3], [0.8, 0.2, 0.2]));
