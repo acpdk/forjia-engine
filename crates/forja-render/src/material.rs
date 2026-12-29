@@ -17,7 +17,7 @@ pub(crate) struct Materials {
     layout: wgpu::BindGroupLayout,
     mipmaps: Mipmaps,
     /// It waits for the first texture, so that a game without any opens sooner.
-    squeezer: OnceCell<Option<Squeezer>>,
+    squeezer: OnceCell<Squeezer>,
 }
 
 /// The textures of one model already in the graphics card, by place and by what they are.
@@ -79,13 +79,12 @@ impl Materials {
                 uploaded.entry((index, content)).or_insert_with(|| {
                     let is_color = content == Content::Color;
                     let whole = self.mipmaps.upload(device, queue, image, is_color);
-                    let squeezer = self
-                        .squeezer
-                        .get_or_init(|| Squeezer::new(device))
-                        .as_ref()
-                        .filter(|_| !pixelated.contains(&index));
-                    let squeezed =
-                        squeezer.and_then(|it| it.squeeze(device, queue, &whole, content));
+                    let squeezed = if pixelated.contains(&index) {
+                        None
+                    } else {
+                        let squeezer = self.squeezer.get_or_init(|| Squeezer::new(device));
+                        squeezer.squeeze(device, queue, &whole, content)
+                    };
                     squeezed.unwrap_or(whole).create_view(&Default::default())
                 });
             }
