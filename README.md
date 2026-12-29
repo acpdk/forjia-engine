@@ -61,6 +61,9 @@ chooses them once for everybody. With 720 ticks, pictures move evenly on screens
 and the `longest`. A game that feels smooth has them all near the middle one:
 
 - `pictures.between_ms`: from one picture to the next. `per_second` is how many there were.
+- `pictures.change_ms`: how much longer or shorter each picture stayed than the one before it. `uneven` counts
+  those of more than 4 ms, or of half a picture on a screen of more than 120. Players feel a game as slow as its
+  longest pictures when this is high, though none is late.
 - `pictures.late`: stutters, which are pictures that came 1.5 times later than they should after the one
   before: more than 25 ms at 60 per second. `worst` has
   the tick of the longest 5: use `capture` there to see what was in the picture.
