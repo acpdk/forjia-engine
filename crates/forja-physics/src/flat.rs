@@ -18,6 +18,8 @@ use rapier2d::{parry, prelude as rapier};
 
 pub(crate) use engine::Engine;
 
+fn friction(_: &mut rapier::IntegrationParameters) {}
+
 fn vector(from: Vec3) -> Vector {
     Vector::new(from.x, from.y)
 }
