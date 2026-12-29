@@ -285,6 +285,32 @@ fn a_jar_under_an_anvil_does_not_explode() {
 }
 
 #[test]
+fn a_heap_of_pieces_sleeps_although_some_tremble() {
+    let things = (0..16_u8).map(|n| {
+        let (column, row) = (f32::from(n % 4), f32::from(n / 4));
+        // Not all at the same height, so that they fall one on another in many ways.
+        let place = [column * 2.2, 3.0 + f32::from(n * 7 % 5) * 0.1, row * 2.2];
+        let thing = Entity { size: [2.0; 3], ..cube(&format!("thing{n:02}"), place, dynamic()) };
+        let breaks = Some(Breaks { pieces: 20, ..Breaks::default() });
+        Entity { breaks, ..thing }
+    });
+    let rule = |world: &mut World<()>| {
+        if world.tick() == 1 {
+            for id in world.bodies.keys().cloned().collect::<Vec<_>>() {
+                world.break_apart(&id, None);
+            }
+        }
+    };
+    let scene = scene(Space::Full, things.chain([floor()]).collect());
+    at_the_end(&scene, 10 * SECOND, rule, |world| {
+        let awake = |it: &&&Body| it.velocity != Vec3::ZERO || it.spin != Vec3::ZERO;
+        let found = pieces(world);
+        assert!(found.len() > 300, "{}", found.len());
+        assert_eq!(found.iter().filter(awake).count(), 0);
+    });
+}
+
+#[test]
 fn what_rests_does_not_break_by_its_own_weight() {
     let vase = breakable(cube("vase", [0.0, 0.5, 0.0], dynamic()), Some(0.2));
     let scene = scene(Space::Full, vec![floor(), vase]);

@@ -8,6 +8,7 @@ use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
 use glam::{Quat, Vec3};
 
+use super::calm::{Ballot, Calm};
 use super::rapier::{
     ActiveCollisionTypes, ActiveEvents, ActiveHooks, CoefficientCombineRule, Collider,
     ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, ContactModificationContext,
@@ -68,6 +69,7 @@ struct Member {
     told: Place,
     /// Whether it was fixed or asleep when the game was told, and the rules did not change it since.
     rests: bool,
+    calm: Calm,
 }
 
 impl Engine {
@@ -551,6 +553,7 @@ impl Engine {
             walked: *solid.velocity,
             told: Place::of(solid),
             rests: false,
+            calm: Calm::at(*solid.position, *solid.rotation),
         };
         self.members.insert(solid.id.to_string(), member);
     }
@@ -579,6 +582,7 @@ impl Engine {
                 *is_awake = true;
             }
         }
+        let mut ballot = Ballot::default();
         let mut members = InOrder::of(&mut self.members);
         for solid in solids {
             let Some(member) = members.find(solid.id) else { continue };
@@ -590,7 +594,13 @@ impl Engine {
             tell(solid, body, member);
             member.told = Place::of(solid);
             member.rests = body.is_fixed() || body.is_sleeping();
+            if !member.rests {
+                let (place, reach) =
+                    ((*solid.position, *solid.rotation), solid.size.length() / 2.0);
+                ballot.ask(&mut self.world, member.body, &mut member.calm, place, reach);
+            }
         }
+        ballot.count(&mut self.world.bodies);
     }
 }
 
