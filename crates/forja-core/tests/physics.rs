@@ -12,7 +12,9 @@ mod tiles;
 
 use std::collections::BTreeSet;
 
-use forja_core::{Body, Game, Input, Quat, Ray, Replay, Status, Vec3, World, first_divergence};
+use forja_core::{
+    Body, Game, Input, Quat, Ray, Replay, Simulation, Status, Vec3, World, first_divergence,
+};
 use forja_schema::{
     Camera, Diagnostic, Entity, EntityPhysics, InputLog, MAX_DENSITY, MAX_DYNAMIC_SIZE,
     MAX_GRAVITY, MAX_SOLID_SIZE, Motion, Projection, Scene, ScenePhysics, Shape, Space,
@@ -552,6 +554,55 @@ fn pile(space: Space) -> Scene {
         Entity { shape, rotation: [0.0, 0.0, column * 11.0], ..item }
     });
     scene(space, std::iter::once(floor()).chain(items).collect())
+}
+
+#[test]
+fn things_disappear_or_stop_moving_in_the_first_tick() {
+    fn remove(world: &mut World<()>, ids: &[&str]) {
+        ids.iter().for_each(|id| drop(world.bodies.remove(*id)));
+    }
+    let rules: [Rule; 4] = [
+        |world| remove(world, &["box_0"]),
+        |world| remove(world, &["box_3"]),
+        |world| remove(world, &["box_0", "box_2", "floor"]),
+        |world| {
+            let stopped = world.bodies.get_mut("box_0").unwrap();
+            stopped.physics = Some(fixed());
+        },
+    ];
+    for (space, rule) in SPACES.into_iter().flat_map(|space| rules.map(|rule| (space, rule))) {
+        let boxes = (0..4_u8).map(|index| {
+            cube(&format!("box_{index}"), [f32::from(index) * 3.0, 0.5, 0.0], dynamic())
+        });
+        let scene = scene(space, std::iter::once(floor()).chain(boxes).collect());
+        assert_eq!(first_divergence(&OneRule(rule), &scene, &idle(60)).unwrap(), None);
+
+        // The first tick after a saved game is the first one for the physics too.
+        let mut start = String::new();
+        play(&scene, 30, nothing, |world| start = world.save().unwrap());
+        let (game, inputs) = (OneRule(rule), idle(60));
+        let resumed = Simulation::resume(&game, &scene, &start).unwrap();
+        let mut replay = Replay::of(resumed, &inputs);
+        replay.run_until(u64::MAX);
+        assert_eq!(replay.world().tick(), 90, "{space:?}");
+    }
+}
+
+#[test]
+fn what_already_touched_does_not_begin_when_something_else_disappears_in_the_first_tick() {
+    let rule = |world: &mut World<()>| {
+        let removed = world.bodies.remove("a").is_some();
+        assert_eq!(removed, world.tick() == 0);
+    };
+    for space in SPACES {
+        let at = |id: &str, x: f32| cube(id, [x, 0.5, 0.0], dynamic());
+        let scene = scene(space, vec![floor(), at("a", -5.0), at("b", 0.0), at("c", 5.0)]);
+        play(&scene, 60, rule, |world| {
+            let began = world.began_touching();
+            assert!(world.tick() == 0 || began.is_empty(), "{space:?}: {began:?}");
+            assert_eq!(world.touching("b"), ["floor"], "{space:?} after {}", world.tick());
+        });
+    }
 }
 
 /// Changes only when the physics or Rapier change. Equal in development and final builds.

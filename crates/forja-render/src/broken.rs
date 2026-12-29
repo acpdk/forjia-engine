@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use forja_assets::{Material, Mesh, Vertex};
-use forja_pieces::Cut;
+use forja_pieces::{Cell, Cut};
 use glam::{Mat4, Quat, Vec3};
 
 use crate::frame::PlacedPiece;
@@ -124,10 +124,9 @@ fn key_of(cut: &Cut) -> u64 {
 fn mesh_of(cut: &Cut) -> (Mesh, Vec<Vec3>) {
     let mut mesh = Mesh { material: Material::default(), ..Mesh::default() };
     let mut middles = Vec::new();
-    for (bone, cell) in (0..).zip(cut.cells()) {
-        let cell = cell.unwrap_or_default();
-        middles.push(cell.middle().unwrap_or_default());
-        for face in &cell.faces {
+    for (bone, cell) in (0..).zip(cut.shared_cells().iter()) {
+        middles.push(cell.as_ref().and_then(Cell::middle).unwrap_or_default());
+        for face in cell.iter().flat_map(|cell| &cell.faces) {
             for position in face.triangles().flatten() {
                 mesh.indices.push(u32::try_from(mesh.vertices.len()).unwrap_or(u32::MAX));
                 mesh.vertices.push(Vertex {

@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 forja-schema.workspace = true
+forja-work.workspace = true
 glam.workspace = true
 rand_core.workspace = true
 rand_pcg.workspace = true
