@@ -37,9 +37,19 @@ fn main() {
     let name = options.first().map_or("share", |it| it);
     let number = |at: usize, or: u64| options.get(at).and_then(|it| it.parse().ok()).unwrap_or(or);
     let (seconds, seed) = (number(1, 60), number(2, 1));
-    let train = Target::new(name, false);
     // Places, skies and materials that the search never sees.
-    let unseen = Target::new(name, true);
+    let [train, unseen] = [false, true].map(|is_unseen| {
+        let names = match name {
+            "share" | "sky" => return Target::new(name, is_unseen),
+            "reflect" => vec!["roughness", "to_eye", "around_of_sky"],
+            _ => vec!["contact", "matt"],
+        };
+        let folder = std::env::var("PICTURES").unwrap();
+        Target::from_pictures(
+            &format!("{folder}/{name}.{}", ["train", "unseen"][usize::from(is_unseen)]),
+            names,
+        )
+    });
     for (label, values) in train.known().into_iter().zip(unseen.known()) {
         println!(
             "known {:28} seen {} | unseen {}",

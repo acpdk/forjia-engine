@@ -46,6 +46,8 @@ pub(crate) struct Target {
     pub(crate) inputs: Vec<Vec<f32>>,
     cases: Vec<Case>,
     is_sky: bool,
+    /// What `mistakes` multiplies the change of a mistake by.
+    flicker: f32,
 }
 
 /// A material or a sky, in which every place is judged.
@@ -56,6 +58,8 @@ struct Case {
     /// Levels for each unit of light, where the right light is.
     slope: Vec<f32>,
     share: Vec<f32>,
+    /// From pictures: the light that is there anyway, and what each output multiplies.
+    parts: Option<[Vec<f32>; 3]>,
 }
 
 impl Target {
@@ -126,9 +130,42 @@ impl Target {
                 255.0 * if *it <= 0.0031 { 12.92 } else { 1.055 / 2.4 * it.powf(1.0 / 2.4 - 1.0) }
             });
             let share = found.iter().map(|it| it.1.iter().flatten().sum());
-            Case { is: *is, slope: slope.collect(), share: share.collect(), right }
+            Case { is: *is, slope: slope.collect(), share: share.collect(), right, parts: None }
         });
-        Self { names, inputs, cases: cases.collect(), is_sky }
+        Self { names, inputs, cases: cases.collect(), is_sky, flicker: FLICKER }
+    }
+
+    /// From the pixels of pictures that the judge has seen: a file with how many inputs and pixels there
+    /// are, and then the column of each number: the inputs, the light that is there anyway, what the first
+    /// and the second output multiply, and the right light. The second half is beside the first one.
+    pub(crate) fn from_pictures(path: &str, names: Vec<&'static str>) -> Self {
+        let bytes = std::fs::read(path).unwrap();
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let (inputs, count) = (word(0), word(4));
+        let numbers: Vec<f32> =
+            bytes[8..].as_chunks::<4>().0.iter().map(|it| f32::from_le_bytes(*it)).collect();
+        let column = |at: usize| numbers[at * count..(at + 1) * count].to_vec();
+        let cases = (0..3).map(|color| {
+            let [base, first, second, right] = [0, 3, 6, 9].map(|it| column(inputs + it + color));
+            let slope =
+                right.iter().map(|it| 255.0 * 1.055 / 2.4 * it.max(0.02).powf(1.0 / 2.4 - 1.0));
+            let slope = slope.collect();
+            Case {
+                is: [0.0; 3],
+                slope,
+                share: Vec::new(),
+                right,
+                parts: Some([base, first, second]),
+            }
+        });
+        // The noise of the right light changes from one pixel to the next one too.
+        Self {
+            names,
+            inputs: (0..inputs).map(column).collect(),
+            cases: cases.collect(),
+            is_sky: false,
+            flicker: 0.5,
+        }
     }
 
     /// The mistakes of every place in levels, and then how much they change after a turn.
@@ -141,7 +178,9 @@ impl Target {
             for at in 0..count {
                 let (a, b) = (says[0][at], says[1][at]);
                 let [x, y, z] = case.is;
-                let light = if self.is_sky {
+                let light = if let Some([base, first, second]) = &case.parts {
+                    (base[at] + a * first[at] + b * second[at]).min(1.0)
+                } else if self.is_sky {
                     let (a, b) = (a.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
                     let above = y + (z - y) * b;
                     (x + (above - x) * a) * case.share[at]
@@ -151,7 +190,7 @@ impl Target {
                 all.push((light - case.right[at]) * case.slope[at]);
             }
             for at in 0..half {
-                all.push((all[start + at] - all[start + half + at]) * FLICKER);
+                all.push((all[start + at] - all[start + half + at]) * self.flicker);
             }
         }
         all
@@ -168,8 +207,10 @@ impl Target {
         }
         let cases = self.cases.len() as f32;
         let (mean, flicker) = ((mean / cases).sqrt(), (flicker / cases).sqrt());
-        let whole = mean + flicker + LARGEST * largest;
-        Score { whole, mean, largest, flicker: flicker / FLICKER }
+        // The largest mistake in a picture is noise of the right light.
+        let whole =
+            mean + flicker + if self.cases[0].parts.is_some() { 0.0 } else { LARGEST * largest };
+        Score { whole, mean, largest, flicker: flicker / self.flicker }
     }
 
     /// Tunes the numbers of a formula, as Levenberg and Marquardt do.
@@ -237,6 +278,19 @@ impl Target {
             }
             out
         };
+        if self.cases[0].parts.is_some() {
+            let [nothing, all] = [0.0, 1.0].map(|it| each(&|_| [it, 0.0]));
+            return if self.names[0] == "contact" {
+                vec![("engine", all), ("no shade", nothing)]
+            } else {
+                let engine = |it: &[f32]| [it[0], 0.0];
+                vec![
+                    ("engine, about", each(&engine)),
+                    ("only the sky", nothing),
+                    ("only around", all),
+                ]
+            };
+        }
         if self.is_sky {
             let engine = |it: &[f32]| {
                 let (width, up) = (it[0], it[2]);

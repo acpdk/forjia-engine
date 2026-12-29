@@ -111,7 +111,8 @@ fn arriving_from(first: i32, place: vec3f, normal: vec3f) -> vec4f {
 }
 
 // What a surface reflects of the sky where no room says it: all of it in the open, and less where
-// things leave less light from there. A rough one reflects the light of the things too.
+// things leave less light from there. A rough one reflects the light of the things too, and more of it
+// where they are brighter than the sky that they hide: a search found how much (`docs/formulas.md`).
 fn mirrored_sky(place: vec3f, toward: vec3f, roughness: f32) -> vec3f {
     let has_sky = view.ambient.w > 0;
     let sky = select(view.ambient.rgb, sky_from(toward, roughness), has_sky);
@@ -119,6 +120,7 @@ fn mirrored_sky(place: vec3f, toward: vec3f, roughness: f32) -> vec3f {
     let around = arriving(place, toward);
     let open = select(view.ambient.rgb, sky_from(toward, 1), has_sky);
     let bright = vec3f(0.2126, 0.7152, 0.0722);
-    let seen = min(dot(around.rgb, bright) / max(dot(open, bright), 0.0001), 1);
-    return mix(sky, mix(sky * seen, around.rgb, roughness), around.a);
+    let ratio = dot(around.rgb, bright) / max(dot(open, bright), 0.0001);
+    let of_things = min(roughness * ratio, 0.9246);
+    return mix(sky, mix(sky * min(ratio, 1), around.rgb, of_things), around.a);
 }

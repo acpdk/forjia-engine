@@ -271,7 +271,11 @@ fn contact_at(pixel: vec4f) -> f32 {
         let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
         sum += vec2f(shade.r, 1) * weight;
     }
-    return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+    let shade = select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+    if !has_around() { return shade; }
+    // The light that bounces already is less in a corner, so less is left to take. A search found it:
+    // `docs/formulas.md`.
+    return min((2.3523 - 1.3963 * shade) * shade + 0.044, 1);
 }
 
 // The light that arrives from all sides at places spread through each room, as in `bounce.wgsl`.
