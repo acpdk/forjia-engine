@@ -13,6 +13,7 @@ use crate::bank::Cue;
 use crate::limiter::{Limiter, LowestGain};
 use crate::loops::{Loops, PlacedLoop};
 use crate::place::{Placement, place};
+use crate::rooms::{RoomBox, Rooms};
 
 /// The mix is stereo: each frame is a left sample and a right one.
 pub const CHANNELS: usize = 2;
@@ -26,6 +27,8 @@ const KIRA_CAPACITY: usize = 2 * MAX_VOICES;
 pub struct Mixer {
     effects: TrackHandle,
     pub(crate) loops: Loops,
+    /// Nothing in a game without echoes, which sounds as if there were no such thing.
+    rooms: Option<Rooms>,
     cues: BTreeMap<String, Cue>,
     played: BTreeMap<String, u64>,
     dropped: u64,
@@ -88,10 +91,15 @@ impl Mixer {
             Err(never) => match never {},
         };
         let music_track = TrackBuilder::new().sound_capacity(1).volume(decibels(volumes.music));
-        let effects_track = TrackBuilder::new()
+        let mut effects_track = TrackBuilder::new()
             .sound_capacity(KIRA_CAPACITY)
             .sub_track_capacity(1)
             .volume(decibels(volumes.effects));
+        let rooms = (!bank.echoes.is_empty()).then(|| {
+            let (echo, rooms) = Rooms::new(bank.echoes);
+            effects_track.add_built_effect(Box::new(echo));
+            rooms
+        });
         let tracks = (manager.add_sub_track(music_track), manager.add_sub_track(effects_track));
         let (Ok(mut music), Ok(mut effects)) = tracks else {
             unreachable!("the capacity is enough for both tracks")
@@ -105,6 +113,7 @@ impl Mixer {
         let mixer = Self {
             effects,
             loops,
+            rooms,
             cues: bank.cues,
             played,
             dropped,
@@ -145,6 +154,24 @@ impl Mixer {
         seconds: f32,
     ) {
         self.loops.set(&PlacedLoop::all(loops, position_of), camera, seconds);
+    }
+
+    /// Lets the events and the loops sound as in the smallest of `rooms` around the player that has an
+    /// echo. Call it after each tick.
+    pub fn hear_rooms<'a>(
+        &mut self,
+        rooms: impl IntoIterator<Item = RoomBox<'a>>,
+        camera: &Camera,
+    ) {
+        if let Some(own) = &mut self.rooms {
+            own.hear(rooms, camera);
+        }
+    }
+
+    /// For how many ticks the echo of each room has been heard.
+    pub fn echoes_heard(&self) -> &BTreeMap<String, u64> {
+        static NONE: BTreeMap<String, u64> = BTreeMap::new();
+        self.rooms.as_ref().map_or(&NONE, |rooms| &rooms.heard)
     }
 
     /// For how many ticks each loop has been heard.
