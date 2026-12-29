@@ -1,0 +1,19 @@
+[package]
+name = "forja-station"
+description = "The program that mixes on the sound thread of a browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+doc = false
+
+[dependencies]
+forja-audio.workspace = true
+wasm-bindgen.workspace = true

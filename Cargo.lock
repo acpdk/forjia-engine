@@ -431,6 +431,9 @@ dependencies = [
  "forja-files",
  "forja-schema",
  "kira",
+ "postcard",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -535,6 +538,14 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+]
+
+[[package]]
+name = "forja-station"
+version = "0.1.0"
+dependencies = [
+ "forja-audio",
+ "wasm-bindgen",
 ]
 
 [[package]]

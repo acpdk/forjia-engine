@@ -279,7 +279,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   the sky does not enter a house. It works in any level, open or closed, and needs no `room`; where there
   is one, the room counts. Models with bones receive this light but do not change it. It is for
   computers with a capable graphics card, and has not been measured on one yet: `measure` says what
-  it takes. When something that it reaches moves, all of it is computed again.
+  it takes. When something changes, the light goes to the new one little by little, in about a third of
+  a second at any rate of pictures, so that no picture waits for all of it.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
@@ -795,6 +796,9 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   answers with its loudest peak and with the sounds that never played.
 - `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
   sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
+  In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
+  Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
+  takes to be heard, and `late_mixes` is `null` in those that do not count cuts.
 - When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
 
 The sounds of the example were made by a program for this repository and have its license.
@@ -872,6 +876,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
+| `crates/forja-station` | The mix as a program of its own, for the thread of a browser that feeds the speakers |
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |
 | `crates/forja-cli` | The commands above, for any game |
 | `android` | What a package for Android adds to a game |
