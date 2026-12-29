@@ -105,6 +105,14 @@ enum Command {
         #[arg(long, requires = "tick", default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10_000))]
         pictures: u32,
     },
+    /// Experiment: what each picture of a play takes at several resolutions
+    #[cfg(not(target_arch = "wasm32"))]
+    #[command(hide = true)]
+    Trace(crate::rehearse::TraceOptions),
+    /// Experiment: compare ways to choose the resolution with those pictures
+    #[cfg(not(target_arch = "wasm32"))]
+    #[command(hide = true)]
+    Contest(crate::contest::ContestOptions),
     /// Play an input log and save what the player hears, without speakers
     Listen {
         #[command(flatten)]
@@ -188,6 +196,10 @@ impl Cli {
                     None => measure_play(game, &files, size),
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Trace(options) => crate::rehearse::trace(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Contest(options) => crate::contest::contest(&options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Listen { files, sounds, out } => listen(game, &files, &sounds, &out),
             Command::Play(options) => live(game, &options).await,
