@@ -29,8 +29,9 @@ TEST_KEY = ROOT / "target/android-test.keystore"
 TEST_PASSWORD = "android"
 
 
-def build_library(game, target):
-    """The program as a library: SDL's activity loads it and calls its `main`."""
+def build(game, target, is_library=True):
+    """The program as a library, because SDL's activity loads it and calls its `main`; or as it is, for a
+    console."""
     ndk = Path(os.environ["ANDROID_NDK_HOME"])
     tools = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin"
     name = target.replace("-", "_")
@@ -43,7 +44,8 @@ def build_library(game, target):
         f"CMAKE_TOOLCHAIN_FILE_{name}": str(ndk / "build/cmake/android.toolchain.cmake"),
     }
     # SDL has some C++, whose library Android does not provide. Some devices have pages of 16 KB.
-    link = ["-shared", "-lc++_static", "-lc++abi", "-Wl,--no-undefined,-z,max-page-size=16384"]
+    link = [*["-shared"] * is_library, "-lc++_static", "-lc++abi",
+            "-Wl,--no-undefined,-z,max-page-size=16384"]
     return built_program(game, target, link, environment)
 
 
@@ -99,7 +101,7 @@ def main():
     parser.add_argument("--debug", action="store_true", help="let adb read the files of the game")
     parser.add_argument("arguments", nargs="+", help="command line of the game")
     options = parser.parse_args()
-    library = build_library(options.game, options.target)
+    library = build(options.game, options.target)
     with tempfile.TemporaryDirectory() as folder:
         package(options, library, Path(folder))
     print(options.out)

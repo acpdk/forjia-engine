@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import check_crates
+import check_pictures
 import check_repository as repository
 
 NOW = datetime(2026, 1, 31, tzinfo=timezone.utc)
@@ -15,6 +16,25 @@ TABLE = "# T\n\n| Guarantee | Tests |\n|---|---|\n"
 def release(version, days, yanked=False):
     day = NOW - timedelta(days=days)
     return {"vers": version, "yanked": yanked, "pubtime": day.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+class Pictures(unittest.TestCase):
+    def test_a_few_other_pixels_are_the_same_picture_and_a_row_is_not(self):
+        grey = [[(100, 100, 100)] * 64 for _ in range(64)]
+        self.assertEqual(check_pictures.difference(grey, grey), (0, 0))
+        dots = [list(row) for row in grey]
+        dots[5][7] = (200, 100, 100)
+        share, square = check_pictures.difference(grey, dots)
+        self.assertLess(share, check_pictures.MOST_DIFFERENT)
+        self.assertLess(square, check_pictures.SQUARE_TOLERANCE)
+        dots[9] = [(100, 0, 100)] * 64
+        self.assertGreater(check_pictures.difference(grey, dots)[0], check_pictures.MOST_DIFFERENT)
+
+    def test_a_soft_change_of_a_part_and_another_size_are_other_pictures(self):
+        grey = [[(100, 100, 100)] * 64 for _ in range(64)]
+        lighter = [[(111, 111, 111)] * 16 + [(100, 100, 100)] * 48 for _ in range(64)]
+        self.assertGreater(check_pictures.difference(grey, lighter)[1], check_pictures.SQUARE_TOLERANCE)
+        self.assertEqual(check_pictures.difference(grey, grey[:32]), (1, 255))
 
 
 class Repository(unittest.TestCase):

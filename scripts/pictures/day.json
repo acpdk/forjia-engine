@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "seed": 1,
+  "background": [0.42, 0.6, 0.85],
+  "camera": {"position": [2.5, 2.2, 7], "target": [0, 1, 0], "projection": {"kind": "perspective", "fov_degrees": 50}},
+  "sun": {"direction": [0.55, 0.6, 0.5], "color": [3, 2.7, 2.2], "ambient": [0.45, 0.55, 0.7], "shadows": true},
+  "sky": {"top": [0.16, 0.36, 0.85], "horizon": [0.62, 0.74, 0.9], "ground": [0.3, 0.27, 0.23]},
+  "fog": {"visibility": 90},
+  "wind": {"direction": [1, 0, -0.4], "speed": 3},
+  "look": {"exposure": 0.8, "glow": 0.05, "steady": true, "contact_shade": true, "mirrors": true},
+  "models": {"bricks": "bricks.glb", "metal": "metal.glb"},
+  "entities": [
+    {"id": "floor", "position": [0, -0.5, -8], "size": [24, 1, 24], "color": [0.35, 0.33, 0.3]},
+    {"id": "tower", "position": [-2.6, 1.5, -1.5], "size": [3, 3, 3], "rotation": [0, 20, 0], "color": [1, 1, 1],
+     "model": "bricks"},
+    {"id": "step", "position": [-0.6, 0.3, 0.8], "size": [0.6, 0.6, 0.6], "rotation": [0, 50, 0], "color": [1, 1, 1],
+     "model": "bricks"},
+    {"id": "globe", "position": [0.4, 0.6, 1.9], "size": [1.2, 1.2, 1.2], "color": [1, 1, 1], "model": "metal"},
+    {"id": "pond", "position": [2.6, 0, 1.5], "size": [3, 0.4, 4], "color": [0.05, 0.2, 0.2],
+     "water": {"waves": 0.02, "clarity": 1.5, "foam": 0.3}},
+    {"id": "pole", "position": [1.4, 1.5, -1], "size": [0.08, 3, 0.08], "color": [0.7, 0.7, 0.7], "shape": "capsule"},
+    {"id": "flag", "position": [2.2, 2.4, -1], "size": [1.5, 1, 0.01], "color": [0.7, 0.05, 0.05],
+     "cloth": {"held": "left", "shine": 0.4}},
+    {"id": "animal", "position": [3.4, 1.1, -1.2], "size": [1, 0.8, 1], "color": [0.3, 0.15, 0.06],
+     "hair": {"length": 0.12, "cover": "all", "strands": 6000, "stiffness": 0.8, "tip_color": [0.6, 0.4, 0.2]}}
+  ]
+}
