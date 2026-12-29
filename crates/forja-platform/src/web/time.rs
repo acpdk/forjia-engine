@@ -9,6 +9,11 @@ impl Instant {
     pub fn now() -> Self {
         let clock = web_sys::window().and_then(|it| it.performance());
         let milliseconds = clock.map_or(0.0, |it| it.now());
+        Self::at(milliseconds)
+    }
+
+    /// The moment that the page tells as these `milliseconds`.
+    pub(crate) fn at(milliseconds: f64) -> Self {
         Self(Duration::try_from_secs_f64(milliseconds / 1_000.0).unwrap_or_default())
     }
 
