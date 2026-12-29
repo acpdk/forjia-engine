@@ -16,6 +16,8 @@ struct Steps {
     far: f32,
     // 1 when everything is where it was in the last picture, and as lit.
     is_same: f32,
+    // Counts the pictures, for what is decided by chance.
+    picture: f32,
 }
 @group(0) @binding(0) var light: texture_2d<f32>;
 @group(0) @binding(1) var depths: texture_depth_2d;
@@ -26,6 +28,8 @@ struct Steps {
 // As `moved.wgsl` writes it, or one empty pixel.
 @group(0) @binding(6) var moves: texture_2d<f32>;
 @group(0) @binding(7) var last_moves: texture_2d<f32>;
+// How many pictures count in the last result, as a part of `MOST`.
+@group(0) @binding(8) var last_counts: texture_2d<f32>;
 
 // Pictures that count in the result: with more, what changes takes longer to be seen.
 const MOST = 16.0;
@@ -89,10 +93,10 @@ fn last_at(at: vec2f) -> vec4f {
             let across = vec4f(before.x, first.x, second.x, after.x);
             let down = vec4f(before.y, first.y, second.y, after.y);
             let place = clamp(vec2i(start) + vec2i(x, y) - 1, vec2i(0), last_pixel);
-            sum += vec4f(tame(textureLoad(last, place, 0).rgb), 1) * (across[x] * down[y]);
+            sum += vec4f(tame(from_few_bits(textureLoad(last, place, 0).rgb)), 1) * (across[x] * down[y]);
         }
     }
-    let count = textureSampleLevel(last, smoothly, at, 0).a;
+    let count = textureSampleLevel(last_counts, smoothly, at, 0).r * MOST;
     return vec4f(max(sum.rgb / sum.a, vec3f(0)), count);
 }
 
@@ -122,8 +126,26 @@ fn was_crossed(at: vec2f) -> bool {
     return found > 0;
 }
 
+struct Joined {
+    @location(0) light: vec4f,
+    @location(1) count: vec4f,
+}
+
+// What is kept, in few bits. Each colour of each pixel has its own chance in each picture.
+fn joined(light: vec3f, count: f32, pixel: vec2f) -> Joined {
+    let ways = vec2f(0.06711056, 0.00583715);
+    let at = floor(pixel);
+    var chance: vec4f;
+    for (var index = 0; index < 4; index++) {
+        let place = at + vec2f(47, 17) * f32(index);
+        chance[index] = fract(52.9829189 * fract(dot(place, ways)) + steps.picture * 0.6180340 + f32(index) * 0.7548777);
+    }
+    let counts = floor(count / MOST * 255 + chance.w) / 255;
+    return Joined(vec4f(to_few_bits(light, chance.xyz), 1), vec4f(counts, 0, 0, 0));
+}
+
 @fragment
-fn fragment(in: Corner) -> @location(0) vec4f {
+fn fragment(in: Corner) -> Joined {
     let size = vec2i(textureDimensions(light));
     let larger = vec2f(textureDimensions(last)) / vec2f(size);
     let place = in.at * vec2f(size) + steps.shift;
@@ -179,7 +201,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
         away = step.z;
     }
     if steps.has_last == 0 || before.w <= 0 || !was_seen(at, away) {
-        return vec4f(untame(wide.rgb / wide.a), max(nearest, LEAST));
+        return joined(untame(wide.rgb / wide.a), max(nearest, LEAST), in.clip.xy);
     }
     let is_free = step.a == 0 && was_crossed(at);
     var known = last_at(at);
@@ -194,5 +216,5 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     // Each step from one picture to the next blurs a little what moves.
     let count = min(known.a + nearest, mix(MOST, MOST_MOVED, saturate(moved * 4)));
     let fresh = near.rgb / max(near.a, 0.0001);
-    return vec4f(untame(mix(color, fresh, nearest / count)), count);
+    return joined(untame(mix(color, fresh, nearest / count)), count, in.clip.xy);
 }

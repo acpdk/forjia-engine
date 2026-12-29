@@ -30,6 +30,9 @@ pub(crate) struct Finish {
 /// The last steps of a picture that is drawn small and then enlarged.
 struct Small {
     finish: wgpu::RenderPipeline,
+    /// The first steps of one that `steady.wgsl` keeps.
+    first_kept: wgpu::RenderPipeline,
+    finish_kept: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
     enlarge: wgpu::RenderPipeline,
     sharpen: wgpu::RenderPipeline,
@@ -52,6 +55,8 @@ impl Small {
         };
         Self {
             finish: pipeline(&shader, "finish", LIGHT, &[]),
+            first_kept: pipeline(&shader, "shrink", LIGHT, &[("IS_FIRST", 1.0), ("IS_KEPT", 1.0)]),
+            finish_kept: pipeline(&shader, "finish", LIGHT, &[("IS_KEPT", 1.0)]),
             edges: pipeline(&edges, "fragment", LIGHT, &[]),
             enlarge: pipeline(&enlarge, "enlarge", LIGHT, &[]),
             sharpen: pipeline(&enlarge, "sharpen", COLOR, &[]),
@@ -61,10 +66,10 @@ impl Small {
 }
 
 fn with_bands(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
-    let bands = include_str!("bands.wgsl");
+    let (few_bits, bands) = (include_str!("few_bits.wgsl"), include_str!("bands.wgsl"));
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(format!("{bands}{source}").into()),
+        source: wgpu::ShaderSource::Wgsl(format!("{few_bits}{bands}{source}").into()),
     })
 }
 
@@ -148,7 +153,7 @@ impl Finish {
     ) {
         let full = (picture.width(), picture.height());
         let spread = look.filter(|look| look.glow > 0.0);
-        let spread = spread.and_then(|_| self.spread(device, encoder, light, size));
+        let spread = spread.and_then(|_| self.spread(device, encoder, (light, is_steady), size));
         // A picture that is enlarged hides them after that.
         let hides_bands = if keeps_pixels || size != full || is_steady { 0.0 } else { 1.0 };
         let numbers = look.map_or([[0.0; 4]; 3], |look| {
@@ -174,7 +179,7 @@ impl Finish {
         if is_steady {
             let steps = small_steps();
             let soft = create_step(device, LIGHT, full);
-            fill(device, encoder, &steps.finish, &entries, (&soft, 0.0));
+            fill(device, encoder, &steps.finish_kept, &entries, (&soft, 0.0));
             let source = [(0, wgpu::BindingResource::TextureView(&soft))];
             return fill(device, encoder, &steps.sharpen_light, &source, (&target, 0.0));
         }
@@ -209,7 +214,7 @@ impl Finish {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        light: &wgpu::TextureView,
+        (light, is_kept): (&wgpu::TextureView, bool),
         (mut width, mut height): (u32, u32),
     ) -> Option<wgpu::TextureView> {
         let mut steps: Vec<wgpu::TextureView> = Vec::new();
@@ -219,7 +224,11 @@ impl Finish {
             }
             (width, height) = (width / 2, height / 2);
             let half = create_step(device, LIGHT, (width, height));
-            let pipeline = if steps.is_empty() { &self.first } else { &self.shrink };
+            let pipeline = match steps.is_empty() {
+                true if is_kept => &self.small.get_or_init(|| Small::new(device)).first_kept,
+                true => &self.first,
+                false => &self.shrink,
+            };
             let source = self.source(steps.last().unwrap_or(light));
             fill(device, encoder, pipeline, &source, (&half, 0.0));
             steps.push(half);
@@ -249,6 +258,17 @@ pub(crate) fn fill(
     entries: &[(u32, wgpu::BindingResource<'_>)],
     (target, share): (&wgpu::TextureView, f64),
 ) {
+    fill_all(device, encoder, pipeline, entries, (&[target], share));
+}
+
+/// The same with as many targets as the shader writes.
+pub(crate) fn fill_all(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::RenderPipeline,
+    entries: &[(u32, wgpu::BindingResource<'_>)],
+    (targets, share): (&[&wgpu::TextureView], f64),
+) {
     let entries: Vec<_> = entries
         .iter()
         .map(|(binding, resource)| wgpu::BindGroupEntry {
@@ -263,14 +283,14 @@ pub(crate) fn fill(
     });
     let load =
         if share > 0.0 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) };
+    let attachment = |view| {
+        let ops = wgpu::Operations { load, store: wgpu::StoreOp::Store };
+        Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops })
+    };
+    let attachments: Vec<_> = targets.iter().map(|view| attachment(*view)).collect();
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("finish"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-        })],
+        color_attachments: &attachments,
         ..Default::default()
     });
     pass.set_pipeline(pipeline);

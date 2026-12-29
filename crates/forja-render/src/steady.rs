@@ -4,13 +4,17 @@ use forja_schema::{Camera, FAR_METRES, NEAR_METRES, Projection};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
-use crate::finish::{create_step, fill};
+use crate::finish::{create_step, fill_all};
 use crate::frame::to_bytes;
-use crate::painter::{DEPTH, LIGHT, MOVES};
+use crate::painter::{DEPTH, MOVES};
 use crate::past::Past;
 
 /// Pictures that one alone joins. They are of the same moment, each moved to another place.
 pub(crate) const PICTURES: u32 = 16;
+
+/// What is kept of them, as `few_bits.wgsl` writes it, and how many count in each pixel.
+const KEPT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
+const COUNTS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// Joins pictures that follow each other, so that edges are smooth and do not shake.
 pub(crate) struct Steady {
@@ -34,6 +38,8 @@ struct Last {
 struct Kept {
     /// All the pictures joined.
     light: wgpu::TextureView,
+    /// How many pictures count in each pixel.
+    counts: wgpu::TextureView,
     size: (u32, u32),
     depth: wgpu::TextureView,
     moves: wgpu::TextureView,
@@ -108,7 +114,8 @@ impl Steady {
         let kept = last.kept.take().filter(|kept| kept.size == size);
         let has_last = kept.is_some();
         let kept = kept.unwrap_or_else(|| Kept {
-            light: create_step(device, LIGHT, size),
+            light: create_step(device, KEPT, size),
+            counts: create_step(device, COUNTS, size),
             size,
             depth: create_step(device, DEPTH, (1, 1)),
             moves: self.still.clone(),
@@ -120,13 +127,16 @@ impl Steady {
         let mut numbers = to_last.as_mat4().to_cols_array().to_vec();
         numbers.extend(shift);
         numbers.extend([is(has_last), is(is_deep), NEAR_METRES, FAR_METRES]);
-        numbers.extend([is(fresh.is_same), 0.0]);
+        // The chances repeat after so many pictures.
+        let picture = u16::try_from(last.count % 1024).unwrap_or(0);
+        numbers.extend([is(fresh.is_same), f32::from(picture)]);
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("steady"),
             contents: &to_bytes(&numbers),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let light = create_step(device, LIGHT, size);
+        let light = create_step(device, KEPT, size);
+        let counts = create_step(device, COUNTS, size);
         let moves = fresh.moves.unwrap_or_else(|| self.still.clone());
         let entries = [
             (0, wgpu::BindingResource::TextureView(fresh.light)),
@@ -137,17 +147,23 @@ impl Steady {
             (5, numbers.as_entire_binding()),
             (6, wgpu::BindingResource::TextureView(&moves)),
             (7, wgpu::BindingResource::TextureView(&kept.moves)),
+            (8, wgpu::BindingResource::TextureView(&kept.counts)),
         ];
         let pipeline = self.pipeline.get_or_init(|| create_pipeline(device));
-        fill(device, encoder, pipeline, &entries, (&light, 0.0));
+        fill_all(device, encoder, pipeline, &entries, (&[&light, &counts], 0.0));
         last.count = last.count.wrapping_add(1);
-        last.kept = Some(Kept { light: light.clone(), size, depth: fresh.depth, moves });
+        last.kept = Some(Kept { light: light.clone(), counts, size, depth: fresh.depth, moves });
         light
     }
 }
 
 fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("steady.wgsl"));
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("steady"),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(include_str!("few_bits.wgsl"), include_str!("steady.wgsl")).into(),
+        ),
+    });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("steady"),
         layout: None,
@@ -164,7 +180,7 @@ fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
             module: &shader,
             entry_point: None,
             compilation_options: Default::default(),
-            targets: &[Some(LIGHT.into())],
+            targets: &[Some(KEPT.into()), Some(COUNTS.into())],
         }),
         multiview_mask: None,
         cache: None,

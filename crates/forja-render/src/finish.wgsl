@@ -13,6 +13,8 @@ struct Look {
 }
 // Whether this is the first step, which reads the light of the scene.
 override IS_FIRST: bool = false;
+// Whether that light is as `few_bits.wgsl` keeps it.
+override IS_KEPT: bool = false;
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var smoothly: sampler;
 @group(0) @binding(2) var glow: texture_2d<f32>;
@@ -30,7 +32,26 @@ fn vertex(@builtin(vertex_index) index: u32) -> Corner {
     return Corner(vec4f(corner.x * 2 - 1, 1 - corner.y * 2, 0, 1), corner);
 }
 
+// The same as the sampler, which cannot mix what is kept in few bits.
+fn read_kept(at: vec2f) -> vec3f {
+    let size = vec2i(textureDimensions(source));
+    let place = at * vec2f(size) - 0.5;
+    let start = floor(place);
+    let part = place - start;
+    var sum = vec3f(0);
+    for (var index = 0; index < 4; index++) {
+        let corner = vec2i(index & 1, index >> 1);
+        let sides = mix(1 - part, part, vec2f(corner));
+        // Most places are the middle of a pixel or the corner of four.
+        let share = sides.x * sides.y;
+        let pixel = clamp(vec2i(start) + corner, vec2i(0), size - 1);
+        sum += from_few_bits(textureLoad(source, pixel, 0).rgb) * share;
+    }
+    return sum;
+}
+
 fn read(at: vec2f) -> vec3f {
+    if IS_KEPT { return min(read_kept(at), vec3f(60000)); }
     return min(textureSampleLevel(source, smoothly, at, 0).rgb, vec3f(60000));
 }
 
@@ -105,7 +126,8 @@ fn graded(light: vec3f) -> vec3f {
 
 @fragment
 fn finish(in: Corner) -> @location(0) vec4f {
-    let light = textureLoad(source, vec2u(in.clip.xy), 0).rgb;
+    let kept = textureLoad(source, vec2u(in.clip.xy), 0).rgb;
+    let light = select(kept, from_few_bits(kept), IS_KEPT);
     if look.is_asked == 0 { return vec4f(light, 1); }
     let spread = textureSampleLevel(glow, smoothly, in.at, 0).rgb;
     let color = tone(graded(mix(light, spread, look.glow)));
