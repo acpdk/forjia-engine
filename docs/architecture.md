@@ -47,7 +47,9 @@ commands.
 | Sounds follow the events of the rules, in a text file | An agent adds or changes them without touching the rules, and they can never change the game |
 | The rules give the whole list of loops after each tick, instead of starting and stopping them | Nothing can be left playing by mistake, and an agent reads in `run` what is heard |
 | Kira mixes and SDL sends the mix to the speakers, instead of Kira's own output (cpal) | SDL asks Windows for its short shared buffers, which cpal 0.18.2 does not; it speaks to PipeWire without a library the player must have, and it is already in the game |
+| In a browser the whole mix is made by a second program on the sound thread, which the game tells what to play | That thread shares no memory with the page without headers that many web servers do not let it set. A slow picture then neither cuts the sound nor delays it, and the mix is the same bit by bit |
 | Sound has one format, FLAC at 48 kHz, and is whole in memory | An agent converts any file once and there is nothing to choose; playing one reads no file and converts nothing, and `listen` writes the same mix that `play` makes |
+| The echo of a room is a network of delays between its six walls, and not a recording or a search for the way of each sound | It needs only the box of the room and what its walls are of, lasts as in a real one, takes 0.5% of the time of the sound thread, and gives the same bits on every system |
 | The limiter does not look ahead | Looking ahead would delay every sound |
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
@@ -73,7 +75,7 @@ commands.
 | `forja-pieces` gives Rapier the sides of each 3D piece, and `forja-physics` its mass | Rapier can find both, but also in its deterministic mode it asks the system for some sines, and pieces fell in another way on Windows and macOS |
 | The physics move after the rules of the tick | What the player does moves the entity in the same tick |
 | Rapier runs on one thread, in its deterministic mode | The same game on every computer matters more than larger piles |
-| In a browser the engine runs without SDL, on `wasm32-unknown-unknown` and the one thread of the page | SDL needs Emscripten, whose graphics in wgpu are WebGL, without the compute shaders that the engine uses; threads need headers that many web servers do not let a page set |
+| In a browser the engine runs without SDL, on `wasm32-unknown-unknown` and the one thread of the page, except for the mix | SDL needs Emscripten, whose graphics in wgpu are WebGL, without the compute shaders that the engine uses; threads need headers that many web servers do not let a page set |
 | `play` is one `async` function for every system | A computer waits inside it and a page gives its thread back, and the game loop is written once |
 | A page brings every file before the game starts | The rest of the engine reads files as on a disk, and nothing arrives late during the game |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |

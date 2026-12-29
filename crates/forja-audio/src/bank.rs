@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
-use forja_schema::{Diagnostic, Fade, SOUND_FIX, SOUND_RATE, Sounds};
+use forja_schema::{Diagnostic, Fade, RoomEcho, SOUND_FIX, SOUND_RATE, Sounds};
 use kira::sound::static_sound::StaticSoundData;
 
 /// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
@@ -15,6 +15,10 @@ pub struct SoundBank {
     pub(crate) cues: BTreeMap<String, Cue>,
     pub(crate) loops: BTreeMap<String, LoopCue>,
     pub(crate) music: Option<StaticSoundData>,
+    /// Each file once, and the list that says what it is for.
+    pub(crate) recordings: BTreeMap<String, StaticSoundData>,
+    pub(crate) list: Option<Sounds>,
+    pub(crate) echoes: BTreeMap<String, RoomEcho>,
 }
 
 /// What is heard when an event happens.
@@ -44,19 +48,31 @@ impl SoundBank {
     /// Every file that cannot be played, with its place in the sounds file.
     pub fn load(sounds: &Sounds, folder: &Path) -> Result<Self, Vec<Diagnostic>> {
         let mut loader = Loader { folder, loaded: BTreeMap::new(), frames: 0, found: Vec::new() };
+        let bank = Self::assemble(sounds, |place, file| loader.load(place, file));
+        if !loader.found.is_empty() {
+            return Err(loader.found);
+        }
+        let loaded = loader.loaded.into_iter();
+        let recordings = loaded.filter_map(|(file, data)| Some((file.to_string(), data?)));
+        Ok(Self { recordings: recordings.collect(), list: Some(sounds.clone()), ..bank })
+    }
+
+    /// Gives each recording its use. `load` gets the place of a file in `sounds` and its path.
+    pub(crate) fn assemble<'a>(
+        sounds: &'a Sounds,
+        mut load: impl FnMut(&str, &'a str) -> Option<StaticSoundData>,
+    ) -> Self {
         let cues = sounds.events.iter().map(|(kind, cue)| {
             let files = cue.files.iter().enumerate();
-            let variants = files.filter_map(|(index, file)| {
-                loader.load(&format!("events.{kind}.files[{index}]"), file)
-            });
+            let variants = files
+                .filter_map(|(index, file)| load(&format!("events.{kind}.files[{index}]"), file));
             let variants = variants.collect();
             (kind.clone(), Cue { variants, volume_db: cue.volume_db, fade: cue.fade })
         });
         let cues = cues.collect();
         let loops = sounds.loops.iter().map(|(name, cue)| {
             let layers = cue.layers.iter().enumerate().filter_map(|(index, layer)| {
-                let data =
-                    loader.load(&format!("loops.{name}.layers[{index}].file"), &layer.file)?;
+                let data = load(&format!("loops.{name}.layers[{index}].file"), &layer.file)?;
                 Some(LoopLayer { data: data.loop_region(..), at: layer.at })
             });
             let layers = layers.collect();
@@ -64,10 +80,11 @@ impl SoundBank {
         });
         let loops = loops.collect();
         let music = sounds.music.as_ref().and_then(|music| {
-            let data = loader.load("music.file", &music.file)?;
+            let data = load("music.file", &music.file)?;
             Some(data.volume(music.volume_db).loop_region(..))
         });
-        if loader.found.is_empty() { Ok(Self { cues, loops, music }) } else { Err(loader.found) }
+        let echoes = sounds.echoes.clone();
+        Self { cues, loops, music, echoes, ..Self::default() }
     }
 }
 

@@ -78,9 +78,13 @@ web)
     # Needs Chrome, the `wasm-bindgen` program of the version in Cargo.lock and what `fast` needs.
     target=wasm32-unknown-unknown
     rustup target add "$target"
-    cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files \
+    cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files -p forja-station \
         --target "$target" --locked -- -D warnings
     python3 scripts/check_web.py target/pictures
+    # The echo of a room, as WebAssembly.
+    rustup target add wasm32-wasip1
+    CARGO_TARGET_WASM32_WASIP1_RUNNER="node $PWD/scripts/run_wasm.mjs" \
+        cargo test -p forja-audio --lib --target wasm32-wasip1 --locked -- the_same_bits_everywhere
     ;;
 crates)
     # Needs cargo-deny and cargo-machete, and the network for the list of vulnerabilities.

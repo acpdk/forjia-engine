@@ -1,3 +1,7 @@
+//! Shares work out among the cores of the processor, with the same result whatever their number.
+
+#![forbid(unsafe_code)]
+
 use std::cell::RefCell;
 use std::num::NonZero;
 use std::sync::Arc;

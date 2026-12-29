@@ -49,6 +49,41 @@ pub struct Sounds {
     /// Music that repeats without a gap during the whole game.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Music>,
+    /// Rooms with echo, by the id of the entity with `room`. While the player hears from inside its
+    /// box, the events and the loops sound as in a room of that size; the music does not change.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_CUES))]
+    pub echoes: BTreeMap<String, RoomEcho>,
+}
+
+/// How a room sounds. How long its echo lasts comes from its size and its walls.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoomEcho {
+    /// What most of its walls are of.
+    pub walls: Walls,
+    /// Change of volume of the echo in decibels.
+    #[serde(default)]
+    #[schemars(range(min = SILENCE_DB, max = MAX_VOLUME_DB))]
+    pub volume_db: f32,
+}
+
+/// What a wall does to sound. In a room of 6 x 3 x 6 metres the echo lasts from 3 seconds to a tenth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Walls {
+    /// Tiles, glass and metal: long and bright, as in a swimming pool.
+    Tile,
+    /// Stone, brick and concrete, as in a church or a cave.
+    Stone,
+    /// Wood and plaster, as in a house.
+    Wood,
+    /// Curtains, carpets and people: almost no echo.
+    Cloth,
 }
 
 /// What is heard when an event happens. It comes from the side where its entity is on the screen.
@@ -129,7 +164,11 @@ impl Sounds {
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
         check_format(self.format, &mut found);
-        for (path, count) in [("events", self.events.len()), ("loops", self.loops.len())] {
+        for (path, count) in [
+            ("events", self.events.len()),
+            ("loops", self.loops.len()),
+            ("echoes", self.echoes.len()),
+        ] {
             if count > MAX_CUES {
                 found.push(Diagnostic::new(
                     "too_many_sounds",
@@ -153,6 +192,11 @@ impl Sounds {
         if let Some(music) = &self.music {
             check_file("music.file", &music.file, &mut found);
             check_volume("music.volume_db", music.volume_db, &mut found);
+        }
+        for (room, echo) in &self.echoes {
+            let path = format!("echoes.{room}");
+            check_name(&path, room, &mut found);
+            check_volume(&format!("{path}.volume_db"), echo.volume_db, &mut found);
         }
         found
     }
@@ -251,7 +295,7 @@ mod tests {
 
     #[test]
     fn says_what_is_wrong_with_each_sound() {
-        let good = json!({"format": 1, "music": {"file": "m.flac", "volume_db": -12},
+        let good = json!({"format": 1, "echoes": {"hall": {"walls": "stone"}}, "music": {"file": "m.flac", "volume_db": -12},
             "events": {"hit": {"files": ["a.flac", "../b.flac"], "fade": {"from": 0, "to": 9}}},
             "loops": {"engine": {"layers": [{"file": "a.flac"}, {"file": "b.flac", "at": 3}],
                 "fade": {"from": 1, "to": 2}}}});
@@ -274,6 +318,14 @@ mod tests {
             ("/loops/engine/fade/to", json!(1), "bad_fade", "loops.engine.fade"),
             ("/music/file", json!(""), "bad_path", "music.file"),
             ("/music/volume_db", json!(13), "bad_volume", "music.volume_db"),
+            ("/echoes", json!({"Hall": {"walls": "wood"}}), "bad_name", "echoes.Hall"),
+            ("/echoes/hall/walls", json!("jelly"), "bad_shape", "echoes.hall.walls"),
+            (
+                "/echoes/hall",
+                json!({"walls": "wood", "volume_db": 13}),
+                "bad_volume",
+                "echoes.hall.volume_db",
+            ),
             ("/music/volume_db", json!(-61), "bad_volume", "music.volume_db"),
         ];
         for (pointer, value, code, path) in cases {

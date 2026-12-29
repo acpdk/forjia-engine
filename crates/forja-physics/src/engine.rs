@@ -2,7 +2,7 @@
 //! numbers become the game's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use forja_pieces::{Cell, Cut, Piece};
 use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
@@ -31,9 +31,11 @@ pub(crate) struct Engine {
     tiles: AllTiles,
     began_touching: Vec<(String, String)>,
     /// The pieces of what broke last, which come one after another.
-    cells: Option<(Cut, Vec<Option<Cell>>)>,
+    cells: Option<(Cut, Arc<[Option<Cell>]>)>,
     /// What touched in the game that this one goes on from, until its first step.
     touched_before: Option<BTreeSet<(String, String)>>,
+    /// Whether a step longer than nothing was made.
+    has_moved: bool,
 }
 
 /// Rapier lets nothing go faster, in metres per second.
@@ -75,6 +77,7 @@ impl Engine {
             began_touching: Vec::new(),
             cells: None,
             touched_before: None,
+            has_moved: false,
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
@@ -82,6 +85,12 @@ impl Engine {
     }
 
     pub(crate) fn step(&mut self, seconds: f32, solids: &mut [Solid]) {
+        if seconds > 0.0 && !self.has_moved {
+            if self.loses_any(solids) {
+                self.start_again(solids);
+            }
+            self.has_moved = true;
+        }
         let mut remade = BTreeSet::new();
         for solid in &*solids {
             solid.assert_moves();
@@ -327,6 +336,21 @@ impl Engine {
         pairs.collect()
     }
 
+    /// Whether something that is here is not in `solids`, or has to be made again.
+    fn loses_any(&self, solids: &[Solid]) -> bool {
+        let stays = |solid: &&Solid| self.members.get(solid.id).is_some_and(|it| it.is_like(solid));
+        solids.iter().filter(stays).count() < self.members.len()
+    }
+
+    /// Rapier 0.36.1 stops the program when something was removed before its first step that moves
+    /// things: it numbers its islands again and goes on with the old numbers.
+    fn start_again(&mut self, solids: &mut [Solid]) {
+        solids.iter().for_each(Solid::assert_moves);
+        let touching = self.touching_pairs();
+        *self = Self::new(self.gravity, std::mem::take(&mut self.maps), solids);
+        self.go_on_from(Vec::new(), touching);
+    }
+
     fn forget_all_but(&mut self, solids: &[Solid]) {
         let present: BTreeSet<&str> = solids.iter().map(|solid| solid.id).collect();
         let gone = self.members.keys().filter(|id| !present.contains(id.as_str()));
@@ -430,7 +454,7 @@ impl Engine {
 
     fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
         if self.cells.as_ref().is_none_or(|(cut, _)| *cut != piece.cut) {
-            self.cells = Some((piece.cut, piece.cut.cells()));
+            self.cells = Some((piece.cut, piece.cut.shared_cells()));
         }
         let (_, cells) = self.cells.as_ref()?;
         cells.get(piece.number as usize)?.as_ref()
