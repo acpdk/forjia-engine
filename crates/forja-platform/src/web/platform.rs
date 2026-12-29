@@ -91,9 +91,7 @@ impl Platform {
         let canvas = self.canvas.as_ref().ok_or_else(none)?;
         canvas.set_attribute("data-ready", "").map_err(failure)?;
         // What was pressed while the game loaded is not for the game.
-        let inbox = &mut *self.inbox.borrow_mut();
-        inbox.said.clear();
-        inbox.pressed_at = None;
+        self.inbox.borrow_mut().said.clear();
         Ok(())
     }
 
@@ -151,13 +149,6 @@ impl Platform {
     /// What the devices have said until the last [`poll`](Self::poll) or [`wait`](Self::wait).
     pub fn controls(&mut self) -> &mut ControlState {
         &mut self.controls
-    }
-
-    /// How long ago the oldest key, button or finger was pressed of those since the last call. A browser
-    /// does not say it of a gamepad.
-    pub fn take_press(&mut self) -> Option<Duration> {
-        let pressed_at = self.inbox.borrow_mut().pressed_at.take()?;
-        Some(super::Instant::at(pressed_at).elapsed())
     }
 
     /// Makes the player feel the rumble of `forces`. A browser has no other force.

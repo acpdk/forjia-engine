@@ -28,7 +28,7 @@ use crate::resolution::ready_to_enlarge;
 use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
-use crate::times::{Clock, Press, Spread};
+use crate::times::{Clock, Spread};
 
 /// How long the last picture stays after the game ends.
 const SECONDS_AFTER_THE_END: u32 = 2;
@@ -152,9 +152,9 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let clock = Clock::start();
-    let screen = Screen::start(renderer, Some(window), clock, options.keep_resolution);
+    let screen = Screen::start(renderer, window, clock, options.keep_resolution);
     #[cfg(target_arch = "wasm32")]
-    if let Some(picture) = picture_of(&platform, &simulation, (options, clock.now(), None)) {
+    if let Some(picture) = picture_of(&platform, &simulation, (options, clock.now())) {
         screen.warm_up(&picture).await;
     }
     platform.show_window().map_err(platform_failure)?;
@@ -240,8 +240,6 @@ async fn run<G: Game>(
             break;
         }
         let input_at = clock.now();
-        let press = platform.take_press();
-        let press = press.map(|ago| Press { at: input_at.saturating_sub(ago), read_at: input_at });
         let input = Input::from(&controls.read(platform.controls()));
         let level = simulation.world().level().map(str::to_string);
         let goes_on = simulation.step(&input);
@@ -257,7 +255,7 @@ async fn run<G: Game>(
         }
         sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
         platform.feel(&options.limit(simulation.forces()));
-        if let Some(picture) = picture_of(platform, simulation, (options, input_at, press)) {
+        if let Some(picture) = picture_of(platform, simulation, (options, input_at)) {
             screen.show(picture);
         }
         pace.played(clock.now());
@@ -297,15 +295,14 @@ fn art_of(
 fn picture_of<G: Game>(
     platform: &Platform,
     simulation: &Simulation<'_, G>,
-    (options, input_at, press): (&PlayOptions, Duration, Option<Press>),
+    (options, input_at): (&PlayOptions, Duration),
 ) -> Option<Picture> {
     Some(Picture {
         frame: frame_of::<G>(simulation.world()),
         marks: platform.touch_marks(),
-        window: Some(platform.surface().ok()?),
+        window: platform.surface().ok()?,
         size: platform.window_pixels(),
         input_at,
-        presses: press.into_iter().collect(),
         #[cfg(not(target_arch = "wasm32"))]
         rate: options.rate::<G>(platform),
     })
@@ -319,7 +316,6 @@ async fn pause(platform: &mut Platform, sound: &LiveSound) {
         platform.wait(HIDDEN_WAIT).await;
     }
     platform.controls().begin_tick();
-    platform.take_press();
     sound.set_paused(false);
 }
 

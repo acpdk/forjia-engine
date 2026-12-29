@@ -7,8 +7,6 @@ struct Lit {
     back: u32,
 }
 @group(1) @binding(3) var<storage, read_write> lit: array<Lit>;
-// The box to light.
-@group(1) @binding(5) var<uniform> box: vec4u;
 
 // Cells from a surface to where its rays begin, so that they do not meet it.
 const RAISED = 1.6;
@@ -70,8 +68,8 @@ fn has_surface(cell: vec3i, level: i32) -> bool {
 
 @compute @workgroup_size(4, 4, 4)
 fn light_up(@builtin(global_invocation_id) id: vec3u) {
-    let level = i32(box.x);
-    let cell = vec3i(id);
+    let level = i32(id.z) / WORLD_CELLS.z;
+    let cell = vec3i(vec2i(id.xy), i32(id.z) % WORLD_CELLS.z);
     if !has_surface(cell, level) { return; }
     let surface = surface_in(cell, level);
     let skin = skin_at(surface.thing, surface.place);
@@ -82,26 +80,18 @@ fn light_up(@builtin(global_invocation_id) id: vec3u) {
     );
 }
 
-// The light from all sides that this box and the larger ones know, so that a change in a smaller one
-// does not reach them.
-fn arrived(place: vec3f, normal: vec3f, level: i32) -> vec3f {
-    let around = arriving_from(level, place, normal);
-    let sky = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
-    return around.rgb + sky * (1 - around.a);
-}
-
 // Adds the light that the probes found, once.
 @compute @workgroup_size(4, 4, 4)
 fn bounce(@builtin(global_invocation_id) id: vec3u) {
-    let level = i32(box.x);
-    let cell = vec3i(id);
+    let level = i32(id.z) / WORLD_CELLS.z;
+    let cell = vec3i(vec2i(id.xy), i32(id.z) % WORLD_CELLS.z);
     if !has_surface(cell, level) { return; }
     let surface = surface_in(cell, level);
     let color = skin_at(surface.thing, surface.place).color;
     let index = cell_index(cell, level);
     let before = lit[index];
-    let front = color * arrived(surface.place, surface.normal, level);
-    let back = color * arrived(surface.place, -surface.normal, level);
+    let front = color * light_around(surface.place, surface.normal);
+    let back = color * light_around(surface.place, -surface.normal);
     lit[index].front = pack_light(unpack_light(before.front) + front);
     lit[index].back = pack_light(unpack_light(before.back) + back);
 }

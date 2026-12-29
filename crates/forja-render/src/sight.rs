@@ -14,8 +14,6 @@ pub(crate) struct Sight {
     away: (Vec3, f32),
     /// Pixels of one metre that is 1 away.
     pixels: f32,
-    /// Nothing for every thing, or whether it sees only what is still or only the rest.
-    only_still: Option<bool>,
 }
 
 /// A ball around a thing.
@@ -41,23 +39,7 @@ impl Sight {
             let length = inwards.length();
             (inwards / length, start / length)
         });
-        let pixels = y.0.length() * height as f32 / 2.0;
-        Self { sides, away: w, pixels, only_still: None }
-    }
-
-    /// The same, but only for the things that are still, or for the others.
-    pub(crate) fn only(self, still: bool) -> Self {
-        Self { only_still: Some(still), ..self }
-    }
-
-    /// Only what `part` sees too, as large as here.
-    pub(crate) fn within(self, part: &Self) -> Self {
-        Self { sides: part.sides, ..self }
-    }
-
-    /// Whether it sees only what is still.
-    pub(crate) fn is_only_still(&self) -> bool {
-        self.only_still == Some(true)
+        Self { sides, away: w, pixels: y.0.length() * height as f32 / 2.0 }
     }
 
     /// Whether some of the ball may be seen. What is not a number may.
@@ -89,10 +71,6 @@ pub(crate) struct Places {
     /// What the shaders read.
     pub(crate) bytes: Vec<u8>,
     things: Vec<(Ball, u64)>,
-    /// How much work each one is, where a box is 1.
-    works: Vec<u32>,
-    /// Which are still, from when [`Self::tell_still`] says it. Until then none is.
-    are_still: Vec<bool>,
 }
 
 impl Places {
@@ -102,35 +80,6 @@ impl Places {
         (bytes, mark).hash(&mut hasher);
         self.bytes.extend(bytes);
         self.things.push((ball, hasher.finish()));
-        self.works.push(1);
-    }
-
-    /// Says how much work the last one is.
-    pub(crate) fn set_work(&mut self, work: u32) {
-        if let Some(last) = self.works.last_mut() {
-            *last = work;
-        }
-    }
-
-    /// The ball around each thing, and a number that changes with all that it is.
-    pub(crate) fn things(&self) -> impl Iterator<Item = (Ball, u64)> + '_ {
-        self.things.iter().copied()
-    }
-
-    /// `is_still` answers for the number of each thing.
-    pub(crate) fn tell_still(&mut self, is_still: impl Fn(u64) -> bool) {
-        self.are_still = self.things.iter().map(|(_, mark)| is_still(*mark)).collect();
-    }
-
-    pub(crate) fn is_still(&self, place: u32) -> bool {
-        self.are_still.get(place as usize) == Some(&true)
-    }
-
-    /// The work of all that is still in sight.
-    pub(crate) fn still_work(&self, sight: &Sight) -> u32 {
-        let all = self.things.iter().zip(&self.works).zip(&self.are_still);
-        let still = all.filter(|(((ball, _), _), is_still)| **is_still && sight.sees(*ball));
-        still.fold(0, |sum, ((_, work), _)| sum.saturating_add(*work))
     }
 
     pub(crate) fn count(&self) -> u32 {
@@ -141,9 +90,7 @@ impl Places {
     pub(crate) fn seen(&self, range: Range<u32>, sight: &Sight) -> Vec<Range<u32>> {
         let mut found: Vec<Range<u32>> = Vec::new();
         for place in range {
-            let is_wanted = sight.only_still.is_none_or(|it| it == self.is_still(place));
-            let ball = self.things.get(place as usize).map(|(ball, _)| *ball);
-            if !is_wanted || !ball.is_some_and(|ball| sight.sees(ball)) {
+            if !self.things.get(place as usize).is_some_and(|(ball, _)| sight.sees(*ball)) {
                 continue;
             }
             let after = place.saturating_add(1);

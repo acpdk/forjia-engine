@@ -1,5 +1,5 @@
-//! Text formats of the engine: scenes, input logs, control bindings, sounds, promises and the
-//! diagnostics that explain a mistake.
+//! Text formats of the engine: scenes, input logs, control bindings, sounds and the diagnostics
+//! that explain a mistake.
 
 #![forbid(unsafe_code)]
 
@@ -18,7 +18,6 @@ mod menu;
 mod movement;
 mod parse;
 mod physics;
-mod promises;
 mod scene;
 mod shape;
 mod sky;
@@ -53,15 +52,13 @@ pub use levels::MAX_LEVELS;
 pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use parse::{
-    MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_promises, parse_save, parse_scene,
-    parse_sounds,
+    MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_save, parse_scene, parse_sounds,
 };
 pub use physics::{
     Character, EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY,
     MAX_OVERLAPS, MAX_SLOPE, MAX_SOLID_SIZE, MAX_STEP, MIN_DENSITY, MIN_SOLID_SIZE, Motion,
     ScenePhysics, Space,
 };
-pub use promises::{Changes, MAX_PROMISES, Promise, Promises};
 pub use scene::{
     Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_MODELS,
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,

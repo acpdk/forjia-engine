@@ -44,7 +44,6 @@ mod past;
 mod picture;
 mod pyramid;
 mod reflections;
-mod rounds;
 mod screen;
 mod shade;
 mod shadows;
@@ -60,7 +59,6 @@ mod squeeze;
 )]
 mod stages;
 mod steady;
-mod still;
 mod texts;
 mod things;
 #[cfg(not(target_arch = "wasm32"))]

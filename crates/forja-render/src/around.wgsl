@@ -97,14 +97,9 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
 // The light from all sides on a surface at `place` that looks at `normal`, and how much of it is
 // known, from the finest box that has it.
 fn arriving(place: vec3f, normal: vec3f) -> vec4f {
-    return arriving_from(0, place, normal);
-}
-
-// The same with only the boxes from `first`.
-fn arriving_from(first: i32, place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
     if !has_around() { return sum; }
-    for (var level = first; level < LEVELS && sum.a < 0.999; level++) {
+    for (var level = 0; level < LEVELS && sum.a < 0.999; level++) {
         sum += arriving_in(level, place, normal) * (1 - sum.a);
     }
     return sum;
