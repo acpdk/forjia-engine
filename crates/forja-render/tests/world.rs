@@ -72,17 +72,26 @@ fn a_thing_alone_under_an_even_sky_has_its_light() {
 
 #[test]
 fn the_sky_and_the_sun_do_not_enter_a_closed_house_even_through_thin_walls() {
-    for wall in [0.5, 0.1] {
-        let inside = Vec3::new(1.0, 2.0, 2.0);
-        let mut frame = frame(inside, Vec3::new(-1.0, 1.0, -4.0), closed(wall));
-        frame.sky = Some(EVEN);
-        frame.sun.color = [3.0; 3];
-        frame.sun.direction = [0.5, 1.0, 0.3];
-        let image = draw(&frame);
-        let lit = image.rgba.chunks(4).filter(|it| it[0] > 40).count();
-        // Thinner than the cells, some light comes through where two of them meet (E85).
-        let most = if wall < 0.25 { image.rgba.len() / 4 / 25 } else { 4 };
-        assert!(lit <= most, "{wall}: {lit}");
+    for (wall, degrees) in [(0.5, 0.0), (0.3, 45.0), (0.1, 0.0), (0.1, 20.0), (0.1, 45.0)] {
+        // Towards a wall and towards a corner.
+        for target in [Vec3::new(-1.0, 1.0, -4.0), Vec3::new(4.0, 2.0, -4.0)] {
+            let turn = Quat::from_rotation_y(f32::to_radians(degrees));
+            let mut items = closed(wall);
+            for item in &mut items {
+                item.position = (turn * Vec3::from(item.position)).to_array();
+                item.rotation = turn.to_array();
+            }
+            let mut frame = frame(turn * Vec3::new(1.0, 2.0, 2.0), turn * target, items);
+            frame.sky = Some(EVEN);
+            frame.sun.color = [3.0; 3];
+            frame.sun.direction = [0.5, 1.0, 0.3];
+            let image = draw(&frame);
+            let reds = || image.rgba.chunks(4).map(|it| u32::from(it[0]));
+            // Where two walls meet, the maps of the shadows of the sun leave some points.
+            let lit = reds().filter(|it| *it > 40).count();
+            let mean = reds().sum::<u32>() / SIDE / SIDE;
+            assert!(lit <= reds().count() / 400 && mean < 2, "{wall} {degrees}: {lit} {mean}");
+        }
     }
 }
 

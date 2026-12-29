@@ -26,6 +26,8 @@ const TOLERANCE = 0.02;
 var<workgroup> found: array<vec4f, RAYS>;
 // Where each one goes.
 var<workgroup> rays: array<vec3f, RAYS>;
+// The plane of what each one met, from the probe, in distances between two probes.
+var<workgroup> planes: array<vec4f, RAYS>;
 // Which of the 27 places near its own the probe took, or -1 when none is out of things.
 var<workgroup> moved: i32;
 // How many rays it sends.
@@ -88,6 +90,16 @@ fn surface_along(hit: Hit, start: vec3f, toward: vec3f) -> f32 {
     let falls = dot(toward, normal);
     if abs(falls) < 0.05 { return hit.away; }
     return clamp(dot(place - start, normal) / falls, hit.away - side, hit.away + side * 1.5);
+}
+
+// The plane of the surface in a cell, with the side of the probe as the positive one. What is far
+// hides nothing that the probe lights.
+fn plane_of(cell: i32, start: vec3f, toward: vec3f, gap: f32) -> vec4f {
+    if cell < 0 { return vec4f(0, 0, 0, 1); }
+    let normal = unpack4x8snorm(lit[cell].normal).xyz;
+    let place = middle_of(cell) - normal * cells_to_surface(cells[cell]) * levels[cell / CELLS_OF_LEVEL].w;
+    let facing = select(normal, -normal, dot(normal, toward) > 0);
+    return vec4f(facing, clamp(dot(facing, start - place) / gap, -1, PROBE_SIGHT));
 }
 
 // The light of a cell, or of the sky. Only that of the own box may still be without what bounced.
@@ -184,6 +196,11 @@ fn gather(
                 let away = min(surface_along(hit, start, toward) / gap + TOLERANCE, PROBE_SIGHT);
                 let now = select(u32(hit.cell), NOTHING, hit.cell < 0) << 12 | u32(clamp(away / PROBE_SIGHT, 0, 1) * 4095 + 0.5);
                 if now != word { atomicStore(&memory[at], now); atomicStore(&is_new, 1u); atomicStore(&is_moved, 1u); }
+                // Another surface may be in the same cell.
+                if hit.cell >= 0 && is_marked(M_CHANGED, block_of(hit.cell)) {
+                    atomicStore(&is_new, 1u);
+                    atomicStore(&is_moved, 1u);
+                }
                 word = now;
                 atomicStore(&traced, 1u);
             }
@@ -194,6 +211,7 @@ fn gather(
                 if is_marked(mask, cell) { atomicStore(&is_new, 1u); }
             }
             rays[ray] = toward;
+            planes[ray] = plane_of(select(cell, -1, (word & 4095) == 4095), start, toward, gap);
             found[ray] = vec4f(light_from(cell, toward), f32(word & 4095) / 4095 * PROBE_SIGHT);
         }
     }
@@ -245,27 +263,30 @@ fn gather(
         light = two + (light - two) / (1 - workgroupUniformLoad(&back));
     }
     var seen = vec2f(0);
+    var plane = vec4f(0);
     if has_moved && place >= 0 {
         for (var number = 0; number < 16; number++) {
             let word = mixing[table + 3072 + lane * 16 + number];
             let away = found[word & 255].a;
-            seen += vec2f(away, away * away) * (f32(word >> 8) / 16777215);
+            let share = f32(word >> 8) / 16777215;
+            seen += vec2f(away, away * away) * share;
+            plane += planes[word & 255] * share;
         }
     }
     let corner = vec2i(pixel.xy);
+    // How near the plane is along this side. As 1 divided by it, what is between two pixels is right.
+    let side = unfold(vec4f(vec2f(pixel.xy) + 0.5, 0, 0), f32(PROBE_SIDE));
+    let wall = -dot(plane.xyz, side) / max(plane.w, 0.02);
     // The probe beside it may read a little of this one, so even without rays these are numbers.
     let known = vec4f(max(light, vec3f(0)), f32(place));
     if box.z == 0 {
         // Goes on to other things only if it changed.
         let at = M_ONCE + own * 128 + i32(index);
         let packed = pack_light(known.rgb);
-        let old_seen = unpack2x16float(recall(at + 64));
-        let is_near = !has_moved || all(abs(seen - old_seen) <= vec2f(0.002 + number(M_CLOSE)));
-        if !is_close(packed, recall(at)) || !is_near { atomicStore(&differs, 1u); }
+        if !is_close(packed, recall(at)) || has_moved { atomicStore(&differs, 1u); }
         workgroupBarrier();
         if atomicLoad(&differs) == 0 { return; }
         atomicStore(&memory[at], packed);
-        if has_moved { atomicStore(&memory[at + 64], pack2x16float(seen)); }
         if index == 0 {
             atomicStore(&memory[M_PROBE_NEW + own], recall(M_STAMP));
             count_new();
@@ -283,7 +304,7 @@ fn gather(
     }
     textureStore(written, probe_square(probe, level, 0) + corner, known);
     // How far things are does not change with the light.
-    if has_moved { textureStore(written, probe_square(probe, level, 1) + corner, vec4f(seen, 0, 0)); }
+    if has_moved { textureStore(written, probe_square(probe, level, 1) + corner, vec4f(seen, wall, 0)); }
 }
 
 fn count_new() { atomicAdd(&memory[M_STATS + 3], 1u); }

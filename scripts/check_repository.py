@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAX_LINES = 1500
 CODE = {".rs", ".wgsl", ".py", ".sh", ".mjs"}
-BINARY = {".flac", ".glb", ".jpg", ".png"}
+BINARY = {".bin", ".flac", ".glb", ".jpg", ".png"}
 MARKER = re.compile(r"(<{7}|\|{7}|>{7}) ")
 HIDDEN = re.compile(
     "[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2"

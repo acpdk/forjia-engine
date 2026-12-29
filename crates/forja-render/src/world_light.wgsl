@@ -55,18 +55,25 @@ fn straight(place: vec3f, normal: vec3f, level: i32) -> vec3f {
     return sum;
 }
 
+// Where the distance to a thing grows, times twice the step.
+fn slope_at(thing: u32, place: vec3f, step: f32) -> vec3f {
+    return vec3f(
+        distance_to(thing, place + vec3f(step, 0, 0)) - distance_to(thing, place - vec3f(step, 0, 0)),
+        distance_to(thing, place + vec3f(0, step, 0)) - distance_to(thing, place - vec3f(0, step, 0)),
+        distance_to(thing, place + vec3f(0, 0, step)) - distance_to(thing, place - vec3f(0, 0, step)),
+    );
+}
+
 fn surface_in(cell: vec3i, level: i32) -> Surface {
     let index = cell_index(cell, level);
     let thing = 65535 - (cells[index] & 65535);
     let middle = cell_middle(cell, level);
     let step = max(levels[level].w, own_cell(thing)) * 0.25;
-    let slope = vec3f(
-        distance_to(thing, middle + vec3f(step, 0, 0)) - distance_to(thing, middle - vec3f(step, 0, 0)),
-        distance_to(thing, middle + vec3f(0, step, 0)) - distance_to(thing, middle - vec3f(0, step, 0)),
-        distance_to(thing, middle + vec3f(0, 0, step)) - distance_to(thing, middle - vec3f(0, 0, step)),
-    );
+    var slope = slope_at(thing, middle, step);
+    // In the middle of a thin wall both sides are as near, so it looks from a little aside.
+    if length(slope) < step { slope = slope_at(thing, middle + vec3f(0.11, 0.07, 0.05) * step, step * 0.04); }
     let steep = length(slope);
-    let normal = select(vec3f(0, 1, 0), slope / steep, steep > 0.0001);
+    let normal = select(vec3f(0, 1, 0), slope / steep, steep > 0.00001);
     return Surface(thing, middle - normal * distance_to(thing, middle), normal);
 }
 

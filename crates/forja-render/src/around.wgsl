@@ -13,6 +13,12 @@ const PROBE_SIDE = 8;
 const PROBE_SIGHT = 2.0;
 // How far a probe may move to each side to be out of things, as a part of the same distance.
 const PROBE_STEP = 0.35;
+// When the probes around a place weigh less than this, others that are more inside are asked too, so
+// many probes away from the surface and towards the camera.
+const FEW = 0.02;
+const INNER = 0.6;
+// With less than this, all of them are behind walls.
+const LEAST = 0.001;
 
 // Whether the light is computed at all. Without it, the pipelines of `Stage` leave this code out, so
 // that no game waits for what it does not ask for.
@@ -21,7 +27,8 @@ override KNOWS_AROUND: bool = true;
 // The lowest corner of each box and the side of its cells, which is 0 when there are none.
 @group(0) @binding(12) var<uniform> levels: array<vec4f, LEVELS>;
 // Two squares for each probe: the light on a surface that looks at each side, with where the
-// probe moved in the last number, or -1 when it has no place out of things; and how far things are, with its square.
+// probe moved in the last number, or -1 when it has no place out of things; and how far things are,
+// with its square, and 1 divided by how far the plane of what it sees is.
 @group(0) @binding(13) var probes: texture_2d<f32>;
 
 // Whether this picture has it.
@@ -48,17 +55,10 @@ fn toward_camera(place: vec3f) -> vec3f {
     return select(view.eye.xyz, ray / max(length(ray), 0.0001), view.eye.w > 0);
 }
 
-// The light on a surface in one box, from the eight probes around it, and how much of it they know.
-fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
+// The light on a surface that looks at `normal` from the eight probes around `at`, counted in probes,
+// that something at `raised` sees. The last number is how much they weigh together.
+fn seen_from(level: i32, at: vec3f, raised: vec3f, normal: vec3f) -> vec4f {
     let gap = levels[level].w * CELLS_PER_PROBE;
-    // Away from the surface and towards the camera, which nothing hides from it, so that what is near a
-    // corner is lit from its own side of a thin wall.
-    let raised = place + (normal * 0.2 + toward_camera(place) * 0.45) * gap;
-    let at = (place - levels[level].xyz) / gap - 0.5;
-    let last = vec3f(PROBES - 1);
-    let edges = min(at, last - at);
-    let share = saturate(min(edges.x, min(edges.y, edges.z)));
-    if share <= 0 { return vec4f(0); }
     let first = floor(at);
     let part = at - first;
     var sum = vec4f(0);
@@ -74,12 +74,14 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
         let ray = levels[level].xyz + (vec3f(probe) + 0.5 + moved) * gap - raised;
         let away = max(length(ray), 0.0001);
         let toward = ray / away;
+        let far = read_probe(probe, level, 1, -toward).rgb * vec3f(gap, gap * gap, 1 / gap);
+        // What is behind the wall that a probe sees is hidden from it, however thin the wall is.
+        if away * far.b > 1 { continue; }
         let sides = mix(1 - part, part, vec3f(corner));
         // Those behind the surface count little.
         let facing = dot(toward, normal) * 0.5 + 0.5;
         var weight = facing * facing + 0.01;
         // The chance that nothing is between, as Chebyshev says.
-        let far = read_probe(probe, level, 1, -toward).rg * vec2f(gap, gap * gap);
         // Around a corner things are nearer than the corner itself, and a probe mixes both.
         if away * 0.97 > far.r {
             let spread = max(far.g - far.r * far.r, gap * gap * 0.0005);
@@ -90,8 +92,31 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
         }
         sum += vec4f(light.rgb, 1) * (weight * (sides.x * sides.y * sides.z + 0.0001));
     }
-    if sum.a <= 0 { return vec4f(0); }
-    return vec4f(sum.rgb / sum.a, 1) * share;
+    return sum;
+}
+
+// The light on a surface in one box, and how much of it the box knows.
+fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
+    let gap = levels[level].w * CELLS_PER_PROBE;
+    let at = (place - levels[level].xyz) / gap - 0.5;
+    let last = vec3f(PROBES - 1);
+    let edges = min(at, last - at);
+    let share = saturate(min(edges.x, min(edges.y, edges.z)));
+    if share <= 0 { return vec4f(0); }
+    // Away from the surface and towards the camera, which nothing hides from it, so that what is near a
+    // corner is lit from its own side of a thin wall.
+    let camera = toward_camera(place);
+    let raised = place + (normal * 0.2 + camera * 0.45) * gap;
+    let near = seen_from(level, at, raised, normal);
+    if near.a >= FEW { return vec4f(near.rgb / near.a, 1) * share; }
+    // In a corner all of them may be behind the walls, so it asks others that are more inside too.
+    let inner = clamp(at + (normal + camera) * INNER, vec3f(0), last - 0.001);
+    let more = seen_from(level, inner, raised, normal);
+    let known = near.a / FEW * near.a / FEW;
+    let light = near.rgb / max(near.a, 1e-9) * known
+        + more.rgb / max(more.a, LEAST) * (1 - known);
+    // Without any it is dark, because the sky would come through the walls.
+    return vec4f(light, 1) * share;
 }
 
 // The light from all sides on a surface at `place` that looks at `normal`, and how much of it is
