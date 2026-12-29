@@ -18,6 +18,10 @@ pub const MAX_CUES: usize = 1_000;
 pub const MAX_VARIANTS: usize = 16;
 /// Most files of one loop.
 pub const MAX_LAYERS: usize = 8;
+/// Most tracks of music beside the usual one.
+pub const MAX_TRACKS: usize = 32;
+/// The name of the track in `music`, which is heard unless the rules say otherwise.
+pub const USUAL_MUSIC: &str = "music";
 /// Loudest volume, in decibels.
 pub const MAX_VOLUME_DB: f32 = 12.0;
 /// Volume at which nothing is heard, in decibels.
@@ -46,9 +50,17 @@ pub struct Sounds {
     )]
     #[schemars(extend("maxProperties" = MAX_CUES))]
     pub loops: BTreeMap<String, LoopCue>,
-    /// Music that repeats without a gap during the whole game.
+    /// Music that repeats without a gap during the whole game, unless `Game::music` says otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Music>,
+    /// More music that repeats, by its name, such as `battle`. Each is heard while `Game::music` gives it.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_TRACKS))]
+    pub tracks: BTreeMap<String, Music>,
     /// Rooms with echo, by the id of the entity with `room`. While the player hears from inside its
     /// box, the events and the loops sound as in a room of that size; the music does not change.
     #[serde(
@@ -160,20 +172,27 @@ pub struct Music {
 }
 
 impl Sounds {
+    /// Each track by its name, with its place in the file.
+    pub fn all_music(&self) -> impl Iterator<Item = (&str, String, &Music)> {
+        let usual = self.music.iter().map(|it| (USUAL_MUSIC, USUAL_MUSIC.to_string(), it));
+        usual.chain(self.tracks.iter().map(|(name, it)| (&**name, format!("tracks.{name}"), it)))
+    }
+
     /// Every rule the types cannot express that these sounds break.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
         check_format(self.format, &mut found);
-        for (path, count) in [
-            ("events", self.events.len()),
-            ("loops", self.loops.len()),
-            ("echoes", self.echoes.len()),
+        for (path, count, limit) in [
+            ("events", self.events.len(), MAX_CUES),
+            ("loops", self.loops.len(), MAX_CUES),
+            ("echoes", self.echoes.len(), MAX_CUES),
+            ("tracks", self.tracks.len(), MAX_TRACKS),
         ] {
-            if count > MAX_CUES {
+            if count > limit {
                 found.push(Diagnostic::new(
                     "too_many_sounds",
                     path,
-                    format!("{count} sounds, the limit is {MAX_CUES}"),
+                    format!("{count} sounds, the limit is {limit}"),
                     "Keep only what the player must hear.",
                 ));
                 return found;
@@ -189,9 +208,20 @@ impl Sounds {
             check_name(&path, name, &mut found);
             cue.validate(&path, &mut found);
         }
-        if let Some(music) = &self.music {
-            check_file("music.file", &music.file, &mut found);
-            check_volume("music.volume_db", music.volume_db, &mut found);
+        for name in self.tracks.keys() {
+            check_name(&format!("tracks.{name}"), name, &mut found);
+        }
+        if self.tracks.contains_key(USUAL_MUSIC) {
+            found.push(Diagnostic::new(
+                "bad_name",
+                format!("tracks.{USUAL_MUSIC}"),
+                "it is the name of the track in `music`",
+                "Give this one another name, such as `battle`.",
+            ));
+        }
+        for (_, path, music) in self.all_music() {
+            check_file(&format!("{path}.file"), &music.file, &mut found);
+            check_volume(&format!("{path}.volume_db"), music.volume_db, &mut found);
         }
         for (room, echo) in &self.echoes {
             let path = format!("echoes.{room}");
@@ -290,6 +320,7 @@ fn check_volume(path: &str, volume_db: f32, found: &mut Vec<Diagnostic>) {
 
 #[cfg(test)]
 mod tests {
+    use super::MAX_TRACKS;
     use crate::parse_sounds;
     use serde_json::{Value, json};
 
@@ -298,8 +329,12 @@ mod tests {
         let good = json!({"format": 1, "echoes": {"hall": {"walls": "stone"}}, "music": {"file": "m.flac", "volume_db": -12},
             "events": {"hit": {"files": ["a.flac", "../b.flac"], "fade": {"from": 0, "to": 9}}},
             "loops": {"engine": {"layers": [{"file": "a.flac"}, {"file": "b.flac", "at": 3}],
-                "fade": {"from": 1, "to": 2}}}});
+                "fade": {"from": 1, "to": 2}}},
+            "tracks": {"battle": {"file": "b.flac"}}});
         assert!(parse_sounds(&good.to_string()).is_ok());
+        let many_tracks =
+            (0..=MAX_TRACKS).map(|index| (format!("t{index}"), json!({"file": "a.flac"})));
+        let many_tracks = Value::Object(many_tracks.collect());
         let cases = [
             ("/format", json!(2), "unknown_format", "format"),
             ("/events/hit/files", json!([]), "bad_file_count", "events.hit.files"),
@@ -327,6 +362,10 @@ mod tests {
                 "echoes.hall.volume_db",
             ),
             ("/music/volume_db", json!(-61), "bad_volume", "music.volume_db"),
+            ("/tracks", json!({"music": {"file": "a.flac"}}), "bad_name", "tracks.music"),
+            ("/tracks", json!({"Boss": {"file": "a.flac"}}), "bad_name", "tracks.Boss"),
+            ("/tracks/battle/file", json!("b.ogg"), "not_flac", "tracks.battle.file"),
+            ("/tracks", many_tracks, "too_many_sounds", "tracks"),
         ];
         for (pointer, value, code, path) in cases {
             let mut sounds: Value = good.clone();

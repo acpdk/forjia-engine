@@ -35,8 +35,8 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
-| `listen SCENE --inputs FILE --sounds FILE --out FILE.wav` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -749,7 +749,8 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
 - `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
   that is bound to them works.
 - `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
-  `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile.
+  `world.tick()` stands still. `Game::forces` and `Game::sound_loops` are not asked meanwhile;
+  `Game::music` is.
 - One of those actions that is held when the menu opens or closes does nothing until it is released. The
   others, and the axes, reach the rules as they are: if the button that chooses also jumps, use one action
   for both, or the player jumps on leaving the menu.
@@ -903,6 +904,12 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
 - `at` is the value a layer was recorded at: at twice that value it sounds twice as fast and high.
   Between two layers both are heard. One layer is enough for a wind; an engine needs several.
 - `run` shows the loops of the last tick, none once the game has ended, and `listen` for how many ticks each was heard.
+- The one in `music` repeats during the whole game. For more, name them in `tracks`, as
+  `"tracks": {"battle": {"file": "sounds/battle.flac"}}`, and give in `Game::music` all that play now, such
+  as `vec![MusicTrack { track: "battle", volume: 1.0, seconds: 2.0 }]`. The one in `music` is called `music`.
+  A track starts when it appears, takes `seconds` to reach each new `volume`, and fades out in that time
+  when it is no longer there. At volume 0 it goes on in silence. Those that start in the same tick stay in
+  step. `listen` says for how many ticks each was heard.
 - `play --music-volume 30 --effects-volume 80` sets the two groups, in percent; events and loops are
   effects.
 - There is one format: FLAC at 48 kHz, mono or stereo. It loses nothing, starts at once, repeats
@@ -916,6 +923,13 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
   takes to be heard, and `late_mixes` is `null` in those that do not count cuts.
 - When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
+
+### Headphones
+
+With `--headphones`, `play` and `listen` make each event and loop come from its side as around a head: the
+farther ear hears it up to 0.7 ms later, and its high tones duller. The nearer one hears it with no delay,
+and a sound from the front does not change. Use it only with headphones: with speakers each ear hears both
+sides. It tells left from right, but not front from back or above from below. The music does not change.
 
 ### Echo of a room
 
