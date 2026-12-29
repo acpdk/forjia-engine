@@ -17,14 +17,17 @@ use super::rapier::{
 };
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
-use super::{collider, hull, moved, rapier, rotation, spin, spun, turned, vector, weighed};
+use super::{
+    collider, form_collider, hull, moved, rapier, rotation, spin, spun, turned, vector, weighed,
+};
 use crate::tiles::Tiles;
-use crate::{Ground, Hit, Ray, RayHit, Solid};
+use crate::{Form, Forms, Ground, Hit, Ray, RayHit, Solid};
 
 pub(crate) struct Engine {
     world: PhysicsWorld,
     gravity: Vec3,
     maps: BTreeMap<String, TileMap>,
+    forms: Forms,
     members: BTreeMap<String, Member>,
     /// The number of a collider is its place in Rapier; two never share it at the same time.
     names: BTreeMap<u32, String>,
@@ -48,6 +51,7 @@ struct Member {
     shape: Shape,
     piece: Option<(Cut, u32)>,
     map: Option<String>,
+    form: Option<String>,
     size: Vec3,
     settings: EntityPhysics,
     /// Before the last step.
@@ -61,6 +65,7 @@ impl Engine {
     pub(crate) fn new(
         gravity: Vec3,
         maps: BTreeMap<String, TileMap>,
+        forms: Forms,
         solids: &mut [Solid],
     ) -> Self {
         let mut world = PhysicsWorld { gravity: vector(gravity), ..PhysicsWorld::default() };
@@ -71,6 +76,7 @@ impl Engine {
             world,
             gravity,
             maps,
+            forms,
             members: BTreeMap::new(),
             names: BTreeMap::new(),
             tiles: AllTiles::default(),
@@ -347,7 +353,8 @@ impl Engine {
     fn start_again(&mut self, solids: &mut [Solid]) {
         solids.iter().for_each(Solid::assert_moves);
         let touching = self.touching_pairs();
-        *self = Self::new(self.gravity, std::mem::take(&mut self.maps), solids);
+        let (maps, forms) = (std::mem::take(&mut self.maps), self.forms.clone());
+        *self = Self::new(self.gravity, maps, forms, solids);
         self.go_on_from(Vec::new(), touching);
     }
 
@@ -417,6 +424,8 @@ impl Engine {
             None => collider(solid.shape, solid.size),
         };
         let collider = collider.density(settings.density);
+        let form = solid.form.map(|_| self.collider_of_form(solid));
+        let collider = form.unwrap_or(collider);
         let piece = solid.piece.and_then(|it| piece_collider(self.cell_of(it)?, settings.density));
         let collider = piece.unwrap_or(collider);
         let is_character = settings.motion == Motion::Character;
@@ -444,12 +453,40 @@ impl Engine {
             shape: solid.shape,
             piece: solid.piece.map(name_of_piece),
             map: solid.map.map(str::to_string),
+            form: solid.form.map(str::to_string),
             size: solid.size,
             settings: settings.clone(),
             velocity: *solid.velocity,
             walked: *solid.velocity,
         };
         self.members.insert(solid.id.to_string(), member);
+    }
+
+    /// Many entities may have the same form: one like this shares its collider.
+    fn collider_of_form(&self, solid: &Solid) -> ColliderBuilder {
+        let falls = solid.settings.motion == Motion::Dynamic;
+        let is_same = |it: &&Member| {
+            it.form.as_deref() == solid.form
+                && it.size == solid.size
+                && (it.settings.motion == Motion::Dynamic) == falls
+        };
+        let same = self.members.values().find(is_same);
+        let same = same.and_then(|it| self.world.colliders.get(it.collider));
+        let same = same.map(|it| ColliderBuilder::new(it.shared_shape().clone()));
+        let form = self.form_of(solid);
+        form_collider(form, solid.size, falls.then_some(solid.settings.density), same)
+            .unwrap_or_else(|| panic!("`{}` is too thin to collide as its model", solid.id))
+    }
+
+    fn form_of(&self, solid: &Solid) -> &Form {
+        let (id, name) = (solid.id, solid.form.unwrap_or_default());
+        match self.forms.get(name) {
+            Some(Ok(form)) => form,
+            Some(Err(why)) => panic!("`{id}` cannot collide as its model `{name}`: {why}"),
+            None => panic!(
+                "the rules broke {id}.physics.as_model: `{name}` is not a .made model of the scene"
+            ),
+        }
     }
 
     fn cell_of(&mut self, piece: &Piece) -> Option<&Cell> {
@@ -532,6 +569,7 @@ impl Member {
         self.shape == solid.shape
             && self.piece == solid.piece.map(name_of_piece)
             && self.map.as_deref() == solid.map
+            && self.form.as_deref() == solid.form
             && self.size == solid.size
             && self.settings == *solid.settings
     }

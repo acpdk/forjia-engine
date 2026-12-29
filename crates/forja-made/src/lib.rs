@@ -20,6 +20,8 @@ mod wgsl;
 use forja_assets::{Model, in_parallel};
 use glam::Vec3;
 
+pub use mesh::Solid;
+
 use crate::build::{Builder, Value};
 use crate::graph::{Graph, INPUTS, Id};
 use crate::run::{LANES, Lane, Tape};
@@ -200,6 +202,17 @@ impl Made {
     /// When there is nothing, or it does not end.
     pub fn model(&self, triangles: usize) -> Result<Model, MadeError> {
         mesh::model(self, triangles)
+    }
+
+    /// The same surface without how it looks, to collide with it. Its triangles are
+    /// small only where it bends, and stay about 15 millimetres near, or a two hundredth of its longest
+    /// side when that is less. `drawn` is how many triangles [`model`](Self::model) got for the picture,
+    /// to be as large.
+    ///
+    /// # Errors
+    /// The same as [`model`](Self::model).
+    pub fn solid(&self, drawn: usize) -> Result<Solid, MadeError> {
+        mesh::solid(self, drawn)
     }
 }
 

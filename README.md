@@ -695,6 +695,9 @@ A scene chooses 2D or 3D and its gravity, and each entity says what moves it:
   another map without `physics`, and spikes or water in one with `"sensor": true`. All the maps that
   collide have 1,048,576 tiles together at most, also counting the empty ones, and two maps never
   notice each other.
+- An entity whose `model` is a [`.made` program](docs/made.md) collides as it is drawn, hollows and holes
+  included, with `"as_model": true` in its `physics`. A character keeps its `shape`, and so does what is
+  simple and there are many of, because a box costs a hundred times less.
 - `World::touching` and `World::began_touching` say what collides, and `World::cast_ray` what is on
   the way, such as the ground under the feet.
 - Physics look for what touches before they move things, so these answers can be one tick late.

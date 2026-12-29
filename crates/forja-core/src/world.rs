@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
-use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
+use forja_physics::{Forms, Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
     Breaks, Camera, Cloth, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
@@ -180,17 +180,18 @@ pub struct Event {
 }
 
 impl<S: Serialize> World<S> {
-    pub(crate) fn new(scene: &Scene, state: S) -> Self {
+    pub(crate) fn new(scene: &Scene, forms: &Forms, state: S) -> Self {
         let mut world = Self::without_physics(scene, state);
-        world.start_physics(scene);
+        world.start_physics(scene, forms);
         world.trails.record(0, 0.0, &world.bodies);
         world
     }
 
     /// Finds what touches where the bodies are now, and hangs the cloth and the hair there.
-    pub(crate) fn start_physics(&mut self, scene: &Scene) {
+    pub(crate) fn start_physics(&mut self, scene: &Scene, forms: &Forms) {
         self.physics = scene.physics.as_ref().map(|settings| {
-            Physics::new(settings, scene.maps.clone(), &mut solids_of(&mut self.bodies))
+            let named = (scene.maps.clone(), forms.renamed(&scene.models));
+            Physics::new(settings, named, &mut solids_of(&mut self.bodies))
         });
         self.soft.start(&self.bodies);
     }
@@ -473,12 +474,16 @@ pub(crate) fn gravity_of(scene: &Scene) -> Vec3 {
 
 pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
     let solids = bodies.iter_mut().filter_map(|(id, body)| {
+        let settings = body.physics.as_ref()?;
+        let is_as_model = settings.as_model && body.piece.is_none();
         Some(Solid {
             id,
-            settings: body.physics.as_ref()?,
+            settings,
             shape: body.shape,
             piece: body.piece.as_ref(),
             map: body.map.as_deref(),
+            // Without a model the physics say which entity needs one.
+            form: is_as_model.then(|| body.model.as_deref().unwrap_or_default()),
             size: body.size,
             position: &mut body.position,
             rotation: &mut body.rotation,
@@ -657,7 +662,7 @@ mod tests {
             [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0],
             "values": {"worth": 5}}]}"#,
         );
-        World::new(&scene.unwrap(), ())
+        World::new(&scene.unwrap(), &Forms::default(), ())
     }
 
     #[test]

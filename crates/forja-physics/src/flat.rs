@@ -13,10 +13,13 @@ mod walker;
 use forja_pieces::Cell;
 use forja_schema::Shape;
 use glam::{Quat, Vec3};
-use rapier::{AngVector, ColliderBuilder, Rotation, Vector};
+use parry::shape::{Shape as Solid, TriMesh};
+use rapier::{AngVector, ColliderBuilder, ContactManifold, Pose, Rotation, Vector};
 use rapier2d::{parry, prelude as rapier};
 
 pub(crate) use engine::Engine;
+
+use crate::Form;
 
 fn vector(from: Vec3) -> Vector {
     Vector::new(from.x, from.y)
@@ -77,4 +80,17 @@ fn hull(cell: &Cell, place: impl Fn(&[Vec3]) -> Vec<Vector>) -> Option<ColliderB
 
 fn weighed(hull: ColliderBuilder, _: &Cell, _: Vec3, density: f32) -> ColliderBuilder {
     hull.density(density)
+}
+
+/// A scene in 2D has no meshes.
+fn touch_mesh(_: &TriMesh, _: (&Pose, &dyn Solid), _: f32, _: &mut Vec<ContactManifold>) {}
+
+/// A scene in 2D has no forms.
+fn form_collider(
+    _: &Form,
+    _: Vec3,
+    _: Option<f32>,
+    _: Option<ColliderBuilder>,
+) -> Option<ColliderBuilder> {
+    None
 }

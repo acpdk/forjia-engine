@@ -10,10 +10,17 @@ mod surroundings;
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod walker;
 
+use crate::Form;
 use forja_pieces::Cell;
 use forja_schema::Shape;
 use glam::{Quat, Vec3};
-use rapier::{AngVector, ColliderBuilder, MassProperties, Rotation, Vector};
+use parry::bounding_volume::BoundingVolume;
+use parry::query::{DefaultQueryDispatcher, PersistentQueryDispatcher};
+use parry::shape::{Shape as Solid, TriMesh};
+use rapier::{
+    AngVector, ColliderBuilder, ContactManifold, MassProperties, Pose, Rotation, SharedShape,
+    Vector,
+};
 use rapier3d::{parry, prelude as rapier};
 
 pub(crate) use engine::Engine;
@@ -63,6 +70,80 @@ fn hull(cell: &Cell, place: impl Fn(&[Vec3]) -> Vec<Vector>) -> Option<ColliderB
         |points: Vec<Vec3>| ColliderBuilder::convex_mesh(place(&points), &cell.mesh(&points));
     // To join corners that are almost in the same place may close it badly, in 1 of 1,000.
     join(cell.points()).or_else(|| join(cell.exact_points()))
+}
+
+/// Adds to `found` what a solid touches of `mesh`, which is at `between` from it, up to `reach` away.
+/// Parry would turn some normals towards those of the triangles, and then their planes are not between
+/// the two. It also looks at those that face away or are too far under the feet, which are most.
+fn touch_mesh(
+    mesh: &TriMesh,
+    (between, solid): (&Pose, &dyn Solid),
+    reach: f32,
+    found: &mut Vec<ContactManifold>,
+) {
+    let Some(support) = solid.as_support_map() else { return };
+    let from_mesh = between.inverse();
+    let space = solid.compute_aabb(&from_mesh).loosened(reach);
+    for number in mesh.bvh().intersect_aabb(&space) {
+        let triangle = mesh.triangle(number);
+        let Some(normal) = triangle.normal() else { continue };
+        let normal = moved(Vec3::ZERO, normal);
+        let end = |way: Vec3| {
+            let point = support.support_point(&from_mesh, vector(way));
+            normal.dot(moved(Vec3::ZERO, point) - moved(Vec3::ZERO, triangle.a))
+        };
+        if end(-normal) > reach || end(normal) < 0.0 {
+            continue;
+        }
+        let mut manifold = ContactManifold::with_data(0, number, Default::default());
+        let known = DefaultQueryDispatcher.contact_manifold_convex_convex(
+            between,
+            solid,
+            &triangle,
+            None,
+            None,
+            reach,
+            &mut manifold,
+        );
+        if known.is_ok() {
+            found.push(manifold);
+        }
+    }
+}
+
+/// What `form` collides with in an entity of `size`: solids with this `density`, or without one its
+/// surface. `same` already has the shape. Nothing when it is too thin.
+fn form_collider(
+    form: &Form,
+    size: Vec3,
+    density: Option<f32>,
+    same: Option<ColliderBuilder>,
+) -> Option<ColliderBuilder> {
+    let scale = form.scale_in(size);
+    let Some(density) = density else {
+        let surface = || {
+            Some(ColliderBuilder::new(SharedShape::new(
+                form.mesh()?.clone().scaled(Vector::splat(scale)),
+            )))
+        };
+        return same.or_else(surface);
+    };
+    let place = |points: &[Vec3]| points.iter().map(|it| vector(it * scale)).collect::<Vec<_>>();
+    let shape = |cell: &Cell| Some((Pose::IDENTITY, hull(cell, place)?.shape));
+    let shapes = || {
+        Some(form.parts().iter().filter_map(shape).collect::<Vec<_>>()).filter(|it| !it.is_empty())
+    };
+    let collider = same.or_else(|| shapes().map(ColliderBuilder::compound))?;
+    let volumes = form.parts().iter().map(|it| (it, it.volume()));
+    let volume: f32 = volumes.clone().map(|(_, volume)| volume).sum();
+    let middle = |(cell, volume): (&Cell, f32)| cell.middle().unwrap_or_default() * volume;
+    let middle = volumes.clone().map(middle).sum::<Vec3>() / volume;
+    let spread = volumes.map(|(cell, volume)| cell.spread(middle) * volume).sum::<Vec3>();
+    let mass = density * scale * scale * scale;
+    let spread = spread * scale * scale * mass;
+    let turns = Vec3::splat(spread.element_sum()) - spread;
+    let turns = MassProperties::new(vector(middle * scale), volume * mass, vector(turns));
+    Some(collider.mass_properties(turns))
 }
 
 /// With the mass of a piece, for the same reason. It turns as if its mass were the same on both

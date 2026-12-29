@@ -461,6 +461,7 @@ dependencies = [
 name = "forja-core"
 version = "0.1.0"
 dependencies = [
+ "forja-made",
  "forja-physics",
  "forja-pieces",
  "forja-schema",
@@ -481,6 +482,7 @@ name = "forja-made"
 version = "0.1.0"
 dependencies = [
  "forja-assets",
+ "forja-pieces",
  "glam 0.34.3",
  "libm",
  "png",

@@ -2,7 +2,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_core::{
-    Game, Input, Levels, MenuControls, Replay, Simulation, Status, World, first_divergence,
+    Forms, Game, Input, Levels, MenuControls, Replay, Simulation, Status, World, first_divergence,
 };
 use forja_schema::{Diagnostic, InputLog, Scene, parse_input_log, parse_scene};
 use serde_json::json;
@@ -214,7 +214,7 @@ fn a_menu_opened_while_leaving_the_level_stops_nothing() {
     let mut first = scene();
     first.levels.insert("cave".to_string());
     let others = [("cave".to_string(), scene())].into();
-    let levels = Levels { first: &first, others: &others };
+    let levels = Levels { first: &first, others: &others, forms: &Forms::default() };
     let (inputs, game) = (log(9, &[(0, 9, "jump")]), Opener::<true>(|world| world.enter("cave")));
     let mut replay = Replay::new(&game, levels, &inputs);
     replay.run_until(u64::MAX);

@@ -23,3 +23,4 @@ postcard.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+forja-made.workspace = true

@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod parts;
 mod recent;
 
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
 pub use cell::{Cell, Face};
+pub use parts::parts_of;
 
 /// Points tried for each piece; the one farthest from the others is used, so that few pieces are thin.
 const TRIES: usize = 6;

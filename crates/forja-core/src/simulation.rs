@@ -154,7 +154,11 @@ impl<'a, G: Game> Simulation<'a, G> {
             assert!(G::TICKS_PER_SECOND >= 1 && G::TICKS_PER_SECOND <= MAX_TICKS_PER_SECOND);
             assert!(G::PICTURES_PER_SECOND >= 1 && G::PICTURES_PER_SECOND <= G::TICKS_PER_SECOND);
         }
-        Self { game, levels, world: World::new(levels.first, game.start(levels.first)) }
+        Self {
+            game,
+            levels,
+            world: World::new(levels.first, levels.forms, game.start(levels.first)),
+        }
     }
 
     /// Goes on from the game that [`World::save`] wrote in the same levels. Without physics it goes on
@@ -250,7 +254,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.game.enter(&mut self.world, scene, &before);
         assert!(self.world.entering.is_none(), "`Game::enter` cannot enter another level");
         self.world.looks.start(scene, self.world.look.as_ref());
-        self.world.start_physics(scene);
+        self.world.start_physics(scene, self.levels.forms);
         self.world.end_tick(G::TICK_SECONDS);
     }
 }

@@ -95,7 +95,8 @@ impl<S: Serialize + DeserializeOwned> World<S> {
             // Finding what touches may change the last bit of a place, which is already right.
             let mut bodies = world.bodies.clone();
             let solids = &mut solids_of(&mut bodies);
-            Physics::resume(settings, scene.maps.clone(), solids, began_touching, touching)
+            let named = (scene.maps.clone(), levels.forms.renamed(&scene.models));
+            Physics::resume(settings, named, solids, began_touching, touching)
         });
         Ok(world)
     }

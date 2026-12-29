@@ -293,7 +293,9 @@ mod tests {
         let (first, others) = (scene(0), BTreeMap::from([("next".to_string(), scene(100))]));
         let log = r#"{"format": 1, "ticks": 8, "spans": []}"#;
         let log: InputLog = parse_input_log(log, &forja_core::controls_of::<Rules>()).unwrap();
-        let mut replay = Replay::new(&rules, Levels { first: &first, others: &others }, &log);
+        let forms = forja_core::Forms::default();
+        let mut replay =
+            Replay::new(&rules, Levels { first: &first, others: &others, forms: &forms }, &log);
         let mut watch = Watch::new(promises);
         watch.look(replay.world()).unwrap();
         while replay.step() {

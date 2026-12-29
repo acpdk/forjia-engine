@@ -77,8 +77,8 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_OTHER_LOOKS))]
     pub other_looks: Vec<Look>,
-    /// The 3D models of the level: a name for each `.glb` file. Paths are relative to the
-    /// scene and use `/`. The `check` command shows the proportions of each model.
+    /// The 3D models of the level: a name for each `.glb` file, or `.made` program. Paths are relative
+    /// to the scene and use `/`. The `check` command shows the proportions of each model.
     #[serde(
         default,
         deserialize_with = "unique_names",

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use forja_core::{Game, Levels};
+use forja_core::{Forms, Game, Levels};
 use forja_render::Art;
 use forja_schema::{InputLog, Look, MAX_LEVELS, Scene};
 use serde_json::Value;
@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::art::load_art;
 use crate::envelope::Envelope;
 use crate::files::{read_text, scene_of};
+use crate::models::{forms_of, make_forms};
 
 /// Most bytes of all the levels of a game but the first: they are in memory during the whole game.
 const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -18,13 +19,19 @@ pub(crate) struct LevelFiles {
     path: String,
     pub(crate) first: Scene,
     others: BTreeMap<String, Scene>,
+    forms: Forms,
 }
 
 impl LevelFiles {
     pub(crate) fn read<G: Game>(game: &G, path: &str) -> Result<Self, Envelope> {
         let first = scene_of(game, path, &read_text(path)?)?;
         let mut missing: BTreeSet<String> = first.levels.clone();
-        let mut read = Self { path: path.to_string(), first, others: BTreeMap::new() };
+        let mut read = Self {
+            path: path.to_string(),
+            first,
+            others: BTreeMap::new(),
+            forms: Forms::default(),
+        };
         let mut bytes = 0_usize;
         while let Some(level) = missing.pop_first() {
             let file = read.path_of(Some(&level));
@@ -42,11 +49,18 @@ impl LevelFiles {
             missing.extend(new.cloned());
             read.others.insert(level, scene);
         }
+        read.forms = forms_of(path, read.scenes().map(|(_, scene)| scene));
+        read.make_forms(None)?;
         Ok(read)
     }
 
     pub(crate) fn levels(&self) -> Levels<'_> {
-        Levels { first: &self.first, others: &self.others }
+        Levels { first: &self.first, others: &self.others, forms: &self.forms }
+    }
+
+    /// Makes what the models of a level collide with. Without this the game makes it on entering.
+    pub(crate) fn make_forms(&self, level: Option<&str>) -> Result<(), Envelope> {
+        make_forms(&self.path_of(level), self.scene(level), &self.forms)
     }
 
     /// The names of the levels, without the first scene.
@@ -68,6 +82,7 @@ impl LevelFiles {
     /// Reads everything that a level draws and prepares it for the graphics card.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_art(&self, level: &str) -> Result<Art, Envelope> {
+        self.make_forms(Some(level))?;
         let mut art = self.load_art(Some(level), None)?;
         art.prepare();
         Ok(art)

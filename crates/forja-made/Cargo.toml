@@ -17,3 +17,4 @@ libm = "0.2"
 
 [dev-dependencies]
 png.workspace = true
+forja-pieces.workspace = true

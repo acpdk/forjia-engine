@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
+use forja_physics::Forms;
 use forja_schema::{Diagnostic, Scene};
 
 /// The levels of a game: the scene where it starts, and the others by name.
@@ -9,13 +11,16 @@ pub struct Levels<'a> {
     pub first: &'a Scene,
     /// Those that `levels` of any of them names.
     pub others: &'a BTreeMap<String, Scene>,
+    /// What the models of any of them collide with, by file.
+    pub forms: &'a Forms,
 }
 
 /// A game with one level.
 impl<'a> From<&'a Scene> for Levels<'a> {
     fn from(first: &'a Scene) -> Self {
         static NONE: BTreeMap<String, Scene> = BTreeMap::new();
-        Self { first, others: &NONE }
+        static NO_FORMS: LazyLock<Forms> = LazyLock::new(Forms::default);
+        Self { first, others: &NONE, forms: &NO_FORMS }
     }
 }
 

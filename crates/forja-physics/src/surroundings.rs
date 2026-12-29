@@ -9,7 +9,7 @@ use super::rapier::{
     ColliderHandle, ContactManifold, Pose, QueryFilter, QueryFilterFlags, QueryPipeline, Real,
     Rotation, Shape, Vector,
 };
-use super::{moved, vector};
+use super::{moved, touch_mesh, vector};
 
 /// The gap that a character leaves to everything, in metres, so that rounding never puts it inside.
 pub(crate) const SKIN: Real = 0.005;
@@ -95,16 +95,20 @@ impl<'a> Surroundings<'a> {
             let Some(other) = self.query.colliders.get(*collider) else { continue };
             manifolds.clear();
             let between = place.inv_mul(other.position());
-            let known = DefaultQueryDispatcher.contact_manifolds(
-                &between,
-                self.shape,
-                other.shape(),
-                reach,
-                &mut manifolds,
-                &mut None,
-            );
             // Every shape of the engine is known.
-            if known.is_err() {
+            if let Some(mesh) = other.shape().as_trimesh() {
+                touch_mesh(mesh, (&between, self.shape), reach, &mut manifolds);
+            } else if DefaultQueryDispatcher
+                .contact_manifolds(
+                    &between,
+                    self.shape,
+                    other.shape(),
+                    reach,
+                    &mut manifolds,
+                    &mut None,
+                )
+                .is_err()
+            {
                 continue;
             }
             for manifold in &manifolds {
@@ -137,6 +141,8 @@ impl<'a> Surroundings<'a> {
         if contact.local_n1.length_squared() == 0.0 {
             return None;
         }
+        let triangle = other.as_trimesh().map(|it| it.triangle(contact.subshape2));
+        let other = triangle.as_ref().map_or(other, |it| it as &dyn Shape);
         let parts = other.as_compound().map(|it| it.shapes());
         let part = parts.and_then(|it| it.get(usize::try_from(contact.subshape2).ok()?));
         let (between, other) = match part {

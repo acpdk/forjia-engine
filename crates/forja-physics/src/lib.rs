@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod flat;
+mod form;
 mod full;
 mod solid;
 mod tiles;
@@ -17,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
 
+pub use form::{Form, Forms, Surface};
 pub use solid::{Ground, Hit, Ray, RayHit, Solid};
 
 /// Everything the physics remember between steps.
@@ -38,17 +40,17 @@ macro_rules! in_either_space {
 }
 
 impl Physics {
-    /// Starts with `solids` where they are, and finds which ones touch. `maps` are the ones that
-    /// they can name.
+    /// Starts with `solids` where they are, and finds which ones touch. `maps` and `forms`
+    /// are the ones that they can name.
     pub fn new(
         settings: &ScenePhysics,
-        maps: BTreeMap<String, TileMap>,
+        (maps, forms): (BTreeMap<String, TileMap>, Forms),
         solids: &mut [Solid],
     ) -> Self {
         let gravity = Vec3::from(settings.gravity);
         Self(match settings.space {
-            Space::Flat => Engine::Flat(Box::new(flat::Engine::new(gravity, maps, solids))),
-            Space::Full => Engine::Full(Box::new(full::Engine::new(gravity, maps, solids))),
+            Space::Flat => Engine::Flat(Box::new(flat::Engine::new(gravity, maps, forms, solids))),
+            Space::Full => Engine::Full(Box::new(full::Engine::new(gravity, maps, forms, solids))),
         })
     }
 
@@ -56,12 +58,12 @@ impl Physics {
     /// [`Physics::began_touching`] and [`Physics::touching_pairs`] said this.
     pub fn resume(
         settings: &ScenePhysics,
-        maps: BTreeMap<String, TileMap>,
+        (maps, forms): (BTreeMap<String, TileMap>, Forms),
         solids: &mut [Solid],
         began_touching: Vec<(String, String)>,
         touching: BTreeSet<(String, String)>,
     ) -> Self {
-        let mut physics = Self::new(settings, maps, solids);
+        let mut physics = Self::new(settings, (maps, forms), solids);
         in_either_space!(&mut physics.0, engine => engine.go_on_from(began_touching, touching));
         physics
     }

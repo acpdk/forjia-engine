@@ -97,8 +97,13 @@ The rest is for whoever works on the engine: an agent that writes things does no
 - **Detail that is too small**: the compiler knows how fast each value changes, so noise that no longer
   fits in the pixel fades, thresholds widen, and what is lost becomes roughness. When a cell of the
   triangles is smaller than a pixel, the colour comes from the vertices and the program does not run.
-- **Collisions**: `Made::model(30_000)` or `Made::distances` give the same surface to physics, equal on
-  every machine. They are **not connected** to the rules of a game yet: a thing still collides with its box.
+- **Collisions**: with `"physics": {"motion": "fixed", "as_model": true}` a thing collides as it is drawn.
+  What is `fixed` or `kinematic` collides with its surface, in triangles that are small only where it
+  bends. What is `dynamic` is filled with up to 16 solids without hollows: it starts as one around the
+  whole, and the one that covers the deepest air, which the program knows, is cut in two through it. So a
+  ball rests inside a bowl and a ring falls around a post. A character walks on it with its own `shape`.
+  All of it is the same to the last bit in every play and on every system. In a scene without `as_model`
+  nothing changes. Cloth and hair still touch the `shape`.
 
 It uses no compute shader and nothing that only some cards have.
 
@@ -127,6 +132,15 @@ Haven, with images of 4096.
   quarter softer from very near.
 - The middles of triangles are under 0.8 mm from the true surface in half of the rock, and under 3.5 mm
   in 99%. With 71,000 triangles: 1.5 mm and 9 mm.
+- What others touch has from 4,000 to 9,000 triangles for each of the five things of the tests, against the
+  250,000 or more that are drawn. Half of it is under 0.6 mm (amphora) to 3.9 mm (trunk of 3 m) from the
+  true surface, and 99% under 3.5 mm to 15 mm; the ground of 14 m, under 35 mm. The solids of what falls
+  stick out more: half under 4 mm in the rock of 1.8 m, 90% under 20 mm, and 65 mm in its worst hollow.
+- To prepare a thing for collisions takes from 1 to 1.6 seconds, once for each program. In a tick, a ball
+  on it takes about 0.01 ms, a character that climbs over it 0.3 ms, 3.6 at worst, and one thing that falls
+  on another 0.1 to 0.5 ms, 4 at worst. 60 rocks and amphoras that fall together take 5 ms, and 18 at worst;
+  as boxes, 0.05.
+  `-p forja-core --example forms crates/forja-made/tests` measures it.
 - A texel of a tile costs from 1,700 to 8,400 operations and from 7 to 56 reads of the noise, but only once.
 - Three agents that had never seen the format, each with the guide of one format, made a trunk, an amphora
   and a wall. A judge that did not know which was which gave 6.3 of 10 to programs, 6.5 to drawings, 5.2 to

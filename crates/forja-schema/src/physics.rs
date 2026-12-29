@@ -93,6 +93,11 @@ pub struct EntityPhysics {
     /// What it climbs, only with `"motion": "character"`. Without it, the usual steps and slopes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<Character>,
+    /// Collides with its `model` as it is drawn, and not with its `shape`. Only in `3d`, for a model that
+    /// is a `.made` file. What is `dynamic` collides with up to 16 solids that fill the model, and the
+    /// rest with its surface. For something simple, a `shape` costs less.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub as_model: bool,
 }
 
 /// What a character climbs without a jump.
@@ -146,6 +151,7 @@ impl EntityPhysics {
             turns: true,
             fast: false,
             character: None,
+            as_model: false,
         }
     }
 
@@ -221,6 +227,14 @@ impl EntityPhysics {
                 "Remove `character`, or use \"motion\": \"character\".",
             ));
         }
+        if self.as_model && self.motion == Motion::Character {
+            found.push(Diagnostic::new(
+                "character_as_model",
+                format!("{path}.physics.as_model"),
+                "a character walks with its shape",
+                "Remove `as_model`, and use \"shape\": \"capsule\".",
+            ));
+        }
         let Character { step, slope } = self.character.clone().unwrap_or_default();
         let limits = [
             ("character.step", step, 0.0..=MAX_STEP),
@@ -256,6 +270,9 @@ impl Scene {
             if let Some(map) = entity.map.as_ref().and_then(|name| self.maps.get(name)) {
                 physics.check_map(&path, entity.size, map, found);
             }
+            if physics.as_model {
+                self.check_as_model(&path, entity, space, found);
+            }
             if space.is_none() {
                 found.push(Diagnostic::new(
                     "scene_without_physics",
@@ -283,6 +300,34 @@ impl Scene {
                 "Leave space between the entities that collide, or use larger tiles.",
             ));
         }
+    }
+
+    fn check_as_model(
+        &self,
+        path: &str,
+        entity: &Entity,
+        space: Option<Space>,
+        found: &mut Vec<Diagnostic>,
+    ) {
+        let file = entity.model.as_ref().and_then(|name| self.models.get(name));
+        let is_made =
+            |file: &String| file.split('?').next().is_some_and(|it| it.ends_with(".made"));
+        let (message, fix) = if entity.map.is_some() {
+            ("it collides with its `map`", "Remove `as_model`, or the map.")
+        } else if entity.breaks.is_some() {
+            ("only a `shape` breaks", "Remove `as_model`, or `breaks`.")
+        } else if space == Some(Space::Flat) {
+            ("in 2d nothing collides as a model", "Remove `as_model`, or use \"space\": \"3d\".")
+        } else if !file.is_some_and(is_made) {
+            (
+                "it needs a `model` whose file is a program, such as `rock.made`",
+                "Remove `as_model` to collide with its `shape`, or describe the model in a .made file.",
+            )
+        } else {
+            return;
+        };
+        let at = format!("{path}.physics.as_model");
+        found.push(Diagnostic::new("cannot_be_as_model", at, message, fix));
     }
 
     fn check_solid_tiles(&self, found: &mut Vec<Diagnostic>) {

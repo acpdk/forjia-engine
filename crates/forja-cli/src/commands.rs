@@ -294,6 +294,7 @@ fn check<G: Game>(
     let art = load(None)?;
     for level in levels.names() {
         load(Some(level))?;
+        levels.make_forms(Some(level))?;
     }
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;

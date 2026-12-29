@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use forja_core::{
-    Body, Game, Input, LEVEL_ENTERED, Levels, Replay, Simulation, Status, Vec3, World,
+    Body, Forms, Game, Input, LEVEL_ENTERED, Levels, Replay, Simulation, Status, Vec3, World,
     first_divergence,
 };
 use forja_schema::{Diagnostic, InputLog, Scene, Value, parse_scene};
@@ -73,7 +73,7 @@ fn idle(ticks: u64) -> InputLog {
 #[test]
 fn a_level_starts_as_its_scene_says_and_the_state_goes_on() {
     let (first, others) = scenes();
-    let levels = Levels { first: &first, others: &others };
+    let levels = Levels { first: &first, others: &others, forms: &Forms::default() };
     let (game, still, inputs) = (Traveller(&[(99, "cave")]), Traveller(&[]), idle(400));
     let mut stayed = Replay::new(&still, levels, &inputs);
     let mut replay = Replay::new(&game, levels, &inputs);
@@ -114,7 +114,7 @@ fn a_level_starts_as_its_scene_says_and_the_state_goes_on() {
 #[test]
 fn a_game_with_levels_repeats_and_goes_on_from_a_save_in_any_of_them() {
     let (first, others) = scenes();
-    let levels = Levels { first: &first, others: &others };
+    let levels = Levels { first: &first, others: &others, forms: &Forms::default() };
     let game = Traveller(&[(20, "cave"), (30, "cave"), (40, "tower")]);
     assert_eq!(first_divergence(&game, levels, &idle(200)).unwrap(), None);
     for (tick, level) in [(20, None), (21, Some("cave")), (35, Some("cave")), (45, Some("tower"))] {
@@ -141,7 +141,9 @@ fn a_game_with_levels_repeats_and_goes_on_from_a_save_in_any_of_them() {
 fn rules_cannot_enter_a_level_that_the_scene_does_not_name() {
     let (first, others) = scenes();
     let (game, inputs) = (Traveller(&[(3, "tower")]), idle(9));
-    let mut replay = Replay::new(&game, Levels { first: &first, others: &others }, &inputs);
+    let forms = Forms::default();
+    let mut replay =
+        Replay::new(&game, Levels { first: &first, others: &others, forms: &forms }, &inputs);
     replay.run_until(u64::MAX);
 }
 
@@ -193,7 +195,9 @@ fn what_enter_moves_touches_only_where_it_leaves_it() {
     };
     let (first, others) = (house(&["house"], 5.0), [("house".to_string(), house(&[], 0.0))].into());
     let inputs = idle(9);
-    let mut replay = Replay::new(&Doors, Levels { first: &first, others: &others }, &inputs);
+    let forms = Forms::default();
+    let mut replay =
+        Replay::new(&Doors, Levels { first: &first, others: &others, forms: &forms }, &inputs);
     replay.step();
     let entered = replay.world().new_events().next().unwrap().position;
     assert_eq!(entered, None, "it happened to the level, not to the entity with its name");

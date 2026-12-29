@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use forja_assets::{AssetError, Model, Rig, in_parallel};
-use forja_made::Made;
-use forja_schema::{Diagnostic, Scene, limit};
+use forja_core::{Form, Forms};
+use forja_made::{Made, MadeError, Solid};
+use forja_schema::{Diagnostic, Motion, Scene, limit};
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
@@ -34,26 +35,87 @@ const MADE_TRIANGLES: f32 = 500_000.0;
 /// Reads a model, or makes it when its file is a program. `rock.made?seed=3&triangles=100000` is
 /// another rock of the same kind, with fewer triangles.
 fn load(folder: &Path, file: &str) -> Result<Model, AssetError> {
-    let (name, wanted) = file.split_once('?').unwrap_or((file, ""));
-    if !name.ends_with(".made") {
+    if !is_made(file) {
         return Model::load(folder, file);
     }
-    let number = |key: &str, usual: f32| {
-        let found = wanted.split('&').find_map(|it| it.strip_prefix(key)?.strip_prefix('='));
-        found.and_then(|it| it.parse().ok()).unwrap_or(usual)
-    };
+    read_made(folder, file)?.model(triangles_of(file)).map_err(mistake)
+}
+
+/// How many triangles draw what a program describes.
+fn triangles_of(file: &str) -> usize {
+    wanted_in(file, "triangles", MADE_TRIANGLES).clamp(0.0, 2_000_000.0) as usize
+}
+
+fn is_made(file: &str) -> bool {
+    file.split('?').next().is_some_and(|name| name.ends_with(".made"))
+}
+
+/// The number that the name of a file asks for after its `?`.
+fn wanted_in(file: &str, key: &str, usual: f32) -> f32 {
+    let (_, wanted) = file.split_once('?').unwrap_or_default();
+    let found = wanted.split('&').find_map(|it| it.strip_prefix(key)?.strip_prefix('='));
+    found.and_then(|it| it.parse().ok()).unwrap_or(usual)
+}
+
+fn read_made(folder: &Path, file: &str) -> Result<Made, AssetError> {
+    let name = file.split('?').next().unwrap_or_default();
     let bytes = forja_files::read(&folder.join(name), 1024 * 1024)
         .map_err(|it| AssetError { message: it.to_string(), fix: "Write the file." })?;
     let text = String::from_utf8_lossy(&bytes);
-    let triangles = number("triangles", MADE_TRIANGLES).clamp(0.0, 2_000_000.0) as usize;
-    let made = Made::read(&text, number("seed", 0.0)).and_then(|it| it.model(triangles));
-    made.map_err(|it| {
-        let line = it.line.map(|line| format!("line {line}: ")).unwrap_or_default();
-        AssetError {
-            message: format!("{line}{}. {}", it.message, it.fix),
-            fix: "Read docs/made.md.",
-        }
+    Made::read(&text, wanted_in(file, "seed", 0.0)).map_err(mistake)
+}
+
+fn mistake(found: MadeError) -> AssetError {
+    let line = found.line.map(|line| format!("line {line}: ")).unwrap_or_default();
+    AssetError {
+        message: format!("{line}{}. {}", found.message, found.fix),
+        fix: "Read docs/made.md.",
+    }
+}
+
+/// What the models of `scenes`, beside `path`, collide with. Each one is made when something needs it.
+pub(crate) fn forms_of<'a>(path: &str, scenes: impl Iterator<Item = &'a Scene>) -> Forms {
+    let folder = Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf();
+    let mut forms = Forms::default();
+    let files: BTreeSet<_> = scenes.flat_map(|scene| scene.models.values()).collect();
+    for file in files.into_iter().filter(|file| is_made(file)) {
+        let (folder, name) = (folder.clone(), file.clone());
+        forms.insert(file.clone(), move || form_of(&folder, &name).map_err(|it| it.message));
+    }
+    forms
+}
+
+fn form_of(folder: &Path, file: &str) -> Result<Form, AssetError> {
+    /// What is smaller than this share of its longest side makes no solid.
+    const DETAIL: f32 = 0.005;
+    let made = read_made(folder, file)?;
+    let Solid { bounds, corners, triangles } = made.solid(triangles_of(file)).map_err(mistake)?;
+    let [low, high] = bounds;
+    let width = (high - low).max_element() * DETAIL;
+    Ok(Form::new(bounds, (corners, triangles), move |places| made.distances(places, width)))
+}
+
+/// Makes what the entities of the scene at `path` collide with, so that the game does not wait for it.
+pub(crate) fn make_forms(path: &str, scene: &Scene, forms: &Forms) -> Result<(), Envelope> {
+    let solid = scene.entities.iter().filter_map(|entity| {
+        let physics = entity.physics.as_ref().filter(|it| it.as_model)?;
+        Some((entity.model.as_ref()?, physics.motion == Motion::Dynamic))
+    });
+    let solid: Vec<_> = solid.collect::<BTreeSet<_>>().into_iter().collect();
+    let mut found: Vec<_> = in_parallel(&solid, |(name, falls)| {
+        let why = match forms.get(scene.models.get(*name)?)? {
+            Ok(form) if !falls || !form.parts().is_empty() => return None,
+            Ok(_) => "it is too thin for something dynamic",
+            Err(why) => why,
+        };
+        let fix = "Read docs/made.md.";
+        Some(Diagnostic::new("bad_model", format!("models.{name}"), why, fix))
     })
+    .into_iter()
+    .flatten()
+    .collect();
+    limit(&mut found);
+    if found.is_empty() { Ok(()) } else { Err(Envelope::bad_file(path, &found)) }
 }
 
 /// Reads every model of the scene at `path`.
@@ -218,6 +280,36 @@ mod tests {
     use forja_assets::{Material, Mesh, Texture};
 
     use super::*;
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn says_what_is_wrong_in_a_model_that_collides() {
+        let folder = std::env::temp_dir().join(format!("forja-forms-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let skin = "fn skin(p: vec3f, n: vec3f, open: f32) -> Skin { return Skin(p, 0.5, 0.0); }";
+        for (file, shape) in [("good", "ball(p, 1.0)"), ("bad", "bal(p, 1.0)")] {
+            let text = format!("fn shape(p: vec3f) -> f32 {{ return {shape}; }}\n{skin}");
+            std::fs::write(folder.join(format!("{file}.made")), text).unwrap();
+        }
+        let path = folder.join("scene.json").display().to_string();
+        let answers = ["good.made", "good.made?seed=2", "bad.made", "none.made"].map(|file| {
+            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0],
+                "camera": {"position": [0, 1, 1], "target": [0, 0, 0],
+                    "projection": {"kind": "orthographic", "height": 1}},
+                "physics": {"space": "3d"}, "models": {"it": file},
+                "entities": [{"id": "a", "position": [0, 0, 0], "size": [1, 1, 1], "color": [1, 1, 1],
+                    "model": "it", "physics": {"motion": "dynamic", "as_model": true}}]});
+            let scene = forja_schema::parse_scene(&scene.to_string()).unwrap();
+            let forms = forms_of(&path, std::iter::once(&scene));
+            let answer = make_forms(&path, &scene, &forms).err()?.to_json();
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            let found = &answer["data"]["diagnostics"][0];
+            Some((found["code"].clone(), found["path"].clone()))
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+        let wrong = Some((json!("bad_model"), json!("models.it")));
+        assert_eq!(answers, [None, None, wrong.clone(), wrong]);
+    }
 
     #[test]
     fn all_the_models_of_a_scene_share_the_limits() {

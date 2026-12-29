@@ -7,6 +7,8 @@ mod breaks;
 mod character_limits;
 #[path = "physics/characters.rs"]
 mod characters;
+#[path = "physics/forms.rs"]
+mod forms;
 #[path = "physics/tiles.rs"]
 mod tiles;
 

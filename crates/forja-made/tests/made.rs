@@ -61,3 +61,19 @@ fn an_error_says_the_line() {
     let error = Made::read(text, 0.0).err().unwrap();
     assert!(error.line == Some(2) && error.message.contains("bal"), "{error:?}");
 }
+
+#[test]
+fn what_collides_is_as_large_as_what_is_drawn() {
+    for text in [ROCK, include_str!("trunk.made")] {
+        let made = Made::read(text, 0.0).unwrap();
+        let drawn = made.model(500_000).unwrap().bounds;
+        let solid = made.solid(500_000).unwrap();
+        assert!(drawn[0].distance(solid.bounds[0]) < 0.003, "{drawn:?} {:?}", solid.bounds);
+        assert!(drawn[1].distance(solid.bounds[1]) < 0.003, "{drawn:?} {:?}", solid.bounds);
+        assert!(solid.triangles.len() < 12_000, "{}", solid.triangles.len());
+        let mut far: Vec<_> =
+            made.distances(&solid.corners, 0.0005).iter().map(|it| it.abs()).collect();
+        far.sort_by(f32::total_cmp);
+        assert!(far[far.len() * 9 / 10] < 0.012, "{}", far[far.len() * 9 / 10]);
+    }
+}

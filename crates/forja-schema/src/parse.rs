@@ -637,6 +637,34 @@ mod tests {
     }
 
     #[test]
+    fn only_what_a_program_describes_collides_as_its_model() {
+        let found = |change: fn(&mut Value)| {
+            let mut scene = scene();
+            scene["physics"] = json!({"space": "3d"});
+            scene["models"] = json!({"rock": "rock.made?seed=3", "tree": "tree.glb"});
+            scene["entities"][0]["model"] = json!("rock");
+            scene["entities"][0]["physics"] = json!({"motion": "dynamic", "as_model": true});
+            change(&mut scene);
+            let found = parse_scene(&scene.to_string()).err().unwrap_or_default();
+            found.into_iter().map(|found| found.code).collect::<Vec<_>>()
+        };
+        assert_eq!(found(|_| {}), [""; 0]);
+        let cases: [fn(&mut Value); 4] = [
+            |scene| scene["entities"][0]["model"] = json!("tree"),
+            |scene| scene["entities"][0]["model"] = json!(null),
+            |scene| scene["physics"]["space"] = json!("2d"),
+            |scene| scene["entities"][0]["breaks"] = json!({"pieces": 4}),
+        ];
+        for (index, case) in cases.into_iter().enumerate() {
+            assert!(found(case).contains(&"cannot_be_as_model"), "{index}: {:?}", found(case));
+        }
+        let walks = |scene: &mut Value| {
+            scene["entities"][0]["physics"]["motion"] = json!("character");
+        };
+        assert_eq!(found(walks), ["character_as_model"]);
+    }
+
+    #[test]
     fn refuses_too_many_entities_inside_each_other() {
         let codes = |motion: &str, count: u16, space: &str, gap: f32, turn: f32| {
             let mut scene = scene();

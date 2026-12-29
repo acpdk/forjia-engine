@@ -168,7 +168,29 @@ fn openness(around: &[(f32, Near)], corners: &[Vec3], normals: &[Vec3]) -> Vec<f
     open
 }
 
-pub(crate) fn model(made: &Made, triangles: usize) -> Result<Model, MadeError> {
+/// What of a thing collides.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Solid {
+    /// Its lowest and highest corner, as it is drawn.
+    pub bounds: [Vec3; 2],
+    /// The corners of its triangles.
+    pub corners: Vec<Vec3>,
+    /// The three corners of each one, counter-clockwise seen from outside.
+    pub triangles: Vec<[u32; 3]>,
+}
+
+/// The surface, without how it looks.
+struct Surface {
+    corners: Vec<Vec3>,
+    normals: Vec<Vec3>,
+    /// Three for each triangle, counter-clockwise seen from outside.
+    indices: Vec<u32>,
+    /// How wide the triangles are.
+    cell: f32,
+}
+
+/// The cubes that may have a piece of the surface, as small as so many triangles need.
+fn cubes_of(made: &Made, triangles: usize) -> Result<Cubes, MadeError> {
     let mut cubes = Cubes { side: REACH, at: places(2).map(|it| it - 1).collect() };
     let mut longest = 0.0;
     while longest / cubes.side < ROUGH {
@@ -199,6 +221,11 @@ pub(crate) fn model(made: &Made, triangles: usize) -> Result<Model, MadeError> {
         let width = halves.side / SIDE as f32;
         cubes = halves.keep(made, width);
     }
+    Ok(cubes)
+}
+
+/// What each cube has, with where its corners look. It changes their order.
+fn blocks_in(made: &Made, cubes: &mut Cubes) -> Vec<(Block, Vec<Vec3>)> {
     let cell = cubes.side / SIDE as f32;
     let side = cubes.side;
     // The blocks beside each other share what of the program is not the same in all of them.
@@ -219,7 +246,37 @@ pub(crate) fn model(made: &Made, triangles: usize) -> Result<Model, MadeError> {
         };
         group.iter().map(of_block).collect::<Vec<_>>()
     });
-    let mut blocks: Vec<_> = blocks.into_iter().flatten().collect();
+    blocks.into_iter().flatten().collect()
+}
+
+/// The lowest and the highest corner of the surface with so many triangles, which only takes the cubes
+/// that are farthest out.
+fn bounds_with(made: &Made, triangles: usize) -> Result<[Vec3; 2], MadeError> {
+    let cubes = cubes_of(made, triangles)?;
+    let mut bounds = [Vec3::INFINITY, Vec3::NEG_INFINITY];
+    for way in Vec3::AXES.into_iter().flat_map(|axis| [axis, -axis]) {
+        let mut layers: BTreeMap<i32, Vec<IVec3>> = BTreeMap::new();
+        for at in &cubes.at {
+            layers.entry(-at.dot(way.as_ivec3())).or_default().push(*at);
+        }
+        for at in layers.into_values() {
+            let mut layer = Cubes { side: cubes.side, at };
+            let blocks = blocks_in(made, &mut layer);
+            let corners: Vec<_> = blocks.into_iter().flat_map(|(block, _)| block.corners).collect();
+            if !corners.is_empty() {
+                let [low, high] = bounds_of(&corners);
+                bounds = [bounds[0].min(low), bounds[1].max(high)];
+                break;
+            }
+        }
+    }
+    Ok(bounds)
+}
+
+fn surface(made: &Made, triangles: usize) -> Result<Surface, MadeError> {
+    let mut cubes = cubes_of(made, triangles)?;
+    let cell = cubes.side / SIDE as f32;
+    let mut blocks = blocks_in(made, &mut cubes);
     let all = blocks.iter().map(|(block, _)| block.corners.len()).sum::<usize>();
     if all == 0 {
         return Err(MadeError::whole("the thing is too thin", "Make it thicker, or smaller."));
@@ -265,10 +322,62 @@ pub(crate) fn model(made: &Made, triangles: usize) -> Result<Model, MadeError> {
             if across(a, c) <= across(b, d) { [a, b, c, a, c, d] } else { [a, b, d, b, c, d] }
         })
         .collect();
-    let (low, high) =
-        corners.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), it| {
-            (low.min(*it), high.max(*it))
-        });
+    Ok(Surface { corners, normals, indices, cell })
+}
+
+/// The surface as a model is drawn from far, so with fewer triangles where it is almost flat.
+pub(crate) fn solid(made: &Made, drawn: usize) -> Result<Solid, MadeError> {
+    /// Before those that are not needed go.
+    const TRIANGLES: usize = 120_000;
+    /// How far it may stay from the surface, in metres.
+    const LOOSE: f32 = 0.015;
+    /// The same as a share of its longest side.
+    const LOOSE_SHARE: f32 = 0.005;
+    let Surface { corners, indices, .. } = surface(made, TRIANGLES)?;
+    let bounds = bounds_of(&corners);
+    let vertex = |position: &Vec3| Vertex {
+        position: *position,
+        normal: Vec3::ZERO,
+        uv: [0.0; 2],
+        color: [0; 4],
+        bones: [0; 4],
+        weights: [u16::MAX, 0, 0, 0],
+    };
+    let vertices = corners.iter().map(vertex).collect();
+    let mesh = Mesh { vertices, indices, ..Mesh::default() };
+    let ignored = Vec::new();
+    let model = Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored };
+    let largest = (bounds[1] - bounds[0]).max_element() * LOOSE_SHARE;
+    let largest = largest.min(LOOSE);
+    let mut number_of = vec![NOBODY; corners.len()];
+    let (mut kept, mut simple) = (Vec::new(), Vec::new());
+    for patches in model.patches() {
+        let chosen = patches.choose(|step| step.mistake <= largest);
+        let chosen = patches.patches.iter().zip(chosen).filter(|(_, is_chosen)| *is_chosen);
+        for triangle in chosen.flat_map(|(patch, _)| patch.indices.as_chunks().0) {
+            simple.push(triangle.map(|corner: u32| {
+                let number = &mut number_of[corner as usize];
+                if *number == NOBODY {
+                    *number = kept.len() as u32;
+                    kept.push(corners[corner as usize]);
+                }
+                *number
+            }));
+        }
+    }
+    // Smaller triangles reach a little farther, and what collides has to be as large as what is seen.
+    let bounds = if drawn == TRIANGLES { bounds } else { bounds_with(made, drawn)? };
+    Ok(Solid { bounds, corners: kept, triangles: simple })
+}
+
+fn bounds_of(corners: &[Vec3]) -> [Vec3; 2] {
+    let empty = [Vec3::INFINITY, Vec3::NEG_INFINITY];
+    corners.iter().fold(empty, |[low, high], it| [low.min(*it), high.max(*it)])
+}
+
+pub(crate) fn model(made: &Made, triangles: usize) -> Result<Model, MadeError> {
+    let Surface { corners, normals, indices, cell } = surface(made, triangles)?;
+    let [low, high] = bounds_of(&corners);
     let size = (high - low).max_element();
 
     let chunks: Vec<_> = corners.chunks(1024).zip(normals.chunks(1024)).collect();

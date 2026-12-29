@@ -15,6 +15,8 @@ pub struct Solid<'a> {
     pub piece: Option<&'a Piece>,
     /// Name of the tile map it collides with instead.
     pub map: Option<&'a str>,
+    /// Name of the form it collides with instead, when its settings say so.
+    pub form: Option<&'a str>,
     /// Full width, height and depth, in metres.
     pub size: Vec3,
     /// Centre, in metres.
@@ -103,8 +105,9 @@ impl Solid<'_> {
         if let (Some(name), None) = (self.map, map) {
             panic!("the rules broke {}.map: the scene has no map `{name}`", self.id);
         }
-        // A piece has any shape in its box.
-        let shape = if self.piece.is_some() { Shape::Box } else { self.shape };
+        // A piece or a form has any shape in its box.
+        let is_any = self.piece.is_some() || self.form.is_some();
+        let shape = if is_any { Shape::Box } else { self.shape };
         let found = self.settings.mistakes(self.id, shape, self.size.to_array(), map);
         if let Some(first) = found.first() {
             assert!(found.is_empty(), "the rules broke {}: {}", first.path, first.message);
