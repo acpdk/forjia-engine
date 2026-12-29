@@ -1,5 +1,8 @@
 //! 2D: x and y, and turns around z. The `z` of a solid is never touched.
 
+#[path = "calm.rs"]
+#[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
+mod calm;
 #[path = "engine.rs"]
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod engine;

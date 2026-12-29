@@ -537,6 +537,29 @@ fn what_sleeps_moves_when_something_hits_it() {
 }
 
 #[test]
+fn what_goes_slowly_among_things_that_rest_is_not_stopped() {
+    /// Late enough for the boxes to be asleep.
+    const LATE: u64 = 2 * SECOND;
+    let rule = |world: &mut World<()>| {
+        if world.tick() == LATE {
+            world.bodies.get_mut("ball").unwrap().velocity.x = 0.2;
+        }
+    };
+    let boxes = (0..60_u8).map(|n| {
+        let place = [f32::from(n % 20), 0.5, f32::from(n / 20)];
+        cube(&format!("box{n:02}"), place, dynamic())
+    });
+    let smooth = EntityPhysics { friction: 0.0, ..dynamic() };
+    let ball = cube("ball", [2.0, 1.25, 1.0], smooth);
+    let ball = Entity { shape: Shape::Ball, size: [0.5; 3], ..ball };
+    let scene = scene(Space::Full, boxes.chain([floor(), ball]).collect());
+    let from = after(&scene, LATE, rule, "ball").position.x;
+    let to = after(&scene, LATE + 5 * SECOND, rule, "ball").position.x;
+    // It loses some speed where two boxes meet, also when nothing may sleep.
+    assert!(to - from > 0.6, "{}", to - from);
+}
+
+#[test]
 fn a_ball_spins_as_fast_as_the_rules_say() {
     let rule = |world: &mut World<()>| world.bodies.get_mut("ball").unwrap().spin = Vec3::Z * 300.0;
     for space in SPACES {
