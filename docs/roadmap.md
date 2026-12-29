@@ -17,7 +17,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: menus described in the scene.
 - Done: levels that lead to others.
 - Done: saved games, from any tick, as text.
-- The delay from input to picture, measured and reported.
+- Done: the delay from input to picture, measured and reported.
 - What a person played, saved as an input log.
 - Done: 3D models with their textures, from GLB files.
 - Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief
@@ -32,6 +32,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 
 - The twelve operations of ForjIA's engine contract, and `engine-forjia` in ForjIA. Done here: `games/starter`,
   the project that ForjIA copies, and games that open without a command line.
+- Done: what a game promises, checked in every tick of a play.
 - Done: a bot that plays step by step without a window, for ForjIA.
 - Done: animated models, with bones or by parts, that change from one animation to another little by little,
   and faces with expressions.

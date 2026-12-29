@@ -28,6 +28,7 @@ commands.
 | Decision | Why |
 |---|---|
 | Scenes and inputs are JSON with a schema | Every model writes it, and each mistake has a place, a cause and a fix |
+| What a game promises is a text file with a few conditions, checked by `run` in every tick, not code | The end of a play hides most mistakes of the rules; a file needs no compiling, says what broke without running a debugger, and cannot repeat a mistake of the rules by calling them |
 | No editor | Nobody would use it; the commands do its work |
 | Fixed ticks, all state in `World`, ordered maps | The same files always give the same game, so a failure can be repeated and located |
 | 120 ticks per second unless the game says otherwise | An input waits for the next tick: 8.3 ms at most, against 16.7 ms at 60 |

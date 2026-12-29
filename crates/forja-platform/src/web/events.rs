@@ -16,6 +16,8 @@ const LINES_PER_NOTCH: f64 = 3.0;
 #[derive(Default)]
 pub(crate) struct Inbox {
     pub(crate) said: Vec<Said>,
+    /// When the oldest press that nobody asked for yet happened, in milliseconds of the page.
+    pub(crate) pressed_at: Option<f64>,
     /// Ends the wait of the game.
     pub(crate) wake: Option<js_sys::Function>,
     pub(crate) wishes: Wishes,
@@ -76,12 +78,16 @@ pub(crate) fn listen(window: &web_sys::Window, canvas: &HtmlCanvasElement, inbox
                 grant(inbox, canvas);
             }
             if !event.repeat() {
+                if is_down {
+                    note_press(event, inbox);
+                }
                 inbox.borrow_mut().said.push(Said::Key { code: event.code(), is_down });
             }
         });
     }
     on::<MouseEvent>(canvas, "mousedown", inbox, canvas, |event, inbox, canvas| {
         grant(inbox, canvas);
+        note_press(event, inbox);
         push_button(event, inbox, true);
     });
     // Over the whole window, so that a button let go outside the canvas is not left held.
@@ -116,6 +122,9 @@ pub(crate) fn listen(window: &web_sys::Window, canvas: &HtmlCanvasElement, inbox
             }
             if matches!(moment, Moment::Lifted) {
                 grant(inbox, canvas);
+            }
+            if matches!(moment, Moment::Landed) {
+                note_press(event, inbox);
             }
             push_fingers(event, inbox, canvas, moment);
         });
@@ -167,6 +176,10 @@ fn grant(inbox: &Shared, canvas: &HtmlCanvasElement) {
     if wishes.fullscreen && document.fullscreen_element().is_none() {
         drop(canvas.request_fullscreen());
     }
+}
+
+fn note_press(event: &Event, inbox: &Shared) {
+    inbox.borrow_mut().pressed_at.get_or_insert(event.time_stamp());
 }
 
 /// Reloading, the tools of the browser and its shortcuts still work.

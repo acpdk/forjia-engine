@@ -138,6 +138,56 @@ fn pictures_one_after_another_have_the_same_light_as_each_alone() {
     }
 }
 
+#[test]
+fn the_light_goes_little_by_little_to_the_one_of_a_picture_alone() {
+    let mut start = frame(Vec3::new(0.0, 2.0, 3.0), Vec3::new(-3.0, 1.0, -4.0), house(0.3));
+    start.sky = Some(EVEN);
+    start.tick_seconds = 1.0 / 60.0;
+    let mut darker = start.clone();
+    darker.sky = Some(Sky { top: [0.1; 3], horizon: [0.1; 3], ground: [0.1; 3] });
+    let mut other = start.clone();
+    other.camera.position = [0.6, 2.0, 5.0];
+    other.items.insert(1, thing(Vec3::new(-2.0, 1.0, -2.0), Vec3::ONE, [0.9, 0.0, 0.0]));
+    let renderer = Renderer::new().unwrap();
+    let mut tick = 0;
+    let mut next = |frame: &Frame, ticks: u64| {
+        tick += ticks;
+        renderer.render_next(&Frame { tick, ..frame.clone() }, SIDE, SIDE).unwrap()
+    };
+    let bright = |image: &Image| color(image, 0.2, 0.5)[1];
+    assert!(next(&start, 1) == draw(&start), "the first one has all its light");
+    let mut last = bright(&draw(&start));
+    let end = bright(&draw(&darker));
+    let mut steps = Vec::new();
+    for _ in 0..20 {
+        let now = bright(&next(&darker, 1));
+        steps.push(last - now);
+        last = now;
+    }
+    // One third of a second is enough, and no picture has much more of the change than others.
+    let most = steps.iter().copied().fold(0.0, f32::max);
+    assert!(
+        steps.iter().all(|it| *it >= -1.0) && most < steps.iter().sum::<f32>() / 4.0,
+        "{steps:?}"
+    );
+    assert_eq!(last, end);
+    assert!(next(&darker, 1) == draw(&darker), "it ends as alone");
+    // Several changes, one on top of the other, with pictures of any length.
+    for (frame, ticks) in [(&other, 1), (&start, 4), (&darker, 2), (&other, 3), (&start, 0)] {
+        next(frame, ticks);
+        next(frame, ticks);
+    }
+    for _ in 0..30 {
+        next(&other, 1);
+    }
+    assert!(next(&other, 1) == draw(&other), "it ends as alone after all of them");
+    let mut away = start.clone();
+    away.items.push(thing(Vec3::new(900.0, 1.0, 0.0), Vec3::ONE, [0.0, 0.9, 0.0]));
+    away.camera.position = [900.0, 2.0, 5.0];
+    away.camera.target = [900.0, 1.0, 0.0];
+    assert!(next(&away, 1) == draw(&away), "another place has all its light at once");
+}
+
 /// A cube of one metre that gives light, whose sides look outwards.
 fn cube(emissive: [f32; 3], looks: Vec<Look>) -> Renderer {
     let mut mesh =
