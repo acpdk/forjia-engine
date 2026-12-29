@@ -24,6 +24,9 @@ pub(crate) struct Map {
     pub(crate) side: u32,
     /// From the scene to the map.
     pub(crate) matrix: Mat4,
+    /// Whole pixels that what it sees has moved to the right and down, for one that follows the
+    /// camera. Nothing when it is not worth to keep what is still in it.
+    pub(crate) origin: Option<(i32, i32)>,
 }
 
 impl KeptMaps {
@@ -96,5 +99,70 @@ impl Emptier {
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.0);
         pass.draw(0..3, 0..1);
+    }
+}
+
+/// Fills the viewport with a map of another texture of depth.
+pub(crate) struct Copier(wgpu::RenderPipeline);
+
+impl Copier {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("still.wgsl"));
+        Self(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("copy a map"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: None,
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: None,
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            multiview_mask: None,
+            cache: None,
+        }))
+    }
+
+    /// What reads `source`.
+    pub(crate) fn bind(
+        &self,
+        device: &wgpu::Device,
+        source: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("copy a map"),
+            layout: &self.0.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(source),
+            }],
+        })
+    }
+
+    /// `start` is the pixel of `source` with the corner of the map, which goes on from the other side.
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        source: &wgpu::BindGroup,
+        (left, top): (u32, u32),
+    ) {
+        let start = left | top << 16;
+        pass.set_pipeline(&self.0);
+        pass.set_bind_group(0, source, &[]);
+        pass.draw(0..3, start..start.saturating_add(1));
     }
 }
