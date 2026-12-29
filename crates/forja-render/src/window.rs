@@ -55,7 +55,7 @@ impl WindowRenderer {
         let offered = surface.get_capabilities(&adapter).formats;
         let format = Screen::choose_format(&offered).ok_or_else(refused)?;
         let mut config = surface.get_default_config(&adapter, 1, 1).ok_or_else(refused)?;
-        let painter = Painter::new(adapter).await?;
+        let painter = Painter::new(adapter, false).await?;
         let screen = Screen::new(&painter, format)?;
         config.format = format;
         config.desired_maximum_frame_latency = PICTURES_WAITING;

@@ -682,6 +682,8 @@ pub(crate) mod tests {
         assert!(times["middle"].as_f64().unwrap() > 0.0, "{answer}");
         assert!(times["slowest"].as_f64() >= times["middle"].as_f64(), "{answer}");
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
+        let on_card = &of["milliseconds_on_card"];
+        assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
         assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 18, "{answer}");
     }
 

@@ -53,6 +53,11 @@ mod slots;
 mod smoke;
 mod sprites;
 mod squeeze;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(dead_code, reason = "a browser does not say these times")
+)]
+mod stages;
 mod steady;
 mod texts;
 mod things;

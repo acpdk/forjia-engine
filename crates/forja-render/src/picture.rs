@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::error::gpu;
 use forja_schema::TouchMark;
 
@@ -5,6 +7,7 @@ use crate::marks::Marks;
 use crate::mistakes::Watch;
 use crate::painter::{COLOR, Painter};
 use crate::screen::Enlarger;
+use crate::stages::Stages;
 use crate::turns::{self, Closed, Closing, Turn};
 use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, RenderError};
 
@@ -31,7 +34,7 @@ impl Renderer {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(Painter::find_adapter(&instance, None))?;
         let adapter_info = adapter.get_info();
-        let painter = pollster::block_on(Painter::new(adapter))?;
+        let painter = pollster::block_on(Painter::new(adapter, true))?;
         let enlarger = Enlarger::new(&painter.device, COLOR.remove_srgb_suffix())?;
         let marks = Marks::new(&painter.device, COLOR.remove_srgb_suffix());
         let takes_turns = turns::are_needed(&adapter_info);
@@ -137,6 +140,32 @@ impl Renderer {
             let done = wgpu::PollType::wait_indefinitely();
             self.painter.device.poll(done).map(|_| ()).map_err(gpu)
         })
+    }
+
+    /// The same, and says how long the graphics card took with each part of the picture, in the order in
+    /// which it drew them. Nothing if the card cannot say it.
+    ///
+    /// # Errors
+    /// The same as [`Self::render`].
+    pub fn draw_in_stages(
+        &self,
+        frame: &Frame,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<Vec<(&'static str, Duration)>>, RenderError> {
+        self.painter.stages.replace(Stages::new(&self.painter.device));
+        let times = self.record(frame, (width, height), false, |mut encoder, _| {
+            let Painter { device, queue, stages, .. } = &self.painter;
+            let Some(stages) = stages.take() else {
+                queue.submit([encoder.finish()]);
+                return crate::mistakes::wait_for(device, None).map(|()| None);
+            };
+            let marks = stages.resolve(device, &mut encoder);
+            queue.submit([encoder.finish()]);
+            Ok(Some(stages.times(&self.read(&marks)?, queue.get_timestamp_period())))
+        });
+        self.painter.stages.take();
+        times
     }
 
     /// Writes down how to draw `frame`, and `finish` does it. With `is_alone` the picture has nothing of
@@ -481,6 +510,31 @@ mod tests {
         assert!(first > all / 3 && appeared == 0, "{first} {appeared} {all}");
         // The depth of the contact shade is enough to know it in the same picture.
         assert_eq!(next(true, true), [0, 0]);
+    }
+
+    #[test]
+    fn the_card_says_how_long_each_part_of_a_picture_takes() {
+        let renderer = Renderer::new().unwrap();
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0, 1.0, 5.0], target: [0.0; 3], projection };
+        let mut frame = Frame::new(camera, [0.5; 3]);
+        frame.look = Some(Look { contact_shade: true, drawn: true, ..Look::default() });
+        let before = renderer.render(&frame, 64, 64).unwrap();
+        let times = renderer.draw_in_stages(&frame, 64, 64).unwrap();
+        let can_say = renderer.painter.device.features().contains(crate::stages::FEATURES);
+        assert_eq!(times.is_some(), can_say);
+        let parts = times.map(|times| times.into_iter().map(|(part, _)| part).collect::<Vec<_>>());
+        let expected = [
+            "contact shade",
+            "things",
+            "drawn lines",
+            "smoke, particles and labels",
+            "finish",
+            "texts",
+        ];
+        assert!(parts.is_none_or(|parts| parts == expected));
+        assert!(renderer.painter.stages.borrow().is_none(), "the next one is not measured");
+        assert!(renderer.render(&frame, 64, 64).unwrap() == before);
     }
 
     #[test]
