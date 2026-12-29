@@ -320,6 +320,49 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   and with `bounced_light` models send no light back.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
+## Materials of the game
+
+The engine has no lava, marble or rust: the game writes how a surface looks, as a function that the
+graphics card runs for each pixel. The engine then lights it as everything else, with its shadows,
+reflections, fog and light that bounces.
+
+```json
+"materials": {
+  "lava": {"file": "materials/lava.wgsl", "numbers": {"heat": 6, "hot": [1, 0.22, 0.03]}}
+},
+"entities": [
+  {"id": "rock", "position": [0, 1, 0], "shape": "ball", "size": [2, 2, 2], "color": [0.1, 0.1, 0.1],
+   "material": {"name": "lava", "numbers": {"heat": 3}}}
+]
+```
+
+```wgsl
+fn surface(at: At, plain: Surface) -> Surface {
+    let crack = 1 - smoothstep(0, 0.05, abs(smooth_chance(at.own * 3 + at.seconds * 0.1) - 0.5));
+    var out = plain;
+    out.glow = at.numbers.hot * at.numbers.heat * crack;
+    out.roughness = 0.9;
+    return out;
+}
+```
+
+- `plain` is the shape without a material, with the `color` of its entity. Return it with what you change:
+  `color`, `metallic`, `roughness`, `normal`, `glow` (light of its own, that may be above 1), `open`
+  (the share of the light from all sides that arrives), `is_unlit` (its colour as it is, without light)
+  and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
+- `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
+  it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
+  `size`, `normal`, `to_eye`, `seconds` and `numbers`.
+- `smooth_chance(place)` is noise from 0 to 1 that is the same on every graphics card: a place 1 away
+  has another value. Add it at several sizes for stone, rust, clouds or wood. `chance(vec3i)` is one
+  value for each whole place.
+- `numbers` are what each entity may have different, one number or lists of 2 to 4. The rules change them
+  in every tick: `body.material.as_mut().unwrap().set("heat", 9.0)`.
+- The file is WGSL with functions, constants and structures, without anything that starts with `@`.
+  `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
+  does not have. Call `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or Chrome refuses them.
+- Only a `shape` can have a material yet, and one that does not `break`.
+
 ## Text
 
 Points and warnings are `texts` over the picture, with the fonts of `fonts`:

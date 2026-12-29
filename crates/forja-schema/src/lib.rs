@@ -14,6 +14,7 @@ mod hair;
 mod input;
 mod lamp;
 mod levels;
+mod material;
 mod menu;
 mod movement;
 mod music_track;
@@ -54,6 +55,7 @@ pub use input::{
 };
 pub use lamp::Lamp;
 pub use levels::MAX_LEVELS;
+pub use material::{Coat, Material, MaterialNumber};
 pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
 pub use music_track::MusicTrack;

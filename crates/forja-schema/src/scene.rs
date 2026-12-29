@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::effects::MAX_EFFECTS;
 use crate::levels::MAX_LEVELS;
+use crate::material::MAX_MATERIALS;
 use crate::menu::MAX_MENUS;
 use crate::puppets::MAX_PUPPETS;
 use crate::shape::only_a_name;
@@ -13,9 +14,9 @@ use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Actor, Breaks, Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look,
-    Menu, ModelAnimation, Paint, Pixels, Puppet, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite,
-    Sun, Text, TileMap, Value, Water, Wind, Worn,
+    Actor, Breaks, Cloth, Coat, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp,
+    Look, Material, Menu, ModelAnimation, Paint, Pixels, Puppet, ScenePhysics, Shape, Sheet, Sky,
+    Smoke, Sprite, Sun, Text, TileMap, Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -87,6 +88,14 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MODELS))]
     pub models: BTreeMap<String, String>,
+    /// How surfaces look when the game writes it itself, by name. An entity takes one with `material`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_MATERIALS))]
+    pub materials: BTreeMap<String, Material>,
     /// Makes the whole level pixel art: it is drawn in a small picture, and each of its pixels is
     /// then shown as a square of whole pixels, with black bars around.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -230,6 +239,9 @@ pub struct Entity {
     /// Its colour. It multiplies the colours of a model: `[1, 1, 1]` leaves them as they are.
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: [f32; 3],
+    /// How its shape looks, instead of a plain `color`. The material reads `color` too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Coat>,
     /// Name of the model to draw instead of the shape, from `models`. It is centred in the box of
     /// `size`, turned with it, and as large as fits without changing its proportions. One with bones
     /// or animations takes the height of `size` instead, whatever its width, which changes when it
@@ -388,6 +400,7 @@ impl Scene {
                 ));
             }
         }
+        self.check_materials(&mut found);
         self.check_sprites(&mut found);
         self.check_puppets(&mut found);
         self.check_paint(&mut found);

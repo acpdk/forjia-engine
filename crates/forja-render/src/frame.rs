@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use forja_pieces::Piece;
 use forja_schema::{
-    Actor, Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
+    Actor, Camera, Cloth, Coat, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
     NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, TileChanges, Water,
 };
 use glam::camera::rh::{proj::directx, view};
@@ -25,6 +25,8 @@ pub struct Frame {
     pub look: Option<Look>,
     /// Everything to draw as a shape.
     pub items: Vec<Item>,
+    /// Everything to draw as a shape with a material of the game.
+    pub coats: Vec<PlacedCoat>,
     /// Everything to draw as a model.
     pub models: Vec<PlacedModel>,
     /// Everything to draw as a piece of something that broke.
@@ -60,6 +62,15 @@ pub struct Frame {
     pub tick: u64,
     /// Seconds that a tick lasts.
     pub tick_seconds: f32,
+}
+
+/// A shape with a material of the game.
+#[derive(Clone, Debug)]
+pub struct PlacedCoat {
+    /// Its material. When it was not loaded the item is drawn.
+    pub coat: Coat,
+    /// Its shape, its place and the colour that the material reads.
+    pub item: Item,
 }
 
 /// A sprite to draw, as wide and high as an item.
@@ -300,6 +311,7 @@ impl Frame {
             fog: None,
             look: None,
             items: Vec::new(),
+            coats: Vec::new(),
             models: Vec::new(),
             pieces: Vec::new(),
             sprites: Vec::new(),
@@ -330,6 +342,7 @@ impl Frame {
             .items
             .iter()
             .copied()
+            .chain(self.coats.iter().map(|it| it.item))
             .chain(self.boxes_of_pieces())
             .chain(models)
             .chain(sprites)

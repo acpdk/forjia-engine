@@ -1,0 +1,133 @@
+// The light on a surface, whatever draws it. It goes after `light.wgsl` and beside a shader that says
+// what `Corner` is, with its place as `clip` and `world`, and what `surface_of` gives for it.
+
+// Light a surface that is not metal reflects when seen from the front.
+const PLAIN_REFLECTION = 0.04;
+// The share of the light on the other side of a see-through surface that comes out of this one, as in
+// the glass of a lantern.
+const GOES_THROUGH = 0.5;
+// A smaller one makes a highlight too small to see.
+const MIN_ROUGHNESS = 0.05;
+
+// What a pixel shows of its surface, before any light. The materials of a game fill it, so its names
+// are part of what a game may use.
+struct Surface {
+    // Linear RGB.
+    color: vec3f,
+    // Below `cutoff` there is a hole.
+    opacity: f32,
+    cutoff: f32,
+    // Where it looks, with its relief.
+    normal: vec3f,
+    // From 0 to 1.
+    metallic: f32,
+    roughness: f32,
+    // Light of its own, which may be brighter than 1.
+    glow: vec3f,
+    // How much of the light from all sides arrives, from 0 to 1.
+    open: f32,
+    // Whether light goes through it.
+    is_thin: bool,
+    // Whether its colour is shown as it is, without light.
+    is_unlit: bool,
+    // How bright its edge is when the scene looks drawn.
+    edge: f32,
+}
+
+// How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
+fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
+    let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
+    return reflection * (-1.04 * a + r.z) + 1.04 * a + r.w;
+}
+
+// The bright edge of a figure in a drawing, which tells it from what is behind: the light from above
+// where the surface turns away from the eye, as in Team Fortress 2.
+fn edge_light(place: vec3f, normal: vec3f, eye: vec3f) -> vec3f {
+    let turned = 1 - saturate(dot(normal, eye));
+    let edge = smoothstep(0.55, 0.75, turned) * saturate(normal.y * 0.5 + 0.5);
+    return light_around(place, vec3f(0, 1, 0)) * edge * 0.6;
+}
+
+fn toward_eye(place: vec3f) -> vec3f {
+    return normalize(view.eye.xyz - place * view.eye.w);
+}
+
+// The colour that it reflects seen from the front.
+fn reflection_of(surface: Surface) -> vec3f {
+    return mix(vec3f(PLAIN_REFLECTION), surface.color, saturate(surface.metallic));
+}
+
+fn roughness_of(surface: Surface) -> f32 {
+    return clamp(surface.roughness, MIN_ROUGHNESS, 1.0);
+}
+
+fn seen(in: Corner, is_front: bool) -> Seen {
+    let surface = surface_of(in, is_front);
+    if surface.opacity < surface.cutoff { discard; }
+    let alpha = select(1.0, surface.opacity, surface.is_thin);
+    if surface.is_unlit {
+        return Seen(vec4f(through_fog(surface.color, in.world), alpha), vec4f(0, 0, 0, alpha));
+    }
+
+    let normal = surface.normal;
+    let roughness = roughness_of(surface);
+    let reflection = reflection_of(surface);
+    // The colour of its light from below.
+    let matt = surface.color * (1 - saturate(surface.metallic));
+    let open = min(surface.open, contact_at(in.clip));
+    let eye = toward_eye(in.world);
+    let light = view.sun.xyz;
+    let direct = matt + highlight(normal, eye, light, roughness, reflection);
+    var ambient = surface.color * view.ambient.rgb * open;
+    let mirror = reflect(-eye, normal);
+    let near = reflected(in.world, mirror, roughness);
+    let shine = reflected_share(max(dot(normal, eye), 0), roughness, reflection);
+    if view.ambient.w > 0 || near.a > 0 || has_around() {
+        let far = mirrored_sky(in.world, mirror, roughness);
+        let mirrored = near.rgb + far * (1 - near.a);
+        ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
+    }
+    var lit = ambient + direct * sun_on(in.world, normal);
+    let is_thin = surface.is_thin;
+    let through = matt * GOES_THROUGH;
+    if is_thin { lit += through * sun_on(in.world, -normal); }
+    let of_lamps = LitSide(
+        normal, eye, matt, select(vec3f(0), through, is_thin), reflection, roughness);
+    var left = vec4u(0);
+    if are_many() { lit += many_lamps_on(of_lamps, in.world, in.clip); } else { left = lamps_near(in.clip); }
+    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
+        let ray = lamp_at(index, in.world, normal);
+        let sent = matt
+            + highlight(normal, eye, ray.toward, roughness, reflection);
+        lit += sent * ray.light;
+        if is_thin { lit += through * lamp_at(index, in.world, -normal).light; }
+    }
+    if view.style.x * surface.edge > 0 { lit += edge_light(in.world, normal, eye); }
+    let whole = lit + surface.glow;
+    return seen_in_room(vec4f(through_fog(whole, in.world), alpha), (matt + shine) * open, in.world);
+}
+
+@fragment
+fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+    return seen(in, is_front).light;
+}
+
+@fragment
+fn fragment_in_room(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
+    return seen(in, is_front);
+}
+
+// What a shiny surface reflects of the picture is added later, by `mirrors.wgsl`: where it looks and
+// how rough it is, and the share of its reflection that is seen.
+@fragment
+fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
+    let surface = surface_of(in, is_front);
+    if surface.opacity < surface.cutoff { discard; }
+    if surface.is_unlit { return Seen(vec4f(0), vec4f(0)); }
+    let facing = max(dot(surface.normal, toward_eye(in.world)), 0);
+    let roughness = roughness_of(surface);
+    let open = min(surface.open, contact_at(in.clip));
+    let share = reflected_share(facing, roughness, reflection_of(surface)) * open;
+    return Seen(vec4f(surface.normal, roughness), vec4f(share * fog_before(in.world).a, 1));
+}

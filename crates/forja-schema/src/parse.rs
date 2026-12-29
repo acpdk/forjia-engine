@@ -547,6 +547,64 @@ mod tests {
     }
 
     #[test]
+    fn says_where_each_mistake_of_the_materials_is() {
+        let read = |place: &str, value: Value| {
+            let mut scene = scene();
+            scene["materials"] = json!({"lava": {"file": "lava.wgsl",
+                "numbers": {"heat": 0.5, "tint": [1, 0, 0]}}});
+            scene["entities"][0]["material"] = json!({"name": "lava", "numbers": {"heat": 2}});
+            if !place.is_empty() {
+                let (parent, field) = place.rsplit_once('/').unwrap();
+                scene.pointer_mut(parent).unwrap()[field] = value;
+            }
+            parse_scene(&scene.to_string())
+        };
+        let good = read("", json!(0)).unwrap();
+        let coat = good.entities[0].material.as_ref().unwrap();
+        assert_eq!(coat.numbers["heat"].parts(), [2.0]);
+        assert_eq!(serde_json::to_value(coat).unwrap()["numbers"], json!({"heat": 2.0}));
+        let many: serde_json::Map<_, _> = (0..33).map(|it| (format!("n{it}"), json!(1))).collect();
+        let (own, all) = ("/entities/0/material", "/materials/lava/numbers");
+        for (place, value, code, path) in [
+            (format!("{own}/name"), json!("ice"), "unknown_material", "entities[0].material.name"),
+            (
+                format!("{own}/numbers/heat"),
+                json!([1, 2]),
+                "wrong_material_number",
+                "entities[0].material.numbers.heat",
+            ),
+            (
+                format!("{own}/numbers/cold"),
+                json!(1),
+                "wrong_material_number",
+                "entities[0].material.numbers.cold",
+            ),
+            (
+                format!("{all}/heat"),
+                json!(2_000_000),
+                "bad_material_number",
+                "materials.lava.numbers.heat",
+            ),
+            (
+                format!("{all}/9a"),
+                json!(1),
+                "bad_material_number_name",
+                "materials.lava.numbers.9a",
+            ),
+            (all.into(), json!(many), "too_many_material_numbers", "materials.lava.numbers"),
+            (
+                "/entities/0/water".into(),
+                json!({}),
+                "material_without_shape",
+                "entities[0].material",
+            ),
+        ] {
+            let found = read(&place, value).unwrap_err();
+            assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
+        }
+    }
+
+    #[test]
     fn says_where_each_mistake_of_the_texts_is() {
         let read = |change: Value| {
             let mut scene = scene();

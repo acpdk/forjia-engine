@@ -4,11 +4,15 @@ use std::collections::BTreeMap;
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
 use forja_schema::{Blend, Effect, Look, Pixels, Puppet, Sheet, TileMap};
 
+use crate::MaterialArt;
+
 /// Everything a level needs to be drawn, by the names that its frames use.
 #[derive(Clone, Debug, Default)]
 pub struct Art {
     /// The 3D models.
     pub models: BTreeMap<String, Model>,
+    /// The materials of the game.
+    pub materials: BTreeMap<String, MaterialArt>,
     /// Whether things may break into pieces, to be ready before the first one does.
     pub breaks: bool,
     /// The images of sprites and tiles.
