@@ -26,6 +26,24 @@ pub(crate) struct Detail {
     counts: Vec<(f32, u64)>,
 }
 
+/// What of a model is seen, and so has to be right.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shows {
+    /// Its shape, its texture and its light.
+    All,
+    /// Only its shape, as in a shadow.
+    Shape,
+}
+
+impl Shows {
+    fn mistake(self, step: &Step) -> f32 {
+        match self {
+            Self::All => step.mistake,
+            Self::Shape => step.outline,
+        }
+    }
+}
+
 /// A model in the scene.
 pub(crate) struct Placed {
     pub(crate) place: u32,
@@ -72,10 +90,15 @@ impl Detail {
 
     /// For each place, the simplest patches whose mistakes are at most `mistake` pixels, without those out of
     /// `sight`. Places that follow each other with the same patches are together.
-    pub(crate) fn choose(&self, places: &[Placed], sight: &Sight, mistake: f32) -> Vec<Choice> {
+    pub(crate) fn choose(
+        &self,
+        places: &[Placed],
+        sight: &Sight,
+        (mistake, seen): (f32, Shows),
+    ) -> Vec<Choice> {
         let mut found: Vec<Choice> = Vec::new();
         for placed in places {
-            let indices = self.choose_one(placed, sight, mistake);
+            let indices = self.choose_one(placed, sight, (mistake, seen));
             let after = placed.place.saturating_add(1);
             match found.last_mut() {
                 Some((last, places)) if places.end == placed.place && *last == indices => {
@@ -87,7 +110,12 @@ impl Detail {
         found
     }
 
-    fn choose_one(&self, placed: &Placed, sight: &Sight, mistake: f32) -> Vec<Range<u32>> {
+    fn choose_one(
+        &self,
+        placed: &Placed,
+        sight: &Sight,
+        (mistake, seen): (f32, Shows),
+    ) -> Vec<Range<u32>> {
         let scale = placed.matrix.x_axis.truncate().length();
         let place = |ball: Ball| {
             if placed.moves {
@@ -101,7 +129,8 @@ impl Detail {
         let is_unseen = |step: &Step| {
             let ball = place(Ball { middle: step.middle, radius: step.radius });
             // Without a mistake it does not matter that the camera is inside the ball.
-            step.mistake <= 0.0 || step.mistake * scale * sight.pixels_of_metre(ball) <= mistake
+            let wrong = seen.mistake(step);
+            wrong <= 0.0 || wrong * scale * sight.pixels_of_metre(ball) <= mistake
         };
         let mut found: Vec<Range<u32>> = Vec::new();
         let chosen = self.patches.choose(is_unseen);
@@ -170,7 +199,7 @@ mod tests {
             patch([3, 4, 5], None, Some(0)),
             patch([0, 3, 2], Some(0), None),
         ];
-        let steps = vec![Step { middle: Vec3::ZERO, radius: 0.5, mistake: 0.01 }];
+        let steps = vec![Step { middle: Vec3::ZERO, radius: 0.5, mistake: 0.01, outline: 0.001 }];
         let (detail, bytes) =
             Detail::new(&mesh, Patches { patches, steps, ..Patches::default() }, None);
         assert_eq!(bytes.len(), 9 * 4);
@@ -193,12 +222,15 @@ mod tests {
             at(5, 0.0, -9.0),
         ];
         let one = |indices: Range<u32>| Vec::from([indices]);
-        let found = detail.choose(&places, &sight, UNSEEN);
+        let found = detail.choose(&places, &sight, (UNSEEN, Shows::All));
         let expected = [(6..9, 0..2), (0..6, 2..3), (0..3, 3..4), (6..9, 5..6)]
             .map(|(it, places)| (one(it), places));
         assert_eq!(found, expected);
+        // Its shape alone is only 1 mm wrong, so its shadow has the simple one from nearer.
+        let shadow = detail.choose(&places[2..3], &sight, (UNSEEN, Shows::Shape));
+        assert_eq!(shadow, [(one(6..9), 2..3)]);
         // With bones the whole model decides, and none of it is left out.
         let moves = Placed { moves: true, ..at(0, 1.6, -1.5) };
-        assert_eq!(detail.choose(&[moves], &sight, UNSEEN), [(one(0..6), 0..1)]);
+        assert_eq!(detail.choose(&[moves], &sight, (UNSEEN, Shows::All)), [(one(0..6), 0..1)]);
     }
 }

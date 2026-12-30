@@ -211,10 +211,14 @@ fn the_light_goes_little_by_little_to_the_one_of_a_picture_alone() {
     assert!(next(&away, 1) == draw(&away), "another place has all its light at once");
 }
 
-/// A cube of one metre that gives light, whose sides look outwards.
+/// A cube of one metre that gives light.
 fn cube(emissive: [f32; 3], looks: Vec<Look>) -> Renderer {
-    let mut mesh =
-        Mesh { material: Material { emissive, ..Material::default() }, ..Mesh::default() };
+    cube_of(Material { emissive, ..Material::default() }, looks)
+}
+
+/// A cube of one metre, whose sides look outwards.
+fn cube_of(material: Material, looks: Vec<Look>) -> Renderer {
+    let mut mesh = Mesh { material, ..Mesh::default() };
     for normal in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
         let across = normal.any_orthonormal_vector();
         let up = normal.cross(across);
@@ -240,6 +244,11 @@ fn cube(emissive: [f32; 3], looks: Vec<Look>) -> Renderer {
     renderer
 }
 
+fn placed(item: Item) -> PlacedModel {
+    let model = "cube".to_string();
+    PlacedModel { model, coat: None, animation: None, expression: BTreeMap::new(), item }
+}
+
 #[test]
 fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     let floor = thing(Vec3::new(0.0, -0.5, 0.0), Vec3::new(60.0, 1.0, 60.0), [0.8; 3]);
@@ -248,13 +257,7 @@ fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     shape.sky = Some(EVEN);
     let mut model = shape.clone();
     let item = model.items.pop().unwrap();
-    model.models = vec![PlacedModel {
-        model: "cube".to_string(),
-        coat: None,
-        animation: None,
-        expression: BTreeMap::new(),
-        item,
-    }];
+    model.models = vec![placed(item)];
     // On the floor, beside the block and far from it.
     let floor_of = |image: &Image| [0.5, 0.9].map(|down| color(image, 0.5, down)[1]);
     let bounces = vec![Look { bounced_light: true, ..Look::default() }];
@@ -271,4 +274,26 @@ fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     let image = cube([0.0, 1.0, 0.0], bounces).render(&model, SIDE, SIDE).unwrap();
     let [red, green, _] = color(&image, 0.5, 0.5);
     assert!(red < green / 4.0 && green > 60.0, "{red} {green}");
+}
+
+#[test]
+fn metal_reflects_an_even_sky_in_the_open_and_not_inside_a_closed_house() {
+    let bounces = Look { bounced_light: true, contact_shade: false, ..Look::default() };
+    for roughness in [0.1, 0.5, 1.0] {
+        let metal = Material { metallic: 1.0, roughness, ..Material::default() };
+        let renderer = cube_of(metal, vec![bounces.clone()]);
+        let middle =
+            |frame: &Frame| color(&renderer.render(frame, SIDE, SIDE).unwrap(), 0.5, 0.5)[1];
+        let place = Vec3::new(0.0, 1.5, 0.0);
+        let mut open = frame(Vec3::new(1.5, 2.5, 2.5), place, Vec::new());
+        open.sky = Some(EVEN);
+        open.models = vec![placed(thing(place, Vec3::ONE, [1.0; 3]))];
+        let mut inside = open.clone();
+        inside.items = closed(0.5);
+        let mut alone = open.clone();
+        alone.look = Some(Look { bounced_light: false, ..bounces.clone() });
+        let [open, inside, alone] = [&open, &inside, &alone].map(middle);
+        assert!((open - alone).abs() <= 6.0, "{roughness}: {open} {alone}");
+        assert!(alone > 100.0 && inside < 40.0, "{roughness}: {inside} {alone}");
+    }
 }
