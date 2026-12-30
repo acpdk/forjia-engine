@@ -22,6 +22,8 @@ SECONDS_TO_FINISH = 120
 SECONDS_TO_CLOSE = 30
 # Android moves the window into its place for a moment, which also changes the screen.
 SECONDS_TO_SHOW = 3
+# A slow emulator shows three pictures a second, and what the finger does a second later.
+SECONDS_TO_ANSWER = 3
 WORTH_READING = r" (SDL|System.err|InputDispatcher|AndroidRuntime|DEBUG|libc|vulkan)\b|forja|RustStd"
 SECONDS_TO_START = 300
 BOOT = "while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 1; done"
@@ -55,14 +57,23 @@ def shows_knob(pixels):
     return min(pixels[start : start + 3]) > LIGHT
 
 
+def screen_with_knob(is_there):
+    """The screen once the knob is drawn, or once it is not, or as it is if that takes too long."""
+    end = time.monotonic() + SECONDS_TO_ANSWER
+    while shows_knob(pixels := screen()) != is_there and time.monotonic() < end:
+        time.sleep(0.1)
+    return pixels
+
+
 def push_and_look(x, y, side):
-    """Pushes the stick for two seconds. Whether the picture changed while the game ran, and
+    """Pushes the stick for two seconds or more. Whether the picture changed while the game ran, and
     whether the stick showed it."""
-    before = screen()
+    # The last push may still be drawn.
+    before = screen_with_knob(False)
     touch("DOWN", x, y)
     touch("MOVE", x + side, y)
     time.sleep(2)
-    after = screen()
+    after = screen_with_knob(True)
     touch("UP", x, y)
     is_drawn = middle_of(after) != middle_of(before) and is_running()
     return is_drawn, shows_knob(after) and not shows_knob(before)
@@ -145,7 +156,11 @@ def main():
             start()
             time.sleep(SECONDS_TO_SHOW)
     print(json.dumps(found, indent=2))
-    problem = problem_of(found) or problem_seen(drawn_after, knobs_drawn)
+    # Without the stick it never went to another application, which is not a pause that failed.
+    if found and found["ok"] and not drawn_before:
+        problem = "the stick was never seen, so nothing was put in front"
+    else:
+        problem = problem_of(found) or problem_seen(drawn_after, knobs_drawn)
     if problem:
         print("in front after each push:", *in_front, sep="\n")
         print(adb("shell", f"run-as {GAME} cat files/errors.txt || true"))

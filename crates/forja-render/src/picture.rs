@@ -563,10 +563,33 @@ mod tests {
 
     #[test]
     fn what_something_hides_is_not_drawn_and_what_appears_is() {
+        check_what_is_drawn(None);
+        let coat = forja_schema::Coat { name: "own".to_string(), numbers: Default::default() };
+        check_what_is_drawn(Some(coat));
+    }
+
+    /// With a ball that has that material of the game.
+    fn check_what_is_drawn(coat: Option<forja_schema::Coat>) {
+        let material = crate::MaterialArt {
+            source: "fn corner(at: At) -> vec3f { return at.own * 1.05; }
+                fn surface(at: At, plain: Surface) -> Surface { return plain; }"
+                .to_string(),
+            numbers: Default::default(),
+            images: Default::default(),
+            corners: Some(forja_schema::MaterialCorners {
+                cells: 1,
+                reach: 0.1,
+                near_camera: false,
+            }),
+            sees_behind: false,
+            reads_grid: false,
+            fills: false,
+        };
         let mut renderer = Renderer::new().unwrap();
         let _turn = renderer.turn();
         let models = [("ball".to_string(), crate::ball_for_tests::ball(64))].into();
-        renderer.load(&Art { models, ..Art::default() }).unwrap();
+        let materials = [("own".to_string(), material)].into();
+        renderer.load(&Art { models, materials, ..Art::default() }).unwrap();
         let projection = Projection::Perspective { fov_degrees: 60.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let item = |position, side| crate::Item {
@@ -579,7 +602,7 @@ mod tests {
         };
         let ball = crate::PlacedModel {
             model: "ball".to_string(),
-            coat: None,
+            coat,
             animation: None,
             expression: Default::default(),
             item: item([0.0; 3], 2.0),

@@ -10,6 +10,7 @@ import check_crates
 import check_pictures
 import check_repository as repository
 import compare_speed
+import play_android
 import test_together
 
 NOW = datetime(2026, 1, 31, tzinfo=timezone.utc)
@@ -63,6 +64,45 @@ class Speed(unittest.TestCase):
         self.assertTrue(is_slower([11.0, 11.1, 15.2]))
         self.assertFalse(is_slower([8.0, 8.0, 8.0]))
         self.assertTrue(is_slower([10.0, 10.2, 14.0], longest=60.0), "a new stutter")
+
+
+class SlowPhone:
+    """The Android of `play_android.py`, which shows what the finger does `delay` seconds later."""
+
+    def __init__(self, delay, draws_knob=True):
+        self.delay, self.draws_knob = delay, draws_knob
+        self.now, self.touches = 0.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def touch(self, action, _x, _y):
+        self.touches.append((self.now, action))
+
+    def screen(self):
+        self.now += 0.1
+        seen = [action for when, action in self.touches if when + self.delay <= self.now]
+        is_pushed = self.draws_knob and seen and seen[-1] != "UP"
+        # What moves in the game is in the first number of each picture.
+        return self.now, is_pushed
+
+    def pushes(self, count):
+        with patch.multiple(play_android, time=self, touch=self.touch, screen=self.screen,
+                            middle_of=lambda picture: picture[0], is_running=lambda: True,
+                            shows_knob=lambda picture: bool(picture[1])):
+            return [play_android.push_and_look(0, 0, 1) for _ in range(count)]
+
+
+class Android(unittest.TestCase):
+    def test_the_stick_is_seen_however_slow_the_phone_draws(self):
+        for delay in (0.0, 0.6, 1.2, 2.5):
+            self.assertEqual(SlowPhone(delay).pushes(3), [(True, True)] * 3, delay)
+
+    def test_a_stick_that_is_not_drawn_is_told(self):
+        self.assertEqual(SlowPhone(0.6, draws_knob=False).pushes(3), [(True, False)] * 3)
 
 
 class Repository(unittest.TestCase):

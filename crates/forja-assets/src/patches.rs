@@ -17,7 +17,7 @@ use glam::{Mat3, Mat4, Vec3};
 use crate::detail::{LooseOnes, Work};
 use crate::layers::{Bits, Layers};
 use crate::rig::place_corner;
-use crate::{Mesh, Model, Rig, Vertex, in_parallel};
+use crate::{Alpha, Mesh, Model, Rig, Vertex, in_parallel};
 
 /// Most triangles of a part, more or less.
 const PART: usize = 8_192;
@@ -65,6 +65,8 @@ pub struct Step {
     /// How far from its place its surface or its texture seems to be, in metres of the model. In what is
     /// solid it is half of what it is.
     pub mistake: f32,
+    /// The same for its shape alone, which is all that a shadow shows. Never more than `mistake`.
+    pub outline: f32,
 }
 
 impl Model {
@@ -87,7 +89,10 @@ impl Model {
             };
             let (mut found, made_from) = patches(at_rest, (&layers.shared, gaps), largest, loose);
             if !mesh.material.double_sided {
-                found.steps.iter_mut().for_each(|step| step.mistake *= SOLID);
+                for step in &mut found.steps {
+                    step.mistake *= SOLID;
+                    step.outline *= SOLID;
+                }
             }
             for (added, from) in found.added.iter_mut().zip(made_from) {
                 let (old, rested) = (mesh.vertices[from as usize], at_rest.vertices[from as usize]);
@@ -147,6 +152,7 @@ fn patches(
     let whole = mesh.indices.as_chunks::<3>().0.iter();
     let mut triangles: Vec<_> =
         whole.map(|corners| Triangle { corners: *corners, made_by: None }).collect();
+    let has_holes = mesh.material.alpha != Alpha::Opaque;
     let mut found = Patches::default();
     let mut state = Work::new(mesh, gaps, shared, loose);
     for level in 0..MOST_LEVELS {
@@ -166,9 +172,10 @@ fn patches(
         let on_line = on_lines(&parts, &state.place_of, state.points.len());
         let halved = in_parallel(&parts, |part| {
             let corners: Vec<[u32; 3]> = part.iter().map(|it| it.corners).collect();
-            let steps = part.iter().filter_map(|it| it.made_by);
-            let wrong = steps.map(|it| found.steps[it].mistake).fold(0.0, f32::max);
-            state.halve(&corners, &on_line, wrong..largest)
+            let steps = part.iter().filter_map(|it| it.made_by).map(|it| found.steps[it]);
+            let wrong = steps.clone().map(|it| it.mistake).fold(0.0, f32::max);
+            let outline = steps.map(|it| it.outline).fold(0.0, f32::max);
+            state.halve(&corners, &on_line, (wrong..largest, outline))
         });
         let mut next = Vec::with_capacity(before);
         for (part, halved) in parts.iter().zip(halved) {
@@ -176,7 +183,9 @@ fn patches(
                 next.extend_from_slice(part);
                 continue;
             };
-            let step = found.take(part, &state.vertices, halved.mistake);
+            // Where the texture has holes, the shape is where the texture is.
+            let outline = if has_holes { halved.mistake } else { halved.outline };
+            let step = found.take(part, &state.vertices, (halved.mistake, outline));
             let made = state.keep(halved).into_iter();
             next.extend(made.map(|corners| Triangle { corners, made_by: Some(step) }));
         }
@@ -218,7 +227,12 @@ impl Patches {
     }
 
     /// Adds the patches that a new step replaces.
-    fn take(&mut self, part: &[Triangle], vertices: &[Vertex], mistake: f32) -> usize {
+    fn take(
+        &mut self,
+        part: &[Triangle],
+        vertices: &[Vertex],
+        (mut mistake, mut outline): (f32, f32),
+    ) -> usize {
         let corners = part.iter().flat_map(|it| it.corners);
         let points = corners.map(|corner| vertices[corner as usize].position);
         let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
@@ -227,7 +241,6 @@ impl Patches {
         }
         let middle = low.midpoint(high);
         let mut radius = points.map(|it| it.distance(middle)).fold(0.0, f32::max);
-        let mut mistake = mistake;
         // Around the balls of the steps before, and with their mistakes: then none of them can be
         // seen to be wrong when this one is not.
         let mut last = None;
@@ -237,11 +250,12 @@ impl Patches {
                 let before = self.steps[step];
                 radius = radius.max(middle.distance(before.middle) + before.radius);
                 mistake = mistake.max(before.mistake);
+                outline = outline.max(before.outline);
             }
         }
         // The last digit may be lost on the way.
         radius *= 1.0 + 4.0 * f32::EPSILON;
-        self.steps.push(Step { middle, radius, mistake });
+        self.steps.push(Step { middle, radius, mistake, outline });
         let step = self.steps.len() - 1;
         self.add(part, Some(step));
         step
