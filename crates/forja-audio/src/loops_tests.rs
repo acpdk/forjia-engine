@@ -126,7 +126,7 @@ fn above_the_limit_the_loudest_are_heard() {
     let loops: Vec<SoundLoop> = names.iter().map(|name| engine(name, 0.01, 1.0)).collect();
     // The listener is at another of them in every tick, so that all start and end all the time.
     for near in (0..500).step_by(131).cycle().take(200) {
-        let position = |id: &str| Some([(id.parse::<f32>().unwrap() - near as f32), 0.0, 0.0]);
+        let position = |id: &str| Some([id.parse::<f32>().unwrap() - near as f32, 0.0, 0.0]);
         mixer.set_loops(&loops, position, &FRONT, TICK);
         assert_no_alloc(|| voices.fill(&mut samples));
         let heard = &mixer.loops.playing;
@@ -191,10 +191,27 @@ fn a_loop_has_its_side_its_volume_and_its_group() {
 #[test]
 fn equal_loops_do_not_go_in_step_and_a_repeated_one_counts_once() {
     let start = |started| start_of(&tone(100.0, 1.0).data, started);
-    assert_eq!(start(0), PlaybackPosition::Samples(0));
+    assert_eq!(start(0), 0);
     assert_ne!(start(1), start(2));
     let layers = || vec![tone(100.0, 1.0), tone(130.0, 2.0)];
     let twice = [engine("car", 0.0, 1.0), engine("car", 1.0, 2.0)];
     let (mut mixer, mut voices) = mixer(layers(), None);
     assert_eq!(strength_of(&ticks(&mut mixer, &mut voices, &twice, 5)), 0.0);
+}
+
+#[test]
+fn another_speed_adds_no_tones() {
+    // 10 kHz played a quarter faster is 12.5 kHz: 480 samples have whole waves of both.
+    let (mut mixer, mut voices) = mixer(vec![tone(10_000.0, 1.0)], None);
+    let heard = ticks(&mut mixer, &mut voices, &[engine("car", 1.0, 1.25)], 60);
+    let step = 12_500.0 * std::f64::consts::TAU / f64::from(SOUND_RATE);
+    let heard = &heard[4_800..];
+    let (mut sine, mut cosine, mut whole) = (0.0, 0.0, 0.0);
+    for (index, sample) in heard.iter().enumerate() {
+        let (angle, sample) = (index as f64 * step, f64::from(*sample));
+        (sine, cosine) = (sine + sample * angle.sin(), cosine + sample * angle.cos());
+        whole += sample * sample;
+    }
+    let tone = 2.0 * (sine * sine + cosine * cosine) / heard.len() as f64;
+    assert!((whole - tone) / tone < 1e-5, "{} {}", whole, tone);
 }

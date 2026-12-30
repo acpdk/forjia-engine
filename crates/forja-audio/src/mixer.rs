@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 use crate::SoundBank;
 use crate::ahead::Coming;
 use crate::bank::Cue;
-use crate::head::Placed;
 use crate::limiter::{Limiter, LowestGain};
 use crate::loops::{Loops, PlacedLoop};
 use crate::music::{Music, count};
 use crate::place::{Placement, place};
 use crate::rooms::{RoomBox, Rooms};
+use crate::voice::{Bus, Ready};
 
 /// The mix is stereo: each frame is a left sample and a right one.
 pub const CHANNELS: usize = 2;
@@ -35,10 +35,7 @@ pub struct Mixer {
     cues: BTreeMap<String, Cue>,
     played: BTreeMap<String, u64>,
     dropped: u64,
-    for_headphones: bool,
-    coming: Coming,
-    /// The strength of the effects.
-    volume: f32,
+    group: Bus,
     music: Music,
     music_heard: BTreeMap<String, u64>,
     lowest_gain: Arc<LowestGain>,
@@ -118,8 +115,8 @@ impl Mixer {
         let strength = |volume| Decibels(decibels(volume)).as_amplitude();
         let (music, players) = Music::new(bank.music, coming.clone(), strength(volumes.music));
         let Ok(()) = music_track.play(players) else { unreachable!("the track has room for it") };
-        let volume = strength(volumes.effects);
-        let loops = Loops::new(bank.loops, &mut effects, coming.clone(), volume);
+        let group = Bus { coming, volume: strength(volumes.effects), for_headphones: false };
+        let loops = Loops::new(bank.loops, &mut effects, group.clone());
         let played = bank.cues.keys().map(|kind| (kind.clone(), 0)).collect();
         let mixer = Self {
             effects,
@@ -127,9 +124,7 @@ impl Mixer {
             rooms,
             cues: bank.cues,
             played,
-            for_headphones: false,
-            coming,
-            volume,
+            group,
             dropped: 0,
             music,
             music_heard,
@@ -143,8 +138,8 @@ impl Mixer {
     /// From now on each sound that starts reaches the ears as around a head, which is only right with
     /// headphones. The music does not change.
     pub fn use_headphones(&mut self) {
-        self.for_headphones = true;
-        self.loops.for_headphones = true;
+        self.group.for_headphones = true;
+        self.loops.group.for_headphones = true;
     }
 
     /// Plays the sound of an event of this `kind`, if it has one, as heard from `camera`. Without
@@ -163,14 +158,8 @@ impl Mixer {
         };
         let is_full = self.effects.num_sounds() >= MAX_VOICES;
         let data = sound.volume(volume_db);
-        let placed = Placed {
-            data,
-            pan,
-            for_headphones: self.for_headphones,
-            coming: self.coming.clone(),
-            volume: self.volume,
-        };
-        if is_full || self.effects.play(placed).is_err() {
+        let ready = Ready::recording(data, pan, &self.group).filter(|_| !is_full);
+        if ready.is_none_or(|ready| self.effects.play(ready).is_err()) {
             self.dropped = self.dropped.saturating_add(1);
         }
     }
