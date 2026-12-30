@@ -17,6 +17,7 @@ mod coarse;
 mod coat_images;
 mod coats;
 mod contact;
+mod coverage;
 mod cull;
 mod detail;
 mod error;

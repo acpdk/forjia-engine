@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use glam::{BVec3, UVec3, Vec2, Vec3};
 
@@ -98,7 +99,7 @@ impl Model {
 
 impl Grid {
     /// Adds the surface of the triangles, as points about `step` away from each other.
-    fn add(&mut self, mesh: &Mesh, textures: &[Texture], step: f32) {
+    fn add(&mut self, mesh: &Mesh, textures: &[Arc<Texture>], step: f32) {
         let material = &mesh.material;
         for corners in triangles(mesh) {
             let places = corners.map(|it| it.0);
@@ -127,7 +128,7 @@ impl Grid {
         corners: [Corner; 3],
         weights: [f32; 3],
         normal: Vec3,
-        (material, textures): (&Material, &[Texture]),
+        (material, textures): (&Material, &[Arc<Texture>]),
     ) {
         let (mut place, mut uv) = (Vec3::ZERO, Vec2::ZERO);
         let (mut tint, mut opacity) = (Vec3::ZERO, 0.0);
@@ -290,7 +291,7 @@ fn area_of([a, b, c]: [Vec3; 3]) -> f32 {
 }
 
 /// The colour of the pixel of a texture, linear, and its opacity; white without it.
-fn color_at(texture: Option<TextureUse>, textures: &[Texture], uv: Vec2) -> (Vec3, f32) {
+fn color_at(texture: Option<TextureUse>, textures: &[Arc<Texture>], uv: Vec2) -> (Vec3, f32) {
     let white = (Vec3::ONE, 1.0);
     let Some(texture) = texture else { return white };
     let Some(image) = textures.get(texture.index) else { return white };
