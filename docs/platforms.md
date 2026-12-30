@@ -10,8 +10,8 @@ card. These rules decide what `forja-render` may use. Every change to it follows
 - **Different**: the resolution in pixels, the pictures per second, and how much of the level fits at
   the sides, which depends on the shape of the screen unless the scene fixes it with `screen`. A slow
   device never turns an effect off. Rules can lower the resolution (`look.resolution`), and `play`
-  lowers it by itself down to half the width and height when the device does not reach 60 pictures per
-  second, but not in a browser ([debt](debt.md) E34).
+  lowers it by itself down to half the width and height, or the pictures per second, as the quality mode of
+  the player says, but not in a browser ([debt](debt.md) E34).
 - **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
   needs a small tolerance. `scripts/check_pictures.py` makes it with five scenes, from pixel art to
   realistic, between Linux, Windows, macOS, an emulated Android, a simulated iPhone and Chrome,
@@ -34,7 +34,8 @@ Only the universal level exists. The advanced one has no code, and a scene has n
 ## Rules
 
 1. **One set of techniques for each level.** A game looks the same on every platform of its level. There
-   are no quality settings that change how it looks.
+   are no quality settings that change how it looks. The three quality modes of `play` only say what a
+   device that is not fast enough gives up first: pictures per second or pixels.
 2. **Nothing of one maker**, in both levels. No DLSS, no CUDA, and no shader or extension of one brand.
    Something that only lowers the delay, such as NVIDIA Reflex, may be added as an option if the picture
    does not change and the game works the same without it.
