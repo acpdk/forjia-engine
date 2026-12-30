@@ -103,7 +103,7 @@ fn light_on(in: Corner, bump: vec3f, is_front: bool, contact: f32) -> vec3f {
     own_blocker = in.blocks;
     if sheet.light == 2 {
         return light_around(in.world, front) * contact
-            + view.sun_color.rgb * unshaded(sun_at(in.world, front, 1))
+            + view.sun_color.rgb * sun_at(in.world, front, 1)
             + even_lamps_on(in.clip, in.world, front);
     }
     let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);

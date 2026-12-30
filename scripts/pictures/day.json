@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "seed": 1,
   "background": [0.42, 0.6, 0.85],
   "camera": {"position": [2.5, 2.2, 7], "target": [0, 1, 0], "projection": {"kind": "perspective", "fov_degrees": 50}},
@@ -20,8 +20,8 @@
      "water": {"waves": 0.02, "clarity": 1.5, "foam": 0.3}},
     {"id": "pole", "position": [1.4, 1.5, -1], "size": [0.08, 3, 0.08], "color": [0.7, 0.7, 0.7], "shape": "capsule"},
     {"id": "flag", "position": [2.2, 2.4, -1], "size": [1.5, 1, 0.01], "color": [0.7, 0.05, 0.05],
-     "cloth": {"held": "left", "shine": 0.4}},
+     "cloth": {"held": "left"}},
     {"id": "animal", "position": [3.4, 1.1, -1.2], "size": [1, 0.8, 1], "color": [0.3, 0.15, 0.06],
-     "hair": {"length": 0.12, "cover": "all", "strands": 6000, "stiffness": 0.8, "tip_color": [0.6, 0.4, 0.2]}}
+     "hair": {"length": 0.12, "strands": 6000, "stiffness": 0.8, "tip_color": [0.6, 0.4, 0.2]}}
   ]
 }

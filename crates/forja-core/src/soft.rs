@@ -60,7 +60,7 @@ enum Pattern {
 pub struct SoftThing<'a> {
     /// Where its points are, in metres. Those of a cloth go row by row from the upper left corner,
     /// and those of hair lock by lock from the root to the end. The locks grow where
-    /// [`Cover::roots`](forja_schema::Cover::roots) says for [`HAIR_LOCKS`](forja_schema::HAIR_LOCKS).
+    /// [`Hair::roots`](forja_schema::Hair::roots) says.
     pub points: &'a [Vec3],
     /// Points in each row of the cloth, or in each lock of hair.
     pub row: usize,

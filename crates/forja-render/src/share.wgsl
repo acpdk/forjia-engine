@@ -7,5 +7,5 @@ const LIGHTS_BEHIND = false;
 // The share of a light that arrives at a surface which faces it so much, from -1 to 1, when `clear` of
 // it is not in the shadow.
 fn lit_share(facing: f32, clear: f32) -> f32 {
-    return faced(facing) * unshaded(clear);
+    return facing * clear;
 }

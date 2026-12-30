@@ -168,7 +168,7 @@ impl Bindings {
             ));
             return found;
         }
-        check_format(self.format, &mut found);
+        check_format(self.format, crate::FORMAT_VERSION, &mut found);
         check_names("action", "actions", self.actions.keys(), &controls.actions, &mut found);
         check_names("axis", "axes", self.axes.keys(), &controls.axes, &mut found);
         for name in &controls.actions {

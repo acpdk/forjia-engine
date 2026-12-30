@@ -100,7 +100,7 @@ mod tests {
 
     fn scene() -> Value {
         json!({
-            "format": 1, "seed": 7, "background": [0, 0, 0],
+            "format": 2, "seed": 7, "background": [0, 0, 0],
             "camera": {"position": [0, 5, 5], "target": [0, 0, 0],
                        "projection": {"kind": "perspective", "fov_degrees": 60}},
             "entities": [{"id": "a", "tags": [], "position": [0, 0, 0],
@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn says_where_each_mistake_is() {
         let cases = [
-            ("/format", json!(2), "unknown_format", "format"),
+            ("/format", json!(1), "unknown_format", "format"),
             ("/seed", json!("x"), "bad_shape", "seed"),
             ("/background", json!([0, 0, 255]), "bad_color", "background"),
             ("/camera/position", json!([0, 9, 0]), "vertical_camera", "camera.target"),

@@ -73,7 +73,7 @@ impl Promises {
     /// Every rule of the format that this file breaks.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
-        check_format(self.format, &mut found);
+        check_format(self.format, crate::FORMAT_VERSION, &mut found);
         if self.promises.is_empty() || self.promises.len() > MAX_PROMISES {
             found.push(Diagnostic::new(
                 "bad_promise_count",

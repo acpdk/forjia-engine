@@ -37,7 +37,7 @@ What it does not know is debt E200:
   hair, labels and texts. The answer lists them in `left_out`.
 - What has a material of the game is there without it, as a plain shape or as the file of its model says,
   in both pictures. `left_out` says `materials of the game`.
-- It compares one picture alone, with each lamp lighting every pixel. `drawn` is not understood.
+- It compares one picture alone, with each lamp lighting every pixel.
 - `auto_exposure` is not followed: both pictures are shown with `look.exposure`.
 - The occlusion texture of a model is not used: its shape already hides the light.
 - See-through surfaces let through what is not opaque, also in shadows, where the engine lets all of it.

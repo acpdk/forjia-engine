@@ -165,6 +165,7 @@ impl Cull {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
+            include_str!("sheen.wgsl"),
             include_str!("surface.wgsl"),
             include_str!("model.wgsl"),
             include_str!("plain.wgsl"),

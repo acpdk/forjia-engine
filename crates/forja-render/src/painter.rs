@@ -16,7 +16,6 @@ use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
-use crate::ink::Ink;
 use crate::items::Items;
 use crate::kept::{Copier, Emptier, KeptMaps, Map};
 use crate::labels::{self, Labels};
@@ -96,7 +95,6 @@ pub(crate) struct Painter {
     smoke: SmokePainter,
     /// Made when a scene first asks for them.
     pub(crate) contact: OnceCell<Contact>,
-    pub(crate) ink: OnceCell<Ink>,
     adapt: Adapt,
     finish: Finish,
     pub(crate) letters: Letters,
@@ -117,7 +115,7 @@ pub(crate) struct Painter {
     reflections: OnceCell<Reflections>,
     steady: Steady,
     /// Made when a scene first has them.
-    mirrors: OnceCell<Mirrors>,
+    pub(crate) mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     /// The shapes that the picture may have.
@@ -150,7 +148,7 @@ struct Things<'a> {
     films: Vec<coats::Film<'a>>,
     fills: Vec<Filled<'a>>,
     models: models::Prepared<'a>,
-    cloths: cloths::Prepared,
+    cloths: cloths::Prepared<'a>,
     hairs: hairs::Prepared,
     sprites: sprites::Prepared<'a>,
     puppets: puppets::Prepared<'a>,
@@ -288,7 +286,6 @@ impl Painter {
             particles,
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
-            ink: OnceCell::new(),
             adapt,
             finish,
             letters: Letters::default(),
@@ -544,9 +541,15 @@ impl Painter {
                 &Sight::new(matrix, height),
             ),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
-            cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
-                self.models.carry(frame, cloth.on.as_ref())
-            }),
+            cloths: self.cloths.prepare(
+                &self.device,
+                &frame.cloths,
+                past,
+                |cloth| self.models.carry(frame, cloth.on.as_ref()),
+                |cloth, place| {
+                    self.coats.of_cloth((&self.device, &self.queue), frame, cloth, place)
+                },
+            ),
             hairs: self.hairs.prepare(
                 &self.device,
                 &frame.hairs,
@@ -716,9 +719,10 @@ impl Painter {
         let contact = has_contact.then(|| create_shade(&self.device, half));
         let textures = (contact.as_ref(), rooms, world);
         let views = self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures);
-        // The same one for the shade of contact, though smaller, so that its surfaces are the same.
         let sight = Sight::new(views.matrix, height);
         if let Some(contact) = &contact {
+            // With the pixels that the shade has, because more detail than them is not seen in it.
+            let sight = Sight::new(views.matrix, half.height);
             self.draw_contact(encoder, things, (&views, &sight), (half, contact));
             self.end_stage(encoder, "contact shade");
         }
@@ -743,7 +747,6 @@ impl Painter {
         }
         let mut depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
-        let is_drawn = look.is_some_and(|look| look.drawn);
         let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
         // A picture cannot be read while it is drawn.
         let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
@@ -756,8 +759,7 @@ impl Painter {
             size: eye_size,
         };
         let has_water = !frame.waters.is_empty();
-        let goes_on = is_drawn
-            || has_mirrors
+        let goes_on = has_mirrors
             || has_water
             || !things.behind.is_empty()
             || !things.films.is_empty()
@@ -802,12 +804,7 @@ impl Painter {
                 depth = self.coats.through().draw(&self.device, encoder, view, &things.behind, to);
                 self.end_stage(encoder, "things that see behind them");
             }
-            // Letters and smoke are not crossed by the lines, so they go after them.
-            if is_drawn {
-                let ink = self.ink.get_or_init(|| Ink::new(&self.device, &self.views));
-                ink.draw(&self.device, encoder, &views.picture, (&depth, light));
-                self.end_stage(encoder, "drawn lines");
-            }
+            // Letters and smoke are not crossed by the lines of a drawing, so they go after them.
             if !things.films.is_empty() {
                 let view = (&views.picture, views.matrix);
                 let to = (light, &depth);
@@ -936,6 +933,7 @@ impl Painter {
         pass.set_bind_group(0, view, &[]);
         things.coats.draw(&mut pass, Stage::Shiny, sight);
         self.models.draw(&mut pass, Stage::Shiny, &things.models, sight, false);
+        self.cloths.draw(&mut pass, Stage::Shiny, &things.cloths, sight);
         self.draw_chosen(&mut pass, Stage::Shiny, things, sight);
         drop(pass);
         surfaces

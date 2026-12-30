@@ -80,7 +80,7 @@ impl InputLog {
     /// Every rule this log breaks, given the controls the game understands.
     pub fn validate(&self, controls: &Controls) -> Vec<Diagnostic> {
         let mut found = Vec::new();
-        check_format(self.format, &mut found);
+        check_format(self.format, crate::FORMAT_VERSION, &mut found);
         if self.ticks > MAX_TICKS {
             found.push(Diagnostic::new(
                 "too_many_ticks",

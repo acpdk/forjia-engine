@@ -265,7 +265,7 @@ mod tests {
     /// Plays 8 ticks, in a second level from tick 6, where the hero is far from where it was.
     fn watch<'a>(rules: Rules, promises: &'a Promises) -> Watch<'a> {
         let scene = |x: u32| {
-            let text = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "levels": ["next"],
+            let text = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "levels": ["next"],
                 "camera": {"position": [0, 1, 1], "target": [0, 0, 0],
                     "projection": {"kind": "orthographic", "height": 1}},
                 "entities": [{"id": "hero", "position": [x, 0, 0], "size": [1, 1, 1], "color": [1, 1, 1]}]});

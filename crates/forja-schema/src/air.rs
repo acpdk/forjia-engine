@@ -116,7 +116,7 @@ pub struct Look {
     /// it. Pixel art goes without it.
     #[serde(default)]
     pub mirrors: bool,
-    /// Without it, `vivid` in pixel art and with `drawn`, and `natural` in the rest.
+    /// Without it, `vivid` in pixel art, and `natural` in the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Colors>,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
@@ -133,10 +133,6 @@ pub struct Look {
     #[serde(default = "one")]
     #[schemars(range(min = MIN_CONTRAST, max = MAX_CONTRAST))]
     pub contrast: f32,
-    /// Makes things look drawn: light falls in steps, shadows end in a line, a dark line goes
-    /// around what is in front, and models with bones have a bright edge. It looks best with plain colours.
-    #[serde(default)]
-    pub drawn: bool,
     /// Materials with `sees_behind` laid over the whole picture, one after another, before the texts, the
     /// particles and the smoke: lines around things, a wave of hot air or the view under water. Their
     /// `color` takes the place of the picture, which is the one that they get.
@@ -165,7 +161,6 @@ impl Default for Look {
             tint: white(),
             saturation: one(),
             contrast: one(),
-            drawn: false,
             films: Vec::new(),
         }
     }
@@ -251,7 +246,6 @@ impl Look {
             ("contact_shade", self.contact_shade),
             ("bounced_light", self.bounced_light),
             ("mirrors", self.mirrors),
-            ("drawn", self.drawn),
         ];
         effects.into_iter().filter(|(_, is_on)| *is_on).map(|(name, _)| name)
     }

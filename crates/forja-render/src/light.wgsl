@@ -22,7 +22,7 @@ struct View {
     shadow_maps: array<mat4x4f, 4>,
     // Metres that a pixel of each shadow map measures.
     shadow_pixels: vec4f,
-    // The first number is 1 when things look drawn, and the second the share of the width of the
+    // The first number is not used. The second is the share of the width of the
     // final picture that is drawn before it is enlarged. The others say how much of the picture
     // everything is moved, to the right and down.
     style: vec4f,
@@ -339,18 +339,6 @@ fn seen_in_room(light: vec4f, share: vec3f, place: vec3f) -> Seen {
     return Seen(light, vec4f(clear, light.a));
 }
 
-// The light on a surface that faces it so much, from 0 to 1. In a drawing it falls in two steps.
-fn faced(facing: f32) -> f32 {
-    if view.style.x == 0 { return facing; }
-    return 0.35 * smoothstep(0.02, 0.08, facing) + 0.45 * smoothstep(0.45, 0.51, facing);
-}
-
-// The share of a light that is not in the shadow. In a drawing its edge is a line.
-fn unshaded(light: f32) -> f32 {
-    if view.style.x == 0 { return light; }
-    return smoothstep(0.35, 0.65, light);
-}
-
 // Light of the sun on a surface that looks at `normal`.
 fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
     let facing = dot(normal, view.sun.xyz);
@@ -579,7 +567,7 @@ fn even_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
         let away = place - lamp.place;
         let share = lamp_share(lamp, length(away), 0.1);
         if share <= 0 { continue; }
-        sum += lamp.color.rgb * share * unshaded(lamp_shadow(lamp, away, normal));
+        sum += lamp.color.rgb * share * lamp_shadow(lamp, away, normal);
     }
     return sum;
 }

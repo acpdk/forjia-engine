@@ -287,8 +287,8 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     let dull = mix(roughness, 1.0, foam);
     var added = mirrored * share * (1 - foam) + matt * around;
     let of_sun = matt + highlight(normal, eye, view.sun.xyz, dull, vec3f(REFLECTION));
-    let sun = view.sun_color.rgb * unshaded(sun_at(in.world, normal, 1));
-    added += of_sun * sun * faced(max(dot(normal, view.sun.xyz), 0));
+    let sun = view.sun_color.rgb * sun_at(in.world, normal, 1);
+    added += of_sun * sun * max(dot(normal, view.sun.xyz), 0);
     // The sun goes through the top of a wave that is between it and the camera.
     let crest = saturate((in.world.y - top_at()) / max(high, 0.0001) + 0.15) * smoothstep(0.2, 1.5, high);
     let against = saturate(dot(normalize(-eye.xz), normalize(view.sun.xz + vec2f(0.0001, 0))));

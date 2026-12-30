@@ -129,7 +129,6 @@ fn a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on()
         mirrors: true,
         contact_shade: true,
         bounced_light: true,
-        drawn: true,
         ..serde_json::from_str("{}").unwrap()
     };
     scene.look = Some(look);

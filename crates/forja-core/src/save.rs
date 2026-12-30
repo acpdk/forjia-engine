@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use forja_physics::Physics;
-use forja_schema::{Diagnostic, FORMAT_VERSION, MAX_FILE_BYTES, parse_save};
+use forja_schema::{Diagnostic, MAX_FILE_BYTES, SCENE_FORMAT, parse_save};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +53,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
     /// `Deserialize` loses, a number is not finite, or it is too large to be read again.
     pub fn save(&self) -> Result<String, SaveError> {
         let written = Written {
-            format: FORMAT_VERSION,
+            format: SCENE_FORMAT,
             began_touching: self.began_touching(),
             touching: self.physics.as_ref().map(Physics::touching_pairs).unwrap_or_default(),
             trails: &self.trails.of,
@@ -78,7 +78,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
     pub(crate) fn resume(text: &str, levels: &Levels) -> Result<Self, Vec<Diagnostic>> {
         let Read { format, began_touching, touching, trails, ripples, mut world } =
             parse_save(text)?;
-        if format != FORMAT_VERSION {
+        if format != SCENE_FORMAT {
             return Err(vec![Diagnostic::new(
                 "unknown_format",
                 "format",

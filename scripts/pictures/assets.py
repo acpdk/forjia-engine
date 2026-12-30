@@ -152,6 +152,7 @@ def write(folder):
         "bricks.glb": glb(cube(4), bricks, textures),
         "metal.glb": glb(ball(), metal),
         "letters.ttf": letters(),
+        **{name: (ROOT / "examples/drawn" / name).read_bytes() for name in ("drawn.wgsl", "ink.wgsl")},
     }
     for name, data in files.items():
         (folder / name).write_bytes(data)

@@ -17,6 +17,8 @@ pub struct Art {
     /// Models that will have a material, each with the name of the material, to be ready before
     /// they are seen.
     pub coated_models: BTreeSet<(String, String)>,
+    /// Materials that a cloth will have, to be ready before it is seen.
+    pub coated_cloths: BTreeSet<String>,
     /// Whether things may break into pieces, to be ready before the first one does.
     pub breaks: bool,
     /// The images of sprites and tiles.

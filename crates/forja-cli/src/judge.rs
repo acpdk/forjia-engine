@@ -116,11 +116,6 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
         envelope =
             envelope.with_warning(format!("the engine is judged without `{name}` of `look`"));
     }
-    if look.is_some_and(|it| it.drawn) {
-        let text =
-            "`drawn` of `look` changes the light on purpose, and here it counts as a mistake";
-        envelope = envelope.with_warning(text.to_string());
-    }
     if found.noise > found.tiles / 3.0 {
         envelope = envelope
             .with_warning("much of the difference is noise; use more `--paths`".to_string());

@@ -191,8 +191,7 @@ fn encoded(light: f32) -> f32 {
 
 /// Pixel art, which is also vivid without `colors`, has to say so.
 fn is_natural(look: &Look) -> bool {
-    let usual = if look.drawn { Colors::Vivid } else { Colors::Natural };
-    look.colors.unwrap_or(usual) == Colors::Natural
+    look.colors.unwrap_or(Colors::Natural) == Colors::Natural
 }
 
 fn graded(light: Vec3, look: &Look, is_natural: bool) -> Vec3 {
