@@ -10,6 +10,7 @@ use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::files::{check_output_path, read_sounds, write_wav};
 use crate::sound::{describe_mix, play_new_events, set_loops, warnings_of_limits};
+use crate::sound_analysis::{Parts, ticks_in};
 
 /// `play` also goes on this long, so the last sound can end.
 const SECONDS_AFTER_THE_END: u64 = 2;
@@ -33,7 +34,9 @@ pub(crate) fn listen<G: Game>(
         return Err(Envelope::bad_input(summary, Value::Null)
             .with_next("Use a shorter input log that has the sounds to check."));
     }
-    let (mut mixer, mut voices) = Mixer::new(read_sounds(sounds)?, Volumes::default());
+    let bank = read_sounds(sounds)?;
+    let mut parts = Parts::new(bank.clone(), for_headphones);
+    let (mut mixer, mut voices) = Mixer::new(bank, Volumes::default());
     if for_headphones {
         mixer.use_headphones();
     }
@@ -52,7 +55,9 @@ pub(crate) fn listen<G: Game>(
     };
     while replay.step() {
         let world = replay.world();
+        let before = samples.len();
         fill_until(&mut samples, world.ticks_played());
+        parts.hear(samples.len().saturating_sub(before));
         play_new_events(&mut mixer, world);
         let music = replay.music();
         mixer.set_music(&music);
@@ -60,6 +65,7 @@ pub(crate) fn listen<G: Game>(
         silent_music.extend(names.filter(|name| !mixer.music_heard().contains_key(*name)));
         let loops = replay.sound_loops();
         set_loops(&mut mixer, &loops, world, G::TICK_SECONDS);
+        parts.play(world, &music, &loops, G::TICK_SECONDS);
         let names = loops.iter().map(|each| each.sound);
         silent_loops.extend(names.filter(|name| !mixer.loops_heard().contains_key(*name)));
         let kinds = world.new_events().map(|event| event.kind);
@@ -67,8 +73,13 @@ pub(crate) fn listen<G: Game>(
     }
     set_loops(&mut mixer, &[], replay.world(), G::TICK_SECONDS);
     let tail = SECONDS_AFTER_THE_END.saturating_mul(G::TICKS_PER_SECOND.into());
+    let before = samples.len();
     fill_until(&mut samples, replay.world().ticks_played().saturating_add(tail));
+    parts.hear(samples.len().saturating_sub(before));
     write_wav(out, &samples)?;
+    let tick_of =
+        |frame| first_tick.saturating_add(ticks_in(frame, G::TICKS_PER_SECOND)).saturating_add(1);
+    let (analysis, advice) = parts.describe(&samples, tick_of);
 
     let peak = samples.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
     let seconds = samples.len() as f64 / CHANNELS as f64 / f64::from(SOUND_RATE);
@@ -78,12 +89,13 @@ pub(crate) fn listen<G: Game>(
         "rate": SOUND_RATE,
         "peak_db": decibels(peak).max(LOWEST_PEAK_DB),
         "mix": describe_mix(&mixer),
+        "analysis": analysis,
         "events_without_sound": silent_events,
         "loops_without_sound": silent_loops,
         "music_without_sound": silent_music,
     });
     let envelope = Envelope::success(format!("Saved {seconds:.1} seconds of sound"), data);
-    Ok(warnings(&mixer, peak).into_iter().fold(envelope, Envelope::with_warning))
+    Ok(warnings(&mixer, peak).into_iter().chain(advice).fold(envelope, Envelope::with_warning))
 }
 
 /// Samples of both channels in `tick` ticks.
@@ -239,7 +251,7 @@ mod tests {
 
     #[test]
     #[allow(clippy::disallowed_methods)]
-    fn a_wall_muffles_what_is_behind_it() {
+    fn a_wall_muffles_what_is_behind_it_and_the_answer_says_that_it_is_lost() {
         let folder = std::env::temp_dir().join(format!("forja-wall-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let write = |name: &str, bytes: &[u8]| {
@@ -248,7 +260,7 @@ mod tests {
         };
         write("tone.flac", include_bytes!("../../../games/minimal/sounds/coin_1.flac"));
         // The sum of the steps between samples: how much high tone there is.
-        let heard = |wall_x: f32| {
+        let heard = |wall_x: f32, volume_db: i32| {
             let solid = |id: &str, x: f32, z: f32, side: f32| {
                 json!({"id": id, "position": [x, 0, z], "size": [side, side, 0.5],
                     "color": [1, 1, 1], "physics": {"motion": "fixed"}})
@@ -264,17 +276,23 @@ mod tests {
                 from: Default::default(),
             };
             let list = json!({"format": 1, "occlusion": true, "air_absorption": true,
-                "events": {"bell": {"files": ["tone.flac"]}}});
+                "events": {"bell": {"files": ["tone.flac"], "volume_db": volume_db}}});
             let sounds = write("sounds.json", list.to_string().as_bytes());
             let out = folder.join("out.wav");
-            assert!(listen(&Ringer, &files, &sounds, &out, false).is_ok());
+            let answer = listen(&Ringer, &files, &sounds, &out, false);
+            let answer = answer.unwrap_or_else(|failure| failure).to_json();
             let samples: Vec<f32> =
                 hound::WavReader::open(&out).unwrap().samples().map(Result::unwrap).collect();
-            samples.windows(3).map(|it| (it[2] - it[0]).abs()).sum::<f32>()
+            let steps = samples.windows(3).map(|it| (it[2] - it[0]).abs()).sum::<f32>();
+            (steps, serde_json::from_str::<Value>(&answer).unwrap())
         };
-        let (free, covered) = (heard(100.0), heard(0.0));
+        let (free, answer) = heard(100.0, 0);
+        assert_eq!(answer["data"]["analysis"]["masked_events"], json!([]), "{answer}");
+        assert!(answer["data"]["analysis"]["true_peak_db"].as_f64().unwrap() < 0.0, "{answer}");
+        assert!(heard(0.0, 0).0 < free / 4.0);
+        let (_, answer) = heard(0.0, -58);
         std::fs::remove_dir_all(&folder).unwrap();
-        assert!(covered < free / 4.0, "{covered} {free}");
+        assert_eq!(answer["data"]["analysis"]["masked_events"][0]["event"], "bell", "{answer}");
     }
 
     #[test]

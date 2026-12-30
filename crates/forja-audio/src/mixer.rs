@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use forja_schema::{Camera, MusicTrack, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
+use kira::effect::Effect;
+use kira::info::Info;
 use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
-use kira::{AudioManager, AudioManagerSettings, Capacities, Decibels};
+use kira::{AudioManager, AudioManagerSettings, Capacities, Decibels, Frame};
 use serde::{Deserialize, Serialize};
 
 use crate::SoundBank;
@@ -111,13 +113,19 @@ impl Mixer {
             rooms
         });
         let strength = |volume| Decibels(decibels(volume)).as_amplitude();
-        let group = Bus { coming, volume: strength(volumes.effects), for_headphones: false };
+        // What nobody hears must not make the rest quieter.
+        let heard = if bank.is_only_music { 0.0 } else { 1.0 };
+        let group =
+            Bus { coming, volume: heard * strength(volumes.effects), for_headphones: false };
         let music_strength = strength(volumes.music);
         if bank.music_ducking_db > 0.0 {
             let (sidechain, ducker) =
                 ducking(strength(volumes.effects), music_strength, bank.music_ducking_db);
             effects_track.add_built_effect(Box::new(sidechain));
             music_track.add_built_effect(Box::new(ducker));
+        }
+        if bank.is_only_music {
+            effects_track.add_built_effect(Box::new(Silent));
         }
         let tracks = (manager.add_sub_track(music_track), manager.add_sub_track(effects_track));
         let (Ok(mut music_track), Ok(mut effects)) = tracks else {
@@ -255,6 +263,15 @@ const FAINTEST_DB: f32 = SILENCE_DB + 1.0;
 fn decibels(volume: f32) -> f32 {
     let volume = volume.clamp(0.0, 1.0);
     if volume > 0.0 { (10.0 * volume.log2()).max(FAINTEST_DB) } else { SILENCE_DB }
+}
+
+/// Lets nothing through.
+struct Silent;
+
+impl Effect for Silent {
+    fn process(&mut self, frames: &mut [Frame], _: f64, _: &Info) {
+        frames.fill(Frame::ZERO);
+    }
 }
 
 /// Keeps what Kira made for a sound card, so that any thread or file can ask for the mix.
