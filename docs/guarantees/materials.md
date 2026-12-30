@@ -18,4 +18,5 @@
 | What fills a box hides more the deeper it is, only what is behind it, turns with its box, and has the light and the shadows that get there | `what_fills_a_box_hides_more_the_deeper_it_is_and_nothing_in_front`, `it_shows_the_grid_of_each_place_and_its_own_light`, `light_gets_lost_inside_and_a_wall_leaves_a_shadow_there`, `says_what_is_wrong_in_what_fills` |
 | The smoke of `examples/smoke` takes the shape of the rooms, none is lost, and the rules know what it hides | `it_leaves_a_room_only_through_its_door_and_none_is_lost`, `it_hides_what_is_behind_until_it_ends` |
 | The water of `examples/water` shows its ground, loses light with its depth and moves | `the_water_of_the_examples_shows_its_ground_loses_light_and_moves` |
+| A cloth takes a material, with holes and its size, and that of `examples/cloth` looks like the fabrics of the engine | `a_material_makes_holes_in_a_cloth_and_knows_its_size`, `the_cloth_of_the_examples_looks_like_satin_velvet_and_a_thin_curtain` |
 | The examples of `examples/` have no mistakes | `the_examples_have_no_mistakes` |

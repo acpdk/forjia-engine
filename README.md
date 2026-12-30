@@ -383,7 +383,8 @@ fn surface(at: At, plain: Surface) -> Surface {
   nearly everything, 0 in a drawing), `reflectivity` (the share of what is around that it reflects to the camera
   there, for a file that knows it better, as that of water does: 0 leaves it to `shine` and `roughness`), `normal`,
   `glow` (light of its own, that may be above 1), `open` (the share of the light from all sides that
-  arrives), `is_unlit` (its colour as it is, without light)
+  arrives), `sheen` (light of short hairs at its edges, as velvet has), `transmission` (the share of the
+  light behind it that comes through, as in a curtain or a leaf), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
   it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
@@ -671,7 +672,9 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
 - A cloth is a sheet as wide and as tall as `size`, held by its `top`, its `top_corners`, its `left`,
   its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness`, `shine`, `fuzz` and
   `thinness` go from 0 to 1 and make silk, canvas, satin, velvet or a thin curtain that lets light
-  through.
+  through. With a [`material`](#materials-of-the-game) in place of the last three it looks as the game
+  says: images, emblems, holes or another fabric. There `at.uv` goes from its upper left corner, `at.size` is
+  what the sheet measures with its folds, and [examples/](examples/README.md) has one for these fabrics.
 - `hair` grows from the ball that fits in `size`, which is not drawn: put it around the head of a
   model. `"cover": "all"` makes fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
   choose the rest, and `strands` how many hairs there are.

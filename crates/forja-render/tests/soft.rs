@@ -10,10 +10,12 @@ use std::collections::BTreeMap;
 use common::arm;
 use forja_assets::Model;
 use forja_render::{
-    Art, Frame, Image, Item, OnBone, PlacedCloth, PlacedHair, PlacedLamp, PlacedModel, Renderer,
+    Art, Frame, Image, Item, MaterialArt, OnBone, PlacedCloth, PlacedHair, PlacedLamp, PlacedModel,
+    Renderer,
 };
 use forja_schema::{
-    Camera, Cloth, Cover, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape, Sun,
+    Camera, Cloth, Coat, Cover, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape,
+    Sun,
 };
 use glam::Vec3;
 use serde_json::json;
@@ -41,6 +43,7 @@ fn sheet(at: Vec3) -> PlacedCloth {
     };
     PlacedCloth {
         cloth: Cloth { thinness: 0.0, ..Cloth::default() },
+        coat: None,
         item: item(1, at, [1.0; 3]),
         points: (0..25).map(point).collect(),
         row: 5,
@@ -249,4 +252,78 @@ fn cloth_and_hair_are_seen_with_any_look_and_in_rooms() {
         let [cloth, hair, nothing] = [1.0, -1.0, 0.0].map(|x| mean(&image, [x, 0.0], 0.1));
         assert!(cloth > 60.0 && hair > 40.0 && nothing < 5.0, "{cloth} {hair} {nothing} {look:?}");
     }
+}
+
+/// A renderer with one material, which has the numbers of the cloth of the examples.
+fn with_material(source: &str) -> Renderer {
+    let numbers = ["satin", "velvet", "thin"].map(|name| (name.to_string(), 0.0.into()));
+    let material = MaterialArt {
+        source: source.to_string(),
+        numbers: numbers.into(),
+        images: BTreeMap::new(),
+        corners: None,
+        sees_behind: false,
+        reads_grid: false,
+        fills: false,
+    };
+    material.check().unwrap();
+    let mut renderer = Renderer::new().unwrap();
+    let materials = [("own".to_string(), material)].into();
+    let coated_cloths = ["own".to_string()].into();
+    renderer.load(&Art { materials, coated_cloths, ..Art::default() }).unwrap();
+    renderer
+}
+
+#[test]
+fn the_cloth_of_the_examples_looks_like_satin_velvet_and_a_thin_curtain() {
+    let renderer = with_material(include_str!("../../../examples/cloth/cloth.wgsl"));
+    let frame = |cloth, toward| {
+        let sun = Sun {
+            direction: [0.6, 0.3, toward],
+            color: [0.8; 3],
+            ambient: [0.2; 3],
+            ..Sun::default()
+        };
+        Frame { sun, cloths: vec![cloth], ..frame() }
+    };
+    for (shine, fuzz, thinness) in
+        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.1, 0.0, 0.6)]
+    {
+        let mut plain = sheet(Vec3::ZERO);
+        plain.item.color = [0.6, 0.1, 0.2];
+        (plain.cloth.shine, plain.cloth.fuzz, plain.cloth.thinness) = (shine, fuzz, thinness);
+        let numbers = [("satin", shine), ("velvet", fuzz), ("thin", thinness)];
+        let numbers = numbers.map(|(name, it)| (name.to_string(), it.into())).into();
+        let own = PlacedCloth {
+            coat: Some(Coat { name: "own".to_string(), numbers }),
+            ..sheet(Vec3::ZERO)
+        };
+        let own = PlacedCloth { item: plain.item, ..own };
+        // From its front and from behind.
+        for toward in [1.0, -1.0] {
+            let [own, plain] =
+                [own.clone(), plain.clone()].map(|it| draw(&renderer, &frame(it, toward)));
+            let most = own.rgba.iter().zip(&plain.rgba).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            // Satin reflects its colour nearly, but not exactly, as a metal does.
+            assert!(most <= 10, "{shine} {fuzz} {thinness} {toward}: {most}");
+        }
+    }
+}
+
+#[test]
+fn a_material_makes_holes_in_a_cloth_and_knows_its_size() {
+    // The right half is not there, nor what is lower than half a metre.
+    let renderer = with_material(
+        "fn surface(at: At, plain: Surface) -> Surface {
+            var out = plain;
+            out.is_unlit = true;
+            if at.uv.x > 0.5 || at.uv.y * at.size.y > 0.5 { out.opacity = 0; }
+            return out;
+        }",
+    );
+    let coat = Some(Coat { name: "own".to_string(), numbers: BTreeMap::new() });
+    let cloth = PlacedCloth { coat, ..sheet(Vec3::ZERO) };
+    let image = draw(&renderer, &Frame { cloths: vec![cloth], ..frame() });
+    let seen = [(-0.25, 0.25), (0.25, 0.25), (-0.25, -0.25)].map(|(x, y)| red(&image, x, y) > 100);
+    assert_eq!(seen, [true, false, false]);
 }

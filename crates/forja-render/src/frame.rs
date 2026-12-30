@@ -240,6 +240,8 @@ pub struct PlacedHole {
 pub struct PlacedCloth {
     /// What it is made of.
     pub cloth: Cloth,
+    /// Its material, instead of what `cloth` says of its looks.
+    pub coat: Option<Coat>,
     /// Which thing it is, and its colour. Its place says nothing here.
     pub item: Item,
     /// Its points in metres, row by row from the upper left corner seen from the front. Nothing is

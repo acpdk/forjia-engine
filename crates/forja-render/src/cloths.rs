@@ -17,6 +17,22 @@ const BYTES_PER_VERTEX: u64 = 44;
 const NUMBERS_PER_VERTEX: usize = 11;
 const BYTES_PER_CLOTH: u64 = 24;
 
+/// What draws a cloth with a material, and what the material reads.
+pub(crate) struct Coated<'a> {
+    pub(crate) pipelines: &'a BTreeMap<Stage, LatePipeline>,
+    pub(crate) coats: wgpu::BindGroup,
+    /// Changes with whatever may change its shadow.
+    pub(crate) mark: u64,
+}
+
+/// One cloth, ready to draw.
+struct Ready<'a> {
+    triangles: Range<u32>,
+    /// Whether it moved since the last picture.
+    has_moved: bool,
+    coated: Option<Coated<'a>>,
+}
+
 /// Draws cloth.
 pub(crate) struct Cloths {
     layout: wgpu::PipelineLayout,
@@ -26,19 +42,18 @@ pub(crate) struct Cloths {
 
 /// The cloth of one picture, ready to draw.
 #[derive(Default)]
-pub(crate) struct Prepared {
+pub(crate) struct Prepared<'a> {
     /// Its corners, their triangles and what each cloth is made of.
     buffers: Option<[wgpu::Buffer; 3]>,
     pub(crate) things: Places,
-    /// The triangles of each cloth, and whether it moved since the last picture.
-    cloths: Vec<(Range<u32>, bool)>,
+    cloths: Vec<Ready<'a>>,
     /// The corners of each one, to know in the next picture how they moved.
     pub(crate) points: Vec<(u64, Vec<Vec3>)>,
 }
 
-impl Prepared {
+impl Prepared<'_> {
     pub(crate) fn have_moved(&self) -> bool {
-        self.cloths.iter().any(|(_, has_moved)| *has_moved)
+        self.cloths.iter().any(|it| it.has_moved)
     }
 }
 
@@ -52,14 +67,16 @@ impl Cloths {
         Self { layout, pipelines: OnceCell::new() }
     }
 
-    /// `carry` says what takes each cloth from its points to where it is drawn.
-    pub(crate) fn prepare(
+    /// `carry` says what takes each cloth from its points to where it is drawn, and `coat` gives the
+    /// material of one with its place among those drawn.
+    pub(crate) fn prepare<'a>(
         &self,
         device: &wgpu::Device,
         cloths: &[PlacedCloth],
         past: Option<&Past>,
         carry: impl Fn(&PlacedCloth) -> Mat4,
-    ) -> Prepared {
+        coat: impl Fn(&PlacedCloth, u32) -> Option<Coated<'a>>,
+    ) -> Prepared<'a> {
         let mut prepared = Prepared::default();
         let (mut vertices, mut indices, mut corners) = (Vec::new(), Vec::new(), 0_usize);
         for cloth in cloths {
@@ -76,10 +93,12 @@ impl Cloths {
             let numbers = [r, g, b, material.shine, material.fuzz, material.thinness];
             let bits: Vec<[u32; 3]> =
                 grid.points.iter().map(|it| it.to_array().map(f32::to_bits)).collect();
-            prepared.things.push(&to_bytes(&numbers), Ball::of(&grid.points), mark_of(bits));
+            let coated = coat(cloth, prepared.things.count());
+            let mark = mark_of((bits, coated.as_ref().map(|it| it.mark)));
+            prepared.things.push(&to_bytes(&numbers), Ball::of(&grid.points), mark);
             let [start, end] =
                 [start, indices.len()].map(|index| u32::try_from(index).unwrap_or(u32::MAX));
-            prepared.cloths.push((start..end, has_moved));
+            prepared.cloths.push(Ready { triangles: start..end, has_moved, coated });
             prepared.points.push((cloth.item.id, grid.points));
         }
         if prepared.cloths.is_empty() {
@@ -103,23 +122,28 @@ impl Cloths {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
-        prepared: &Prepared,
+        prepared: &Prepared<'_>,
         sight: &Sight,
     ) {
-        let pipeline = self.pipelines.get().and_then(|it| it.get(&stage));
-        let Some((pipeline, buffers)) = pipeline.zip(prepared.buffers.as_ref()) else { return };
-        let [vertices, indices, cloths] = buffers;
-        pass.set_pipeline(pipeline);
+        let plain = self.pipelines.get().and_then(|it| it.get(&stage));
+        let Some([vertices, indices, cloths]) = &prepared.buffers else { return };
         pass.set_vertex_buffer(0, vertices.slice(..));
         pass.set_vertex_buffer(1, cloths.slice(..));
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         for place in prepared.things.seen(0..prepared.things.count(), sight).into_iter().flatten() {
-            let Some((triangles, has_moved)) = prepared.cloths.get(place as usize) else {
+            let Some(Ready { triangles, has_moved, coated }) = prepared.cloths.get(place as usize)
+            else {
                 continue;
             };
-            if stage != Stage::Moved || *has_moved {
-                pass.draw_indexed(triangles.clone(), 0, place..place.saturating_add(1));
+            let pipeline = coated.as_ref().map_or(plain, |it| it.pipelines.get(&stage));
+            let Some(pipeline) = pipeline.filter(|_| stage != Stage::Moved || *has_moved) else {
+                continue;
+            };
+            pass.set_pipeline(pipeline);
+            if let Some(coated) = coated {
+                pass.set_bind_group(1, &coated.coats, &[]);
             }
+            pass.draw_indexed(triangles.clone(), 0, place..place.saturating_add(1));
         }
     }
 
@@ -127,7 +151,11 @@ impl Cloths {
         let shader = Stage::compile(
             device,
             "cloths",
-            concat!(include_str!("moved.wgsl"), include_str!("cloth.wgsl")),
+            concat!(
+                include_str!("moved.wgsl"),
+                include_str!("sheen.wgsl"),
+                include_str!("cloth.wgsl")
+            ),
         );
         let stages = [
             Stage::Picture,
@@ -140,17 +168,21 @@ impl Cloths {
         ];
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+            LatePipeline::new(Box::new(move || {
+                create_pipeline(&device, &layout, &shader, stage, false)
+            }))
         };
         stages.map(|stage| (stage, late(stage))).into()
     }
 }
 
-fn create_pipeline(
+/// With `has_holes` its shadow needs the shader for each pixel.
+pub(crate) fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     stage: Stage,
+    has_holes: bool,
 ) -> wgpu::RenderPipeline {
     let targets = stage.targets(None);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -179,12 +211,14 @@ fn create_pipeline(
         primitive: Default::default(),
         depth_stencil: stage.depth(true),
         multisample: Default::default(),
-        fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(stage.entry_point()),
-            compilation_options: stage.options(),
-            targets: &targets,
-        }),
+        fragment: (has_holes || !matches!(stage, Stage::Depth | Stage::Shadows)).then_some(
+            wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(stage.entry_point()),
+                compilation_options: stage.options(),
+                targets: &targets,
+            },
+        ),
         multiview_mask: None,
         cache: None,
     })

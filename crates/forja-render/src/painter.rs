@@ -146,7 +146,7 @@ struct Things<'a> {
     films: Vec<coats::Film<'a>>,
     fills: Vec<Filled<'a>>,
     models: models::Prepared<'a>,
-    cloths: cloths::Prepared,
+    cloths: cloths::Prepared<'a>,
     hairs: hairs::Prepared,
     sprites: sprites::Prepared<'a>,
     puppets: puppets::Prepared<'a>,
@@ -529,9 +529,15 @@ impl Painter {
                 &Sight::new(matrix, height),
             ),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
-            cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
-                self.models.carry(frame, cloth.on.as_ref())
-            }),
+            cloths: self.cloths.prepare(
+                &self.device,
+                &frame.cloths,
+                past,
+                |cloth| self.models.carry(frame, cloth.on.as_ref()),
+                |cloth, place| {
+                    self.coats.of_cloth((&self.device, &self.queue), frame, cloth, place)
+                },
+            ),
             hairs: self.hairs.prepare(
                 &self.device,
                 &frame.hairs,
@@ -921,6 +927,7 @@ impl Painter {
         pass.set_bind_group(0, view, &[]);
         things.coats.draw(&mut pass, Stage::Shiny, sight);
         self.models.draw(&mut pass, Stage::Shiny, &things.models, sight, false);
+        self.cloths.draw(&mut pass, Stage::Shiny, &things.cloths, sight);
         self.draw_chosen(&mut pass, Stage::Shiny, things, sight);
         drop(pass);
         surfaces
