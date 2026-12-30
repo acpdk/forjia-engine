@@ -2,11 +2,13 @@ use std::time::Duration;
 
 use crate::error::gpu;
 use forja_schema::TouchMark;
+use glam::Vec3;
 
 use crate::marks::Marks;
 use crate::mistakes::Watch;
 use crate::painter::{COLOR, Painter};
 use crate::screen::Enlarger;
+use crate::shadows::reach_of;
 use crate::stages::Stages;
 use crate::turns::{self, Closed, Closing, Turn};
 use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, Quality, RenderError};
@@ -164,6 +166,13 @@ impl Renderer {
         let pixel =
             |[r, r2, g, g2, b, b2, _, _]: &[u8; 8]| [[*r, *r2], [*g, *g2], [*b, *b2]].map(number);
         Ok(bytes?.as_chunks::<8>().0.iter().map(pixel).collect())
+    }
+
+    /// The nearest and furthest that the shadows of the sun reach in `frame`.
+    pub(crate) fn sun_reach(&self, frame: &Frame) -> Option<(f32, f32)> {
+        let place = Vec3::from(frame.camera.position);
+        let forward = (Vec3::from(frame.camera.target) - place).normalize_or_zero();
+        reach_of(&frame.boxes(self.painter.models.boxes(frame)), place, forward)
     }
 
     /// Draws every shadow and reflection again in the next picture, as if all had changed.
