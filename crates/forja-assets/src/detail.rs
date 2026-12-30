@@ -71,6 +71,8 @@ pub(crate) struct Work<'a> {
     pub(crate) moved: Vec<f32>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) mistake: f32,
+    /// The same for its shape alone.
+    pub(crate) outline: f32,
     pub(crate) loose: LooseOnes,
 }
 
@@ -79,6 +81,8 @@ pub(crate) struct Halved {
     triangles: Vec<[u32; 3]>,
     /// How far from its place its surface or its texture may be.
     pub(crate) mistake: f32,
+    /// How far its surface alone may be, which is all that a shadow shows.
+    pub(crate) outline: f32,
     kept: Vec<Kept>,
     /// More triangles, with corners of their own.
     wide: Option<Work<'static>>,
@@ -95,6 +99,8 @@ struct Kept {
 /// The place that goes, the one it is joined to, and how much it is seen, in metres.
 struct Join {
     cost: f32,
+    /// How far the surface goes, in metres.
+    far: f32,
     from: u32,
     to: u32,
     moved: f32,
@@ -184,6 +190,7 @@ impl<'a> Work<'a> {
             crossing,
             triangles: mesh.indices.as_chunks::<3>().0.to_vec(),
             mistake: 0.0,
+            outline: 0.0,
         };
         work.leave_out_empty();
         work.add_planes();
@@ -192,12 +199,13 @@ impl<'a> Work<'a> {
     }
 
     /// Leaves a part of the mesh with half its triangles, without joining the places `on_line`.
-    /// `mistakes` are the one that the part already has and the largest. Nothing when few can go.
+    /// `mistakes` are the one that the part already has and the largest, and `outline` is the one of
+    /// its shape. Nothing when few can go.
     pub(crate) fn halve(
         &self,
         triangles: &[[u32; 3]],
         on_line: &[bool],
-        mistakes: Range<f32>,
+        (mistakes, outline): (Range<f32>, f32),
     ) -> Option<Halved> {
         let whole = triangles.len();
         if whole < FEWEST_TRIANGLES * 2 {
@@ -226,6 +234,7 @@ impl<'a> Work<'a> {
             moved: of_mesh.iter().map(|it| self.moved[of(it)]).collect(),
             triangles: triangles.iter().map(|it| it.map(|it| local(&corners, it))).collect(),
             mistake: mistakes.start,
+            outline,
             loose: self.loose,
         };
         // Two parts may add to one place, so what each one adds is apart.
@@ -261,6 +270,7 @@ impl<'a> Work<'a> {
             wide,
             kept: kept.collect(),
             mistake: part.mistake,
+            outline: part.outline,
             triangles: part.triangles.iter().map(|it| it.map(|it| corners[it as usize])).collect(),
         })
     }
@@ -355,7 +365,7 @@ impl<'a> Work<'a> {
         };
         let mut ring = Ring::default();
         let places = (0..self.points.len() as u32).filter(can_go);
-        let joins = places.filter_map(|it| self.best_join(around, it, &mut ring));
+        let joins = places.filter_map(|it| self.best_join(around, it, largest, &mut ring));
         joins.filter(|it| it.cost <= largest).collect()
     }
 
@@ -398,6 +408,7 @@ impl<'a> Work<'a> {
             let moved = &mut self.moved[join.to as usize];
             *moved = moved.max(join.moved);
             self.mistake = self.mistake.max(join.cost);
+            self.outline = self.outline.max(join.far);
             done += 1;
         }
         for corner in self.triangles.as_flattened_mut() {
@@ -426,7 +437,7 @@ impl<'a> Work<'a> {
     }
 
     /// The neighbour of `from` that is seen least when both become one.
-    fn best_join(&self, around: &Around, from: u32, ring: &mut Ring) -> Option<Join> {
+    fn best_join(&self, around: &Around, from: u32, largest: f32, ring: &mut Ring) -> Option<Join> {
         self.read_neighbours(around, from, ring);
         let is_at_end = ring.neighbours.iter().any(|(_, count)| *count == 1);
         let mut best: Option<Join> = None;
@@ -439,8 +450,9 @@ impl<'a> Work<'a> {
             let planes = &self.planes[from as usize];
             let far = planes.distance(self.points[to as usize]);
             let is_across = far > self.room[from as usize];
-            let far = if is_across { far.max(self.crossing[from as usize]) } else { far };
-            if best.as_ref().is_some_and(|best| best.cost <= far) {
+            let crossing = self.crossing[from as usize].min(largest);
+            let seen = if is_across { far.max(crossing) } else { far };
+            if best.as_ref().is_some_and(|best| best.cost <= seen) {
                 continue;
             }
             // Other shared neighbours would leave two triangles back to back.
@@ -451,9 +463,9 @@ impl<'a> Work<'a> {
             }
             let Some(moved) = self.moves(around, (from, to), ring) else { continue };
             let moved = self.moved[from as usize] + moved;
-            let cost = far.max(moved);
+            let cost = seen.max(moved);
             if best.as_ref().is_none_or(|best| cost < best.cost) {
-                best = Some(Join { cost, from, to, moved });
+                best = Some(Join { cost, far, from, to, moved });
             }
         }
         best

@@ -7,6 +7,7 @@
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 use std::collections::BTreeMap;
+use std::f32::consts::PI;
 
 use glam::Vec3;
 
@@ -24,10 +25,8 @@ struct Loose {
     side: Vec3,
     /// How far from its middle it goes to that side.
     half: f32,
-    /// How long it is.
-    long: f32,
-    /// Twice its area.
-    area: f32,
+    /// Twice how wide it is seen.
+    wide: f32,
     /// How much of that it gains for each metre that it goes to the sides.
     gains: f32,
     /// How far a corner may still go without being more wrong than the step.
@@ -50,14 +49,14 @@ impl Work<'_> {
     /// for those that have no simpler form, such as twigs.
     pub(crate) fn drop_loose(&mut self, goal: usize, largest: f32) {
         let mut loose = self.take_loose();
-        let thick = |piece: &Loose| piece.area / piece.long;
-        loose.sort_by(|a, b| thick(a).total_cmp(&thick(b)));
+        loose.sort_by(|a, b| a.wide.total_cmp(&b.wide));
         let mut left =
             self.triangles.len() + loose.iter().map(|it| it.triangles.len()).sum::<usize>();
         for piece in loose {
-            if left > goal && thick(&piece) <= largest {
+            if left > goal && piece.wide <= largest {
                 left -= piece.triangles.len();
-                self.mistake = self.mistake.max(thick(&piece));
+                self.mistake = self.mistake.max(piece.wide);
+                self.outline = self.outline.max(piece.wide);
             } else {
                 self.triangles.extend(piece.triangles);
             }
@@ -164,8 +163,10 @@ impl Work<'_> {
             (b - a).cross(c - a).length()
         });
         let gains = (doubled.sum::<f32>() - area).max(0.0) / half;
-        let (triangles, long) = (Vec::new(), low.distance(high));
-        (half > 0.0).then_some(Loose { triangles, middle, side, half, long, area, gains, room })
+        // Its sides go around it, and only those of one half of it are seen from any place.
+        let around = if is_round { PI } else { 1.0 };
+        let (triangles, wide) = (Vec::new(), area / (low.distance(high) * around));
+        (half > 0.0).then_some(Loose { triangles, middle, side, half, wide, gains, room })
     }
 
     /// Adds a piece of `part` whose farthest corners go `far` to the sides.
