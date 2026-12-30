@@ -174,9 +174,10 @@ pub(crate) fn create_sampler(
         Wrap::Mirror => wgpu::AddressMode::MirrorRepeat,
         Wrap::Clamp => wgpu::AddressMode::ClampToEdge,
     };
+    let [u, v] = texture.map_or([Wrap::Repeat; 2], |it| [it.wrap_u, it.wrap_v]);
     device.create_sampler(&wgpu::SamplerDescriptor {
-        address_mode_u: texture.map_or_else(Default::default, |it| mode(it.wrap_u)),
-        address_mode_v: texture.map_or_else(Default::default, |it| mode(it.wrap_v)),
+        address_mode_u: mode(u),
+        address_mode_v: mode(v),
         mag_filter: if is_pixelated { wgpu::FilterMode::Nearest } else { wgpu::FilterMode::Linear },
         min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
