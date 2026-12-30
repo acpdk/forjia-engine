@@ -52,7 +52,7 @@ commands.
 | Sound has one format, FLAC at 48 kHz, and is whole in memory | An agent converts any file once and there is nothing to choose; playing one reads no file and converts nothing, and `listen` writes the same mix that `play` makes |
 | The echo of a room is a network of delays between its six walls, and not a recording or a search for the way of each sound | It needs only the box of the room and what its walls are of, lasts as in a real one, takes 0.5% of the time of the sound thread, and gives the same bits on every system |
 | Direction in headphones is a round head in a formula, and only when the player asks for it | It is small, equal on every system and needs no recording of real ears, which fit each person in another way; with speakers it would harm the sound |
-| The limiter does not look ahead | Looking ahead would delay every sound |
+| Each sound is made 3 ms before it is heard, and the limiter knows what comes | Every recording is in memory, so the mix gets quieter before a peak without delaying any sound, not even the one that starts now |
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
