@@ -245,7 +245,8 @@ fn reflected(place: vec3f, toward: vec3f, roughness: f32) -> vec4f {
     return sum;
 }
 
-// How much light from all sides reaches what is seen in a pixel, and how far it is.
+// How much light from all sides reaches what is seen in a pixel, how far it is, and the share of the
+// sun that something close hides.
 @group(0) @binding(5) var contact: texture_2d<f32>;
 
 // The camera draws nothing nearer or further, in metres, as in `scene.rs`.
@@ -273,11 +274,11 @@ fn contact_at(pixel: vec4f) -> f32 {
     var hidden = 0.0;
     for (var index = 0; index < 4; index++) {
         let corner = vec2i(index & 1, index >> 1);
-        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0).rg;
+        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0).rgb;
         let beside = mix(1 - part, part, vec2f(corner));
-        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(abs(shade.g) - away) / (away * 0.03), 0);
+        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
         sum += vec2f(shade.r, 1) * weight;
-        hidden += select(0.0, weight, shade.g < 0);
+        hidden += shade.b * weight;
     }
     past_near = 1 - hidden / max(sum.g, 0.0001);
     return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
@@ -322,6 +323,13 @@ fn light_around(place: vec3f, normal: vec3f) -> vec3f {
     let near = bounced(place, normal);
     if near.a >= 1 { return near.rgb; }
     let around = arriving(place, normal);
+    let sky = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
+    return near.rgb + (around.rgb + sky * (1 - around.a)) * (1 - near.a);
+}
+
+// The same when what the rooms and the things around the camera send is known. `light_around` does not call
+// it, because with the software driver of Mesa that made boxes and balls take 10 percent longer.
+fn light_with(near: vec4f, around: vec4f, normal: vec3f) -> vec3f {
     let sky = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
     return near.rgb + (around.rgb + sky * (1 - around.a)) * (1 - near.a);
 }

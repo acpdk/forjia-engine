@@ -13,7 +13,7 @@ use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::clusters::Clusters;
 use crate::coat_images::CoatImages;
 use crate::cull::{Choices, Cull, Cut, Seen};
-use crate::detail::{Detail, Placed, UNSEEN};
+use crate::detail::{Detail, Placed, Shows, UNSEEN};
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::{Materials, SharedViews};
@@ -80,6 +80,9 @@ struct LoadedCoat {
     has_holes: bool,
     images: CoatImages,
     corners: Option<MaterialCorners>,
+    /// For when the graphics card chooses what to draw: its shader and, once it is used, the rest.
+    shader_of_chosen: String,
+    of_chosen: OnceCell<cull::Pipelines>,
 }
 
 /// The models of one kind and one material in a picture.
@@ -93,7 +96,9 @@ struct Group<'a> {
 #[derive(Clone)]
 struct PreparedCoat<'a> {
     loaded: &'a LoadedCoat,
-    /// The bones, with the numbers of each model.
+    /// The numbers of each model.
+    numbers: wgpu::Buffer,
+    /// The bones, with them.
     bones: wgpu::BindGroup,
 }
 
@@ -250,7 +255,17 @@ impl Models {
                 });
             let (numbers, has_holes) = (material.numbers.clone(), material.has_holes());
             let (images, corners) = (images.get(name)?.clone(), material.corners);
-            Some((name.clone(), LoadedCoat { pipelines, numbers, has_holes, images, corners }))
+            let (shader_of_chosen, of_chosen) = (material.shader_of_chosen(), OnceCell::new());
+            let loaded = LoadedCoat {
+                pipelines,
+                numbers,
+                has_holes,
+                images,
+                corners,
+                shader_of_chosen,
+                of_chosen,
+            };
+            Some((name.clone(), loaded))
         };
         // A model already reads nearly all the textures that every graphics card allows.
         let materials = art.materials.iter().filter(|(_, it)| it.goes_on_models());
@@ -543,19 +558,24 @@ impl Models {
         });
         let both = [&bones, &last_bones].map(|it| it.as_entire_binding());
         let solid = solid.into_iter().map(|(loaded, places, coat)| {
-            let coat = coat.map(|(loaded, coats)| {
-                let resources = both.iter().cloned().chain([coats.as_entire_binding()]);
+            let coat = coat.map(|(loaded, numbers)| {
+                let resources = both.iter().cloned().chain([numbers.as_entire_binding()]);
                 let resources = resources.chain(loaded.images.resources());
-                PreparedCoat { loaded, bones: coats::bind(device, &self.coats_layout, resources) }
+                let bones = coats::bind(device, &self.coats_layout, resources);
+                PreparedCoat { loaded, numbers, bones }
             });
             Group { loaded, places, coat }
         });
         let solid: Vec<_> = solid.collect();
         let moves = steps.finish(device);
         let choices = cull.and_then(|cull| {
-            let meshes = solid.iter().filter(|it| it.coat.is_none());
-            let meshes = meshes.flat_map(|it| it.loaded.meshes_in(&it.places));
-            cull.prepare(device, (meshes, mistake), (&places, moves.as_ref().map(|it| &it.buffer)))
+            let groups =
+                solid.iter().filter(|it| it.loaded.parts.iter().any(|it| it.cut.is_some()));
+            let groups = groups.map(|it| cull::Group {
+                meshes: it.loaded.meshes_in(&it.places),
+                coated: it.coat.as_ref().map(|coat| coat.for_choice(device, cull)),
+            });
+            cull.prepare(device, (groups, mistake), (&places, moves.as_ref().map(|it| &it.buffer)))
         });
         let see_through = see_through.into_iter().map(|(_, (loaded, places, coat))| {
             let coat = coat.and_then(|(_, group)| solid.get(group)?.coat.clone());
@@ -617,10 +637,10 @@ impl Models {
         let is_chosen = |part: &Part| {
             part.cut.is_some() && prepared.choices.is_some() && Cull::STAGES.contains(&stage)
         };
+        let shown = if stage == Stage::Shadows { Shows::Shape } else { Shows::All };
         let list = if is_see_through { &prepared.see_through } else { &prepared.solid };
         for Group { loaded, places, coat } in list {
-            let is_chosen = |part: &Part| coat.is_none() && is_chosen(part);
-            if loaded.parts.iter().all(is_chosen) {
+            if loaded.parts.iter().all(&is_chosen) {
                 continue;
             }
             let mut seen = prepared.things.seen(places.clone(), sight);
@@ -649,12 +669,25 @@ impl Models {
                     pass.set_vertex_buffer(2, holds.slice(..));
                 }
                 pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                for (indices, places) in part.detail.choose(&seen, sight, prepared.mistake) {
+                for (indices, places) in part.detail.choose(&seen, sight, (prepared.mistake, shown))
+                {
                     for indices in indices {
                         pass.draw_indexed(indices, 0, places.clone());
                     }
                 }
             }
+        }
+    }
+}
+
+impl<'a> PreparedCoat<'a> {
+    fn for_choice(&self, device: &wgpu::Device, cull: &Cull) -> cull::Coated<'a> {
+        let LoadedCoat { images, shader_of_chosen, corners, of_chosen, .. } = self.loaded;
+        cull::Coated {
+            pipelines: of_chosen.get_or_init(|| cull.pipelines_of_coat(device, shader_of_chosen)),
+            numbers: self.numbers.clone(),
+            images,
+            reach: corners.map_or(0.0, |it| it.reach),
         }
     }
 }
@@ -802,6 +835,10 @@ impl Part {
             layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: shifts.as_entire_binding() }],
         });
+        // Shaders read no more than this of a buffer, but it can still be drawn the other way.
+        let most = device.limits().max_storage_buffer_binding_size;
+        let fits = |bytes: &[u8]| bytes.len() as u64 <= most;
+        let clusters = clusters.filter(|it| fits(&vertices) && fits(&indices) && fits(&it.bytes));
         let storage = wgpu::BufferUsages::STORAGE;
         Self {
             shifts,

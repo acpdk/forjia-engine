@@ -19,7 +19,9 @@ use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, grids};
+use crate::{
+    Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, cull, grids,
+};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -96,6 +98,8 @@ const BEFORE_OF_CLOTHS: &str = concat!(
     include_str!("sheet.wgsl"),
     include_str!("coat_cloth.wgsl")
 );
+/// What goes after them when the graphics card chooses what to draw.
+const CHOSEN: &str = concat!(include_str!("cluster.wgsl"), include_str!("chosen.wgsl"));
 /// How a function that says how a surface takes light begins.
 const LIGHT_FUNCTION: &str = "fn light(";
 /// In place of `share.wgsl` for a material that has it.
@@ -187,6 +191,11 @@ impl MaterialArt {
         self.after(BEFORE_OF_MODELS, (2, BINDING_OF_MODELS))
     }
 
+    /// The same when the graphics card chooses what to draw of them.
+    pub(crate) fn shader_of_chosen(&self) -> String {
+        self.after(&[BEFORE_OF_MODELS, CHOSEN].concat(), (2, cull::BINDING_OF_COATS))
+    }
+
     /// The same for cloth.
     fn shader_of_cloths(&self) -> String {
         self.after(BEFORE_OF_CLOTHS, (1, 0))
@@ -253,6 +262,7 @@ impl MaterialArt {
         self.check_in(&self.shader())?;
         if self.goes_on_models() {
             self.check_in(&self.shader_of_models())?;
+            self.check_in(&self.shader_of_chosen())?;
             self.check_in(&self.shader_of_cloths())?;
         }
         Ok(())

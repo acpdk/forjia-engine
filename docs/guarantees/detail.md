@@ -7,3 +7,4 @@
 | A bush of loose twigs and leaves that touch each other is left with a few hundred triangles from far | `a_bush_has_few_triangles_from_far` |
 | A picture counts only the triangles that each model needs at its distance. When they are too many, the models lose as much detail as is needed, and turning the camera does not change it | `a_crowd_counts_only_the_triangles_that_it_needs`, `models_lose_only_the_detail_that_does_not_fit_and_not_when_the_camera_turns` |
 | The leaves of a texture that has holes by its opacity do not vanish from far: they cover at least half of what they cover from near | `small_leaves_of_a_texture_are_still_there_from_far` |
+| A shadow is drawn with the triangles that its shape needs, whatever happens to the texture of the model | `a_shadow_only_has_to_be_right_in_what_it_shows`, `the_shadow_of_a_branch_stays_as_wide`, `each_place_has_what_is_not_seen_to_be_wrong_and_nothing_out_of_sight` |
