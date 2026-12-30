@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use forja_assets::{Material, Mesh, Model, Patches, Step, Vertex};
+use forja_assets::{Alpha, Material, Mesh, Model, Patches, Step, Vertex};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 48;
@@ -84,13 +84,15 @@ fn a_flat_sheet_keeps_its_shape_with_few_triangles_and_no_mistake() {
     assert!(last <= 256 * 3, "{last}");
 }
 
+/// From 0 to 1, another in each corner of a sheet.
+fn wave(x: f32, y: f32) -> f32 {
+    let (x, y) = ((x * SIDE as f32).round(), (y * SIDE as f32).round());
+    (x * x * 3.0 + y * y * 5.0 + x * y) % 7.0 / 6.0
+}
+
 #[test]
 fn what_can_be_seen_costs_more_the_sharper_it_is() {
     // The same sheet, uneven in every corner in its shape, its texture, its light or its colours.
-    let wave = |x: f32, y: f32| {
-        let (x, y) = ((x * SIDE as f32).round(), (y * SIDE as f32).round());
-        (x * x * 3.0 + y * y * 5.0 + x * y) % 7.0 / 6.0
-    };
     let shape = sheet(|x, y| corner(Vec3::new(x, y, wave(x, y) * 0.02), Vec3::Z, [x, y]));
     let texture = sheet(|x, y| corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + wave(x, y) * 0.02, y]));
     let light = sheet(|x, y| {
@@ -111,6 +113,25 @@ fn what_can_be_seen_costs_more_the_sharper_it_is() {
         // A copy is not made when all of them would be too wrong.
         assert!(mistakes.iter().all(|it| *it > 0.001), "{name} {mistakes:?}");
     }
+}
+
+#[test]
+fn a_shadow_only_has_to_be_right_in_what_it_shows() {
+    let uneven = sheet(|x, y| {
+        let slide = wave(x, y) * 0.02;
+        corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + slide, y])
+    });
+    let outline = |alpha| {
+        let mut mesh = uneven.clone();
+        mesh.material.alpha = alpha;
+        let steps = model(vec![mesh]).patches().remove(0).steps;
+        assert!(steps.iter().any(|it| it.mistake > 0.001));
+        steps.iter().map(|it| (it.outline, it.mistake)).collect::<Vec<_>>()
+    };
+    // The sheet is flat, so only its texture is wrong, and its edge a little.
+    assert!(outline(Alpha::Opaque).iter().all(|(outline, mistake)| *outline < mistake * 0.8));
+    // A texture with holes is also the shape.
+    assert!(outline(Alpha::Mask(0.5)).iter().all(|(outline, mistake)| outline == mistake));
 }
 
 #[test]

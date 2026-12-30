@@ -13,7 +13,6 @@ mod error;
 mod field;
 mod font;
 mod geometry;
-mod land;
 mod layers;
 mod material;
 mod model;
@@ -29,7 +28,6 @@ pub use error::AssetError;
 pub use field::{Field, FieldCell};
 pub use font::{Font, LETTER_SIDE, Letter, LetterPicture};
 pub use forja_work::{in_parallel, in_the_background};
-pub use land::load_heights;
 pub use model::{
     Alpha, Content, HeldTextures, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh,
     Model, SharedTextures, Texture, TextureUse, Vertex, Wrap,

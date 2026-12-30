@@ -7,8 +7,6 @@ mod breaks;
 mod character_limits;
 #[path = "physics/characters.rs"]
 mod characters;
-#[path = "physics/lands.rs"]
-mod lands;
 #[path = "physics/platforms.rs"]
 mod platforms;
 #[path = "physics/tiles.rs"]
@@ -76,8 +74,6 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         materials: Default::default(),
         sheets: Default::default(),
         maps: Default::default(),
-        lands: Default::default(),
-        copies: Default::default(),
         puppets: Default::default(),
         effects: Default::default(),
         fonts: Default::default(),
@@ -111,8 +107,6 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         sprite: None,
         puppet: None,
         map: None,
-        land: None,
-        copies: None,
         paint: Default::default(),
         blocks_light: false,
         emitter: None,

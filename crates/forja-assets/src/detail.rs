@@ -365,7 +365,7 @@ impl<'a> Work<'a> {
         };
         let mut ring = Ring::default();
         let places = (0..self.points.len() as u32).filter(can_go);
-        let joins = places.filter_map(|it| self.best_join(around, it, largest, &mut ring));
+        let joins = places.filter_map(|it| self.best_join(around, it, &mut ring));
         joins.filter(|it| it.cost <= largest).collect()
     }
 
@@ -437,7 +437,7 @@ impl<'a> Work<'a> {
     }
 
     /// The neighbour of `from` that is seen least when both become one.
-    fn best_join(&self, around: &Around, from: u32, largest: f32, ring: &mut Ring) -> Option<Join> {
+    fn best_join(&self, around: &Around, from: u32, ring: &mut Ring) -> Option<Join> {
         self.read_neighbours(around, from, ring);
         let is_at_end = ring.neighbours.iter().any(|(_, count)| *count == 1);
         let mut best: Option<Join> = None;
@@ -450,8 +450,7 @@ impl<'a> Work<'a> {
             let planes = &self.planes[from as usize];
             let far = planes.distance(self.points[to as usize]);
             let is_across = far > self.room[from as usize];
-            let crossing = self.crossing[from as usize].min(largest);
-            let seen = if is_across { far.max(crossing) } else { far };
+            let seen = if is_across { far.max(self.crossing[from as usize]) } else { far };
             if best.as_ref().is_some_and(|best| best.cost <= seen) {
                 continue;
             }

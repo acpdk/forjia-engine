@@ -12,8 +12,6 @@ use crate::{MaterialArt, flames};
 pub struct Art {
     /// The 3D models.
     pub models: BTreeMap<String, Model>,
-    /// The heights of those models that are a ground, whose meshes only have a material.
-    pub lands: BTreeMap<String, Arc<forja_schema::Heights>>,
     /// The materials of the game.
     pub materials: BTreeMap<String, MaterialArt>,
     /// Models that will have a material, each with the name of the material, to be ready before

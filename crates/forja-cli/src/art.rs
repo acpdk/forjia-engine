@@ -17,7 +17,7 @@ const NEARLY_WHOLE: f32 = 0.001;
 
 /// Reads everything that the scene at `path` draws.
 pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
-    let mut models = load_models(path, scene)?;
+    let models = load_models(path, scene)?;
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
     let mut found = Vec::new();
     let mut sheets = BTreeMap::new();
@@ -33,18 +33,12 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
         }
         sheets.insert(name.clone(), art);
     }
-    load_lands(folder, scene, &mut models, &mut found);
     let materials = load_materials(folder, scene, bytes, &mut found);
     let fonts = load_fonts(folder, scene, &mut found);
     limit(&mut found);
     if found.is_empty() {
         Ok(Art {
             models,
-            lands: scene
-                .lands
-                .iter()
-                .filter_map(|(name, it)| Some((format!("land/{name}"), it.read.clone()?)))
-                .collect(),
             materials,
             coated_models: coated_models(scene),
             breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
@@ -67,30 +61,6 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
         })
     } else {
         Err(Envelope::bad_file(path, &found))
-    }
-}
-
-/// Makes a model of each ground, as large as the first entity that shows it.
-fn load_lands(
-    folder: &Path,
-    scene: &Scene,
-    models: &mut BTreeMap<String, forja_assets::Model>,
-    found: &mut Vec<Diagnostic>,
-) {
-    for (name, land) in &scene.lands {
-        let shown = scene.entities.iter().find(|it| it.land.as_ref() == Some(name));
-        let Some(entity) = shown else { continue };
-        let colors = land.colors.as_ref().map(|file| Texture::load_png_or_jpeg(folder, file));
-        match colors.transpose() {
-            Ok(colors) => {
-                let model = forja_assets::Model::of_land(colors, entity.size.into());
-                models.insert(format!("land/{name}"), model);
-            }
-            Err(error) => {
-                let at = format!("lands.{name}.colors");
-                found.push(Diagnostic::new("bad_image", at, error.message, error.fix));
-            }
-        }
     }
 }
 

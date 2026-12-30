@@ -81,13 +81,6 @@ impl Steps {
         self.rows.extend([0, 1, 2].iter().flat_map(|row| step.row(*row).to_array()));
     }
 
-    /// Adds places that do not move.
-    pub(crate) fn push_still(&mut self, count: usize) {
-        self.moved.resize(self.moved.len().saturating_add(count), false);
-        let row = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        self.rows.extend(std::iter::repeat_n(row, count).flatten());
-    }
-
     pub(crate) fn finish(self, device: &wgpu::Device) -> Option<Moves> {
         self.moved.contains(&true).then(|| Moves {
             buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

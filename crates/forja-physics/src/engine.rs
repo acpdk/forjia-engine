@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use forja_pieces::{Cell, Cut, Piece};
-use forja_schema::{EntityPhysics, Heights, Motion, Shape, TileMap};
+use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
 use glam::{Quat, Vec3};
 
 use super::calm::{Ballot, Calm};
@@ -19,9 +19,7 @@ use super::rapier::{
 };
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
-use super::{
-    collider, hull, land_collider, moved, rapier, rotation, spin, spun, turned, vector, weighed,
-};
+use super::{collider, hull, moved, rapier, rotation, spin, spun, turned, vector, weighed};
 use crate::in_order::InOrder;
 use crate::solid::Place;
 use crate::tiles::{Kind, Tiles, Visitor, looks_up};
@@ -60,7 +58,6 @@ struct Member {
     shape: Shape,
     piece: Option<(Cut, u32)>,
     map: Option<String>,
-    land: Option<Arc<Heights>>,
     size: Vec3,
     settings: EntityPhysics,
     /// Before the last step.
@@ -532,9 +529,7 @@ impl Engine {
         });
         let piece = solid.piece.and_then(|it| piece_collider(self.cell_of(it)?, settings.density));
         let piece = piece.map(|it| it.collision_groups(groups_of(settings)));
-        let land = solid.land.map(|it| land_collider(it, solid.size));
-        let land = land.map(|it| it.collision_groups(groups_of(settings)));
-        let collider = land.or(piece).unwrap_or(collider);
+        let collider = piece.unwrap_or(collider);
         let piece_or_whole = collider;
         let is_character = settings.motion == Motion::Character;
         let finish = |collider: ColliderBuilder| {
@@ -573,7 +568,6 @@ impl Engine {
             shape: solid.shape,
             piece: solid.piece.map(name_of_piece),
             map: solid.map.map(str::to_string),
-            land: solid.land.cloned(),
             size: solid.size,
             settings: settings.clone(),
             velocity: *solid.velocity,
@@ -610,7 +604,6 @@ impl Engine {
             }
         }
         let mut ballot = Ballot::default();
-        let lands: Vec<_> = self.members.values().filter_map(Hills::of).collect();
         let mut members = InOrder::of(&mut self.members);
         for solid in solids {
             let Some(member) = members.find(solid.id) else { continue };
@@ -619,12 +612,7 @@ impl Engine {
                 continue;
             }
             let Some(body) = self.world.bodies.get(member.body) else { continue };
-            let before = *solid.position;
             tell(solid, body, member);
-            // The ground is as thin as paper, and something fast may go through it.
-            for land in &lands {
-                land.lift(solid, before);
-            }
             member.told = Place::of(solid);
             member.rests = body.is_fixed() || body.is_sleeping();
             if !member.rests {
@@ -634,46 +622,6 @@ impl Engine {
             }
         }
         ballot.count(&mut self.world.bodies);
-    }
-}
-
-/// A ground made of heights, with nothing under it.
-struct Hills {
-    heights: Arc<Heights>,
-    place: HillPlace,
-    size: Vec3,
-}
-
-type HillPlace = (Vec3, Quat);
-
-impl Hills {
-    fn of(member: &Member) -> Option<Self> {
-        let place = member.told.of_solid();
-        Some(Self { heights: member.land.clone()?, place, size: member.size })
-    }
-
-    /// How far above the ground a place is, and the way that the ground faces there.
-    fn above(&self, at: Vec3) -> Option<(f32, Vec3)> {
-        let (middle, turn) = self.place;
-        let local = turn.conjugate() * (at - middle);
-        let share = local / self.size;
-        let [height, east, south] = self.heights.under(share.x, share.z)?;
-        let slope =
-            Vec3::new(-east * self.size.y / self.size.x, 1.0, -south * self.size.y / self.size.z);
-        Some((local.y - height * self.size.y, turn * slope.normalize()))
-    }
-
-    /// Puts back over the ground what went through it since it was at `before`.
-    fn lift(&self, solid: &mut Solid, before: Vec3) {
-        if solid.land.is_some() || solid.settings.motion == Motion::Fixed {
-            return;
-        }
-        let Some((now, normal)) = self.above(*solid.position) else { return };
-        if now >= 0.0 || self.above(before).is_none_or(|(before, _)| before < 0.0) {
-            return;
-        }
-        *solid.position += self.place.1 * Vec3::Y * (solid.size.y / 2.0 - now);
-        *solid.velocity -= normal * solid.velocity.dot(normal).min(0.0);
     }
 }
 
@@ -885,7 +833,6 @@ impl Member {
         self.shape == solid.shape
             && self.piece == solid.piece.map(name_of_piece)
             && self.map.as_deref() == solid.map
-            && self.land.as_ref().map(Arc::as_ptr) == solid.land.map(Arc::as_ptr)
             && self.size == solid.size
             && self.settings == *solid.settings
     }

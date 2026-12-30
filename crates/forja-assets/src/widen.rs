@@ -25,8 +25,12 @@ struct Loose {
     side: Vec3,
     /// How far from its middle it goes to that side.
     half: f32,
-    /// Twice how wide it is seen.
-    wide: f32,
+    /// How long it is.
+    long: f32,
+    /// Twice its area.
+    area: f32,
+    /// Whether it is seen from all around, such as a twig.
+    is_round: bool,
     /// How much of that it gains for each metre that it goes to the sides.
     gains: f32,
     /// How far a corner may still go without being more wrong than the step.
@@ -49,14 +53,17 @@ impl Work<'_> {
     /// for those that have no simpler form, such as twigs.
     pub(crate) fn drop_loose(&mut self, goal: usize, largest: f32) {
         let mut loose = self.take_loose();
-        loose.sort_by(|a, b| a.wide.total_cmp(&b.wide));
+        let thick = |piece: &Loose| piece.area / piece.long;
+        loose.sort_by(|a, b| thick(a).total_cmp(&thick(b)));
         let mut left =
             self.triangles.len() + loose.iter().map(|it| it.triangles.len()).sum::<usize>();
         for piece in loose {
-            if left > goal && piece.wide <= largest {
+            if left > goal && thick(&piece) <= largest {
                 left -= piece.triangles.len();
-                self.mistake = self.mistake.max(piece.wide);
-                self.outline = self.outline.max(piece.wide);
+                self.mistake = self.mistake.max(thick(&piece));
+                // Of one that goes around, only half is seen from any place.
+                let around = if piece.is_round { PI } else { 1.0 };
+                self.outline = self.outline.max(thick(&piece) / around);
             } else {
                 self.triangles.extend(piece.triangles);
             }
@@ -143,7 +150,7 @@ impl Work<'_> {
         let along = from_middle.clone().fold(Vec3::ZERO, longest);
         let across = triangles.iter().map(|it| self.across(it));
         let area = across.clone().map(Vec3::length).sum::<f32>();
-        // One that is seen from all around, such as a twig, has no side of its own.
+        // One that is seen from all around has no side of its own.
         let normal: Vec3 = across.clone().sum();
         let is_round = normal.length() < area * ROUND;
         let normal = if is_round { across.fold(Vec3::ZERO, longest) } else { normal };
@@ -163,10 +170,18 @@ impl Work<'_> {
             (b - a).cross(c - a).length()
         });
         let gains = (doubled.sum::<f32>() - area).max(0.0) / half;
-        // Its sides go around it, and only those of one half of it are seen from any place.
-        let around = if is_round { PI } else { 1.0 };
-        let (triangles, wide) = (Vec::new(), area / (low.distance(high) * around));
-        (half > 0.0).then_some(Loose { triangles, middle, side, half, wide, gains, room })
+        let (triangles, long) = (Vec::new(), low.distance(high));
+        (half > 0.0).then_some(Loose {
+            triangles,
+            middle,
+            side,
+            half,
+            long,
+            area,
+            is_round,
+            gains,
+            room,
+        })
     }
 
     /// Adds a piece of `part` whose farthest corners go `far` to the sides.
