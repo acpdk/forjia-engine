@@ -27,7 +27,11 @@ struct Sum {
 
 impl Coming {
     pub(crate) fn new() -> Self {
-        Self(Arc::new(Mutex::new(Sum { frames: [Frame::ZERO; LENGTH], now: 0 })))
+        let sum = Mutex::new(Sum { frames: [Frame::ZERO; LENGTH], now: 0 });
+        // macOS asks for the memory of a lock the first time it is taken, which the thread of the sound
+        // must never do.
+        drop(sum.lock());
+        Self(Arc::new(sum))
     }
 
     /// Says that `frames` will be heard from `samples` after the start of this block. Only the thread
