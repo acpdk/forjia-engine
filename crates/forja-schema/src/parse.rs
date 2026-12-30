@@ -71,8 +71,11 @@ fn with_old_format(text: &str, mut found: Vec<Diagnostic>) -> Vec<Diagnostic> {
     #[derive(serde::Deserialize)]
     struct Head {
         format: u32,
+        // Other files also say format 1, and only a scene has this.
+        #[serde(rename = "entities")]
+        _entities: serde::de::IgnoredAny,
     }
-    if let Ok(Head { format: 1 }) = serde_json::from_str(text) {
+    if let Ok(Head { format: 1, .. }) = serde_json::from_str(text) {
         let mut all = Vec::new();
         check_scene_format(1, &mut all);
         all.append(&mut found);
@@ -151,6 +154,8 @@ mod tests {
             assert_eq!((found[0].code, found[1].code), ("unknown_format", "bad_shape"), "{field}");
             assert!(found[0].fix.contains(field), "{field}: {}", found[0].fix);
         }
+        let other = parse_scene(r#"{"format": 1, "ticks": 9, "spans": []}"#).unwrap_err();
+        assert_eq!((other.len(), other[0].code), (1, "bad_shape"));
     }
 
     #[test]
