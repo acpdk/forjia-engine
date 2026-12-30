@@ -1,5 +1,6 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use forja_assets::{Alpha, Content, Material, Model, Texture, TextureUse, Wrap};
 use wgpu::util::DeviceExt;
@@ -20,9 +21,13 @@ pub(crate) struct Materials {
     squeezer: OnceCell<Squeezer>,
 }
 
-/// The textures of one model already in the graphics card, by place, by what they are and by the
-/// opacity below which they have holes, in bits.
-type Uploaded = BTreeMap<(usize, Content, Option<u32>), wgpu::TextureView>;
+/// The opacity below which a texture has holes, in bits.
+type Cutoff = Option<u32>;
+/// The textures of one model already in the graphics card, by place and by what they are.
+type Uploaded = BTreeMap<(usize, Content, Cutoff), wgpu::TextureView>;
+/// Those of every model being loaded, by where their pixels are, what they are and whether they may
+/// lose a little of their colours. Models that share a texture have it once.
+pub(crate) type SharedViews = BTreeMap<(usize, Content, Cutoff, bool), wgpu::TextureView>;
 
 impl Materials {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
@@ -65,6 +70,7 @@ impl Materials {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: &Model,
+        shared: &mut SharedViews,
     ) -> Vec<wgpu::BindGroup> {
         let white = self.white(device, queue).create_view(&Default::default());
         let textures = || model.meshes.iter().flat_map(|mesh| images_of(&mesh.material));
@@ -75,13 +81,16 @@ impl Materials {
         for (texture, content, cutoff) in textures() {
             let Some(index) = texture.map(|it| it.index) else { continue };
             if let Some(image) = model.textures.get(index) {
-                uploaded.entry((index, content, cutoff.map(f32::to_bits))).or_insert_with(|| {
-                    let may_lose = !pixelated.contains(&index);
+                let may_lose = !pixelated.contains(&index);
+                let place = Arc::as_ptr(image).addr();
+                let holes = cutoff.map(f32::to_bits);
+                let view = shared.entry((place, content, holes, may_lose)).or_insert_with(|| {
                     let kind = if content == Content::Color { Kind::Color } else { Kind::Data };
                     let gpu = (device, queue);
                     let texture = self.upload_image(gpu, image, (kind, content, cutoff), may_lose);
                     texture.create_view(&Default::default())
                 });
+                uploaded.insert((index, content, holes), view.clone());
             }
         }
         let materials = model.meshes.iter().map(|mesh| &mesh.material);

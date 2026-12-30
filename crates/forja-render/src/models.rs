@@ -16,7 +16,7 @@ use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed, UNSEEN};
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
-use crate::material::Materials;
+use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
@@ -277,10 +277,11 @@ impl Models {
         if !art.models.is_empty() || art.breaks {
             self.prepare_pipelines(device);
         }
+        let mut shared = SharedViews::new();
         let mut fields = Fields::default();
         let mut shapes = art.shapes();
         let mut load = |model: &Model, (patches, field): (Vec<Patches>, Option<Field>)| {
-            let materials = self.materials.upload(device, queue, model);
+            let materials = self.materials.upload(device, queue, model, &mut shared);
             let parts = model.meshes.iter().zip(patches).zip(materials);
             let bones = model.rig.as_ref().map(Rig::bones);
             let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
