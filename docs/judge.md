@@ -24,6 +24,12 @@ As a library: `Judge::picture` is the right light of a frame, `Judge::arriving` 
 sides at any place, `Renderer::light` the light of the engine, and `compare` tells how
 they differ.
 
+`Judge::arriving_each` has the light of each `Source` apart: the colours of the sky, the sun in any
+direction, each lamp and what shines by itself, as if each one were white. With their colours they add up
+to the same light, so a colour may change without following any light again. `Zones` keeps what arrives at
+all the surfaces of a level, so that a path ends at the first thing that it meets: there is far less noise
+where light only gets in through a door.
+
 ## What is right here
 
 Light travels as in the real world, with as many bounces as it has. The sun, the lamps, the sky and

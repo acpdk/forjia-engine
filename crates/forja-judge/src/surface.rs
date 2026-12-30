@@ -131,10 +131,15 @@ fn linear(value: f32) -> f32 {
 /// for a direction alone. Without a sky it is the one from all sides.
 pub fn environment(frame: &Frame, toward: Vec3) -> Vec3 {
     let Some(sky) = &frame.sky else { return frame.sun.ambient.into() };
-    let height = toward.y.clamp(0.0, 1.0);
-    let above = Vec3::from(sky.horizon).lerp(sky.top.into(), height.sqrt());
-    let share = (0.5 + toward.y / 0.02).clamp(0.0, 1.0);
-    Vec3::from(sky.ground).lerp(above, share)
+    let [top, horizon, ground] = sky_shares(toward);
+    Vec3::from(sky.top) * top + Vec3::from(sky.horizon) * horizon + Vec3::from(sky.ground) * ground
+}
+
+/// How much of the top, the horizon and the ground of a sky there is in a direction.
+pub(crate) fn sky_shares(toward: Vec3) -> [f32; 3] {
+    let height = toward.y.clamp(0.0, 1.0).sqrt();
+    let above = (0.5 + toward.y / 0.02).clamp(0.0, 1.0);
+    [above * height, above * (1.0 - height), 1.0 - above]
 }
 
 impl Surface {
@@ -146,6 +151,11 @@ impl Surface {
             return self.through * -facing;
         }
         (self.matt + self.highlight(toward, eye)) * facing
+    }
+
+    /// The share that it sends back of a light from all sides, unless some comes through it.
+    pub(crate) fn sent_of_all(&self) -> Option<Vec3> {
+        (self.through == Vec3::ZERO).then(|| (self.matt + self.reflection).min(Vec3::ONE))
     }
 
     /// GGX with the height-correlated Smith term, times pi.
