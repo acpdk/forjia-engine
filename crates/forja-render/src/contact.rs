@@ -1,6 +1,7 @@
 use crate::view::{Stage, Views};
 
-/// Light that reaches each place, from 0 to 1, and its distance to the camera.
+/// For each place: the light from all sides that reaches it, from 0 to 1, and its distance to the
+/// camera, below 0 where something close hides the sun.
 const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 /// Darkens the corners and what is under things, from the depth of the picture.

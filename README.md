@@ -376,8 +376,10 @@ fn surface(at: At, plain: Surface) -> Surface {
 - `plain` is the shape without a material, with the `color` of its entity, or the model as its file says,
   with its images. Return it with what you change:
   `color`, `metallic`, `roughness`, `shine` (what it reflects seen from the front if it is not metal: 0.04 in
-  nearly everything, 0 in a drawing), `normal`, `glow` (light of its own, that may be above 1), `open`
-  (the share of the light from all sides that arrives), `is_unlit` (its colour as it is, without light)
+  nearly everything, 0 in a drawing), `reflectivity` (the share of what is around that it reflects to the camera
+  there, for a file that knows it better, as that of water does: 0 leaves it to `shine` and `roughness`), `normal`,
+  `glow` (light of its own, that may be above 1), `open` (the share of the light from all sides that
+  arrives), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
   it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
@@ -1197,6 +1199,22 @@ With `--headphones`, `play` and `listen` make each event and loop come from its 
 farther ear hears it up to 0.7 ms later, and its high tones duller. The nearer one hears it with no delay,
 and a sound from the front does not change. Use it only with headphones: with speakers each ear hears both
 sides. It tells left from right, but not front from back or above from below. The music does not change.
+
+### Occlusion and air absorption
+
+Two switches in `sounds.json` make events and loops lose what they lose in the world:
+
+- `"occlusion": true`: what the physics of the scene find solid between the player and the sound leaves little
+  more than its low tones. A sound gets clear little by little as it comes out from behind a corner.
+- `"air_absorption": true`: the air takes the high tones of what is far: 4 decibels at 8 kHz from 50 metres,
+  almost nothing near.
+- `fade` still says how loud a sound is at each distance. The music does not change, and nothing is delayed.
+
+### Ducking of the music
+
+`"music_ducking_db": 8` in `sounds.json` is the most that the music gets quieter when an effect needs it to be
+heard. It only does so in the tones where both coincide, and only as much as is missing: the rest of the music
+goes on as it was recorded. Without it the music never changes.
 
 ### Echo of a room
 

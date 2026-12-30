@@ -3,6 +3,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 mod ball;
 
@@ -32,7 +33,7 @@ fn placed(id: u64, model: &str, position: [f32; 3], side: f32) -> PlacedModel {
 fn with(side: u32, material: Material, textures: Vec<Texture>) -> Model {
     let mut model = ball(side);
     model.meshes[0].material = material;
-    Model { textures, ..model }
+    Model { textures: textures.into_iter().map(Arc::new).collect(), ..model }
 }
 
 /// A ball of metal with detail to choose from, one with holes that is seen from inside, and one of

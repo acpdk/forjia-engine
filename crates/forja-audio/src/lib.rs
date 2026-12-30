@@ -16,6 +16,7 @@
 
 mod ahead;
 mod bank;
+mod ducking;
 mod echo;
 mod far;
 mod head;
@@ -24,6 +25,7 @@ mod loop_voice;
 mod loops;
 mod mixer;
 mod music;
+mod path_filter;
 mod place;
 mod rooms;
 mod voice;
@@ -32,4 +34,5 @@ pub use bank::{MAX_SOUND_SECONDS, SoundBank};
 pub use far::{FarMixer, Orders, Station};
 pub use loops::MAX_LOOP_VOICES;
 pub use mixer::{CHANNELS, MAX_VOICES, Mixer, Voices, Volumes};
+pub use place::{SoundSource, ear_of};
 pub use rooms::RoomBox;

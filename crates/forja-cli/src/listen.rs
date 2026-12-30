@@ -214,6 +214,69 @@ mod tests {
         assert_eq!(answer["warnings"], json!([]), "{answer}");
     }
 
+    /// Rings a bell in its second tick, where the walls are already there.
+    struct Ringer;
+
+    impl Game for Ringer {
+        type State = ();
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[];
+
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) {}
+        fn step(&self, world: &mut World<()>, _: &Input<Self>) {
+            if world.tick() == 1 {
+                world.emit("bell", "door");
+            }
+        }
+        fn status(&self, _: &World<()>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn a_wall_muffles_what_is_behind_it() {
+        let folder = std::env::temp_dir().join(format!("forja-wall-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            std::fs::write(folder.join(name), bytes).unwrap();
+            folder.join(name).display().to_string()
+        };
+        write("tone.flac", include_bytes!("../../../games/minimal/sounds/coin_1.flac"));
+        // The sum of the steps between samples: how much high tone there is.
+        let heard = |wall_x: f32| {
+            let solid = |id: &str, x: f32, z: f32, side: f32| {
+                json!({"id": id, "position": [x, 0, z], "size": [side, side, 0.5],
+                    "color": [1, 1, 1], "physics": {"motion": "fixed"}})
+            };
+            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0],
+                "physics": {"space": "3d", "gravity": [0, 0, 0]},
+                "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
+                    "projection": {"kind": "perspective", "fov_degrees": 60}},
+                "entities": [solid("door", 0.0, 0.0, 1.0), solid("wall", wall_x, 2.0, 8.0)]});
+            let files = Files {
+                scene: write("scene.json", scene.to_string().as_bytes()),
+                inputs: write("inputs.json", br#"{"format": 1, "ticks": 60, "spans": []}"#),
+                from: Default::default(),
+            };
+            let list = json!({"format": 1, "occlusion": true, "air_absorption": true,
+                "events": {"bell": {"files": ["tone.flac"]}}});
+            let sounds = write("sounds.json", list.to_string().as_bytes());
+            let out = folder.join("out.wav");
+            assert!(listen(&Ringer, &files, &sounds, &out, false).is_ok());
+            let samples: Vec<f32> =
+                hound::WavReader::open(&out).unwrap().samples().map(Result::unwrap).collect();
+            samples.windows(3).map(|it| (it[2] - it[0]).abs()).sum::<f32>()
+        };
+        let (free, covered) = (heard(100.0), heard(0.0));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(covered < free / 4.0, "{covered} {free}");
+    }
+
     #[test]
     #[allow(clippy::disallowed_methods)]
     fn a_loop_is_heard_until_the_game_ends() {

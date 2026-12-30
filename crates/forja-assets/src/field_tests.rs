@@ -89,7 +89,7 @@ fn a_cell_has_the_mean_colour_and_light_of_the_surface_and_not_of_its_holes() {
     let mut model = model(mesh, size);
     // Its left half is white, and its right half is a hole.
     let rgba = vec![255, 255, 255, 255, 255, 0, 0, 0];
-    model.textures.push(Texture { width: 2, height: 1, rgba });
+    model.textures.push(std::sync::Arc::new(Texture { width: 2, height: 1, rgba }));
     let field = model.field().unwrap();
     for (_, cell) in cells(&field) {
         assert!(cell.color.abs_diff_eq(Vec3::new(0.5, 1.0, 1.0), 0.001), "{}", cell.color);

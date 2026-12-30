@@ -258,6 +258,10 @@ fn metres_away(depth: f32) -> f32 {
     return NEAR * FAR / (FAR - depth * (FAR - NEAR));
 }
 
+// How much of the sun gets past what is close to the pixel that is being drawn, once `contact_at` has
+// looked at it.
+var<private> past_near: f32 = 1.0;
+
 // It has half the pixels of the picture, so it joins the four around that are as far as this one.
 fn contact_at(pixel: vec4f) -> f32 {
     if view.sky_horizon.w == 0 { return 1.0; }
@@ -266,13 +270,16 @@ fn contact_at(pixel: vec4f) -> f32 {
     let at = pixel.xy / 2 - 0.5;
     let part = fract(at);
     var sum = vec2f(0);
+    var hidden = 0.0;
     for (var index = 0; index < 4; index++) {
         let corner = vec2i(index & 1, index >> 1);
         let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0).rg;
         let beside = mix(1 - part, part, vec2f(corner));
-        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
+        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(abs(shade.g) - away) / (away * 0.03), 0);
         sum += vec2f(shade.r, 1) * weight;
+        hidden += select(0.0, weight, shade.g < 0);
     }
+    past_near = 1 - hidden / max(sum.g, 0.0001);
     return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
 }
 
@@ -348,7 +355,7 @@ fn unshaded(light: f32) -> f32 {
 fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
     let facing = dot(normal, view.sun.xyz);
     if facing <= 0 && !LIGHTS_BEHIND { return vec3f(0); }
-    return view.sun_color.rgb * lit_share(facing, sun_at(place, normal, 1));
+    return view.sun_color.rgb * lit_share(facing, sun_at(place, normal, 1) * past_near);
 }
 
 // Light that arrives at a surface that looks at a direction, and where it comes from.
@@ -376,7 +383,8 @@ fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection
     let spread = to_half * to_half * (a2 - 1) + 1;
     let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
         + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
-    let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
+    // Rounded, a dot of two directions may pass 1, and `pow` gives no number for less than 0.
+    let grazing = pow(1 - saturate(dot(eye, half_way)), 5);
     let fresnel = reflection + (grazed(reflection) - reflection) * grazing;
     return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
 }
