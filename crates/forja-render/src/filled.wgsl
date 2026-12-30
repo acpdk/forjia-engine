@@ -178,7 +178,13 @@ fn fragment_filled(@builtin(position) clip: vec4f) -> @location(0) vec4f {
         sum += (light.rgb / max(light.a, 0.0001) * found.open * found.color + max(found.glow, vec3f(0))) * part;
         middle += away * part;
         seen *= left;
-        if seen < HIDDEN { seen = 0.0; break; }
+        if seen < HIDDEN {
+            // What is left has the light of the rest, so that nothing gets darker here.
+            sum /= 1 - seen;
+            middle /= 1 - seen;
+            seen = 0.0;
+            break;
+        }
     }
     let hides = 1 - seen;
     if hides <= 0 { return vec4f(0); }
