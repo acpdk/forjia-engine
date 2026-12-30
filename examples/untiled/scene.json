@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "seed": 1,
+  "background": [0.6, 0.72, 0.85],
+  "camera": {"position": [0, 4, 9], "target": [0, 0, -3], "projection": {"kind": "perspective", "fov_degrees": 50}},
+  "sun": {"direction": [0.6, 0.55, -0.3], "color": [1.9, 1.8, 1.6], "ambient": [0.45, 0.5, 0.58], "shadows": true},
+  "materials": {
+    "ground": {
+      "file": "untiled.wgsl",
+      "numbers": {"repeats": 30, "pieces": 2.5, "turn": 180, "edge": 4, "steps": [0, 0]},
+      "images": {"color": {"file": "ground.jpg"}, "relief": {"file": "ground_relief.jpg", "holds": "numbers"}}
+    }
+  },
+  "entities": [
+    {"id": "ground", "position": [0, -0.5, 0], "size": [60, 1, 60], "color": [1, 1, 1], "material": {"name": "ground"}},
+    {"id": "hero", "position": [0, 0.9, 0], "size": [0.6, 1.8, 0.6], "color": [0.25, 0.35, 0.8], "shape": "capsule"}
+  ]
+}

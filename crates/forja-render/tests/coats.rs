@@ -209,6 +209,103 @@ fn an_image_of_a_material_repeats_beyond_its_edges() {
 }
 
 #[test]
+fn an_image_read_with_its_gradient_is_as_sharp_as_without() {
+    // Lines that only the smaller copies turn grey, read below an `if`.
+    let line = |x: u32| if x.is_multiple_of(2) { [255; 4] } else { [0, 0, 0, 255] };
+    let rgba = (0..64 * 64).flat_map(|at| line(at % 64)).collect();
+    let pixels = Texture { width: 64, height: 64, rgba };
+    let image = |is_color| ImageArt { image: pixels.clone(), is_color };
+    let images: BTreeMap<_, _> =
+        [("paint".to_string(), image(true)), ("data".to_string(), image(false))].into();
+    let drawn = |colors: &str, numbers: &str| {
+        let body = format!(
+            "var out = plain; out.is_unlit = true;
+            let uv = at.uv * at.numbers.heat; let across = dpdx(uv); let down = dpdy(uv);
+            let colors = image_at(paint, soft, uv).rgb; let numbers = numbers_at(data, soft, uv).rgb;
+            if at.own.y > 0 {{ out.color = {colors}; }} else {{ out.color = {numbers}; }}
+            return out;"
+        );
+        let own = MaterialArt { images: images.clone(), ..material(&body) };
+        assert_eq!(own.check(), Ok(()));
+        [0.25, 4.0].map(|repeats| {
+            let numbers = [("heat", MaterialNumber::One(repeats))];
+            let wall = item(Shape::Box, [0.0; 3], [2.0; 3]);
+            draw(own.clone(), &frame(&[(coat(&numbers), wall)])).rgba
+        })
+    };
+    let without = drawn("colors", "numbers");
+    let with = drawn(
+        "image_at_gradient(paint, soft, uv, across, down).rgb",
+        "numbers_at_gradient(data, soft, uv, across, down).rgb",
+    );
+    // Graphics cards round the size of the copy that they read in their own way.
+    for (a, b) in without.iter().zip(&with) {
+        let apart: u32 = a.iter().zip(b).map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
+        assert!(apart < 3 * a.len() as u32, "{apart} in {} numbers", a.len());
+    }
+    let far = |x, y| [x, y].map(|it| with[1][(it * SIDE + it) as usize * 4]);
+    assert!(far(15, 45).iter().all(|it| it.abs_diff(188) <= 2), "{:?} is no grey", far(15, 45));
+}
+
+/// A wall that has the image 6 times along each side with the material of `examples/untiled`.
+fn untiled(pixels: Texture, pieces: f32, steps: f32) -> Image {
+    let source = include_str!("../../../examples/untiled/untiled.wgsl").to_string();
+    let one = MaterialNumber::One;
+    let turn = if steps > 0.0 { 0.0 } else { 180.0 };
+    let numbers = [
+        ("repeats", one(6.0)),
+        ("pieces", one(pieces)),
+        ("turn", one(turn)),
+        ("edge", one(4.0)),
+        ("steps", MaterialNumber::Two([steps; 2])),
+    ];
+    let flat = [128, 128, 255, 255].repeat((pixels.width * pixels.height) as usize);
+    let relief = ImageArt { image: Texture { rgba: flat, ..pixels }, is_color: false };
+    let images = [
+        ("color".to_string(), ImageArt { image: pixels, is_color: true }),
+        ("relief".to_string(), relief),
+    ];
+    let numbers = numbers.map(|(name, number)| (name.to_string(), number)).into();
+    let own = MaterialArt { source, numbers, images: images.into(), ..material("return plain;") };
+    let sun = Sun { ambient: [1.0; 3], color: [0.0; 3], ..Sun::default() };
+    let wall = item(Shape::Box, [0.0; 3], [2.0; 3]);
+    draw(own, &Frame { sun, ..frame(&[(coat(&[]), wall)]) })
+}
+
+/// The share of the pixels that are as the one a whole image further.
+fn repeated(image: &Image) -> f32 {
+    let further = SIDE / 6;
+    let places = (0..SIDE).flat_map(|y| (0..SIDE - further).map(move |x| [x, y]));
+    let same =
+        places.filter(|[x, y]| is_near(pixel(image, [*x, *y]), pixel(image, [x + further, *y])));
+    same.count() as f32 / (SIDE * (SIDE - further)) as f32
+}
+
+#[test]
+fn an_image_of_the_untiled_example_is_not_seen_to_repeat() {
+    // One bright corner.
+    let color =
+        |at: u32| if at % 16 < 8 && at / 16 < 8 { [230, 60, 20, 255] } else { [20, 40, 90, 255] };
+    let pixels = Texture { width: 16, height: 16, rgba: (0..256).flat_map(color).collect() };
+    let steady = untiled(pixels.clone(), 2.5, 1.0);
+    assert!(repeated(&steady) > 0.99, "steps as long as the image change nothing");
+    let free = untiled(pixels, 2.5, 0.0);
+    assert!(repeated(&free) < 0.7, "{}", repeated(&free));
+}
+
+#[test]
+fn whole_steps_of_the_untiled_example_keep_tiles_in_line() {
+    // Four by four tiles of two colours, so half an image further they are the same.
+    let color = |at: u32| {
+        if (at % 16 / 4 + at / 64).is_multiple_of(2) { [200; 4] } else { [50, 50, 50, 255] }
+    };
+    let pixels = Texture { width: 16, height: 16, rgba: (0..256).flat_map(color).collect() };
+    let [whole, half] = [1.0, 2.0].map(|steps| untiled(pixels.clone(), 2.5, steps));
+    let worst = whole.rgba.iter().zip(&half.rgba).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(worst <= Some(2), "{worst:?}");
+}
+
+#[test]
 fn large_images_of_a_material_are_still_themselves() {
     // Large enough to be compressed where the graphics card can.
     let side = 512;

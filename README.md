@@ -486,7 +486,11 @@ fn surface(at: At, plain: Surface) -> Surface {
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`
   or loop, or Chrome refuses them. Inside, `image_at_level(moss, soft, at.uv, 0)` and `numbers_at_level`
-  read an image.
+  read an image. So do `image_at_gradient(moss, soft, uv, across, down)` and `numbers_at_gradient`, as sharp
+  as each pixel needs, with `across = dpdx(uv)` and `down = dpdy(uv)` taken outside. Use them to skip a read
+  that is not needed, or where `uv` jumps from one pixel to the next.
+- An image that repeats over a large ground or wall is seen as a grid from far.
+  [examples/untiled](examples/README.md) mixes pieces of it by chance instead, with no more memory.
 - A `shape` that does not `break` or a `model` can have a material. On a model it covers all its parts,
   and only the parts that its file makes see-through show what is behind when `opacity` is less than 1.
   `own` does not follow the bones: on a model that moves them, place marks with `uv`.

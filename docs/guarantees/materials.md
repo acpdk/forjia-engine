@@ -17,3 +17,5 @@
 | What fills a box hides more the deeper it is, only what is behind it, turns with its box, and has the light and the shadows that get there | `what_fills_a_box_hides_more_the_deeper_it_is_and_nothing_in_front`, `it_shows_the_grid_of_each_place_and_its_own_light`, `light_gets_lost_inside_and_a_wall_leaves_a_shadow_there`, `says_what_is_wrong_in_what_fills` |
 | The smoke of `examples/smoke` takes the shape of the rooms, none is lost, and the rules know what it hides | `it_leaves_a_room_only_through_its_door_and_none_is_lost`, `it_hides_what_is_behind_until_it_ends` |
 | The examples of `examples/` have no mistakes | `the_examples_have_no_mistakes` |
+| An image read with its gradient, also inside an `if`, is as sharp as without | `an_image_read_with_its_gradient_is_as_sharp_as_without` |
+| The material of `examples/untiled` hides that an image repeats, and whole steps keep tiles in line | `an_image_of_the_untiled_example_is_not_seen_to_repeat`, `whole_steps_of_the_untiled_example_keep_tiles_in_line` |
