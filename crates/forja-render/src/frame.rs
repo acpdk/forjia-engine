@@ -26,6 +26,8 @@ pub struct Frame {
     pub look: Option<Look>,
     /// What the engine decides about it.
     pub quality: Quality,
+    /// The box of each thing that the `focus` of its look names.
+    pub focused: Vec<Item>,
     /// Everything to draw as a shape.
     pub items: Vec<Item>,
     /// Everything to draw as a shape with a material of the game.
@@ -348,6 +350,7 @@ impl Frame {
             fog: None,
             look: None,
             quality: Quality::default(),
+            focused: Vec::new(),
             items: Vec::new(),
             coats: Vec::new(),
             fills: Vec::new(),

@@ -18,6 +18,8 @@ const MIN_CONTRAST: f32 = 0.5;
 const MAX_CONTRAST: f32 = 2.0;
 /// Shortest distance that a fog may let see, and least height it may have, in metres.
 const MIN_FOG_METRES: f32 = 0.1;
+/// Most entities that matter at once.
+const MAX_FOCUSED: usize = 16;
 
 /// Air that hides what is far.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -68,6 +70,18 @@ pub struct AutoExposure {
     pub darken_seconds: f32,
 }
 
+/// What the player looks at, such as the two that talk. The sun and the lamps give it the shadows of real
+/// light: fine where two things touch, and softer the further they fall. It costs a little in each pixel
+/// near it, so it is for close views and talks.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Focus {
+    /// Ids of the entities that matter, such as the two that talk. One that is not in the level counts
+    /// for nothing.
+    #[schemars(length(min = 1, max = MAX_FOCUSED))]
+    pub on: Vec<String>,
+}
+
 /// How strong light becomes a colour of the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -116,6 +130,9 @@ pub struct Look {
     /// it. Pixel art goes without it.
     #[serde(default)]
     pub mirrors: bool,
+    /// Gives what matters finer and more natural shadows. Pixel art goes without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Focus>,
     /// Without it, `vivid` in pixel art, and `natural` in the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Colors>,
@@ -157,6 +174,7 @@ impl Default for Look {
             contact_shade: yes(),
             bounced_light: false,
             mirrors: false,
+            focus: None,
             colors: None,
             tint: white(),
             saturation: one(),
@@ -238,6 +256,20 @@ impl AutoExposure {
     }
 }
 
+impl Focus {
+    /// `at` is its place in the scene.
+    fn validate(&self, at: &str, found: &mut Vec<Diagnostic>) {
+        if !(1..=MAX_FOCUSED).contains(&self.on.len()) {
+            found.push(Diagnostic::new(
+                "bad_look",
+                format!("{at}.on"),
+                format!("{} ids, and it needs 1 to {MAX_FOCUSED}", self.on.len()),
+                "Write the ids of what the player looks at, such as `[\"hero\"]`.",
+            ));
+        }
+    }
+}
+
 impl Look {
     /// Names of what it turns on that takes a while to prepare the first time.
     pub fn slow_to_start(&self) -> impl Iterator<Item = &'static str> + use<> {
@@ -246,6 +278,7 @@ impl Look {
             ("contact_shade", self.contact_shade),
             ("bounced_light", self.bounced_light),
             ("mirrors", self.mirrors),
+            ("focus", self.focus.is_some()),
         ];
         effects.into_iter().filter(|(_, is_on)| *is_on).map(|(name, _)| name)
     }
@@ -255,6 +288,9 @@ impl Look {
         check_color(&format!("{at}.tint"), self.tint, found);
         if let Some(auto) = &self.auto_exposure {
             auto.validate(&format!("{at}.auto_exposure"), found);
+        }
+        if let Some(focus) = &self.focus {
+            focus.validate(&format!("{at}.focus"), found);
         }
         for (name, value, range) in [
             ("exposure", self.exposure, 0.0..=MAX_EXPOSURE),

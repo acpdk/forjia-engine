@@ -94,6 +94,12 @@ pub(crate) fn with_warnings<S: Serialize>(envelope: Envelope, world: &World<S>) 
              a moment, or leave models out of the light: add a look with it to `other_looks` of the scene"
         ))
     });
+    let focus = world.look.as_ref().and_then(|look| look.focus.as_ref());
+    let missing = focus.into_iter().flat_map(|focus| &focus.on);
+    let missing = missing.filter(|id| !world.bodies.contains_key(*id));
+    let late = missing.fold(late, |envelope, id| {
+        envelope.with_warning(format!("`focus` of `look` names `{id}`, which is not in the level"))
+    });
     match world.events_total().saturating_sub(world.events().len().min(EVENTS_SHOWN) as u64) {
         0 => late,
         hidden => late.with_warning(format!("{hidden} earlier event(s) are not shown")),
@@ -107,6 +113,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
     frame.wind = world.wind.clone();
+    let focus = world.look.as_ref().and_then(|look| look.focus.as_ref());
     frame.texts = world.texts.values().cloned().collect();
     if let Some((name, entry)) = world.open_menu_entry() {
         frame
@@ -130,6 +137,9 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             size: body.size.into(),
             color: body.color,
         };
+        if focus.is_some_and(|focus| focus.on.contains(name)) {
+            frame.focused.push(item);
+        }
         if let Some(lamp) = body.lamp.clone() {
             frame.lamps.push(PlacedLamp { lamp, item });
         }

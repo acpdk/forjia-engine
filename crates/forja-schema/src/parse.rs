@@ -638,6 +638,8 @@ mod tests {
                 "look.auto_exposure.darken_seconds",
             ),
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
+            ("look", json!({"focus": {"on": []}}), "bad_look", "look.focus.on"),
+            ("look", json!({"focus": {"on": vec!["a"; 17]}}), "bad_look", "look.focus.on"),
             ("other_looks", json!([{}, {"glow": 1.5}]), "bad_look", "other_looks[1].glow"),
             ("other_looks", json!(vec![json!({}); 9]), "too_many_looks", "other_looks"),
             ("look", json!({"saturation": 2.5}), "bad_look", "look.saturation"),
