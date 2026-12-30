@@ -245,6 +245,21 @@ impl Stage {
         } else {
             whole
         };
+        let whole = match crate::sparse::asks("FORJA_BITS") {
+            Some(numbers) => {
+                let list: Vec<f32> = numbers.split(',').filter_map(|it| it.parse().ok()).collect();
+                let number = |index: usize, other| *list.get(index).unwrap_or(&other);
+                whole
+                    .replace("const BITS = false;", "const BITS = true;")
+                    .replace("const DEEP = 0.25;", &format!("const DEEP = {:?};", number(0, 0.25)))
+                    .replace("const STRENGTH = 1.3;", &format!("const STRENGTH = {:?};", number(1, 1.3)))
+                    .replace("const REACH = 0.7;", &format!("const REACH = {:?};", number(2, 0.7)))
+                    .replace("const MOST_HEIGHT = 0.15;", &format!("const MOST_HEIGHT = {:?};", number(3, 0.15)))
+                    .replace("const STEPS = 5;", &format!("const STEPS = {};", number(4, 5.0)))
+                    .replace("const SLICES = 2;", &format!("const SLICES = {};", number(5, 2.0)))
+            }
+            None => whole,
+        };
         match crate::sparse::asks("FORJA_TRACE") {
             Some(_) => whole.replace("const TRACES = false;", "const TRACES = true;"),
             None => whole,

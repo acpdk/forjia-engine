@@ -67,6 +67,25 @@ fn sun_clear(pixel: vec2i, place: vec3f, normal: vec3f) -> f32 {
     return clear;
 }
 
+// EXPERIMENT. Which directions are hidden, one bit each, and not only the highest angle: light passes
+// behind a thin thing. "Screen Space Indirect Lighting with Visibility Bitmask", with one change: each
+// bit is worth the same part of the light, so that 32 of them are as exact as the formula of GTAO.
+const BITS = false;
+const DEEP = 0.25;
+
+// Light that arrives in a slice between the eye and an angle.
+fn light_before(angle: f32, lean: f32, cosine: f32) -> f32 {
+    return sign(angle) * (cosine + 2 * angle * sin(lean) - cos(2 * angle - lean)) / 4;
+}
+
+fn hidden_bits(from_part: f32, to_part: f32) -> u32 {
+    let first = u32(round(saturate(from_part) * 32));
+    let last = u32(round(saturate(to_part) * 32));
+    if last <= first { return 0; }
+    let count = last - first;
+    return select(((1u << (count & 31)) - 1) << (first & 31), 0xffffffffu, count >= 32);
+}
+
 @fragment
 fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(at.xy);
@@ -102,6 +121,9 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
         // The highest thing to each side, as the cosine of its angle to the eye.
         let lowest = vec2f(cos(lean + PI / 2), cos(lean - PI / 2));
         var highest = lowest;
+        var hidden = 0u;
+        let least = light_before(lean - PI / 2, lean, cosine);
+        let whole = light_before(lean + PI / 2, lean, cosine) - least;
         for (var step = 0; step < STEPS; step++) {
             // More steps near the place.
             let part = (f32(step) + start + 0.1) / f32(STEPS);
@@ -112,10 +134,26 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
                 // What is on the same flat surface shades nothing; whole pixels are a bit off it.
                 let raised = smoothstep(0.02, 0.12, dot(other, normal) / max(distance, 0.0001));
                 let near = saturate(2 - 2 * distance / REACH) * raised;
+                if BITS {
+                    let behind = other - eye * DEEP;
+                    let which = select(-1.0, 1.0, end == 0);
+                    let front = which * acos(clamp(dot(other, eye) / max(distance, 0.0001), -1, 1));
+                    let back = which * acos(clamp(dot(behind, eye) / max(length(behind), 0.0001), -1, 1));
+                    let ends = clamp(vec2f(front, back), vec2f(lean - PI / 2), vec2f(lean + PI / 2));
+                    let a = (light_before(ends.x, lean, cosine) - least) / whole;
+                    let b = (light_before(ends.y, lean, cosine) - least) / whole;
+                    let nearest = mix(b, a, near);
+                    hidden |= hidden_bits(min(nearest, b), max(nearest, b));
+                    continue;
+                }
                 let cosine = dot(other, eye) / max(distance, 0.0001);
                 let found = max(highest, mix(lowest, vec2f(cosine), near));
                 highest = select(highest, found, vec2<bool>(end == 0, end == 1));
             }
+        }
+        if BITS {
+            seen += size * whole * f32(32 - countOneBits(hidden)) / 32;
+            continue;
         }
         let limits = vec2f(acos(clamp(highest.x, -1, 1)), -acos(clamp(highest.y, -1, 1)));
         let open = (cosine + 2 * limits * sin(lean) - cos(2 * limits - lean)) / 4;
