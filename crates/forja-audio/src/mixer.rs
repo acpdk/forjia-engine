@@ -5,10 +5,11 @@ use std::sync::Arc;
 use forja_schema::{Camera, MusicTrack, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
 use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
-use kira::{AudioManager, AudioManagerSettings, Capacities};
+use kira::{AudioManager, AudioManagerSettings, Capacities, Decibels};
 use serde::{Deserialize, Serialize};
 
 use crate::SoundBank;
+use crate::ahead::Coming;
 use crate::bank::Cue;
 use crate::head::Placed;
 use crate::limiter::{Limiter, LowestGain};
@@ -35,6 +36,9 @@ pub struct Mixer {
     played: BTreeMap<String, u64>,
     dropped: u64,
     for_headphones: bool,
+    coming: Coming,
+    /// The strength of the effects.
+    volume: f32,
     music: Music,
     music_heard: BTreeMap<String, u64>,
     lowest_gain: Arc<LowestGain>,
@@ -73,7 +77,8 @@ impl Voices {
 impl Mixer {
     /// Prepares the mix. Nothing is heard until something is told.
     pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Voices) {
-        let (limiter, lowest_gain) = Limiter::new();
+        let coming = Coming::new();
+        let (limiter, lowest_gain) = Limiter::new(coming.clone());
         let mut main_track = MainTrackBuilder::new().sound_capacity(0);
         main_track.add_built_effect(Box::new(limiter));
         let capacities = Capacities {
@@ -110,9 +115,11 @@ impl Mixer {
             unreachable!("the capacity is enough for both tracks")
         };
         let music_heard = bank.music.keys().map(|name| (name.clone(), 0)).collect();
-        let (music, players) = Music::new(bank.music);
+        let strength = |volume| Decibels(decibels(volume)).as_amplitude();
+        let (music, players) = Music::new(bank.music, coming.clone(), strength(volumes.music));
         let Ok(()) = music_track.play(players) else { unreachable!("the track has room for it") };
-        let loops = Loops::new(bank.loops, &mut effects);
+        let volume = strength(volumes.effects);
+        let loops = Loops::new(bank.loops, &mut effects, coming.clone(), volume);
         let played = bank.cues.keys().map(|kind| (kind.clone(), 0)).collect();
         let mixer = Self {
             effects,
@@ -121,6 +128,8 @@ impl Mixer {
             cues: bank.cues,
             played,
             for_headphones: false,
+            coming,
+            volume,
             dropped: 0,
             music,
             music_heard,
@@ -154,7 +163,13 @@ impl Mixer {
         };
         let is_full = self.effects.num_sounds() >= MAX_VOICES;
         let data = sound.volume(volume_db);
-        let placed = Placed { data, pan, for_headphones: self.for_headphones };
+        let placed = Placed {
+            data,
+            pan,
+            for_headphones: self.for_headphones,
+            coming: self.coming.clone(),
+            volume: self.volume,
+        };
         if is_full || self.effects.play(placed).is_err() {
             self.dropped = self.dropped.saturating_add(1);
         }

@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::disallowed_methods, reason = "nothing here goes back to the simulation")]
 
+mod ahead;
 mod bank;
 mod echo;
 mod far;
