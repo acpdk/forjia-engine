@@ -36,6 +36,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
+| `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
@@ -248,6 +249,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - Everything casts and receives shadows, in 2D too, except see-through surfaces, which cast none, and
   sprites without `relief`, which keep their own colours. `"shadows": false` turns them off.
 - There is nothing to adjust: the engine fits the shadows to what the camera sees.
+- In a large level seen from near the ground, play it a few times before it is finished, going to different
+  places, and give the logs to `rehearse`. It finds how far things are seen and answers with
+  `shadow_ends`, to write in `sun`: `"shadow_ends": [3.4, 9.5, 54]`. Shadows are then finer where the
+  camera looks, and small leaves get theirs. Where no play went they are at most 4 times coarser than
+  without it. Finer shadows have more triangles: measure the game again. Each level has its own.
 - Rules may move `world.sun`, for a day that passes.
 - Any entity gives light with `lamp`: `"lamp": {"color": [9, 3.6, 1.1], "reach": 14}`. `color` is its
   light one metre away, and at `reach` metres nothing is left. Up to 128 light one picture, the
