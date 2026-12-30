@@ -9,6 +9,7 @@ use kira::sound::static_sound::StaticSoundData;
 use kira::track::{TrackBuilder, TrackHandle};
 use serde::{Deserialize, Serialize};
 
+use crate::ahead::Coming;
 use crate::bank::{LoopCue, LoopLayer};
 use crate::head::{Placed, Playing};
 use crate::place::{Placement, place};
@@ -38,6 +39,9 @@ pub(crate) struct Loops {
     playing: BTreeMap<Voice, Playing>,
     started: u64,
     pub for_headphones: bool,
+    coming: Coming,
+    /// The strength of the effects.
+    volume: f32,
     heard: BTreeMap<String, u64>,
     most_wanted: usize,
 }
@@ -85,7 +89,12 @@ struct Tone {
 }
 
 impl Loops {
-    pub(crate) fn new(cues: BTreeMap<String, LoopCue>, parent: &mut TrackHandle) -> Self {
+    pub(crate) fn new(
+        cues: BTreeMap<String, LoopCue>,
+        parent: &mut TrackHandle,
+        coming: Coming,
+        volume: f32,
+    ) -> Self {
         let track = parent.add_sub_track(TrackBuilder::new().sound_capacity(KIRA_CAPACITY));
         let Ok(track) = track else { unreachable!("the parent has room for this track") };
         let heard = cues.keys().map(|name| (name.clone(), 0)).collect();
@@ -95,6 +104,8 @@ impl Loops {
             playing: BTreeMap::new(),
             started: 0,
             for_headphones: false,
+            coming,
+            volume,
             heard,
             most_wanted: 0,
         }
@@ -189,7 +200,13 @@ impl Loops {
             .fade_in_tween(Tween { duration: SHORTEST_CHANGE, ..Tween::default() })
             .volume(tone.volume_db)
             .playback_rate(f64::from(tone.speed));
-        let placed = Placed { data, pan: tone.pan, for_headphones: self.for_headphones };
+        let placed = Placed {
+            data,
+            pan: tone.pan,
+            for_headphones: self.for_headphones,
+            coming: self.coming.clone(),
+            volume: self.volume,
+        };
         if let Ok(playing) = self.track.play(placed) {
             self.started = self.started.saturating_add(1);
             self.playing.insert(voice, playing);

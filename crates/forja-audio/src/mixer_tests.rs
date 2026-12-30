@@ -160,3 +160,48 @@ fn many_sounds_in_headphones_neither_clip_nor_ask_for_memory() {
     }
     assert_eq!((samples, mixer.dropped()), ([0.0; 256], 0), "all have ended");
 }
+
+/// The power of what is not the tone of `per_second`, as a share of the tone, in decibels. The samples
+/// have whole waves of it.
+fn added_db(samples: &[f32], per_second: f32) -> f32 {
+    let step = f64::from(per_second) * std::f64::consts::TAU / f64::from(SOUND_RATE);
+    let count = samples.len() as f64;
+    let (mut sine, mut cosine, mut whole) = (0.0, 0.0, 0.0);
+    for (index, sample) in samples.iter().enumerate() {
+        let (angle, sample) = (index as f64 * step, f64::from(*sample));
+        sine += sample * angle.sin();
+        cosine += sample * angle.cos();
+        whole += sample * sample;
+    }
+    let tone = 2.0 * (sine * sine + cosine * cosine) / count;
+    (10.0 * ((whole - tone).max(1e-12) / tone).log10()) as f32
+}
+
+fn left_of(voices: &mut Voices, frames: usize) -> Vec<f32> {
+    let mut samples = vec![0.0; frames.saturating_mul(CHANNELS)];
+    samples.chunks_mut(256).for_each(|part| voices.fill(part));
+    samples.iter().step_by(CHANNELS).copied().collect()
+}
+
+#[test]
+fn a_mix_that_is_too_loud_gets_no_new_tones() {
+    let wave = |i: usize| (i as f32 * 50.0 * std::f32::consts::TAU / SOUND_RATE as f32).sin() * 0.9;
+    let loud = sound((0..96_000).map(wave));
+    let (mut mixer, mut voices) = Mixer::new(bank(vec![loud], 6.0, None), Volumes::default());
+    mixer.play("hit", None, &FRONT);
+    left_of(&mut voices, 24_000);
+    let added = added_db(&left_of(&mut voices, 48_000), 50.0);
+    assert!(mixer.limited_db() < -5.0 && added < -80.0, "{added}");
+}
+
+#[test]
+fn music_that_is_too_loud_gets_no_new_tones_either() {
+    let wave = |i: usize| (i as f32 * 50.0 * std::f32::consts::TAU / SOUND_RATE as f32).sin() * 0.9;
+    let music = [("music".to_string(), (sound((0..48_000).map(wave)).frames, 2.0))].into();
+    let bank = SoundBank { music, ..SoundBank::default() };
+    let (mut mixer, mut voices) = Mixer::new(bank, Volumes::default());
+    mixer.set_music(&[MusicTrack { track: "music", volume: 1.0, seconds: 0.0 }]);
+    left_of(&mut voices, 24_000);
+    let added = added_db(&left_of(&mut voices, 48_000), 50.0);
+    assert!(mixer.limited_db() < -5.0 && added < -80.0, "{added}");
+}

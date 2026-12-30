@@ -1176,7 +1176,8 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
   Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
   takes to be heard, and `late_mixes` is `null` in those that do not count cuts.
-- When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
+- When too many sounds coincide the whole mix gets quieter for a moment instead of clipping. It begins 3 ms
+  before the peak, which it knows because the recordings are in memory: no sound is delayed for that.
 
 ### Headphones
 
