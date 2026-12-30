@@ -6,8 +6,8 @@ use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
     Actor, Breaks, Camera, Cloth, Coat, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp,
-    Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, TileChanges,
-    TileMap, Value, Water, Wind, Worn, unique_names,
+    Land, Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text,
+    TileChanges, TileMap, Value, Water, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -73,6 +73,9 @@ pub struct World<S> {
     /// The tile maps of the scene. Left out of the hash because nothing changes them.
     #[serde(skip)]
     pub(crate) maps: Arc<BTreeMap<String, TileMap>>,
+    /// The grounds of the scene. Left out of the hash because nothing changes them.
+    #[serde(skip)]
+    pub(crate) lands: Arc<BTreeMap<String, Land>>,
     /// Left out of the hash because no rule changes it.
     #[serde(skip)]
     pub(crate) puppets: Puppets,
@@ -227,7 +230,7 @@ impl<S: Serialize> World<S> {
     /// Finds what touches where the bodies are now, and hangs the cloth and the hair there.
     pub(crate) fn start_physics(&mut self, scene: &Scene) {
         self.physics = scene.physics.as_ref().map(|settings| {
-            Physics::new(settings, self.maps.clone(), &mut solids_of(&mut self.bodies))
+            Physics::new(settings, self.maps.clone(), &mut solids_of(&self.lands, &mut self.bodies))
         });
         self.soft.start(&self.bodies);
     }
@@ -253,6 +256,7 @@ impl<S: Serialize> World<S> {
             random: Pcg32::seed_from_u64(scene.seed),
             physics: None,
             maps: Arc::new(scene.maps.clone()),
+            lands: Arc::new(scene.lands.clone()),
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
@@ -299,6 +303,7 @@ impl<S: Serialize> World<S> {
             soft,
             trails,
             maps,
+            lands,
             ripples,
             looks: _,
             puppets,
@@ -315,7 +320,7 @@ impl<S: Serialize> World<S> {
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
         (self.menus, self.maps, self.puppets) = (menus, maps, puppets);
-        self.ripples = ripples;
+        (self.ripples, self.lands) = (ripples, lands);
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -452,7 +457,7 @@ impl<S: Serialize> World<S> {
     pub(crate) fn advance(&mut self, seconds: f32) {
         self.soft.start(&self.bodies);
         if let Some(physics) = &mut self.physics {
-            physics.step(seconds, &mut solids_of(&mut self.bodies));
+            physics.step(seconds, &mut solids_of(&self.lands, &mut self.bodies));
         }
         self.remove_old_pieces(seconds);
         self.break_what_was_hit();
@@ -545,7 +550,10 @@ pub(crate) fn gravity_of(scene: &Scene) -> Vec3 {
     scene.physics.as_ref().map_or(EARTH, |physics| physics.gravity.into())
 }
 
-pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
+pub(crate) fn solids_of<'a>(
+    lands: &'a BTreeMap<String, Land>,
+    bodies: &'a mut BTreeMap<String, Body>,
+) -> Vec<Solid<'a>> {
     let solids = bodies.iter_mut().filter_map(|(id, body)| {
         Some(Solid {
             id,
@@ -553,6 +561,7 @@ pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
             shape: body.shape,
             piece: body.piece.as_ref(),
             map: body.map.as_deref(),
+            land: body.land.as_ref().and_then(|name| lands.get(name)?.read.as_ref()),
             tiles: &body.changed_tiles,
             size: body.size,
             position: &mut body.position,

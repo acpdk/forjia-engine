@@ -639,7 +639,7 @@ them through their doors, hides players and lets a shot through. An entity gives
 white its top, the first row is at -z and the first column at -x. `colors` is stretched over all of it.
 Its squares are small near the camera and large far away, so its size costs nearly nothing. A `material`
 of the game starts from those colours, and `at.normal.y` says how flat the ground is there. The ground
-cannot be turned.
+cannot be turned. With `"physics": {"motion": "fixed"}` people walk on it and things rest on it, in 3D only.
 
 ## Water
 

@@ -285,7 +285,8 @@ pub struct Entity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
     /// Name of the ground to draw instead of the shape, from `lands`. It fills `size`.
-    /// It is only drawn: nothing touches it yet.
+    /// With `physics`
+    /// things walk on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land: Option<String>,
     /// How its sprite, map, particles or label go over what is behind: their layer, how much of them
