@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use forja_core::{Game, MAX_TICKS_PER_SECOND, Status, controls_of, first_difference};
+use forja_core::{
+    Game, Levels, MAX_TICKS_PER_SECOND, Simulation, Status, controls_of, first_difference,
+};
 use forja_render::Art;
 use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
@@ -32,6 +34,7 @@ use {
     crate::listen::listen,
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
+    crate::prepare_light::{PrepareLightOptions, outdated, prepare_light},
     crate::pretend::measure_presses,
     crate::rehearse::{RehearseOptions, rehearse},
     crate::report::{describe_effects, frame_of, render_failure},
@@ -110,6 +113,10 @@ enum Command {
     /// `sun.shadow_ends` of the scene
     #[cfg(not(target_arch = "wasm32"))]
     Rehearse(RehearseOptions),
+    /// Play some logs without a window and compute the light that arrives from all sides at what does not
+    /// move, for the file that the scene names in `look.prepared_light`. It takes some minutes
+    #[cfg(not(target_arch = "wasm32"))]
+    PrepareLight(PrepareLightOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
@@ -221,6 +228,8 @@ impl Cli {
             #[cfg(not(target_arch = "wasm32"))]
             Command::Rehearse(options) => rehearse(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
+            Command::PrepareLight(options) => prepare_light(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
                 match (tick, screen) {
@@ -314,8 +323,9 @@ fn check<G: Game>(
         Ok::<_, Envelope>(art)
     };
     let art = load(None)?;
+    let mut old = Vec::from_iter(old_light(game, &levels, None, &art));
     for level in levels.names() {
-        load(Some(level))?;
+        old.extend(old_light(game, &levels, Some(level), &load(Some(level))?));
     }
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;
@@ -328,7 +338,25 @@ fn check<G: Game>(
         let warnings = uneven_images(scene).into_iter().chain(lost_shadows(scene));
         warnings.map(move |warning| format!("{file}: {warning}"))
     });
+    let warnings = warnings.chain(old);
     Ok(warnings.fold(envelope, Envelope::with_warning))
+}
+
+/// Whether the light that was computed for a level is no longer its own.
+#[cfg(not(target_arch = "wasm32"))]
+fn old_light<G: Game>(
+    game: &G,
+    levels: &LevelFiles,
+    level: Option<&str>,
+    art: &Art,
+) -> Option<String> {
+    let level = Levels { first: levels.scene(level), ..levels.levels() };
+    outdated(art, &frame_of::<G>(Simulation::new(game, level).world()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn old_light<G: Game>(_: &G, _: &LevelFiles, _: Option<&str>, _: &Art) -> Option<String> {
+    None
 }
 
 fn play<G: Game>(
