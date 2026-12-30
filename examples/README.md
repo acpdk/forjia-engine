@@ -11,3 +11,4 @@ work.
 |---|---|
 | [drawn](drawn) | A drawing: light in two steps and shadows that end in a line (`drawn.wgsl`), and a dark line around what is in front (`ink.wgsl`). With `edge`, a character has a bright edge |
 | [smoke](smoke) | Smoke that takes the shape of the rooms: rules that move it in the cells of a grid (`src/cloud.rs`), and a material that `fills` a box and draws it with its light and shadows (`smoke.wgsl`). `lumps.png` is its noise. `cargo run -p smoke -- capture examples/smoke/scene.json …` draws it |
+| [water](water) | Water in a box (`water.wgsl`): waves that move its top, what is seen through it, lines of light on the ground, foam where it meets something, and what it reflects. `waves` is their height in metres, `clarity` how many metres are seen through it, and `flow` where it goes. It only looks right from above, and what moves in it leaves no ripples: rules can give it those with `reads_grid` |
