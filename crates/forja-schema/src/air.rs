@@ -113,7 +113,8 @@ pub struct Look {
     /// few lamps the picture is better without it.
     #[serde(default)]
     pub many_lamps: bool,
-    /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
+    /// Darkens corners and what is under things, where less light arrives. When the sun has `shadows`,
+    /// thin things such as blades of grass also cast theirs on what is close. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
     /// Follows the light around the camera, up to about 100 metres away, as things stop it and send it
