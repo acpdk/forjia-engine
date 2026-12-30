@@ -704,9 +704,10 @@ impl Painter {
         let contact = has_contact.then(|| create_shade(&self.device, half));
         let textures = (contact.as_ref(), rooms, world);
         let views = self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures);
-        // The same one for the shade of contact, though smaller, so that its surfaces are the same.
         let sight = Sight::new(views.matrix, height);
         if let Some(contact) = &contact {
+            // With the pixels that the shade has, because more detail than them is not seen in it.
+            let sight = Sight::new(views.matrix, half.height);
             self.draw_contact(encoder, things, (&views, &sight), (half, contact));
             self.end_stage(encoder, "contact shade");
         }
