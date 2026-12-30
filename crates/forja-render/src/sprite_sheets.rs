@@ -107,7 +107,7 @@ impl SheetLayouts {
                 if kind == Kind::Mixed {
                     multiply_by_opacity(&mut cell);
                 }
-                let whole = mipmaps.upload(device, queue, &cell, kind);
+                let whole = mipmaps.upload(device, queue, &cell, (kind, None));
                 copy_layer(device, queue, (&whole, &layers), layer);
             }
             view_of_layers(&layers)

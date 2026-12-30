@@ -18,7 +18,7 @@ use crate::frame::to_bytes;
 use crate::groups::{Eye, Groups};
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::land::{Land, Lands, Nodes};
-use crate::material::Materials;
+use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight, mark_of};
@@ -293,11 +293,12 @@ impl Models {
         if !art.models.is_empty() || art.breaks {
             self.prepare_pipelines(device);
         }
+        let mut shared = SharedViews::new();
         let mut fields = Fields::default();
         let mut shapes = art.shapes();
         let mut load = |(name, model): (&String, &Model),
                         (patches, field): (Vec<Patches>, Option<Field>)| {
-            let mut materials = self.materials.upload(device, queue, model);
+            let mut materials = self.materials.upload(device, queue, model, &mut shared);
             let land = art.lands.get(name).and_then(|heights| {
                 let new = || Lands::new(device, views, self.materials.layout());
                 let [low, high] = model.bounds;

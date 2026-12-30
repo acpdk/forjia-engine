@@ -1,6 +1,9 @@
 use std::cell::OnceCell;
 
 use forja_assets::Texture;
+use wgpu::util::DeviceExt;
+
+use crate::coverage::gains;
 
 const BYTES_PER_PIXEL: u32 = 4;
 
@@ -32,13 +35,14 @@ impl Mipmaps {
         Self { color, data, mixed: OnceCell::new(), shader }
     }
 
-    /// Uploads `texture`.
+    /// Uploads `texture`. With a cutoff, it has holes where its opacity is less, and what is not a
+    /// hole covers the same in each smaller copy.
     pub(crate) fn upload(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         texture: &Texture,
-        kind: Kind,
+        (kind, cutoff): (Kind, Option<f32>),
     ) -> wgpu::Texture {
         let size = wgpu::Extent3d {
             width: texture.width,
@@ -68,8 +72,10 @@ impl Mipmaps {
         };
         queue.write_texture(target.as_image_copy(), &texture.rgba, layout, size);
         let mut encoder = device.create_command_encoder(&Default::default());
-        for level in 1..levels {
-            self.shrink(device, &mut encoder, &target, (level, kind));
+        let gains = cutoff.map(|it| gains(texture, it)).unwrap_or_default();
+        let gains = gains.into_iter().chain(std::iter::repeat(1.0));
+        for (level, gain) in (1..levels).zip(gains) {
+            self.shrink(device, &mut encoder, &target, (level, kind, gain));
         }
         queue.submit([encoder.finish()]);
         target
@@ -81,7 +87,7 @@ impl Mipmaps {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
-        (level, kind): (u32, Kind),
+        (level, kind, gain): (u32, Kind, f32),
     ) {
         let view = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
@@ -98,13 +104,21 @@ impl Mipmaps {
             }
         };
         let larger = view(level.saturating_sub(1));
+        let gain = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mipmaps"),
+            contents: &gain.to_le_bytes(),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mipmaps"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&larger),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&larger),
+                },
+                wgpu::BindGroupEntry { binding: 1, resource: gain.as_entire_binding() },
+            ],
         });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("mipmaps"),

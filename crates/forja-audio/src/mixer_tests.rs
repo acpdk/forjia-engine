@@ -54,7 +54,7 @@ fn files_take_turns_and_come_from_their_side() {
     let variants = vec![sound([0.1; 64]), sound([0.2; 64])];
     let (mut mixer, mut voices) = Mixer::new(bank(variants, 0.0, None), Volumes::default());
     let mut heard = |x| {
-        mixer.play("hit", Some([x, 0.0, 0.0]), &FRONT);
+        mixer.play("hit", Some([x, 0.0, 0.0].into()), &FRONT);
         let mut samples = [0.0; 256];
         voices.fill(&mut samples);
         (samples[0], samples[1])
@@ -88,7 +88,7 @@ fn too_many_loud_sounds_neither_clip_nor_ask_for_memory() {
     let mut samples = vec![0.0; 256];
     for _ in 0..10 {
         for _ in 0..MAX_VOICES + 10 {
-            mixer.play("hit", Some([3.0, 0.0, 0.0]), &FRONT);
+            mixer.play("hit", Some([3.0, 0.0, 0.0].into()), &FRONT);
         }
         for _ in 0..6 {
             assert_no_alloc(|| voices.fill(&mut samples));
@@ -109,12 +109,12 @@ fn a_sound_too_far_to_be_heard_is_silent_and_takes_no_voice() {
     let (mut mixer, mut voices) =
         Mixer::new(bank(vec![sound([0.5; 480])], 12.0, fade), Volumes::default());
     for _ in 0..=MAX_VOICES {
-        mixer.play("hit", Some([900.0, 0.0, 0.0]), &FRONT);
+        mixer.play("hit", Some([900.0, 0.0, 0.0].into()), &FRONT);
     }
     let mut samples = [1.0; 256];
     voices.fill(&mut samples);
     assert_eq!(samples, [0.0; 256]);
-    mixer.play("hit", Some([0.0; 3]), &FRONT);
+    mixer.play("hit", Some([0.0; 3].into()), &FRONT);
     voices.fill(&mut samples);
     assert!(samples[0] > 0.8);
     assert_eq!(mixer.dropped(), 0);
@@ -151,7 +151,7 @@ fn many_sounds_in_headphones_neither_clip_nor_ask_for_memory() {
     let (mut mixer, mut voices) = Mixer::new(cues, Volumes::default());
     mixer.use_headphones();
     for index in 0..MAX_VOICES {
-        mixer.play("hit", Some([index as f32 / 25.0 - 5.0, 0.0, 0.0]), &FRONT);
+        mixer.play("hit", Some([index as f32 / 25.0 - 5.0, 0.0, 0.0].into()), &FRONT);
     }
     let mut samples = [0.0; 256];
     for _ in 0..40 {

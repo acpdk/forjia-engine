@@ -7,6 +7,7 @@ use kira::Decibels;
 use kira::sound::static_sound::StaticSoundData;
 
 use crate::music::Recorded;
+use crate::path_filter::PathModel;
 
 /// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
 pub const MAX_SOUND_SECONDS: usize = 1_200;
@@ -22,6 +23,8 @@ pub struct SoundBank {
     pub(crate) recordings: BTreeMap<String, StaticSoundData>,
     pub(crate) list: Option<Sounds>,
     pub(crate) echoes: BTreeMap<String, RoomEcho>,
+    pub(crate) path_model: PathModel,
+    pub(crate) music_ducking_db: f32,
 }
 
 /// What is heard when an event happens.
@@ -88,7 +91,18 @@ impl SoundBank {
         });
         let music = music.collect();
         let echoes = sounds.echoes.clone();
-        Self { cues, loops, music, echoes, ..Self::default() }
+        Self {
+            cues,
+            loops,
+            music,
+            echoes,
+            path_model: PathModel {
+                occlusion: sounds.occlusion,
+                air_absorption: sounds.air_absorption,
+            },
+            music_ducking_db: sounds.music_ducking_db,
+            ..Self::default()
+        }
     }
 }
 

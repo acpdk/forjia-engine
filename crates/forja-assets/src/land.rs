@@ -60,7 +60,7 @@ impl Model {
         };
         Self {
             meshes: vec![Mesh { material, ..Mesh::default() }],
-            textures: colors.into_iter().collect(),
+            textures: colors.map(std::sync::Arc::new).into_iter().collect(),
             rig: None,
             bounds: [size / -2.0, size / 2.0],
             ignored: Vec::new(),

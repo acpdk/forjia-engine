@@ -70,6 +70,26 @@ pub struct Sounds {
     )]
     #[schemars(extend("maxProperties" = MAX_CUES))]
     pub echoes: BTreeMap<String, RoomEcho>,
+    /// Whether what is solid between the player and a sound takes all but its low tones.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub occlusion: bool,
+    /// Whether the air takes the high tones of what is far.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub air_absorption: bool,
+    /// Most decibels that the music gives to leave room for the events and the loops: only in the tones
+    /// where both coincide, only as much as they need to be heard, and only while they last. 0 gives
+    /// nothing, 8 is plenty.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = MAX_VOLUME_DB))]
+    pub music_ducking_db: f32,
+}
+
+fn is_false(it: &bool) -> bool {
+    !it
+}
+
+fn is_zero(it: &f32) -> bool {
+    *it == 0.0
 }
 
 /// How a room sounds. How long its echo lasts comes from its size and its walls.
@@ -223,6 +243,14 @@ impl Sounds {
             check_file(&format!("{path}.file"), &music.file, &mut found);
             check_volume(&format!("{path}.volume_db"), music.volume_db, &mut found);
         }
+        if !(0.0..=MAX_VOLUME_DB).contains(&self.music_ducking_db) {
+            found.push(Diagnostic::new(
+                "bad_volume",
+                "music_ducking_db",
+                format!("{} is outside 0 to {MAX_VOLUME_DB} decibels", self.music_ducking_db),
+                "Use 0 for music that never changes, or 8 for effects that are always heard.",
+            ));
+        }
         for (room, echo) in &self.echoes {
             let path = format!("echoes.{room}");
             check_name(&path, room, &mut found);
@@ -326,7 +354,7 @@ mod tests {
 
     #[test]
     fn says_what_is_wrong_with_each_sound() {
-        let good = json!({"format": 1, "echoes": {"hall": {"walls": "stone"}}, "music": {"file": "m.flac", "volume_db": -12},
+        let good = json!({"format": 1, "occlusion": true, "air_absorption": true, "echoes": {"hall": {"walls": "stone"}}, "music": {"file": "m.flac", "volume_db": -12}, "music_ducking_db": 6,
             "events": {"hit": {"files": ["a.flac", "../b.flac"], "fade": {"from": 0, "to": 9}}},
             "loops": {"engine": {"layers": [{"file": "a.flac"}, {"file": "b.flac", "at": 3}],
                 "fade": {"from": 1, "to": 2}}},
@@ -366,6 +394,7 @@ mod tests {
             ("/tracks", json!({"Boss": {"file": "a.flac"}}), "bad_name", "tracks.Boss"),
             ("/tracks/battle/file", json!("b.ogg"), "not_flac", "tracks.battle.file"),
             ("/tracks", many_tracks, "too_many_sounds", "tracks"),
+            ("/music_ducking_db", json!(-1), "bad_volume", "music_ducking_db"),
         ];
         for (pointer, value, code, path) in cases {
             let mut sounds: Value = good.clone();

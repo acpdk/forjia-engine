@@ -126,16 +126,18 @@ fn above_the_limit_the_loudest_are_heard() {
     let loops: Vec<SoundLoop> = names.iter().map(|name| engine(name, 0.01, 1.0)).collect();
     // The listener is at another of them in every tick, so that all start and end all the time.
     for near in (0..500).step_by(131).cycle().take(200) {
-        let position = |id: &str| Some([id.parse::<f32>().unwrap() - near as f32, 0.0, 0.0]);
+        let position = |id: &str| Some([id.parse::<f32>().unwrap() - near as f32, 0.0, 0.0].into());
         mixer.set_loops(&loops, position, &FRONT, TICK);
         assert_no_alloc(|| voices.fill(&mut samples));
         let heard = &mixer.loops.playing;
         assert!(heard.len() <= MAX_LOOP_VOICES);
         assert!(mixer.loops.track.num_sounds() <= MAX_WITH_ENDING);
-        assert!(heard.keys().all(|voice| position(&voice.entity).unwrap()[0].abs() <= 100.0));
+        assert!(
+            heard.keys().all(|voice| position(&voice.entity).unwrap().position[0].abs() <= 100.0)
+        );
     }
     assert!(mixer.most_loop_voices() > 200);
-    let position = |id: &str| Some([id.parse::<f32>().unwrap() - 250.0, 0.0, 0.0]);
+    let position = |id: &str| Some([id.parse::<f32>().unwrap() - 250.0, 0.0, 0.0].into());
     for _ in 0..10 {
         mixer.set_loops(&loops, position, &FRONT, TICK);
         voices.fill(&mut samples);
@@ -169,7 +171,12 @@ fn a_loop_has_its_side_its_volume_and_its_group() {
         for step in 0..20_u8 {
             // It starts in the centre and moves in the second half.
             let x = if step < 10 { 0.0 } else { x };
-            mixer.set_loops(&[engine("car", 1.0, 1.0)], |_| Some([x, 0.0, 0.0]), &FRONT, TICK);
+            mixer.set_loops(
+                &[engine("car", 1.0, 1.0)],
+                |_| Some([x, 0.0, 0.0].into()),
+                &FRONT,
+                TICK,
+            );
             let mut samples = vec![0.0; TICK_SAMPLES];
             voices.fill(&mut samples);
             for (side, first) in sides.iter_mut().zip(0..) {
