@@ -10,7 +10,7 @@ use std::time::Duration;
 const LONGEST_CATCH_UP: Duration = Duration::from_millis(250);
 
 /// Pictures in a second of the slowest usual screen.
-const USUAL: u32 = 60;
+pub(crate) const USUAL: u32 = 60;
 /// A screen this much slower than a whole number of times that rate still counts as it, such as one of
 /// 59.94.
 const RATE_ERROR: f64 = 0.05;
@@ -163,6 +163,13 @@ impl Rate {
         Self { wanted, ..self }.step(false)
     }
 
+    /// The same with a picture for each tick, unless the screen would then show some ticks twice.
+    pub(crate) fn fastest(self, ticks_per_second: u32) -> Self {
+        let fastest = Self { wanted: ticks_per_second, ..self };
+        let ticks = fastest.budget().as_secs_f64() * f64::from(ticks_per_second);
+        if ticks >= 1.0 - RATE_ERROR { fastest } else { self }
+    }
+
     /// The longest time that should pass from one picture to the next.
     pub(crate) fn apart(self) -> Duration {
         self.budget().max(Duration::from_secs(1).checked_div(self.wanted).unwrap_or_default())
@@ -242,6 +249,13 @@ mod tests {
         assert_eq!(shown(rate(30, Some(60.0))), 30.0);
         let tears = Rate { tears: true, ..rate(240, Some(60.0)) };
         assert_eq!(shown(tears), 240.0, "a screen that is not waited for does not hold them");
+    }
+
+    #[test]
+    fn the_fastest_rate_has_a_new_tick_in_each_picture() {
+        let on = |ticks, screen| shown(rate(60, Some(screen)).fastest(ticks));
+        assert_eq!([60.0, 120.0, 240.0].map(|it| on(120, it)), [60.0, 120.0, 120.0]);
+        assert_eq!([on(120, 144.0), on(720, 144.0)], [72.0, 144.0], "120 would be seen twice");
     }
 
     #[test]
