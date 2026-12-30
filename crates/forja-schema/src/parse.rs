@@ -685,6 +685,18 @@ mod tests {
         scene["materials"] = json!({"clear": {"file": "clear.wgsl", "sees_behind": true}});
         scene["entities"][0]["material"] = json!({"name": "clear"});
         assert!(parse_scene(&scene.to_string()).unwrap().materials["clear"].sees_behind);
+        let film = json!({"name": "clear"});
+        for (materials, films, code, path) in [
+            (true, json!([{"name": "none"}]), "unknown_material", "look.films[0].name"),
+            (true, json!(vec![&film; 9]), "too_many_films", "look.films"),
+            (false, json!([&film]), "film_that_sees_nothing", "look.films[0]"),
+        ] {
+            let mut scene = scene.clone();
+            scene["materials"]["clear"]["sees_behind"] = json!(materials);
+            scene["look"] = json!({"films": films});
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
+        }
         scene["entities"][0]["model"] = json!("glass");
         let found = parse_scene(&scene.to_string()).unwrap_err();
         assert_eq!(found[0].code, "model_that_sees_behind");

@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec3, Vec4Swizzles};
 
-use crate::coats::Behind;
+use crate::coats::{Behind, Film};
 use crate::sight::Ball;
 use crate::view::{Stage, Views};
 use crate::water::{begin, copy, create_like, uniform};
@@ -11,6 +11,13 @@ pub(crate) struct Through {
     layout: wgpu::BindGroupLayout,
     pub(crate) pipeline_layout: wgpu::PipelineLayout,
     sampler: wgpu::Sampler,
+}
+
+/// The picture before what is being drawn.
+struct Before {
+    light: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    bindings: wgpu::BindGroup,
 }
 
 /// A part of the picture: its left bottom and its right top corner, from -1 to 1.
@@ -70,36 +77,66 @@ impl Through {
         things: &[Behind<'_>],
         (light, depth): (&wgpu::TextureView, &wgpu::TextureView),
     ) -> wgpu::TextureView {
+        let with_things = create_like(device, depth);
+        copy(encoder, depth, &with_things);
+        let before = self.prepare(device, matrix, light, depth);
+        for together in groups(things, matrix) {
+            copy(encoder, light, &before.light);
+            copy(encoder, &with_things, &before.depth);
+            let mut pass = begin(encoder, light, Some(&with_things));
+            pass.set_bind_group(0, view, &[]);
+            pass.set_bind_group(2, &before.bindings, &[]);
+            together.iter().for_each(|it| it.draw(&mut pass, stage));
+        }
+        with_things
+    }
+
+    /// Lays `films` over the picture in `light`, one after another.
+    pub(crate) fn lay(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        (view, matrix): (&wgpu::BindGroup, Mat4),
+        films: &[Film<'_>],
+        (light, depth): (&wgpu::TextureView, &wgpu::TextureView),
+    ) {
+        let before = self.prepare(device, matrix, light, depth);
+        copy(encoder, depth, &before.depth);
+        for film in films {
+            copy(encoder, light, &before.light);
+            let mut pass = begin(encoder, light, None);
+            pass.set_bind_group(0, view, &[]);
+            pass.set_bind_group(2, &before.bindings, &[]);
+            film.draw(&mut pass);
+        }
+    }
+
+    /// Neither the picture nor its depth can be read while they are drawn, so they are copied here.
+    fn prepare(
+        &self,
+        device: &wgpu::Device,
+        matrix: Mat4,
+        light: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+    ) -> Before {
         // In 64 bits, because far things are only told apart by the last digits.
         let to_scene = matrix.as_dmat4().inverse().as_mat4().to_cols_array();
         let to_scene = uniform(device, &to_scene);
-        // Neither the picture nor its depth can be read while they are drawn.
-        let before = create_like(device, light);
-        let depth_before = create_like(device, depth);
-        let with_things = create_like(device, depth);
-        copy(encoder, depth, &with_things);
+        let (light, depth) = (create_like(device, light), create_like(device, depth));
         let resources = [
             to_scene.as_entire_binding(),
-            wgpu::BindingResource::TextureView(&depth_before),
-            wgpu::BindingResource::TextureView(&before),
+            wgpu::BindingResource::TextureView(&depth),
+            wgpu::BindingResource::TextureView(&light),
             wgpu::BindingResource::Sampler(&self.sampler),
         ];
         let entries = (0..).zip(resources);
         let entries = entries.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
-        let sources = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("through"),
             layout: &self.layout,
             entries: &entries.collect::<Vec<_>>(),
         });
-        for together in groups(things, matrix) {
-            copy(encoder, light, &before);
-            copy(encoder, &with_things, &depth_before);
-            let mut pass = begin(encoder, light, Some(&with_things));
-            pass.set_bind_group(0, view, &[]);
-            pass.set_bind_group(2, &sources, &[]);
-            together.iter().for_each(|it| it.draw(&mut pass, stage));
-        }
-        with_things
+        Before { light, depth, bindings }
     }
 }
 

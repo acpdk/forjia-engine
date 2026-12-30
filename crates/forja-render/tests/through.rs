@@ -135,3 +135,30 @@ fn a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on()
     let red = light(&draw(bent, &scene), [30, 34]);
     assert!(red.x > red.y, "{red}");
 }
+
+#[test]
+fn a_film_goes_over_the_whole_picture_and_the_next_one_over_it() {
+    let films: Look = serde_json::from_str(
+        r#"{"exposure": 1, "films": [{"name": "own", "numbers": {"left": 0.5}}, {"name": "own"},
+            {"name": "none"}]}"#,
+    )
+    .unwrap();
+    // The first leaves half of the left side, and the second all that is there.
+    let body = "var out = plain;
+    if at.uv.x < 0.5 { out.color = behind_at(at.uv).color * at.numbers.left; }
+    if behind_at(at.uv).is_sky { out.color = vec3f(0, 0, 1); }
+    return out;";
+    let mut scene = frame(Vec::new());
+    scene.items[0].size[1] = 1.0;
+    let numbers = BTreeMap::from([("left".to_string(), 0.5.into())]);
+    let plain = Look { films: Vec::new(), ..films.clone() };
+    let [with, without] = [films, plain].map(|look| {
+        scene.look = Some(look);
+        draw(MaterialArt { numbers: numbers.clone(), ..material(body) }, &scene)
+    });
+    let [left, right, sky] = [[10, 30], [50, 30], [30, 5]].map(|at| light(&with, at));
+    let before = light(&without, [50, 30]);
+    assert!(right.distance(before) < 0.01, "{right} {before}");
+    assert!(left.x < before.x * 0.5 && left.x > before.x * 0.1, "{left} {before}");
+    assert!(sky.z > 0.5 && sky.x < 0.2, "{sky}");
+}
