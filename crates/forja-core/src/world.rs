@@ -148,6 +148,9 @@ pub struct Body {
     pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
+    /// Name of the ground to draw instead of the shape, from the scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub land: Option<String>,
     /// The tiles of its map that [`World::set_tile`] changed.
     #[serde(default, skip_serializing_if = "TileChanges::is_empty")]
     pub changed_tiles: TileChanges,
@@ -594,6 +597,7 @@ impl Default for Body {
             sprite: None,
             puppet: None,
             map: None,
+            land: None,
             changed_tiles: TileChanges::default(),
             paint: Paint::default(),
             blocks_light: false,
@@ -647,6 +651,7 @@ impl From<&Entity> for Body {
             sprite: entity.sprite.clone(),
             puppet: entity.puppet.clone(),
             map: entity.map.clone(),
+            land: entity.land.clone(),
             changed_tiles: TileChanges::default(),
             paint: entity.paint,
             blocks_light: entity.blocks_light,
@@ -803,6 +808,7 @@ mod tests {
                 sprite: None,
                 puppet: None,
                 map: None,
+                land: None,
                 paint: Paint::default(),
                 blocks_light: false,
                 emitter: None,

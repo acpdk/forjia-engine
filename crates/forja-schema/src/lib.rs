@@ -13,6 +13,7 @@ mod forces;
 mod hair;
 mod input;
 mod lamp;
+mod lands;
 mod levels;
 mod material;
 mod menu;
@@ -55,6 +56,7 @@ pub use input::{
     PHYSICS_WORK, SOFT_WORK,
 };
 pub use lamp::Lamp;
+pub use lands::{Heights, Land};
 pub use levels::MAX_LEVELS;
 pub use material::{Coat, ImageContent, Material, MaterialCorners, MaterialImage, MaterialNumber};
 pub use menu::{Menu, MenuEntry};

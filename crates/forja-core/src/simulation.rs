@@ -448,6 +448,7 @@ mod tests {
             materials: Default::default(),
             sheets: Default::default(),
             maps: Default::default(),
+            lands: Default::default(),
             puppets: Default::default(),
             effects: Default::default(),
             fonts: Default::default(),
