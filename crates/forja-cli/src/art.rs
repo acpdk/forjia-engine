@@ -103,7 +103,7 @@ fn load_materials(
         for (name, image) in &material.images {
             let at = format!("{at}.images.{name}");
             let is_color = image.holds == ImageContent::Color;
-            match Texture::load(folder, &image.file) {
+            match Texture::load_png_or_jpeg(folder, &image.file) {
                 Ok(image) => {
                     let first = images.values().next();
                     let size = first.map(|ImageArt { image, .. }| (image.width, image.height));
@@ -436,16 +436,18 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("forja-material-images-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        for (file, width) in [("a.png", 8), ("b.png", 8), ("wide.png", 16)] {
-            std::fs::write(folder.join(file), image(width, 4)).unwrap();
+        for (file, width) in [("a.png", 16), ("b.png", 16), ("wide.png", 32)] {
+            std::fs::write(folder.join(file), image(width, 8)).unwrap();
         }
+        let photo = include_bytes!("../../forja-assets/tests/images/red.jpg");
+        std::fs::write(folder.join("photo.jpg"), photo).unwrap();
         let source = "fn surface(at: At, plain: Surface) -> Surface {
             var out = plain;
             out.color = image_at(one, soft, at.uv).rgb * numbers_at(two, soft, at.uv).r;
             return out; }";
         std::fs::write(folder.join("m.wgsl"), source).unwrap();
         let path = folder.join("scene.json");
-        let answers = ["b.png", "wide.png", "none.png"].map(|file| {
+        let answers = ["b.png", "photo.jpg", "wide.png", "none.png"].map(|file| {
             let two = json!({"file": file, "holds": "numbers"});
             let images = json!({"one": {"file": "a.png"}, "two": two});
             let materials = json!({"m": {"file": "m.wgsl", "images": images}});
@@ -464,7 +466,9 @@ mod tests {
             Some(found[0]["code"].clone())
         });
         std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(answers, [None, Some(json!("images_of_other_sizes")), Some(json!("bad_image"))]);
+        let wrong = ["images_of_other_sizes", "bad_image"].map(|code| Some(json!(code)));
+        assert_eq!(answers[..2], [None, None]);
+        assert_eq!(answers[2..], wrong);
     }
 
     #[test]

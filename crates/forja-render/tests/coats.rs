@@ -195,6 +195,20 @@ fn a_material_reads_its_images_on_shapes_and_as_colours_or_numbers() {
 }
 
 #[test]
+fn an_image_of_a_material_repeats_beyond_its_edges() {
+    let pixels = Texture { width: 2, height: 1, rgba: vec![255, 0, 0, 255, 0, 255, 0, 255] };
+    let body = "var out = plain; out.is_unlit = true;
+        out.color = image_at(paint, pixelated, at.uv * 2 - 1).rgb; return out;";
+    let images = [("paint".to_string(), ImageArt { image: pixels, is_color: true })].into();
+    let own = MaterialArt { images, ..material(body) };
+    let image = draw(own, &frame(&[(coat(&[]), item(Shape::Box, [0.0; 3], [2.0; 3]))]));
+    // The box fills the picture, so each colour takes 16 pixels.
+    let found = [8, 24, 40, 56].map(|x| pixel(&image, [x, 32]));
+    let [red, green] = [[255, 0, 0], [0, 255, 0]];
+    assert!(found.iter().zip([red, green, red, green]).all(|(a, b)| is_near(*a, b)), "{found:?}");
+}
+
+#[test]
 fn large_images_of_a_material_are_still_themselves() {
     // Large enough to be compressed where the graphics card can.
     let side = 512;
