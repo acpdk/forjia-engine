@@ -1,8 +1,8 @@
 # Examples
 
 What the engine does not do by itself, because each game wants it another way. Each folder has a scene and
-its files: copy them to a game and change them. Nothing in the engine uses them, and a test checks that they
-have no mistakes.
+its files: copy them to a game and change them. Nothing in the engine uses them, and tests check that they
+work.
 
     cargo run -p starter -- capture examples/drawn/scene.json --inputs games/starter/inputs/idle.json \
         --tick 1 --width 1280 --height 720 --out drawn.png
@@ -10,3 +10,4 @@ have no mistakes.
 | Folder | What it shows |
 |---|---|
 | [drawn](drawn) | A drawing: light in two steps and shadows that end in a line (`drawn.wgsl`), and a dark line around what is in front (`ink.wgsl`). With `edge`, a character has a bright edge |
+| [smoke](smoke) | Smoke that takes the shape of the rooms: rules that move it in the cells of a grid (`src/cloud.rs`), and a material that `fills` a box and draws it with its light and shadows (`smoke.wgsl`). `lumps.png` is its noise. `cargo run -p smoke -- capture examples/smoke/scene.json …` draws it |
