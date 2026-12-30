@@ -409,11 +409,16 @@ mod tests {
             parse_scene(&scene.to_string())
         };
         assert!(read("shadows", json!(true)).unwrap().sun.unwrap().shadows);
+        let ends = read("shadow_ends", json!([2, 8.5, 40])).unwrap().sun.unwrap().shadow_ends;
+        assert_eq!(ends, Some([2.0, 8.5, 40.0]));
         for (field, value, code) in [
             ("direction", json!([0, 0, 0]), "bad_sun_direction"),
             ("direction", json!([0, 1e30, 0]), "out_of_range"),
             ("color", json!([200, 0, 0]), "bad_light"),
             ("ambient", json!([0, -1, 0]), "bad_light"),
+            ("shadow_ends", json!([2, 2, 40]), "bad_shadow_ends"),
+            ("shadow_ends", json!([0, 8, 40]), "bad_shadow_ends"),
+            ("shadow_ends", json!([2, 8, 1e9]), "bad_shadow_ends"),
         ] {
             let found = read(field, value).unwrap_err();
             assert_eq!((found[0].code, &found[0].path), (code, &format!("sun.{field}")));

@@ -138,7 +138,13 @@ fn a_bent_surface_looks_where_it_leans() {
 fn the_shadow_of_what_bends_with_the_time_goes_with_it() {
     let art = art("return at.own + vec3f(2 * step(1, at.seconds), 0, 0);", PLAIN, 2.0);
     let wall = Item { position: [0.0, 0.0, -1.0], size: [4.0, 4.0, 0.1], ..item(Shape::Box) };
-    let sun = Sun { direction: [0.0, 1.0, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+    let sun = Sun {
+        direction: [0.0, 1.0, 1.0],
+        color: [1.0; 3],
+        ambient: [0.0; 3],
+        shadows: true,
+        ..Sun::default()
+    };
     for scene in [with_shape(item(Shape::Box)), with_model()] {
         let mut scene = Frame { sun: sun.clone(), items: vec![wall], ..scene };
         let renderer = load(&art);

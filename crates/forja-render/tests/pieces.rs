@@ -44,7 +44,8 @@ fn frame(pieces: Vec<PlacedPiece>, items: Vec<Item>) -> Frame {
     let camera = Camera { position: [0.0, 3.0, 5.0], target: [0.0; 3], projection };
     let mut frame = Frame::new(camera, [0.0, 0.0, 1.0]);
     let direction = [0.5, 0.8, 0.3];
-    frame.sun = Sun { direction, shadows: true, color: [0.7; 3], ambient: [0.2; 3] };
+    frame.sun =
+        Sun { direction, shadows: true, color: [0.7; 3], ambient: [0.2; 3], ..Sun::default() };
     let floor = Item {
         id: 0,
         shape: Shape::Box,

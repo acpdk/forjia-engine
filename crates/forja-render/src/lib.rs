@@ -60,6 +60,8 @@ mod puppets;
 mod pyramid;
 mod quality;
 mod reflections;
+#[cfg(not(target_arch = "wasm32"))]
+mod rehearsal;
 mod ripples;
 mod rounds;
 mod screen;
@@ -104,5 +106,7 @@ pub use frame::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;
 pub use quality::{LEAST_RESOLUTION, Quality};
+#[cfg(not(target_arch = "wasm32"))]
+pub use rehearsal::{SeenDistances, ShadowEnds};
 pub use spread::MOST_SPREAD;
 pub use window::WindowRenderer;

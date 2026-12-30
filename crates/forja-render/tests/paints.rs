@@ -234,8 +234,13 @@ fn what_is_farther_goes_first_whatever_the_order_they_come_in() {
 #[test]
 fn what_hides_most_of_the_light_has_a_shadow() {
     let shade = |sheet: &str, paint| {
-        let sun =
-            Sun { direction: [1.0, 0.0, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+        let sun = Sun {
+            direction: [1.0, 0.0, 1.0],
+            color: [1.0; 3],
+            ambient: [0.0; 3],
+            shadows: true,
+            ..Sun::default()
+        };
         // The wall has its shadow to the left, where the sprite does not hide it.
         let sprites = vec![sprite(sheet, item([0.5, 0.0, 1.0], 0.8, RED), paint)];
         let wall = item([0.0, 0.0, -0.5], 6.0, WHITE);

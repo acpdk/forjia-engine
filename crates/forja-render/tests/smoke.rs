@@ -39,7 +39,13 @@ fn smoke() -> PlacedSmoke {
 /// From 10 metres before the middle, in front of a red wall, with the same light on every side.
 fn frame(projection: Projection, smokes: Vec<PlacedSmoke>) -> Frame {
     let camera = Camera { position: [0.0, 0.0, 10.0], target: [0.0; 3], projection };
-    let sun = Sun { direction: [0.0, 1.0, 0.0], color: BLACK, ambient: [1.0; 3], shadows: true };
+    let sun = Sun {
+        direction: [0.0, 1.0, 0.0],
+        color: BLACK,
+        ambient: [1.0; 3],
+        shadows: true,
+        ..Sun::default()
+    };
     let items = vec![cuboid([0.0, 0.0, -5.0], [40.0, 40.0, 0.1], [1.0, 0.0, 0.0])];
     Frame { items, sun, smokes, ..Frame::new(camera, BLACK) }
 }

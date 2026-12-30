@@ -23,7 +23,7 @@ fn lit_things() -> Frame {
     let camera = Camera { position: [2.0, 4.0, 8.0], target: [0.0, 0.5, 0.0], projection };
     let color = [0.9, 0.8, 0.6];
     let direction = [0.5, 1.0, 0.3];
-    let sun = Sun { direction, color, ambient: [0.0; 3], shadows: true };
+    let sun = Sun { direction, color, ambient: [0.0; 3], shadows: true, ..Sun::default() };
     let lamp = Lamp { color: [2.0, 1.0, 0.5], reach: 6.0, shadows: true, ..Lamp::default() };
     let bulb = thing(Shape::Box, [-2.0, 1.5, 1.0], [0.1; 3], [1.0; 3], 0.0);
     Frame {

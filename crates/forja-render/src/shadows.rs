@@ -31,17 +31,23 @@ pub(crate) fn maps_of(
     aspect: f32,
     items: &[Item],
 ) -> Option<[ShadowMap; MAPS]> {
+    let ends = sun.shadow_ends;
     let sun = Vec3::from(sun.direction).normalize_or_zero();
     let eye = Eye::new(camera, aspect);
-    let (near, far) = range_of(items, eye.place, eye.forward)?;
-    let (near, far) = (steady(near.max(NEAR_METRES), false), steady(far, true).min(FAR_METRES));
+    let (near, far) = reach_of(items, eye.place, eye.forward)?;
     let (lowest, highest) = range_of(items, Vec3::ZERO, sun)?;
     if sun == Vec3::ZERO || near >= far || lowest >= highest {
         return None;
     }
+    // A picture that ends sooner than what was rehearsed has finer maps without it.
+    let ends = ends.filter(|[first, _, third]| {
+        near < *first && *third < far && matches!(camera.projection, Projection::Perspective { .. })
+    });
     let mut start = near;
     Some(std::array::from_fn(|index| {
-        let end = end_of(index, near, far);
+        let rehearsed = ends.and_then(|ends| ends.get(index).copied());
+        let last = if ends.is_some() { far } else { end_of(index, near, far) };
+        let end = rehearsed.unwrap_or(last);
         let (middle, radius) = eye.ball_around(start, end);
         start = end;
         look_from(sun, middle, radius, (lowest, highest))
@@ -79,7 +85,7 @@ fn steady(metres: f32, is_above: bool) -> f32 {
 }
 
 /// Where the part `index` of the depth ends.
-fn end_of(index: usize, near: f32, far: f32) -> f32 {
+pub(crate) fn end_of(index: usize, near: f32, far: f32) -> f32 {
     let step = index.saturating_add(1);
     let share = step as f32 / MAPS as f32;
     let first = near.max(far * NEAREST_PART);
@@ -126,6 +132,20 @@ impl Eye {
         let radius = (to_far * to_far + large * large).max(distance * distance + small * small);
         (self.place + self.forward * (near + distance), radius.sqrt())
     }
+}
+
+/// The radius of the smallest ball around what a camera sees between two distances, with half the diagonal
+/// of its view at one metre.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn radius_of(near: f32, far: f32, half_diagonal: f32) -> f32 {
+    let eye = Eye { place: Vec3::ZERO, forward: Vec3::Z, half_diagonal: (0.0, half_diagonal) };
+    eye.ball_around(near, far).1
+}
+
+/// The nearest and furthest that the maps of a picture reach.
+pub(crate) fn reach_of(items: &[Item], place: Vec3, forward: Vec3) -> Option<(f32, f32)> {
+    let (near, far) = range_of(items, place, forward)?;
+    Some((steady(near.max(NEAR_METRES), false), steady(far, true).min(FAR_METRES)))
 }
 
 /// Looks from the sun at a ball. Everything between `lowest` and `highest` towards the sun may cast
@@ -211,6 +231,25 @@ mod tests {
             };
             assert!(maps.iter().any(is_inside), "{distance}");
         }
+    }
+
+    #[test]
+    fn rehearsed_ends_make_near_shadows_finer_until_they_do_not_fit() {
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0, 1.0, 0.0], target: [0.0, 1.0, -1.0], projection };
+        let maps = |shadow_ends, far: f32| {
+            let sun = Sun { shadow_ends, ..Sun::default() };
+            let things = [cube([0.0, 0.0, -2.0], 1.0), cube([0.0, 0.0, -far], 1.0)];
+            let maps = maps_of(&sun, &camera, 1.5, &things).unwrap();
+            maps.map(|it| it.pixel)
+        };
+        let ends = Some([3.0, 9.0, 50.0]);
+        let (usual, rehearsed) = (maps(None, 300.0), maps(ends, 300.0));
+        assert!(rehearsed[0] * 3.0 < usual[0], "{usual:?} {rehearsed:?}");
+        assert!(rehearsed.is_sorted());
+        // The last map still reaches the furthest thing.
+        assert!(rehearsed[3] >= usual[3]);
+        assert_eq!(maps(ends, 20.0), maps(None, 20.0));
     }
 
     #[test]
