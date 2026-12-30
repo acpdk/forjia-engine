@@ -9,13 +9,11 @@
 use std::f32::consts::FRAC_PI_2;
 
 use forja_schema::SOUND_RATE;
+use kira::Frame;
 use kira::command::{CommandReader, CommandWriter, command_writer_and_reader};
 use kira::info::Info;
-use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
-use kira::sound::{Sound, SoundData};
-use kira::{Frame, Panning, Tween};
+use kira::sound::Sound;
 
-use crate::ahead::{Coming, Early};
 use crate::place::WIDEST_PAN;
 
 /// Seconds that sound takes to go over half the width of a head of 17.5 centimetres.
@@ -31,54 +29,7 @@ const MEMORY: usize = 64;
 /// The part of a change of side that is done in each sample: most of it is done in 10 ms.
 const GLIDE: f32 = 0.002;
 
-/// A sound that is playing, and the side that it comes from.
-pub(crate) struct Playing {
-    pub sound: StaticSoundHandle,
-    side: Option<CommandWriter<f32>>,
-}
-
-impl Playing {
-    /// `pan` is the one of speakers.
-    pub(crate) fn move_to(&mut self, pan: f32, change: Tween) {
-        match &mut self.side {
-            Some(side) => side.write(pan / WIDEST_PAN),
-            None => self.sound.set_panning(pan, change),
-        }
-    }
-}
-
-/// A sound that is about to start.
-pub(crate) struct Placed {
-    pub data: StaticSoundData,
-    /// The one of speakers.
-    pub pan: f32,
-    pub for_headphones: bool,
-    pub coming: Coming,
-    /// The strength of its group.
-    pub volume: f32,
-}
-
-impl SoundData for Placed {
-    type Error = ();
-    type Handle = Playing;
-
-    fn into_sound(self) -> Result<(Box<dyn Sound>, Playing), ()> {
-        if !self.for_headphones {
-            let (sound, handle) = self.data.panning(self.pan).into_sound()?;
-            let early = Early::new(sound, &self.coming, self.volume);
-            return Ok((Box::new(early), Playing { sound: handle, side: None }));
-        }
-        let (sound, handle) = self.data.panning(Panning::CENTER).into_sound()?;
-        let (writer, reader) = command_writer_and_reader();
-        let side = self.pan / WIDEST_PAN;
-        let ears = [-1.0, 1.0].map(|at| Ear::new(at, side));
-        let head = Head { sound, ears, side, wanted: side, reader, ending: 0 };
-        let early = Early::new(Box::new(head), &self.coming, self.volume);
-        Ok((Box::new(early), Playing { sound: handle, side: Some(writer) }))
-    }
-}
-
-struct Head {
+pub(crate) struct Head {
     sound: Box<dyn Sound>,
     ears: [Ear; 2],
     /// -1 is all left, 1 is all right.
@@ -89,11 +40,21 @@ struct Head {
     ending: usize,
 }
 
+impl Head {
+    /// `sound` from the side `pan` of the speakers, and a way to move it.
+    pub(crate) fn new(sound: Box<dyn Sound>, pan: f32) -> (Self, CommandWriter<f32>) {
+        let (writer, reader) = command_writer_and_reader();
+        let side = pan / WIDEST_PAN;
+        let ears = [-1.0, 1.0].map(|at| Ear::new(at, side));
+        (Self { sound, ears, side, wanted: side, reader, ending: 0 }, writer)
+    }
+}
+
 impl Sound for Head {
     fn on_start_processing(&mut self) {
         self.sound.on_start_processing();
         if let Some(wanted) = self.reader.read() {
-            self.wanted = wanted;
+            self.wanted = wanted / WIDEST_PAN;
         }
     }
 

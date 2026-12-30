@@ -40,8 +40,10 @@ mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod pretend;
 mod promises;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser chooses its rate"))]
+mod quality;
 mod report;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser never enlarges"))]
 mod resolution;
 mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
