@@ -137,7 +137,7 @@ mod tests {
             thing[field] = value.clone();
         }
         json!({
-            "format": 1, "seed": 1, "background": [0, 0, 0],
+            "format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "sheets": {"s": {"image": "a.png", "cell": [4, 4],

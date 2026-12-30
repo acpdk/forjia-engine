@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use glam::Vec3;
 
@@ -28,8 +29,8 @@ const MAX_IGNORED_LENGTH: usize = 50;
 pub struct Model {
     /// One mesh for each material in use.
     pub meshes: Vec<Mesh>,
-    /// The images the materials use.
-    pub textures: Vec<Texture>,
+    /// The images the materials use. Several models may hold the same one, see [`SharedTextures`].
+    pub textures: Vec<Arc<Texture>>,
     /// Its bones, shapes and animations; nothing when it cannot move by itself.
     pub rig: Option<Rig>,
     /// Lowest and highest corner of the box around the model, at rest.
@@ -158,6 +159,34 @@ pub struct Texture {
     pub rgba: Vec<u8>,
 }
 
+/// The textures of the models already counted by [`Model::graphics_bytes`], which must outlive it.
+#[derive(Debug, Default)]
+pub struct HeldTextures(BTreeSet<(usize, Content)>);
+
+impl HeldTextures {
+    /// How many there are. One that is both a colour and numbers is one.
+    pub fn count(&self) -> usize {
+        self.0.iter().map(|(place, _)| place).collect::<BTreeSet<_>>().len()
+    }
+}
+
+/// The textures of several models, so that those with the same pixels are in memory once.
+#[derive(Debug, Default)]
+pub struct SharedTextures(Vec<Arc<Texture>>);
+
+impl SharedTextures {
+    /// Changes each texture of `model` for the equal one of an earlier model, if there is one.
+    pub fn share(&mut self, model: &mut Model) {
+        for texture in &mut model.textures {
+            // Different images differ in their first pixels, so comparing them all is quick.
+            match self.0.iter().find(|it| *it == texture) {
+                Some(same) => *texture = Arc::clone(same),
+                None => self.0.push(Arc::clone(texture)),
+            }
+        }
+    }
+}
+
 impl Model {
     /// Reads `file`, a GLB with everything inside. Its path is relative to `folder`, uses `/`
     /// and does not leave it.
@@ -193,7 +222,7 @@ impl Model {
         ];
         Ok(Self {
             meshes: geometry.meshes,
-            textures,
+            textures: textures.into_iter().map(Arc::new).collect(),
             rig,
             bounds: geometry.bounds,
             ignored: ignored
@@ -207,7 +236,8 @@ impl Model {
 
     /// Memory it takes in a graphics card that cannot compress its textures. One used both as a
     /// colour and as numbers is there twice, and its smaller copies add a third. One that is not used counts as if it were.
-    pub fn graphics_bytes(&self) -> usize {
+    /// What `held` already has takes nothing more, and what this model takes is left in it.
+    pub fn graphics_bytes(&self, held: &mut HeldTextures) -> usize {
         let vertex = if self.rig.is_some() { size_of::<Vertex>() } else { BYTES_PER_STILL_VERTEX };
         let meshes = self.meshes.iter().map(|mesh| {
             let vertices = mesh.vertices.len().saturating_mul(vertex);
@@ -224,7 +254,10 @@ impl Model {
                 uses.insert((index, Content::Numbers));
             }
         }
-        let textures = uses.iter().filter_map(|(index, _)| self.textures.get(*index));
+        let textures = uses.iter().filter_map(|(index, content)| {
+            let texture = self.textures.get(*index)?;
+            held.0.insert((Arc::as_ptr(texture).addr(), *content)).then_some(texture)
+        });
         let textures = textures.map(|it| it.rgba.len().saturating_add(it.rgba.len() / 3));
         meshes.chain(textures).fold(0, usize::saturating_add)
     }

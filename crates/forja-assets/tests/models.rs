@@ -7,10 +7,14 @@
     clippy::unwrap_used
 )]
 
+use std::sync::Arc;
+
 mod common;
 
 use common::{Dice, absurd, glb, pointers};
-use forja_assets::{Alpha, MAX_TEXTURE_SIDE, MAX_TRIANGLES, Model, Wrap};
+use forja_assets::{
+    Alpha, HeldTextures, MAX_TEXTURE_SIDE, MAX_TRIANGLES, Model, SharedTextures, Texture, Wrap,
+};
 use glam::Vec3;
 use serde_json::{Value, json};
 
@@ -114,6 +118,24 @@ fn reads_triangles_material_and_texture() {
     let texture = material.base_texture.unwrap();
     assert_eq!((texture.index, texture.wrap_u, texture.wrap_v), (0, Wrap::Clamp, Wrap::Repeat));
     assert_eq!(model.textures[0].rgba, [0, 7, 8, 9, 1, 7, 8, 9]);
+}
+
+#[test]
+fn the_same_texture_in_several_models_is_in_memory_once() {
+    let (document, data) = triangle();
+    let read = || load(&document, &data).unwrap();
+    let (mut first, mut second, mut other) = (read(), read(), read());
+    other.textures = vec![Arc::new(Texture { width: 1, height: 1, rgba: vec![1, 2, 3, 4] })];
+    let mut shared = SharedTextures::default();
+    [&mut first, &mut second, &mut other].into_iter().for_each(|it| shared.share(it));
+    assert!(Arc::ptr_eq(&first.textures[0], &second.textures[0]));
+    assert_eq!(second, read(), "it still looks the same");
+    assert_eq!(other.textures[0].rgba, [1, 2, 3, 4]);
+
+    let mut held = HeldTextures::default();
+    let [first, second, other] = [&first, &second, &other].map(|it| it.graphics_bytes(&mut held));
+    // Two pixels of 4 bytes, and a third more.
+    assert_eq!((first - second, other - second, held.count()), (10, 5, 2));
 }
 
 #[test]

@@ -10,6 +10,7 @@ use kira::sound::Sound;
 use kira::{Frame, Panning};
 
 use crate::ahead::{AHEAD, Coming};
+use crate::path_filter::{PathFilter, PathLoss};
 use crate::voice::Bus;
 
 const TAPS: usize = 32;
@@ -40,6 +41,11 @@ impl SincTable {
             std::array::from_fn(|place| weights(kept, place as f64 / PLACES as f64))
         };
         Self((0..TABLES).map(table).collect())
+    }
+
+    /// The frame `part` after `whole`, with all the tones.
+    pub(crate) fn exact(&self, frames: &[Frame], whole: usize, part: f32) -> Frame {
+        self.read(frames, whole, part, 0)
     }
 
     /// The recording at `whole` and a part between 0 and 1 more.
@@ -105,6 +111,7 @@ pub(crate) struct LoopParams {
     pub strength: f32,
     pub pan: f32,
     pub speed: f32,
+    pub way: PathLoss,
     /// Samples until it is so.
     pub change: f32,
     /// Whether it is over then.
@@ -122,6 +129,7 @@ pub(crate) struct LoopVoice {
     step: (Frame, f32),
     left: usize,
     wanted: LoopParams,
+    filter: PathFilter,
     reader: CommandReader<LoopParams>,
     coming: Coming,
     volume: f32,
@@ -148,6 +156,7 @@ impl LoopVoice {
             step: (Frame::ZERO, 0.0),
             left: 0,
             wanted: tone,
+            filter: PathFilter::new(tone.way),
             reader,
             coming: group.coming.clone(),
             volume: group.volume,
@@ -162,6 +171,7 @@ impl LoopVoice {
         let sides = Frame::from_mono(tone.strength).panned(Panning(tone.pan));
         self.step = ((sides - self.sides) * share, (tone.speed - self.speed) * share);
         self.left = tone.change.max(1.0) as usize;
+        self.filter.wanted = tone.way;
         self.wanted = tone;
     }
 
@@ -215,6 +225,7 @@ impl Sound for LoopVoice {
         for frame in frames.iter_mut() {
             *frame = if self.finished() { Frame::ZERO } else { self.next() };
         }
+        self.filter.hear(frames);
         self.say_what_comes(frames.len());
         self.has_begun = true;
     }

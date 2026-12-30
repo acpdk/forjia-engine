@@ -56,7 +56,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
     let physics = Some(ScenePhysics { space, gravity: [0.0, -10.0, 0.0] });
     let models = Default::default();
     let scene = Scene {
-        format: 1,
+        format: 2,
         seed: 1,
         background: [0.0; 3],
         camera,

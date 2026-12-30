@@ -38,9 +38,11 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
     limit(&mut found);
     if found.is_empty() {
         Ok(Art {
+            enlarges: false,
             models,
             materials,
             coated_models: coated_models(scene),
+            coated_cloths: coated_cloths(scene),
             breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
             sheets,
             puppets: scene.puppets.clone(),
@@ -80,6 +82,12 @@ fn coated_models(scene: &Scene) -> BTreeSet<(String, String)> {
         .iter()
         .filter_map(|entity| Some((entity.model.clone()?, entity.material.as_ref()?.name.clone())));
     pairs.collect()
+}
+
+/// The materials that an entity with cloth has.
+fn coated_cloths(scene: &Scene) -> BTreeSet<String> {
+    let cloths = scene.entities.iter().filter(|entity| entity.cloth.is_some());
+    cloths.filter_map(|entity| Some(entity.material.as_ref()?.name.clone())).collect()
 }
 
 /// Reads the materials and finds the mistakes in them, before anything is drawn.
@@ -317,7 +325,7 @@ mod tests {
 
     fn scene() -> Value {
         json!({
-            "format": 1, "seed": 1, "background": [0, 0, 0],
+            "format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "pixels": {"width": 64, "height": 32},

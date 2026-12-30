@@ -1,6 +1,8 @@
 // Colours count by their opacity, so that hidden ones do not darken the edges.
 override IS_COLOR: bool;
 @group(0) @binding(0) var larger: texture_2d<f32>;
+// Multiplies the opacity, so that a leaf does not vanish in the air that is averaged with it.
+@group(0) @binding(1) var<uniform> gain: f32;
 
 // One triangle that covers the whole target.
 @vertex
@@ -30,6 +32,7 @@ fn fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
             total += share;
         }
     }
-    if IS_COLOR && plain.a > 0 { return vec4f(opaque / plain.a, plain.a / total); }
-    return plain / total;
+    let opacity = min(plain.a / total * gain, 1);
+    if IS_COLOR && plain.a > 0 { return vec4f(opaque / plain.a, opacity); }
+    return vec4f(plain.rgb / total, opacity);
 }

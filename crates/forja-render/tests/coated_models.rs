@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use ball::ball;
 use common::arm;
 use forja_assets::{Alpha, Model, Texture};
-use forja_render::{Art, Frame, Image, ImageArt, Item, MaterialArt, PlacedModel, Renderer};
+use forja_render::{
+    Art, Frame, Image, ImageArt, Item, MaterialArt, PlacedModel, Quality, Renderer,
+};
 use forja_schema::{Camera, Coat, Look, MaterialNumber, ModelAnimation, Projection, Shape, Sun};
 use serde_json::json;
 
@@ -172,16 +174,18 @@ fn the_holes_of_a_model_leave_light_in_its_shadow_as_they_change() {
 #[test]
 fn a_model_with_material_is_drawn_with_everything_that_a_scene_may_turn_on() {
     let look = Look {
-        steady: true,
         mirrors: true,
         contact_shade: true,
         bounced_light: true,
-        many_lamps: true,
         ..serde_json::from_str("{}").unwrap()
     };
     let models =
         ["ball", "glass", "arm"].map(|name| PlacedModel { ..placed(name, None, [0.0; 3]) });
-    let mut scene = Frame { look: Some(look.clone()), ..frame(models.into()) };
+    let mut scene = Frame {
+        look: Some(look.clone()),
+        quality: Quality { steady: true, many_lamps: true, ..Quality::default() },
+        ..frame(models.into())
+    };
     scene.rooms = vec![Item { size: [4.0; 3], ..scene.models[0].item }];
     let body = "var out = plain; out.metallic = 1; out.roughness = 0.1; return out;";
     let mut renderer = Renderer::new().unwrap();

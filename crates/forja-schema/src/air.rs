@@ -16,8 +16,6 @@ const MAX_ADAPT_SECONDS: f32 = 60.0;
 const MAX_SATURATION: f32 = 2.0;
 const MIN_CONTRAST: f32 = 0.5;
 const MAX_CONTRAST: f32 = 2.0;
-/// Least share of the width and height that is drawn before it is enlarged.
-const MIN_RESOLUTION: f32 = 0.5;
 /// Shortest distance that a fog may let see, and least height it may have, in metres.
 const MIN_FOG_METRES: f32 = 0.1;
 
@@ -103,17 +101,8 @@ pub struct Look {
     /// Smooths the steps at the edges of things. Pixel art keeps them in any case.
     #[serde(default = "yes")]
     pub smooth_edges: bool,
-    /// Joins each picture with the ones before, so that edges and thin things do not shake when the
-    /// camera moves, and a picture with a low `resolution` gets back its detail. Pixel art goes
-    /// without it.
-    #[serde(default)]
-    pub steady: bool,
-    /// Lights each point with a few lamps chosen by chance, so that hundreds of them cost the same,
-    /// and up to 128 cast shadows instead of 16. It needs `steady`, which cleans the noise. With
-    /// few lamps the picture is better without it.
-    #[serde(default)]
-    pub many_lamps: bool,
-    /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
+    /// Darkens corners and what is under things, where less light arrives. When the sun has `shadows`,
+    /// thin things such as blades of grass also cast theirs on what is close. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
     /// Follows the light around the camera, up to about 100 metres away, as things stop it and send it
@@ -127,7 +116,7 @@ pub struct Look {
     /// it. Pixel art goes without it.
     #[serde(default)]
     pub mirrors: bool,
-    /// Without it, `vivid` in pixel art and with `drawn`, and `natural` in the rest.
+    /// Without it, `vivid` in pixel art, and `natural` in the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Colors>,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
@@ -144,27 +133,12 @@ pub struct Look {
     #[serde(default = "one")]
     #[schemars(range(min = MIN_CONTRAST, max = MAX_CONTRAST))]
     pub contrast: f32,
-    /// Makes things look drawn: light falls in steps, shadows end in a line, a dark line goes
-    /// around what is in front, and models with bones have a bright edge. It looks best with plain colours.
-    #[serde(default)]
-    pub drawn: bool,
     /// Materials with `sees_behind` laid over the whole picture, one after another, before the texts, the
     /// particles and the smoke: lines around things, a wave of hot air or the view under water. Their
     /// `color` takes the place of the picture, which is the one that they get.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_FILMS))]
     pub films: Vec<Coat>,
-    /// The share of the width and height at which the scene is drawn before it is enlarged and
-    /// sharpened: 0.5 draws a quarter of the pixels, for slow devices. Texts over the picture keep
-    /// every pixel. Pixel art goes without it.
-    #[serde(default = "one")]
-    #[schemars(range(min = MIN_RESOLUTION, max = 1))]
-    pub resolution: f32,
-    /// Lets the graphics card choose which triangles of the models to draw, and leaves out what
-    /// something hides. The picture is the same. It is a test: nobody has measured yet when it is
-    /// faster. Models with bones, expressions or see-through parts are drawn as always.
-    #[serde(default)]
-    pub skip_hidden: bool,
 }
 
 impl Default for AutoExposure {
@@ -180,8 +154,6 @@ impl Default for Look {
             auto_exposure: None,
             glow: 0.0,
             smooth_edges: yes(),
-            steady: false,
-            many_lamps: false,
             contact_shade: yes(),
             bounced_light: false,
             mirrors: false,
@@ -189,10 +161,7 @@ impl Default for Look {
             tint: white(),
             saturation: one(),
             contrast: one(),
-            drawn: false,
             films: Vec::new(),
-            resolution: one(),
-            skip_hidden: false,
         }
     }
 }
@@ -274,14 +243,9 @@ impl Look {
     pub fn slow_to_start(&self) -> impl Iterator<Item = &'static str> + use<> {
         let effects = [
             ("auto_exposure", self.auto_exposure.is_some()),
-            ("steady", self.steady),
-            ("many_lamps", self.many_lamps),
             ("contact_shade", self.contact_shade),
             ("bounced_light", self.bounced_light),
             ("mirrors", self.mirrors),
-            ("drawn", self.drawn),
-            ("resolution", self.resolution < 1.0),
-            ("skip_hidden", self.skip_hidden),
         ];
         effects.into_iter().filter(|(_, is_on)| *is_on).map(|(name, _)| name)
     }
@@ -292,20 +256,11 @@ impl Look {
         if let Some(auto) = &self.auto_exposure {
             auto.validate(&format!("{at}.auto_exposure"), found);
         }
-        if self.many_lamps && !self.steady {
-            found.push(Diagnostic::new(
-                "bad_look",
-                format!("{at}.many_lamps"),
-                "it only works with `steady`",
-                "Add `\"steady\": true` beside it, or leave `many_lamps` out.",
-            ));
-        }
         for (name, value, range) in [
             ("exposure", self.exposure, 0.0..=MAX_EXPOSURE),
             ("glow", self.glow, 0.0..=1.0),
             ("saturation", self.saturation, 0.0..=MAX_SATURATION),
             ("contrast", self.contrast, MIN_CONTRAST..=MAX_CONTRAST),
-            ("resolution", self.resolution, MIN_RESOLUTION..=1.0),
         ] {
             if !range.contains(&value) {
                 found.push(Diagnostic::new(
