@@ -717,6 +717,13 @@ impl Loaded {
         u32::try_from(self.triangles / TRIANGLES_OF_WORK).unwrap_or(u32::MAX).saturating_add(1)
     }
 
+    /// The same in the shadows of what `sight` sees, counting only the parts of it that are there.
+    pub(crate) fn triangles_of_shadow(&self, placed: &Placed, sight: &Sight, mistake: f32) -> u64 {
+        let of_parts =
+            self.parts.iter().map(|it| it.detail.triangles_of_shadow(placed, sight, mistake));
+        of_parts.fold(0, u64::saturating_add)
+    }
+
     /// Its triangles when each may be `mistake` metres of the model wrong, or a few more.
     pub(crate) fn triangles_with(&self, mistake: f32) -> u64 {
         let of_parts = self.parts.iter().map(|part| part.detail.triangles_with(mistake));
@@ -745,6 +752,12 @@ impl Loaded {
 
     /// The ball around the model. One that moves may leave its shape at rest, but hardly the ball
     /// with its whole diagonal as radius.
+    /// Where all of it is, before anything moves its parts.
+    pub(crate) fn placed(&self, placed: &PlacedModel) -> Placed {
+        let (matrix, moves) = (place_of(placed, self), self.moves(placed));
+        Placed { place: 0, matrix, ball: self.ball_at_rest(placed), moves }
+    }
+
     pub(crate) fn ball_at_rest(&self, placed: &PlacedModel) -> Ball {
         let [low, high] = self.bounds;
         let across = low.distance(high) * self.scale_in(placed.item.size);
