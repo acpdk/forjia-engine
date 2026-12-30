@@ -159,7 +159,13 @@ fn the_holes_of_a_model_leave_light_in_its_shadow_as_they_change() {
         size: [4.0, 4.0, 0.1],
         ..placed("ball", None, [0.0; 3]).item
     };
-    let sun = Sun { direction: [0.0, 1.0, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+    let sun = Sun {
+        direction: [0.0, 1.0, 1.0],
+        color: [1.0; 3],
+        ambient: [0.0; 3],
+        shadows: true,
+        ..Sun::default()
+    };
     let mut scene = Frame { sun, items: vec![wall], ..frame(vec![placed("ball", None, [0.0; 3])]) };
     let mut renderer = Renderer::new().unwrap();
     renderer.load(&art(body)).unwrap();

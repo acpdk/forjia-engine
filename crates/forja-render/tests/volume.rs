@@ -23,7 +23,7 @@ fn frame(projection: Projection, sun: Sun, items: Vec<Item>) -> Frame {
 }
 
 fn sun(direction: [f32; 3], color: f32, ambient: [f32; 3]) -> Sun {
-    Sun { direction, color: [color; 3], ambient, shadows: true }
+    Sun { direction, color: [color; 3], ambient, shadows: true, ..Sun::default() }
 }
 
 fn draw(frame: &Frame) -> Image {

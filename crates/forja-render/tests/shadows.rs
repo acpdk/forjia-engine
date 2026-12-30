@@ -18,7 +18,7 @@ fn floor(side: f32) -> Item {
 }
 
 fn sun(direction: [f32; 3]) -> Sun {
-    Sun { direction, color: [0.8; 3], ambient: [0.1; 3], shadows: true }
+    Sun { direction, color: [0.8; 3], ambient: [0.1; 3], shadows: true, ..Sun::default() }
 }
 
 /// A picture from above of 10 metres a side, where up is -z: 20 pixels a metre.
