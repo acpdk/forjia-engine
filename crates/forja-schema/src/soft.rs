@@ -177,6 +177,8 @@ mod tests {
 
     #[test]
     fn says_where_each_mistake_of_cloth_hair_and_wind_is() {
+        let lock =
+            |tied: f32| json!({"root": [0, 1, 0], "points": [[0, 1, 0]], "pinned_fraction": tied});
         let cases = [
             ("/wind/direction", json!([0, 0, 0]), "bad_wind", "wind.direction"),
             ("/wind/speed", json!(61), "bad_wind", "wind.speed"),
@@ -211,6 +213,12 @@ mod tests {
                 json!({"length": 1, "tip_color": [2, 0, 0]}),
                 "bad_color",
                 "entities[2].hair.tip_color",
+            ),
+            (
+                "/entities/2/hair",
+                json!({"length": 1, "guides": [lock(1.0), lock(1.5)]}),
+                "bad_hair",
+                "entities[2].hair.guides[1]",
             ),
             ("/entities/2/size", json!([11, 1, 1]), "bad_hair", "entities[2].size"),
             ("/entities/1/worn/by", json!("nobody"), "bad_worn", "entities[1].worn"),

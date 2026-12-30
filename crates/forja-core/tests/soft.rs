@@ -314,3 +314,23 @@ fn hair_moves_with_the_wind_and_with_who_wears_it() {
     let walked = middle(&after(&scene(Value::Null, head), 2.0, walk).0) - Vec3::X * 8.0;
     assert!(walked.x < still.x - 0.03, "it stays behind: {still} {walked}");
 }
+
+#[test]
+fn a_lock_of_the_game_goes_where_it_is_combed_and_falls_where_it_is_not_tied() {
+    let lock = |x: f32, long: f32, tied: f32| {
+        json!({"root": [x, 0, 0], "points": [[x * 0.2, 0, 0], [x * 0.2, 0.2, 0]],
+            "length_scale": long, "pinned_fraction": tied})
+    };
+    let locks = json!([lock(1.0, 1.0, 1.0), lock(-1.0, 0.5, 0.0)]);
+    let hair = json!({"hair": {"length": 0.44, "stiffness": 0, "guides": locks}});
+    let head = json!([thing([0.0, 1.0, 0.0], [0.2, 0.2, 0.2], hair)]);
+    let (points, row, report) = after(&scene(Value::Null, head), 2.0, nothing);
+    assert_eq!(points.len(), row * 2);
+    let (tied, loose) = points.split_at(row);
+    let near = |point: Vec3, place: [f32; 3]| point.distance(place.into()) < 0.01;
+    // 0.1 metres out, 0.2 up, and on straight.
+    assert!(near(tied[row - 1], [0.2, 1.34, 0.0]), "{tied:?}");
+    assert!(loose[row - 1].y < 0.9 && loose[row - 1].x < -0.09, "{loose:?}");
+    let long: f32 = loose.windows(2).map(|it| it[0].distance(it[1])).sum();
+    assert!((long - 0.22).abs() < 0.02 && report.stretch < 0.06, "{long} {report:?}");
+}

@@ -1,6 +1,6 @@
 //! Hair: some locks that fall, for all the hairs that are drawn to follow.
 
-use forja_schema::{Cover, HAIR_LOCKS, Hair};
+use forja_schema::{Cover, Hair, HairGuide};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,9 @@ pub(super) struct Hairdo {
     length: f32,
     /// Of the ball where it grows.
     radii: Vec3,
+    /// Those of a hairstyle of the game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    guides: Vec<HairGuide>,
 }
 
 /// How the hair moves in a tick: its settings, the way of its entity and the seconds.
@@ -49,17 +52,28 @@ type Tick<'a> = (&'a Hair, (Place, Place), f32);
 
 impl Hairdo {
     pub(super) fn new(hair: &Hair, size: Vec3) -> Self {
-        Self { cover: hair.cover, length: hair.length, radii: size / 2.0 }
+        Self {
+            cover: hair.cover,
+            length: hair.length,
+            radii: size / 2.0,
+            guides: hair.guides.clone(),
+        }
     }
 
     /// The points of all its locks.
     pub(super) fn count(&self) -> usize {
-        self.cover.roots(HAIR_LOCKS).len().saturating_mul(POINTS)
+        self.roots().len().saturating_mul(POINTS)
     }
 
-    /// Metres between two points of a lock.
-    fn step(&self) -> f32 {
-        self.length / POINTS.saturating_sub(1) as f32
+    /// Where each lock grows.
+    fn roots(&self) -> Vec<[f32; 3]> {
+        self.cover.roots_with(&self.guides)
+    }
+
+    /// Metres between two points of the lock with that number.
+    fn step(&self, lock: usize) -> f32 {
+        let long = self.guides.get(lock).map_or(1.0, |it| it.length_scale);
+        self.length * long / POINTS.saturating_sub(1) as f32
     }
 
     /// How far from the ball the hair that grows at `root` stays. What grows higher lies over the
@@ -70,6 +84,10 @@ impl Hairdo {
 
     /// Each lock as it is combed, before it falls, seen from the entity.
     fn combed(&self, hair: &Hair) -> Vec<Vec3> {
+        if !self.guides.is_empty() {
+            return self.combed_through();
+        }
+        let step = self.step(0);
         let lock = |root: Vec3| {
             let out = (root / self.radii).normalize_or(Vec3::Y);
             let (mut way, comb) = match self.cover {
@@ -85,16 +103,44 @@ impl Hairdo {
                 }
                 Cover::All => ((out + Vec3::NEG_Y * 0.3).normalize_or(out), Vec3::NEG_Y),
             };
-            let down = TURNS_DOWN * (1.0 - hair.stiffness) * self.step();
+            let down = TURNS_DOWN * (1.0 - hair.stiffness) * step;
             let mut point = root * self.radii;
             (0..POINTS).map(move |_| {
                 let now = self.outside(point, self.above(root));
-                point = now + way * self.step();
+                point = now + way * step;
                 way = (way + (comb * 0.1 + Vec3::NEG_Y * 0.9) * down).normalize_or(way);
                 now
             })
         };
-        self.cover.roots(HAIR_LOCKS).into_iter().map(Vec3::from).flat_map(lock).collect()
+        self.roots().into_iter().map(Vec3::from).flat_map(lock).collect()
+    }
+
+    /// Those of the game, each through the places that it says.
+    fn combed_through(&self) -> Vec<Vec3> {
+        let lock = |(index, (root, lock)): (usize, (Vec3, &HairGuide))| {
+            let step = self.step(index);
+            let mut point = root * self.radii;
+            let mut way = (root / self.radii).normalize_or(Vec3::Y);
+            let mut places = lock.points.iter().map(|it| Vec3::from(*it)).peekable();
+            let points = std::array::from_fn::<_, POINTS, _>(|_| {
+                let now = self.outside(point, self.above(root));
+                let mut left = step;
+                while let Some(place) = places.peek() {
+                    let away = point.distance(*place);
+                    way = (*place - point).normalize_or(way);
+                    if away > left {
+                        break;
+                    }
+                    (point, left) = (*place, left - away);
+                    places.next();
+                }
+                point += way * left;
+                now
+            });
+            points.into_iter()
+        };
+        let roots = self.roots().into_iter().map(Vec3::from).zip(&self.guides);
+        roots.enumerate().flat_map(lock).collect()
     }
 
     /// `point`, seen from the entity, no nearer to the ball than `above`.
@@ -105,9 +151,9 @@ impl Hairdo {
     }
 
     fn threads(&self, count: usize) -> Vec<Thread> {
-        let step = self.step();
         let of = |index: usize| {
             let part = index.checked_rem(POINTS).unwrap_or_default();
+            let step = self.step(index.checked_div(POINTS).unwrap_or_default());
             let to = |away: usize, strength| {
                 let is_inside = part.saturating_add(away) < POINTS;
                 let length = step * away as f32;
@@ -146,7 +192,8 @@ impl Hairdo {
         let holds = combed.iter().enumerate().map(|(index, at)| match part_of(index) {
             0 => Hold::At(*at),
             part => {
-                Hold::Near { point: index.saturating_sub(part), length: self.step() * part as f32 }
+                let step = self.step(index.checked_div(POINTS).unwrap_or_default());
+                Hold::Near { point: index.saturating_sub(part), length: step * part as f32 }
             }
         });
         let drag = DRAG / (1.0 + DRAG * seconds);
@@ -164,8 +211,14 @@ impl Hairdo {
         let aboves: Vec<f32> = combed.chunks(POINTS).map(|lock| self.height_of(lock)).collect();
         let shape = |points: &mut [Vec3], place: &Place, seconds: f32| {
             let locks = points.chunks_mut(POINTS).zip(combed.chunks(POINTS)).zip(&aboves);
-            for ((lock, combed), above) in locks {
-                for ((point, combed), strength) in lock.iter_mut().zip(combed).zip(&strengths) {
+            for (index, ((lock, combed), above)) in locks.enumerate() {
+                let tied = self.guides.get(index).map_or(0.0, |it| it.pinned_fraction);
+                let points = lock.iter_mut().zip(combed).zip(&strengths);
+                for (part, ((point, combed), strength)) in points.enumerate() {
+                    if part as f32 <= tied * POINTS.saturating_sub(1) as f32 {
+                        *point = place.point(*combed);
+                        continue;
+                    }
                     let pull = strength * seconds * seconds;
                     let at = place.rotation.conjugate() * (*point - place.position);
                     let at = at.lerp(*combed, pull / (1.0 + pull));

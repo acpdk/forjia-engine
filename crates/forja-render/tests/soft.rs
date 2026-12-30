@@ -60,6 +60,7 @@ fn fur(at: Vec3, strands: u32) -> PlacedHair {
         stiffness: 1.0,
         curl: 0.0,
         tip_color: None,
+        guides: Vec::new(),
     };
     let lock = |root: [f32; 3]| {
         let root = Vec3::from(root);

@@ -677,7 +677,11 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
   what the sheet measures with its folds, and [examples/](examples/README.md) has one for these fabrics.
 - `hair` grows from the ball that fits in `size`, which is not drawn: put it around the head of a
   model. `"cover": "all"` makes fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
-  choose the rest, and `strands` how many hairs there are.
+  choose the rest, and `strands` how many hairs there are. It falls to both sides of a line in the middle,
+  and `locks` make any other hairstyle: up to 256 that every hair follows. Each one has its `root`, the
+  places that it is `combed` through, how `long` it is, the share that stays `tied`, how `wide` hairs grow
+  around it, and its `group`: a parting opens between two of them. A formula in
+  the rules writes them, as in [examples/](examples/README.md), and the engine moves them.
 - `worn` keeps it in the place that it has at the start beside another entity. With `bone` it also
   follows that bone in the picture; `check` lists the `bones` of each model.
 - Both rest on what has [physics](#physics) and push nothing. `wind` moves them, and nothing stops it.
@@ -686,7 +690,7 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
   how much its most pulled thread is `stretch`ed. Rules read the same with `world.soft_thing(id)`,
   change `body.cloth` and `body.hair`, and change `world.wind`.
 - Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
-- A cloth has one colour and goes through itself, and hair falls to both sides of a line in the middle.
+- A cloth has one colour and goes through itself.
 - Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
 
 ## The shape of the picture

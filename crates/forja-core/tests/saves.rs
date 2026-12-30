@@ -328,13 +328,15 @@ fn cloth_and_hair_go_on_as_they_were_and_damaged_ones_hang_again() {
         entity.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         entity
     };
+    let lock =
+        json!({"root": [0, 1, 0], "points": [[0, 0.2, 0], [0.1, 0.2, 0]], "pinned_fraction": 0.5});
     let scene = json!({"format": 1, "seed": 7, "background": [0, 0, 0],
         "wind": {"direction": [1, 0, 0], "speed": 6},
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "entities": [entity("hero", json!({})),
             entity("cape", json!({"cloth": {}, "worn": {"by": "hero"}})),
-            entity("wig", json!({"hair": {"length": 0.3}, "worn": {"by": "hero"}}))]});
+            entity("wig", json!({"hair": {"length": 0.3, "guides": [lock]}, "worn": {"by": "hero"}}))]});
     let scene = parse_scene(&scene.to_string()).unwrap();
     let game = OneRule(|world| world.bodies.get_mut("hero").unwrap().position.x += 0.02);
     let (save, _) = saved(&game, &scene, 20);
