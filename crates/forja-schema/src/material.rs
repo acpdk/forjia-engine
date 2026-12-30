@@ -85,6 +85,10 @@ pub struct MaterialCorners {
     /// The furthest that it moves one, in metres.
     #[schemars(range(min = 0, max = MAX_REACH))]
     pub reach: f32,
+    /// Whether the corners of a box are closer to each other near the camera, for something as large as
+    /// the sea or the ground: with the same `cells`, what is near bends in more places.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub near_camera: bool,
 }
 
 fn usual_cells() -> u32 {

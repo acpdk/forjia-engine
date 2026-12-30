@@ -234,7 +234,7 @@ impl Renderer {
         if !sides.contains(&width) || !sides.contains(&height) {
             return Err(RenderError::BadSize(width, height));
         }
-        self.painter.check_work(frame)?;
+        self.painter.check_work(frame, (width, height))?;
         let _turn = self.turn();
         let watch = Watch::start(&self.painter.device, wgpu::ErrorFilter::Validation);
         let mut encoder = self.painter.device.create_command_encoder(&Default::default());
@@ -496,6 +496,48 @@ mod tests {
         screen.draw(&renderer.painter, &mut encoder, (&frame, false), (width, height));
         screen.copy(&renderer.painter, &mut encoder, &[stick, button], &window);
         assert!(renderer.finish(encoder, &window).unwrap() == with.rgba);
+    }
+
+    #[test]
+    fn models_lose_only_the_detail_that_does_not_fit_and_not_when_the_camera_turns() {
+        let mut renderer = Renderer::new().unwrap();
+        let _turn = renderer.turn();
+        let models = [("ball".to_string(), crate::ball_for_tests::ball(64))].into();
+        renderer.load(&Art { models, ..Art::default() }).unwrap();
+        let item = |x: u8| crate::Item {
+            id: 0,
+            shape: forja_schema::Shape::Box,
+            position: [f32::from(x), 0.0, -4.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            size: [1.0; 3],
+            color: [1.0; 3],
+        };
+        let models = (0..20).map(|x| crate::PlacedModel {
+            model: "ball".to_string(),
+            item: item(x),
+            animation: None,
+            expression: Default::default(),
+            coat: None,
+        });
+        let models: Vec<_> = models.collect();
+        let mistake = |most: u64, target: [f32; 3]| {
+            let projection = Projection::Perspective { fov_degrees: 60.0 };
+            let camera = Camera { position: [0.0; 3], target, projection };
+            let matrix = crate::frame::view_projection(&camera, 1.0);
+            let frame = Frame { models: models.clone(), ..Frame::new(camera, [0.0; 3]) };
+            renderer.painter.models.mistake_within(
+                most,
+                &frame,
+                &crate::sight::Sight::new(matrix, 1_000),
+            )
+        };
+        let ahead = [0.0, 0.0, -1.0];
+        let whole = models.len() as u64 * 64 * 64 * 2;
+        assert_eq!(mistake(whole, ahead).unwrap(), 0.5);
+        let (some, few) = (mistake(whole / 6, ahead).unwrap(), mistake(whole / 15, ahead).unwrap());
+        assert!(0.5 < some && some < few, "{some} {few}");
+        assert_eq!(mistake(whole / 15, [1.0, 0.0, -1.0]).unwrap(), few);
+        assert!(matches!(mistake(20, ahead), Err(RenderError::TooMuch)));
     }
 
     /// The clusters that the last picture drew first, and those that it missed at first.

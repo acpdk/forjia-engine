@@ -206,7 +206,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     // The far side of a small wave is not seen.
     let facing = dot(normal, eye);
     if facing < 0.02 { normal = normalize(normal + eye * (0.02 - facing)); }
-    let to_eye = max(dot(normal, eye), 0.02);
+    let to_eye = clamp(dot(normal, eye), 0.02, 1);
     let roughness = max(STILL, pow(2 * waves.lost, 0.25));
     let away = metres_away(in.clip.z);
 

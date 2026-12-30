@@ -5,17 +5,18 @@ use std::sync::Arc;
 use forja_schema::{Camera, MusicTrack, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
 use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
-use kira::{AudioManager, AudioManagerSettings, Capacities};
+use kira::{AudioManager, AudioManagerSettings, Capacities, Decibels};
 use serde::{Deserialize, Serialize};
 
 use crate::SoundBank;
+use crate::ahead::Coming;
 use crate::bank::Cue;
-use crate::head::Placed;
 use crate::limiter::{Limiter, LowestGain};
 use crate::loops::{Loops, PlacedLoop};
 use crate::music::{Music, count};
 use crate::place::{Placement, place};
 use crate::rooms::{RoomBox, Rooms};
+use crate::voice::{Bus, Ready};
 
 /// The mix is stereo: each frame is a left sample and a right one.
 pub const CHANNELS: usize = 2;
@@ -34,7 +35,7 @@ pub struct Mixer {
     cues: BTreeMap<String, Cue>,
     played: BTreeMap<String, u64>,
     dropped: u64,
-    for_headphones: bool,
+    group: Bus,
     music: Music,
     music_heard: BTreeMap<String, u64>,
     lowest_gain: Arc<LowestGain>,
@@ -73,7 +74,8 @@ impl Voices {
 impl Mixer {
     /// Prepares the mix. Nothing is heard until something is told.
     pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Voices) {
-        let (limiter, lowest_gain) = Limiter::new();
+        let coming = Coming::new();
+        let (limiter, lowest_gain) = Limiter::new(coming.clone());
         let mut main_track = MainTrackBuilder::new().sound_capacity(0);
         main_track.add_built_effect(Box::new(limiter));
         let capacities = Capacities {
@@ -110,9 +112,11 @@ impl Mixer {
             unreachable!("the capacity is enough for both tracks")
         };
         let music_heard = bank.music.keys().map(|name| (name.clone(), 0)).collect();
-        let (music, players) = Music::new(bank.music);
+        let strength = |volume| Decibels(decibels(volume)).as_amplitude();
+        let (music, players) = Music::new(bank.music, coming.clone(), strength(volumes.music));
         let Ok(()) = music_track.play(players) else { unreachable!("the track has room for it") };
-        let loops = Loops::new(bank.loops, &mut effects);
+        let group = Bus { coming, volume: strength(volumes.effects), for_headphones: false };
+        let loops = Loops::new(bank.loops, &mut effects, group.clone());
         let played = bank.cues.keys().map(|kind| (kind.clone(), 0)).collect();
         let mixer = Self {
             effects,
@@ -120,7 +124,7 @@ impl Mixer {
             rooms,
             cues: bank.cues,
             played,
-            for_headphones: false,
+            group,
             dropped: 0,
             music,
             music_heard,
@@ -134,8 +138,8 @@ impl Mixer {
     /// From now on each sound that starts reaches the ears as around a head, which is only right with
     /// headphones. The music does not change.
     pub fn use_headphones(&mut self) {
-        self.for_headphones = true;
-        self.loops.for_headphones = true;
+        self.group.for_headphones = true;
+        self.loops.group.for_headphones = true;
     }
 
     /// Plays the sound of an event of this `kind`, if it has one, as heard from `camera`. Without
@@ -154,8 +158,8 @@ impl Mixer {
         };
         let is_full = self.effects.num_sounds() >= MAX_VOICES;
         let data = sound.volume(volume_db);
-        let placed = Placed { data, pan, for_headphones: self.for_headphones };
-        if is_full || self.effects.play(placed).is_err() {
+        let ready = Ready::recording(data, pan, &self.group).filter(|_| !is_full);
+        if ready.is_none_or(|ready| self.effects.play(ready).is_err()) {
             self.dropped = self.dropped.saturating_add(1);
         }
     }

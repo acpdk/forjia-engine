@@ -258,36 +258,8 @@ fn metres_away(depth: f32) -> f32 {
     return NEAR * FAR / (FAR - depth * (FAR - NEAR));
 }
 
-// EXPERIMENT. How much of the sun is not hidden by what is near and in the picture.
-const TRACES = false;
-const POLISH = false;
-// Colour of what hides the sky, which sends a part of its light.
-const REBOUND = 0.5;
-fn sun_near(pixel: vec4f) -> f32 {
-    if !TRACES { return 1.0; }
-    return third_at(pixel);
-}
-
-fn third_at(pixel: vec4f) -> f32 {
-    if view.sky_horizon.w == 0 { return 1.0; }
-    let size = vec2i(textureDimensions(contact));
-    let away = metres_away(pixel.z);
-    let at = pixel.xy / 2 - 0.5;
-    let part = fract(at);
-    var sum = vec2f(0);
-    for (var index = 0; index < 4; index++) {
-        let corner = vec2i(index & 1, index >> 1);
-        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0);
-        let beside = mix(1 - part, part, vec2f(corner));
-        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
-        sum += vec2f(shade.b, 1) * weight;
-    }
-    return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
-}
-
 // It has half the pixels of the picture, so it joins the four around that are as far as this one.
 fn contact_at(pixel: vec4f) -> f32 {
-    if POLISH { let it = third_at(pixel); return it / (1 - REBOUND * (1 - it)); }
     if view.sky_horizon.w == 0 { return 1.0; }
     let size = vec2i(textureDimensions(contact));
     let away = metres_away(pixel.z);
@@ -404,7 +376,8 @@ fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection
     let spread = to_half * to_half * (a2 - 1) + 1;
     let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
         + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
-    let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
+    // Rounded, a dot of two directions may pass 1, and `pow` gives no number for less than 0.
+    let grazing = pow(1 - saturate(dot(eye, half_way)), 5);
     let fresnel = reflection + (grazed(reflection) - reflection) * grazing;
     return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
 }

@@ -14,16 +14,19 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::disallowed_methods, reason = "nothing here goes back to the simulation")]
 
+mod ahead;
 mod bank;
 mod echo;
 mod far;
 mod head;
 mod limiter;
+mod loop_voice;
 mod loops;
 mod mixer;
 mod music;
 mod place;
 mod rooms;
+mod voice;
 
 pub use bank::{MAX_SOUND_SECONDS, SoundBank};
 pub use far::{FarMixer, Orders, Station};

@@ -72,7 +72,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let through = color * in.fuzz.y;
     let matt = color * (1 - in.fuzz.y * 0.5) * (1 - in.fuzz.x * 0.5);
     let velvet = in.fuzz.x * mix(vec3f(0.5), in.color.rgb, 0.7);
-    let toward_eye = max(dot(normal, eye), 0.0001);
+    let toward_eye = clamp(dot(normal, eye), 0.0001, 1);
     let open = contact_at(in.clip);
 
     let sun = view.sun.xyz;

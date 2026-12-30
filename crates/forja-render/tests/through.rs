@@ -135,7 +135,7 @@ fn a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on()
         ..serde_json::from_str("{}").unwrap()
     };
     scene.look = Some(look);
-    let corners = Some(MaterialCorners { cells: 8, reach: 0.1 });
+    let corners = Some(MaterialCorners { cells: 8, reach: 0.1, near_camera: false });
     let mut bent = MaterialArt { corners, ..material(body) };
     bent.source.push_str("fn corner(at: At) -> vec3f { return at.own + vec3f(0, 0.1, 0); }\n");
     bent.source

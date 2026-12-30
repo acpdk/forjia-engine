@@ -1,6 +1,7 @@
 use forja_schema::{MaterialCorners, Shape};
 use wgpu::util::DeviceExt;
 
+use crate::bends::Orders;
 use crate::coats::ago_of;
 use crate::frame::item_bytes;
 use crate::past::{Moves, Past, Steps};
@@ -24,7 +25,6 @@ pub(crate) struct Items {
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
     moved: wgpu::RenderPipeline,
-    shiny: LatePipeline,
 }
 
 /// The items of one picture, ready to draw.
@@ -33,8 +33,8 @@ pub(crate) struct Prepared {
     /// What `places` has: the boxes and then the round items.
     pub(crate) things: Places,
     boxes: u32,
-    /// How many vertices each one has, when they bend.
-    vertices: Option<Vec<u32>>,
+    /// The order of the vertices of each one, when they bend.
+    orders: Option<Vec<wgpu::Buffer>>,
     pub(crate) moves: Option<Moves>,
 }
 
@@ -69,7 +69,6 @@ impl Items {
             depth: pipeline(Stage::Depth),
             shadows: pipeline(Stage::Shadows),
             moved: pipeline(Stage::Moved),
-            shiny: late(Stage::Shiny),
         }
     }
 
@@ -99,7 +98,6 @@ impl Items {
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
             Stage::Moved => &self.moved,
-            Stage::Shiny if crate::sparse::is_on() => &self.shiny,
             Stage::Shiny => return,
         });
         prepared.draw(pass, stage, sight);
@@ -108,25 +106,25 @@ impl Items {
 
 impl Prepared {
     /// `items` has first so many `boxes` and then the round ones, each with a number that changes with
-    /// what else it shows. With `corners` they bend, as they do `seconds` after the game began.
+    /// what else it shows. With `bent` they bend, as they do `seconds` after the game began.
     pub(crate) fn new<'a>(
         device: &wgpu::Device,
         items: impl Iterator<Item = (&'a Item, u64)>,
-        (boxes, corners, seconds): (usize, Option<&MaterialCorners>, f32),
+        (boxes, bent, seconds): (usize, Option<(&MaterialCorners, &Orders)>, f32),
         past: Option<&Past>,
     ) -> Self {
         let (mut things, mut steps) = (Places::default(), Steps::default());
-        let mut vertices = Vec::new();
+        let mut orders = Vec::new();
         // One that bends with the time is not where it was, even if its item is.
-        let bends = corners.is_some() && ago_of(past, seconds) != 0.0;
+        let bends = bent.is_some() && ago_of(past, seconds) != 0.0;
         for (item, mark) in items {
             let mut ball = Ball::around(item);
-            ball.radius += corners.map_or(0.0, |it| it.reach);
+            ball.radius += bent.map_or(0.0, |(it, _)| it.reach);
             things.push(&item_bytes(item), ball, mark);
-            if let Some(corners) = corners {
+            if let Some((corners, known)) = bent {
                 let count = bends::vertices_of(corners, item);
                 things.set_work((count / 3 / TRIANGLES_OF_WORK).saturating_add(1));
-                vertices.push(count);
+                orders.push(known.of(device, corners, item));
             }
             steps.push(past, item, bends);
         }
@@ -136,8 +134,8 @@ impl Prepared {
             usage: wgpu::BufferUsages::VERTEX,
         });
         let boxes = u32::try_from(boxes).unwrap_or(u32::MAX);
-        let vertices = corners.map(|_| vertices);
-        Self { places, things, boxes, vertices, moves: steps.finish(device) }
+        let orders = bent.map(|_| orders);
+        Self { places, things, boxes, orders, moves: steps.finish(device) }
     }
 
     /// Whether there is nothing to draw.
@@ -148,9 +146,11 @@ impl Prepared {
     /// The same for the picture, whatever is in sight, when there is one alone.
     pub(crate) fn draw_all(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_vertex_buffer(0, self.places.slice(..));
-        let own = self.vertices.as_ref().and_then(|it| it.first().copied());
+        if let Some(order) = self.orders.as_ref().and_then(|it| it.first()) {
+            return draw_in_order(pass, order, 0);
+        }
         let usual = if self.boxes > 0 { VERTICES_PER_BOX } else { VERTICES_PER_ROUND_ITEM };
-        pass.draw(0..own.unwrap_or(usual), 0..1);
+        pass.draw(0..usual, 0..1);
     }
 
     /// Everything but the corners is already there.
@@ -160,12 +160,12 @@ impl Prepared {
         if let Some(moves) = moves {
             pass.set_vertex_buffer(1, moves.buffer.slice(..));
         }
-        if let Some(vertices) = &self.vertices {
+        if let Some(orders) = &self.orders {
             let seen = self.things.seen(0..self.things.count(), sight);
             let seen = moves.map_or_else(|| seen.clone(), |moves| moves.among(seen.clone()));
             for place in seen.into_iter().flatten() {
-                let count = vertices.get(place as usize).copied().unwrap_or_default();
-                pass.draw(0..count, place..place.saturating_add(1));
+                let Some(order) = orders.get(place as usize) else { continue };
+                draw_in_order(pass, order, place);
             }
             return;
         }
@@ -179,6 +179,12 @@ impl Prepared {
             }
         }
     }
+}
+
+fn draw_in_order(pass: &mut wgpu::RenderPass<'_>, order: &wgpu::Buffer, place: u32) {
+    pass.set_index_buffer(order.slice(..), wgpu::IndexFormat::Uint32);
+    let count = u32::try_from(order.size() / 4).unwrap_or(u32::MAX);
+    pass.draw_indexed(0..count, 0, place..place.saturating_add(1));
 }
 
 /// With `has_holes` its shadow needs the shader for each pixel.

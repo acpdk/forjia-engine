@@ -22,7 +22,7 @@ pub(crate) struct Surfaces {
 
 impl Surfaces {
     pub(crate) fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
-        let [normals, shares] = [LIGHT, if crate::sparse::is_on() { LIGHT } else { SHARE }].map(|format| create_step(device, format, size));
+        let [normals, shares] = [LIGHT, SHARE].map(|format| create_step(device, format, size));
         Self { normals, shares }
     }
 }

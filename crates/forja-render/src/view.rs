@@ -73,7 +73,6 @@ pub(crate) struct Views {
 }
 
 /// From where and how a picture is seen.
-#[derive(Clone, Copy)]
 pub(crate) struct Eye<'a> {
     /// The camera of the frame, maybe moved.
     pub(crate) camera: &'a Camera,
@@ -240,38 +239,7 @@ impl Stage {
     pub(crate) fn source_with(share: &str, alone: &str, source: &str) -> String {
         let shared =
             [include_str!("light.wgsl"), include_str!("around.wgsl"), include_str!("many.wgsl")];
-        let whole = [&shared.concat(), share, alone, source].concat();
-        let whole = if crate::sparse::is_on() {
-            whole.replace("const SPARSE = false;", "const SPARSE = true;")
-        } else {
-            whole
-        };
-        let whole = match crate::sparse::asks("FORJA_BITS") {
-            Some(numbers) => {
-                let list: Vec<f32> = numbers.split(',').filter_map(|it| it.parse().ok()).collect();
-                let number = |index: usize, other| *list.get(index).unwrap_or(&other);
-                whole
-                    .replace("const BITS = false;", "const BITS = true;")
-                    .replace("const DEEP = 0.25;", &format!("const DEEP = {:?};", number(0, 0.25)))
-                    .replace("const STRENGTH = 1.3;", &format!("const STRENGTH = {:?};", number(1, 1.3)))
-                    .replace("const REACH = 0.7;", &format!("const REACH = {:?};", number(2, 0.7)))
-                    .replace("const MOST_HEIGHT = 0.15;", &format!("const MOST_HEIGHT = {:?};", number(3, 0.15)))
-                    .replace("const STEPS = 5;", &format!("const STEPS = {};", number(4, 5.0)))
-                    .replace("const SLICES = 2;", &format!("const SLICES = {};", number(5, 2.0)))
-            }
-            None => whole,
-        };
-        let whole = match crate::sparse::asks("FORJA_POLISH") {
-            Some(count) => whole
-                .replace("const REBOUND = 0.5;", &format!("const REBOUND = {};", crate::sparse::asks("FORJA_REBOUND").unwrap_or("0.5".to_owned())))
-                .replace("const POLISH = false;", "const POLISH = true;")
-                .replace("const SAMPLES = 1.0;", &format!("const SAMPLES = f32({count});")),
-            None => whole,
-        };
-        match crate::sparse::asks("FORJA_TRACE") {
-            Some(_) => whole.replace("const TRACES = false;", "const TRACES = true;"),
-            None => whole,
-        }
+        [&shared.concat(), share, alone, source].concat()
     }
 
     /// Prepares a shader with what all of them share.
@@ -340,7 +308,6 @@ impl Stage {
             Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
             Self::Moved => vec![Some(MOVES.into())],
-            Self::Shiny if crate::sparse::is_on() => vec![Some(LIGHT.into()), Some(LIGHT.into())],
             Self::Shiny => vec![Some(LIGHT.into()), Some(SHARE.into())],
         }
     }
@@ -352,7 +319,7 @@ impl Stage {
 
     /// Whether it only draws what the picture already shows.
     fn is_after(self) -> bool {
-        self == Self::Moved || (self == Self::Shiny && !crate::sparse::is_on())
+        matches!(self, Self::Moved | Self::Shiny)
     }
 
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {

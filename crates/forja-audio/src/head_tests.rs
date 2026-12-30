@@ -3,10 +3,15 @@
 use std::sync::Arc;
 
 use kira::info::MockInfoBuilder;
+use kira::sound::SoundData;
+use kira::sound::static_sound::StaticSoundData;
 
 use super::*;
 
-fn start(samples: impl IntoIterator<Item = f32>, side: f32) -> (Box<dyn Sound>, Playing) {
+fn start(
+    samples: impl IntoIterator<Item = f32>,
+    side: f32,
+) -> (Box<dyn Sound>, CommandWriter<f32>) {
     let frames: Arc<[Frame]> = samples.into_iter().map(Frame::from_mono).collect();
     let data = StaticSoundData {
         sample_rate: SOUND_RATE,
@@ -14,7 +19,8 @@ fn start(samples: impl IntoIterator<Item = f32>, side: f32) -> (Box<dyn Sound>, 
         settings: Default::default(),
         slice: None,
     };
-    Placed { data, pan: side * WIDEST_PAN, for_headphones: true }.into_sound().unwrap()
+    let (head, moves) = Head::new(data.into_sound().unwrap().0, side * WIDEST_PAN);
+    (Box::new(head), moves)
 }
 
 fn hear(sound: &mut dyn Sound, count: usize) -> Vec<Frame> {
@@ -71,7 +77,7 @@ fn the_farther_ear_hears_later_and_only_high_tones_much_duller() {
 fn a_sound_that_changes_side_does_not_click() {
     let (mut sound, mut playing) = start(wave(200.0), 1.0);
     let mut heard = hear(&mut *sound, 1_280);
-    playing.move_to(-WIDEST_PAN, Tween::default());
+    playing.write(-WIDEST_PAN);
     heard.extend(hear(&mut *sound, 3_400));
     let steps = heard.windows(2).skip(200);
     let largest = steps.map(|two| (two[1].left - two[0].left).abs()).fold(0.0, f32::max);

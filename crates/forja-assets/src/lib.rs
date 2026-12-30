@@ -22,6 +22,7 @@ mod shapes;
 mod source;
 mod texture;
 mod tree;
+mod widen;
 
 pub use error::AssetError;
 pub use field::{Field, FieldCell};
