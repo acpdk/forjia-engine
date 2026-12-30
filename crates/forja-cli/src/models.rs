@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use forja_assets::{Model, Rig, in_parallel};
+use forja_assets::{HeldTextures, Model, Rig, SharedTextures, in_parallel};
 use forja_schema::{Diagnostic, Scene, limit};
 use serde_json::{Value, json};
 
@@ -24,8 +25,8 @@ const MAX_NAMED: usize = 20;
 #[derive(Default)]
 struct Total {
     bytes: usize,
+    held: HeldTextures,
     materials: usize,
-    textures: usize,
 }
 
 /// Reads every model of the scene at `path`.
@@ -37,13 +38,19 @@ pub(crate) fn load_models(path: &str, scene: &Scene) -> Result<BTreeMap<String, 
     let files: Vec<_> = scene.models.iter().collect();
     // One that no longer fits is read again below, where its mistake is told.
     let (bytes, bad) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let shared = Mutex::new((SharedTextures::default(), HeldTextures::default()));
     let read = in_parallel(&files, |(_, file)| {
         let is_over = bytes.load(Ordering::Relaxed) > MAX_SCENE_BYTES
             || bad.load(Ordering::Relaxed) >= MAX_BAD_MODELS;
         (!is_over).then(|| {
-            let model = Model::load(folder, file);
-            match &model {
-                Ok(model) => drop(bytes.fetch_add(model.graphics_bytes(), Ordering::Relaxed)),
+            let mut model = Model::load(folder, file);
+            match &mut model {
+                Ok(model) => {
+                    let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                    let (textures, held) = &mut *shared;
+                    textures.share(model);
+                    bytes.fetch_add(model.graphics_bytes(held), Ordering::Relaxed);
+                }
                 Err(_) => drop(bad.fetch_add(1, Ordering::Relaxed)),
             }
             model
@@ -149,15 +156,17 @@ impl Total {
     /// Counts a model and says which limit it goes above.
     fn add(&mut self, model: &Model) -> Option<String> {
         let animations = model.rig.as_ref().map_or(0, Rig::animation_bytes);
-        self.bytes = self.bytes.saturating_add(model.graphics_bytes()).saturating_add(animations);
+        self.bytes = self
+            .bytes
+            .saturating_add(model.graphics_bytes(&mut self.held))
+            .saturating_add(animations);
         self.materials = self.materials.saturating_add(model.meshes.len());
-        self.textures = self.textures.saturating_add(model.textures.len());
         if self.bytes > MAX_SCENE_BYTES {
             return Some(format!(
                 "up to this one, the models take more than {MAX_SCENE_BYTES} bytes once loaded"
             ));
         }
-        (self.materials.max(self.textures) > MAX_SCENE_PIECES).then(|| {
+        (self.materials.max(self.held.count()) > MAX_SCENE_PIECES).then(|| {
             format!(
                 "up to this one, the models have more than {MAX_SCENE_PIECES} materials or textures"
             )
@@ -188,6 +197,8 @@ pub(crate) fn describe_models(models: &BTreeMap<String, Model>) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use forja_assets::{Material, Mesh, Texture};
 
     use super::*;
@@ -200,7 +211,7 @@ mod tests {
             material: Material::default(),
             shifts: Vec::new(),
         };
-        let mut model = Model {
+        let model = Model {
             meshes: vec![mesh; 256],
             textures: Vec::new(),
             rig: None,
@@ -211,10 +222,16 @@ mod tests {
         assert!((0..4).all(|_| total.add(&model).is_none()));
         assert!(total.add(&model).unwrap().contains("1024 materials"));
 
-        let texture = Texture { width: 1, height: 1, rgba: vec![0; MAX_SCENE_BYTES / 4] };
-        (model.meshes, model.textures) = (Vec::new(), vec![texture]);
+        let texture = || Texture { width: 1, height: 1, rgba: vec![0; MAX_SCENE_BYTES / 4] };
+        let with = |texture| Model { meshes: Vec::new(), textures: vec![texture], ..model.clone() };
+        let models: Vec<_> = (0..4).map(|_| with(Arc::new(texture()))).collect();
         let mut total = Total::default();
-        assert!((0..3).all(|_| total.add(&model).is_none()));
-        assert!(total.add(&model).unwrap().contains("bytes"));
+        assert!(models[..3].iter().all(|it| total.add(it).is_none()));
+        assert!(total.add(&models[3]).unwrap().contains("bytes"));
+
+        // One texture in many models is there once.
+        let model = with(Arc::new(texture()));
+        let mut total = Total::default();
+        assert!((0..9).all(|_| total.add(&model).is_none()));
     }
 }

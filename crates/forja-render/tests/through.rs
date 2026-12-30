@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedCoat, Renderer};
-use forja_schema::{Camera, Coat, Look, MaterialCorners, Projection, Shape, Sun};
+use forja_schema::{Camera, Coat, Look, MaterialCorners, MaterialNumber, Projection, Shape, Sun};
 use glam::Vec3;
 
 const SIDE: u32 = 60;
@@ -131,7 +131,6 @@ fn a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on()
         contact_shade: true,
         bounced_light: true,
         many_lamps: true,
-        drawn: true,
         ..serde_json::from_str("{}").unwrap()
     };
     scene.look = Some(look);
@@ -142,6 +141,29 @@ fn a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on()
         .push_str("fn light(at: At, facing: f32, clear: f32) -> vec3f { return vec3f(clear); }\n");
     let red = light(&draw(bent, &scene), [30, 34]);
     assert!(red.x > red.y, "{red}");
+}
+
+#[test]
+fn a_material_may_say_how_much_it_reflects() {
+    let floor = pane([0.0, -0.5, 0.0], [2.0, 0.1, 4.0]);
+    let mut scene = frame(vec![floor]);
+    scene.items = vec![item([0.0, 0.5, -2.0], [2.0, 2.0, 0.1], [0.9, 0.0, 0.0])];
+    scene.camera.position = [0.0, 1.5, 4.0];
+    scene.camera.projection = Projection::Perspective { fov_degrees: 40.0 };
+    let seen = |share: f32| {
+        let body = format!(
+            "var out = plain;
+            out.color = vec3f(0);
+            out.roughness = 0.05;
+            out.reflectivity = {share:?};
+            return out;"
+        );
+        light(&draw(material(&body), &scene), [30, 34]).x
+    };
+    let [all, half, little, usual] = [1.0, 0.5, 0.01, 0.0].map(seen);
+    assert!(is_near(half, all / 2.0) && all > 0.4, "{all} {half}");
+    // So little is not looked for, and by itself it reflects a little more.
+    assert!(little < 0.02 && usual > little && usual < half, "{little} {usual}");
 }
 
 #[test]
@@ -169,4 +191,38 @@ fn a_film_goes_over_the_whole_picture_and_the_next_one_over_it() {
     assert!(right.distance(before) < 0.01, "{right} {before}");
     assert!(left.x < before.x * 0.5 && left.x > before.x * 0.1, "{left} {before}");
     assert!(sky.z > 0.5 && sky.x < 0.2, "{sky}");
+}
+
+#[test]
+fn the_water_of_the_examples_shows_its_ground_loses_light_and_moves() {
+    let mut water = material("");
+    water.source = include_str!("../../../examples/water/water.wgsl").to_string();
+    water.corners = Some(MaterialCorners { cells: 32, reach: 1.0, near_camera: true });
+    let scene = |waves: f32, clarity: f32, tick: u64| {
+        let mut water = pane([0.0, -0.5, 0.0], [4.0, 1.0, 4.0]);
+        water.item.color = [0.05, 0.22, 0.25];
+        let numbers = [("waves", waves), ("clarity", clarity), ("foam", 0.0)];
+        water.coat.numbers = numbers.map(|(name, it)| (name.to_string(), it.into())).into();
+        water.coat.numbers.insert("direction".to_string(), MaterialNumber::Two([1.0, 0.3]));
+        water.coat.numbers.insert("flow".to_string(), MaterialNumber::Two([0.0; 2]));
+        let mut scene = frame(vec![water]);
+        scene.items = vec![item([0.0, -1.5, 0.0], [4.0, 1.0, 4.0], [0.8; 3])];
+        scene.camera.position = [0.0, 5.0, 0.5];
+        (scene.tick, scene.tick_seconds) = (tick, 0.1);
+        scene
+    };
+    let draw = |scene: Frame| {
+        let numbers = scene.coats.iter().flat_map(|it| it.coat.numbers.clone()).collect();
+        draw(MaterialArt { numbers, ..water.clone() }, &scene)
+    };
+    let mut dry = scene(0.0, 1.0, 1);
+    dry.coats[0].item.position[1] = -50.0;
+    let ground = light(&draw(dry), [30, 30]);
+    let clear = light(&draw(scene(0.0, 1000.0, 1)), [30, 30]);
+    assert!(ground.distance(clear) < 0.1, "{ground} {clear}");
+    let deep = light(&draw(scene(0.0, 1.0, 1)), [30, 30]);
+    assert!(deep.x < 0.2 * ground.x && deep.x < 0.5 * deep.y, "{deep}");
+    let [now, later] = [1, 5].map(|tick| draw(scene(0.1, 1.0, tick)));
+    let still = draw(scene(0.0, 1.0, 5));
+    assert!(now != later && now != still);
 }

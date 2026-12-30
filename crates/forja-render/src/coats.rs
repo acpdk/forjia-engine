@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 use forja_assets::Texture;
 use forja_schema::{Coat, MaterialCorners, MaterialNumber, Shape};
@@ -8,6 +9,7 @@ use wgpu::util::DeviceExt;
 
 use crate::bends::Orders;
 use crate::budget::MAX_PICTURE_TRIANGLES;
+use crate::cloths::{self, Coated};
 use crate::coat_images::CoatImages;
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::{eye_of, to_bytes};
@@ -17,7 +19,7 @@ use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedCoat, PlacedGrid, RenderError, bends, grids};
+use crate::{Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, grids};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -61,6 +63,7 @@ const BEFORE: &str = concat!(
     include_str!("moved.wgsl"),
     include_str!("noise.wgsl"),
     include_str!("shape.wgsl"),
+    include_str!("sheen.wgsl"),
     include_str!("surface.wgsl"),
     include_str!("at.wgsl"),
     include_str!("coat.wgsl")
@@ -77,10 +80,21 @@ const BEFORE_OF_MODELS: &str = concat!(
     include_str!("moved.wgsl"),
     include_str!("noise.wgsl"),
     include_str!("place.wgsl"),
+    include_str!("sheen.wgsl"),
     include_str!("surface.wgsl"),
     include_str!("model.wgsl"),
     include_str!("at.wgsl"),
     include_str!("coat_model.wgsl")
+);
+/// The same for cloth.
+const BEFORE_OF_CLOTHS: &str = concat!(
+    include_str!("moved.wgsl"),
+    include_str!("noise.wgsl"),
+    include_str!("sheen.wgsl"),
+    include_str!("surface.wgsl"),
+    include_str!("at.wgsl"),
+    include_str!("sheet.wgsl"),
+    include_str!("coat_cloth.wgsl")
 );
 /// How a function that says how a surface takes light begins.
 const LIGHT_FUNCTION: &str = "fn light(";
@@ -118,6 +132,8 @@ pub(crate) struct Loaded {
     reads_grid: bool,
     /// For one that fills things.
     filling: Option<Filling>,
+    /// For cloth.
+    cloth: Option<BTreeMap<Stage, LatePipeline>>,
     /// To lay it over the whole picture.
     film: Option<LatePipeline>,
 }
@@ -171,7 +187,12 @@ impl MaterialArt {
         self.after(BEFORE_OF_MODELS, (2, BINDING_OF_MODELS))
     }
 
-    /// Whether models may have it.
+    /// The same for cloth.
+    fn shader_of_cloths(&self) -> String {
+        self.after(BEFORE_OF_CLOTHS, (1, 0))
+    }
+
+    /// Whether models and cloth may have it.
     pub(crate) fn goes_on_models(&self) -> bool {
         !self.sees_behind && !self.reads_grid && !self.fills
     }
@@ -230,7 +251,11 @@ impl MaterialArt {
             }
         }
         self.check_in(&self.shader())?;
-        if self.goes_on_models() { self.check_in(&self.shader_of_models()) } else { Ok(()) }
+        if self.goes_on_models() {
+            self.check_in(&self.shader_of_models())?;
+            self.check_in(&self.shader_of_cloths())?;
+        }
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -335,7 +360,12 @@ impl Coats {
             if let Some(film) = film.as_ref().filter(|_| is_film) {
                 LatePipeline::force(film);
             }
+            let cloth = material.goes_on_models().then(|| {
+                let is_used = art.coated_cloths.contains(name);
+                self.load_cloth(device, material, (has_holes, is_used))
+            });
             Loaded {
+                cloth,
                 film,
                 filling,
                 pipelines: pipelines.into(),
@@ -351,6 +381,38 @@ impl Coats {
             Some((name.clone(), load(name, material, images.get(name)?)))
         });
         self.loaded = loaded.collect();
+    }
+
+    /// What draws a cloth with `material`, ready before the game starts when it `is_used`.
+    fn load_cloth(
+        &self,
+        device: &wgpu::Device,
+        material: &MaterialArt,
+        (has_holes, is_used): (bool, bool),
+    ) -> BTreeMap<Stage, LatePipeline> {
+        // Without a cloth that has it, not even its shader is compiled.
+        let shader = Arc::new(OnceLock::new());
+        let source: Arc<str> = material.shader_of_cloths().into();
+        let pipelines = Stage::ALL.map(|stage| {
+            let (device, layout) = (device.clone(), self.pipeline_layout.clone());
+            let (shader, source) = (Arc::clone(&shader), Arc::clone(&source));
+            let pipeline = LatePipeline::new(Box::new(move || {
+                let compile =
+                    || Stage::compile_whole(&device, "material of the game", source.to_string());
+                cloths::create_pipeline(
+                    &device,
+                    &layout,
+                    shader.get_or_init(compile),
+                    stage,
+                    has_holes,
+                )
+            }));
+            if is_used && matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows) {
+                LatePipeline::force(&pipeline);
+            }
+            (stage, pipeline)
+        });
+        pipelines.into()
     }
 
     /// Refuses a picture that would keep the graphics card busy for too long.
@@ -477,6 +539,27 @@ impl Coats {
         frame.fills.extend::<Vec<_>>(fills);
         frame.coats = coats;
         Cow::Owned(frame)
+    }
+
+    /// What draws the cloth that is at `place` among those drawn. `None` without a material that can.
+    pub(crate) fn of_cloth(
+        &self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        frame: &Frame,
+        cloth: &PlacedCloth,
+        place: u32,
+    ) -> Option<Coated<'_>> {
+        let coat = cloth.coat.as_ref()?;
+        let loaded = self.loaded.get(&coat.name)?;
+        let pipelines = loaded.cloth.as_ref()?;
+        // What the sheet measures, with its folds.
+        let [width, height, depth] = cloth.item.size;
+        let item = Item { size: [width * cloth.cloth.fullness, height, depth], ..cloth.item };
+        let numbers = (&loaded.numbers, None);
+        let bytes = coat_bytes((coat, &item), numbers, (seconds_of(frame), NO_EYE));
+        let mark = if loaded.has_holes { mark_of(&bytes) } else { 0 };
+        let coats = create_coats(gpu.0, (place, 0.0), &bytes);
+        Some(Coated { pipelines, coats: self.bind(gpu, &coats, loaded, None), mark })
     }
 
     /// Lights and draws them.

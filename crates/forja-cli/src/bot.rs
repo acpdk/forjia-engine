@@ -400,7 +400,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("f.ttf"), crate::letters::letters()).unwrap();
         let entry = |name: &str| json!({"name": name, "text": "o"});
-        let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "entities": [],
+        let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "entities": [],
             "camera": {"position": [0, 1, 1], "target": [0, 0, 0],
                 "projection": {"kind": "orthographic", "height": 1}},
             "fonts": {"f": "f.ttf"}, "menus": {"start": {"font": "f", "size": 0.1,

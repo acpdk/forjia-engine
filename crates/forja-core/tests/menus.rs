@@ -61,7 +61,7 @@ impl Game for Pausing {
 
 fn scene() -> Scene {
     let entry = |name: &str| json!({"name": name, "text": name.to_uppercase()});
-    let text = json!({"format": 1, "seed": 7, "background": [0, 0, 0],
+    let text = json!({"format": 2, "seed": 7, "background": [0, 0, 0],
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "physics": {"space": "3d"}, "fonts": {"sans": "sans.ttf"},

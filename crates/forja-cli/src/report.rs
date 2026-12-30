@@ -164,7 +164,14 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             (points, soft.row, on)
         });
         if let Some(((points, row, on), cloth)) = soft.clone().zip(body.cloth.clone()) {
-            frame.cloths.push(PlacedCloth { cloth, item, points, row, on });
+            frame.cloths.push(PlacedCloth {
+                cloth,
+                coat: body.material.clone(),
+                item,
+                points,
+                row,
+                on,
+            });
             continue;
         }
         let has_hair = body.hair.is_some();

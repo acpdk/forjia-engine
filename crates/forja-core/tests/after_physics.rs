@@ -53,7 +53,7 @@ fn scene(space: &str) -> Scene {
             "position": [2 * i - 8, 1.0 + 0.37 * f64::from(i), 0],
             "physics": {"motion": "dynamic", "bounce": 0.6}})
     }));
-    let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "physics": {"space": space},
+    let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "physics": {"space": space},
         "camera": {"position": [0, 5, 9], "target": [0, 0, 0],
             "projection": {"kind": "orthographic", "height": 9}},
         "entities": entities});

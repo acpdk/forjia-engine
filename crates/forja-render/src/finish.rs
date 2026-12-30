@@ -155,8 +155,8 @@ impl Finish {
         let numbers = look.map_or([[0.0; 4]; 3], |look| {
             let [red, green, blue] = look.tint;
             let first = [1.0, look.exposure, look.glow, 1.0];
-            // Pixel art and drawings are made of the exact colours that somebody chose.
-            let usual = if keeps_pixels || look.drawn { Colors::Vivid } else { Colors::Natural };
+            // Pixel art is made of the exact colours that somebody chose.
+            let usual = if keeps_pixels { Colors::Vivid } else { Colors::Natural };
             let is_natural = f32::from(look.colors.unwrap_or(usual) == Colors::Natural);
             [
                 first,

@@ -17,6 +17,8 @@ pub struct Art {
     /// Models that will have a material, each with the name of the material, to be ready before
     /// they are seen.
     pub coated_models: BTreeSet<(String, String)>,
+    /// Materials that a cloth will have, to be ready before it is seen.
+    pub coated_cloths: BTreeSet<String>,
     /// Whether things may break into pieces, to be ready before the first one does.
     pub breaks: bool,
     /// The images of sprites and tiles.
@@ -93,7 +95,10 @@ impl Art {
         let meshes = models.clone().flat_map(|it| &it.meshes);
         let meshes = meshes.map(|mesh| size_of_val(&mesh.vertices[..]));
         let sheets = self.sheets.values().flat_map(|it| [Some(&it.image), it.relief.as_ref()]);
-        let images = models.flat_map(|it| &it.textures).chain(sheets.flatten());
+        // Models may share theirs.
+        let shared = models.flat_map(|it| &it.textures).map(|it| (Arc::as_ptr(it).addr(), &**it));
+        let shared: BTreeMap<_, _> = shared.collect();
+        let images = shared.into_values().chain(sheets.flatten());
         images.map(|it| it.rgba.len()).chain(meshes).fold(0, usize::saturating_add)
     }
 }
