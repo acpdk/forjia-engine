@@ -28,6 +28,7 @@ impl Painter {
             let Some(room) = rooms.get(index) else { continue };
             let index = u32::try_from(index).unwrap_or(0);
             self.draw_room(encoder, frame, things, (index, room, view_of(room)), &part);
+            self.has_shared.set(true);
             self.end_stage(encoder, "rooms");
         }
     }

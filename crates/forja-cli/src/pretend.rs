@@ -48,6 +48,10 @@ impl Easel for PretendedScreen {
         self.renderer.limit_resolution(most);
     }
 
+    fn had_shared_work(&self) -> bool {
+        self.renderer.had_shared_work()
+    }
+
     fn draw(&mut self, picture: &Picture) -> Result<bool, RenderError> {
         self.renderer.draw(&picture.frame, picture.size.0, picture.size.1)?;
         self.has_picture = true;

@@ -284,6 +284,11 @@ impl World {
         }
     }
 
+    /// Whether some light is not computed yet.
+    pub(crate) fn is_working(&self) -> bool {
+        self.state.borrow().work.is_some()
+    }
+
     pub(crate) fn forget(&self) {
         self.state.take();
     }

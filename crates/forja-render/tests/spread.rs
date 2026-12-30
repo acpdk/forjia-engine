@@ -43,7 +43,15 @@ fn frame(step: u16, spread: u32) -> Frame {
 
 fn play(spread: u32) -> Vec<Image> {
     let renderer = Renderer::new().unwrap();
-    (0..PICTURES).map(|step| renderer.render_next(&frame(step, spread), 96, 72).unwrap()).collect()
+    let draw = |step| {
+        let image = renderer.render_next(&frame(step, spread), 96, 72).unwrap();
+        // A slow computer asks this before it shares out more.
+        let had_work = renderer.had_shared_work();
+        assert!(had_work || step >= MOVING || spread > 1, "{step}");
+        assert!(!had_work || step + 1 < PICTURES, "it ends");
+        image
+    };
+    (0..PICTURES).map(draw).collect()
 }
 
 #[test]

@@ -133,6 +133,8 @@ pub(crate) struct Painter {
     palette: Option<Palette>,
     /// The light of the last picture before it had colours, only while `Some` waits for it.
     pub(crate) wanted_light: RefCell<Option<Option<wgpu::Texture>>>,
+    /// Whether the last picture had work that `Quality::spread` shares out.
+    pub(crate) has_shared: Cell<bool>,
     /// Only while a picture is measured.
     pub(crate) stages: RefCell<Option<Stages>>,
 }
@@ -318,6 +320,7 @@ impl Painter {
             most_resolution: 1.0,
             palette: None,
             wanted_light: RefCell::default(),
+            has_shared: Cell::new(false),
             stages: RefCell::default(),
         })
     }
@@ -499,6 +502,7 @@ impl Painter {
         picture: &wgpu::Texture,
         is_alone: bool,
     ) {
+        self.has_shared.set(false);
         let frame = &*self.coats.apart(frame);
         let resolution = self.resolution(frame).map_or(1.0, |it| it.min(self.most_resolution));
         let (width, height) = (
@@ -697,13 +701,15 @@ impl Painter {
         let shapes = shapes.map(|item| Thing::of_shape(&item));
         let things = shapes.chain(self.models.things(frame)).collect();
         let things = (things, self.models.fields(&self.device));
-        Some(world.light(
+        let around = world.light(
             (&self.device, &self.queue),
             encoder,
             &self.views,
             (frame, is_alone, spread),
             things,
-        ))
+        );
+        self.has_shared.set(self.has_shared.get() || world.is_working());
+        Some(around)
     }
 
     /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
@@ -1165,7 +1171,9 @@ impl Painter {
         let are_all = maps.len() == shadows::MAPS;
         let kept = Maps { all: &self.sun_maps, still: &self.still_sun_maps };
         let kept = (kept, self.views.shadows(&self.device), side);
-        self.draw_maps(encoder, things, kept, (maps, of_maps, are_all));
+        // The finest map never waits.
+        let has_far = self.draw_maps(encoder, things, kept, (maps, of_maps, are_all));
+        self.has_shared.set(self.has_shared.get() || has_far);
     }
 
     /// Draws what each lamp sees to its six sides, all in one texture.
@@ -1186,19 +1194,21 @@ impl Painter {
     }
 
     /// Draws in `target` the maps that show something else than what `kept` has, each with its view. They
-    /// may be all that the texture has, or only some.
+    /// may be all that the texture has, or only some. Returns whether one was not in the first corner.
     fn draw_maps(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
         (kept, target, side): (Maps<'_>, &wgpu::TextureView, u32),
         (maps, views, are_all): (Vec<Map>, Vec<&wgpu::BindGroup>, bool),
-    ) {
+    ) -> bool {
         let mark = |map: &Map| things.mark(map.matrix);
         let (are_new, are_all) = kept.all.changed(side, &maps, are_all, mark);
         let changed = maps.into_iter().zip(views).zip(are_new).filter(|(_, is_new)| *is_new);
-        let changed = changed.map(|(it, _)| it).collect();
+        let changed: Vec<_> = changed.map(|(it, _)| it).collect();
+        let is_after_first = changed.iter().any(|(map, _): &(Map, _)| map.corner != (0, 0));
         self.draw_changed(encoder, things, (target, kept.still, are_all), changed);
+        is_after_first
     }
 
     /// Draws the maps of the lamps whose turn it is, when they are many, if they show something else.

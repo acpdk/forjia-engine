@@ -73,6 +73,11 @@ impl Renderer {
         self.painter.resolution_that_may_change(frame)
     }
 
+    /// Whether the last picture had work that [`Quality::spread`](crate::Quality::spread) shares out.
+    pub fn had_shared_work(&self) -> bool {
+        self.painter.has_shared.get()
+    }
+
     /// The same as [`WindowRenderer::limit_resolution`].
     ///
     /// [`WindowRenderer::limit_resolution`]: crate::WindowRenderer::limit_resolution

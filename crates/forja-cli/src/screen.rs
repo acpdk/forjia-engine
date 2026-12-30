@@ -23,6 +23,8 @@ pub(crate) trait Easel: Send + 'static {
     /// The share of the width and height at which `frame` asks to be drawn, if it may change.
     fn resolution(&self, frame: &Frame) -> Option<f32>;
     fn limit_resolution(&mut self, most: f32);
+    /// Whether the last picture had work that can be shared out.
+    fn had_shared_work(&self) -> bool;
     /// Draws `picture` and waits for it. False if it cannot be shown now.
     fn draw(&mut self, picture: &Picture) -> Result<bool, RenderError>;
     /// Gives the last picture to the screen.
@@ -46,6 +48,10 @@ impl Easel for WindowRenderer {
 
     fn limit_resolution(&mut self, most: f32) {
         self.limit_resolution(most);
+    }
+
+    fn had_shared_work(&self) -> bool {
+        self.had_shared_work()
     }
 
     fn draw(&mut self, picture: &Picture) -> Result<bool, RenderError> {
@@ -144,7 +150,8 @@ impl Screen {
                 let at = clock.now();
                 pace.drawn(ended, at);
                 if is_drawn {
-                    regulator.note(ended.saturating_sub(begun), picture.rate, most);
+                    let had_work = easel.had_shared_work();
+                    regulator.note((ended.saturating_sub(begun), had_work), picture.rate, most);
                     let (tick, input_at) = (picture.frame.tick, picture.input_at);
                     times.note(&Shown {
                         tick,

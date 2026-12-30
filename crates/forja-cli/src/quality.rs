@@ -76,6 +76,8 @@ pub(crate) struct Regulator {
     resolution: Resolution,
     /// As [`forja_render::Quality::spread`]. It is hardly seen, so it changes before the resolution.
     spread: u32,
+    /// Pictures since one had work to share out.
+    without_work: u32,
     /// The most pictures in a second that the computer could draw.
     limit: u32,
     /// Pictures of this window, and those with no time for a faster rate.
@@ -92,6 +94,7 @@ impl Regulator {
             mode,
             resolution: Resolution::default(),
             spread: 1,
+            without_work: u32::MAX,
             limit: u32::MAX,
             seen: 0,
             long: 0,
@@ -122,9 +125,17 @@ impl Regulator {
         Rate { wanted: asked.wanted.min(self.limit), ..asked }
     }
 
-    /// Notes that a picture took `time` to draw, when `asked` would be the best rate, in a scene that asks
-    /// for `most`, or whose resolution cannot change.
-    pub(crate) fn note(&mut self, time: Duration, asked: Rate, most: Option<f32>) {
+    /// Notes that a picture took `time` to draw and if it had work to share out, when `asked` would be the
+    /// best rate, in a scene that asks for `most`, or whose resolution cannot change.
+    pub(crate) fn note(
+        &mut self,
+        (time, had_work): (Duration, bool),
+        asked: Rate,
+        most: Option<f32>,
+    ) {
+        self.without_work = if had_work { 0 } else { self.without_work.saturating_add(1) };
+        // Once shared out, not every picture has some.
+        let has_work = self.without_work < MOST_SPREAD;
         let rate = self.rate(asked);
         let slower = self.slower(rate);
         let most_share = most.unwrap_or(1.0);
@@ -138,7 +149,7 @@ impl Regulator {
             Some(_) => self.mode.spread_enough(rate.wanted),
             None => MOST_SPREAD,
         };
-        let can_spread = most.is_some() && self.spread < most_spread;
+        let can_spread = most.is_some() && has_work && self.spread < most_spread;
         // Pixels wait until sharing out more is not enough.
         let least = if can_spread { self.share(most_share) } else { least };
         let is_stuck = self.resolution.note(time, rate.budget(), (least, most_share));
@@ -148,13 +159,15 @@ impl Regulator {
         }
         if let Some(slower) = slower.filter(|_| is_stuck) {
             self.patience = self.patience.saturating_mul(2).min(LONGEST_PATIENCE);
-            return self.change(slower, self.share(most_share));
+            return self.change((slower, slower), self.share(most_share));
         }
         let share = self.share(most_share);
         let faster = self.faster(asked, rate);
-        let faster = faster.filter(|(_, it)| self.spread <= self.mode.spread_enough(it.wanted));
+        let faster =
+            faster.filter(|(_, it)| !has_work || self.spread <= self.mode.spread_enough(it.wanted));
         let Some((limit, faster)) = faster else {
-            let has_room = share >= most_share && time <= rate.budget().mul_f64(ROOM);
+            // Without the work nobody knows how long it would take.
+            let has_room = has_work && share >= most_share && time <= rate.budget().mul_f64(ROOM);
             if self.spread > 1 && self.is_calm(!has_room) {
                 self.change_spread(self.spread / 2);
             }
@@ -166,7 +179,7 @@ impl Regulator {
         let side = if most.is_some() { f64::from((worth / share).min(1.0)) } else { 1.0 };
         let is_long = !is_sharp || time.mul_f64(side * side) > faster.budget().mul_f64(WANTED);
         if self.is_calm(is_long) {
-            self.change(limit, share.min(worth));
+            self.change((limit, faster.wanted), share.min(worth));
         }
     }
 
@@ -188,8 +201,9 @@ impl Regulator {
         (self.seen, self.long, self.calm) = (0, 0, 0);
     }
 
-    fn change(&mut self, limit: u32, share: f32) {
+    fn change(&mut self, (limit, wanted): (u32, u32), share: f32) {
         self.limit = limit;
+        self.spread = self.spread.min(self.mode.spread_enough(wanted));
         self.resolution.start_rate(share);
         (self.seen, self.long, self.calm) = (0, 0, 0);
     }
@@ -245,7 +259,7 @@ mod tests {
                 let milliseconds = (fixed + kept + pixels * f64::from(share * share)) * noise;
                 let time = Duration::from_secs_f64(milliseconds / 1000.0);
                 late += u32::from(time > self.it.rate(self.asked).budget());
-                self.it.note(time, self.asked, self.most);
+                self.it.note((time, self.kept > 0.0), self.asked, self.most);
             }
             let step = self.it.rate(self.asked).budget().as_secs_f64();
             ((1.0 / step).round() as u32, self.share(), late)
@@ -286,6 +300,16 @@ mod tests {
             assert_eq!(play.draw(3_000, 2.0, 5.0), (60, 1.0, 0));
             assert_eq!(play.it.spread(), 1, "{mode:?} does it all again when there is time");
         }
+    }
+
+    #[test]
+    fn a_picture_without_work_to_share_out_gives_up_pixels_at_once() {
+        let mut play = Play::new(QualityMode::Performance, 60, 60.0);
+        // The first 30 pictures wait for the driver.
+        play.draw(30, 2.0, 20.0);
+        let (rate, share, late) = play.draw(600, 2.0, 20.0);
+        assert!(rate == 60 && share < 1.0 && late <= 4, "{rate} {share} {late}");
+        assert_eq!(play.it.spread(), 1);
     }
 
     #[test]
