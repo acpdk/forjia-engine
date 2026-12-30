@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "seed": 1,
   "background": [0.05, 0.08, 0.2],
   "camera": {"position": [0, 0, 10], "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 9}},

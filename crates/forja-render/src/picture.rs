@@ -615,7 +615,7 @@ mod tests {
         let projection = Projection::Perspective { fov_degrees: 60.0 };
         let camera = Camera { position: [0.0, 1.0, 5.0], target: [0.0; 3], projection };
         let mut frame = Frame::new(camera, [0.5; 3]);
-        frame.look = Some(Look { contact_shade: true, drawn: true, ..Look::default() });
+        frame.look = Some(Look { contact_shade: true, mirrors: true, ..Look::default() });
         let before = renderer.render(&frame, 64, 64).unwrap();
         let times = renderer.draw_in_stages(&frame, 64, 64).unwrap();
         let can_say = renderer.painter.device.features().contains(crate::stages::FEATURES);
@@ -624,7 +624,7 @@ mod tests {
         let expected = [
             "contact shade",
             "things",
-            "drawn lines",
+            "mirrors",
             "smoke, particles and labels",
             "finish",
             "texts",
@@ -639,7 +639,7 @@ mod tests {
         let projection = Projection::Orthographic { height: 4.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let plain = Frame::new(camera, [0.5; 3]);
-        let look = forja_schema::Look { contact_shade: true, drawn: true, ..Default::default() };
+        let look = forja_schema::Look { contact_shade: true, mirrors: true, ..Default::default() };
         let asks = Frame { look: Some(look.clone()), ..plain.clone() };
         let draw = |looks: Vec<forja_schema::Look>, frame: &Frame| {
             let mut renderer = Renderer::new().unwrap();
@@ -647,7 +647,7 @@ mod tests {
             renderer.load(&Art { looks, ..Art::default() }).unwrap();
             let image = renderer.render(frame, 64, 64).unwrap();
             let painter = &renderer.painter;
-            (image, [painter.contact.get().is_some(), painter.ink.get().is_some()])
+            (image, [painter.contact.get().is_some(), painter.mirrors.get().is_some()])
         };
         let (image, are_ready) = draw(Vec::new(), &plain);
         assert_eq!(are_ready, [false, false]);

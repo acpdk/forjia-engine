@@ -136,7 +136,7 @@ mod tests {
             "projection": {"kind": "orthographic", "height": 1}});
         let door = json!({"id": "door", "position": [0, 0, 0], "size": [1, 1, 1],
             "color": [1, 1, 1], "values": values});
-        let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "camera": camera,
+        let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "camera": camera,
             "entities": [door]});
         parse_scene(&scene.to_string())
     }

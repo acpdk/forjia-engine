@@ -91,7 +91,7 @@ fn scene(physics: bool) -> Scene {
     let floor = thing("floor", 0.0, "fixed");
     let lake = json!({"id": "lake", "position": [9, 0, 0], "size": [5, 1, 5], "color": [0, 1, 1],
         "water": {}});
-    let scene = json!({"format": 1, "seed": 7, "physics": {"space": "3d"}, "background": [0, 0, 0],
+    let scene = json!({"format": 2, "seed": 7, "physics": {"space": "3d"}, "background": [0, 0, 0],
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "models": {"hero": "hero.glb"}, "fonts": {"sans": "sans.ttf"},
@@ -247,7 +247,7 @@ fn a_damaged_save_is_refused_with_its_place_and_never_panics() {
     let (save, _) = saved(&game, &scene, 45);
     let resume = |text: &str| Simulation::resume(&game, &scene, text).map(|_| ());
     for (from, to, code, path) in [
-        ("\"format\":1", "\"format\":2", "unknown_format", "format"),
+        ("\"format\":2", "\"format\":1", "unknown_format", "format"),
         ("\"tick\":45", "\"tick\":-1", "bad_shape", "world.tick"),
         ("\"tick\":45", "\"tick\":18446744073709551615", "too_many_ticks", "world.tick"),
         ("\"place\":[", "\"place\":[9", "bad_shape", "world.smokes"),
@@ -328,13 +328,15 @@ fn cloth_and_hair_go_on_as_they_were_and_damaged_ones_hang_again() {
         entity.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         entity
     };
-    let scene = json!({"format": 1, "seed": 7, "background": [0, 0, 0],
+    let lock =
+        json!({"root": [0, 1, 0], "points": [[0, 0.2, 0], [0.1, 0.2, 0]], "pinned_fraction": 0.5});
+    let scene = json!({"format": 2, "seed": 7, "background": [0, 0, 0],
         "wind": {"direction": [1, 0, 0], "speed": 6},
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "entities": [entity("hero", json!({})),
             entity("cape", json!({"cloth": {}, "worn": {"by": "hero"}})),
-            entity("wig", json!({"hair": {"length": 0.3}, "worn": {"by": "hero"}}))]});
+            entity("wig", json!({"hair": {"length": 0.3, "guides": [lock]}, "worn": {"by": "hero"}}))]});
     let scene = parse_scene(&scene.to_string()).unwrap();
     let game = OneRule(|world| world.bodies.get_mut("hero").unwrap().position.x += 0.02);
     let (save, _) = saved(&game, &scene, 20);
@@ -364,7 +366,7 @@ fn mine() -> Scene {
     };
     let level = json!({"id": "level", "position": [0, 0, 0], "size": [8, 6, 1],
         "color": [1, 1, 1], "map": "m", "physics": {"motion": "fixed"}});
-    let scene = json!({"format": 1, "seed": 7, "physics": {"space": "2d"}, "background": [0, 0, 0],
+    let scene = json!({"format": 2, "seed": 7, "physics": {"space": "2d"}, "background": [0, 0, 0],
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "orthographic", "height": 9}},
         "sheets": {"s": {"image": "a.png", "cell": [8, 8], "animations": {"a": {"cells": [0]}}}},

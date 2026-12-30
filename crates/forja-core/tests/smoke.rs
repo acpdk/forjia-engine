@@ -51,7 +51,7 @@ fn rooms(door: Option<&str>) -> Scene {
                "color": [1, 1, 1], "smoke": {"volume": 125, "life": 20}}),
     ];
     entities.extend(door.map(|motion| wall("door", [0.0, 1.1, 0.0], [0.1, 2.2, 1.2], motion)));
-    let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0],
+    let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0],
         "camera": {"position": [0, 1, 9], "target": [0, 1, 0],
                    "projection": {"kind": "perspective", "fov_degrees": 60}},
         "physics": {"space": "3d"}, "entities": entities});

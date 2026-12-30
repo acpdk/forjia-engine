@@ -31,12 +31,14 @@ struct Surface {
     glow: vec3f,
     // How much of the light from all sides arrives, from 0 to 1.
     open: f32,
-    // Whether light goes through it.
+    // Whether it is see-through, as the glass of a lantern.
     is_thin: bool,
+    // The light that its short hairs send where they are seen from their side, as those of velvet.
+    sheen: vec3f,
+    // The share of the light behind it that comes through it, as in a curtain or a leaf.
+    transmission: f32,
     // Whether its colour is shown as it is, without light.
     is_unlit: bool,
-    // How bright its edge is when the scene looks drawn.
-    edge: f32,
 }
 
 // How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
@@ -44,14 +46,6 @@ fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
     let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
     let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
     return reflection * (-1.04 * a + r.z) + (1.04 * a + r.w) * grazed(reflection);
-}
-
-// The bright edge of a figure in a drawing, which tells it from what is behind: the light from above
-// where the surface turns away from the eye, as in Team Fortress 2.
-fn edge_light(place: vec3f, normal: vec3f, eye: vec3f) -> vec3f {
-    let turned = 1 - saturate(dot(normal, eye));
-    let edge = smoothstep(0.55, 0.75, turned) * saturate(normal.y * 0.5 + 0.5);
-    return light_around(place, vec3f(0, 1, 0)) * edge * 0.6;
 }
 
 fn toward_eye(place: vec3f) -> vec3f {
@@ -100,9 +94,16 @@ fn seen(in: Corner, is_front: bool) -> Seen {
         let mirrored = mix(near.rgb + far * (1 - near.a), found.rgb, found.a);
         ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
     }
-    var lit = ambient + direct * sun_on(in.world, normal);
-    let is_thin = surface.is_thin;
-    let through = matt * GOES_THROUGH;
+    let is_thin = surface.is_thin || surface.transmission > 0;
+    let through = select(surface.color * surface.transmission, matt * GOES_THROUGH, surface.is_thin);
+    let is_fuzzy = any(surface.sheen > vec3f(0));
+    // Rounded, a dot of two directions may pass 1, and `pow` gives no number for less than 0.
+    let fuzz = surface.sheen * pow(1 - clamp(dot(normal, eye), 0, 1), 4);
+    if is_fuzzy { ambient += light_around(in.world, normal) * fuzz * open; }
+    if surface.transmission > 0 { ambient += light_around(in.world, -normal) * through * 0.5 * open; }
+    var of_sun = direct;
+    if is_fuzzy { of_sun += surface.sheen * sheen(normal, eye, light); }
+    var lit = ambient + of_sun * sun_on(in.world, normal);
     if is_thin { lit += through * sun_on(in.world, -normal); }
     let of_lamps = LitSide(
         normal, eye, matt, select(vec3f(0), through, is_thin), reflection, roughness);
@@ -110,14 +111,13 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     if are_many() { lit += many_lamps_on(of_lamps, in.world, in.clip); } else { left = lamps_near(in.clip); }
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let ray = lamp_at(index, in.world, normal);
-        let sent = matt
-            + highlight(normal, eye, ray.toward, roughness, reflection);
+        var sent = matt + highlight(normal, eye, ray.toward, roughness, reflection);
+        if is_fuzzy { sent += surface.sheen * sheen(normal, eye, ray.toward); }
         lit += sent * ray.light;
         if is_thin { lit += through * lamp_at(index, in.world, -normal).light; }
     }
-    if view.style.x * surface.edge > 0 { lit += edge_light(in.world, normal, eye); }
     let whole = lit + surface.glow;
-    return seen_in_room(vec4f(through_fog(whole, in.world), alpha), (matt + shine) * open, in.world);
+    return seen_in_room(vec4f(through_fog(whole, in.world), alpha), (matt + shine + fuzz) * open, in.world);
 }
 
 @fragment

@@ -120,8 +120,7 @@ fn plain_surface(in: Corner, is_front: bool) -> Surface {
     let lean = select(-material.relief, material.relief, is_front);
     let bumped = add_relief(
         surface_normal, relief * vec3f(lean, lean, 1), in.world, in.uv);
-    // In a drawing the relief would break the steps of the light into noise.
-    let normal = select(surface_normal, bumped, material.relief != 0 && view.style.x == 0);
+    let normal = select(surface_normal, bumped, material.relief != 0);
     var out: Surface;
     out.color = base.rgb;
     out.opacity = base.a;
@@ -134,6 +133,5 @@ fn plain_surface(in: Corner, is_front: bool) -> Surface {
     out.cutoff = material.alpha_cutoff;
     out.is_thin = material.is_see_through > 0;
     out.is_unlit = material.is_unlit > 0;
-    out.edge = f32(in.kind.x);
     return out;
 }

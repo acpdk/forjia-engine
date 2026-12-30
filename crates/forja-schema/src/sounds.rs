@@ -201,7 +201,7 @@ impl Sounds {
     /// Every rule the types cannot express that these sounds break.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
-        check_format(self.format, &mut found);
+        check_format(self.format, crate::FORMAT_VERSION, &mut found);
         for (path, count, limit) in [
             ("events", self.events.len(), MAX_CUES),
             ("loops", self.loops.len(), MAX_CUES),

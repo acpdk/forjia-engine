@@ -1,7 +1,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
-use forja_schema::{Cover, HAIR_LOCKS};
+use forja_schema::{Hair, HairGuide, even_directions};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -29,6 +29,8 @@ const TURN_PIECES: f32 = 7.0;
 /// Turns in each metre of the loosest and the tightest curls, and metres from one side to the other.
 const TURNS: [f32; 2] = [6.0, 45.0];
 const CURLS: [f32; 2] = [0.024, 0.011];
+/// Most places tried to find where the hairs of a small part of a ball grow.
+const MOST_TRIED: f32 = 1_000_000.0;
 /// Locks that a hair follows.
 const FOLLOWED: usize = 3;
 const BYTES_PER_HAIR: u64 = 32;
@@ -39,15 +41,17 @@ pub(crate) struct Hairs {
     of_hair: wgpu::BindGroupLayout,
     /// Made when a scene first has hair.
     pipelines: OnceCell<BTreeMap<Stage, LatePipeline>>,
-    /// Where the hairs grow and what they follow, by whether it is on a head and how many there are.
+    /// Where the hairs grow and what they follow, by the `mark_of_roots` and how many there are.
     /// Any number of the first ones are spread evenly.
-    roots: RefCell<BTreeMap<(bool, u32), Roots>>,
+    roots: RefCell<BTreeMap<(u64, u32), Roots>>,
 }
 
 #[derive(Clone)]
 struct Roots {
     buffer: wgpu::Buffer,
     count: u32,
+    /// The part of the ball where they grow.
+    share: f32,
 }
 
 /// The hair of one picture, ready to draw.
@@ -121,9 +125,9 @@ impl Hairs {
         let mut used = BTreeMap::new();
         for hair in hairs {
             let Some(points) = points_of(hair, &carry(hair)) else { continue };
-            let key = (hair.hair.cover == Cover::Head, hair.hair.strands);
+            let key = (mark_of_roots(&hair.hair), hair.hair.strands);
             let roots = self.roots.borrow().get(&key).cloned();
-            let roots = roots.unwrap_or_else(|| Roots::new(device, hair.hair.cover, key.1));
+            let roots = roots.unwrap_or_else(|| Roots::new(device, &hair.hair));
             used.insert(key, roots.clone());
 
             let ball = Ball::of(&points);
@@ -139,7 +143,7 @@ impl Hairs {
                 })
             });
 
-            let width = width_of(hair, roots.count);
+            let width = width_of(hair, &roots);
             let narrowest = if is_joined { NARROWEST_JOINED } else { NARROWEST };
             let narrowest = narrowest / sight.pixels_of_metre(ball);
             let count = share_of(roots.count, width / narrowest);
@@ -283,12 +287,13 @@ fn create_pipeline(
 }
 
 impl Roots {
-    fn new(device: &wgpu::Device, cover: Cover, count: u32) -> Self {
-        let locks: Vec<Vec3> = cover.roots(HAIR_LOCKS).into_iter().map(Vec3::from).collect();
-        let mut roots: Vec<(u64, [f32; 3])> = (0..).map(mix).zip(cover.roots(count)).collect();
+    fn new(device: &wgpu::Device, hair: &Hair) -> Self {
+        let locks: Vec<Vec3> = hair.roots().into_iter().map(Vec3::from).collect();
+        let (places, share) = places_of(hair, &locks);
+        let mut roots: Vec<(u64, [f32; 3])> = (0..).map(mix).zip(places).collect();
         roots.sort_unstable_by_key(|(order, _)| *order);
         let bytes = roots.iter().flat_map(|(order, root)| {
-            let near = nearest(&locks, (*root).into(), cover);
+            let near = nearest(&locks, (*root).into(), hair);
             // Another part of the same number, which has nothing to do with the order.
             let chance = (order & 0xffff) as f32 / 65_536.0;
             let numbers = near.map(|(_, weight)| weight);
@@ -303,18 +308,52 @@ impl Roots {
             contents: &contents,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Self { buffer, count: u32::try_from(roots.len()).unwrap_or(u32::MAX) }
+        Self { buffer, count: u32::try_from(roots.len()).unwrap_or(u32::MAX), share }
     }
 }
 
-/// The locks nearest to `root`, and how much a hair that grows there follows each one. On a head
-/// they fall to both sides of a line in the middle, and no hair follows some of each side.
-fn nearest(locks: &[Vec3], root: Vec3, cover: Cover) -> [(u8, f32); FOLLOWED] {
+/// Changes with whatever says where the hairs grow and which locks they follow.
+fn mark_of_roots(hair: &Hair) -> u64 {
+    let own = |it: &HairGuide| (it.root.map(f32::to_bits), it.radius.to_bits(), it.group);
+    let own: Vec<_> = hair.guides.iter().map(own).collect();
+    mark_of(own)
+}
+
+/// Where the hairs of `hair` grow, and the share of the ball that they cover.
+fn places_of(hair: &Hair, locks: &[Vec3]) -> (Vec<[f32; 3]>, f32) {
+    /// Enough to know that share.
+    const TRIED: u32 = 4_000;
+    if hair.guides.is_empty() {
+        return (even_directions(hair.strands), 1.0);
+    }
+    let of = |count: u32| {
+        let is_near = |root: &[f32; 3]| {
+            let mut near = locks.iter().zip(&hair.guides);
+            near.any(|(at, lock)| {
+                at.distance_squared(Vec3::from(*root)) < lock.radius * lock.radius
+            })
+        };
+        even_directions(count).into_iter().filter(is_near).collect::<Vec<_>>()
+    };
+    let share = (of(TRIED).len() as f32 / TRIED as f32).max(0.001);
+    // A small part of a ball would need too many tries for all of them.
+    let tried = (hair.strands as f32 / share).min(MOST_TRIED);
+    (of(tried as u32), share)
+}
+
+/// The locks nearest to `root`, all of one group, and how much a hair that grows there follows each one.
+fn nearest(locks: &[Vec3], root: Vec3, hair: &Hair) -> [(u8, f32); FOLLOWED] {
     let mut near = [(0, f32::INFINITY); FOLLOWED];
+    let closest = locks
+        .iter()
+        .zip(&hair.guides)
+        .min_by(|(a, _), (b, _)| a.distance_squared(root).total_cmp(&b.distance_squared(root)));
+    let group = closest.map(|(_, lock)| lock.group);
     for (index, lock) in (0..=u8::MAX).zip(locks) {
-        let is_across = cover == Cover::Head && lock.x * root.x < 0.0;
-        let away = lock.distance_squared(root) + if is_across { 4.0 } else { 0.0 };
-        let found = (index, away);
+        if group.is_some() && hair.guides.get(usize::from(index)).map(|it| it.group) != group {
+            continue;
+        }
+        let found = (index, lock.distance_squared(root));
         let place = near.iter().position(|(_, away)| found.1 < *away);
         if let Some(later) = place.and_then(|place| near.get_mut(place..)) {
             later.rotate_right(1);
@@ -331,7 +370,7 @@ fn nearest(locks: &[Vec3], root: Vec3, cover: Cover) -> [(u8, f32); FOLLOWED] {
 /// The points of the locks once `carry` moves them, and then the ball where they grow: its middle
 /// and its three radii. Nothing if they are not as many as the hairs follow.
 fn points_of(hair: &PlacedHair, carry: &Mat4) -> Option<Vec<Vec3>> {
-    let locks = hair.hair.cover.roots(HAIR_LOCKS).len();
+    let locks = hair.hair.roots().len();
     if hair.row < 2 || hair.points.len() != locks.saturating_mul(hair.row) {
         return None;
     }
@@ -344,15 +383,13 @@ fn points_of(hair: &PlacedHair, carry: &Mat4) -> Option<Vec<Vec3>> {
 }
 
 /// Metres that each hair of `count` measures across for all of them to cover what is under them.
-fn width_of(hair: &PlacedHair, count: u32) -> f32 {
+fn width_of(hair: &PlacedHair, roots: &Roots) -> f32 {
     let [width, height, depth] = hair.item.size;
     let ball = std::f32::consts::PI * (width * height + height * depth + depth * width) / 3.0;
-    let (ball, around) = match hair.hair.cover {
-        Cover::Head => (ball / 2.0, AROUND.min(width.max(depth) * 3.0)),
-        Cover::All => (ball, 0.0),
-    };
+    // What does not grow everywhere hangs around the rest.
+    let around = if roots.share < 1.0 { AROUND.min(width.max(depth) * 3.0) } else { 0.0 };
     let length = hair.hair.length;
-    LAYERS * (ball + around * length) / (count.max(1) as f32 * length)
+    LAYERS * (ball * roots.share + around * length) / (roots.count.max(1) as f32 * length)
 }
 
 /// This share of `count`, but not almost nothing.
@@ -374,15 +411,36 @@ mod tests {
 
     #[test]
     fn a_hair_follows_most_the_nearest_lock() {
-        let locks: Vec<Vec3> = Cover::All.roots(HAIR_LOCKS).into_iter().map(Vec3::from).collect();
-        let near = nearest(&locks, locks[40], Cover::All);
+        let fur: Hair = serde_json::from_str(r#"{"length": 0.1}"#).unwrap();
+        let locks: Vec<Vec3> = fur.roots().into_iter().map(Vec3::from).collect();
+        let near = nearest(&locks, locks[40], &fur);
         assert_eq!(near[0].0, 40);
         assert!(near[0].1 > 0.99);
         let root = Vec3::new(0.6, 0.0, 0.8);
-        let near = nearest(&locks, root, Cover::All);
+        let near = nearest(&locks, root, &fur);
         let away = near.map(|(lock, _)| locks[lock as usize].distance(root));
         assert!(away[0] <= away[1] && away[1] <= away[2], "{away:?}");
         assert!(locks.iter().filter(|it| it.distance(root) < away[2]).count() == 2);
         assert!((near.iter().map(|it| it.1).sum::<f32>() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn hairs_grow_around_the_locks_of_the_game_and_follow_those_of_one_group() {
+        let hair = r#"{"length": 0.1, "strands": 1000, "guides": [
+            {"root": [0, 2, 0], "points": [[0, 1, 0]], "radius": 0.4},
+            {"root": [0.2, 1, 0], "points": [[0, 1, 0]], "radius": 0.4, "group": 1},
+            {"root": [0.3, 1, 0], "points": [[0, 1, 0]], "radius": 0.4, "group": 1}]}"#;
+        let hair: Hair = serde_json::from_str(hair).unwrap();
+        let locks: Vec<Vec3> = hair.roots().into_iter().map(Vec3::from).collect();
+        let (places, share) = places_of(&hair, &locks);
+        assert!((900..1100).contains(&places.len()), "{}", places.len());
+        assert!((0.03..0.1).contains(&share), "{share}");
+        assert!(places.iter().all(|it| locks.iter().any(|at| at.distance((*it).into()) < 0.4)));
+        let followed = |x: f32| {
+            let near = nearest(&locks, Vec3::new(x, 1.0, 0.0).normalize(), &hair);
+            near.into_iter().filter(|(_, weight)| *weight > 0.0).map(|it| it.0).collect::<Vec<_>>()
+        };
+        assert_eq!(followed(0.05), [0]);
+        assert_eq!(followed(0.15), [1, 2]);
     }
 }

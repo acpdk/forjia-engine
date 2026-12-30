@@ -261,7 +261,7 @@ mod tests {
         extra: Value,
         rule: fn(&mut World<()>),
     ) -> Vec<(Kind, String, u64)> {
-        let mut scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "camera":
+        let mut scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "camera":
             {"position": [0, 5, 20], "target": [0, 0, 0],
              "projection": {"kind": "orthographic", "height": 10}},
             "physics": {"space": "3d"}, "entities": entities});

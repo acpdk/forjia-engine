@@ -177,7 +177,7 @@ pub struct Body {
     /// `fullness` hangs it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloth: Option<Cloth>,
-    /// Hair that grows from it. The rules may change it; another size, `length` or `cover` combs it
+    /// Hair that grows from it. The rules may change it; another size, `length` or `guides` combs it
     /// again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hair: Option<Hair>,
@@ -736,7 +736,7 @@ mod tests {
 
     fn world_with_a_coin() -> World<()> {
         let scene = forja_schema::parse_scene(
-            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
+            r#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
             "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
             [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0],
             "values": {"worth": 5}}]}"#,

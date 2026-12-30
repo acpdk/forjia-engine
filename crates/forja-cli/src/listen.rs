@@ -187,7 +187,7 @@ mod tests {
             folder.join(name).display().to_string()
         };
         let scene = |x: f32| {
-            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "levels": ["far"],
+            let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "levels": ["far"],
                 "camera": {"position": [x, 1, 1], "target": [x, 0, 0],
                     "projection": {"kind": "orthographic", "height": 1}},
                 "entities": [{"id": "door", "position": [x, 0, 0], "size": [1, 1, 1],
@@ -253,7 +253,7 @@ mod tests {
                 json!({"id": id, "position": [x, 0, z], "size": [side, side, 0.5],
                     "color": [1, 1, 1], "physics": {"motion": "fixed"}})
             };
-            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0],
+            let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0],
                 "physics": {"space": "3d", "gravity": [0, 0, 0]},
                 "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                     "projection": {"kind": "perspective", "fov_degrees": 60}},
@@ -290,7 +290,7 @@ mod tests {
         let files = Files {
             scene: write(
                 "scene.json",
-                br#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position":
+                br#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera": {"position":
                 [0, 1, 1], "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}},
                 "entities": []}"#,
             ),

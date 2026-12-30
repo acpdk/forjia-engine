@@ -309,7 +309,7 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   most when a large part of the picture shines.
 - `look` shows the colours of a 3D scene as an eye sees them: the same in the light and in the shadow,
   and white little by little when very bright. Ask for nothing to get it. `"colors": "vivid"` makes them
-  stronger, as pixel art and `drawn` have them. For a scene that looks real, leave `tint` and
+  stronger, as pixel art has them. For a scene that looks real, leave `tint` and
   `saturation` at 1; a `contrast` of 1.1 to 1.2 is that of a photograph, and changes no colour. Then get
   these right, in linear RGB:
   - The light: `schema` says the colours of the sun, the sky, a fire and a bulb.
@@ -326,9 +326,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.
-- `look` with `"drawn": true` makes things look drawn: light falls in steps, shadows end in a line, a
-  dark line goes around what is in front, and models with bones have a bright edge that tells them
-  from what is behind. It looks best with plain colours; photographs keep their detail.
+- A drawing, with light in steps and a dark line around things, is made with materials: copy it from
+  [examples/](examples/README.md).
 - `look` can draw the scene smaller and enlarge it, for slow devices: with `"resolution": 0.5` only a
   quarter of the pixels are computed, and its edges stay sharp. 0.67 is hard to tell from the whole
   picture. `texts` keep every pixel, and pixel art goes without it. A menu can let the player choose.
@@ -383,7 +382,8 @@ fn surface(at: At, plain: Surface) -> Surface {
   nearly everything, 0 in a drawing), `reflectivity` (the share of what is around that it reflects to the camera
   there, for a file that knows it better, as that of water does: 0 leaves it to `shine` and `roughness`), `normal`,
   `glow` (light of its own, that may be above 1), `open` (the share of the light from all sides that
-  arrives), `is_unlit` (its colour as it is, without light)
+  arrives), `sheen` (light of short hairs at its edges, as velvet has), `transmission` (the share of the
+  light behind it that comes through, as in a curtain or a leaf), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
   it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
@@ -654,7 +654,7 @@ the one it has where it is deep.
 
 ## Cloth and hair
 
-Flags, curtains, capes and hair are described with a few numbers, and need no model or texture:
+Flags, curtains, capes and fur are described with a few numbers, and need no model or texture:
 
 ```json
 "wind": {"direction": [1, 0, 0.2], "speed": 4},
@@ -669,12 +669,18 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
 ```
 
 - A cloth is a sheet as wide and as tall as `size`, held by its `top`, its `top_corners`, its `left`,
-  its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness`, `shine`, `fuzz` and
-  `thinness` go from 0 to 1 and make silk, canvas, satin, velvet or a thin curtain that lets light
-  through.
+  its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness` goes from 0, silk,
+  to 1, thick canvas. It is matt, and a [`material`](#materials-of-the-game) makes it look as the game says:
+  satin, velvet, a thin curtain that lets light through, images, emblems or holes. There
+  `at.uv` goes from its upper left corner, `at.size` is what the sheet measures with its folds, and
+  [examples/](examples/README.md) has one for these fabrics.
 - `hair` grows from the ball that fits in `size`, which is not drawn: put it around the head of a
-  model. `"cover": "all"` makes fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
-  choose the rest, and `strands` how many hairs there are.
+  model. Alone it grows everywhere, as fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
+  choose the rest, and `strands` how many hairs there are. With
+  `guides` it is a hairstyle: up to 256 guide hairs that every hair follows. Each one has its `root`, the
+  `points` that it is combed through, its `length_scale`, the `pinned_fraction` that stays as it is combed, the
+  `radius` where hairs grow around it, and its `group`: a parting opens between two of them. A formula in
+  the rules writes them, as in [examples/](examples/README.md), and the engine moves them.
 - `worn` keeps it in the place that it has at the start beside another entity. With `bone` it also
   follows that bone in the picture; `check` lists the `bones` of each model.
 - Both rest on what has [physics](#physics) and push nothing. `wind` moves them, and nothing stops it.
@@ -683,7 +689,7 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
   how much its most pulled thread is `stretch`ed. Rules read the same with `world.soft_thing(id)`,
   change `body.cloth` and `body.hair`, and change `world.wind`.
 - Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
-- A cloth has one colour and goes through itself, and hair falls to both sides of a line in the middle.
+- A cloth has one colour and goes through itself.
 - Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
 
 ## The shape of the picture

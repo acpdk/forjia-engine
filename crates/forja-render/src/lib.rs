@@ -30,7 +30,6 @@ mod grid;
 mod grids;
 mod hairs;
 mod images;
-mod ink;
 mod items;
 mod kept;
 mod labels;

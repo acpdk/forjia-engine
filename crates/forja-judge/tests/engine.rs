@@ -60,12 +60,9 @@ fn the_engine_and_the_judge_agree_on_light_that_does_not_bounce() {
 fn the_judge_shows_light_with_the_colours_of_the_engine() {
     let (width, height) = (96, 54);
     let renderer = Renderer::new().unwrap();
-    for (colors, drawn) in
-        [(None, false), (None, true), (Some(Colors::Vivid), false), (Some(Colors::Natural), true)]
-    {
+    for colors in [None, Some(Colors::Vivid), Some(Colors::Natural)] {
         // Strong enough for the whole tone curve.
-        let look =
-            Look { exposure: 3.0, contrast: 1.2, glow: 0.0, colors, drawn, ..Look::default() };
+        let look = Look { exposure: 3.0, contrast: 1.2, glow: 0.0, colors, ..Look::default() };
         let frame = Frame { look: Some(look), ..lit_things() };
         let light = renderer.light(&frame, width, height).unwrap();
         let picture = renderer.render(&frame, width, height).unwrap();
@@ -76,6 +73,6 @@ fn the_judge_shows_light_with_the_colours_of_the_engine() {
         };
         let alike = pixels.filter(|it| is_like(*it)).count();
         // The picture has smooth edges, and its light does not.
-        assert!(alike > 96 * 54 * 85 / 100, "{colors:?}, drawn: {drawn}, {alike}");
+        assert!(alike > 96 * 54 * 85 / 100, "{colors:?}, {alike}");
     }
 }
