@@ -327,6 +327,13 @@ fn light_around(place: vec3f, normal: vec3f) -> vec3f {
     return near.rgb + (around.rgb + sky * (1 - around.a)) * (1 - near.a);
 }
 
+// The same when what the rooms and the things around the camera send is known. `light_around` does not call
+// it, because with the software driver of Mesa that made boxes and balls take 10 percent longer.
+fn light_with(near: vec4f, around: vec4f, normal: vec3f) -> vec3f {
+    let sky = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
+    return near.rgb + (around.rgb + sky * (1 - around.a)) * (1 - near.a);
+}
+
 // What the middle of a room sees of a surface.
 struct Seen {
     @location(0) light: vec4f,
