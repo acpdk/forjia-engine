@@ -543,7 +543,7 @@ pub(crate) fn check_format(format: u32, expected: u32, found: &mut Vec<Diagnosti
 }
 
 /// Says what a scene of the first format has to change.
-fn check_scene_format(format: u32, found: &mut Vec<Diagnostic>) {
+pub(crate) fn check_scene_format(format: u32, found: &mut Vec<Diagnostic>) {
     if format == 1 {
         found.push(Diagnostic::new(
             "unknown_format",
