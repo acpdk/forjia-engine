@@ -1,12 +1,15 @@
-use forja_schema::Shape;
+use forja_schema::{MaterialCorners, Shape};
 use wgpu::util::DeviceExt;
 
-use crate::Item;
+use crate::coats::ago_of;
 use crate::frame::item_bytes;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
 use crate::view::{LatePipeline, Stage, Views};
+use crate::{Item, bends};
 
+/// Triangles of a shape that is as much work as a box.
+const TRIANGLES_OF_WORK: u32 = 1_000;
 const BYTES_PER_ITEM: u64 = 56;
 const VERTICES_PER_BOX: u32 = 36;
 /// Bands, slices and vertices of each patch in `shape.wgsl`.
@@ -29,6 +32,8 @@ pub(crate) struct Prepared {
     /// What `places` has: the boxes and then the round items.
     pub(crate) things: Places,
     boxes: u32,
+    /// How many vertices each one has, when they bend.
+    vertices: Option<Vec<u32>>,
     pub(crate) moves: Option<Moves>,
 }
 
@@ -70,7 +75,7 @@ impl Items {
         let (boxes, round): (Vec<&Item>, Vec<&Item>) =
             items.iter().partition(|item| item.shape == Shape::Box);
         let all = boxes.iter().chain(&round).map(|item| (*item, 0));
-        Prepared::new(device, all, boxes.len(), past)
+        Prepared::new(device, all, (boxes.len(), None, 0.0), past)
     }
 
     /// The first group of bindings is already there. Only what is in `sight`.
@@ -100,17 +105,27 @@ impl Items {
 
 impl Prepared {
     /// `items` has first so many `boxes` and then the round ones, each with a number that changes with
-    /// what else it shows.
+    /// what else it shows. With `corners` they bend, as they do `seconds` after the game began.
     pub(crate) fn new<'a>(
         device: &wgpu::Device,
         items: impl Iterator<Item = (&'a Item, u64)>,
-        boxes: usize,
+        (boxes, corners, seconds): (usize, Option<&MaterialCorners>, f32),
         past: Option<&Past>,
     ) -> Self {
         let (mut things, mut steps) = (Places::default(), Steps::default());
+        let mut vertices = Vec::new();
+        // One that bends with the time is not where it was, even if its item is.
+        let bends = corners.is_some() && ago_of(past, seconds) != 0.0;
         for (item, mark) in items {
-            things.push(&item_bytes(item), Ball::around(item), mark);
-            steps.push(past, item, false);
+            let mut ball = Ball::around(item);
+            ball.radius += corners.map_or(0.0, |it| it.reach);
+            things.push(&item_bytes(item), ball, mark);
+            if let Some(corners) = corners {
+                let count = bends::vertices_of(corners, item);
+                things.set_work((count / 3 / TRIANGLES_OF_WORK).saturating_add(1));
+                vertices.push(count);
+            }
+            steps.push(past, item, bends);
         }
         let places = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("items"),
@@ -118,12 +133,21 @@ impl Prepared {
             usage: wgpu::BufferUsages::VERTEX,
         });
         let boxes = u32::try_from(boxes).unwrap_or(u32::MAX);
-        Self { places, things, boxes, moves: steps.finish(device) }
+        let vertices = corners.map(|_| vertices);
+        Self { places, things, boxes, vertices, moves: steps.finish(device) }
     }
 
     /// Whether there is nothing to draw.
     pub(crate) fn is_empty(&self, stage: Stage) -> bool {
         self.things.count() == 0 || (stage == Stage::Moved && self.moves.is_none())
+    }
+
+    /// The same for the picture, whatever is in sight, when there is one alone.
+    pub(crate) fn draw_all(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_vertex_buffer(0, self.places.slice(..));
+        let own = self.vertices.as_ref().and_then(|it| it.first().copied());
+        let usual = if self.boxes > 0 { VERTICES_PER_BOX } else { VERTICES_PER_ROUND_ITEM };
+        pass.draw(0..own.unwrap_or(usual), 0..1);
     }
 
     /// Everything but the corners is already there.
@@ -132,6 +156,15 @@ impl Prepared {
         pass.set_vertex_buffer(0, self.places.slice(..));
         if let Some(moves) = moves {
             pass.set_vertex_buffer(1, moves.buffer.slice(..));
+        }
+        if let Some(vertices) = &self.vertices {
+            let seen = self.things.seen(0..self.things.count(), sight);
+            let seen = moves.map_or_else(|| seen.clone(), |moves| moves.among(seen.clone()));
+            for place in seen.into_iter().flatten() {
+                let count = vertices.get(place as usize).copied().unwrap_or_default();
+                pass.draw(0..count, place..place.saturating_add(1));
+            }
+            return;
         }
         let round = self.boxes..self.things.count();
         for (range, corners) in

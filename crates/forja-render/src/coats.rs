@@ -1,14 +1,19 @@
 use std::collections::BTreeMap;
 
-use forja_schema::{Coat, MaterialNumber, Shape};
+use forja_assets::Texture;
+use forja_schema::{Coat, MaterialCorners, MaterialNumber, Shape};
 use wgpu::util::DeviceExt;
 
+use crate::coat_images::CoatImages;
 use crate::frame::to_bytes;
 use crate::items::{self, create_pipeline};
+use crate::models::MAX_PICTURE_TRIANGLES;
+use crate::painter::LIGHT;
 use crate::past::Past;
-use crate::sight::{Places, Sight, mark_of};
+use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::through::Through;
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item};
+use crate::{Art, Frame, Item, PlacedCoat, RenderError, bends};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -17,6 +22,21 @@ pub struct MaterialArt {
     pub source: String,
     /// Its numbers for an entity that does not change them.
     pub numbers: BTreeMap<String, MaterialNumber>,
+    /// Its images, by the name that the file gives them.
+    pub images: BTreeMap<String, ImageArt>,
+    /// Whether it moves the corners of things.
+    pub corners: Option<MaterialCorners>,
+    /// Whether it reads what the picture has behind it. Only shapes can have it.
+    pub sees_behind: bool,
+}
+
+/// An image that a material reads.
+#[derive(Clone, Debug)]
+pub struct ImageArt {
+    /// Its pixels.
+    pub image: Texture,
+    /// Whether they are colours, and not plain numbers.
+    pub is_color: bool,
 }
 
 /// What is wrong in the file of a material.
@@ -37,6 +57,13 @@ const BEFORE: &str = concat!(
     include_str!("at.wgsl"),
     include_str!("coat.wgsl")
 );
+/// What goes after them for a material that sees what is behind.
+const THROUGH: &str = concat!(
+    include_str!("picture_rays.wgsl"),
+    include_str!("behind.wgsl"),
+    include_str!("through.wgsl"),
+    include_str!("film.wgsl")
+);
 /// The same for models.
 const BEFORE_OF_MODELS: &str = concat!(
     include_str!("moved.wgsl"),
@@ -47,6 +74,12 @@ const BEFORE_OF_MODELS: &str = concat!(
     include_str!("at.wgsl"),
     include_str!("coat_model.wgsl")
 );
+/// How a function that says how a surface takes light begins.
+const LIGHT_FUNCTION: &str = "fn light(";
+/// In place of `share.wgsl` for a material that has it.
+const OWN_SHARE: &str = "const LIGHTS_BEHIND = true;\n\
+    fn lit_share(facing: f32, clear: f32) -> vec3f {\n    \
+        return max(light(lit_place, facing, clear), vec3f(0));\n}\n";
 /// Where a material finds its numbers in the third group of bindings of a model, after the bones.
 pub(crate) const BINDING_OF_MODELS: u32 = 2;
 
@@ -54,6 +87,7 @@ pub(crate) const BINDING_OF_MODELS: u32 = 2;
 pub(crate) struct Coats {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
+    through: Through,
     loaded: BTreeMap<String, Loaded>,
 }
 
@@ -62,6 +96,11 @@ struct Loaded {
     numbers: BTreeMap<String, MaterialNumber>,
     /// Whether its shadow may change without the thing.
     has_holes: bool,
+    images: CoatImages,
+    corners: Option<MaterialCorners>,
+    sees_behind: bool,
+    /// To lay it over the whole picture.
+    film: Option<LatePipeline>,
 }
 
 /// The things of one material in a picture.
@@ -71,13 +110,36 @@ struct Group<'a> {
     coats: wgpu::BindGroup,
 }
 
-/// All of them.
+/// Those that see nothing behind them.
 pub(crate) struct Prepared<'a>(Vec<Group<'a>>);
 
+/// A thing that sees what is behind it, ready to draw.
+pub(crate) struct Behind<'a> {
+    group: Group<'a>,
+    pub(crate) ball: Ball,
+}
+
+/// A material over the whole picture, ready to draw.
+pub(crate) struct Film<'a> {
+    pipeline: &'a LatePipeline,
+    coats: wgpu::BindGroup,
+}
+
+/// What a film goes on.
+const NO_ITEM: Item = Item {
+    id: 0,
+    shape: Shape::Box,
+    position: [0.0; 3],
+    rotation: [0.0, 0.0, 0.0, 1.0],
+    size: [0.0; 3],
+    color: [1.0; 3],
+};
+
 impl MaterialArt {
-    /// What the graphics card runs for shapes, without the light that every shader has.
+    /// What the graphics card runs for shapes.
     fn shader(&self) -> String {
-        self.after(BEFORE, (1, 0))
+        let through = if self.sees_behind { THROUGH } else { "" };
+        self.after(&[BEFORE, through].concat(), (1, 0))
     }
 
     /// The same for models.
@@ -112,7 +174,17 @@ impl MaterialArt {
              struct Numbers {{\n{fields}}}\n\
              fn numbers_of(thing: u32) -> Numbers {{\n    return Numbers({values});\n}}\n"
         );
-        [before, &numbers, &self.source].concat()
+        let images = CoatImages::declare((group, binding.saturating_add(1)), self.images.iter());
+        let bends = bends::declare(self.corners.as_ref());
+        let own = [before, &numbers, &images, &bends, &self.source].concat();
+        let share = if self.has_light() { OWN_SHARE } else { Stage::SHARE };
+        let alone = if own.contains("fn from_picture(") { "" } else { Stage::ALONE };
+        Stage::source_with(share, alone, &own)
+    }
+
+    /// Whether the file says how the surface takes light.
+    fn has_light(&self) -> bool {
+        self.source.lines().any(|line| line.trim_start().starts_with(LIGHT_FUNCTION))
     }
 
     /// Looks for mistakes without a graphics card.
@@ -129,23 +201,28 @@ impl MaterialArt {
             }
         }
         self.check_in(&self.shader())?;
-        self.check_in(&self.shader_of_models())
+        if self.sees_behind { Ok(()) } else { self.check_in(&self.shader_of_models()) }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn check_in(&self, shader: &str) -> Result<(), MaterialMistake> {
+    fn check_in(&self, whole: &str) -> Result<(), MaterialMistake> {
         use wgpu::naga::front::wgsl;
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
-        let whole = Stage::source(shader);
         let before = whole.len().saturating_sub(self.source.len());
         let first = whole.get(..before).unwrap_or_default().matches('\n').count();
         let mistake = |at: Option<wgpu::naga::SourceLocation>, message: String| {
             let line = at.and_then(|at| at.line_number.checked_sub(u32::try_from(first).ok()?));
             MaterialMistake { line: line.filter(|line| *line > 0), message }
         };
-        let module = wgsl::parse_str(&whole)
-            .map_err(|error| mistake(error.location(&whole), error.message().to_string()))?;
+        let module = wgsl::parse_str(whole)
+            .map_err(|error| mistake(error.location(whole), error.message().to_string()))?;
+        let is_light = |it: &wgpu::naga::Function| it.name.as_deref() == Some("light");
+        if !self.has_light() && module.functions.iter().any(|(_, it)| is_light(it)) {
+            let message =
+                format!("the function `light` must begin its line with `{LIGHT_FUNCTION}`");
+            return Err(mistake(None, message));
+        }
         // Only what every graphics card has.
         let mut validator = Validator::new(ValidationFlags::all(), Capabilities::empty());
         validator.validate(&module).map(drop).map_err(|error| {
@@ -158,55 +235,94 @@ impl MaterialArt {
             // The smallest of the places that it names is the nearest to the mistake.
             let places = error.spans().map(|(span, _)| *span).filter(|span| span.is_defined());
             let nearest = places.min_by_key(|span| span.to_range().map(|range| range.len()));
-            mistake(nearest.map(|span| span.location(&whole)), message)
+            mistake(nearest.map(|span| span.location(whole)), message)
         })
     }
 }
 
 impl Coats {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+        let numbers = wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("coats"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+            entries: &[numbers].into_iter().chain(CoatImages::layout(1)).collect::<Vec<_>>(),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("coats"),
             bind_group_layouts: &[Some(&views.layout), Some(&layout)],
             immediate_size: 0,
         });
-        Self { layout, pipeline_layout, loaded: BTreeMap::new() }
+        let through = Through::new(device, views, &layout);
+        Self { layout, pipeline_layout, through, loaded: BTreeMap::new() }
     }
 
-    pub(crate) fn load(&mut self, device: &wgpu::Device, art: &Art) {
+    pub(crate) fn load(
+        &mut self,
+        device: &wgpu::Device,
+        art: &Art,
+        images: &BTreeMap<String, CoatImages>,
+    ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
-        let load = |material: &MaterialArt| {
-            let shader = Stage::compile(device, "material of the game", &material.shader());
+        let load = |name: &String, material: &MaterialArt, images: &CoatImages| {
+            let shader = Stage::compile_whole(device, "material of the game", material.shader());
             let has_holes = material.has_holes();
+            let sees_behind = material.sees_behind;
+            let layout =
+                if sees_behind { &self.through.pipeline_layout } else { &self.pipeline_layout };
             let pipelines = Stage::ALL.map(|stage| {
-                let (device, layout, shader) =
-                    (device.clone(), self.pipeline_layout.clone(), shader.clone());
+                let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
                 let pipeline = LatePipeline::new(Box::new(move || {
                     create_pipeline(&device, &layout, &shader, stage, has_holes)
                 }));
                 // The others are for some games, and wait until they are used.
-                let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
+                let is_common = stage == Stage::Picture
+                    || (!sees_behind && matches!(stage, Stage::Depth | Stage::Shadows));
                 if is_common || (stage == Stage::Around && bounces) {
                     LatePipeline::force(&pipeline);
                 }
                 (stage, pipeline)
             });
-            Loaded { pipelines: pipelines.into(), numbers: material.numbers.clone(), has_holes }
+            let film = sees_behind.then(|| {
+                let (device, layout) = (device.clone(), layout.clone());
+                LatePipeline::new(Box::new(move || create_film(&device, &layout, &shader)))
+            });
+            let is_film = art.looks.iter().flat_map(|it| &it.films).any(|it| it.name == *name);
+            if let Some(film) = film.as_ref().filter(|_| is_film) {
+                LatePipeline::force(film);
+            }
+            Loaded {
+                film,
+                pipelines: pipelines.into(),
+                numbers: material.numbers.clone(),
+                has_holes,
+                images: images.clone(),
+                corners: material.corners,
+                sees_behind,
+            }
         };
-        self.loaded = art.materials.iter().map(|(name, it)| (name.clone(), load(it))).collect();
+        let loaded = art.materials.iter().filter_map(|(name, material)| {
+            Some((name.clone(), load(name, material, images.get(name)?)))
+        });
+        self.loaded = loaded.collect();
+    }
+
+    /// Refuses a picture that would keep the graphics card busy for too long.
+    pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
+        let vertices = frame.coats.iter().filter_map(|it| {
+            let corners = self.loaded.get(&it.coat.name)?.corners.as_ref()?;
+            Some(u64::from(bends::vertices_of(corners, &it.item)))
+        });
+        let triangles = vertices.fold(0, u64::saturating_add) / 3;
+        if triangles > MAX_PICTURE_TRIANGLES { Err(RenderError::TooMuch) } else { Ok(()) }
     }
 
     /// The shapes whose material is not loaded.
@@ -215,40 +331,148 @@ impl Coats {
         missing.map(|it| it.item)
     }
 
+    /// Those that see nothing behind them, which hide what is there.
+    pub(crate) fn solid<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = &'a PlacedCoat> {
+        frame.coats.iter().filter(|it| !self.sees_behind(it))
+    }
+
+    fn sees_behind(&self, placed: &PlacedCoat) -> bool {
+        self.loaded.get(&placed.coat.name).is_some_and(|it| it.sees_behind)
+    }
+
     pub(crate) fn prepare(
         &self,
         device: &wgpu::Device,
         frame: &Frame,
         past: Option<&Past>,
     ) -> Prepared<'_> {
-        let seconds = seconds_of(frame);
-        let groups = self.loaded.iter().filter_map(|(name, loaded)| {
+        let groups = self.loaded.iter().filter(|(_, it)| !it.sees_behind);
+        let groups = groups.filter_map(|(name, loaded)| {
             let mut placed: Vec<_> =
                 frame.coats.iter().filter(|it| it.coat.name == *name).collect();
             if placed.is_empty() {
                 return None;
             }
             placed.sort_by_key(|it| it.item.shape != Shape::Box);
-            let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
-            let mark = |bytes: &[u8]| if loaded.has_holes { mark_of(bytes) } else { 0 };
-            let bytes: Vec<_> = placed
-                .iter()
-                .map(|it| coat_bytes((&it.coat, &it.item), &loaded.numbers, seconds))
-                .collect();
-            let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
-            let coats = create_coats(device, 0, &bytes.concat());
-            let coats = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("coats"),
-                layout: &self.layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: coats.as_entire_binding(),
-                }],
-            });
-            let items = items::Prepared::new(device, things, boxes, past);
-            Some(Group { loaded, items, coats })
+            Some(self.group(device, loaded, &placed, (seconds_of(frame), past)))
         });
         Prepared(groups.collect())
+    }
+
+    /// Those that `sight` sees and that see what is behind them, the farthest first.
+    pub(crate) fn prepare_behind(
+        &self,
+        device: &wgpu::Device,
+        frame: &Frame,
+        sight: &Sight,
+    ) -> Vec<Behind<'_>> {
+        let mut things: Vec<_> = frame
+            .coats
+            .iter()
+            .filter_map(|it| {
+                let loaded = self.loaded.get(&it.coat.name).filter(|it| it.sees_behind)?;
+                let mut ball = Ball::around(&it.item);
+                ball.radius += loaded.corners.map_or(0.0, |it| it.reach);
+                let away = frame.distance(it.item.position);
+                sight.sees(ball).then_some((away, ball, loaded, it))
+            })
+            .collect();
+        things.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let prepare = |(_, ball, loaded, placed)| {
+            let group = self.group(device, loaded, &[placed], (seconds_of(frame), None));
+            Behind { group, ball }
+        };
+        things.into_iter().map(prepare).collect()
+    }
+
+    /// The materials that go over the whole picture. One that is not loaded does nothing.
+    pub(crate) fn prepare_films(&self, device: &wgpu::Device, frame: &Frame) -> Vec<Film<'_>> {
+        let films = frame.look.iter().flat_map(|look| &look.films);
+        let prepare = |coat: &Coat| {
+            let loaded = self.loaded.get(&coat.name)?;
+            let bytes = coat_bytes((coat, &NO_ITEM), (&loaded.numbers, None), seconds_of(frame));
+            let coats = create_coats(device, (0, 0.0), &bytes);
+            let resources = [coats.as_entire_binding()].into_iter();
+            let coats = bind(device, &self.layout, resources.chain(loaded.images.resources()));
+            Some(Film { pipeline: loaded.film.as_ref()?, coats })
+        };
+        films.filter_map(prepare).collect()
+    }
+
+    /// Draws them.
+    pub(crate) fn through(&self) -> &Through {
+        &self.through
+    }
+
+    /// `placed` has the boxes first.
+    fn group<'a>(
+        &self,
+        device: &wgpu::Device,
+        loaded: &'a Loaded,
+        placed: &[&PlacedCoat],
+        (seconds, past): (f32, Option<&Past>),
+    ) -> Group<'a> {
+        let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
+        let corners = loaded.corners.as_ref();
+        let changes = loaded.has_holes || corners.is_some();
+        let mark = |bytes: &[u8]| if changes { mark_of(bytes) } else { 0 };
+        let numbers = (&loaded.numbers, corners);
+        let bytes: Vec<_> =
+            placed.iter().map(|it| coat_bytes((&it.coat, &it.item), numbers, seconds)).collect();
+        let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
+        let coats = create_coats(device, (0, ago_of(past, seconds)), &bytes.concat());
+        let resources = [coats.as_entire_binding()].into_iter().chain(loaded.images.resources());
+        let coats = bind(device, &self.layout, resources);
+        let items = items::Prepared::new(device, things, (boxes, corners, seconds), past);
+        Group { loaded, items, coats }
+    }
+}
+
+impl Film<'_> {
+    /// All but the group of the material is already there.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(self.pipeline);
+        pass.set_bind_group(1, &self.coats, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+fn create_film(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("film"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vertex_film"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fragment_film"),
+            compilation_options: Default::default(),
+            targets: &[Some(LIGHT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+impl Behind<'_> {
+    /// All but the group of the material is already there.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, stage: Stage) {
+        let Group { loaded, items, coats } = &self.group;
+        let Some(pipeline) = loaded.pipelines.get(&stage) else { return };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, coats, &[]);
+        items.draw_all(pass);
     }
 }
 
@@ -276,15 +500,39 @@ impl Prepared<'_> {
     }
 }
 
+/// A group with `resources` from the binding 0 on.
+pub(crate) fn bind<'a>(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    resources: impl Iterator<Item = wgpu::BindingResource<'a>>,
+) -> wgpu::BindGroup {
+    let entries = (0..).zip(resources);
+    let entries = entries.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("coats"),
+        layout,
+        entries: &entries.collect::<Vec<_>>(),
+    })
+}
+
 /// Since the game began.
 pub(crate) fn seconds_of(frame: &Frame) -> f32 {
     (frame.tick as f64 * f64::from(frame.tick_seconds)) as f32
 }
 
+/// Seconds since the last picture.
+pub(crate) fn ago_of(past: Option<&Past>, seconds: f32) -> f32 {
+    past.map_or(0.0, |past| seconds - past.seconds)
+}
+
 /// The `Coats` of `at.wgsl`, from the thing with the number `first`.
-pub(crate) fn create_coats(device: &wgpu::Device, first: u32, coats: &[u8]) -> wgpu::Buffer {
+pub(crate) fn create_coats(
+    device: &wgpu::Device,
+    (first, ago): (u32, f32),
+    coats: &[u8],
+) -> wgpu::Buffer {
     // The list begins where four numbers end.
-    let start = [first, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes);
+    let start = [first, ago.to_bits(), 0, 0].into_iter().flat_map(u32::to_le_bytes);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("coats"),
         contents: &start.chain(coats.iter().copied()).collect::<Vec<u8>>(),
@@ -296,13 +544,14 @@ pub(crate) fn create_coats(device: &wgpu::Device, first: u32, coats: &[u8]) -> w
 /// changes nothing that it should not.
 pub(crate) fn coat_bytes(
     (coat, item): (&Coat, &Item),
-    numbers: &BTreeMap<String, MaterialNumber>,
+    (numbers, corners): (&BTreeMap<String, MaterialNumber>, Option<&MaterialCorners>),
     seconds: f32,
 ) -> Vec<u8> {
     let [x, y, z] = item.position;
     let [width, height, depth] = item.size;
     let mut all: Vec<f32> = item.rotation.into();
     all.extend([x, y, z, seconds, width, height, depth, 0.0]);
+    all.extend(bends::cells_of(corners, item));
     for (name, usual) in numbers {
         let own = coat.numbers.get(name).filter(|it| it.parts().len() == usual.parts().len());
         all.extend(own.unwrap_or(usual).parts());

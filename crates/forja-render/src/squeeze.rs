@@ -92,7 +92,9 @@ impl Squeezer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -184,7 +186,7 @@ fn squeeze_level(
 
 #[cfg(test)]
 #[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use forja_assets::Texture;
 
     use super::*;
@@ -197,7 +199,7 @@ mod tests {
 
     /// Does `check` with the formats of computers and with those of phones. The driver of most tests
     /// only reads the first ones; that of Chrome, which `ci.sh web` uses, reads both.
-    fn with_each(check: impl Fn(&wgpu::Device, &wgpu::Queue)) {
+    pub(crate) fn with_each(check: impl Fn(&wgpu::Device, &wgpu::Queue)) {
         for formats in [COMPUTER, PHONE] {
             if let Some((_turn, device, queue)) = open(formats) {
                 check(&device, &queue);
@@ -225,13 +227,13 @@ mod tests {
         Some((turn, device, queue))
     }
 
-    /// The numbers from 0 to 255 that a shader reads from a level of `texture`. It draws them, because
+    /// The numbers from 0 to 255 that a shader reads from a level and a layer of `texture`. It draws them, because
     /// the software driver of Chrome only reads compressed textures while it draws.
-    fn read(
+    pub(crate) fn read(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         texture: &wgpu::Texture,
-        level: u32,
+        (level, layer): (u32, u32),
     ) -> Vec<[f32; 4]> {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
@@ -271,7 +273,8 @@ mod tests {
             multiview_mask: None,
             cache: None,
         });
-        let size = texture.size().mip_level_size(level, wgpu::TextureDimension::D2);
+        let size = wgpu::Extent3d { depth_or_array_layers: 1, ..texture.size() };
+        let size = size.mip_level_size(level, wgpu::TextureDimension::D2);
         let drawn = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size,
@@ -284,8 +287,11 @@ mod tests {
             texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
             base_mip_level: level,
             mip_level_count: Some(1),
+            base_array_layer: layer,
+            array_layer_count: Some(1),
             ..Default::default()
         });
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -348,7 +354,7 @@ mod tests {
     }
 
     /// The most that any number of a level changes.
-    fn worst(before: &[[f32; 4]], after: &[[f32; 4]]) -> f32 {
+    pub(crate) fn worst(before: &[[f32; 4]], after: &[[f32; 4]]) -> f32 {
         assert_eq!(before.len(), after.len());
         let numbers = before.iter().flatten().zip(after.iter().flatten());
         numbers.map(|(before, after)| (before - after).abs()).fold(0.0, f32::max)
@@ -374,7 +380,7 @@ mod tests {
                 assert_eq!(squeezed.mip_level_count(), 10);
                 for level in 0..10 {
                     let [before, after] =
-                        [&whole, &squeezed].map(|it| read(device, queue, it, level));
+                        [&whole, &squeezed].map(|it| read(device, queue, it, (level, 0)));
                     let worst = worst(&before, &after);
                     assert!(worst < 12.0, "{:?}, copy {level}: {worst}", squeezed.format());
                 }
@@ -395,7 +401,7 @@ mod tests {
             let whole = Mipmaps::new(device).upload(device, queue, &plain, Kind::Data);
             let squeezer = Squeezer::new(device);
             let squeezed = squeezer.squeeze(device, queue, &whole, Content::Numbers).unwrap();
-            let [before, after] = [&whole, &squeezed].map(|it| read(device, queue, it, 0));
+            let [before, after] = [&whole, &squeezed].map(|it| read(device, queue, it, (0, 0)));
             let worst = worst(&before, &after);
             assert!(worst < 1.01, "{:?}: {worst}", squeezed.format());
             assert!(after.iter().all(|it| it[3] == 255.0));
@@ -440,10 +446,10 @@ mod tests {
             let whole = Mipmaps::new(device).upload(device, queue, &relief, Kind::Data);
             let squeezed = Squeezer::new(device);
             let squeezed = squeezed.squeeze(device, queue, &whole, Content::Relief).unwrap();
-            let near = read(device, queue, &squeezed, 0);
+            let near = read(device, queue, &squeezed, (0, 0));
             assert!((near[0][0] - 230.0).abs() < 1.5 && (near[512][0] - 92.0).abs() < 1.5);
             for level in 1..10 {
-                let [x, y, ..] = read(device, queue, &squeezed, level)[0];
+                let [x, y, ..] = read(device, queue, &squeezed, (level, 0))[0];
                 let lean = (x / 127.5 - 1.0).abs();
                 assert!((lean - 0.316).abs() < 0.015, "copy {level}: {lean}");
                 assert!((y - 127.5).abs() < 1.5, "copy {level}: {y}");

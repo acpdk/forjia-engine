@@ -347,8 +347,8 @@ fn unshaded(light: f32) -> f32 {
 // Light of the sun on a surface that looks at `normal`.
 fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
     let facing = dot(normal, view.sun.xyz);
-    if facing <= 0 { return vec3f(0); }
-    return view.sun_color.rgb * faced(facing) * unshaded(sun_at(place, normal, 1));
+    if facing <= 0 && !LIGHTS_BEHIND { return vec3f(0); }
+    return view.sun_color.rgb * lit_share(facing, sun_at(place, normal, 1));
 }
 
 // Light that arrives at a surface that looks at a direction, and where it comes from.
@@ -357,10 +357,18 @@ struct Ray {
     toward: vec3f,
 }
 
+// What a surface reflects seen from its side: all, unless it reflects less from the front than any real
+// material does.
+fn grazed(reflection: vec3f) -> f32 {
+    return saturate(max(reflection.r, max(reflection.g, reflection.b)) * 50);
+}
+
 // Highlight of the light: GGX with the height-correlated Smith term, as in the glTF definition.
 fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection: vec3f) -> vec3f {
     let half_way = normalize(eye + light);
     let to_light = max(dot(normal, light), 0);
+    // A material of the game may light the side that looks away, which has no shine.
+    if to_light == 0 { return vec3f(0); }
     let to_eye = max(dot(normal, eye), 0.0001);
     let to_half = max(dot(normal, half_way), 0);
     let a = roughness * roughness;
@@ -369,7 +377,7 @@ fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection
     let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
         + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
     let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
-    let fresnel = reflection + (1 - reflection) * grazing;
+    let fresnel = reflection + (grazed(reflection) - reflection) * grazing;
     return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
 }
 
@@ -539,9 +547,8 @@ fn lamp_at(index: u32, place: vec3f, normal: vec3f) -> Ray {
     let share = lamp_share(lamp, distance, 0.1);
     let toward = away / max(distance, 0.0001);
     let facing = dot(normal, toward);
-    if facing <= 0 || share <= 0 { return Ray(vec3f(0), toward); }
-    let light = lamp.color.rgb * share * faced(facing);
-    return Ray(light * unshaded(lamp_shadow(lamp, -away, normal)), toward);
+    if (facing <= 0 && !LIGHTS_BEHIND) || share <= 0 { return Ray(vec3f(0), toward); }
+    return Ray(lamp.color.rgb * share * lit_share(facing, lamp_shadow(lamp, -away, normal)), toward);
 }
 
 // Takes the next lamp out of the ones of a tile, or says 128 when there are no more. Each part is

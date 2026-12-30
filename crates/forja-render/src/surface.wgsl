@@ -1,8 +1,8 @@
 // The light on a surface, whatever draws it. It goes after `light.wgsl` and beside a shader that says
 // what `Corner` is, with its place as `clip` and `world`, and what `surface_of` gives for it.
 
-// Light a surface that is not metal reflects when seen from the front.
-const PLAIN_REFLECTION = 0.04;
+// What nearly every surface that is not metal reflects.
+const PLAIN_SHINE = 0.04;
 // The share of the light on the other side of a see-through surface that comes out of this one, as in
 // the glass of a lantern.
 const GOES_THROUGH = 0.5;
@@ -22,6 +22,8 @@ struct Surface {
     // From 0 to 1.
     metallic: f32,
     roughness: f32,
+    // The share of the light that it reflects seen from the front, where it is not metal: 0 is chalk.
+    shine: f32,
     // Light of its own, which may be brighter than 1.
     glow: vec3f,
     // How much of the light from all sides arrives, from 0 to 1.
@@ -38,7 +40,7 @@ struct Surface {
 fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
     let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
     let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
-    return reflection * (-1.04 * a + r.z) + 1.04 * a + r.w;
+    return reflection * (-1.04 * a + r.z) + (1.04 * a + r.w) * grazed(reflection);
 }
 
 // The bright edge of a figure in a drawing, which tells it from what is behind: the light from above
@@ -55,7 +57,7 @@ fn toward_eye(place: vec3f) -> vec3f {
 
 // The colour that it reflects seen from the front.
 fn reflection_of(surface: Surface) -> vec3f {
-    return mix(vec3f(PLAIN_REFLECTION), surface.color, saturate(surface.metallic));
+    return mix(vec3f(surface.shine), surface.color, saturate(surface.metallic));
 }
 
 fn roughness_of(surface: Surface) -> f32 {
@@ -83,9 +85,10 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let mirror = reflect(-eye, normal);
     let near = reflected(in.world, mirror, roughness);
     let shine = reflected_share(max(dot(normal, eye), 0), roughness, reflection);
-    if view.ambient.w > 0 || near.a > 0 || has_around() {
+    let found = from_picture(in.clip, in.world, normal, mirror, roughness);
+    if view.ambient.w > 0 || near.a + found.a > 0 || has_around() {
         let far = mirrored_sky(in.world, mirror, roughness);
-        let mirrored = near.rgb + far * (1 - near.a);
+        let mirrored = mix(near.rgb + far * (1 - near.a), found.rgb, found.a);
         ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
     }
     var lit = ambient + direct * sun_on(in.world, normal);
@@ -130,4 +133,29 @@ fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     let open = min(surface.open, contact_at(in.clip));
     let share = reflected_share(facing, roughness, reflection_of(surface)) * open;
     return Seen(vec4f(surface.normal, roughness), vec4f(share * fog_before(in.world).a, 1));
+}
+
+// Turns the relief of the texture to the surface, whose directions come from how the place and
+// the UV change between pixels, so models need no tangents.
+fn add_relief(normal: vec3f, relief: vec3f, world: vec3f, uv: vec2f) -> vec3f {
+    let across = dpdx(world);
+    let down = dpdy(world);
+    let uv_across = dpdx(uv);
+    let uv_down = dpdy(uv);
+    let a = cross(normal, down);
+    let b = cross(across, normal);
+    let tangent = a * uv_across.x + b * uv_down.x;
+    let bitangent = a * uv_across.y + b * uv_down.y;
+    let longest = max(dot(tangent, tangent), dot(bitangent, bitangent));
+    if longest <= 0 { return normal; }
+    // The green of glTF points up the image, and V goes down.
+    let turned = (tangent * relief.x - bitangent * relief.y) * inverseSqrt(longest);
+    return normalize(turned + normal * relief.z);
+}
+
+// Textures a little sharper when the picture is enlarged later. As sharp as the large picture would
+// need, thin lines in them break, unless several pictures, each a little moved, are joined.
+fn sharpness() -> f32 {
+    let is_joined = any(view.style.zw != vec2f(0));
+    return select(0.5 * log2(view.style.y), log2(view.style.y) - 1.0, is_joined);
 }

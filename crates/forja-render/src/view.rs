@@ -215,6 +215,10 @@ struct Textures<'a> {
 }
 
 impl Stage {
+    /// How a surface takes light, and what it reflects of the picture.
+    pub(crate) const SHARE: &str = include_str!("share.wgsl");
+    pub(crate) const ALONE: &str = include_str!("alone.wgsl");
+
     pub(crate) const ALL: [Self; 8] = [
         Self::Picture,
         Self::Around,
@@ -228,16 +232,30 @@ impl Stage {
 
     /// Joins a shader with what all of them share.
     pub(crate) fn source(source: &str) -> String {
+        Self::source_with(Self::SHARE, Self::ALONE, source)
+    }
+
+    /// The same with others in place of [`Self::SHARE`] and [`Self::ALONE`].
+    pub(crate) fn source_with(share: &str, alone: &str, source: &str) -> String {
         let shared =
             [include_str!("light.wgsl"), include_str!("around.wgsl"), include_str!("many.wgsl")];
-        [&shared.concat(), source].concat()
+        [&shared.concat(), share, alone, source].concat()
     }
 
     /// Prepares a shader with what all of them share.
     pub(crate) fn compile(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+        Self::compile_whole(device, label, Self::source(source))
+    }
+
+    /// Prepares a shader that already has it.
+    pub(crate) fn compile_whole(
+        device: &wgpu::Device,
+        label: &str,
+        source: String,
+    ) -> wgpu::ShaderModule {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(Self::source(source).into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         })
     }
 

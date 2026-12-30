@@ -627,6 +627,8 @@ mod tests {
         assert_eq!(coat.numbers["heat"].parts(), [2.0]);
         assert_eq!(serde_json::to_value(coat).unwrap()["numbers"], json!({"heat": 2.0}));
         let many: serde_json::Map<_, _> = (0..33).map(|it| (format!("n{it}"), json!(1))).collect();
+        let images: serde_json::Map<_, _> =
+            (0..17).map(|it| (format!("n{it}"), json!({"file": "a.png"}))).collect();
         let (own, all) = ("/entities/0/material", "/materials/lava/numbers");
         for (place, value, code, path) in [
             (format!("{own}/name"), json!("ice"), "unknown_material", "entities[0].material.name"),
@@ -648,11 +650,24 @@ mod tests {
                 "bad_material_number",
                 "materials.lava.numbers.heat",
             ),
+            (format!("{all}/9a"), json!(1), "bad_material_name", "materials.lava.numbers.9a"),
             (
-                format!("{all}/9a"),
-                json!(1),
-                "bad_material_number_name",
-                "materials.lava.numbers.9a",
+                "/materials/lava/corners".into(),
+                json!({"cells": 0, "reach": 1}),
+                "bad_material_corners",
+                "materials.lava.corners",
+            ),
+            (
+                "/materials/lava/images".into(),
+                json!({"Moss": {"file": "a.png"}}),
+                "bad_material_name",
+                "materials.lava.images.Moss",
+            ),
+            (
+                "/materials/lava/images".into(),
+                json!(images),
+                "too_many_material_images",
+                "materials.lava.images",
             ),
             (all.into(), json!(many), "too_many_material_numbers", "materials.lava.numbers"),
             (
@@ -665,6 +680,26 @@ mod tests {
             let found = read(&place, value).unwrap_err();
             assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
         }
+        let mut scene = scene();
+        scene["models"] = json!({"glass": "glass.glb"});
+        scene["materials"] = json!({"clear": {"file": "clear.wgsl", "sees_behind": true}});
+        scene["entities"][0]["material"] = json!({"name": "clear"});
+        assert!(parse_scene(&scene.to_string()).unwrap().materials["clear"].sees_behind);
+        let film = json!({"name": "clear"});
+        for (materials, films, code, path) in [
+            (true, json!([{"name": "none"}]), "unknown_material", "look.films[0].name"),
+            (true, json!(vec![&film; 9]), "too_many_films", "look.films"),
+            (false, json!([&film]), "film_that_sees_nothing", "look.films[0]"),
+        ] {
+            let mut scene = scene.clone();
+            scene["materials"]["clear"]["sees_behind"] = json!(materials);
+            scene["look"] = json!({"films": films});
+            let found = parse_scene(&scene.to_string()).unwrap_err();
+            assert_eq!((found[0].code, found[0].path.as_str()), (code, path));
+        }
+        scene["entities"][0]["model"] = json!("glass");
+        let found = parse_scene(&scene.to_string()).unwrap_err();
+        assert_eq!(found[0].code, "model_that_sees_behind");
     }
 
     #[test]

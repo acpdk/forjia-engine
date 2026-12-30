@@ -366,7 +366,7 @@ fn grid() -> (Vec<f32>, Vec<u16>) {
     (corners.collect(), order.collect())
 }
 
-fn uniform(device: &wgpu::Device, numbers: &[f32]) -> wgpu::Buffer {
+pub(crate) fn uniform(device: &wgpu::Device, numbers: &[f32]) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("water"),
         contents: &to_bytes(numbers),
@@ -375,7 +375,7 @@ fn uniform(device: &wgpu::Device, numbers: &[f32]) -> wgpu::Buffer {
 }
 
 /// A texture that another one can be copied to.
-fn create_like(device: &wgpu::Device, other: &wgpu::TextureView) -> wgpu::TextureView {
+pub(crate) fn create_like(device: &wgpu::Device, other: &wgpu::TextureView) -> wgpu::TextureView {
     let other = other.texture();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("water"),
@@ -394,7 +394,11 @@ fn create_like(device: &wgpu::Device, other: &wgpu::TextureView) -> wgpu::Textur
     texture.create_view(&Default::default())
 }
 
-fn copy(encoder: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, to: &wgpu::TextureView) {
+pub(crate) fn copy(
+    encoder: &mut wgpu::CommandEncoder,
+    from: &wgpu::TextureView,
+    to: &wgpu::TextureView,
+) {
     let size = from.texture().size();
     encoder.copy_texture_to_texture(
         from.texture().as_image_copy(),
@@ -403,7 +407,7 @@ fn copy(encoder: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, to: &wgpu:
     );
 }
 
-fn begin<'a>(
+pub(crate) fn begin<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     light: &wgpu::TextureView,
     depth: Option<&wgpu::TextureView>,

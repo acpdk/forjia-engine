@@ -364,7 +364,8 @@ fn surface(at: At, plain: Surface) -> Surface {
 
 - `plain` is the shape without a material, with the `color` of its entity, or the model as its file says,
   with its images. Return it with what you change:
-  `color`, `metallic`, `roughness`, `normal`, `glow` (light of its own, that may be above 1), `open`
+  `color`, `metallic`, `roughness`, `shine` (what it reflects seen from the front if it is not metal: 0.04 in
+  nearly everything, 0 in a drawing), `normal`, `glow` (light of its own, that may be above 1), `open`
   (the share of the light from all sides that arrives), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
@@ -375,9 +376,68 @@ fn surface(at: At, plain: Surface) -> Surface {
   value for each whole place.
 - `numbers` are what each entity may have different, one number or lists of 2 to 4. The rules change them
   in every tick: `body.material.as_mut().unwrap().set("heat", 9.0)`.
+- `images` are up to 16 PNG or JPEG files of the same size that the function reads by their names, such as
+  `"images": {"moss": {"file": "moss.png"}, "bumps": {"file": "bumps.png", "holds": "numbers"}}`.
+  `image_at(moss, soft, at.uv * 4)` is a pixel of one, which repeats beyond its edges; `pixelated` in place
+  of `soft` keeps the squares of pixel art. `numbers_at` does the same for one that holds numbers.
+  `out.normal = relief_at(at, numbers_at(bumps, soft, at.uv))` gives the surface the relief of an image,
+  with its green up as in glTF.
+- `"corners": {"cells": 64, "reach": 0.3}` makes the same file move the corners of things, as waves, grass
+  or a flag, with a second function:
+
+  ```wgsl
+  fn corner(at: At) -> vec3f {
+      return at.own + vec3f(0, sin(at.own.x * 4 + at.seconds * 2) * 0.3, 0);
+  }
+  ```
+
+  It says where the corner at `own` goes, at most `reach` metres away. The engine finds where the bent
+  surface looks, and its shadow bends too. `cells` are the squares along the longest side of a shape; a
+  model keeps its corners. In the other function `own` is the place after it moved, and `uv` that before.
+  Where a box has an edge, the same `own` must move the same, or it opens. What it hits does not bend.
+- The engine lights a surface as a real one. With a third function in the file it takes the light of the
+  sun and of each lamp as the game says: in steps as in a drawing, or soft as skin and wax:
+
+  ```wgsl
+  fn light(at: At, facing: f32, clear: f32) -> vec3f {
+      return vec3f(smoothstep(0.4, 0.45, facing * clear));
+  }
+  ```
+
+  It gives the share of that light that arrives, in red, green and blue. `facing` is 1 where the surface
+  looks at the light, 0 at its side and -1 where it looks away, and `clear` is what is not in the shadow,
+  from 0 to 1. A real surface is `vec3f(max(facing, 0) * clear)`. `light_from(at, direction)`, also in
+  `surface`, is the light that comes from all sides on what looks there, for a bright edge in `glow`.
+- `"sees_behind": true` is for glass, water, hot air or a shield: what is behind is already in the
+  picture, and the file reads it. This is a glass that bends it and takes some of its colour:
+
+  ```wgsl
+  fn surface(at: At, plain: Surface) -> Surface {
+      let bent = refract(-at.to_eye, at.normal, 1 / 1.5);
+      let behind = behind_at(picture_at(at.world + bent * 0.1));
+      var out = plain;
+      out.color = vec3f(0);
+      out.roughness = 0.05;
+      out.glow = behind.color * vec3f(0.8, 0.95, 0.85);
+      return out;
+  }
+  ```
+
+  `picture_at(place)` is where a place of the scene is in the picture. `behind_at` gives the `color` that is
+  there, its `place` and whether it `is_sky`, so `distance(behind.place, at.world)` is how much water there
+  is. The surface also reflects the picture. Those that are nearer see the others. Only a `shape` can have
+  it, it leaves no shadow, and what is hidden or out of the picture is not there to be found.
+- `"look": {"films": [{"name": "ink", "numbers": {"dark": 0.8}}]}` lays such materials over the whole picture,
+  up to 8, one after another. There `plain.color` is the picture, `at.uv` the place in it, and the `color`
+  that the function returns takes its place: lines around things, hot air, or the view under water.
+  Texts, labels, particles and the smoke of rooms go over them, and then the colours of `look`.
+  `away_at(uv)` is how many metres in front of the camera the picture is there, and `pixel_size()` the size of
+  a pixel in `uv`. [examples/](examples/README.md) has a drawing made so.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
-  does not have. Call `dpdx`, `dpdy` and `fwidth` outside any `if` or loop, or Chrome refuses them.
+  does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`
+  or loop, or Chrome refuses them. Inside, `image_at_level(moss, soft, at.uv, 0)` and `numbers_at_level`
+  read an image.
 - A `shape` that does not `break` or a `model` can have a material. On a model it covers all its parts,
   and only the parts that its file makes see-through show what is behind when `opacity` is less than 1.
   `own` does not follow the bones: on a model that moves them, place marks with `uv`.

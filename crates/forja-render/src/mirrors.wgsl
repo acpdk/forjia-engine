@@ -5,7 +5,7 @@
 // From the picture to the scene.
 @group(1) @binding(0) var<uniform> to_scene: mat4x4f;
 @group(1) @binding(1) var depths: texture_depth_2d;
-@group(1) @binding(2) var light: texture_2d<f32>;
+@group(1) @binding(2) var picture: texture_2d<f32>;
 @group(1) @binding(3) var smoothing: sampler;
 // Where the surface of each pixel looks and its roughness; 0 without any that shines.
 @group(1) @binding(4) var surfaces: texture_2d<f32>;
@@ -26,7 +26,7 @@ fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
 @fragment
 fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let at = vec2i(pixel.xy);
-    let own = textureLoad(light, at, 0);
+    let own = textureLoad(picture, at, 0);
     let surface = textureLoad(surfaces, at, 0);
     let share = textureLoad(shares, at, 0).rgb;
     let counts = 1 - smoothstep(ROUGH.x, ROUGH.y, surface.w);
