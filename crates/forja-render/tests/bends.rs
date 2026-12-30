@@ -19,7 +19,7 @@ fn art(corner: &str, surface: &str, reach: f32) -> Art {
         "fn corner(at: At) -> vec3f {{ {corner} }}
         fn surface(at: At, plain: Surface) -> Surface {{ {surface} }}"
     );
-    let corners = Some(MaterialCorners { cells: 16, reach });
+    let corners = Some(MaterialCorners { cells: 16, reach, near_camera: false });
     let own = MaterialArt {
         source,
         numbers: BTreeMap::new(),
@@ -172,4 +172,32 @@ fn what_bends_leaves_no_trail_in_joined_pictures() {
     let [bent, moved] = [render(&art, true), render(&plain, false)];
     let worst = bent.rgba.iter().zip(&moved.rgba).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
     assert!(worst <= 6, "{worst}");
+}
+
+#[test]
+fn the_corners_of_something_large_are_close_together_only_near_the_camera() {
+    // A narrow ridge in front of the camera, on a ground whose even corners are 6 metres apart.
+    let ridge = "let away = abs(at.own.z - 48);
+        return at.own + vec3f(0, select(0.0, 1.5, away < 1.2 && at.apart < 2.5), 0);";
+    let mut near = art(ridge, FLAT, 2.0);
+    near.materials.get_mut("own").unwrap().corners.as_mut().unwrap().near_camera = true;
+    let ground = Item { size: [100.0, 0.2, 100.0], ..item(Shape::Box) };
+    let projection = Projection::Perspective { fov_degrees: 60.0 };
+    let camera = Camera { position: [0.0, 1.0, 51.0], target: [0.0, 1.0, 0.0], projection };
+    let mut scene = Frame { camera, ..with_shape(ground) };
+    // Above and below the horizon.
+    let seen = |art: &Art, scene: &Frame| {
+        let image = draw(art, scene);
+        [36, 60].map(|y| pixel(&image, [40, y]) == [255; 3])
+    };
+    assert_eq!(seen(&near, &scene), [true, true]);
+    assert_eq!(seen(&art(ridge, FLAT, 2.0), &scene), [false, true]);
+    // It ends where it did, also seen from far away and from its other side.
+    near.materials.get_mut("own").unwrap().source =
+        art("return at.own;", FLAT, 2.0).materials["own"].source.clone();
+    for position in [[30.0, 20.0, 80.0], [-70.0, 5.0, -20.0]] {
+        scene.camera.position = position;
+        let even = art("return at.own;", FLAT, 2.0);
+        assert!(draw(&near, &scene) == draw(&even, &scene), "{position:?}");
+    }
 }
