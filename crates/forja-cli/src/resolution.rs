@@ -83,6 +83,11 @@ impl Resolution {
         (self.trial, self.rest) = (None, Rest::default());
     }
 
+    /// The next pictures take another time with the same pixels.
+    pub(crate) fn forget_times(&mut self) {
+        self.times.clear();
+    }
+
     /// Notes that a picture took `time` to draw, of the `budget` it had, when it may be drawn at the `least`
     /// or at the `most` share. Says whether pictures are late and fewer pixels are not possible or no help.
     pub(crate) fn note(

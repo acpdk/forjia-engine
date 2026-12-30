@@ -26,12 +26,16 @@ pub struct Quality {
     pub many_lamps: bool,
     /// Lets the graphics card leave out what something hides. The picture is the same.
     pub skip_hidden: bool,
+    /// Pictures among which some work is shared out, from 1 to [`MOST_SPREAD`](crate::MOST_SPREAD): the
+    /// shadow maps of the sun that are far away, what rooms reflect and the bounced light. It costs the
+    /// same with few pixels, and what stops moving ends the same. Pixel art goes without it.
+    pub spread: u32,
 }
 
 impl Default for Quality {
     /// The plainest way: every pixel once.
     fn default() -> Self {
-        Self { resolution: 1.0, steady: false, many_lamps: false, skip_hidden: false }
+        Self { resolution: 1.0, steady: false, many_lamps: false, skip_hidden: false, spread: 1 }
     }
 }
 
@@ -53,6 +57,7 @@ impl Quality {
             steady: self.steady || other.steady,
             many_lamps: self.many_lamps || other.many_lamps,
             skip_hidden: self.skip_hidden || other.skip_hidden,
+            spread: self.spread.max(other.spread),
         }
     }
 }
@@ -133,7 +138,13 @@ mod tests {
         let pixels = Some(Pixels { width: 32, height: 18, palette: Vec::new() });
         renderer.load(&Art { pixels, enlarges: true, ..Art::default() }).unwrap();
         let plain = frame(DEEP);
-        let all = Quality { resolution: 0.5, steady: true, many_lamps: true, skip_hidden: true };
+        let all = Quality {
+            resolution: 0.5,
+            steady: true,
+            many_lamps: true,
+            skip_hidden: true,
+            spread: 4,
+        };
         let chosen = Frame { quality: all, ..plain.clone() };
         let [plain, chosen] = [plain, chosen].map(|it| renderer.render(&it, 128, 72).unwrap());
         assert!(plain == chosen);

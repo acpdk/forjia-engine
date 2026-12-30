@@ -1,3 +1,5 @@
+mod rooms;
+
 use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -35,6 +37,7 @@ use crate::sight::Sight;
 use crate::sky::SkyPainter;
 use crate::slots::{KeptLamps, Slots};
 use crate::smoke::{self, SmokePainter};
+use crate::spread::{SunMaps, SunTurns};
 use crate::sprites::Sprites;
 use crate::squeeze;
 use crate::stages::{self, Stages};
@@ -102,6 +105,7 @@ pub(crate) struct Painter {
     texts: Texts,
     emptier: Emptier,
     sun_maps: KeptMaps,
+    sun_turns: SunTurns,
     lamp_maps: KeptMaps,
     still: StillThings,
     /// The same maps with only what is still.
@@ -129,9 +133,15 @@ pub(crate) struct Painter {
     palette: Option<Palette>,
     /// The light of the last picture before it had colours, only while `Some` waits for it.
     pub(crate) wanted_light: RefCell<Option<Option<wgpu::Texture>>>,
+    /// Whether the last picture had work that `Quality::spread` shares out.
+    pub(crate) has_shared: Cell<bool>,
     /// Only while a picture is measured.
     pub(crate) stages: RefCell<Option<Stages>>,
 }
+
+/// Where the maps of the sun are in their texture, the finest first.
+const SUN_CORNERS: [(u32, u32); shadows::MAPS] =
+    [(0, 0), (shadows::SIDE, 0), (0, shadows::SIDE), (shadows::SIDE, shadows::SIDE)];
 
 /// The shadow maps of one texture, and the same with only what is still.
 struct Maps<'a> {
@@ -293,6 +303,7 @@ impl Painter {
             texts,
             emptier,
             sun_maps: KeptMaps::default(),
+            sun_turns: SunTurns::default(),
             lamp_maps: KeptMaps::default(),
             still: StillThings::default(),
             still_sun_maps: StillMaps::default(),
@@ -309,6 +320,7 @@ impl Painter {
             most_resolution: 1.0,
             palette: None,
             wanted_light: RefCell::default(),
+            has_shared: Cell::new(false),
             stages: RefCell::default(),
         })
     }
@@ -345,6 +357,7 @@ impl Painter {
     /// Draws every shadow and reflection again in the next picture, even if nothing moved.
     pub(crate) fn forget(&self) {
         self.sun_maps.forget();
+        self.sun_turns.forget();
         self.lamp_maps.forget();
         self.still.forget();
         self.still_sun_maps.forget();
@@ -489,6 +502,7 @@ impl Painter {
         picture: &wgpu::Texture,
         is_alone: bool,
     ) {
+        self.has_shared.set(false);
         let frame = &*self.coats.apart(frame);
         let resolution = self.resolution(frame).map_or(1.0, |it| it.min(self.most_resolution));
         let (width, height) = (
@@ -599,18 +613,24 @@ impl Painter {
             FlatMaps::default()
         };
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
-        for (index, room) in (0..).zip(&rooms) {
+        // A picture alone cannot wait, and in pixel art every pixel is exact.
+        let spread = if is_alone || self.small_size.is_some() { 1 } else { frame.quality.spread };
+        self.draw_rooms(encoder, frame, &things, (&rooms, spread), |room| {
             let map =
                 boxes.as_ref().and_then(|boxes| shadows::map_of_room(&frame.sun, room, boxes));
-            let view = RoomView::new(room, frame, map, (many.as_ref(), &flat));
-            self.draw_room(encoder, frame, &things, (index, room, view));
-            self.end_stage(encoder, "rooms");
-        }
+            RoomView::new(room, frame, map, (many.as_ref(), &flat))
+        });
         let reflected = (!rooms.is_empty()).then(|| {
             [self.reflections().view(&self.device), self.reflections().bounces(&self.device)]
         });
-        let maps = maps_of(&camera, aspect);
-        let world = self.light_world(encoder, (frame, is_alone), &shapes);
+        let maps = maps_of(&camera, aspect).map(|maps| {
+            let is_kept = |index: usize| {
+                let corner = SUN_CORNERS.get(index);
+                corner.is_some_and(|corner| self.sun_maps.mark_at(*corner).is_some())
+            };
+            self.sun_turns.next(&maps, spread, is_kept)
+        });
+        let world = self.light_world(encoder, (frame, is_alone, spread), &shapes);
         if world.is_some() {
             self.end_stage(encoder, "bounced light");
         }
@@ -669,7 +689,7 @@ impl Painter {
     fn light_world(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        (frame, is_alone): (&Frame, bool),
+        (frame, is_alone, spread): (&Frame, bool, u32),
         shapes: &[Item],
     ) -> Option<Around> {
         if Stage::of_picture(frame) != Stage::Around {
@@ -681,13 +701,15 @@ impl Painter {
         let shapes = shapes.map(|item| Thing::of_shape(&item));
         let things = shapes.chain(self.models.things(frame)).collect();
         let things = (things, self.models.fields(&self.device));
-        Some(world.light(
+        let around = world.light(
             (&self.device, &self.queue),
             encoder,
             &self.views,
-            (frame, is_alone),
+            (frame, is_alone, spread),
             things,
-        ))
+        );
+        self.has_shared.set(self.has_shared.get() || world.is_working());
+        Some(around)
     }
 
     /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
@@ -697,11 +719,7 @@ impl Painter {
         frame: &Frame,
         things: &Things<'_>,
         eye: Eye<'_>,
-        (maps, rooms, world): (
-            Option<&[ShadowMap; shadows::MAPS]>,
-            Option<view::Rooms<'_>>,
-            Option<&Around>,
-        ),
+        (maps, rooms, world): (Option<&SunMaps>, Option<view::Rooms<'_>>, Option<&Around>),
         light: &wgpu::TextureView,
     ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
         let eye_size = eye.size;
@@ -718,7 +736,10 @@ impl Painter {
         };
         let contact = has_contact.then(|| create_shade(&self.device, half));
         let textures = (contact.as_ref(), rooms, world);
-        let views = self.views.prepare(&self.device, &self.queue, eye, frame, maps, textures);
+        let views = {
+            let maps = maps.map(|maps| maps.map(|(map, _)| map));
+            self.views.prepare(&self.device, &self.queue, eye, frame, maps.as_ref(), textures)
+        };
         let sight = Sight::new(views.matrix, height);
         if let Some(contact) = &contact {
             // With the pixels that the shade has, because more detail than them is not seen in it.
@@ -1082,63 +1103,6 @@ impl Painter {
         self.reflections.get_or_init(|| Reflections::new(&self.device, &self.views))
     }
 
-    /// Draws what is seen from the middle of a room, if it changed.
-    fn draw_room(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &Frame,
-        things: &Things<'_>,
-        (index, item, room): (u32, &Item, RoomView),
-    ) {
-        let mut hasher = DefaultHasher::new();
-        room.mark(&mut hasher);
-        for matrix in room.matrices() {
-            things.mark(matrix).hash(&mut hasher);
-        }
-        for corner in room.kept_corners() {
-            self.lamp_maps.mark_at(corner).hash(&mut hasher);
-        }
-        for matrix in room.faces {
-            let sight = Sight::new(matrix, reflections::SIDE);
-            things.labels.mark(&sight, &mut hasher);
-            things.particles.mark(&sight, &mut hasher);
-        }
-        let reflections = self.reflections();
-        if !reflections.has_changed(index, hasher.finish()) {
-            return;
-        }
-        let (matrices, sun_map) = (room.faces, room.sun_map);
-        let bounces = reflections.bounces_of(&self.device, index);
-        let of_room = (item, &bounces);
-        let (faces, relight, shadows) =
-            self.views.prepare_room(&self.device, &self.queue, frame, of_room, room);
-        self.draw_sun_shadows(encoder, things, (sun_map.as_slice(), &shadows));
-        self.draw_lamp_shadows(encoder, things, &shadows);
-        for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
-            let [light, share, depth] = reflections.side(&self.device, face);
-            let sight = Sight::new(matrix, reflections::SIDE);
-            let targets = (&light, Some(&share), &depth);
-            let mut pass =
-                self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None, false));
-            self.labels.draw(&mut pass, Stage::Room, (&things.labels, things.labels.all()));
-        }
-        // First bounces the light that comes straight, and then also what that leaves everywhere.
-        reflections.bounce(&self.device, encoder, (index, item, false));
-        reflections.relight(&self.device, encoder, &relight);
-        reflections.bounce(&self.device, encoder, (index, item, true));
-        // Flames are seen in the reflections, but the light of a fire comes from its lamp.
-        for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
-            if things.particles.are_seen(&Sight::new(matrix, reflections::SIDE)) {
-                let [light, depth] = reflections.relit_side(&self.device, face);
-                let mut pass = begin_again(encoder, &light, &depth);
-                pass.set_bind_group(0, view, &[]);
-                let all = (&things.particles, things.particles.all());
-                self.particles.draw(&self.device, (&mut pass, Stage::Room), all, &depth);
-            }
-        }
-        reflections.join(&self.device, encoder, index);
-    }
-
     /// Measures in `target`, of `size`, the light from all sides that reaches each place.
     fn draw_contact(
         &self,
@@ -1188,24 +1152,28 @@ impl Painter {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
-        (maps, views): (&[ShadowMap], &ShadowViews),
+        (maps, views): (&[(ShadowMap, bool)], &ShadowViews),
     ) {
         if maps.is_empty() {
             return;
         }
         let side = shadows::SIDE;
-        let corners = [(0, 0), (side, 0), (0, side), (side, side)];
-        let maps = corners.into_iter().zip(maps);
-        let maps = maps.map(|(corner, map)| Map {
-            corner,
-            side,
-            matrix: map.matrix,
-            // A room takes the place of the first map of what the camera sees.
-            origin: (views.sun.len() > 1).then_some(map.origin),
-        });
+        // A room takes the place of the first map of what the camera sees.
+        let is_of_camera = views.sun.len() > 1;
+        let maps = SUN_CORNERS.into_iter().zip(maps).zip(&views.sun);
+        let (maps, of_maps): (Vec<Map>, Vec<_>) = maps
+            .filter(|((_, (_, is_turn)), _)| *is_turn)
+            .map(|((corner, (map, _)), view)| {
+                let origin = is_of_camera.then_some(map.origin);
+                (Map { corner, side, matrix: map.matrix, origin }, view)
+            })
+            .unzip();
+        let are_all = maps.len() == shadows::MAPS;
         let kept = Maps { all: &self.sun_maps, still: &self.still_sun_maps };
         let kept = (kept, self.views.shadows(&self.device), side);
-        self.draw_maps(encoder, things, kept, (maps.collect(), views.sun.iter().collect()));
+        // The finest map never waits.
+        let has_far = self.draw_maps(encoder, things, kept, (maps, of_maps, are_all));
+        self.has_shared.set(self.has_shared.get() || has_far);
     }
 
     /// Draws what each lamp sees to its six sides, all in one texture.
@@ -1222,22 +1190,25 @@ impl Painter {
         let of_maps = views.lamps.iter().flat_map(|(_, views)| views).collect();
         let kept = Maps { all: &self.lamp_maps, still: &self.still_lamp_maps };
         let kept = (kept, self.views.lamp_shadows(&self.device), views.lamp_side);
-        self.draw_maps(encoder, things, kept, (maps, of_maps));
+        self.draw_maps(encoder, things, kept, (maps, of_maps, true));
     }
 
-    /// Draws in `target` the maps that show something else than what `kept` has, each with its view.
+    /// Draws in `target` the maps that show something else than what `kept` has, each with its view. They
+    /// may be all that the texture has, or only some. Returns whether one was not in the first corner.
     fn draw_maps(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
         (kept, target, side): (Maps<'_>, &wgpu::TextureView, u32),
-        (maps, views): (Vec<Map>, Vec<&wgpu::BindGroup>),
-    ) {
+        (maps, views, are_all): (Vec<Map>, Vec<&wgpu::BindGroup>, bool),
+    ) -> bool {
         let mark = |map: &Map| things.mark(map.matrix);
-        let (are_new, are_all) = kept.all.changed(side, &maps, true, mark);
+        let (are_new, are_all) = kept.all.changed(side, &maps, are_all, mark);
         let changed = maps.into_iter().zip(views).zip(are_new).filter(|(_, is_new)| *is_new);
-        let changed = changed.map(|(it, _)| it).collect();
+        let changed: Vec<_> = changed.map(|(it, _)| it).collect();
+        let is_after_first = changed.iter().any(|(map, _): &(Map, _)| map.corner != (0, 0));
         self.draw_changed(encoder, things, (target, kept.still, are_all), changed);
+        is_after_first
     }
 
     /// Draws the maps of the lamps whose turn it is, when they are many, if they show something else.
