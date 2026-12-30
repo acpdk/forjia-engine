@@ -14,7 +14,15 @@ fn start(samples: impl IntoIterator<Item = f32>, side: f32) -> (Box<dyn Sound>, 
         settings: Default::default(),
         slice: None,
     };
-    Placed { data, pan: side * WIDEST_PAN, for_headphones: true }.into_sound().unwrap()
+    Placed {
+        data,
+        pan: side * WIDEST_PAN,
+        for_headphones: true,
+        coming: Coming::new(),
+        volume: 1.0,
+    }
+    .into_sound()
+    .unwrap()
 }
 
 fn hear(sound: &mut dyn Sound, count: usize) -> Vec<Frame> {
@@ -39,7 +47,7 @@ fn strength(frames: &[Frame], ear: impl Fn(&Frame) -> f32) -> f32 {
 #[test]
 fn a_sound_from_the_front_does_not_change() {
     let (mut sound, _playing) = start(wave(700.0), 0.0);
-    let heard = hear(&mut *sound, 5_000);
+    let heard = hear(&mut *sound, 5_200);
     for (index, wanted) in wave(700.0).enumerate() {
         assert_eq!(heard[index], Frame::from_mono(wanted), "frame {index}");
     }

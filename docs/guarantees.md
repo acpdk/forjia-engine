@@ -43,7 +43,7 @@ that two pull requests never edit the same lines.
 | A binding to a control that does not exist is reported with its place | `says_which_controls_do_not_exist`, `checks_bindings`, `checks_touch_areas`, `refuses_repeated_names_and_too_many_controls` |
 | `play` works in a real window with the keyboard, and answers when Escape or the system ends it | `a_person_plays_with_the_keyboard_and_leaves_with_escape_or_a_signal` |
 | A sound is heard as recorded, from the first frame mixed after its event | `a_sound_is_heard_bit_by_bit_from_the_first_frame` |
-| The mix never clips, and the sound thread never asks for memory while mixing | `too_many_loud_sounds_neither_clip_nor_ask_for_memory`, `leaves_a_normal_mix_alone_and_never_passes_the_ceiling` |
+| The mix never clips, and the sound thread never asks for memory while mixing | `too_many_loud_sounds_neither_clip_nor_ask_for_memory`, `leaves_a_normal_mix_alone_and_never_passes_the_ceiling`, `what_is_known_to_come_is_lowered_little_by_little` |
 | Music and loops repeat without a gap | `music_repeats_without_a_gap`, `a_loop_goes_on_without_a_gap_and_as_recorded` |
 | A loop follows its value and strength without clicks (exception: E46), and ends when the rules stop giving it or the game ends | `the_value_changes_the_height_of_the_sound`, `changes_starts_and_ends_do_not_click`, `a_loop_is_heard_until_the_game_ends` |
 | With too many loops the loudest are heard, one already heard being preferred by 3 dB; if all change at once they may take 0.1 seconds | `above_the_limit_the_loudest_are_heard` |

@@ -167,7 +167,9 @@ A scene names its models and an entity uses one by its name:
 - Limits of one model: a file of 256 MB, 2 million triangles with 2 million corners between
   them, and 256 textures of 8192 pixels a side that
   take 512 MB once decoded. The models of a scene have 1024 materials and 1024 textures at most, and take
-  1 GB in the graphics card. One picture shows 50 million triangles at most, counting each entity.
+  1 GB in the graphics card. One picture shows 50 million triangles at most, counting for
+  each entity those that it needs at its distance, so a far tree is a few hundred. When they are more, all
+  the models lose a little detail until they fit.
 - Export models with all their detail. When a scene is loaded, the engine makes simpler
   versions of each part of a model, and draws the simplest ones that look the same from where they are
   seen. A whole castle may be one model. There is nothing to prepare or adjust, and loading takes about
@@ -1177,7 +1179,8 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
   Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
   takes to be heard, and `late_mixes` is `null` in those that do not count cuts.
-- When too many sounds coincide the whole mix gets quieter for a moment instead of clipping.
+- When too many sounds coincide the whole mix gets quieter for a moment instead of clipping. It begins 3 ms
+  before the peak, which it knows because the recordings are in memory: no sound is delayed for that.
 
 ### Headphones
 

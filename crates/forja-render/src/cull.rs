@@ -9,6 +9,7 @@ use glam::Mat4;
 use wgpu::util::DeviceExt;
 
 use crate::clusters::Clusters;
+use crate::detail::UNSEEN;
 use crate::frame::to_bytes;
 use crate::pyramid::{Builder, Pyramid};
 use crate::sight::Sight;
@@ -66,6 +67,8 @@ struct Batch<'a> {
 /// What to choose from in a picture.
 pub(crate) struct Choices<'a> {
     batches: Vec<Batch<'a>>,
+    /// How wrong they may be, in pixels.
+    mistake: f32,
     places: wgpu::Buffer,
     /// A `Batch` of the shader for each draw, two for each batch.
     numbers: wgpu::Buffer,
@@ -197,12 +200,12 @@ impl Cull {
     pub(crate) const STAGES: [Stage; 6] =
         [Stage::Picture, Stage::Around, Stage::Flat, Stage::Depth, Stage::Moved, Stage::Shiny];
 
-    /// Gets ready to choose from `meshes`, or nothing when there are none or too many. `moves` has
+    /// Gets ready to choose from `meshes`, that may be `mistake` pixels wrong, or nothing when there are none or too many. `moves` has
     /// how each place moved, if any did.
     pub(crate) fn prepare<'a>(
         &self,
         device: &wgpu::Device,
-        meshes: impl Iterator<Item = Mesh<'a>>,
+        (meshes, mistake): (impl Iterator<Item = Mesh<'a>>, f32),
         (places, moves): (&wgpu::Buffer, Option<&wgpu::Buffer>),
     ) -> Option<Choices<'a>> {
         let batches = in_batches(meshes)?;
@@ -254,6 +257,7 @@ impl Cull {
             no_draws: filled(&no_draws, wgpu::BufferUsages::COPY_SRC),
             numbers,
             chosen,
+            mistake,
             batches,
         })
     }
@@ -313,6 +317,8 @@ impl Cull {
         let mut numbers = matrix.to_cols_array().to_vec();
         numbers.extend(filled.map_or(Mat4::IDENTITY, |(_, matrix)| matrix).to_cols_array());
         numbers.extend(away.to_array());
+        // The shader asks for a mistake of `UNSEEN`.
+        let pixels = pixels * UNSEEN / seen.choices.mistake;
         numbers.extend([width as f32, height as f32, pixels, has_depths]);
         let sight = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("choose clusters"),

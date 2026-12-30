@@ -1,0 +1,8 @@
+# Guarantees: the detail of models
+
+| Guarantee | Tests |
+|---|---|
+| Grass, leaves and other loose thin pieces cover about the same from far as from near, and their light is about the same: at least 80 percent of it | `a_meadow_covers_the_same_from_far`, `thin_leaves_are_as_bright_together_from_far` |
+| What is in one piece gets no more corners | `what_is_in_one_piece_gets_no_more_corners` |
+| A bush of loose twigs and leaves that touch each other is left with a few hundred triangles from far | `a_bush_has_few_triangles_from_far` |
+| A picture counts only the triangles that each model needs at its distance. When they are too many, the models lose as much detail as is needed, and turning the camera does not change it | `a_crowd_counts_only_the_triangles_that_it_needs`, `models_lose_only_the_detail_that_does_not_fit_and_not_when_the_camera_turns` |

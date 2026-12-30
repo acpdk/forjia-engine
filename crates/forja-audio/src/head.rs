@@ -15,6 +15,7 @@ use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::sound::{Sound, SoundData};
 use kira::{Frame, Panning, Tween};
 
+use crate::ahead::{Coming, Early};
 use crate::place::WIDEST_PAN;
 
 /// Seconds that sound takes to go over half the width of a head of 17.5 centimetres.
@@ -52,6 +53,9 @@ pub(crate) struct Placed {
     /// The one of speakers.
     pub pan: f32,
     pub for_headphones: bool,
+    pub coming: Coming,
+    /// The strength of its group.
+    pub volume: f32,
 }
 
 impl SoundData for Placed {
@@ -61,14 +65,16 @@ impl SoundData for Placed {
     fn into_sound(self) -> Result<(Box<dyn Sound>, Playing), ()> {
         if !self.for_headphones {
             let (sound, handle) = self.data.panning(self.pan).into_sound()?;
-            return Ok((sound, Playing { sound: handle, side: None }));
+            let early = Early::new(sound, &self.coming, self.volume);
+            return Ok((Box::new(early), Playing { sound: handle, side: None }));
         }
         let (sound, handle) = self.data.panning(Panning::CENTER).into_sound()?;
         let (writer, reader) = command_writer_and_reader();
         let side = self.pan / WIDEST_PAN;
         let ears = [-1.0, 1.0].map(|at| Ear::new(at, side));
         let head = Head { sound, ears, side, wanted: side, reader, ending: 0 };
-        Ok((Box::new(head), Playing { sound: handle, side: Some(writer) }))
+        let early = Early::new(Box::new(head), &self.coming, self.volume);
+        Ok((Box::new(early), Playing { sound: handle, side: Some(writer) }))
     }
 }
 

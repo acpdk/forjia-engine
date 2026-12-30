@@ -12,6 +12,8 @@ use kira::command::{CommandReader, CommandWriter, command_writer_and_reader};
 use kira::info::Info;
 use kira::sound::{Sound, SoundData};
 
+use crate::ahead::{AHEAD, Coming};
+
 /// Quicker than this, a change would click.
 const SHORTEST_CHANGE: f32 = 0.01;
 const LONGEST_CHANGE: f32 = 3_600.0;
@@ -29,19 +31,25 @@ pub(crate) struct Music {
 }
 
 impl Music {
-    pub(crate) fn new(tracks: BTreeMap<String, Recorded>) -> (Self, Players) {
+    /// `volume` is the strength of the whole group.
+    pub(crate) fn new(
+        tracks: BTreeMap<String, Recorded>,
+        coming: Coming,
+        volume: f32,
+    ) -> (Self, Players) {
         let (wishes, asked) = command_writer_and_reader();
         let names = tracks.keys().cloned().collect();
         let players = tracks.into_values().map(|(frames, strength)| Player {
             frames,
             strength,
             at: 0,
+            is_known: false,
             power: 0.0,
             wish: None,
             wanted: 0.0,
             step: 0.0,
         });
-        (Self { names, wishes }, Players { tracks: players.collect(), asked })
+        (Self { names, wishes }, Players { tracks: players.collect(), asked, coming, volume })
     }
 
     pub(crate) fn set(&mut self, tracks: &[MusicTrack<'_>]) {
@@ -67,6 +75,8 @@ pub(crate) fn count(heard: &mut BTreeMap<String, u64>, tracks: &[MusicTrack<'_>]
 pub(crate) struct Players {
     tracks: Vec<Player>,
     asked: CommandReader<Wishes>,
+    coming: Coming,
+    volume: f32,
 }
 
 struct Player {
@@ -74,6 +84,8 @@ struct Player {
     strength: f32,
     /// The next frame to play.
     at: usize,
+    /// Whether the mix was told what comes.
+    is_known: bool,
     /// The square of its volume. It is what goes evenly from one value to another, so that a track that
     /// replaces another in the same time leaves no hole between them.
     power: f32,
@@ -103,7 +115,7 @@ impl Player {
 
     fn add_to(&mut self, out: &mut [Frame]) {
         if self.wish.is_none() && self.power == 0.0 {
-            self.at = 0;
+            (self.at, self.is_known) = (0, false);
             return;
         }
         let from = self.power.sqrt() * self.strength;
@@ -120,6 +132,23 @@ impl Player {
         let next = self.at.saturating_add(out.len());
         self.at = next.checked_rem(self.frames.len()).unwrap_or(0);
     }
+
+    /// Tells the mix the `samples` that it does not know yet, as if the volume stayed as it is: in so
+    /// little time it hardly changes. Call it after [`Self::add_to`].
+    fn say_what_comes(&mut self, coming: &Coming, volume: f32, samples: usize) {
+        if self.wish.is_none() && self.power == 0.0 {
+            return;
+        }
+        let from = if self.is_known { AHEAD } else { samples };
+        let gain = self.power.sqrt() * self.strength * volume;
+        let start = self.at.saturating_add(from.saturating_sub(samples));
+        let start = start.checked_rem(self.frames.len()).unwrap_or(0);
+        let rest = self.frames.get(start..).unwrap_or_default();
+        let frames = rest.iter().chain(self.frames.iter().cycle());
+        let count = AHEAD.saturating_add(samples).saturating_sub(from);
+        coming.add(from, frames.take(count).map(|it| Frame::new(it.left * gain, it.right * gain)));
+        self.is_known = true;
+    }
 }
 
 impl Sound for Players {
@@ -128,7 +157,10 @@ impl Sound for Players {
         if let Some(wishes) = self.asked.read() {
             self.tracks.iter_mut().zip(wishes).for_each(|(track, wish)| track.ask(wish));
         }
-        self.tracks.iter_mut().for_each(|track| track.add_to(out));
+        for track in &mut self.tracks {
+            track.add_to(out);
+            track.say_what_comes(&self.coming, self.volume, out.len());
+        }
     }
 
     fn finished(&self) -> bool {
