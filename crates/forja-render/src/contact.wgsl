@@ -36,6 +36,58 @@ fn shorter(a: vec3f, b: vec3f) -> vec3f {
     return select(b, a, is_first);
 }
 
+// How many pixels of the map of the sun this shadow covers: what is nearer than that to what it
+// shades falls between them.
+const SUN_PIXELS = 5.0;
+const SUN_STEPS = 8;
+// The largest part of the height of the picture that it crosses.
+const SUN_HEIGHT = 0.12;
+
+// The fine shadow of the sun: 0 where the picture has something close between a place and the sun,
+// and 1 where it does not. It walks over the depth towards the sun, so that it is as fine as the
+// picture and costs the same with any number of triangles. `place` and `normal` are as in
+// `place_at`, and `grain` moves its steps, from 0 to 1.
+fn near_sun(place: vec3f, normal: vec3f, zoom: vec2f, grain: f32) -> f32 {
+    let has_depth = view.eye.w > 0;
+    let count = u32(view.sun_color.w);
+    if count == 0 { return 1.0; }
+    let turned = view.view_projection * vec4f(view.sun.xyz, 0);
+    let side = turned.xy / zoom;
+    let sun = vec3f(side, -sign(turned.z) * sqrt(max(1 - dot(side, side), 0)));
+    // What looks away from the sun has no light of it to lose.
+    if dot(normal, sun) < -0.2 { return 1.0; }
+    // About a pixel of the map that is used at this distance.
+    let coarse = select(0.0, -place.z / 400, has_depth);
+    let reach = SUN_PIXELS * clamp(coarse, view.shadow_pixels[0], view.shadow_pixels[count - 1]);
+    let end = place + sun * reach;
+    if -end.z <= NEAR { return 1.0; }
+    // In the picture a straight line stays straight, and so does one over its distance.
+    let size = vec2f(textureDimensions(depths));
+    let half_size = size / 2 * vec2f(1, -1);
+    let first = vec3f(place.xy, 1) / select(1.0, -place.z, has_depth);
+    let last = vec3f(end.xy, 1) / select(1.0, -end.z, has_depth);
+    let whole = (last.xy - first.xy) * zoom * half_size;
+    let long = length(whole);
+    // Far away it would fall inside its own pixel.
+    if long < 1 { return 1.0; }
+    let share = min(1, SUN_HEIGHT * size.y / long);
+    let from_ = first.xy * zoom * half_size + size / 2;
+    // The metres that a pixel covers, which is what the depth may be wrong by.
+    let pixel = 2 / (first.z * zoom.y * size.y);
+    for (var step = 0; step < SUN_STEPS; step++) {
+        let along = (f32(step) + grain) / f32(SUN_STEPS);
+        let part = along * along * share;
+        if part * long < 1 { continue; }
+        let there = from_ + whole * part;
+        if any(there < vec2f(0)) || any(there >= size) { break; }
+        let away = select(-mix(place.z, end.z, part), 1 / mix(first.z, last.z, part), has_depth);
+        let behind = away - metres_away(textureLoad(depths, vec2i(there), 0));
+        // How deep things are is not known, so what is far in front hides nothing.
+        if behind > pixel * 1.5 && behind < pixel * 4 + reach * 0.35 { return 0.0; }
+    }
+    return 1.0;
+}
+
 @fragment
 fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(at.xy);
@@ -48,9 +100,13 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let eye = select(vec3f(0, 0, 1), normalize(-place), has_depth);
 
     let height = f32(textureDimensions(depths).y);
-    let zoom = length(transpose(view.view_projection)[1].xyz) / select(1.0, -place.z, has_depth);
+    let rows = transpose(view.view_projection);
+    let zooms = vec2f(length(rows[0].xyz), length(rows[1].xyz));
+    let zoom = zooms.y / select(1.0, -place.z, has_depth);
     let reach = min(REACH * zoom / 2, MOST_HEIGHT) * height;
-    if reach < 1 { return vec4f(1, -place.z, 0, 0); }
+    let sun = near_sun(place, normal, zooms, f32((pixel.x + pixel.y * 3) & 3) / 4 + 0.125);
+    let away = select(place.z, -place.z, sun > 0);
+    if reach < 1 { return vec4f(1, away, 0, 0); }
     // Neighbours look in different directions; the smoothing of 4 x 4 pixels joins them.
     let turn = f32((pixel.x & 3) * 4 + ((pixel.x + pixel.y) & 3)) / 16;
     let start = f32((pixel.x + pixel.y * 3) & 3) / 4;
@@ -88,7 +144,7 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
         let open = (cosine + 2 * limits * sin(lean) - cos(2 * limits - lean)) / 4;
         seen += size * (open.x + open.y);
     }
-    return vec4f(pow(saturate(seen / f32(SLICES)), STRENGTH), -place.z, 0, 0);
+    return vec4f(pow(saturate(seen / f32(SLICES)), STRENGTH), away, 0, 0);
 }
 
 // Joins 4 x 4 pixels at the same distance.
@@ -96,11 +152,12 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
 fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let size = vec2i(textureDimensions(rough));
     let middle = textureLoad(rough, vec2i(at.xy), 0).rg;
+    let away = abs(middle.g);
     var sum = vec2f(0);
     for (var index = 0; index < 16; index++) {
         let pixel = clamp(vec2i(at.xy) + vec2i(index % 4 - 2, index / 4 - 2), vec2i(0), size - 1);
         let other = textureLoad(rough, pixel, 0).rg;
-        let weight = max(1 - abs(other.g - middle.g) / (middle.g * 0.05), 0.001);
+        let weight = max(1 - abs(abs(other.g) - away) / (away * 0.05), 0.001);
         sum += vec2f(other.r, 1) * weight;
     }
     return vec4f(sum.r / sum.g, middle.g, 0, 0);
