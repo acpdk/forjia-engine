@@ -43,6 +43,11 @@ impl SincTable {
         Self((0..TABLES).map(table).collect())
     }
 
+    /// The frame `part` after `whole`, with all the tones.
+    pub(crate) fn exact(&self, frames: &[Frame], whole: usize, part: f32) -> Frame {
+        self.read(frames, whole, part, 0)
+    }
+
     /// The recording at `whole` and a part between 0 and 1 more.
     fn read(&self, frames: &[Frame], whole: usize, part: f32, table: usize) -> Frame {
         let place = part * PLACES as f32;

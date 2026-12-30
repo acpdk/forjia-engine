@@ -1184,7 +1184,8 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   without a gap and is what most devices play without converting it. `check --sounds` says how to
   convert any other file with FFmpeg.
 - An agent checks the sound without speakers: `listen` writes the same mix a player hears, and
-  answers with its loudest peak and with the sounds that never played.
+  answers with its loudest peak and with the sounds that never played. [Its analysis](#analysis-of-the-sound)
+  says the rest.
 - `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
   sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
   In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
@@ -1215,6 +1216,21 @@ Two switches in `sounds.json` make events and loops lose what they lose in the w
 `"music_ducking_db": 8` in `sounds.json` is the most that the music gets quieter when an effect needs it to be
 heard. It only does so in the tones where both coincide, and only as much as is missing: the rest of the music
 goes on as it was recorded. Without it the music never changes.
+
+### Analysis of the sound
+
+`listen` answers with `analysis`, and turns what can be mended into a warning that says how:
+
+- `integrated_loudness_lufs` and `max_momentary_loudness_lufs`: how loud the whole and its loudest 0.4 seconds
+  are, as studios measure it (ITU-R BS.1770). `true_peak_db` is the highest point of the wave, also between two
+  samples.
+- `masked_events`: each kind of event that nobody notices, how many `times` of its `total`, the first tick, what
+  covers it (`masked_by`) and how much louder it should be (`needed_boost_db`), or `null` when it makes almost no
+  sound by itself.
+- `file_issues`: recordings with `leading_silence`, an `abrupt_end` that clicks, a `loop_discontinuity` where they
+  repeat, or `clipping`.
+
+It measures; it does not say whether a sound suits the game.
 
 ### Echo of a room
 
