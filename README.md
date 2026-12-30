@@ -625,6 +625,22 @@ them through their doors, hides players and lets a shot through. An entity gives
 - All the smoke of a scene fills 4,000 cubic metres at most.
 - How long it takes on a graphics card has not been measured yet; `measure` tells the time without it.
 
+## Ground
+
+`land` shows ground made of heights, such as a valley or a mountain, in the box of an entity:
+
+```json
+"lands": {"valley": {"heights": "valley.png", "colors": "valley-colors.png"}},
+"entities": [{"id": "ground", "position": [0, 0, 0], "size": [1000, 130, 1000], "color": [1, 1, 1],
+  "land": "valley", "material": {"name": "grass"}}]
+```
+
+`heights` is a grey PNG of 2 to 4,097 pixels a side, best of 16 bits: black is the bottom of the box and
+white its top, the first row is at -z and the first column at -x. `colors` is stretched over all of it.
+Its squares are small near the camera and large far away, so its size costs nearly nothing. A `material`
+of the game starts from those colours, and `at.normal.y` says how flat the ground is there. The ground
+cannot be turned.
+
 ## Water
 
 `water` fills the box of an entity up to its top: a puddle, a river, a lake or the sea. Its `color` is

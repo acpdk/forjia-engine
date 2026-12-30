@@ -333,7 +333,7 @@ impl Painter {
         self.forget_last();
         let images = self.models.load_coat_images(&self.device, &self.queue, art);
         self.coats.load(&self.device, art, &images);
-        let result = self.models.load(&self.device, &self.queue, art, &images);
+        let result = self.models.load(&self.device, &self.queue, &self.views, art, &images);
         self.sprites.load(&self.device, &self.queue, art);
         self.flat_shadows.load(art);
         self.puppets.load(&self.device, (&self.views, &self.sprites), art);

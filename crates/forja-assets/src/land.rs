@@ -1,9 +1,10 @@
 use std::path::Path;
 
 use forja_schema::Heights;
+use glam::Vec3;
 use png::{ColorType, Transformations};
 
-use crate::AssetError;
+use crate::{AssetError, Material, Mesh, Model, Texture, TextureUse, Wrap};
 
 /// Most heights in a row or a column.
 const MAX_SIDE: u32 = 4_097;
@@ -47,6 +48,27 @@ fn read_heights(bytes: &[u8]) -> Result<Heights, AssetError> {
         }
     };
     Ok(Heights { columns: width as usize, values })
+}
+
+impl Model {
+    /// The colours of a ground that fills a box of `size`. Its corners come from its heights.
+    pub fn of_land(colors: Option<Texture>, size: Vec3) -> Self {
+        let clamp = Wrap::Clamp;
+        let color = TextureUse { index: 0, wrap_u: clamp, wrap_v: clamp, is_pixelated: false };
+        let material = Material {
+            base_texture: colors.is_some().then_some(color),
+            metallic: 0.0,
+            roughness: 1.0,
+            ..Material::default()
+        };
+        Self {
+            meshes: vec![Mesh { material, ..Mesh::default() }],
+            textures: colors.map(std::sync::Arc::new).into_iter().collect(),
+            rig: None,
+            bounds: [size / -2.0, size / 2.0],
+            ignored: Vec::new(),
+        }
+    }
 }
 
 #[cfg(test)]
