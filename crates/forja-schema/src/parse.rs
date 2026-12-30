@@ -703,6 +703,15 @@ mod tests {
         scene["materials"] = json!({"clear": {"file": "clear.wgsl", "reads_grid": true}});
         let found = parse_scene(&scene.to_string()).unwrap_err();
         assert_eq!((found.len(), found[0].code), (1, "model_that_reads_a_grid"));
+        scene["materials"] = json!({"clear": {"file": "clear.wgsl", "fills": true}});
+        let found = parse_scene(&scene.to_string()).unwrap_err();
+        assert_eq!((found.len(), found[0].code), (1, "fill_without_box"));
+        scene["entities"][0].as_object_mut().unwrap().remove("model");
+        scene["entities"][0]["shape"] = json!("box");
+        assert!(parse_scene(&scene.to_string()).unwrap().materials["clear"].fills);
+        scene["materials"]["clear"]["sees_behind"] = json!(true);
+        let found = parse_scene(&scene.to_string()).unwrap_err();
+        assert_eq!((found.len(), found[0].code), (1, "fill_with_a_surface"));
     }
 
     #[test]

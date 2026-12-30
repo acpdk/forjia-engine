@@ -445,6 +445,25 @@ fn surface(at: At, plain: Surface) -> Surface {
   `grid_at(at.own / at.size + 0.5)` reads it in both functions, little by little from one cell to the next,
   `cell_at(vec3i(10, 0, 32))` reads one, or the nearest beyond its ends, and `grid_size()` says how many
   there are. Without a grid all is 0. Grids are saved with the game. Only a `shape` can have it.
+- `"fills": true` is for what fills a box, such as smoke, a cloud, dust or a flame. Its file has `inside`
+  in place of `surface`, which says what there is at each place, and the engine adds what each pixel
+  crosses, with the light of the sun, the sky and the lamps that gets there and their shadows:
+
+  ```wgsl
+  fn inside(at: At, plain: Inside) -> Inside {
+      var out = plain;
+      out.thick = 3 * smoothstep(1.0, 0.0, length(at.own / at.size) * 2);
+      return out;
+  }
+  ```
+
+  `Inside` has `thick`, how much it hides in a metre (0 is nothing, and 3 nearly all), `color`, which begins as
+  that of the entity, `open`, the share of the light that gets to it, and `glow`, light of its own. With
+  `for_light()` only `thick` is wanted, to know how much light gets through, so leave out the small details
+  there, but say a little where they may still put something: around the places where it gives 0, nothing is
+  drawn. It is asked there in the cells of the grid, or in 24 along the longest side, so something thinner than a
+  cell may get lost. `inside` is called many times for each pixel: read images with `image_at_level` and `numbers_at_level`,
+  and return early where there is nothing. Only a box can have it, and it leaves no shadow on the rest.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`

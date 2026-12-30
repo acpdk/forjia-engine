@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use forja_assets::Content;
 
+use crate::coats::STAGES;
 use crate::material::{Materials, create_sampler};
 use crate::mipmaps::Kind;
 use crate::{ImageArt, MaterialArt};
@@ -54,7 +55,7 @@ impl CoatImages {
         let kinds = [sampler; SAMPLERS.len()].into_iter().chain([images; TEXTURES.len()]);
         (first..).zip(kinds).map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            visibility: STAGES,
             ty,
             count: None,
         })
