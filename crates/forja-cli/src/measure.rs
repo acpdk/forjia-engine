@@ -161,10 +161,11 @@ pub(crate) fn measure<G: Game>(
     let (moved, kept) =
         (on_card(true).map_err(render_failure)?, on_card(false).map_err(render_failure)?);
     let mut without = Map::new();
-    for (name, leave_out) in PARTS {
+    let parts = if std::env::var_os("FORJA_QUICK").is_some() { &[][..] } else { &PARTS[..] };
+    for &(ref name, leave_out) in parts {
         let mut less = frame.clone();
         leave_out(&mut less);
-        without.insert(name.to_owned(), milliseconds(time(&less)?.0));
+        without.insert((*name).to_owned(), milliseconds(time(&less)?.0));
     }
     let data = json!({
         "adapter": renderer.adapter_name(), "tick": replay.world().ticks_played(),

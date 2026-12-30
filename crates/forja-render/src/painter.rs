@@ -475,7 +475,9 @@ impl Painter {
         is_alone: bool,
     ) {
         let frame = &*self.coats.apart(frame);
+        let is_sparse = crate::sparse::is_on();
         let resolution = self.resolution(frame).map_or(1.0, |it| it.min(self.most_resolution));
+        let resolution = if is_sparse { 0.5 } else { resolution };
         let (width, height) = (
             finish::share_of(picture.width(), resolution),
             finish::share_of(picture.height(), resolution),
@@ -485,8 +487,16 @@ impl Painter {
         if let Some(wanted) = self.wanted_light.borrow_mut().as_mut() {
             *wanted = Some(light.clone());
         }
-        let light = light.create_view(&Default::default());
+        let mut light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
+        let warp = crate::sparse::warp();
+        if let Some(([turn, x, y, z], _)) = warp {
+            let (from, to) =
+                (glam::Vec3::from(camera.position), glam::Vec3::from(camera.target));
+            let front = glam::Quat::from_rotation_y(turn.to_radians()) * (to - from);
+            let from = from + glam::vec3(x, y, z);
+            (camera.position, camera.target) = (from.into(), (from + front).into());
+        }
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
         let is_steady =
             self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.steady);
@@ -598,9 +608,11 @@ impl Painter {
         let size = (width, height);
         let full = (picture.width(), picture.height());
         let mut joined = None;
+        let mut half_depth = None;
         let last = past.map_or(matrix, |past| past.matrix);
         for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
+            let resolution = if is_sparse { 1.0 } else { resolution };
             let has_grid = grid.is_some();
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
             let eye =
@@ -613,6 +625,7 @@ impl Painter {
                 (maps.as_ref(), rooms, world.as_ref()),
                 &light,
             );
+            half_depth = Some(depth.clone());
             joined = is_steady.then(|| {
                 let (light, camera, is_same) = (&light, &camera, is_alone);
                 let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last };
@@ -621,6 +634,29 @@ impl Painter {
                 joined
             });
         }
+        if let Some(depth) = half_depth.as_ref().filter(|_| warp.is_some_and(|it| it.1)) {
+            let to = view_projection(&frame.camera, aspect);
+            let eyes = (matrix, to);
+            light =
+                crate::sparse::draw_warp(&self.device, encoder, (&light, depth, size), eyes);
+            self.end_stage(encoder, "warp");
+        }
+        let size = if let Some(depth) = half_depth.filter(|_| is_sparse) {
+            let eye = Eye {
+                camera: &camera,
+                size: full,
+                has_grid: false,
+                resolution: 1.0,
+                shift: [0.0; 2],
+                last,
+                many: None,
+                flat: &flat,
+            };
+            light = self.draw_whole(encoder, frame, &things, eye, (&light, &depth, size));
+            full
+        } else {
+            size
+        };
         if is_steady {
             let soft = things.cloths.points.into_iter().chain(things.hairs.points);
             let soft = soft.chain(things.puppets.points);
@@ -668,6 +704,65 @@ impl Painter {
             (frame, is_alone),
             things,
         ))
+    }
+
+    /// EXPERIMENT: the surfaces with every pixel, and on them the light of a smaller picture.
+    fn draw_whole(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        things: &Things<'_>,
+        eye: Eye<'_>,
+        (light, half_depth, half): (&wgpu::TextureView, &wgpu::TextureView, (u32, u32)),
+    ) -> wgpu::TextureView {
+        let size = eye.size;
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth = self.create_texture(DEPTH, usage, &[], size.0, size.1);
+        let depth = depth.create_view(&Default::default());
+        let views =
+            self.views.prepare(&self.device, &self.queue, eye, frame, None, (None, None, None));
+        let sight = Sight::new(views.matrix, size.1);
+        let surfaces = Surfaces::new(&self.device, size);
+        let targets = [&surfaces.normals, &surfaces.shares].map(|view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("surfaces"),
+            color_attachments: &targets,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, &views.picture, &[]);
+        self.items.draw(&mut pass, Stage::Shiny, &things.items, &sight);
+        self.models.draw(&mut pass, Stage::Shiny, &things.models, &sight, false);
+        drop(pass);
+        self.end_stage(encoder, "surfaces");
+        let target = create_step(&self.device, LIGHT, size);
+        static SPARSE: std::sync::OnceLock<crate::sparse::Sparse> = std::sync::OnceLock::new();
+        SPARSE.get_or_init(|| crate::sparse::Sparse::new(&self.device)).draw(
+            &self.device,
+            encoder,
+            (light, half_depth, half),
+            (&depth, &surfaces),
+            &target,
+        );
+        self.end_stage(encoder, "light on surfaces");
+        target
     }
 
     /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
@@ -747,7 +842,7 @@ impl Painter {
             || !things.particles.is_empty()
             || !things.fills.is_empty()
             || !things.smoke.is_empty();
-        let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
+        let keeps_depth = crate::sparse::is_on() || crate::sparse::warp().is_some() || goes_on || look.is_some_and(|look| look.steady);
         let mut coarse = None;
         let order = things.order(&sight);
         // What is out of layer 0 goes behind or over everything, so no depth hides it.

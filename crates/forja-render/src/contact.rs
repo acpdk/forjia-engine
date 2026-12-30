@@ -1,7 +1,7 @@
 use crate::view::{Stage, Views};
 
 /// Light that reaches each place, from 0 to 1, and its distance to the camera.
-const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Darkens the corners and what is under things, from the depth of the picture.
 pub(crate) struct Contact {

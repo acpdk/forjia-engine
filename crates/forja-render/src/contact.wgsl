@@ -36,11 +36,42 @@ fn shorter(a: vec3f, b: vec3f) -> vec3f {
     return select(b, a, is_first);
 }
 
+// EXPERIMENT. Whether something that the picture shows is between a place and the sun, a short way.
+const SUN_REACH = 0.35;
+const SUN_HEIGHT = 0.12;
+const SUN_STEPS = 20;
+const THICK = 0.12;
+fn sun_clear(pixel: vec2i, place: vec3f, normal: vec3f) -> f32 {
+    let rows = transpose(view.view_projection);
+    let zoom = vec2f(length(rows[0].xyz), length(rows[1].xyz));
+    let sun = vec3f(dot(view.sun.xyz, rows[0].xyz) / zoom.x, dot(view.sun.xyz, rows[1].xyz) / zoom.y,
+        -dot(view.sun.xyz, normalize(rows[3].xyz)));
+    if dot(normal, sun) <= 0 { return 1.0; }
+    let size = vec2f(textureDimensions(depths));
+    let away = -place.z;
+    let reach = min(SUN_REACH, SUN_HEIGHT * 2 * away / zoom.y);
+    let pixel_size = 2 * away / (zoom.y * size.y);
+    let start = place + normal * pixel_size * 0.75;
+    let grain = f32((pixel.x * 5 + pixel.y * 3) & 7) / 8;
+    var clear = 1.0;
+    for (var step = 0; step < SUN_STEPS; step++) {
+        let part = (f32(step) + 0.3 + grain) / f32(SUN_STEPS);
+        let at = start + sun * reach * part * part + sun * pixel_size * f32(step + 1) * 0.7;
+        let seen = at.xy * zoom / -at.z;
+        if any(abs(seen) >= vec2f(1)) { break; }
+        let other = vec2i(vec2f(seen.x, -seen.y) * 0.5 * size + size * 0.5);
+        if all(other == pixel) { continue; }
+        let hidden = -at.z - metres_away(textureLoad(depths, other, 0));
+        if hidden > pixel_size * 0.5 && hidden < THICK { clear = min(clear, smoothstep(0.6, 1.0, part)); }
+    }
+    return clear;
+}
+
 @fragment
 fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(at.xy);
     let place = place_at(pixel);
-    if -place.z > FAR * 0.99 { return vec4f(1, -place.z, 0, 0); }
+    if -place.z > FAR * 0.99 { return vec4f(1, -place.z, 1, 0); }
     let across = shorter(place_at(pixel + vec2i(1, 0)) - place, place - place_at(pixel - vec2i(1, 0)));
     let up = shorter(place_at(pixel - vec2i(0, 1)) - place, place - place_at(pixel + vec2i(0, 1)));
     let normal = normalize(cross(across, up));
@@ -50,7 +81,9 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let height = f32(textureDimensions(depths).y);
     let zoom = length(transpose(view.view_projection)[1].xyz) / select(1.0, -place.z, has_depth);
     let reach = min(REACH * zoom / 2, MOST_HEIGHT) * height;
-    if reach < 1 { return vec4f(1, -place.z, 0, 0); }
+    var clear = 1.0;
+    if TRACES { clear = sun_clear(pixel, place, normal); }
+    if reach < 1 { return vec4f(1, -place.z, clear, 0); }
     // Neighbours look in different directions; the smoothing of 4 x 4 pixels joins them.
     let turn = f32((pixel.x & 3) * 4 + ((pixel.x + pixel.y) & 3)) / 16;
     let start = f32((pixel.x + pixel.y * 3) & 3) / 4;
@@ -88,7 +121,7 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
         let open = (cosine + 2 * limits * sin(lean) - cos(2 * limits - lean)) / 4;
         seen += size * (open.x + open.y);
     }
-    return vec4f(pow(saturate(seen / f32(SLICES)), STRENGTH), -place.z, 0, 0);
+    return vec4f(pow(saturate(seen / f32(SLICES)), STRENGTH), -place.z, clear, 0);
 }
 
 // Joins 4 x 4 pixels at the same distance.
@@ -96,12 +129,15 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
 fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let size = vec2i(textureDimensions(rough));
     let middle = textureLoad(rough, vec2i(at.xy), 0).rg;
+    var suns = vec2f(0);
     var sum = vec2f(0);
     for (var index = 0; index < 16; index++) {
         let pixel = clamp(vec2i(at.xy) + vec2i(index % 4 - 2, index / 4 - 2), vec2i(0), size - 1);
-        let other = textureLoad(rough, pixel, 0).rg;
+        let other = textureLoad(rough, pixel, 0);
         let weight = max(1 - abs(other.g - middle.g) / (middle.g * 0.05), 0.001);
         sum += vec2f(other.r, 1) * weight;
+        let off = vec2f(f32(index % 4) - 2, f32(index / 4) - 2);
+        suns += vec2f(other.b, 1) * weight * exp(-0.7 * dot(off, off));
     }
-    return vec4f(sum.r / sum.g, middle.g, 0, 0);
+    return vec4f(sum.r / sum.g, middle.g, suns.x / suns.y, 0);
 }

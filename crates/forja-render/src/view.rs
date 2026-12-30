@@ -239,7 +239,16 @@ impl Stage {
     pub(crate) fn source_with(share: &str, alone: &str, source: &str) -> String {
         let shared =
             [include_str!("light.wgsl"), include_str!("around.wgsl"), include_str!("many.wgsl")];
-        [&shared.concat(), share, alone, source].concat()
+        let whole = [&shared.concat(), share, alone, source].concat();
+        let whole = if crate::sparse::is_on() {
+            whole.replace("const SPARSE = false;", "const SPARSE = true;")
+        } else {
+            whole
+        };
+        match crate::sparse::asks("FORJA_TRACE") {
+            Some(_) => whole.replace("const TRACES = false;", "const TRACES = true;"),
+            None => whole,
+        }
     }
 
     /// Prepares a shader with what all of them share.
@@ -308,6 +317,7 @@ impl Stage {
             Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
             Self::Moved => vec![Some(MOVES.into())],
+            Self::Shiny if crate::sparse::is_on() => vec![Some(LIGHT.into()), Some(LIGHT.into())],
             Self::Shiny => vec![Some(LIGHT.into()), Some(SHARE.into())],
         }
     }
@@ -319,7 +329,7 @@ impl Stage {
 
     /// Whether it only draws what the picture already shows.
     fn is_after(self) -> bool {
-        matches!(self, Self::Moved | Self::Shiny)
+        self == Self::Moved || (self == Self::Shiny && !crate::sparse::is_on())
     }
 
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {

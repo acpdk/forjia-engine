@@ -258,6 +258,25 @@ fn metres_away(depth: f32) -> f32 {
     return NEAR * FAR / (FAR - depth * (FAR - NEAR));
 }
 
+// EXPERIMENT. How much of the sun is not hidden by what is near and in the picture.
+const TRACES = false;
+fn sun_near(pixel: vec4f) -> f32 {
+    if !TRACES || view.sky_horizon.w == 0 { return 1.0; }
+    let size = vec2i(textureDimensions(contact));
+    let away = metres_away(pixel.z);
+    let at = pixel.xy / 2 - 0.5;
+    let part = fract(at);
+    var sum = vec2f(0);
+    for (var index = 0; index < 4; index++) {
+        let corner = vec2i(index & 1, index >> 1);
+        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0);
+        let beside = mix(1 - part, part, vec2f(corner));
+        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
+        sum += vec2f(shade.b, 1) * weight;
+    }
+    return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+}
+
 // It has half the pixels of the picture, so it joins the four around that are as far as this one.
 fn contact_at(pixel: vec4f) -> f32 {
     if view.sky_horizon.w == 0 { return 1.0; }

@@ -24,6 +24,7 @@ pub(crate) struct Items {
     depth: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
     moved: wgpu::RenderPipeline,
+    shiny: LatePipeline,
 }
 
 /// The items of one picture, ready to draw.
@@ -68,6 +69,7 @@ impl Items {
             depth: pipeline(Stage::Depth),
             shadows: pipeline(Stage::Shadows),
             moved: pipeline(Stage::Moved),
+            shiny: late(Stage::Shiny),
         }
     }
 
@@ -97,6 +99,7 @@ impl Items {
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
             Stage::Moved => &self.moved,
+            Stage::Shiny if crate::sparse::is_on() => &self.shiny,
             Stage::Shiny => return,
         });
         prepared.draw(pass, stage, sight);

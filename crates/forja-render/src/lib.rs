@@ -76,6 +76,7 @@ mod squeeze;
     expect(dead_code, reason = "a browser does not say these times")
 )]
 mod stages;
+mod sparse;
 mod steady;
 mod still;
 mod texts;

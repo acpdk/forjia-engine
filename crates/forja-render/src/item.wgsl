@@ -42,3 +42,9 @@ fn fragment(in: Corner) -> @location(0) vec4f {
 fn fragment_in_room(in: Corner) -> Seen {
     return seen_in_room(color_of(in), in.color, in.world);
 }
+
+// EXPERIMENT, for `sparse.wgsl`.
+@fragment
+fn shiny(in: Corner) -> Seen {
+    return Seen(vec4f(normalize(in.normal), 1), vec4f(in.color, 1));
+}

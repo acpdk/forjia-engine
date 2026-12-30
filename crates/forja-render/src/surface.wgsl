@@ -8,6 +8,7 @@ const PLAIN_SHINE = 0.04;
 const GOES_THROUGH = 0.5;
 // A smaller one makes a highlight too small to see.
 const MIN_ROUGHNESS = 0.05;
+const SPARSE = false;
 
 // What a pixel shows of its surface, before any light. The materials of a game fill it, so its names
 // are part of what a game may use.
@@ -91,7 +92,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
         let mirrored = mix(near.rgb + far * (1 - near.a), found.rgb, found.a);
         ambient = (matt * light_around(in.world, normal) + mirrored * shine) * open;
     }
-    var lit = ambient + direct * sun_on(in.world, normal);
+    var lit = ambient + direct * sun_on(in.world, normal) * sun_near(in.clip);
     let is_thin = surface.is_thin;
     let through = matt * GOES_THROUGH;
     if is_thin { lit += through * sun_on(in.world, -normal); }
@@ -127,6 +128,11 @@ fn fragment_in_room(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
 fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     let surface = surface_of(in, is_front);
     if surface.opacity < surface.cutoff { discard; }
+    if SPARSE {
+        if surface.is_unlit { return Seen(vec4f(0), vec4f(surface.color, 1)); }
+        // Only what one texture says, so that the compiler leaves out the others.
+        return Seen(vec4f(normalize(in.normal), 1), vec4f(surface.color, 1));
+    }
     if surface.is_unlit { return Seen(vec4f(0), vec4f(0)); }
     let facing = max(dot(surface.normal, toward_eye(in.world)), 0);
     let roughness = roughness_of(surface);
