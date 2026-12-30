@@ -556,6 +556,49 @@ mod tests {
         assert!(matches!(mistake(20, ahead), Err(RenderError::TooMuch)));
     }
 
+    #[test]
+    fn a_lamp_counts_only_the_models_that_each_of_its_maps_sees() {
+        let mut renderer = Renderer::new().unwrap();
+        let _turn = renderer.turn();
+        let models = [("ball".to_string(), crate::ball_for_tests::ball(64))].into();
+        renderer.load(&Art { models, ..Art::default() }).unwrap();
+        let item = |x: f32, side: f32| crate::Item {
+            id: 0,
+            shape: forja_schema::Shape::Box,
+            position: [x, 0.0, -4.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            size: [side; 3],
+            color: [1.0; 3],
+        };
+        let model = crate::PlacedModel {
+            model: "ball".to_string(),
+            item: item(0.0, 2.0),
+            animation: None,
+            expression: Default::default(),
+            coat: None,
+        };
+        let lamp = forja_schema::Lamp {
+            color: [1.0; 3],
+            reach: 9.0,
+            shadows: true,
+            flat_shadows: false,
+            softness: 0.0,
+        };
+        // So near that it needs all its triangles, but only one of the six maps sees it.
+        let lamp = crate::PlacedLamp { lamp, item: item(1.6, 0.01) };
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0; 3], target: [0.0, 0.0, -4.0], projection };
+        let matrix = crate::frame::view_projection(&camera, 1.0);
+        let sight = crate::sight::Sight::new(matrix, 1_000);
+        let frame =
+            Frame { models: vec![model], lamps: vec![lamp], ..Frame::new(camera, [0.0; 3]) };
+        let mistake = |most| renderer.painter.models.mistake_within(most, &frame, &sight).unwrap();
+        // Once for the camera and once for the lamp.
+        let whole = 64 * 64 * 2;
+        assert_eq!(mistake(2 * whole), 0.5);
+        assert!(mistake(whole) > 0.5);
+    }
+
     /// The clusters that the last picture drew first, and those that it missed at first.
     fn clusters_drawn(renderer: &Renderer) -> [u32; 2] {
         let draws = renderer.painter.cull.get().unwrap().last_draws.borrow().clone().unwrap();
