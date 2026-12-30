@@ -3,7 +3,7 @@
 
 // Nothing says how `uv` changes along a model.
 fn bent_corner(rest: Bent, uv: vec2f, place: u32, is_last: bool) -> Bent {
-    return bend(rest, uv, vec3f(0), vec3f(0), place, select(0.0, coats.ago, is_last));
+    return bend(rest, uv, vec3f(0), vec3f(0), 0, place, select(0.0, coats.ago, is_last));
 }
 
 fn surface_of(in: Corner, is_front: bool) -> Surface {

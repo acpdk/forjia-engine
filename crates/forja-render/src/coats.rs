@@ -9,7 +9,7 @@ use wgpu::util::DeviceExt;
 use crate::bends::Orders;
 use crate::coat_images::CoatImages;
 use crate::fills::{self, Filled, Filling, Fills};
-use crate::frame::to_bytes;
+use crate::frame::{eye_of, to_bytes};
 use crate::items::{self, create_pipeline};
 use crate::models::MAX_PICTURE_TRIANGLES;
 use crate::painter::LIGHT;
@@ -143,6 +143,9 @@ pub(crate) struct Film<'a> {
     pipeline: &'a LatePipeline,
     coats: wgpu::BindGroup,
 }
+
+/// For what does not look for the camera.
+pub(crate) const NO_EYE: [f32; 4] = [0.0; 4];
 
 /// What a film goes on.
 const NO_ITEM: Item = Item {
@@ -390,7 +393,9 @@ impl Coats {
             placed.sort_by_key(|it| it.item.shape != Shape::Box);
             // Each one with its own grid is drawn by itself.
             let together = if loaded.reads_grid { 1 } else { placed.len().max(1) };
-            let group = |it: &[_]| self.group(gpu, loaded, it, (seconds_of(frame), past));
+            let group = |it: &[_]| {
+                self.group(gpu, loaded, it, (seconds_of(frame), eye_of(&frame.camera), past))
+            };
             placed.chunks(together).map(group).collect::<Vec<_>>()
         });
         Prepared(groups.collect())
@@ -416,7 +421,12 @@ impl Coats {
             .collect();
         things.sort_by(|a, b| b.0.total_cmp(&a.0));
         let prepare = |(_, ball, loaded, placed)| {
-            let group = self.group(gpu, loaded, &[placed], (seconds_of(frame), None));
+            let group = self.group(
+                gpu,
+                loaded,
+                &[placed],
+                (seconds_of(frame), eye_of(&frame.camera), None),
+            );
             Behind { group, ball }
         };
         things.into_iter().map(prepare).collect()
@@ -431,7 +441,8 @@ impl Coats {
         let films = frame.look.iter().flat_map(|look| &look.films);
         let prepare = |coat: &Coat| {
             let loaded = self.loaded.get(&coat.name)?;
-            let bytes = coat_bytes((coat, &NO_ITEM), (&loaded.numbers, None), seconds_of(frame));
+            let bytes =
+                coat_bytes((coat, &NO_ITEM), (&loaded.numbers, None), (seconds_of(frame), NO_EYE));
             let coats = self.bind(gpu, &create_coats(gpu.0, (0, 0.0), &bytes), loaded, None);
             Some(Film { pipeline: loaded.film.as_ref()?, coats })
         };
@@ -484,7 +495,7 @@ impl Coats {
         gpu: (&wgpu::Device, &wgpu::Queue),
         loaded: &'a Loaded,
         placed: &[&PlacedCoat],
-        (seconds, past): (f32, Option<&Past>),
+        (seconds, eye, past): (f32, [f32; 4], Option<&Past>),
     ) -> Group<'a> {
         let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
         let corners = loaded.corners.as_ref();
@@ -493,8 +504,10 @@ impl Coats {
         let of_grid = grid.filter(|_| changes).map(grids::mark);
         let mark = |bytes: &[u8]| if changes { mark_of((bytes, &of_grid)) } else { 0 };
         let numbers = (&loaded.numbers, corners);
-        let bytes: Vec<_> =
-            placed.iter().map(|it| coat_bytes((&it.coat, &it.item), numbers, seconds)).collect();
+        let bytes: Vec<_> = placed
+            .iter()
+            .map(|it| coat_bytes((&it.coat, &it.item), numbers, (seconds, eye)))
+            .collect();
         let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
         let coats = create_coats(gpu.0, (0, ago_of(past, seconds)), &bytes.concat());
         let coats = self.bind(gpu, &coats, loaded, grid);
@@ -640,13 +653,14 @@ pub(crate) fn create_coats(
 pub(crate) fn coat_bytes(
     (coat, item): (&Coat, &Item),
     (numbers, corners): (&BTreeMap<String, MaterialNumber>, Option<&MaterialCorners>),
-    seconds: f32,
+    (seconds, eye): (f32, [f32; 4]),
 ) -> Vec<u8> {
     let [x, y, z] = item.position;
     let [width, height, depth] = item.size;
     let mut all: Vec<f32> = item.rotation.into();
     all.extend([x, y, z, seconds, width, height, depth, 0.0]);
     all.extend(bends::cells_of(corners, item));
+    all.extend(bends::near_of(corners, item, eye));
     let [red, green, blue] = item.color;
     all.extend([red, green, blue, 0.0]);
     for (name, usual) in numbers {

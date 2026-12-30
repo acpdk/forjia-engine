@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use forja_schema::{MaterialCorners, Shape};
+use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::Item;
@@ -14,6 +15,8 @@ const BANDS: u32 = 13;
 const SLICES: u32 = 24;
 /// Share of a square between a corner and the places that say where its surface looks.
 const BESIDE: f32 = 0.125;
+/// From how many metres on a camera does not bring the corners closer.
+const NEAREST: f32 = 0.25;
 
 /// What `at.wgsl` asks about how a material bends things.
 pub(crate) fn declare(corners: Option<&MaterialCorners>) -> String {
@@ -41,6 +44,31 @@ pub(crate) fn cells_of(corners: Option<&MaterialCorners>, item: &Item) -> [f32; 
     let longest = item.size.into_iter().fold(0.001, f32::max);
     let [x, y, z] = item.size.map(|side| (side / longest * cells).ceil().clamp(1.0, cells));
     [x, y, z, longest / cells * BESIDE]
+}
+
+/// Where the corners of `item` are closest along each side, from -1 to 1; metres between those that are
+/// evenly apart; how much faster they get apart along each side; and nothing. `eye` is as in `view.wgsl`.
+#[allow(clippy::disallowed_methods, reason = "only the picture depends on it")]
+pub(crate) fn near_of(corners: Option<&MaterialCorners>, item: &Item, eye: [f32; 4]) -> [f32; 8] {
+    let longest = item.size.into_iter().fold(0.001, f32::max);
+    let apart = longest / corners.map_or(1, |it| it.cells).max(1) as f32;
+    let even = [0.0, 0.0, 0.0, apart, 0.0, 0.0, 0.0, 0.0];
+    let [x, y, z, from_a_place] = eye;
+    // Without perspective nothing is near.
+    let follows = corners.is_some_and(|it| it.near_camera) && from_a_place > 0.0;
+    if !follows || item.shape != Shape::Box {
+        return even;
+    }
+    let half = Vec3::from(item.size).max(Vec3::splat(0.001)) / 2.0;
+    let away = Vec3::new(x, y, z) - Vec3::from(item.position);
+    let own = Quat::from_array(item.rotation).inverse() * away;
+    let nearest = own.clamp(-half, half);
+    let near = nearest / half;
+    // So that each square looks as wide as the next one, whatever its distance.
+    let spread = (half + nearest.abs()) / own.distance(nearest).max(NEAREST);
+    let spread = spread.to_array().map(f32::asinh);
+    let ([x, y, z], [along_x, along_y, along_z]) = (near.to_array(), spread);
+    [x, y, z, apart, along_x, along_y, along_z, 0.0]
 }
 
 /// Columns and rows of squares of each side of a shape that bends, in the order of `coat.wgsl`.

@@ -395,6 +395,9 @@ fn surface(at: At, plain: Surface) -> Surface {
   surface looks, and its shadow bends too. `cells` are the squares along the longest side of a shape; a
   model keeps its corners. In the other function `own` is the place after it moved, and `uv` that before.
   Where a box has an edge, the same `own` must move the same, or it opens. What it hits does not bend.
+  With `"near_camera": true` the corners of a box are closer to each other near the camera, and as many in
+  all, for the sea or a large ground. There, leave out what is smaller than `at.apart`, the metres to the
+  next corner, or it changes as the camera moves.
 - The engine lights a surface as a real one. With a third function in the file it takes the light of the
   sun and of each lamp as the game says: in steps as in a drawing, or soft as skin and wax:
 

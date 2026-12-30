@@ -476,7 +476,11 @@ impl Models {
                 if let (Some(of_coat), Some(coat)) = (loaded_coat, &placed.coat) {
                     let corners = of_coat.corners.as_ref();
                     let numbers_of = (&of_coat.numbers, corners);
-                    let own = coats::coat_bytes((coat, &placed.item), numbers_of, seconds);
+                    let own = coats::coat_bytes(
+                        (coat, &placed.item),
+                        numbers_of,
+                        (seconds, coats::NO_EYE),
+                    );
                     ball.radius += corners.map_or(0.0, |it| it.reach);
                     bends |= corners.is_some() && ago != 0.0;
                     if of_coat.has_holes || corners.is_some() {
