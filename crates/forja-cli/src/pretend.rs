@@ -16,7 +16,6 @@ use crate::levels::LevelFiles;
 use crate::pace::{Pace, Rate};
 use crate::quality::QualityMode;
 use crate::report::{frame_of, render_failure};
-use crate::resolution::ready_to_enlarge;
 use crate::screen::{Easel, Picture, Screen};
 use crate::times::{Clock, Press, Spread};
 
@@ -112,7 +111,7 @@ pub(crate) fn measure_presses<G: Game>(
     let clock = Clock::start();
     let turn = Duration::from_secs(1).checked_div(screen_rate).unwrap_or_default();
     let easel = PretendedScreen { renderer, clock, turn, has_picture: false };
-    let screen = Screen::start(easel, None, clock, (QualityMode::default(), false));
+    let screen = Screen::start(easel, None, clock, QualityMode::default());
     let wanted = fps.unwrap_or(G::PICTURES_PER_SECOND).min(G::TICKS_PER_SECOND);
     let rate = Rate { wanted, screen: Some(screen_rate.into()), tears: false };
     let mut pace = Pace::new(G::TICKS_PER_SECOND, clock.now());
@@ -163,7 +162,8 @@ pub(crate) fn measure_presses<G: Game>(
 }
 
 fn art_of<G: Game>(levels: &LevelFiles, world: &World<G::State>) -> Result<Art, Envelope> {
-    Ok(ready_to_enlarge(levels.load_art(world.level(), world.look.as_ref())?))
+    let art = levels.load_art(world.level(), world.look.as_ref())?;
+    Ok(Art { enlarges: true, ..art })
 }
 
 #[cfg(test)]

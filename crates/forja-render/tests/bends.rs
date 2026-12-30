@@ -7,7 +7,9 @@ mod ball;
 use std::collections::BTreeMap;
 
 use ball::ball;
-use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedCoat, PlacedModel, Renderer};
+use forja_render::{
+    Art, Frame, Image, Item, MaterialArt, PlacedCoat, PlacedModel, Quality, Renderer,
+};
 use forja_schema::{Camera, Coat, Look, MaterialCorners, Projection, Shape, Sun};
 
 const SIDE: u32 = 80;
@@ -150,7 +152,8 @@ fn the_shadow_of_what_bends_with_the_time_goes_with_it() {
 
 #[test]
 fn what_bends_leaves_no_trail_in_joined_pictures() {
-    let look = Look { steady: true, ..serde_json::from_str("{}").unwrap() };
+    let look: Look = serde_json::from_str("{}").unwrap();
+    let quality = Quality { steady: true, ..Quality::default() };
     let show = "var out = plain; out.color = vec3f(step(0, sin(at.uv.x * 40))); return out;";
     // The same way, taken by the thing or by its corners.
     let art = art("return at.own + vec3f(at.seconds, 0, 0);", show, 2.0);
@@ -164,7 +167,8 @@ fn what_bends_leaves_no_trail_in_joined_pictures() {
             if !has_corners {
                 item.position[0] = f32::from(tick) * 0.1;
             }
-            let scene = Frame { tick: tick.into(), look: Some(look.clone()), ..with_shape(item) };
+            let scene =
+                Frame { tick: tick.into(), look: Some(look.clone()), quality, ..with_shape(item) };
             last = Some(renderer.render(&scene, SIDE, SIDE).unwrap());
         }
         last.unwrap()

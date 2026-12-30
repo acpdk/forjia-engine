@@ -49,6 +49,8 @@ mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
 mod sound;
+#[cfg(not(target_arch = "wasm32"))]
+mod sound_analysis;
 #[cfg_attr(target_arch = "wasm32", path = "page_speaking.rs")]
 mod speaking;
 mod times;

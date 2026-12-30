@@ -100,13 +100,12 @@ struct Slot {
 }
 
 impl Screen {
-    /// `easel` draws in `window`, if there is one, as `mode` says, and always every pixel if it
-    /// `keeps_resolution`.
+    /// `easel` draws in `window`, if there is one, as `mode` says.
     pub(crate) fn start(
         mut easel: impl Easel,
         mut window: Option<SurfaceHandle>,
         clock: Clock,
-        (mode, keeps_resolution): (QualityMode, bool),
+        mode: QualityMode,
     ) -> Self {
         let next = Arc::new(Next::default());
         let source = Arc::clone(&next);
@@ -131,7 +130,7 @@ impl Screen {
                         easel.move_to(window);
                     }
                 }
-                let most = easel.resolution(&picture.frame).filter(|_| !keeps_resolution);
+                let most = easel.resolution(&picture.frame);
                 let share = most.map(|most| regulator.share(most));
                 easel.limit_resolution(share.unwrap_or(1.0));
                 let begun = clock.now();

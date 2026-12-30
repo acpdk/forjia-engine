@@ -9,7 +9,7 @@ mod ball;
 
 use ball::ball;
 use forja_assets::{Alpha, Material, Model, Texture, TextureUse, Wrap};
-use forja_render::{Art, Frame, Image, Item, PlacedModel, Renderer};
+use forja_render::{Art, Frame, Image, Item, PlacedModel, Quality, Renderer};
 use forja_schema::{Camera, Look, Projection, Shape};
 use glam::{Quat, Vec3};
 
@@ -90,16 +90,20 @@ fn check(a: &Image, b: &Image, name: &str) {
 
 /// Draws some pictures that follow each other in both ways, each with its own renderer.
 fn compare(projection: Projection, look: Look, name: &str) {
+    compare_with(projection, (look, Quality::default()), name);
+}
+
+fn compare_with(projection: Projection, (look, quality): (Look, Quality), name: &str) {
     let [chosen, plain] = [true, false].map(|skip_hidden| {
         let renderer = renderer();
-        let look = Look { skip_hidden, ..look.clone() };
+        let quality = Quality { skip_hidden, ..quality };
+        let frame = |step| Frame { quality, ..frame(step, projection.clone(), look.clone()) };
         let next = |step| {
-            let frame = frame(step, projection.clone(), look.clone());
+            let frame = frame(step);
             renderer.render_next(&frame, SIDE, SIDE).unwrap()
         };
         let mut pictures: Vec<_> = (0..4).map(next).collect();
-        pictures
-            .push(renderer.render(&frame(1, projection.clone(), look.clone()), 97, 61).unwrap());
+        pictures.push(renderer.render(&frame(1), 97, 61).unwrap());
         pictures
     });
     for (step, (a, b)) in chosen.iter().zip(&plain).enumerate() {
@@ -121,19 +125,25 @@ fn the_picture_is_the_same_when_the_graphics_card_leaves_out_what_is_hidden() {
 
 #[test]
 fn a_steady_picture_is_the_same_when_the_graphics_card_leaves_out_what_is_hidden() {
-    let look = Look { steady: true, resolution: 0.7, ..Look::default() };
-    compare(Projection::Perspective { fov_degrees: 50.0 }, look, "steady");
+    let quality = Quality { steady: true, resolution: 0.7, ..Quality::default() };
+    let perspective = Projection::Perspective { fov_degrees: 50.0 };
+    compare_with(perspective, (Look::default(), quality), "steady");
 }
 
 #[test]
 fn a_camera_inside_a_model_sees_it_whole() {
     let renderer = renderer();
     let draw = |skip_hidden| {
-        let look = Look { skip_hidden, contact_shade: false, ..Look::default() };
+        let look = Look { contact_shade: false, ..Look::default() };
         let projection = Projection::Perspective { fov_degrees: 90.0 };
         let camera = Camera { position: [0.0; 3], target: Vec3::NEG_Z.into(), projection };
         let models = vec![placed(1, "net", [0.0; 3], 4.0), placed(2, "plain", [0.0; 3], 6.0)];
-        let frame = Frame { models, look: Some(look), ..Frame::new(camera, [0.0; 3]) };
+        let frame = Frame {
+            models,
+            look: Some(look),
+            quality: Quality { skip_hidden, ..Quality::default() },
+            ..Frame::new(camera, [0.0; 3])
+        };
         [0, 1].map(|_| renderer.render_next(&frame, SIDE, SIDE).unwrap())
     };
     let [chosen, plain] = [true, false].map(draw);

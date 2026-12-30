@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedCoat, PlacedLamp, Renderer};
+use forja_render::{
+    Art, Frame, Image, Item, MaterialArt, PlacedCoat, PlacedLamp, Quality, Renderer,
+};
 use forja_schema::{Camera, Coat, Lamp, Look, Projection, Shape, Sun};
 use glam::Vec3;
 
@@ -53,9 +55,9 @@ fn with_lamp(many_lamps: bool) -> Frame {
     let lamp: Lamp =
         serde_json::from_str(r#"{"color": [4, 4, 4], "reach": 9, "shadows": true}"#).unwrap();
     let look: Look = serde_json::from_str("{}").unwrap();
-    let look = Look { many_lamps, steady: many_lamps, ..look };
+    let quality = Quality { many_lamps, steady: many_lamps, ..Quality::default() };
     let lamps = vec![PlacedLamp { lamp, item: item(Shape::Box, [0.0, 2.0, 0.4], [0.1; 3]) }];
-    Frame { lamps, look: Some(look), ..frame() }
+    Frame { lamps, look: Some(look), quality, ..frame() }
 }
 
 fn draw(light: &str, frame: &Frame) -> Image {

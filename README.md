@@ -37,7 +37,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -86,7 +86,7 @@ and the `longest`. A game that feels smooth has them all near the middle one:
   ticks per second all but a few are 2; other numbers make what moves shake.
 - `pictures.resolution`: the share of the width and height that was drawn before enlarging it: the `least`
   of the play, the `last` and how many `changes` there were. `play` lowers it, down to 0.5 at the lowest
-  rate of the quality mode, when pictures take too long, and raises it when there is time. `--keep-resolution` turns this off. Null in pixel art and with
+  rate of the quality mode, when pictures take too long, and raises it when there is time. Null in pixel art and with
   `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
@@ -328,25 +328,21 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   1 everywhere, nothing changes.
 - A drawing, with light in steps and a dark line around things, is made with materials: copy it from
   [examples/](examples/README.md).
-- `look` can draw the scene smaller and enlarge it, for slow devices: with `"resolution": 0.5` only a
-  quarter of the pixels are computed, and its edges stay sharp. 0.67 is hard to tell from the whole
-  picture. `texts` keep every pixel, and pixel art goes without it. A menu can let the player choose.
-- `look` with `"steady": true` joins each picture with the ones before, so that edges and thin things
-  do not shake or break up when something moves. It also gives back most of the detail that a low
-  `resolution` loses. Something of what moved fast may be seen for a moment behind it. `capture` joins
-  16 pictures of the same moment, so it takes longer, and shows what is seen when nothing moves.
-- `look` with `"skip_hidden": true` lets the graphics card choose which triangles of the models it
-  draws, without those that something hides. The picture is the same. It is for scenes with many
-  detailed models behind walls or other things, and it is still a test: compare `middle` with
-  `skip hidden` in `milliseconds_without`, which `measure` gives, before leaving it on.
-- `look` with `"many_lamps": true`, which needs `"steady": true`, is for scenes with dozens or hundreds
-  of lamps. Up to 512 light one picture and the 128 nearest to the camera may have shadows, less fine
-  the farther they are. Each pixel looks at the shadow of 4 lamps chosen by chance, and joining
-  pictures cleans the noise, of which a little may stay in shadows. With 16 lamps or fewer the
-  picture is better without it. Its time on real graphics cards is not measured yet: `measure` tells it.
+- How sharp and how steady a picture is belongs to the engine, and a scene has nothing to say about it:
+  - Pictures of a 3D level with a `look` are joined with the ones before, so that edges and thin things do not
+    shake or break up when something moves, and fewer pixels are hard to tell from all of them. Something of
+    what moved fast may be seen for a moment behind it. `capture` joins 16 pictures of the same moment, so it
+    takes longer, and shows what is seen when nothing moves. With `"smooth_edges": false`, without a `look`
+    and in levels of drawings seen without perspective, each picture is alone.
+  - With more than 16 lamps with shadows, or more than 64 in all, each pixel of those pictures looks at a few of
+    them chosen by chance. Up to 512 light one picture and the 128 nearest to the camera may have shadows,
+    less fine the farther they are. A little noise may stay in shadows.
+  - `play` lowers the resolution when the computer needs it, as the [quality mode](#how-regular-a-play-is) of the
+    player says.
+  - None of it touches pixel art, whose pixels are always exact.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 - A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
-  of it, say so in `"other_looks": [{"steady": true}]`, or the picture stops for a moment when it comes,
+  of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
   and with `bounced_light` models send no light back.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
@@ -650,7 +646,7 @@ the one it has where it is deep.
 - The colour of deep water is dark: [0.03, 0.12, 0.12] in a clear lake, [0.02, 0.08, 0.12] in the sea.
 - Nothing floats or gets wet by itself: the rules, or `physics` with `"sensor": true`, decide what
   water does.
-  Reflections look clean with `"steady": true` in `look`; without it they have some grain.
+  Reflections look clean when the level has a `look`; without it they have some grain.
 
 ## Cloth and hair
 
@@ -1194,7 +1190,8 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   without a gap and is what most devices play without converting it. `check --sounds` says how to
   convert any other file with FFmpeg.
 - An agent checks the sound without speakers: `listen` writes the same mix a player hears, and
-  answers with its loudest peak and with the sounds that never played.
+  answers with its loudest peak and with the sounds that never played. [Its analysis](#analysis-of-the-sound)
+  says the rest.
 - `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
   sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
   In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
@@ -1225,6 +1222,21 @@ Two switches in `sounds.json` make events and loops lose what they lose in the w
 `"music_ducking_db": 8` in `sounds.json` is the most that the music gets quieter when an effect needs it to be
 heard. It only does so in the tones where both coincide, and only as much as is missing: the rest of the music
 goes on as it was recorded. Without it the music never changes.
+
+### Analysis of the sound
+
+`listen` answers with `analysis`, and turns what can be mended into a warning that says how:
+
+- `integrated_loudness_lufs` and `max_momentary_loudness_lufs`: how loud the whole and its loudest 0.4 seconds
+  are, as studios measure it (ITU-R BS.1770). `true_peak_db` is the highest point of the wave, also between two
+  samples.
+- `masked_events`: each kind of event that nobody notices, how many `times` of its `total`, the first tick, what
+  covers it (`masked_by`) and how much louder it should be (`needed_boost_db`), or `null` when it makes almost no
+  sound by itself.
+- `file_issues`: recordings with `leading_silence`, an `abrupt_end` that clicks, a `loop_discontinuity` where they
+  repeat, or `clipping`.
+
+It measures; it does not say whether a sound suits the game.
 
 ### Echo of a room
 

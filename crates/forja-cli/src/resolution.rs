@@ -2,11 +2,8 @@
 
 use std::time::Duration;
 
-use forja_render::Art;
-use forja_schema::Look;
+pub(crate) use forja_render::LEAST_RESOLUTION as LEAST;
 
-/// Smallest share of the width and height of the window that is drawn: a quarter of its pixels.
-pub(crate) const LEAST: f32 = 0.5;
 const STEP: f32 = 0.05;
 /// Share of the time of a picture that drawing should take. The rest is for those that take longer.
 const WANTED: f64 = 0.8;
@@ -193,15 +190,6 @@ impl Resolution {
     }
 }
 
-/// `art` that also prepares, with the first picture, what enlarges the smaller ones. Otherwise the first
-/// smaller one would wait for it, just when the computer is late.
-pub(crate) fn ready_to_enlarge(mut art: Art) -> Art {
-    if art.pixels.is_none() {
-        art.looks.push(Look { resolution: LEAST, ..Look::default() });
-    }
-    art
-}
-
 /// `share` or the step under it, but for what rounding takes from it.
 fn down_to_a_step(share: f32) -> f32 {
     (share / STEP + 0.01).floor() * STEP
@@ -308,16 +296,6 @@ mod tests {
             changes += u32::from(it.share(1.0) != share);
         }
         assert!(changes < 30, "{changes}");
-    }
-
-    #[test]
-    fn what_enlarges_a_picture_is_prepared_before_it_is_needed_but_not_in_pixel_art() {
-        let resolutions = |art: Art| -> Vec<f32> {
-            ready_to_enlarge(art).looks.iter().map(|look| look.resolution).collect()
-        };
-        assert_eq!(resolutions(Art::default()), [LEAST]);
-        let pixels = serde_json::from_str(r#"{"width": 64, "height": 36}"#).unwrap();
-        assert!(resolutions(Art { pixels: Some(pixels), ..Art::default() }).is_empty());
     }
 
     #[test]

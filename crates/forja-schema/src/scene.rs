@@ -75,7 +75,7 @@ pub struct Scene {
     pub look: Option<Look>,
     /// Other looks that the rules may give to the level while it is played. They are prepared when it
     /// starts, so that the picture does not stop for a moment when they come. Only what they turn on
-    /// matters, such as `steady`: `exposure`, `glow` and the colours need nothing.
+    /// matters, such as `mirrors`: `exposure`, `glow` and the colours need nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_OTHER_LOOKS))]
     pub other_looks: Vec<Look>,
@@ -543,14 +543,16 @@ pub(crate) fn check_format(format: u32, expected: u32, found: &mut Vec<Diagnosti
 }
 
 /// Says what a scene of the first format has to change.
-fn check_scene_format(format: u32, found: &mut Vec<Diagnostic>) {
+pub(crate) fn check_scene_format(format: u32, found: &mut Vec<Diagnostic>) {
     if format == 1 {
         found.push(Diagnostic::new(
             "unknown_format",
             "format",
-            "format 1 had looks that are now materials and rules of each game",
+            "format 1 had looks that are now materials and rules of each game, and settings that the engine \
+             now decides",
             "Write 2. If it has `look.drawn`, `shine`, `fuzz` or `thinness` of a cloth, or `cover` of hair, \
-             copy what does the same from `examples/`.",
+             copy what does the same from `examples/`. Delete `resolution`, `steady`, `many_lamps` and \
+             `skip_hidden` from every look: the engine decides them.",
         ));
     } else {
         check_format(format, crate::SCENE_FORMAT, found);

@@ -41,6 +41,8 @@ pub struct Art {
     /// The looks that its frames may have. The first frame prepares all of them, and models send
     /// light back only if one has `bounced_light`.
     pub looks: Vec<Look>,
+    /// Whether some of its frames may be drawn with fewer pixels, which the first one prepares too.
+    pub enlarges: bool,
     /// What [`Art::prepare`] did, to draw sooner. Nothing leaves that work to whoever draws.
     pub shapes: Shapes,
 }

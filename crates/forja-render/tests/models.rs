@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use ball::ball;
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
-use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, RenderError, Renderer};
+use forja_render::{
+    Art, Frame, Image, Item, PlacedLamp, PlacedModel, Quality, RenderError, Renderer,
+};
 use forja_schema::{Camera, Lamp, Look, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
@@ -251,8 +253,9 @@ fn the_highlight_of_a_lamp_in_the_direction_of_the_camera_is_a_number() {
     let lamps = vec![PlacedLamp { lamp, item: cube([0.3001, 0.4, 1.5], 0.1, [1.0; 3]) }];
     let frame = Frame { models: vec![placed()], lamps, ..Frame::new(camera, [0.0; 3]) };
     for many_lamps in [false, true] {
-        let look = Some(Look { many_lamps, ..Look::default() });
-        let light = renderer.light(&Frame { look, ..frame.clone() }, SIDE, SIDE).unwrap();
+        let quality = Quality { steady: many_lamps, many_lamps, ..Quality::default() };
+        let look = Some(Look::default());
+        let light = renderer.light(&Frame { look, quality, ..frame.clone() }, SIDE, SIDE).unwrap();
         let wrong = light.iter().flatten().filter(|part| !part.is_finite()).count();
         assert_eq!(wrong, 0, "many lamps: {many_lamps}");
     }

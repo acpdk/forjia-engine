@@ -11,7 +11,7 @@ use common::arm;
 use forja_assets::Model;
 use forja_render::{
     Art, Frame, Image, Item, MaterialArt, OnBone, PlacedCloth, PlacedHair, PlacedLamp, PlacedModel,
-    Renderer,
+    Quality, Renderer,
 };
 use forja_schema::{
     Camera, Cloth, Coat, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape, Sun,
@@ -126,11 +126,12 @@ fn hair_covers_what_is_under_it_from_near_and_from_far() {
     let seen = |strands, height: f32| {
         let projection = Projection::Orthographic { height };
         let camera = Camera { position: [0.0, 0.0, 9.0], target: [0.0; 3], projection };
-        let look = Some(Look { steady: true, ..Look::default() });
+        let look = Some(Look::default());
+        let quality = Quality { steady: true, ..Quality::default() };
         // What is under it is black, and would be seen in the gaps.
         let ball = Item { shape: Shape::Ball, color: [0.0; 3], ..item(2, Vec3::ZERO, [1.0; 3]) };
         let hairs = vec![fur(Vec3::ZERO, strands)];
-        let frame = Frame { camera, look, items: vec![ball], hairs, ..frame() };
+        let frame = Frame { camera, look, quality, items: vec![ball], hairs, ..frame() };
         // The same part of the ball.
         mean(&draw(&renderer, &frame), [0.0; 2], 0.2 * 4.0 / height)
     };
@@ -198,8 +199,9 @@ fn cloth_and_hair_that_move_are_as_sharp_as_when_they_are_still() {
     // The last picture of 20 that follow each other against the same one alone.
     let lag = |frame: &dyn Fn(f32) -> Frame| {
         let steady = |step: u16| {
-            let look = Look { steady: true, contact_shade: false, ..Look::default() };
-            Frame { look: Some(look), ..frame(f32::from(step) * 0.05 - 0.5) }
+            let look = Look { contact_shade: false, ..Look::default() };
+            let quality = Quality { steady: true, ..Quality::default() };
+            Frame { look: Some(look), quality, ..frame(f32::from(step) * 0.05 - 0.5) }
         };
         let last = (0..20).map(|step| renderer.render_next(&steady(step), SIDE, SIDE).unwrap());
         let (last, alone) = (last.last().unwrap(), draw(&renderer, &steady(19)));
@@ -232,14 +234,15 @@ fn cloth_and_hair_that_move_are_as_sharp_as_when_they_are_still() {
 fn cloth_and_hair_are_seen_with_any_look_and_in_rooms() {
     let renderer = renderer();
     let looks = [
-        Look { bounced_light: true, ..Look::default() },
-        Look { many_lamps: true, steady: true, ..Look::default() },
-        Look { mirrors: true, contact_shade: true, ..Look::default() },
+        (Look { bounced_light: true, ..Look::default() }, Quality::default()),
+        (Look::default(), Quality { steady: true, many_lamps: true, ..Quality::default() }),
+        (Look { mirrors: true, contact_shade: true, ..Look::default() }, Quality::default()),
     ];
-    for look in looks {
+    for (look, quality) in looks {
         let lamp = Lamp { color: [9.0; 3], reach: 9.0, shadows: true, ..Lamp::default() };
         let frame = Frame {
             look: Some(look.clone()),
+            quality,
             lamps: vec![PlacedLamp { lamp, item: item(3, Vec3::Z * 3.0, [0.1; 3]) }],
             rooms: vec![item(4, Vec3::ZERO, [8.0; 3])],
             cloths: vec![sheet(Vec3::X)],

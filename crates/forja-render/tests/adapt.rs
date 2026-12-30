@@ -141,12 +141,12 @@ fn it_works_with_pixel_art_a_steady_look_and_few_pixels() {
     let mut renderer = Renderer::new().unwrap();
     let near_grey = alone(&renderer, &wall(0.06, None, auto()));
     for change in [
-        (|look| look.steady = true) as fn(&mut Look),
-        |look| look.resolution = 0.5,
-        |look| look.glow = 0.1,
+        (|it| it.quality.steady = true) as fn(&mut Frame),
+        |it| it.quality.resolution = 0.5,
+        |it| it.look.as_mut().unwrap().glow = 0.1,
     ] {
         let mut frame = wall(0.06, None, auto());
-        change(frame.look.as_mut().unwrap());
+        change(&mut frame);
         assert_near(alone(&renderer, &frame), near_grey, 1.0, &format!("{:?}", frame.look));
     }
     // Pixel art has vivid colours unless it asks for others.

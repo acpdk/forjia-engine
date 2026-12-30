@@ -4,7 +4,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::Font;
-use forja_render::{Art, Frame, Image, Item, Renderer};
+use forja_render::{Art, Frame, Image, Item, Quality, Renderer};
 use forja_schema::{Camera, Look, Projection, Screen, Shape, Text, TextPlace, TouchMark};
 
 #[path = "../../forja-assets/tests/letters/mod.rs"]
@@ -65,13 +65,13 @@ fn assert_framed(large: &Image, small: &Image) {
 fn every_screen_shows_the_same_picture_with_black_around() {
     let free = renderer(None);
     let fixed = renderer(Some(WIDE));
-    let steady = Look { steady: true, ..Look::default() };
     for (projection, look) in [
         (Projection::Orthographic { height: 4.0 }, None),
         (Projection::Perspective { fov_degrees: 60.0 }, None),
-        (Projection::Perspective { fov_degrees: 60.0 }, Some(steady)),
+        (Projection::Perspective { fov_degrees: 60.0 }, Some(Look::default())),
     ] {
-        let frame = frame(projection, look);
+        let quality = Quality { steady: look.is_some(), ..Quality::default() };
+        let frame = Frame { quality, ..frame(projection, look) };
         let alone = free.render(&frame, 160, 90).unwrap();
         assert!(fixed.render(&frame, 160, 90).unwrap() == alone);
         assert_framed(&fixed.render(&frame, 240, 90).unwrap(), &alone);

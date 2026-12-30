@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::error::gpu;
-use forja_schema::{Look, TouchMark};
+use forja_schema::TouchMark;
 
 use crate::marks::Marks;
 use crate::mistakes::Watch;
@@ -9,7 +9,7 @@ use crate::painter::{COLOR, Painter};
 use crate::screen::Enlarger;
 use crate::stages::Stages;
 use crate::turns::{self, Closed, Closing, Turn};
-use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, RenderError};
+use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, Quality, RenderError};
 
 const BYTES_PER_PIXEL: u32 = 4;
 
@@ -80,7 +80,7 @@ impl Renderer {
         self.painter.most_resolution = most;
     }
 
-    /// Draws `frame` after the last one, as a window does: with a steady look, it has something of
+    /// Draws `frame` after the last one, as a window does: with a steady quality, it has something of
     /// those before. [`Self::render`] always draws one alone.
     ///
     /// # Errors
@@ -150,8 +150,8 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<Vec<[f32; 3]>, RenderError> {
-        let look = frame.look.clone().map(|look| Look { resolution: 1.0, steady: false, ..look });
-        let frame = Frame { look, ..frame.clone() };
+        let quality = Quality { resolution: 1.0, steady: false, ..frame.quality };
+        let frame = Frame { quality, ..frame.clone() };
         self.painter.wanted_light.replace(Some(None));
         let bytes = self.record(&frame, (width, height), true, |encoder, _| {
             match self.painter.wanted_light.take().flatten() {
@@ -301,7 +301,7 @@ mod tests {
     use super::*;
     use crate::letters_for_tests as letters;
     use crate::screen::Screen;
-    use forja_schema::{Camera, Pixels, Projection, TouchLabel};
+    use forja_schema::{Camera, Look, Pixels, Projection, TouchLabel};
     use wgpu::TextureFormat::{
         Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8UnormSrgb, Rgba16Float,
     };
@@ -383,9 +383,11 @@ mod tests {
             color: [0.8, 0.2, 0.01],
         };
         let mut draw = |resolution: Option<f32>, most: f32, pixels: Option<Pixels>| {
-            let look = resolution.map(|resolution| Look { resolution, ..Look::default() });
+            let look = resolution.map(|_| Look::default());
+            let resolution = resolution.unwrap_or(1.0);
+            let quality = Quality { resolution, ..Quality::default() };
             let plain = Frame::new(camera.clone(), [0.02, 0.1, 0.5]);
-            let frame = Frame { items: vec![item], look, ..plain };
+            let frame = Frame { items: vec![item], look, quality, ..plain };
             renderer.load(&Art { pixels, ..Art::default() }).unwrap();
             renderer.painter.most_resolution = most;
             renderer.render(&frame, 64, 64).unwrap().rgba
@@ -583,10 +585,17 @@ mod tests {
             item: item([0.0; 3], 2.0),
         };
         let frame = |has_wall: bool, contact_shade, skip_hidden| {
-            let look = forja_schema::Look { contact_shade, skip_hidden, ..Default::default() };
+            let look = forja_schema::Look { contact_shade, ..Default::default() };
+            let quality = Quality { skip_hidden, ..Quality::default() };
             let items = if has_wall { vec![item([0.0, 0.0, 2.5], 3.0)] } else { Vec::new() };
             let models = vec![ball.clone()];
-            Frame { items, models, look: Some(look), ..Frame::new(camera.clone(), [0.0; 3]) }
+            Frame {
+                items,
+                models,
+                look: Some(look),
+                quality,
+                ..Frame::new(camera.clone(), [0.0; 3])
+            }
         };
         let next = |has_wall, contact_shade| {
             let draw = |skip_hidden| {
