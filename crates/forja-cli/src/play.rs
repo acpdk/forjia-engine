@@ -22,6 +22,7 @@ use crate::levels::LevelFiles;
 use crate::pace::Pace;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pace::Rate;
+use crate::quality::QualityMode;
 use crate::report::{describe, frame_of, render_failure, status_name, with_warnings};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::resolution::ready_to_enlarge;
@@ -63,6 +64,9 @@ pub(crate) struct PlayOptions {
     /// Never cut a picture, which is what happens without it too
     #[arg(long, hide = true)]
     vsync: bool,
+    /// What to prefer. The game decides the rest while it is played, for this computer and this screen
+    #[arg(long, value_enum, default_value_t)]
+    quality_mode: QualityMode,
     /// Pictures to show in a second instead of those that the game asks for, up to its ticks. A slower
     /// screen shows fewer
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_TICKS_PER_SECOND)))]
@@ -114,7 +118,12 @@ impl PlayOptions {
     #[cfg(not(target_arch = "wasm32"))]
     fn rate<G: Game>(&self, platform: &Platform) -> Rate {
         let wanted = self.fps.unwrap_or(G::PICTURES_PER_SECOND).min(G::TICKS_PER_SECOND);
-        Rate { wanted, screen: platform.screen_rate(), tears: self.tear }
+        let asked = Rate { wanted, screen: platform.screen_rate(), tears: self.tear };
+        if self.fps.is_none() && self.quality_mode == QualityMode::Performance {
+            asked.fastest(G::TICKS_PER_SECOND)
+        } else {
+            asked
+        }
     }
 
     fn volumes(&self) -> Volumes {
@@ -156,7 +165,12 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let clock = Clock::start();
-    let screen = Screen::start(renderer, Some(window), clock, options.keep_resolution);
+    let screen = Screen::start(
+        renderer,
+        Some(window),
+        clock,
+        (options.quality_mode, options.keep_resolution),
+    );
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) = picture_of(&platform, &simulation, (options, clock.now(), None)) {
         screen.warm_up(&picture).await;

@@ -5,6 +5,7 @@ use forja_platform::SurfaceHandle;
 use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
+use crate::quality::QualityMode;
 use crate::times::{Clock, PictureTimes, Press, Shown};
 
 /// Time between two pictures of the slowest usual screen. A browser does not say how fast its screen is.
@@ -43,7 +44,7 @@ impl Screen {
         renderer: WindowRenderer,
         _: Option<SurfaceHandle>,
         clock: Clock,
-        _: bool,
+        _: (QualityMode, bool),
     ) -> Self {
         let times = PictureTimes::default();
         Self(RefCell::new(Drawing {
@@ -97,6 +98,7 @@ impl Screen {
                     presses: std::mem::take(&mut drawing.presses),
                     apart: APART,
                     drawn: None,
+                    wanted: None,
                     resolution: None,
                     given_at: at,
                     at,

@@ -7,7 +7,7 @@ use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
 use crate::pace::{PicturePace, Rate};
-use crate::resolution::Resolution;
+use crate::quality::{QualityMode, Regulator};
 use crate::times::{Clock, PictureTimes, Press, Shown};
 
 /// Draws on its own thread, so that a slow graphics card never delays the input or the rules.
@@ -100,28 +100,30 @@ struct Slot {
 }
 
 impl Screen {
-    /// `easel` draws in `window`, if there is one, always every pixel if it `keeps_resolution`.
+    /// `easel` draws in `window`, if there is one, as `mode` says, and always every pixel if it
+    /// `keeps_resolution`.
     pub(crate) fn start(
         mut easel: impl Easel,
         mut window: Option<SurfaceHandle>,
         clock: Clock,
-        keeps_resolution: bool,
+        (mode, keeps_resolution): (QualityMode, bool),
     ) -> Self {
         let next = Arc::new(Next::default());
         let source = Arc::clone(&next);
         let thread = thread::spawn(move || {
             let (mut times, mut pace) = (PictureTimes::default(), PicturePace::default());
-            let mut resolution = Resolution::default();
+            let mut regulator = Regulator::new(mode);
             loop {
                 let asked = clock.now();
                 let Some((art, picture, was_hidden)) = source.take(asked) else { break };
-                pace.begun(clock.now(), picture.rate);
+                let rate = regulator.rate(picture.rate);
+                pace.begun(clock.now(), rate);
                 if was_hidden {
                     times.stopped();
                 }
                 if let Some(art) = art {
                     easel.load(&art)?;
-                    resolution.start_level();
+                    regulator.start_level();
                 }
                 if picture.window != window {
                     window.clone_from(&picture.window);
@@ -130,7 +132,7 @@ impl Screen {
                     }
                 }
                 let most = easel.resolution(&picture.frame).filter(|_| !keeps_resolution);
-                let share = most.map(|most| resolution.share(most));
+                let share = most.map(|most| regulator.share(most));
                 easel.limit_resolution(share.unwrap_or(1.0));
                 let begun = clock.now();
                 let is_drawn = easel.draw(&picture)?;
@@ -142,16 +144,14 @@ impl Screen {
                 let at = clock.now();
                 pace.drawn(ended, at);
                 if is_drawn {
-                    if let Some(most) = most {
-                        let time = ended.saturating_sub(begun);
-                        resolution.note(time, picture.rate.budget(), most);
-                    }
+                    regulator.note(ended.saturating_sub(begun), picture.rate, most);
                     let (tick, input_at) = (picture.frame.tick, picture.input_at);
                     times.note(&Shown {
                         tick,
                         input_at,
                         presses: picture.presses,
-                        apart: picture.rate.apart(),
+                        apart: rate.apart(),
+                        wanted: Some(rate.wanted),
                         drawn: Some((begun, ended)),
                         resolution: share,
                         given_at,

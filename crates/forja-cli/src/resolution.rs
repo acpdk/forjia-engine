@@ -6,7 +6,7 @@ use forja_render::Art;
 use forja_schema::Look;
 
 /// Smallest share of the width and height of the window that is drawn: a quarter of its pixels.
-const LEAST: f32 = 0.5;
+pub(crate) const LEAST: f32 = 0.5;
 const STEP: f32 = 0.05;
 /// Share of the time of a picture that drawing should take. The rest is for those that take longer.
 const WANTED: f64 = 0.8;
@@ -30,6 +30,8 @@ const LONGEST_PATIENCE: u32 = 64;
 /// The share of the width and height of the window at which things are drawn.
 pub(crate) struct Resolution {
     share: f32,
+    /// The smallest that it may be now.
+    least: f32,
     /// What each picture took since the last change or window.
     times: Vec<Duration>,
     warm_up: u32,
@@ -52,6 +54,7 @@ impl Default for Resolution {
     fn default() -> Self {
         Self {
             share: 1.0,
+            least: LEAST,
             times: Vec::with_capacity(WINDOW),
             warm_up: WARM_UP,
             trial: None,
@@ -77,26 +80,43 @@ impl Resolution {
         self.down_patience = LONGEST_PATIENCE;
     }
 
-    /// Notes that a picture took `time` to draw, of the `budget` it had, in a scene that asks for `most`.
-    pub(crate) fn note(&mut self, time: Duration, budget: Duration, most: f32) {
+    /// The next pictures have another budget, and the first is drawn at `share`.
+    pub(crate) fn start_rate(&mut self, share: f32) {
+        self.change(share, false);
+        (self.trial, self.rest) = (None, Rest::default());
+    }
+
+    /// Notes that a picture took `time` to draw, of the `budget` it had, when it may be drawn at the `least`
+    /// or at the `most` share. Says whether pictures are late and fewer pixels are not possible or no help.
+    pub(crate) fn note(
+        &mut self,
+        time: Duration,
+        budget: Duration,
+        (least, most): (f32, f32),
+    ) -> bool {
         if self.warm_up > 0 {
             self.warm_up = self.warm_up.saturating_sub(1);
-            return;
+            return false;
         }
+        self.least = least;
         self.share = self.share.min(most);
         self.times.push(time);
         if self.trial.is_some() {
             if self.times.len() >= TRIAL || self.is_hopeless() {
                 self.end_trial();
             }
-            return;
+            return false;
         }
         let late = self.times.iter().filter(|time| **time > budget).count();
-        if late >= MOST_LATE && self.rest.down == 0 && self.share > LEAST {
+        let is_late = late >= MOST_LATE;
+        if is_late && self.rest.down == 0 && self.share > least {
             self.lower(budget);
-        } else if self.times.len() >= WINDOW {
+            return false;
+        }
+        if self.times.len() >= WINDOW {
             self.end_window(budget, most);
         }
+        is_late
     }
 
     fn lower(&mut self, budget: Duration) {
@@ -109,10 +129,10 @@ impl Resolution {
             // The share before was in time.
             self.patience = self.patience.saturating_mul(2).min(LONGEST_PATIENCE);
             self.rest.up = self.patience;
-            return self.change((self.share - STEP).max(LEAST), false);
+            return self.change((self.share - STEP).max(self.least), false);
         }
         self.trial = Some((self.share, middle));
-        let next = down_to_a_step(self.share * fits).min(self.share - STEP).max(LEAST);
+        let next = down_to_a_step(self.share * fits).min(self.share - STEP).max(self.least);
         self.change(next, false);
     }
 
@@ -124,10 +144,10 @@ impl Resolution {
             return;
         }
         // To enlarge a picture takes time too, which a few pixels less may not make up for and many less may.
-        let more_pixels = f64::from(self.share * self.share - LEAST * LEAST);
-        if self.share > LEAST && now - before_seconds * more_pixels <= enough {
+        let more_pixels = f64::from(self.share * self.share - self.least * self.least);
+        if self.share > self.least && now - before_seconds * more_pixels <= enough {
             self.trial = Some((share, before));
-            return self.change(LEAST, false);
+            return self.change(self.least, false);
         }
         // Something else takes the time, and worse pictures would be for nothing. Each try is seen, so
         // they are fewer and fewer.
@@ -206,7 +226,7 @@ mod tests {
             let milliseconds = (fixed + pixels * f64::from(share * share)) * noise;
             let time = Duration::from_secs_f64(milliseconds / 1000.0);
             late += u32::from(time > BUDGET);
-            it.note(time, BUDGET, 1.0);
+            it.note(time, BUDGET, (LEAST, 1.0));
             changes += u32::from(it.share(1.0) != share);
         }
         (it.share(1.0), late, changes)
@@ -238,7 +258,7 @@ mod tests {
     fn a_fast_computer_and_one_slow_picture_change_nothing() {
         let mut it = warm();
         assert_eq!(play(&mut it, 600, 2.0, 8.0), (1.0, 0, 0));
-        it.note(4 * BUDGET, BUDGET, 1.0);
+        it.note(4 * BUDGET, BUDGET, (LEAST, 1.0));
         assert_eq!(play(&mut it, 600, 2.0, 8.0), (1.0, 0, 0));
         it.start_level();
         play(&mut it, WARM_UP, 100.0, 0.0);
@@ -304,11 +324,11 @@ mod tests {
     fn a_scene_never_gets_more_than_it_asks_for() {
         let mut it = warm();
         for _ in 0..600 {
-            it.note(BUDGET / 8, BUDGET, 0.67);
+            it.note(BUDGET / 8, BUDGET, (LEAST, 0.67));
         }
         assert_eq!(it.share(0.67), 0.67);
         for _ in 0..MOST_LATE {
-            it.note(BUDGET * 2, BUDGET, 0.67);
+            it.note(BUDGET * 2, BUDGET, (LEAST, 0.67));
         }
         assert!(it.share(0.67) < 0.63);
     }
