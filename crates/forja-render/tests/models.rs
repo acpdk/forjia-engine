@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use ball::ball;
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
 use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, RenderError, Renderer};
-use forja_schema::{Camera, Lamp, Projection, Shape, Sun};
+use forja_schema::{Camera, Lamp, Look, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 100;
@@ -203,6 +203,24 @@ fn a_rough_model_has_the_light_of_a_box() {
     let boxed = pixel(&draw(&empty, Vec::new(), vec![white]), 50, 50);
     let model = pixel(&draw(&empty, vec![placed()], Vec::new()), 50, 50);
     assert!(boxed[0].abs_diff(model[0]) < 8, "{boxed:?} {model:?}");
+}
+
+#[test]
+fn the_highlight_of_a_lamp_in_the_direction_of_the_camera_is_a_number() {
+    // Rounded, the cosine between two directions that are almost the same may be more than 1.
+    let mut renderer = Renderer::new().unwrap();
+    load(&mut renderer, sheet(Material { roughness: 0.5, ..Material::default() }, Vec::new()));
+    let projection = Projection::Perspective { fov_degrees: 60.0 };
+    let camera = Camera { position: [0.3, 0.4, 1.5], target: [0.0; 3], projection };
+    let lamp = Lamp { color: [1.0; 3], reach: 9.0, ..Lamp::default() };
+    let lamps = vec![PlacedLamp { lamp, item: cube([0.3001, 0.4, 1.5], 0.1, [1.0; 3]) }];
+    let frame = Frame { models: vec![placed()], lamps, ..Frame::new(camera, [0.0; 3]) };
+    for many_lamps in [false, true] {
+        let look = Some(Look { many_lamps, ..Look::default() });
+        let light = renderer.light(&Frame { look, ..frame.clone() }, SIDE, SIDE).unwrap();
+        let wrong = light.iter().flatten().filter(|part| !part.is_finite()).count();
+        assert_eq!(wrong, 0, "many lamps: {many_lamps}");
+    }
 }
 
 /// The colour in the centre of a lit sheet of half grey, turned by `rotation`.

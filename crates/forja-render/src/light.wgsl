@@ -383,7 +383,8 @@ fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection
     let spread = to_half * to_half * (a2 - 1) + 1;
     let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
         + to_eye * sqrt(to_light * to_light * (1 - a2) + a2);
-    let grazing = pow(1 - max(dot(eye, half_way), 0), 5);
+    // Rounded, a dot of two directions may pass 1, and `pow` gives no number for less than 0.
+    let grazing = pow(1 - saturate(dot(eye, half_way)), 5);
     let fresnel = reflection + (grazed(reflection) - reflection) * grazing;
     return fresnel * (a2 / (spread * spread) * 0.5 / max(hidden, 0.0001));
 }
