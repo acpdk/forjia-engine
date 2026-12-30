@@ -114,7 +114,7 @@ impl Screen {
             let mut regulator = Regulator::new(mode);
             loop {
                 let asked = clock.now();
-                let Some((art, picture, was_hidden)) = source.take(asked) else { break };
+                let Some((art, mut picture, was_hidden)) = source.take(asked) else { break };
                 let rate = regulator.rate(picture.rate);
                 pace.begun(clock.now(), rate);
                 if was_hidden {
@@ -133,6 +133,7 @@ impl Screen {
                 let most = easel.resolution(&picture.frame);
                 let share = most.map(|most| regulator.share(most));
                 easel.limit_resolution(share.unwrap_or(1.0));
+                picture.frame.quality.spread = regulator.spread();
                 let begun = clock.now();
                 let is_drawn = easel.draw(&picture)?;
                 let ended = clock.now();

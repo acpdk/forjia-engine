@@ -1,9 +1,12 @@
 //! The three quality modes that a player chooses from. The rest is decided here while the game goes on:
-//! how many pictures come in a second and how many pixels each one has.
+//! how many pictures come in a second, how many pixels each one has and how much of what costs the same
+//! with fewer pixels is done again in each one.
 
 use std::time::Duration;
 
 use clap::ValueEnum;
+
+use forja_render::MOST_SPREAD;
 
 use crate::pace::{Rate, USUAL};
 use crate::resolution::{LEAST, Resolution};
@@ -21,6 +24,8 @@ const MOST_LONG: u32 = 3;
 /// too fast, because a change of rate is seen.
 const SHORTEST_PATIENCE: u32 = 5;
 const LONGEST_PATIENCE: u32 = 160;
+/// Share of the time of a picture that drawing may take before less work is shared out: it may double.
+const ROOM: f64 = 0.55;
 
 /// The least share of the width and height that still looks good.
 const DECENT: f32 = 0.7;
@@ -57,12 +62,20 @@ impl QualityMode {
             Self::Balanced | Self::Quality => 1.0,
         }
     }
+
+    /// The most pictures among which work is shared out with which `wanted` pictures in a second are better
+    /// than fewer.
+    fn spread_enough(self, wanted: u32) -> u32 {
+        if self.sharp_enough(wanted) < 1.0 { MOST_SPREAD } else { 1 }
+    }
 }
 
-/// Finds the rate and the resolution that the computer can keep.
+/// Finds the rate, the resolution and the spread of the work that the computer can keep.
 pub(crate) struct Regulator {
     mode: QualityMode,
     resolution: Resolution,
+    /// As [`forja_render::Quality::spread`]. It is hardly seen, so it changes before the resolution.
+    spread: u32,
     /// The most pictures in a second that the computer could draw.
     limit: u32,
     /// Pictures of this window, and those with no time for a faster rate.
@@ -78,6 +91,7 @@ impl Regulator {
         Self {
             mode,
             resolution: Resolution::default(),
+            spread: 1,
             limit: u32::MAX,
             seen: 0,
             long: 0,
@@ -98,6 +112,11 @@ impl Regulator {
         self.resolution.share(most)
     }
 
+    /// Among how many pictures to share out what costs the same with fewer pixels.
+    pub(crate) fn spread(&self) -> u32 {
+        self.spread
+    }
+
     /// How often pictures come now, when `asked` would be the best.
     pub(crate) fn rate(&self, asked: Rate) -> Rate {
         Rate { wanted: asked.wanted.min(self.limit), ..asked }
@@ -115,28 +134,58 @@ impl Regulator {
             (_, Some(_)) => worth(rate.wanted),
             (_, None) => LEAST,
         };
+        let most_spread = match slower {
+            Some(_) => self.mode.spread_enough(rate.wanted),
+            None => MOST_SPREAD,
+        };
+        let can_spread = most.is_some() && self.spread < most_spread;
+        // Pixels wait until sharing out more is not enough.
+        let least = if can_spread { self.share(most_share) } else { least };
         let is_stuck = self.resolution.note(time, rate.budget(), (least, most_share));
+        if is_stuck && can_spread {
+            self.patience = self.patience.saturating_mul(2).min(LONGEST_PATIENCE);
+            return self.change_spread(self.spread.saturating_mul(2));
+        }
         if let Some(slower) = slower.filter(|_| is_stuck) {
             self.patience = self.patience.saturating_mul(2).min(LONGEST_PATIENCE);
             return self.change(slower, self.share(most_share));
         }
-        let Some((limit, faster)) = self.faster(asked, rate) else { return };
         let share = self.share(most_share);
+        let faster = self.faster(asked, rate);
+        let faster = faster.filter(|(_, it)| self.spread <= self.mode.spread_enough(it.wanted));
+        let Some((limit, faster)) = faster else {
+            let has_room = share >= most_share && time <= rate.budget().mul_f64(ROOM);
+            if self.spread > 1 && self.is_calm(!has_room) {
+                self.change_spread(self.spread / 2);
+            }
+            return;
+        };
         let worth = worth(faster.wanted);
         let is_sharp = most.is_none() || share >= worth;
         // Less than all of the time goes with the pixels. If that is too little, the rate goes down again.
         let side = if most.is_some() { f64::from((worth / share).min(1.0)) } else { 1.0 };
         let is_long = !is_sharp || time.mul_f64(side * side) > faster.budget().mul_f64(WANTED);
+        if self.is_calm(is_long) {
+            self.change(limit, share.min(worth));
+        }
+    }
+
+    /// Notes if a picture took too long for something better. Says whether it is time to try it.
+    fn is_calm(&mut self, is_long: bool) -> bool {
         self.seen = self.seen.saturating_add(1);
         self.long = self.long.saturating_add(u32::from(is_long));
         if self.seen < WINDOW {
-            return;
+            return false;
         }
         self.calm = if self.long > MOST_LONG { 0 } else { self.calm.saturating_add(1) };
         (self.seen, self.long) = (0, 0);
-        if self.calm >= self.patience {
-            self.change(limit, share.min(worth));
-        }
+        self.calm >= self.patience
+    }
+
+    fn change_spread(&mut self, spread: u32) {
+        self.spread = spread.clamp(1, MOST_SPREAD);
+        self.resolution.forget_times();
+        (self.seen, self.long, self.calm) = (0, 0, 0);
     }
 
     fn change(&mut self, limit: u32, share: f32) {
@@ -174,6 +223,8 @@ mod tests {
     /// A computer that takes `fixed` and `pixels` milliseconds, the second for the whole window.
     struct Play {
         it: Regulator,
+        /// Milliseconds that are shared out.
+        kept: f64,
         asked: Rate,
         most: Option<f32>,
     }
@@ -181,7 +232,7 @@ mod tests {
     impl Play {
         fn new(mode: QualityMode, wanted: u32, screen: f64) -> Self {
             let asked = Rate { wanted, screen: Some(screen), tears: false };
-            Self { it: Regulator::new(mode), asked, most: Some(1.0) }
+            Self { it: Regulator::new(mode), kept: 0.0, asked, most: Some(1.0) }
         }
 
         /// Draws `pictures` and returns the rate and the share at the end, and how many were late.
@@ -190,7 +241,8 @@ mod tests {
             for picture in 0..pictures {
                 let share = self.share();
                 let noise = 1.0 + 0.05 * f64::from(picture % 3);
-                let milliseconds = (fixed + pixels * f64::from(share * share)) * noise;
+                let kept = self.kept / f64::from(self.it.spread());
+                let milliseconds = (fixed + kept + pixels * f64::from(share * share)) * noise;
                 let time = Duration::from_secs_f64(milliseconds / 1000.0);
                 late += u32::from(time > self.it.rate(self.asked).budget());
                 self.it.note(time, self.asked, self.most);
@@ -220,6 +272,34 @@ mod tests {
         assert_eq!(quality.draw(600, 2.0, 8.0), (60, 1.0, 0));
         quality.draw(300, 2.0, 25.0);
         assert_eq!(quality.draw(3_000, 2.0, 8.0), (60, 1.0, 0), "and again after a hard moment");
+    }
+
+    #[test]
+    fn work_is_shared_out_before_pixels_are_given_up() {
+        for mode in [QualityMode::Performance, QualityMode::Balanced] {
+            let mut play = Play::new(mode, 60, 60.0);
+            play.kept = 12.0;
+            assert_eq!(play.draw(600, 2.0, 7.0).0, 60);
+            assert_eq!((play.it.spread(), play.share()), (2, 1.0), "{mode:?}");
+            assert_eq!(play.draw(3_000, 2.0, 7.0), (60, 1.0, 0), "and it stays there");
+            play.kept = 1.0;
+            assert_eq!(play.draw(3_000, 2.0, 5.0), (60, 1.0, 0));
+            assert_eq!(play.it.spread(), 1, "{mode:?} does it all again when there is time");
+        }
+    }
+
+    #[test]
+    fn quality_shares_nothing_out_until_30_pictures_need_it() {
+        let mut quality = Play::new(QualityMode::Quality, 60, 60.0);
+        quality.kept = 12.0;
+        assert_eq!(quality.draw(600, 2.0, 7.0).0, 30);
+        assert_eq!((quality.it.spread(), quality.share()), (1, 1.0));
+        quality.kept = 40.0;
+        assert_eq!(quality.draw(600, 2.0, 7.0).0, 30);
+        assert_eq!((quality.it.spread(), quality.share()), (2, 1.0));
+        quality.kept = 0.0;
+        assert_eq!(quality.draw(3_000, 2.0, 7.0).0, 60);
+        assert_eq!((quality.it.spread(), quality.share()), (1, 1.0));
     }
 
     #[test]

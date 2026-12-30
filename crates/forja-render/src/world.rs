@@ -289,20 +289,21 @@ impl World {
     }
 
     /// Computes the light of a picture, or what is due in it of the one that changed. With `is_alone`
-    /// it has nothing of those before. `fields` has the cells of the models.
+    /// it has nothing of those before, and `spread` is that of the quality. `fields` has the cells of the models.
     pub(crate) fn light(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         encoder: &mut wgpu::CommandEncoder,
         views: &Views,
-        (frame, is_alone): (&Frame, bool),
+        (frame, is_alone, spread): (&Frame, bool, u32),
         (mut things, fields): (Vec<Thing>, &wgpu::Buffer),
     ) -> Around {
         things.retain(Thing::is_real);
         things.truncate(MAX_THINGS);
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
-        let seconds = state.clock.since(frame.tick, frame.tick_seconds);
+        // With its work shared out among more pictures, the light arrives as many times later.
+        let seconds = state.clock.since(frame.tick, frame.tick_seconds) / spread.max(1) as f32;
         let levels = levels_around(frame);
         // The largest box moves the least.
         let view = WorldView::new(frame, levels.last().map_or(Vec3::ZERO, Level::middle));

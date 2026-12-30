@@ -69,6 +69,7 @@ mod sight;
 mod sky;
 mod slots;
 mod smoke;
+mod spread;
 mod sprite_drawers;
 mod sprite_sheets;
 mod sprites;
@@ -103,4 +104,5 @@ pub use frame::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;
 pub use quality::{LEAST_RESOLUTION, Quality};
+pub use spread::MOST_SPREAD;
 pub use window::WindowRenderer;

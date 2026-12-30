@@ -64,6 +64,10 @@ for the computer and the screen while the game goes on. No mode turns an effect 
 - `quality`: every pixel. If there is no time for that 60 times per second, it shows 40 or 30, and only then
   fewer pixels.
 
+Before it gives up pixels, `play` shares out between 2 or 4 pictures what costs the same with fewer of them: the
+shadows of the sun that are far away, what rooms reflect and the light of `bounced_light`. They then follow what
+moves a moment later, which is hard to see, and end the same when it stops. Pixel art goes without it.
+
 A game for competitions can ask for more with `Game::PICTURES_PER_SECOND`, and a player with `--fps N`. A slower
 screen shows as many as it can. The rate of pictures never changes the game. It cannot be higher than
 `Game::TICKS_PER_SECOND`, 120 unless the game says otherwise, because two pictures of one tick are equal. More
