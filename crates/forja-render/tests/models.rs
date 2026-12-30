@@ -328,6 +328,35 @@ fn hidden_colours_do_not_darken_the_edges() {
 }
 
 #[test]
+fn small_leaves_of_a_texture_are_still_there_from_far() {
+    // Thin leaves, each of its own width and slope, that cover a quarter of the texture.
+    let is_leaf = |x: u32, y: u32| {
+        let leaf = (x / 16 + y / 64 * 16) * 7 % 11;
+        let middle = 4.0 + leaf as f32 * 0.7;
+        let from_middle = (x % 16) as f32 + 0.5 - middle;
+        from_middle.abs() < 1.0 + leaf as f32 * 0.2 && (4..60).contains(&(y % 64))
+    };
+    let pixels: Vec<_> = (0..256 * 256).map(|it| (it % 256, it / 256)).collect();
+    let share = pixels.iter().filter(|(x, y)| is_leaf(*x, *y)).count() as f32 / 65_536.0;
+    let pixels: Vec<_> =
+        pixels.iter().map(|(x, y)| if is_leaf(*x, *y) { [255; 4] } else { [0; 4] }).collect();
+    let covered = |size: f32| {
+        let mut place = placed();
+        place.item.size = [size; 3];
+        let (base_texture, alpha) = (first_texture(), Alpha::Mask(0.5));
+        let material = Material { base_texture, alpha, ..unlit([1.0; 4]) };
+        let image = draw(&sheet(material, vec![texture(256, &pixels)]), vec![place], Vec::new());
+        let light: u32 = image.rgba.as_chunks::<4>().0.iter().map(|it| u32::from(it[0])).sum();
+        let side = SIDE as f32 * size / 4.0;
+        light as f32 / (255.0 * side * side)
+    };
+    for size in [4.0, 2.0, 1.0, 0.7, 0.5] {
+        let covered = covered(size);
+        assert!((0.5..1.5).contains(&(covered / share)), "{size}: {covered} of {share}");
+    }
+}
+
+#[test]
 fn a_model_with_many_triangles_looks_the_same_however_large_it_is_seen() {
     let whole = ball(160);
     // So few in each mesh that they stay as they are.
