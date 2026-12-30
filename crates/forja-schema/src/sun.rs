@@ -1,9 +1,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Diagnostic;
 use crate::scene::check_coordinates;
 use crate::sky::check_light;
+use crate::{Diagnostic, FAR_METRES, NEAR_METRES};
 
 /// Brightest light of each colour.
 pub(crate) const MAX_LIGHT: f32 = 100.0;
@@ -28,6 +28,14 @@ pub struct Sun {
     /// Whether things cast shadows. A see-through surface never does.
     #[serde(default = "yes")]
     pub shadows: bool,
+    /// Metres from the camera at which the first three of the four maps of its shadows end, each further
+    /// than the one before. Without it they follow how far the furthest thing is.
+    ///
+    /// The command `rehearse` finds it from plays of the level. A camera without perspective, and a picture
+    /// whose furthest thing is nearer than the last of them, do not use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(inner(range(min = NEAR_METRES, max = FAR_METRES)))]
+    pub shadow_ends: Option<[f32; 3]>,
 }
 
 fn yes() -> bool {
@@ -37,7 +45,13 @@ fn yes() -> bool {
 /// The light of a scene without `sun`: white, from above the right of the camera, without shadows.
 impl Default for Sun {
     fn default() -> Self {
-        Self { direction: [0.36, 0.80, 0.48], color: [0.65; 3], ambient: [0.35; 3], shadows: false }
+        Self {
+            direction: [0.36, 0.80, 0.48],
+            color: [0.65; 3],
+            ambient: [0.35; 3],
+            shadows: false,
+            shadow_ends: None,
+        }
     }
 }
 
@@ -46,6 +60,20 @@ impl Sun {
         check_coordinates("sun.direction", &self.direction, found);
         for (name, light) in [("color", self.color), ("ambient", self.ambient)] {
             check_light(&format!("sun.{name}"), light, found);
+        }
+        if let Some(ends) = self.shadow_ends {
+            let [first, second, third] = ends;
+            let is_inside = ends.iter().all(|it| (NEAR_METRES..=FAR_METRES).contains(it));
+            if !(is_inside && first < second && second < third) {
+                found.push(Diagnostic::new(
+                    "bad_shadow_ends",
+                    "sun.shadow_ends",
+                    format!(
+                        "they are not three growing distances from {NEAR_METRES} to {FAR_METRES}"
+                    ),
+                    "Take it out, or write the ones that `rehearse` finds.",
+                ));
+            }
         }
         if self.direction.iter().all(|it| it.abs() < 1e-3) {
             found.push(Diagnostic::new(

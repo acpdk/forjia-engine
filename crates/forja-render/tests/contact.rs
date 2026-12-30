@@ -71,8 +71,13 @@ fn the_sun_and_pixel_art_do_not_have_contact_shade() {
     let pixels = Pixels { width: SIDE, height: SIDE, palette: Vec::new() };
     let small = draw(&frame, Some(pixels));
     assert_eq!(row(&small, 103), row(&small, 160));
-    frame.sun =
-        Sun { color: [0.5; 3], ambient: [0.0; 3], direction: [0.0, 1.0, 0.0], shadows: false };
+    frame.sun = Sun {
+        color: [0.5; 3],
+        ambient: [0.0; 3],
+        direction: [0.0, 1.0, 0.0],
+        shadows: false,
+        ..Sun::default()
+    };
     let lit = draw(&frame, None);
     // Less than half a byte: each pixel rounds its colour in its own place.
     assert!((row(&lit, 103) - row(&lit, 160)).abs() < 0.5);
@@ -83,7 +88,13 @@ fn the_sun_and_pixel_art_do_not_have_contact_shade() {
 fn post(shadows: bool) -> Image {
     let projection = Projection::Orthographic { height: 1.0 };
     let camera = Camera { position: [0.0, 5.0, 3.0], target: [0.0; 3], projection };
-    let sun = Sun { color: [0.8; 3], ambient: [0.1; 3], direction: [-1.0, 1.0, 0.0], shadows };
+    let sun = Sun {
+        color: [0.8; 3],
+        ambient: [0.1; 3],
+        direction: [-1.0, 1.0, 0.0],
+        shadows,
+        ..Sun::default()
+    };
     let items =
         vec![cube([0.0, -0.5, 0.0], [300.0, 1.0, 300.0]), cube([0.0, 0.1, 0.0], [0.02, 0.2, 0.2])];
     let look = Some(Look { smooth_edges: false, ..Look::default() });

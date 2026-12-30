@@ -126,8 +126,13 @@ fn holes_are_seen_through_and_leave_light_in_the_shadow() {
     let body = "var out = plain; out.opacity = select(1.0, 0.0, at.own.x > 0); return out;";
     let screen = item(Shape::Box, [0.0, 0.0, 1.0], [2.0, 2.0, 0.1]);
     let wall = Item { color: [1.0; 3], ..item(Shape::Box, [0.0, 0.0, -1.0], [4.0, 4.0, 0.1]) };
-    let sun =
-        Sun { direction: [0.0, 0.01, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+    let sun = Sun {
+        direction: [0.0, 0.01, 1.0],
+        color: [1.0; 3],
+        ambient: [0.0; 3],
+        shadows: true,
+        ..Sun::default()
+    };
     let camera = Camera {
         position: [0.0, 3.0, 3.0],
         target: [0.0, 0.0, -0.95],
