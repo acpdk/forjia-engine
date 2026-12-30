@@ -93,6 +93,7 @@ const BEFORE_OF_CLOTHS: &str = concat!(
     include_str!("sheen.wgsl"),
     include_str!("surface.wgsl"),
     include_str!("at.wgsl"),
+    include_str!("sheet.wgsl"),
     include_str!("coat_cloth.wgsl")
 );
 /// How a function that says how a surface takes light begins.

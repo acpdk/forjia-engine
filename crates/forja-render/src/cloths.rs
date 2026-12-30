@@ -15,7 +15,7 @@ use crate::view::{LatePipeline, Stage, Views};
 const FINER: usize = 3;
 const BYTES_PER_VERTEX: u64 = 44;
 const NUMBERS_PER_VERTEX: usize = 11;
-const BYTES_PER_CLOTH: u64 = 24;
+const BYTES_PER_CLOTH: u64 = 12;
 
 /// What draws a cloth with a material, and what the material reads.
 pub(crate) struct Coated<'a> {
@@ -88,14 +88,11 @@ impl Cloths {
             let first = corners;
             corners = corners.saturating_add(grid.points.len());
             indices.extend(grid.triangles().map(|corner| corner.saturating_add(first)));
-            let material = &cloth.cloth;
-            let [r, g, b] = cloth.item.color;
-            let numbers = [r, g, b, material.shine, material.fuzz, material.thinness];
             let bits: Vec<[u32; 3]> =
                 grid.points.iter().map(|it| it.to_array().map(f32::to_bits)).collect();
             let coated = coat(cloth, prepared.things.count());
             let mark = mark_of((bits, coated.as_ref().map(|it| it.mark)));
-            prepared.things.push(&to_bytes(&numbers), Ball::of(&grid.points), mark);
+            prepared.things.push(&to_bytes(&cloth.item.color), Ball::of(&grid.points), mark);
             let [start, end] =
                 [start, indices.len()].map(|index| u32::try_from(index).unwrap_or(u32::MAX));
             prepared.cloths.push(Ready { triangles: start..end, has_moved, coated });
@@ -154,6 +151,8 @@ impl Cloths {
             concat!(
                 include_str!("moved.wgsl"),
                 include_str!("sheen.wgsl"),
+                include_str!("surface.wgsl"),
+                include_str!("sheet.wgsl"),
                 include_str!("cloth.wgsl")
             ),
         );
@@ -203,7 +202,7 @@ pub(crate) fn create_pipeline(
                 Some(wgpu::VertexBufferLayout {
                     array_stride: BYTES_PER_CLOTH,
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x2],
+                    attributes: &wgpu::vertex_attr_array![4 => Float32x3],
                 }),
             ],
         },

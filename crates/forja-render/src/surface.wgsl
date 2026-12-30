@@ -97,7 +97,8 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let is_thin = surface.is_thin || surface.transmission > 0;
     let through = select(surface.color * surface.transmission, matt * GOES_THROUGH, surface.is_thin);
     let is_fuzzy = any(surface.sheen > vec3f(0));
-    let fuzz = surface.sheen * pow(1 - max(dot(normal, eye), 0.0001), 4);
+    // Rounded, a dot of two directions may pass 1, and `pow` gives no number for less than 0.
+    let fuzz = surface.sheen * pow(1 - clamp(dot(normal, eye), 0, 1), 4);
     if is_fuzzy { ambient += light_around(in.world, normal) * fuzz * open; }
     if surface.transmission > 0 { ambient += light_around(in.world, -normal) * through * 0.5 * open; }
     var of_sun = direct;

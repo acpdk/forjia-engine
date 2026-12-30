@@ -261,8 +261,7 @@ pub struct PlacedHair {
     /// The box around the ball where it grows, and its colour.
     pub item: Item,
     /// The points in metres of the locks that it follows, each one from the root to the end. They
-    /// grow where [`Cover::roots`](forja_schema::Cover::roots) says for
-    /// [`HAIR_LOCKS`](forja_schema::HAIR_LOCKS). Nothing is drawn if there are more or less.
+    /// grow where [`Hair::roots`](forja_schema::Hair::roots) says. Nothing is drawn if there are more or less.
     pub points: Vec<[f32; 3]>,
     /// Points in each lock.
     pub row: usize,

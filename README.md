@@ -654,7 +654,7 @@ the one it has where it is deep.
 
 ## Cloth and hair
 
-Flags, curtains, capes and hair are described with a few numbers, and need no model or texture:
+Flags, curtains, capes and fur are described with a few numbers, and need no model or texture:
 
 ```json
 "wind": {"direction": [1, 0, 0.2], "speed": 4},
@@ -669,17 +669,17 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
 ```
 
 - A cloth is a sheet as wide and as tall as `size`, held by its `top`, its `top_corners`, its `left`,
-  its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness`, `shine`, `fuzz` and
-  `thinness` go from 0 to 1 and make silk, canvas, satin, velvet or a thin curtain that lets light
-  through. With a [`material`](#materials-of-the-game) in place of the last three it looks as the game
-  says: images, emblems, holes or another fabric. There `at.uv` goes from its upper left corner, `at.size` is
-  what the sheet measures with its folds, and [examples/](examples/README.md) has one for these fabrics.
+  its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness` goes from 0, silk,
+  to 1, thick canvas. It is matt, and a [`material`](#materials-of-the-game) makes it look as the game says:
+  satin, velvet, a thin curtain that lets light through, images, emblems or holes. There
+  `at.uv` goes from its upper left corner, `at.size` is what the sheet measures with its folds, and
+  [examples/](examples/README.md) has one for these fabrics.
 - `hair` grows from the ball that fits in `size`, which is not drawn: put it around the head of a
-  model. `"cover": "all"` makes fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
-  choose the rest, and `strands` how many hairs there are. It falls to both sides of a line in the middle,
-  and `locks` make any other hairstyle: up to 256 that every hair follows. Each one has its `root`, the
-  places that it is `combed` through, how `long` it is, the share that stays `tied`, how `wide` hairs grow
-  around it, and its `group`: a parting opens between two of them. A formula in
+  model. Alone it grows everywhere, as fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
+  choose the rest, and `strands` how many hairs there are. With
+  `guides` it is a hairstyle: up to 256 guide hairs that every hair follows. Each one has its `root`, the
+  `points` that it is combed through, its `length_scale`, the `pinned_fraction` that stays as it is combed, the
+  `radius` where hairs grow around it, and its `group`: a parting opens between two of them. A formula in
   the rules writes them, as in [examples/](examples/README.md), and the engine moves them.
 - `worn` keeps it in the place that it has at the start beside another entity. With `bone` it also
   follows that bone in the picture; `check` lists the `bones` of each model.

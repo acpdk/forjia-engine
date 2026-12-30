@@ -1,8 +1,8 @@
 use forja_core::Vec3;
-use forja_schema::{Cover, Hair, HairGuide};
+use forja_schema::{Hair, HairGuide, even_directions};
 
-/// Locks of a head, and places that each one is combed through.
-const LOCKS: u32 = 128;
+/// Locks of a whole ball, of which a head has about half, and places that each one is combed through.
+const LOCKS: u32 = 246;
 const PLACES: usize = 11;
 /// How far from its root hairs grow, so that they cover all between the locks.
 const RADIUS: f32 = 0.19;
@@ -19,7 +19,17 @@ fn on_a_head(comb: impl Fn(Vec3) -> (Vec<Vec3>, f32, u32)) -> Vec<HairGuide> {
         let points = points.into_iter().map(|place| place.to_array()).collect();
         HairGuide { root, points, length_scale: 1.0, pinned_fraction, radius: RADIUS, group }
     };
-    Cover::Head.roots(LOCKS).into_iter().map(lock).collect()
+    even_directions(LOCKS).into_iter().filter(|root| grows_at(*root)).map(lock).collect()
+}
+
+/// Whether hair grows on a head where it looks at `toward`, a direction of length 1.
+fn grows_at([_, height, front]: [f32; 3]) -> bool {
+    // Heights of the edge of the hair over the ears, over the face and at the neck.
+    const EARS: f32 = -0.1;
+    const FACE: f32 = 0.6;
+    const NECK: f32 = -0.65;
+    let edge = if front > 0.0 { FACE } else { NECK };
+    height > EARS + (edge - EARS) * front.abs()
 }
 
 /// Away from the face and down, to both sides of a line in the middle.

@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::Diagnostic;
 use crate::scene::check_color;
-use crate::shape::only_a_name;
 
 /// Shortest and longest hair, in metres.
 const MIN_LENGTH: f32 = 0.005;
@@ -29,9 +28,6 @@ pub struct Hair {
     /// Metres that each hair measures.
     #[schemars(range(min = MIN_LENGTH, max = MAX_LENGTH))]
     pub length: f32,
-    /// Where it grows.
-    #[serde(default, deserialize_with = "only_a_name")]
-    pub cover: Cover,
     /// How many hairs there are. They are as wide as it takes to cover what is under them, so fewer
     /// look coarser. A picture shows fewer and wider ones from far.
     #[serde(default = "many")]
@@ -50,7 +46,8 @@ pub struct Hair {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(inner(range(min = 0, max = 1)))]
     pub tip_color: Option<[f32; 3]>,
-    /// A hairstyle of the game: the guide hairs that every hair follows, up to 256, instead of those of `cover`.
+    /// A hairstyle of the game: the guide hairs that every hair follows, up to 256. Without it, hair grows
+    /// everywhere, as the fur of an animal.
     /// The rules may make them with a formula.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guides: Vec<HairGuide>,
@@ -79,76 +76,46 @@ pub struct HairGuide {
     pub group: u32,
 }
 
-/// The part of the ball where hair grows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Cover {
-    /// As on a person whose face looks at +z before it turns.
-    #[default]
-    Head,
-    /// Everywhere, as the fur of an animal.
-    All,
-}
-
 impl Hair {
     /// Where each guide grows, as directions of length 1.
     pub fn roots(&self) -> Vec<[f32; 3]> {
-        self.cover.roots_with(&self.guides)
+        roots_of(&self.guides)
     }
 }
 
-impl Cover {
-    /// Where each of `guides` grows, or those of this cover without them, as directions of length 1.
-    pub fn roots_with(self, guides: &[HairGuide]) -> Vec<[f32; 3]> {
-        if guides.is_empty() {
-            return self.roots(HAIR_LOCKS);
-        }
-        let unit = |guide: &HairGuide| {
-            let length = guide.root.iter().map(|it| it * it).sum::<f32>().sqrt();
-            // The rules may give one that says nothing.
-            let is_right = length.is_finite() && length > 0.0;
-            if is_right { guide.root.map(|it| it / length) } else { [0.0, 1.0, 0.0] }
-        };
-        // The number of a guide is a byte in the graphics card.
-        guides.iter().take(MAX_GUIDES).map(unit).collect()
+/// Where each of `guides` grows, or [`HAIR_LOCKS`] evenly spread without them, as directions of length 1.
+pub fn roots_of(guides: &[HairGuide]) -> Vec<[f32; 3]> {
+    if guides.is_empty() {
+        return even_directions(HAIR_LOCKS);
     }
+    let unit = |guide: &HairGuide| {
+        let length = guide.root.iter().map(|it| it * it).sum::<f32>().sqrt();
+        // The rules may give one that says nothing.
+        let is_right = length.is_finite() && length > 0.0;
+        if is_right { guide.root.map(|it| it / length) } else { [0.0, 1.0, 0.0] }
+    };
+    // The number of a guide is a byte in the graphics card.
+    guides.iter().take(MAX_GUIDES).map(unit).collect()
+}
 
-    /// About `count` directions where hair grows, evenly spread: the same ones for the same count.
-    pub fn roots(self, count: u32) -> Vec<[f32; 3]> {
-        // The share of a ball that `Head` covers.
-        const HEAD: f32 = 0.52;
-        // The cosine and the sine of the golden angle, which never lines points up.
-        const TURN: [f32; 2] = [-0.737_368_9, 0.675_490_3];
-        let share = if self == Self::Head { HEAD } else { 1.0 };
-        let all = (count as f32 / share).round();
-        let [mut x, mut z] = [1.0_f32, 0.0_f32];
-        let around = (0..all as u32).map(|index| {
-            let height = 1.0 - (index as f32 + 0.5) * 2.0 / all;
-            let wide = (1.0 - height * height).max(0.0).sqrt();
-            let toward = [x * wide, height, z * wide];
-            let [cosine, sine] = TURN;
-            [x, z] = [x * cosine - z * sine, x * sine + z * cosine];
-            // Rounding must not take it away from the circle.
-            let length = (x * x + z * z).sqrt();
-            [x, z] = [x / length, z / length];
-            toward
-        });
-        around.filter(|toward| self.grows_at(*toward)).collect()
-    }
-
-    /// Whether hair grows where the ball looks at `toward`, a direction of length 1.
-    pub fn grows_at(self, toward: [f32; 3]) -> bool {
-        // Heights of the edge of the hair over the ears, over the face and at the neck.
-        const EARS: f32 = -0.1;
-        const FACE: f32 = 0.6;
-        const NECK: f32 = -0.65;
-        let [_, height, front] = toward;
-        let edge = if front > 0.0 { FACE } else { NECK };
-        match self {
-            Self::Head => height > EARS + (edge - EARS) * front.abs(),
-            Self::All => true,
-        }
-    }
+/// `count` directions of length 1, evenly spread around a ball: the same ones for the same count. Rules can
+/// choose among them where the guides of a hairstyle grow.
+pub fn even_directions(count: u32) -> Vec<[f32; 3]> {
+    // The cosine and the sine of the golden angle, which never lines points up.
+    const TURN: [f32; 2] = [-0.737_368_9, 0.675_490_3];
+    let [mut x, mut z] = [1.0_f32, 0.0_f32];
+    let around = (0..count).map(|index| {
+        let height = 1.0 - (index as f32 + 0.5) * 2.0 / count as f32;
+        let wide = (1.0 - height * height).max(0.0).sqrt();
+        let toward = [x * wide, height, z * wide];
+        let [cosine, sine] = TURN;
+        [x, z] = [x * cosine - z * sine, x * sine + z * cosine];
+        // Rounding must not take it away from the circle.
+        let length = (x * x + z * z).sqrt();
+        [x, z] = [x / length, z / length];
+        toward
+    });
+    around.collect()
 }
 
 fn whole() -> f32 {
@@ -232,17 +199,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hair_grows_evenly_where_it_should() {
-        for (cover, count) in [(Cover::Head, 128_u32), (Cover::Head, 20_000), (Cover::All, 500)] {
-            let roots = cover.roots(count);
-            let found = roots.len() as f32 / count as f32;
-            assert!((0.95..1.05).contains(&found), "{cover:?}: {found}");
+    fn hair_grows_evenly_everywhere() {
+        for count in [128_u32, 20_000] {
+            let roots = even_directions(count);
+            assert_eq!(roots.len(), count as usize);
             assert!(roots.iter().all(|[x, y, z]| (x * x + y * y + z * z - 1.0).abs() < 1e-3));
-            let on_the_right = roots.iter().filter(|[x, ..]| *x > 0.0).count() as f32;
-            assert!((0.45..0.55).contains(&(on_the_right / roots.len() as f32)));
+            for axis in 0..3 {
+                let beyond = roots.iter().filter(|it| it[axis] > 0.0).count() as f32;
+                assert!((0.45..0.55).contains(&(beyond / count as f32)));
+            }
         }
-        let grows = |toward| Cover::Head.grows_at(toward);
-        assert!(grows([0.0, 1.0, 0.0]) && grows([0.0, -0.3, -0.954]), "above and behind");
-        assert!(!grows([0.0, 0.0, 1.0]) && !grows([0.0, -1.0, 0.0]), "not on the face or below");
     }
 }

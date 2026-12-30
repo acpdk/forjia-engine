@@ -23,17 +23,16 @@ fn points(world: &World<()>, id: &str) -> (Vec<Vec3>, usize) {
 }
 
 #[test]
-fn the_parted_one_falls_as_the_hair_of_the_engine() {
-    let mut scene = parse_scene(SCENE).unwrap();
-    // The rules do not know this one, so it keeps the hairstyle of the engine.
-    let mut other = scene.entities.iter().find(|it| it.id == "parted").unwrap().clone();
-    other.id = "engine".to_string();
-    scene.entities.push(other);
-    after_a_second(&scene, |world| {
-        let (own, engine) = (points(world, "parted").0, points(world, "engine").0);
-        assert_eq!(own.len(), engine.len());
-        let away: f32 = own.iter().zip(&engine).map(|(a, b)| a.distance(*b)).sum();
-        assert!(away / (own.len() as f32) < 0.015, "{}", away / own.len() as f32);
+fn the_parted_one_falls_to_both_sides_and_not_on_the_face() {
+    after_a_second(&parse_scene(SCENE).unwrap(), |world| {
+        let (points, row) = points(world, "parted");
+        for lock in points.chunks(row) {
+            let (root, tip) = (lock[0], lock[row - 1]);
+            assert!(tip.y < -0.1, "it falls: {tip}");
+            assert!(root.x * tip.x > 0.0, "it stays on its side: {root} {tip}");
+            let is_on_the_face = |it: &Vec3| it.z > 0.07 && it.x.abs() < 0.04 && it.y < 0.0;
+            assert!(!lock.iter().any(is_on_the_face), "{lock:?}");
+        }
     });
 }
 

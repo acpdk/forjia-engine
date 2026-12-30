@@ -253,7 +253,7 @@ mod tests {
                 json!({"id": id, "position": [x, 0, z], "size": [side, side, 0.5],
                     "color": [1, 1, 1], "physics": {"motion": "fixed"}})
             };
-            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0],
+            let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0],
                 "physics": {"space": "3d", "gravity": [0, 0, 0]},
                 "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                     "projection": {"kind": "perspective", "fov_degrees": 60}},

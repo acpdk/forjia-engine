@@ -549,7 +549,8 @@ fn check_scene_format(format: u32, found: &mut Vec<Diagnostic>) {
             "unknown_format",
             "format",
             "format 1 had looks that are now materials and rules of each game",
-            "Write 2. In place of `look.drawn` copy the files of `examples/drawn`.",
+            "Write 2. If it has `look.drawn`, `shine`, `fuzz` or `thinness` of a cloth, or `cover` of hair, \
+             copy what does the same from `examples/`.",
         ));
     } else {
         check_format(format, crate::SCENE_FORMAT, found);

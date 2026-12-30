@@ -285,7 +285,7 @@ fn hair_falls_around_the_head_and_never_inside() {
     let head = |hair| json!([thing([0.0, 1.7, 0.0], [0.17, 0.24, 0.2], json!({"hair": hair}))]);
     let is_out =
         |point: Vec3| ((point - Vec3::Y * 1.7) / Vec3::new(0.085, 0.12, 0.1)).length() > 1.0;
-    let mut lowest = Vec::new();
+    let mut heights = Vec::new();
     for (length, stiffness) in [(0.4, 0.0), (0.4, 0.3), (0.4, 1.0), (0.03, 0.8)] {
         let hair = json!({"length": length, "stiffness": stiffness});
         let (points, row, report) = after(&scene(Value::Null, head(hair)), 1.0, nothing);
@@ -296,10 +296,10 @@ fn hair_falls_around_the_head_and_never_inside() {
         let inside =
             points.iter().enumerate().filter(|(index, it)| index % row > 0 && !is_out(**it));
         assert_eq!(inside.count(), 0);
-        lowest.push(report.low.y);
+        heights.push(middle(&points).y);
     }
-    assert!(lowest[0] < 1.4, "long hair falls below the head: {lowest:?}");
-    assert!(lowest[0] < lowest[2] - 0.03, "stiff hair falls less: {lowest:?}");
+    assert!(heights[0] < 1.55, "long hair falls below the head: {heights:?}");
+    assert!(heights[0] < heights[2] - 0.03, "stiff hair falls less: {heights:?}");
 }
 
 #[test]

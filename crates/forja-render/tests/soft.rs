@@ -14,8 +14,8 @@ use forja_render::{
     Renderer,
 };
 use forja_schema::{
-    Camera, Cloth, Coat, Cover, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape,
-    Sun,
+    Camera, Cloth, Coat, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape, Sun,
+    even_directions,
 };
 use glam::Vec3;
 use serde_json::json;
@@ -42,7 +42,7 @@ fn sheet(at: Vec3) -> PlacedCloth {
         (at + Vec3::new(column, -row, 0.0)).to_array()
     };
     PlacedCloth {
-        cloth: Cloth { thinness: 0.0, ..Cloth::default() },
+        cloth: Cloth::default(),
         coat: None,
         item: item(1, at, [1.0; 3]),
         points: (0..25).map(point).collect(),
@@ -55,7 +55,6 @@ fn sheet(at: Vec3) -> PlacedCloth {
 fn fur(at: Vec3, strands: u32) -> PlacedHair {
     let hair = Hair {
         length: 0.3,
-        cover: Cover::All,
         strands,
         stiffness: 1.0,
         curl: 0.0,
@@ -66,7 +65,7 @@ fn fur(at: Vec3, strands: u32) -> PlacedHair {
         let root = Vec3::from(root);
         (0..4).map(move |part| (at + root * (0.5 + part as f32 * 0.1)).to_array())
     };
-    let points = Cover::All.roots(HAIR_LOCKS).into_iter().flat_map(lock).collect();
+    let points = even_directions(HAIR_LOCKS).into_iter().flat_map(lock).collect();
     PlacedHair { hair, item: item(1, at, [1.0; 3]), points, row: 4, on: None }
 }
 
@@ -98,11 +97,10 @@ fn mean(image: &Image, [x, y]: [f32; 2], half: f32) -> f32 {
 }
 
 #[test]
-fn a_cloth_is_drawn_where_its_points_are_and_light_goes_through_a_thin_one() {
+fn a_cloth_is_drawn_where_its_points_are_and_stops_the_light() {
     let renderer = renderer();
-    let of = |thinness, toward: f32| {
-        let mut cloth = sheet(Vec3::new(0.5, 0.0, 0.0));
-        cloth.cloth.thinness = thinness;
+    let of = |toward: f32| {
+        let cloth = sheet(Vec3::new(0.5, 0.0, 0.0));
         let sun = Sun {
             direction: [0.0, 0.0, toward],
             color: [1.0; 3],
@@ -111,7 +109,7 @@ fn a_cloth_is_drawn_where_its_points_are_and_light_goes_through_a_thin_one() {
         };
         draw(&renderer, &Frame { sun, cloths: vec![cloth], ..frame() })
     };
-    let front = of(0.0, 1.0);
+    let front = of(1.0);
     for (x, y, is_cloth) in [(0.5, 0.0, true), (0.05, 0.45, true), (0.95, -0.45, true)]
         .into_iter()
         .chain([(-0.1, 0.0, false), (1.1, 0.0, false), (0.5, 0.6, false)])
@@ -119,8 +117,7 @@ fn a_cloth_is_drawn_where_its_points_are_and_light_goes_through_a_thin_one() {
         assert_eq!(red(&front, x, y) > 100, is_cloth, "{x} {y}: {}", red(&front, x, y));
     }
     // With the sun behind it.
-    assert_eq!(red(&of(0.0, -1.0), 0.5, 0.0), 0);
-    assert!(red(&of(0.6, -1.0), 0.5, 0.0) > 100);
+    assert_eq!(red(&of(-1.0), 0.5, 0.0), 0);
 }
 
 #[test]
@@ -278,36 +275,23 @@ fn with_material(source: &str) -> Renderer {
 #[test]
 fn the_cloth_of_the_examples_looks_like_satin_velvet_and_a_thin_curtain() {
     let renderer = with_material(include_str!("../../../examples/cloth/cloth.wgsl"));
-    let frame = |cloth, toward| {
-        let sun = Sun {
-            direction: [0.6, 0.3, toward],
-            color: [0.8; 3],
-            ambient: [0.2; 3],
-            ..Sun::default()
-        };
-        Frame { sun, cloths: vec![cloth], ..frame() }
+    // How bright it is with the sun there, turned to the side by an angle with that
+    // cosine and sine.
+    let of = |name: &str, much: f32, toward: f32, [cosine, sine]: [f32; 2]| {
+        let direction = [0.0, 0.0, toward];
+        let sun = Sun { direction, color: [0.5; 3], ambient: [0.0; 3], ..Sun::default() };
+        let numbers = [(name.to_string(), much.into())].into();
+        let coat = Some(Coat { name: "own".to_string(), numbers });
+        let mut cloth = PlacedCloth { coat, ..sheet(Vec3::ZERO) };
+        cloth.points.iter_mut().for_each(|it| *it = [it[0] * cosine, it[1], it[0] * sine]);
+        mean(&draw(&renderer, &Frame { sun, cloths: vec![cloth], ..frame() }), [0.0; 2], 0.08)
     };
-    for (shine, fuzz, thinness) in
-        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.1, 0.0, 0.6)]
+    // Satin shines from the front, velvet where it turns away, and a thin one with the light behind it.
+    for (name, toward, turned) in
+        [("satin", 1.0, [1.0, 0.0]), ("velvet", 1.0, [0.259, 0.966]), ("thin", -1.0, [1.0, 0.0])]
     {
-        let mut plain = sheet(Vec3::ZERO);
-        plain.item.color = [0.6, 0.1, 0.2];
-        (plain.cloth.shine, plain.cloth.fuzz, plain.cloth.thinness) = (shine, fuzz, thinness);
-        let numbers = [("satin", shine), ("velvet", fuzz), ("thin", thinness)];
-        let numbers = numbers.map(|(name, it)| (name.to_string(), it.into())).into();
-        let own = PlacedCloth {
-            coat: Some(Coat { name: "own".to_string(), numbers }),
-            ..sheet(Vec3::ZERO)
-        };
-        let own = PlacedCloth { item: plain.item, ..own };
-        // From its front and from behind.
-        for toward in [1.0, -1.0] {
-            let [own, plain] =
-                [own.clone(), plain.clone()].map(|it| draw(&renderer, &frame(it, toward)));
-            let most = own.rgba.iter().zip(&plain.rgba).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-            // Satin reflects its colour nearly, but not exactly, as a metal does.
-            assert!(most <= 10, "{shine} {fuzz} {thinness} {toward}: {most}");
-        }
+        let [cotton, own] = [0.0, 0.8].map(|much| of(name, much, toward, turned));
+        assert!(own > cotton + 15.0, "{name}: {own} {cotton}");
     }
 }
 

@@ -1,7 +1,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
-use forja_schema::{Cover, Hair, HairGuide};
+use forja_schema::{Hair, HairGuide, even_directions};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -316,7 +316,7 @@ impl Roots {
 fn mark_of_roots(hair: &Hair) -> u64 {
     let own = |it: &HairGuide| (it.root.map(f32::to_bits), it.radius.to_bits(), it.group);
     let own: Vec<_> = hair.guides.iter().map(own).collect();
-    mark_of((hair.cover == Cover::Head, own))
+    mark_of(own)
 }
 
 /// Where the hairs of `hair` grow, and the share of the ball that they cover.
@@ -324,8 +324,7 @@ fn places_of(hair: &Hair, locks: &[Vec3]) -> (Vec<[f32; 3]>, f32) {
     /// Enough to know that share.
     const TRIED: u32 = 4_000;
     if hair.guides.is_empty() {
-        let share = if hair.cover == Cover::Head { 0.5 } else { 1.0 };
-        return (hair.cover.roots(hair.strands), share);
+        return (even_directions(hair.strands), 1.0);
     }
     let of = |count: u32| {
         let is_near = |root: &[f32; 3]| {
@@ -334,7 +333,7 @@ fn places_of(hair: &Hair, locks: &[Vec3]) -> (Vec<[f32; 3]>, f32) {
                 at.distance_squared(Vec3::from(*root)) < lock.radius * lock.radius
             })
         };
-        Cover::All.roots(count).into_iter().filter(is_near).collect::<Vec<_>>()
+        even_directions(count).into_iter().filter(is_near).collect::<Vec<_>>()
     };
     let share = (of(TRIED).len() as f32 / TRIED as f32).max(0.001);
     // A small part of a ball would need too many tries for all of them.
@@ -342,9 +341,7 @@ fn places_of(hair: &Hair, locks: &[Vec3]) -> (Vec<[f32; 3]>, f32) {
     (of(tried as u32), share)
 }
 
-/// The locks nearest to `root`, and how much a hair that grows there follows each one. On a head
-/// they fall to both sides of a line in the middle, and no hair follows some of each side. Nor does it
-/// follow locks of two groups.
+/// The locks nearest to `root`, all of one group, and how much a hair that grows there follows each one.
 fn nearest(locks: &[Vec3], root: Vec3, hair: &Hair) -> [(u8, f32); FOLLOWED] {
     let mut near = [(0, f32::INFINITY); FOLLOWED];
     let closest = locks
@@ -356,9 +353,7 @@ fn nearest(locks: &[Vec3], root: Vec3, hair: &Hair) -> [(u8, f32); FOLLOWED] {
         if group.is_some() && hair.guides.get(usize::from(index)).map(|it| it.group) != group {
             continue;
         }
-        let is_across = group.is_none() && hair.cover == Cover::Head && lock.x * root.x < 0.0;
-        let away = lock.distance_squared(root) + if is_across { 4.0 } else { 0.0 };
-        let found = (index, away);
+        let found = (index, lock.distance_squared(root));
         let place = near.iter().position(|(_, away)| found.1 < *away);
         if let Some(later) = place.and_then(|place| near.get_mut(place..)) {
             later.rotate_right(1);
@@ -416,7 +411,7 @@ mod tests {
 
     #[test]
     fn a_hair_follows_most_the_nearest_lock() {
-        let fur: Hair = serde_json::from_str(r#"{"length": 0.1, "cover": "all"}"#).unwrap();
+        let fur: Hair = serde_json::from_str(r#"{"length": 0.1}"#).unwrap();
         let locks: Vec<Vec3> = fur.roots().into_iter().map(Vec3::from).collect();
         let near = nearest(&locks, locks[40], &fur);
         assert_eq!(near[0].0, 40);

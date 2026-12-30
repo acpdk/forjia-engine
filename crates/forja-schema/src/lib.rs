@@ -49,7 +49,7 @@ pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES, Matter};
 pub use forces::Forces;
-pub use hair::{Cover, HAIR_LOCKS, Hair, HairGuide};
+pub use hair::{HAIR_LOCKS, Hair, HairGuide, even_directions, roots_of};
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
     PHYSICS_WORK, SOFT_WORK,

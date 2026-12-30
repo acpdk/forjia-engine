@@ -1,6 +1,6 @@
 //! Hair: some locks that fall, for all the hairs that are drawn to follow.
 
-use forja_schema::{Cover, Hair, HairGuide};
+use forja_schema::{Hair, HairGuide, roots_of};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -23,10 +23,7 @@ const DRAG: f32 = 2.5;
 const UNDER: f32 = 0.004;
 const OVER: f32 = 0.02;
 const OVER_SHARE: f32 = 0.1;
-/// How much the hair in the middle of a head is combed to a side, so that it does not fall on the
-/// face.
-const SIDEWAYS: f32 = 0.7;
-/// How fast combed hair turns down, in each metre.
+/// How fast hair turns down, in each metre.
 const TURNS_DOWN: f32 = 60.0;
 /// Longest step, in seconds. A lock needs fewer than a cloth.
 const STEP: f32 = 1.0 / 480.0;
@@ -38,7 +35,6 @@ const FALL_SECONDS: f32 = 1.0 / 120.0;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Hairdo {
-    cover: Cover,
     length: f32,
     /// Of the ball where it grows.
     radii: Vec3,
@@ -52,12 +48,7 @@ type Tick<'a> = (&'a Hair, (Place, Place), f32);
 
 impl Hairdo {
     pub(super) fn new(hair: &Hair, size: Vec3) -> Self {
-        Self {
-            cover: hair.cover,
-            length: hair.length,
-            radii: size / 2.0,
-            guides: hair.guides.clone(),
-        }
+        Self { length: hair.length, radii: size / 2.0, guides: hair.guides.clone() }
     }
 
     /// The points of all its locks.
@@ -67,7 +58,7 @@ impl Hairdo {
 
     /// Where each lock grows.
     fn roots(&self) -> Vec<[f32; 3]> {
-        self.cover.roots_with(&self.guides)
+        roots_of(&self.guides)
     }
 
     /// Metres between two points of the lock with that number.
@@ -90,25 +81,13 @@ impl Hairdo {
         let step = self.step(0);
         let lock = |root: Vec3| {
             let out = (root / self.radii).normalize_or(Vec3::Y);
-            let (mut way, comb) = match self.cover {
-                // Away from the face, to both sides of it.
-                Cover::Head => {
-                    let back = Vec3::new(
-                        root.x + SIDEWAYS.copysign(root.x),
-                        -0.5,
-                        -0.6 - root.z.max(0.0) * 1.5,
-                    );
-                    let back = back.normalize_or(Vec3::NEG_Y);
-                    ((out * 0.5 + back).normalize_or(out), back)
-                }
-                Cover::All => ((out + Vec3::NEG_Y * 0.3).normalize_or(out), Vec3::NEG_Y),
-            };
+            let mut way = (out + Vec3::NEG_Y * 0.3).normalize_or(out);
             let down = TURNS_DOWN * (1.0 - hair.stiffness) * step;
             let mut point = root * self.radii;
             (0..POINTS).map(move |_| {
                 let now = self.outside(point, self.above(root));
                 point = now + way * step;
-                way = (way + (comb * 0.1 + Vec3::NEG_Y * 0.9) * down).normalize_or(way);
+                way = (way + Vec3::NEG_Y * down).normalize_or(way);
                 now
             })
         };

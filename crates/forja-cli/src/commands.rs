@@ -706,7 +706,7 @@ pub(crate) mod tests {
         glb.document["nodes"][1]["name"] = serde_json::json!("Shoulder");
         let model = glb.finish();
         let files = [("arm.glb", &model[..])];
-        for soft in [r#", "cloth": {}"#, r#", "hair": {"length": 0.2, "cover": "all"}"#] {
+        for soft in [r#", "cloth": {}"#, r#", "hair": {"length": 0.2}"#] {
             let options = ["capture", "--width", "41", "--height", "41", "--tick", "1"];
             let answer = answer(&Jumper, &scene(soft), &files, &options);
             assert_eq!(answer.json["ok"], true, "{}", answer.json);
