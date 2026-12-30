@@ -6,6 +6,7 @@ use forja_assets::Texture;
 use forja_schema::{Coat, MaterialCorners, MaterialNumber, Shape};
 use wgpu::util::DeviceExt;
 
+use crate::bends::Orders;
 use crate::coat_images::CoatImages;
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::to_bytes;
@@ -101,6 +102,8 @@ pub(crate) struct Coats {
     fills: Fills,
     /// For what has no grid.
     no_grid: OnceCell<wgpu::TextureView>,
+    /// Of the shapes that bend.
+    orders: Orders,
     loaded: BTreeMap<String, Loaded>,
 }
 
@@ -290,7 +293,7 @@ impl Coats {
         let through = Through::new(device, views, &layout);
         let fills = Fills::new(device, views, &layout);
         let (no_grid, loaded) = (OnceCell::new(), BTreeMap::new());
-        Self { layout, pipeline_layout, through, fills, no_grid, loaded }
+        Self { layout, pipeline_layout, through, fills, no_grid, orders: Orders::default(), loaded }
     }
 
     pub(crate) fn load(
@@ -372,12 +375,14 @@ impl Coats {
         self.loaded.get(&placed.coat.name).is_some_and(|it| it.sees_behind)
     }
 
+    /// To call once for each picture, before the rest of what it has.
     pub(crate) fn prepare(
         &self,
         gpu: (&wgpu::Device, &wgpu::Queue),
         frame: &Frame,
         past: Option<&Past>,
     ) -> Prepared<'_> {
+        self.orders.begin();
         let groups = self.loaded.iter().filter(|(_, it)| !it.sees_behind);
         let groups = groups.flat_map(|(name, loaded)| {
             let mut placed: Vec<_> =
@@ -493,7 +498,12 @@ impl Coats {
         let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
         let coats = create_coats(gpu.0, (0, ago_of(past, seconds)), &bytes.concat());
         let coats = self.bind(gpu, &coats, loaded, grid);
-        let items = items::Prepared::new(gpu.0, things, (boxes, corners, seconds), past);
+        let items = items::Prepared::new(
+            gpu.0,
+            things,
+            (boxes, corners.map(|it| (it, &self.orders)), seconds),
+            past,
+        );
         Group { loaded, items, coats }
     }
 
