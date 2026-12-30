@@ -28,7 +28,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 |---|---|
 | `schema scene\|input\|bindings\|sounds\|promises` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
 | `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
-| `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--entity ID]` | How the game ended, its events and state, and whether it [kept its promises](#promises-of-a-game) in every tick |
+| `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--physics] [--entity ID]` | How the game ended, its events and state, whether it [kept its promises](#promises-of-a-game) in every tick and [what is wrong in its physics](#faults-of-the-physics) |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
 | `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
@@ -921,6 +921,24 @@ A game may end well after it broke its own rules, such as a health that went bel
   goes on.
 - Write the promises from what the game should do, not from what the rules do, and before the rules when
   possible.
+
+## Faults of the physics
+
+`run --physics` looks at every tick for what an agent would not see in the numbers of the end, and tells it in
+`data.physics`: the `kind`, the entity, the first tick, for `capture`, and why, with what to do.
+
+| Kind | What it means |
+|---|---|
+| `starts_inside` | It appears more than a tenth of its smallest side inside another thing, which throws it out |
+| `inside` | It is that deep in another thing a second later: something much heavier presses it, or the rules put it there |
+| `fell_out` | It falls below everything that could stop it |
+| `trembles` | It goes back and forth for 4 seconds and stays in its place |
+
+- Only things with the motion `dynamic` are looked at, and for `fell_out` also characters.
+- Each kind is told once for each entity. The first 50 are shown, and `faults_total` counts them all.
+- A game may want some of these, such as a hole to fall into, so they give a warning and do not change the
+  exit code. The play and its hash are the same with and without it.
+- To see how a level settles, play it with an input log of 10 seconds in which nobody presses anything.
 
 ## Levels
 

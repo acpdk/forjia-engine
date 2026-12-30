@@ -10,6 +10,7 @@ use crate::art::uneven_images;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::colors::describe_picture;
 use crate::envelope::Envelope;
+use crate::faults::Faults;
 use crate::files::{read_bindings, read_inputs, read_promises, read_sounds};
 use crate::flat::lost_shadows;
 use crate::levels::LevelFiles;
@@ -70,6 +71,10 @@ enum Command {
         /// Exit with 1 when the game breaks something that this file promises, in any tick
         #[arg(long)]
         promises: Option<String>,
+        /// Also look for what goes wrong in the physics: things inside others, that fall out of the
+        /// level or that tremble. A game may want them, so they do not change the exit code
+        #[arg(long)]
+        physics: bool,
         /// Show this entity in the answer; may be repeated
         #[arg(long)]
         entity: Vec<String>,
@@ -192,8 +197,8 @@ impl Cli {
             Command::Check { scene, inputs, bindings, sounds } => {
                 check(game, &scene, inputs.as_deref(), bindings.as_deref(), sounds.as_deref())
             }
-            Command::Run { files, expect, promises, entity } => {
-                play(game, &files, expect, promises.as_deref(), &entity)
+            Command::Run { files, expect, promises, physics, entity } => {
+                play(game, &files, expect, (promises.as_deref(), physics), &entity)
             }
             Command::Verify { files } => verify(game, &files),
             #[cfg(not(target_arch = "wasm32"))]
@@ -323,7 +328,7 @@ fn play<G: Game>(
     game: &G,
     files: &Files,
     expect: Option<Ending>,
-    promises: Option<&str>,
+    (promises, physics): (Option<&str>, bool),
     shown: &[String],
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
@@ -337,10 +342,16 @@ fn play<G: Game>(
     }
     let promises = promises.map(read_promises).transpose()?;
     let mut watch = promises.as_ref().map(Watch::new);
-    if let Some(watch) = &mut watch {
+    let mut faults = physics.then(|| Faults::new(G::TICK_SECONDS));
+    if watch.is_some() || faults.is_some() {
         let mut goes_on = true;
         while goes_on {
-            watch.look(replay.world()).map_err(|error| unwritable_state(&error))?;
+            if let Some(watch) = &mut watch {
+                watch.look(replay.world()).map_err(|error| unwritable_state(&error))?;
+            }
+            if let Some(faults) = &mut faults {
+                faults.look(replay.world());
+            }
             goes_on = replay.step();
         }
     } else {
@@ -351,6 +362,9 @@ fn play<G: Game>(
         describe(replay.world(), status, &replay.forces(), &replay.sound_loops(), shown)?;
     if let (Some(watch), Some(fields)) = (&watch, data.as_object_mut()) {
         fields.insert("promises".into(), watch.describe());
+    }
+    if let (Some(faults), Some(fields)) = (&faults, data.as_object_mut()) {
+        fields.insert("physics".into(), faults.describe());
     }
     let summary = format!("{} after {} ticks", status_name(status), replay.world().ticks_played());
     let broken = watch.as_ref().and_then(Watch::first_broken);
@@ -364,7 +378,8 @@ fn play<G: Game>(
         _ => Envelope::success(summary, data),
     };
     let unused = watch.iter().flat_map(Watch::never_checked);
-    Ok(with_warnings(unused.fold(envelope, Envelope::with_warning), replay.world()))
+    let warnings = unused.chain(faults.and_then(|it| it.warning()));
+    Ok(with_warnings(warnings.fold(envelope, Envelope::with_warning), replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
@@ -1063,5 +1078,29 @@ pub(crate) mod tests {
             reader.next_frame(&mut rgba).unwrap();
             assert!(expected.contains(&u32::from(rgba[0])), "{extra}: {}", rgba[0]);
         }
+    }
+
+    #[test]
+    fn run_tells_what_is_wrong_in_the_physics_and_ends_as_it_would_without_it() {
+        let boxes = ["one", "two"].map(|id| {
+            json!({"id": id, "position": [0, 0, 0], "size": [1, 1, 1], "shape": "box",
+                "color": [1, 1, 1], "physics": {"motion": "dynamic"}})
+        });
+        let mut scene: Value = serde_json::from_str(EMPTY_SCENE).unwrap();
+        (scene["entities"], scene["physics"]) = (json!(boxes), json!({"space": "3d"}));
+        let scene = scene.to_string();
+        let without = answer(&Bender, &scene, &[], &["run"]).json;
+        let found = answer(&Bender, &scene, &[], &["run", "--physics"]).json;
+        assert!(without["data"]["physics"].is_null(), "{without}");
+        let faults = &found["data"]["physics"];
+        // Each one where it appears and, as nothing says which way is out, still a second later.
+        assert_eq!(faults["faults_total"], 4, "{found}");
+        assert_eq!(faults["faults"][0]["kind"], "starts_inside", "{found}");
+        assert_eq!(faults["faults"][0]["entity"], "one", "{found}");
+        assert_eq!(found["warnings"].as_array().unwrap().len(), 1, "{found}");
+        for same in ["ok", "summary"] {
+            assert_eq!(found[same], without[same], "{found}");
+        }
+        assert_eq!(found["data"]["hash"], without["data"]["hash"], "{found}");
     }
 }

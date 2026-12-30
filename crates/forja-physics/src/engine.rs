@@ -259,6 +259,27 @@ impl Engine {
         Some(Hit { by, point, push, strength, speed })
     }
 
+    /// The solid that `id` is deepest inside of, and how deep, in metres.
+    pub(crate) fn overlap(&self, id: &str) -> Option<(Real, &str)> {
+        let own = self.members.get(id)?.colliders();
+        let pairs = own.flat_map(|own| {
+            let pairs = self.world.narrow_phase.contact_pairs_with(own);
+            pairs.map(move |it| (it, if it.collider1 == own { it.collider2 } else { it.collider1 }))
+        });
+        let depths = pairs.filter_map(|(pair, other)| {
+            // One without these was ignored, such as the side of a tile that another one covers.
+            let sides = pair.manifolds().iter().filter(|it| !it.data.solver_contacts.is_empty());
+            let points = sides.flat_map(|side| &side.points);
+            let depth = points.map(|point| -point.dist).max_by(Real::total_cmp)?;
+            Some((depth, self.name_of(other)?))
+        });
+        depths.filter(|(depth, _)| *depth > 0.0).max_by(|one, other| one.0.total_cmp(&other.0))
+    }
+
+    pub(crate) fn gravity(&self) -> Vec3 {
+        self.gravity
+    }
+
     pub(crate) fn began_touching(&self) -> &[(String, String)] {
         &self.began_touching
     }
