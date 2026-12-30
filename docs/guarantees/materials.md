@@ -11,3 +11,4 @@
 | A material that takes light as the game says is the same as a real one if it says the same, with the sun, lamps and many lamps, and may light the shadow and the side that looks away | `a_material_that_takes_light_as_a_real_surface_looks_the_same`, `a_material_says_what_light_does_in_the_shadow_and_on_the_other_side`, `a_mistake_in_the_light_of_a_material_is_said` |
 | A material sees what is behind it: how far it is, other things of its kind, and nothing in front | `a_pane_shows_what_is_behind_it_and_another_pane_too`, `a_material_knows_how_far_what_is_behind_is`, `a_pane_hides_nothing_in_front_of_it`, `a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on` |
 | A film changes the whole picture, the next one what it left, and one that is missing nothing | `a_film_goes_over_the_whole_picture_and_the_next_one_over_it` |
+| The examples of `examples/` have no mistakes | `the_examples_have_no_mistakes` |

@@ -364,7 +364,8 @@ fn surface(at: At, plain: Surface) -> Surface {
 
 - `plain` is the shape without a material, with the `color` of its entity, or the model as its file says,
   with its images. Return it with what you change:
-  `color`, `metallic`, `roughness`, `normal`, `glow` (light of its own, that may be above 1), `open`
+  `color`, `metallic`, `roughness`, `shine` (what it reflects seen from the front if it is not metal: 0.04 in
+  nearly everything, 0 in a drawing), `normal`, `glow` (light of its own, that may be above 1), `open`
   (the share of the light from all sides that arrives), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
@@ -430,6 +431,8 @@ fn surface(at: At, plain: Surface) -> Surface {
   up to 8, one after another. There `plain.color` is the picture, `at.uv` the place in it, and the `color`
   that the function returns takes its place: lines around things, hot air, or the view under water.
   Texts, labels, particles and the smoke of rooms go over them, and then the colours of `look`.
+  `away_at(uv)` is how many metres in front of the camera the picture is there, and `pixel_size()` the size of
+  a pixel in `uv`. [examples/](examples/README.md) has a drawing made so.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`

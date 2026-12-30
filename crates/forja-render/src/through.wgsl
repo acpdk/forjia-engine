@@ -12,3 +12,13 @@ fn from_picture(clip: vec4f, place: vec3f, normal: vec3f, mirror: vec3f, roughne
     let to_eye = max(dot(normal, toward_eye(place)), 0.02);
     return found_in_picture(clip, place, metres_away(clip.z), normal, mirror, roughness, to_eye);
 }
+
+// Metres in front of the camera of what the picture has there.
+fn away_at(uv: vec2f) -> f32 {
+    return metres_away(depth_at(vec2f(uv.x, 1 - uv.y) * 2 - 1));
+}
+
+// The size of a pixel of the picture, where all of it measures 1.
+fn pixel_size() -> vec2f {
+    return 1 / vec2f(textureDimensions(picture));
+}

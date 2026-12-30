@@ -415,6 +415,22 @@ mod tests {
 
     #[test]
     #[allow(clippy::disallowed_methods)]
+    fn the_examples_have_no_mistakes() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut count = 0;
+        for example in std::fs::read_dir(folder).unwrap() {
+            let path = example.unwrap().path().join("scene.json");
+            let Ok(scene) = std::fs::read_to_string(&path) else { continue };
+            let scene = forja_schema::parse_scene(&scene).unwrap();
+            let mistake = load_art(path.to_str().unwrap(), &scene).err();
+            assert_eq!(mistake.map(|it| it.to_json()), None);
+            count += 1;
+        }
+        assert!(count > 0);
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
     fn says_which_image_of_a_material_is_wrong() {
         let folder =
             std::env::temp_dir().join(format!("forja-material-images-{}", std::process::id()));
@@ -423,8 +439,9 @@ mod tests {
             std::fs::write(folder.join(file), image(width, 4)).unwrap();
         }
         let source = "fn surface(at: At, plain: Surface) -> Surface {
-            return Surface(image_at(one, soft, at.uv).rgb * numbers_at(two, soft, at.uv).r,
-                1, 0, at.normal, 0, 1, vec3f(0), 1, false, false, 0); }";
+            var out = plain;
+            out.color = image_at(one, soft, at.uv).rgb * numbers_at(two, soft, at.uv).r;
+            return out; }";
         std::fs::write(folder.join("m.wgsl"), source).unwrap();
         let path = folder.join("scene.json");
         let answers = ["b.png", "wide.png", "none.png"].map(|file| {
