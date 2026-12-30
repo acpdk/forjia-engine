@@ -82,7 +82,7 @@ pub(crate) struct Painter {
     world: OnceCell<World>,
     items: Items,
     coats: Coats,
-    models: Models,
+    pub(crate) models: Models,
     cloths: Cloths,
     hairs: Hairs,
     /// Made when a scene first asks for it, because it takes a while.
@@ -386,9 +386,11 @@ impl Painter {
         self.particles.count(frame, aspect)
     }
 
-    /// Refuses a picture that would take too long.
-    pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
-        self.models.check_work(frame)?;
+    /// Refuses a picture of `size` that would take too long.
+    pub(crate) fn check_work(&self, frame: &Frame, size: (u32, u32)) -> Result<(), RenderError> {
+        let (width, height) = self.picture_size(size);
+        let matrix = view_projection(&frame.camera, width as f32 / height as f32);
+        self.models.check_work(frame, &Sight::new(matrix, height))?;
         self.coats.check_work(frame)?;
         self.particles.check_work(frame)?;
         self.letters.check_work(frame)
