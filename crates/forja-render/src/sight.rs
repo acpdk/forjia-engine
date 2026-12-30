@@ -25,6 +25,15 @@ pub(crate) struct Ball {
     pub(crate) radius: f32,
 }
 
+/// From where a picture is seen, whatever the way it looks.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Eye {
+    pub(crate) position: Vec3,
+    /// Pixels of one metre that is 1 away.
+    pub(crate) pixels: f32,
+    pub(crate) has_perspective: bool,
+}
+
 impl Sight {
     /// `matrix` goes from the scene to a picture with `height` pixels from top to bottom.
     pub(crate) fn new(matrix: Mat4, height: u32) -> Self {

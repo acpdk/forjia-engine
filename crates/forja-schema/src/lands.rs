@@ -94,7 +94,7 @@ impl Scene {
                 found.push(Diagnostic::new(
                     "land_with_physics",
                     format!("{path}.physics"),
-                    "nothing touches a ground of heights yet",
+                    "a ground of heights is only drawn yet, and nothing would touch it",
                     "Remove `physics`, and add shapes with it where something has to be stopped.",
                 ));
             }

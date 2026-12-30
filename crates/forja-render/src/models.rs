@@ -16,10 +16,11 @@ use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed, Shows, UNSEEN};
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
+use crate::land::{self, Land, Lands, Nodes};
 use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
-use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::sight::{Ball, Eye, Places, Sight, mark_of};
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{
@@ -66,6 +67,9 @@ pub(crate) struct Models {
     pipelines: OnceCell<BTreeMap<(Stage, Look), LatePipeline>>,
     loaded: BTreeMap<String, Loaded>,
     shards: Shards<Loaded>,
+    lands: OnceCell<Lands>,
+    /// From where the next picture is seen.
+    eye: Cell<Eye>,
     /// How the shapes that break look.
     plain: OnceCell<wgpu::BindGroup>,
     /// What light needs to know of the models from afar, and the same in the graphics card.
@@ -80,6 +84,8 @@ struct LoadedCoat {
     has_holes: bool,
     images: CoatImages,
     corners: Option<MaterialCorners>,
+    /// To draw the ground, when some of it has the material.
+    on_lands: Option<land::Pipelines>,
     /// For when the graphics card chooses what to draw: its shader and, once it is used, the rest.
     shader_of_chosen: String,
     of_chosen: OnceCell<cull::Pipelines>,
@@ -90,6 +96,8 @@ struct Group<'a> {
     loaded: &'a Loaded,
     /// Where they are in the buffer.
     places: Range<u32>,
+    /// What is seen of the ground, for each place.
+    nodes: Vec<Nodes>,
     coat: Option<PreparedCoat<'a>>,
 }
 
@@ -121,6 +129,7 @@ pub(crate) struct Loaded {
     rig: Option<Rig>,
     /// Nothing when light goes through it.
     field: Option<FieldPlace>,
+    land: Option<Land>,
 }
 
 /// The triangles of one material.
@@ -208,6 +217,8 @@ impl Models {
             pipelines: OnceCell::new(),
             loaded: BTreeMap::new(),
             shards: Shards::default(),
+            lands: OnceCell::new(),
+            eye: Cell::default(),
             plain: OnceCell::new(),
             fields: Fields::default(),
             field_buffer: OnceCell::new(),
@@ -253,6 +264,11 @@ impl Models {
                     let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
                     looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
                 });
+            let mut models = art.coated_models.iter().filter(|(_, it)| it == name);
+            let is_on_land = models.any(|(model, _)| art.lands.contains_key(model));
+            // Also for a ground that takes the material later.
+            let on_lands =
+                self.lands.get().map(|it| it.pipelines_with(device, material, is_on_land));
             let (numbers, has_holes) = (material.numbers.clone(), material.has_holes());
             let (images, corners) = (images.get(name)?.clone(), material.corners);
             let (shader_of_chosen, of_chosen) = (material.shader_of_chosen(), OnceCell::new());
@@ -262,6 +278,7 @@ impl Models {
                 has_holes,
                 images,
                 corners,
+                on_lands,
                 shader_of_chosen,
                 of_chosen,
             };
@@ -287,6 +304,7 @@ impl Models {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        views: &Views,
         art: &Art,
         images: &BTreeMap<String, CoatImages>,
     ) -> Result<(), RenderError> {
@@ -296,8 +314,15 @@ impl Models {
         let mut shared = SharedViews::new();
         let mut fields = Fields::default();
         let mut shapes = art.shapes();
-        let mut load = |model: &Model, (patches, field): (Vec<Patches>, Option<Field>)| {
-            let materials = self.materials.upload(device, queue, model, &mut shared);
+        let mut load = |(name, model): (&String, &Model),
+                        (patches, field): (Vec<Patches>, Option<Field>)| {
+            let mut materials = self.materials.upload(device, queue, model, &mut shared);
+            let land = art.lands.get(name).and_then(|heights| {
+                let new = || Lands::new(device, views, self.materials.layout());
+                let [low, high] = model.bounds;
+                let lands = self.lands.get_or_init(new);
+                Some(lands.load(device, heights, high - low, materials.pop()?))
+            });
             let parts = model.meshes.iter().zip(patches).zip(materials);
             let bones = model.rig.as_ref().map(Rig::bones);
             let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
@@ -317,12 +342,13 @@ impl Models {
                 parts,
                 rig: model.rig.clone(),
                 field: field.and_then(|it| fields.add(&it)),
+                land,
             })
         };
         let loaded = art
             .models
             .iter()
-            .map(|(name, model)| Ok((name.clone(), load(model, shapes.take(name))?)));
+            .map(|(name, model)| Ok((name.clone(), load((name, model), shapes.take(name))?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
         self.load_coats(device, art, images);
         self.fields = fields;
@@ -356,6 +382,7 @@ impl Models {
                 parts: vec![part],
                 rig: None,
                 field: None,
+                land: None,
             }
         })
     }
@@ -406,6 +433,12 @@ impl Models {
         if is_too_much {
             return Err(RenderError::TooMuch);
         }
+        let (away, pixels) = sight.scale();
+        self.eye.set(Eye {
+            position: frame.camera.position.into(),
+            pixels,
+            has_perspective: away.truncate() != Vec3::ZERO,
+        });
         self.mistake.set(self.mistake_within(MAX_PICTURE_TRIANGLES, frame, sight)?);
         Ok(())
     }
@@ -557,14 +590,29 @@ impl Models {
             })
         });
         let both = [&bones, &last_bones].map(|it| it.as_entire_binding());
-        let solid = solid.into_iter().map(|(loaded, places, coat)| {
+        let solid = solid.into_iter().map(|(model, places, coat)| {
             let coat = coat.map(|(loaded, numbers)| {
-                let resources = both.iter().cloned().chain([numbers.as_entire_binding()]);
-                let resources = resources.chain(loaded.images.resources());
-                let bones = coats::bind(device, &self.coats_layout, resources);
+                let of_land = model.land.as_ref().zip(self.lands.get());
+                let bones = if let Some((land, lands)) = of_land {
+                    lands.bind_coat(device, land, (&numbers, &loaded.images))
+                } else {
+                    let resources = both.iter().cloned().chain([numbers.as_entire_binding()]);
+                    let resources = resources.chain(loaded.images.resources());
+                    coats::bind(device, &self.coats_layout, resources)
+                };
                 PreparedCoat { loaded, numbers, bones }
             });
-            Group { loaded, places, coat }
+            let rows = |place: u32| {
+                let (all, _) = things.bytes.as_chunks::<{ BYTES_PER_PLACE as usize }>();
+                all.get(place as usize).map(|it| &it[..]).unwrap_or_default()
+            };
+            let nodes = model.land.iter().flat_map(|land| {
+                let place = |it: u32| Some((it, *matrices.get(it as usize)?, rows(it)));
+                let places = places.clone().filter_map(place);
+                places.map(|place| land.nodes(device, self.eye.get(), place))
+            });
+            let nodes = nodes.collect();
+            Group { loaded: model, places, nodes, coat }
         });
         let solid: Vec<_> = solid.collect();
         let moves = steps.finish(device);
@@ -579,7 +627,7 @@ impl Models {
         });
         let see_through = see_through.into_iter().map(|(_, (loaded, places, coat))| {
             let coat = coat.and_then(|(_, group)| solid.get(group)?.coat.clone());
-            Group { loaded, places, coat }
+            Group { loaded, places, nodes: Vec::new(), coat }
         });
         let see_through = see_through.collect();
         Prepared {
@@ -639,7 +687,14 @@ impl Models {
         };
         let shown = if stage == Stage::Shadows { Shows::Shape } else { Shows::All };
         let list = if is_see_through { &prepared.see_through } else { &prepared.solid };
-        for Group { loaded, places, coat } in list {
+        for Group { loaded, places, nodes, coat } in list {
+            if let Some((land, lands)) = loaded.land.as_ref().zip(self.lands.get()) {
+                let coat = coat.as_ref();
+                let coat = coat.and_then(|it| Some((it.loaded.on_lands.as_ref()?, &it.bones)));
+                nodes.iter().for_each(|it| lands.draw(pass, stage, (land, it, coat), sight));
+                pass.set_vertex_buffer(1, prepared.places.slice(..));
+                continue;
+            }
             if loaded.parts.iter().all(&is_chosen) {
                 continue;
             }
