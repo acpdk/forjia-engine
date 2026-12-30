@@ -13,7 +13,7 @@ use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::clusters::Clusters;
 use crate::coat_images::CoatImages;
 use crate::cull::{Choices, Cull, Cut, Seen};
-use crate::detail::{Detail, Placed, UNSEEN};
+use crate::detail::{Detail, Placed, Shows, UNSEEN};
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::{Materials, SharedViews};
@@ -637,6 +637,7 @@ impl Models {
         let is_chosen = |part: &Part| {
             part.cut.is_some() && prepared.choices.is_some() && Cull::STAGES.contains(&stage)
         };
+        let shown = if stage == Stage::Shadows { Shows::Shape } else { Shows::All };
         let list = if is_see_through { &prepared.see_through } else { &prepared.solid };
         for Group { loaded, places, coat } in list {
             if loaded.parts.iter().all(&is_chosen) {
@@ -668,7 +669,8 @@ impl Models {
                     pass.set_vertex_buffer(2, holds.slice(..));
                 }
                 pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                for (indices, places) in part.detail.choose(&seen, sight, prepared.mistake) {
+                for (indices, places) in part.detail.choose(&seen, sight, (prepared.mistake, shown))
+                {
                     for indices in indices {
                         pass.draw_indexed(indices, 0, places.clone());
                     }

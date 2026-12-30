@@ -24,6 +24,9 @@ const WORTH_KEEPING: f32 = 0.8;
 const SLIDE: f32 = 0.25;
 /// The same when its normal turns by one, as a share of the side of the triangle that shows it.
 const TURN: f32 = 0.0625;
+/// The same for its shape alone. On average the corners of a thin branch that becomes flat are still near
+/// its surface, and only its normals tell.
+const BEND: f32 = 0.25;
 /// The same when its colour goes from none to all.
 const STAIN: f32 = 0.25;
 /// A triangle may turn this much when a corner moves: the cosine of 75 degrees.
@@ -73,8 +76,12 @@ pub(crate) struct Work<'a> {
     pub(crate) planes: Vec<Planes>,
     /// How far the texture and the light around each place already are from theirs.
     pub(crate) moved: Vec<f32>,
+    /// The same for where the surface looks, which says how round the shape still is.
+    pub(crate) bent: Vec<f32>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) mistake: f32,
+    /// The same for its shape alone.
+    pub(crate) outline: f32,
     pub(crate) loose: LooseOnes,
 }
 
@@ -83,6 +90,8 @@ pub(crate) struct Halved {
     triangles: Vec<[u32; 3]>,
     /// How far from its place its surface or its texture may be.
     pub(crate) mistake: f32,
+    /// How far its surface alone may be, which is all that a shadow shows.
+    pub(crate) outline: f32,
     kept: Vec<Kept>,
     /// More triangles, with corners of their own.
     wide: Option<Work<'static>>,
@@ -94,14 +103,18 @@ struct Kept {
     room: f32,
     planes: Planes,
     moved: f32,
+    bent: f32,
 }
 
 /// The place that goes, the one it is joined to, and how much it is seen, in metres.
 struct Join {
     cost: f32,
+    /// How far the shape goes, in metres.
+    far: f32,
     from: u32,
     to: u32,
     moved: f32,
+    bent: f32,
 }
 
 /// What is around one place. Kept to not ask for memory each time.
@@ -179,6 +192,7 @@ impl<'a> Work<'a> {
             vertices: Cow::Borrowed(vertices),
             planes: vec![Planes::default(); points.len()],
             moved: vec![0.0; points.len()],
+            bent: vec![0.0; points.len()],
             made_from: (0..vertices.len() as u32).collect(),
             loose,
             place_of,
@@ -188,6 +202,7 @@ impl<'a> Work<'a> {
             crossing,
             triangles: mesh.indices.as_chunks::<3>().0.to_vec(),
             mistake: 0.0,
+            outline: 0.0,
         };
         work.leave_out_empty();
         work.add_planes();
@@ -196,12 +211,13 @@ impl<'a> Work<'a> {
     }
 
     /// Leaves a part of the mesh with half its triangles, without joining the places `on_line`.
-    /// `mistakes` are the one that the part already has and the largest. Nothing when few can go.
+    /// `mistakes` are the one that the part already has and the largest, and `outline` is the one of
+    /// its shape. Nothing when few can go.
     pub(crate) fn halve(
         &self,
         triangles: &[[u32; 3]],
         on_line: &[bool],
-        mistakes: Range<f32>,
+        (mistakes, outline): (Range<f32>, f32),
     ) -> Option<Halved> {
         let whole = triangles.len();
         if whole < FEWEST_TRIANGLES * 2 {
@@ -228,8 +244,10 @@ impl<'a> Work<'a> {
             crossing: of_mesh.iter().map(|it| self.crossing[of(it)]).collect(),
             planes: of_mesh.iter().map(|it| self.planes[of(it)]).collect(),
             moved: of_mesh.iter().map(|it| self.moved[of(it)]).collect(),
+            bent: of_mesh.iter().map(|it| self.bent[of(it)]).collect(),
             triangles: triangles.iter().map(|it| it.map(|it| local(&corners, it))).collect(),
             mistake: mistakes.start,
+            outline,
             loose: self.loose,
         };
         // Two parts may add to one place, so what each one adds is apart.
@@ -260,11 +278,13 @@ impl<'a> Work<'a> {
             room: part.room[index],
             planes: *planes,
             moved: part.moved[index],
+            bent: part.bent[index],
         });
         Some(Halved {
             wide,
             kept: kept.collect(),
             mistake: part.mistake,
+            outline: part.outline,
             triangles: part.triangles.iter().map(|it| it.map(|it| corners[it as usize])).collect(),
         })
     }
@@ -275,6 +295,7 @@ impl<'a> Work<'a> {
             let place = kept.place as usize;
             self.room[place] = self.room[place].min(kept.room);
             self.moved[place] = self.moved[place].max(kept.moved);
+            self.bent[place] = self.bent[place].max(kept.bent);
             self.planes[place].join(&kept.planes);
         }
         let mut triangles = halved.triangles;
@@ -401,7 +422,10 @@ impl<'a> Work<'a> {
             *left = left.min(room);
             let moved = &mut self.moved[join.to as usize];
             *moved = moved.max(join.moved);
+            let bent = &mut self.bent[join.to as usize];
+            *bent = bent.max(join.bent);
             self.mistake = self.mistake.max(join.cost);
+            self.outline = self.outline.max(join.far);
             done += 1;
         }
         for corner in self.triangles.as_flattened_mut() {
@@ -443,8 +467,8 @@ impl<'a> Work<'a> {
             let planes = &self.planes[from as usize];
             let far = planes.distance(self.points[to as usize]);
             let is_across = far > self.room[from as usize];
-            let far = if is_across { far.max(self.crossing[from as usize]) } else { far };
-            if best.as_ref().is_some_and(|best| best.cost <= far) {
+            let seen = if is_across { far.max(self.crossing[from as usize]) } else { far };
+            if best.as_ref().is_some_and(|best| best.cost <= seen) {
                 continue;
             }
             // Other shared neighbours would leave two triangles back to back.
@@ -453,11 +477,12 @@ impl<'a> Work<'a> {
             {
                 continue;
             }
-            let Some(moved) = self.moves(around, (from, to), ring) else { continue };
+            let Some((moved, bent)) = self.moves(around, (from, to), ring) else { continue };
             let moved = self.moved[from as usize] + moved;
-            let cost = far.max(moved);
+            let cost = seen.max(moved);
+            let bent = self.bent[from as usize] + bent;
             if best.as_ref().is_none_or(|best| cost < best.cost) {
-                best = Some(Join { cost, from, to, moved });
+                best = Some(Join { cost, far: far.max(bent).min(cost), from, to, moved, bent });
             }
         }
         best
@@ -478,10 +503,10 @@ impl<'a> Work<'a> {
 
     /// How far the texture and the light go from their place when `from` is joined to `to`; nothing
     /// when a triangle would turn over or a corner has nowhere to go.
-    fn moves(&self, around: &Around, (from, to): (u32, u32), ring: &Ring) -> Option<f32> {
+    fn moves(&self, around: &Around, (from, to): (u32, u32), ring: &Ring) -> Option<(f32, f32)> {
         let (a, b) = (self.points[from as usize], self.points[to as usize]);
         let far = a.distance(b);
-        let mut moved = 0.0_f32;
+        let (mut moved, mut bent) = (0.0_f32, 0.0_f32);
         for index in around.of(from) {
             let triangle = self.triangles[*index as usize];
             let places = triangle.map(|corner| self.place_of[corner as usize]);
@@ -498,13 +523,15 @@ impl<'a> Work<'a> {
                 return None;
             }
             let corners = [corner, second, third, next].map(|it| &self.vertices[it as usize]);
-            moved = moved.max(slide(corners, (a, b, p, q), (before, after)));
+            let (slid, turned) = slide(corners, (a, b, p, q), (before, after));
+            moved = moved.max(slid);
+            bent = bent.max(turned);
         }
         for (corner, next) in &ring.corners {
             let (old, new) = (&self.vertices[*corner as usize], &self.vertices[*next as usize]);
             moved = moved.max(far * other_bones(old, new));
         }
-        Some(moved)
+        Some((moved, bent))
     }
 }
 
@@ -516,7 +543,7 @@ fn slide(
     [old, second, third, new]: [&Vertex; 4],
     (a, b, p, q): (Vec3, Vec3, Vec3, Vec3),
     (across, after): (Vec3, Vec3),
-) -> f32 {
+) -> (f32, f32) {
     let size = across.length_squared();
     let along = (b - a).cross(q - a).dot(across) / size;
     let up = (p - a).cross(b - a).dot(across) / size;
@@ -538,7 +565,7 @@ fn slide(
     }
     // Both are seen on the whole triangle, however little its corner moves.
     let side = after.length().max(across.length()).sqrt();
-    (slid * SLIDE).max((turned * TURN).max(stained * STAIN) * side)
+    ((slid * SLIDE).max((turned * TURN).max(stained * STAIN) * side), turned * BEND * side)
 }
 
 /// How differently two corners follow the bones, from 0 to 1.

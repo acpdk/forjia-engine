@@ -7,6 +7,7 @@
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 use std::collections::BTreeMap;
+use std::f32::consts::PI;
 
 use glam::Vec3;
 
@@ -28,6 +29,8 @@ struct Loose {
     long: f32,
     /// Twice its area.
     area: f32,
+    /// Whether it is seen from all around, such as a twig.
+    is_round: bool,
     /// How much of that it gains for each metre that it goes to the sides.
     gains: f32,
     /// How far a corner may still go without being more wrong than the step.
@@ -58,6 +61,9 @@ impl Work<'_> {
             if left > goal && thick(&piece) <= largest {
                 left -= piece.triangles.len();
                 self.mistake = self.mistake.max(thick(&piece));
+                // Of one that goes around, only half is seen from any place.
+                let around = if piece.is_round { PI } else { 1.0 };
+                self.outline = self.outline.max(thick(&piece) / around);
             } else {
                 self.triangles.extend(piece.triangles);
             }
@@ -72,6 +78,7 @@ impl Work<'_> {
         for piece in loose {
             let far = (lost / gained).min(piece.room);
             if far > 0.0 {
+                self.outline = self.outline.max(far);
                 wide.add_wider(self, &piece, far);
             } else {
                 self.triangles.extend(piece.triangles);
@@ -144,7 +151,7 @@ impl Work<'_> {
         let along = from_middle.clone().fold(Vec3::ZERO, longest);
         let across = triangles.iter().map(|it| self.across(it));
         let area = across.clone().map(Vec3::length).sum::<f32>();
-        // One that is seen from all around, such as a twig, has no side of its own.
+        // One that is seen from all around has no side of its own.
         let normal: Vec3 = across.clone().sum();
         let is_round = normal.length() < area * ROUND;
         let normal = if is_round { across.fold(Vec3::ZERO, longest) } else { normal };
@@ -165,7 +172,17 @@ impl Work<'_> {
         });
         let gains = (doubled.sum::<f32>() - area).max(0.0) / half;
         let (triangles, long) = (Vec::new(), low.distance(high));
-        (half > 0.0).then_some(Loose { triangles, middle, side, half, long, area, gains, room })
+        (half > 0.0).then_some(Loose {
+            triangles,
+            middle,
+            side,
+            half,
+            long,
+            area,
+            is_round,
+            gains,
+            room,
+        })
     }
 
     /// Adds a piece of `part` whose farthest corners go `far` to the sides.
@@ -185,6 +202,7 @@ impl Work<'_> {
                         self.room.push(part.room[old] - far);
                         self.crossing.push(part.crossing[old]);
                         self.moved.push(part.moved[old]);
+                        self.bent.push(part.bent[old]);
                         self.planes.push(Default::default());
                         self.points.len() as u32 - 1
                     });
@@ -212,6 +230,7 @@ impl Work<'_> {
         self.crossing.extend(&other.crossing);
         self.planes.extend(&other.planes);
         self.moved.extend(&other.moved);
+        self.bent.extend(&other.bent);
         other.triangles.iter().map(|it| it.map(|corner| corner + corners)).collect()
     }
 }
