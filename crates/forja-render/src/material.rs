@@ -1,5 +1,6 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use forja_assets::{Alpha, Content, Material, Model, Texture, TextureUse, Wrap};
 use wgpu::util::DeviceExt;
@@ -22,6 +23,9 @@ pub(crate) struct Materials {
 
 /// The textures of one model already in the graphics card, by place and by what they are.
 type Uploaded = BTreeMap<(usize, Content), wgpu::TextureView>;
+/// Those of every model being loaded, by where their pixels are, what they are and whether they may
+/// lose a little of their colours. Models that share a texture have it once.
+pub(crate) type SharedViews = BTreeMap<(usize, Content, bool), wgpu::TextureView>;
 
 impl Materials {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
@@ -64,6 +68,7 @@ impl Materials {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: &Model,
+        shared: &mut SharedViews,
     ) -> Vec<wgpu::BindGroup> {
         let white = self.white(device, queue).create_view(&Default::default());
         let textures = || model.meshes.iter().flat_map(|mesh| mesh.material.textures());
@@ -74,13 +79,15 @@ impl Materials {
         for (texture, content) in textures() {
             let Some(index) = texture.map(|it| it.index) else { continue };
             if let Some(image) = model.textures.get(index) {
-                uploaded.entry((index, content)).or_insert_with(|| {
-                    let may_lose = !pixelated.contains(&index);
+                let may_lose = !pixelated.contains(&index);
+                let place = Arc::as_ptr(image).addr();
+                let view = shared.entry((place, content, may_lose)).or_insert_with(|| {
                     let kind = if content == Content::Color { Kind::Color } else { Kind::Data };
                     let gpu = (device, queue);
                     let texture = self.upload_image(gpu, image, (kind, content), may_lose);
                     texture.create_view(&Default::default())
                 });
+                uploaded.insert((index, content), view.clone());
             }
         }
         let materials = model.meshes.iter().map(|mesh| &mesh.material);

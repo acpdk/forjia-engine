@@ -101,7 +101,7 @@ mod tests {
         let rgba = vec![255, 255, 0, 255, 255, 255, 255, 255, 0, 0, 0, 0];
         let model = Model {
             meshes: vec![mesh],
-            textures: vec![Texture { width: 3, height: 1, rgba }],
+            textures: vec![std::sync::Arc::new(Texture { width: 3, height: 1, rgba })],
             bounds: [Vec3::ZERO; 2],
             rig: None,
             ignored: Vec::new(),

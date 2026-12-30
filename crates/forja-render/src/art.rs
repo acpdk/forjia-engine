@@ -93,7 +93,10 @@ impl Art {
         let meshes = models.clone().flat_map(|it| &it.meshes);
         let meshes = meshes.map(|mesh| size_of_val(&mesh.vertices[..]));
         let sheets = self.sheets.values().flat_map(|it| [Some(&it.image), it.relief.as_ref()]);
-        let images = models.flat_map(|it| &it.textures).chain(sheets.flatten());
+        // Models may share theirs.
+        let shared = models.flat_map(|it| &it.textures).map(|it| (Arc::as_ptr(it).addr(), &**it));
+        let shared: BTreeMap<_, _> = shared.collect();
+        let images = shared.into_values().chain(sheets.flatten());
         images.map(|it| it.rgba.len()).chain(meshes).fold(0, usize::saturating_add)
     }
 }

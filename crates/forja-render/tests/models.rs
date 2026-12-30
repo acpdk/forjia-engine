@@ -4,6 +4,7 @@
 mod ball;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ball::ball;
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
@@ -28,7 +29,13 @@ fn sheet(material: Material, textures: Vec<Texture>) -> Model {
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
     let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
     let bounds = [Vec3::new(50.0, 0.0, 0.0), Vec3::new(52.0, 2.0, 0.0)];
-    Model { meshes: vec![mesh], textures, rig: None, bounds, ignored: Vec::new() }
+    Model {
+        meshes: vec![mesh],
+        textures: textures.into_iter().map(Arc::new).collect(),
+        rig: None,
+        bounds,
+        ignored: Vec::new(),
+    }
 }
 
 fn unlit(color: [f32; 4]) -> Material {
@@ -90,6 +97,34 @@ fn a_texture_is_not_turned_and_keeps_its_exact_colours() {
         assert_eq!(pixel(&image, x, y), expected[..3], "{x} {y}");
     }
     assert_eq!(pixel(&image, 20, 50), BLUE);
+}
+
+#[test]
+fn models_that_share_a_texture_keep_each_its_own_look() {
+    // Large enough for the graphics card to compress it where it is not pixel art.
+    let colours: Vec<_> = (0..512 * 512).map(|it| [(it % 251) as u8, 90, 20, 255]).collect();
+    let image = Arc::new(texture(512, &colours));
+    let with = |is_pixelated, wrap_u| {
+        let used = first_texture().map(|it| TextureUse { is_pixelated, wrap_u, ..it });
+        let model = sheet(Material { base_texture: used, ..unlit([1.0; 4]) }, Vec::new());
+        Model { textures: vec![Arc::clone(&image)], ..model }
+    };
+    let names = ["exact", "smooth", "again"];
+    let models = [with(true, Wrap::Clamp), with(false, Wrap::Repeat), with(true, Wrap::Clamp)];
+    let draw_from = |models: &[(&str, &Model)], name: &str| {
+        let mut renderer = Renderer::new().unwrap();
+        let all = models.iter().map(|(name, it)| (name.to_string(), (*it).clone())).collect();
+        renderer.load(&Art { models: all, ..Art::default() }).unwrap();
+        let projection = Projection::Orthographic { height: 4.0 };
+        let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+        let placed = PlacedModel { model: name.into(), ..placed() };
+        let frame = Frame { models: vec![placed], ..Frame::new(camera, [0.0, 0.0, 1.0]) };
+        renderer.render(&frame, SIDE, SIDE).unwrap().rgba
+    };
+    let together: Vec<_> = names.into_iter().zip(&models).collect();
+    for (name, model) in &together {
+        assert!(draw_from(&together, name) == draw_from(&[(name, model)], name), "{name}");
+    }
 }
 
 #[test]
