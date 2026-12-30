@@ -72,6 +72,14 @@ fn relief_at(at: At, relief: vec4f) -> vec3f {
     return add_relief(at.normal, relief.xyz * 2 - 1, at.world, at.uv);
 }
 
+// The light from all sides, without that of the sun and the lamps, on what looks at a direction.
+fn light_from(at: At, toward: vec3f) -> vec3f {
+    return light_around(at.world, toward);
+}
+
+// The place whose light is being added, for the function `light` of a material.
+var<private> lit_place: At;
+
 fn at_of(world: vec3f, normal: vec3f, uv: vec2f, index: u32) -> At {
     var at: At;
     at.world = world;
@@ -91,6 +99,10 @@ fn coated(plain: Surface, world: vec3f, uv: vec2f, thing: u32) -> Surface {
     let at = at_of(world, plain.normal, uv, thing - coats.first);
     var found = surface(at, plain);
     found.normal = normalize(found.normal);
+    if LIGHTS_BEHIND {
+        lit_place = at;
+        lit_place.normal = found.normal;
+    }
     return found;
 }
 

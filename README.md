@@ -394,6 +394,19 @@ fn surface(at: At, plain: Surface) -> Surface {
   surface looks, and its shadow bends too. `cells` are the squares along the longest side of a shape; a
   model keeps its corners. In the other function `own` is the place after it moved, and `uv` that before.
   Where a box has an edge, the same `own` must move the same, or it opens. What it hits does not bend.
+- The engine lights a surface as a real one. With a third function in the file it takes the light of the
+  sun and of each lamp as the game says: in steps as in a drawing, or soft as skin and wax:
+
+  ```wgsl
+  fn light(at: At, facing: f32, clear: f32) -> vec3f {
+      return vec3f(smoothstep(0.4, 0.45, facing * clear));
+  }
+  ```
+
+  It gives the share of that light that arrives, in red, green and blue. `facing` is 1 where the surface
+  looks at the light, 0 at its side and -1 where it looks away, and `clear` is what is not in the shadow,
+  from 0 to 1. A real surface is `vec3f(max(facing, 0) * clear)`. `light_from(at, direction)`, also in
+  `surface`, is the light that comes from all sides on what looks there, for a bright edge in `glow`.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`

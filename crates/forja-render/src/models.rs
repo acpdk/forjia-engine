@@ -237,7 +237,7 @@ impl Models {
                 parts.flat_map(|loaded| &loaded.parts).map(|part| part.look).collect();
             // A model that takes the material later waits for it then.
             let shader =
-                Stage::compile(device, "material of the game", &material.shader_of_models());
+                Stage::compile_whole(device, "material of the game", material.shader_of_models());
             let pipelines =
                 pipelines_of(device, &self.layout_with_coats, &shader, |stage, look| {
                     let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
