@@ -121,6 +121,20 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MAPS))]
     pub maps: BTreeMap<String, TileMap>,
+    /// The grounds made of heights, by name. An entity shows one with `land`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub lands: BTreeMap<String, crate::Land>,
+    /// The places of many copies of a model, by name. An entity shows them with `copies`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub copies: BTreeMap<String, crate::Copies>,
     /// The drawn characters that move with bones, by name. An entity shows one with `puppet`.
     #[serde(
         default,
@@ -277,6 +291,13 @@ pub struct Entity {
     /// does. With `physics` its tiles collide; draw what only decorates with another map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
+    /// Name of the places, from `copies`, in which its `model` is drawn instead of here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<String>,
+    /// Name of the ground to draw instead of the shape, from `lands`. It fills `size`. With `physics`
+    /// things walk on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub land: Option<String>,
     /// How its sprite, map, particles or label go over what is behind: their layer, how much of them
     /// is seen and how their colours mix.
     #[serde(default, skip_serializing_if = "Paint::is_default")]

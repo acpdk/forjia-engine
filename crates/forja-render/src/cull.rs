@@ -35,6 +35,8 @@ pub(crate) struct Cut {
     clusters: wgpu::Buffer,
     count: u32,
     most_corners: u32,
+    /// As in [`Clusters`].
+    replaced: Vec<f32>,
     /// Made when it is first drawn like this.
     group: OnceCell<wgpu::BindGroup>,
 }
@@ -42,7 +44,17 @@ pub(crate) struct Cut {
 impl Cut {
     pub(crate) fn new(clusters: &Clusters, clusters_buffer: wgpu::Buffer) -> Self {
         let (count, most_corners) = (clusters.count(), clusters.most_corners);
-        Self { clusters: clusters_buffer, count, most_corners, group: OnceCell::new() }
+        let replaced = clusters.replaced.clone();
+        Self { clusters: clusters_buffer, count, most_corners, replaced, group: OnceCell::new() }
+    }
+
+    /// How many clusters, from the first, may be drawn where a mistake of `most` metres is not seen.
+    pub(crate) fn count_with(&self, most: f32) -> u32 {
+        u32::try_from(self.replaced.partition_point(|it| *it > most)).unwrap_or(u32::MAX)
+    }
+
+    pub(crate) fn count(&self) -> u32 {
+        self.count
     }
 }
 
@@ -53,6 +65,8 @@ pub(crate) struct Mesh<'a> {
     pub(crate) indices: &'a wgpu::Buffer,
     pub(crate) material: &'a wgpu::BindGroup,
     pub(crate) is_double_sided: bool,
+    /// How many of its clusters to look at.
+    pub(crate) count: u32,
     /// Its places in the buffer.
     pub(crate) places: Range<u32>,
 }
@@ -216,8 +230,14 @@ impl Cull {
             let draws = index.saturating_mul(2 * DRAW_NUMBERS);
             let Mesh { places, cut, .. } = &batch.mesh;
             for is_second in [0, 1] {
-                let of_batch: [u32; BATCH_NUMBERS] =
-                    [places.start, cut.count, batch.first_pair, batch.pairs, draws, is_second];
+                let of_batch: [u32; BATCH_NUMBERS] = [
+                    places.start,
+                    batch.mesh.count,
+                    batch.first_pair,
+                    batch.pairs,
+                    draws,
+                    is_second,
+                ];
                 numbers.extend(of_batch.iter().flat_map(|it| it.to_le_bytes()));
                 numbers.resize(numbers.len().next_multiple_of(BATCH_STEP), 0);
                 no_draws.extend([cut.most_corners, 0, 0, 0].iter().flat_map(|it| it.to_le_bytes()));
@@ -400,8 +420,8 @@ impl Seen<'_> {
 fn in_batches<'a>(meshes: impl Iterator<Item = Mesh<'a>>) -> Option<Vec<Batch<'a>>> {
     let mut batches = Vec::new();
     let mut first_pair = 0_u32;
-    for mesh in meshes.filter(|mesh| mesh.cut.count > 0) {
-        let count = mesh.cut.count;
+    for mesh in meshes.filter(|mesh| mesh.count > 0) {
+        let count = mesh.count;
         let most_places = BATCH_PAIRS.checked_div(count).filter(|it| *it > 0)?;
         let mut start = mesh.places.start;
         while start < mesh.places.end {

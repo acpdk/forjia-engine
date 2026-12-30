@@ -103,11 +103,13 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         world.looks.start(scene, world.look.as_ref());
         world.soft.resume(gravity_of(scene));
         world.maps = Arc::new(scene.maps.clone());
-        let maps = &world.maps;
+        world.lands = Arc::new(scene.lands.clone());
+        world.copies = Arc::new(scene.copies.clone());
+        let (maps, lands) = (&world.maps, &world.lands);
         world.physics = scene.physics.as_ref().map(|settings| {
             // Finding what touches may change the last bit of a place, which is already right.
             let mut bodies = world.bodies.clone();
-            let solids = &mut solids_of(&mut bodies);
+            let solids = &mut solids_of(lands, &mut bodies);
             Physics::resume(settings, maps.clone(), solids, began_touching, touching)
         });
         Ok(world)
