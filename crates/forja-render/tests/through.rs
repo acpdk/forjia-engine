@@ -41,7 +41,15 @@ fn frame(coats: Vec<PlacedCoat>) -> Frame {
 fn material(body: &str) -> MaterialArt {
     let source = format!("fn surface(at: At, plain: Surface) -> Surface {{\n    {body}\n}}\n");
     let (numbers, images) = (BTreeMap::new(), BTreeMap::new());
-    MaterialArt { source, numbers, images, corners: None, sees_behind: true, reads_grid: false }
+    MaterialArt {
+        source,
+        numbers,
+        images,
+        corners: None,
+        sees_behind: true,
+        reads_grid: false,
+        fills: false,
+    }
 }
 
 fn draw(material: MaterialArt, frame: &Frame) -> Image {

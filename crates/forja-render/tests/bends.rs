@@ -27,6 +27,7 @@ fn art(corner: &str, surface: &str, reach: f32) -> Art {
         corners,
         sees_behind: false,
         reads_grid: false,
+        fills: false,
     };
     own.check().unwrap();
     Art {

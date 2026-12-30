@@ -34,6 +34,7 @@ fn draw(color: &str, grids: [Option<PlacedGrid>; 2], sees_behind: bool) -> Image
         corners: None,
         sees_behind,
         reads_grid: true,
+        fills: false,
     };
     own.check().unwrap();
     let art = Art { materials: [("own".to_string(), own)].into(), ..Art::default() };

@@ -22,6 +22,7 @@ fn material(light: &str) -> MaterialArt {
         corners: None,
         sees_behind: false,
         reads_grid: false,
+        fills: false,
     }
 }
 

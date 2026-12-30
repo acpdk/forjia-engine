@@ -3,6 +3,7 @@
 | Guarantee | Tests |
 |---|---|
 | The images of a material are read as colours or as plain numbers, also beside those of a model | `a_material_reads_its_images_on_shapes_and_as_colours_or_numbers`, `a_material_joins_its_images_with_those_of_the_model` |
+| An image of a material repeats beyond its edges, and may be PNG or JPEG | `an_image_of_a_material_repeats_beyond_its_edges`, `says_which_image_of_a_material_is_wrong` |
 | Compressing the images of a material changes no colour nor number by more than one step of 255 | `squeezed_images_of_a_material_change_by_one_at_most`, `large_images_of_a_material_are_still_themselves` |
 | `check` says the line of a mistake in the material of a game, without a graphics card | `says_the_line_of_each_mistake`, `says_which_material_is_wrong_and_in_which_line` |
 | A material that changes nothing looks like the plain shape or model | `a_material_that_changes_nothing_looks_like_a_plain_shape`, `a_material_that_changes_nothing_leaves_the_model_as_it_is` |
@@ -12,4 +13,5 @@
 | A material sees what is behind it: how far it is, other things of its kind, and nothing in front | `a_pane_shows_what_is_behind_it_and_another_pane_too`, `a_material_knows_how_far_what_is_behind_is`, `a_pane_hides_nothing_in_front_of_it`, `a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on` |
 | A film changes the whole picture, the next one what it left, and one that is missing nothing | `a_film_goes_over_the_whole_picture_and_the_next_one_over_it` |
 | A material reads the numbers that the rules keep in each place of its own thing, 0 where there are none | `each_thing_shows_its_own_grid`, `a_grid_changes_little_by_little_and_does_not_mix_its_sides`, `what_a_grid_lacks_is_0`, `a_grid_keeps_what_each_cell_is_given_and_nothing_outside`, `a_grid_has_an_end_also_in_a_saved_game` |
+| What fills a box hides more the deeper it is, only what is behind it, turns with its box, and has the light and the shadows that get there | `what_fills_a_box_hides_more_the_deeper_it_is_and_nothing_in_front`, `it_shows_the_grid_of_each_place_and_its_own_light`, `light_gets_lost_inside_and_a_wall_leaves_a_shadow_there`, `says_what_is_wrong_in_what_fills` |
 | The examples of `examples/` have no mistakes | `the_examples_have_no_mistakes` |

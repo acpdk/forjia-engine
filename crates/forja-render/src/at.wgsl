@@ -11,6 +11,8 @@ struct Coat {
     // Squares along each side of a box that bends, and metres to the places that say where a bent
     // surface looks.
     cells: vec4f,
+    // The colour of the thing.
+    color: vec4f,
     numbers: array<vec4f, COUNT>,
 }
 struct Coats {

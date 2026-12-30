@@ -20,6 +20,7 @@ mod contact;
 mod cull;
 mod detail;
 mod error;
+mod fills;
 mod finish;
 mod flames;
 mod flat_shadows;

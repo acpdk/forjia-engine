@@ -10,6 +10,7 @@ use crate::coats::{self, Coats};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
+use crate::fills::Filled;
 use crate::finish::{self, Finish, create_step};
 use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
@@ -143,6 +144,7 @@ struct Things<'a> {
     /// Those that are drawn over the others.
     behind: Vec<coats::Behind<'a>>,
     films: Vec<coats::Film<'a>>,
+    fills: Vec<Filled<'a>>,
     models: models::Prepared<'a>,
     cloths: cloths::Prepared,
     hairs: hairs::Prepared,
@@ -474,6 +476,7 @@ impl Painter {
         picture: &wgpu::Texture,
         is_alone: bool,
     ) {
+        let frame = &*self.coats.apart(frame);
         let resolution = self.resolution(frame).map_or(1.0, |it| it.min(self.most_resolution));
         let (width, height) = (
             finish::share_of(picture.width(), resolution),
@@ -520,6 +523,11 @@ impl Painter {
                 &Sight::new(matrix, height),
             ),
             films: self.coats.prepare_films((&self.device, &self.queue), frame),
+            fills: self.coats.prepare_fills(
+                (&self.device, &self.queue),
+                frame,
+                &Sight::new(matrix, height),
+            ),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
                 self.models.carry(frame, cloth.on.as_ref())
@@ -714,7 +722,8 @@ impl Painter {
         }
         let lit_smoke = (&self.views, &views.picture);
         self.smoke.light(&self.device, &self.queue, encoder, lit_smoke, &things.smoke);
-        if !things.smoke.is_empty() {
+        self.coats.fills().light(&self.device, encoder, &views.picture, &things.fills);
+        if !things.smoke.is_empty() || !things.fills.is_empty() {
             self.end_stage(encoder, "smoke");
         }
         let mut depth = depth.create_view(&Default::default());
@@ -738,6 +747,7 @@ impl Painter {
             || !things.behind.is_empty()
             || !things.films.is_empty()
             || !things.particles.is_empty()
+            || !things.fills.is_empty()
             || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
         let mut coarse = None;
@@ -839,7 +849,10 @@ impl Painter {
                     let some = (&things.particles, some.clone());
                     self.particles.draw_part(&self.device, (pass, stage), some, depth, coarse);
                 }
-                Part::Smoke => self.smoke.draw(&self.device, pass, &things.smoke, depth),
+                Part::Smoke => {
+                    self.smoke.draw(&self.device, pass, &things.smoke, depth);
+                    self.coats.fills().draw(&self.device, pass, &things.fills, depth);
+                }
             }
         }
     }

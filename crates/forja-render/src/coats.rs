@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
@@ -7,6 +8,7 @@ use wgpu::util::DeviceExt;
 
 use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::coat_images::CoatImages;
+use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::to_bytes;
 use crate::items::{self, create_pipeline};
 use crate::painter::LIGHT;
@@ -31,6 +33,8 @@ pub struct MaterialArt {
     pub sees_behind: bool,
     /// Whether it reads the grid of each thing. Only shapes can have it.
     pub reads_grid: bool,
+    /// Whether it fills the box of a shape, instead of being its surface.
+    pub fills: bool,
 }
 
 /// An image that a material reads.
@@ -83,6 +87,9 @@ const LIGHT_FUNCTION: &str = "fn light(";
 const OWN_SHARE: &str = "const LIGHTS_BEHIND = true;\n\
     fn lit_share(facing: f32, clear: f32) -> vec3f {\n    \
         return max(light(lit_place, facing, clear), vec3f(0));\n}\n";
+/// Those that read a material.
+pub(crate) const STAGES: wgpu::ShaderStages =
+    wgpu::ShaderStages::VERTEX_FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
 /// Where a material finds its numbers in the third group of bindings of a model, after the bones.
 pub(crate) const BINDING_OF_MODELS: u32 = 2;
 
@@ -91,20 +98,23 @@ pub(crate) struct Coats {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     through: Through,
+    fills: Fills,
     /// For what has no grid.
     no_grid: OnceCell<wgpu::TextureView>,
     loaded: BTreeMap<String, Loaded>,
 }
 
-struct Loaded {
+pub(crate) struct Loaded {
     pipelines: BTreeMap<Stage, LatePipeline>,
-    numbers: BTreeMap<String, MaterialNumber>,
+    pub(crate) numbers: BTreeMap<String, MaterialNumber>,
     /// Whether its shadow may change without the thing.
     has_holes: bool,
     images: CoatImages,
     corners: Option<MaterialCorners>,
     sees_behind: bool,
     reads_grid: bool,
+    /// For one that fills things.
+    filling: Option<Filling>,
     /// To lay it over the whole picture.
     film: Option<LatePipeline>,
 }
@@ -146,7 +156,8 @@ impl MaterialArt {
     fn shader(&self) -> String {
         let through = if self.sees_behind { THROUGH } else { "" };
         let grid = if self.reads_grid { include_str!("grid.wgsl") } else { "" };
-        self.after(&[BEFORE, through, grid].concat(), (1, 0))
+        let filled = if self.fills { fills::SHADER } else { "" };
+        self.after(&[BEFORE, through, grid, filled].concat(), (1, 0))
     }
 
     /// The same for models.
@@ -156,7 +167,7 @@ impl MaterialArt {
 
     /// Whether models may have it.
     pub(crate) fn goes_on_models(&self) -> bool {
-        !self.sees_behind && !self.reads_grid
+        !self.sees_behind && !self.reads_grid && !self.fills
     }
 
     /// Whether its shadow may change without the thing.
@@ -256,7 +267,7 @@ impl Coats {
     pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let numbers = wgpu::BindGroupLayoutEntry {
             binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            visibility: STAGES,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: true },
                 has_dynamic_offset: false,
@@ -277,7 +288,9 @@ impl Coats {
             immediate_size: 0,
         });
         let through = Through::new(device, views, &layout);
-        Self { layout, pipeline_layout, through, no_grid: OnceCell::new(), loaded: BTreeMap::new() }
+        let fills = Fills::new(device, views, &layout);
+        let (no_grid, loaded) = (OnceCell::new(), BTreeMap::new());
+        Self { layout, pipeline_layout, through, fills, no_grid, loaded }
     }
 
     pub(crate) fn load(
@@ -289,6 +302,7 @@ impl Coats {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |name: &String, material: &MaterialArt, images: &CoatImages| {
             let shader = Stage::compile_whole(device, "material of the game", material.shader());
+            let filling = material.fills.then(|| self.fills.prepare(device, &shader));
             let has_holes = material.has_holes();
             let sees_behind = material.sees_behind;
             let layout =
@@ -301,7 +315,8 @@ impl Coats {
                 // The others are for some games, and wait until they are used.
                 let is_common = stage == Stage::Picture
                     || (!sees_behind && matches!(stage, Stage::Depth | Stage::Shadows));
-                if is_common || (stage == Stage::Around && bounces) {
+                let is_common = is_common || (stage == Stage::Around && bounces);
+                if is_common && !material.fills {
                     LatePipeline::force(&pipeline);
                 }
                 (stage, pipeline)
@@ -316,6 +331,7 @@ impl Coats {
             }
             Loaded {
                 film,
+                filling,
                 pipelines: pipelines.into(),
                 numbers: material.numbers.clone(),
                 has_holes,
@@ -415,6 +431,41 @@ impl Coats {
             Some(Film { pipeline: loaded.film.as_ref()?, coats })
         };
         films.filter_map(prepare).collect()
+    }
+
+    /// Those that `sight` sees and that a material fills, the farthest first.
+    pub(crate) fn prepare_fills(
+        &self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        frame: &Frame,
+        sight: &Sight,
+    ) -> Vec<Filled<'_>> {
+        let find = |placed: &PlacedCoat| {
+            let loaded = self.loaded.get(&placed.coat.name)?;
+            Some((loaded, loaded.filling.as_ref()?))
+        };
+        Filled::all(gpu.0, (frame, sight), find, |coats, loaded, placed| {
+            self.bind(gpu, coats, loaded, placed.grid.as_ref().filter(|_| loaded.reads_grid))
+        })
+    }
+
+    /// The same frame with what a material fills in its own list, because it hides nothing by itself.
+    pub(crate) fn apart<'a>(&self, frame: &'a Frame) -> Cow<'a, Frame> {
+        let is_filled =
+            |it: &PlacedCoat| self.loaded.get(&it.coat.name).is_some_and(|it| it.filling.is_some());
+        if !frame.coats.iter().any(is_filled) {
+            return Cow::Borrowed(frame);
+        }
+        let mut frame = frame.clone();
+        let (fills, coats) = std::mem::take(&mut frame.coats).into_iter().partition(is_filled);
+        frame.fills.extend::<Vec<_>>(fills);
+        frame.coats = coats;
+        Cow::Owned(frame)
+    }
+
+    /// Lights and draws them.
+    pub(crate) fn fills(&self) -> &Fills {
+        &self.fills
     }
 
     /// Draws them.
@@ -586,6 +637,8 @@ pub(crate) fn coat_bytes(
     let mut all: Vec<f32> = item.rotation.into();
     all.extend([x, y, z, seconds, width, height, depth, 0.0]);
     all.extend(bends::cells_of(corners, item));
+    let [red, green, blue] = item.color;
+    all.extend([red, green, blue, 0.0]);
     for (name, usual) in numbers {
         let own = coat.numbers.get(name).filter(|it| it.parts().len() == usual.parts().len());
         all.extend(own.unwrap_or(usual).parts());
