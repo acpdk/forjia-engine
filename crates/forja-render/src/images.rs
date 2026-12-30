@@ -76,7 +76,7 @@ impl Images {
                     device,
                     queue,
                     &cut(art.sheet.cell, &art.image, *cell),
-                    Kind::Color,
+                    (Kind::Color, None),
                 );
                 copy_layer(device, queue, (&whole, &texture), layer);
             }

@@ -20,8 +20,9 @@ pub(crate) struct Materials {
     squeezer: OnceCell<Squeezer>,
 }
 
-/// The textures of one model already in the graphics card, by place and by what they are.
-type Uploaded = BTreeMap<(usize, Content), wgpu::TextureView>;
+/// The textures of one model already in the graphics card, by place, by what they are and by the
+/// opacity below which they have holes, in bits.
+type Uploaded = BTreeMap<(usize, Content, Option<u32>), wgpu::TextureView>;
 
 impl Materials {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
@@ -66,19 +67,19 @@ impl Materials {
         model: &Model,
     ) -> Vec<wgpu::BindGroup> {
         let white = self.white(device, queue).create_view(&Default::default());
-        let textures = || model.meshes.iter().flat_map(|mesh| mesh.material.textures());
+        let textures = || model.meshes.iter().flat_map(|mesh| images_of(&mesh.material));
         // Pixel art keeps its exact colours.
-        let pixelated = textures().filter_map(|(texture, _)| texture.filter(|it| it.is_pixelated));
+        let pixelated = textures().filter_map(|(texture, ..)| texture.filter(|it| it.is_pixelated));
         let pixelated: BTreeSet<_> = pixelated.map(|it| it.index).collect();
         let mut uploaded = Uploaded::new();
-        for (texture, content) in textures() {
+        for (texture, content, cutoff) in textures() {
             let Some(index) = texture.map(|it| it.index) else { continue };
             if let Some(image) = model.textures.get(index) {
-                uploaded.entry((index, content)).or_insert_with(|| {
+                uploaded.entry((index, content, cutoff.map(f32::to_bits))).or_insert_with(|| {
                     let may_lose = !pixelated.contains(&index);
                     let kind = if content == Content::Color { Kind::Color } else { Kind::Data };
                     let gpu = (device, queue);
-                    let texture = self.upload_image(gpu, image, (kind, content), may_lose);
+                    let texture = self.upload_image(gpu, image, (kind, content, cutoff), may_lose);
                     texture.create_view(&Default::default())
                 });
             }
@@ -87,15 +88,16 @@ impl Materials {
         materials.map(|material| self.bind(device, material, &uploaded, &white)).collect()
     }
 
-    /// Uploads one image, which takes less memory when it `may_lose` a little of its colours.
+    /// Uploads one image, which takes less memory when it `may_lose` a little of its colours. With a
+    /// cutoff, it has holes where its opacity is less, and is not lost in them from far.
     pub(crate) fn upload_image(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         image: &Texture,
-        (kind, content): (Kind, Content),
+        (kind, content, cutoff): (Kind, Content, Option<f32>),
         may_lose: bool,
     ) -> wgpu::Texture {
-        let whole = self.mipmaps.upload(device, queue, image, kind);
+        let whole = self.mipmaps.upload(device, queue, image, (kind, cutoff));
         let squeezer = || self.squeezer.get_or_init(|| Squeezer::new(device));
         let squeezed =
             may_lose.then(|| squeezer().squeeze(device, queue, &whole, content)).flatten();
@@ -105,7 +107,7 @@ impl Materials {
     /// The image of what has none.
     pub(crate) fn white(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
         let white = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
-        self.mipmaps.upload(device, queue, &white, Kind::Data)
+        self.mipmaps.upload(device, queue, &white, (Kind::Data, None))
     }
 
     /// How a mesh without a material looks.
@@ -126,8 +128,9 @@ impl Materials {
             contents: &numbers_of(material),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let bound = material.textures().map(|(texture, content)| {
-            let view = texture.and_then(|it| uploaded.get(&(it.index, content)));
+        let bound = images_of(material).map(|(texture, content, cutoff)| {
+            let view =
+                texture.and_then(|it| uploaded.get(&(it.index, content, cutoff.map(f32::to_bits))));
             (
                 view.unwrap_or(white),
                 create_sampler(device, texture, texture.is_some_and(|it| it.is_pixelated)),
@@ -147,6 +150,16 @@ impl Materials {
             entries: &entries,
         })
     }
+}
+
+/// The textures of a material, what is in each, and the opacity below which the first has holes.
+fn images_of(material: &Material) -> [(Option<TextureUse>, Content, Option<f32>); 5] {
+    let [.., opacity] = material.base_color;
+    let mut cutoff = match material.alpha {
+        Alpha::Mask(cutoff) if opacity > 0.0 => Some(cutoff / opacity),
+        _ => None,
+    };
+    material.textures().map(|(texture, content)| (texture, content, cutoff.take()))
 }
 
 /// The numbers of the shader's `Material`.
