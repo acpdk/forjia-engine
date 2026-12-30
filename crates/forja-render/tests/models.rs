@@ -358,6 +358,52 @@ fn a_model_with_many_triangles_looks_the_same_however_large_it_is_seen() {
 }
 
 #[test]
+fn thin_leaves_are_as_bright_together_from_far() {
+    let material = || Material { double_sided: true, ..unlit([1.0; 4]) };
+    let mut whole = sheet(material(), Vec::new());
+    let corner = whole.meshes[0].vertices[0];
+    let leaves = (0..6_000_u32).flat_map(|leaf| {
+        // Numbers from 0 to 1 without order.
+        let chance = |salt: u32| {
+            let mixed = (leaf * 4 + salt + 1).wrapping_mul(2_654_435_769);
+            (mixed ^ (mixed >> 15)).wrapping_mul(2_246_822_519) as f32 / u32::MAX as f32
+        };
+        let turn = Quat::from_rotation_z(chance(0) * std::f32::consts::TAU);
+        let (place, half) =
+            (Vec3::new(chance(1) - 0.5, chance(2) - 0.5, 0.0), 0.002 + chance(3) * 0.001);
+        let shape = [Vec3::X * -half, Vec3::X * half, Vec3::Y * 0.05];
+        shape.map(|it| Vertex { position: place + turn * it, ..corner })
+    });
+    whole.meshes[0].vertices = leaves.collect();
+    whole.meshes[0].indices = (0..18_000).collect();
+    whole.bounds = [Vec3::new(-0.55, -0.55, 0.0), Vec3::new(0.55, 0.55, 0.0)];
+    // So few in each mesh that they stay as they are.
+    let mut apart = whole.clone();
+    apart.meshes = whole.meshes[0]
+        .vertices
+        .chunks(300)
+        .map(|vertices| Mesh {
+            vertices: vertices.to_vec(),
+            indices: (0..vertices.len() as u32).collect(),
+            material: material(),
+            shifts: Vec::new(),
+        })
+        .collect();
+    assert!(apart.patches().iter().all(|it| it.steps.is_empty()));
+    for size in [2.0, 1.0] {
+        let mut place = placed();
+        place.item.size = [size; 3];
+        let [whole, apart] = [&whole, &apart].map(|model| {
+            let image = draw(model, vec![place.clone()], Vec::new());
+            // About linear.
+            let light = image.rgba.chunks(4).map(|it| u64::from(it[0]) * u64::from(it[0]));
+            light.sum::<u64>() as f64
+        });
+        assert!((0.85..1.15).contains(&(whole / apart)), "{size}: {whole} {apart}");
+    }
+}
+
+#[test]
 fn a_picture_with_too_many_triangles_is_refused() {
     let mut model = sheet(unlit([1.0; 4]), Vec::new());
     model.meshes[0].indices = [0, 1, 2].repeat(1_000);

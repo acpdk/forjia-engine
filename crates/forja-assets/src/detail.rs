@@ -1,7 +1,8 @@
 //! Leaves a part of a mesh with fewer triangles.
 //!
 //! A corner is joined to one of its neighbours again and again, always where it is seen least, as
-//! Garland and Heckbert do. No corner is made nor moved, so the result uses the ones of the mesh.
+//! Garland and Heckbert do. That makes no corner and moves none, so the result uses the ones of the
+//! mesh. Only `widen.rs` makes others, for what is thin.
 // Each list has one entry for each corner, place or triangle, and the numbers that go around come
 // from them. Reading them one by one with `get` takes a third longer in a mesh of a million.
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
@@ -28,33 +29,42 @@ const COST_MARGIN: f32 = 1.5;
 /// A place in more triangles than these stays, because looking at what is around it takes their
 /// square.
 const MOST_AROUND: usize = 64;
+/// Losing a smaller share of the area is not worth more corners.
+const LEAST_LOST: f32 = 0.05;
 /// How much of the gap to another surface each of both may use.
 const SHARE_OF_GAP: f32 = 0.25;
 
 /// A mesh, or a part of it, while its corners are joined.
+#[derive(Default)]
 pub(crate) struct Work<'a> {
-    vertices: Cow<'a, [Vertex]>,
+    pub(crate) vertices: Cow<'a, [Vertex]>,
+    /// The corner of the mesh that each one is, or is a copy of.
+    pub(crate) made_from: Vec<u32>,
     /// Several corners may be in one place, with other normals or another part of the texture.
     pub(crate) place_of: Vec<u32>,
     pub(crate) points: Vec<Vec3>,
     /// Places that stay.
-    fixed: Vec<bool>,
+    pub(crate) fixed: Vec<bool>,
     /// How far the surface may go around each place without crossing another one.
-    room: Vec<f32>,
+    pub(crate) room: Vec<f32>,
     /// The surfaces that each place stands for.
-    planes: Vec<Planes>,
+    pub(crate) planes: Vec<Planes>,
     /// How far the texture and the light around each place already are from theirs.
-    moved: Vec<f32>,
-    triangles: Vec<[u32; 3]>,
-    mistake: f32,
+    pub(crate) moved: Vec<f32>,
+    pub(crate) triangles: Vec<[u32; 3]>,
+    pub(crate) mistake: f32,
+    /// Whether its loose pieces become wider to cover what those that go did.
+    pub(crate) is_thin: bool,
 }
 
 /// A part of a mesh with about half of its triangles.
 pub(crate) struct Halved {
-    pub(crate) triangles: Vec<[u32; 3]>,
+    triangles: Vec<[u32; 3]>,
     /// How far from its place its surface or its texture may be.
     pub(crate) mistake: f32,
     kept: Vec<Kept>,
+    /// More triangles, with corners of their own.
+    wide: Option<Work<'static>>,
 }
 
 /// What a place got from those that were joined to it.
@@ -117,7 +127,7 @@ impl Around {
 impl<'a> Work<'a> {
     /// `gaps` says how far another surface is from each corner, and `shared` are the places that
     /// other meshes have too.
-    pub(crate) fn new(mesh: &'a Mesh, gaps: &[f32], shared: &[Bits]) -> Self {
+    pub(crate) fn new(mesh: &'a Mesh, gaps: &[f32], shared: &[Bits], is_thin: bool) -> Self {
         let vertices = &mesh.vertices[..];
         let mut order: Vec<(Bits, u32)> =
             vertices.iter().map(|it| bits(it.position)).zip(0..).collect();
@@ -141,6 +151,8 @@ impl<'a> Work<'a> {
             vertices: Cow::Borrowed(vertices),
             planes: vec![Planes::default(); points.len()],
             moved: vec![0.0; points.len()],
+            made_from: (0..vertices.len() as u32).collect(),
+            is_thin,
             place_of,
             points,
             fixed,
@@ -179,6 +191,7 @@ impl<'a> Work<'a> {
         let of = |place: &u32| *place as usize;
         let mut part = Work {
             vertices: corners.iter().map(|it| self.vertices[*it as usize]).collect(),
+            made_from: corners.iter().map(|it| self.made_from[*it as usize]).collect(),
             place_of: places.iter().map(|it| local(&of_mesh, *it)).collect(),
             points: of_mesh.iter().map(|it| self.points[of(it)]).collect(),
             fixed: of_mesh.iter().map(|it| self.fixed[of(it)] || on_line[of(it)]).collect(),
@@ -187,14 +200,18 @@ impl<'a> Work<'a> {
             moved: of_mesh.iter().map(|it| self.moved[of(it)]).collect(),
             triangles: triangles.iter().map(|it| it.map(|it| local(&corners, it))).collect(),
             mistake: 0.0,
+            is_thin: self.is_thin,
         };
         // Two parts may add to one place, so what each one adds is apart.
         let mut added = vec![Planes::default(); of_mesh.len()];
         let goal = whole / 2;
+        let area = if part.is_thin { part.area() } else { 0.0 };
         while part.triangles.len() > goal && part.round(goal, largest, &mut added) {}
         if part.triangles.len() as f32 > whole as f32 * WORTH_KEEPING {
             return None;
         }
+        let lost = if part.is_thin { area - part.area() } else { 0.0 };
+        let wide = if lost > area * LEAST_LOST { part.widen(lost) } else { None };
         let kept = (0..).zip(&added).filter(|(_, planes)| planes.weight > 0.0);
         let kept = kept.map(|(index, planes): (usize, _)| Kept {
             place: of_mesh[index],
@@ -203,20 +220,24 @@ impl<'a> Work<'a> {
             moved: part.moved[index],
         });
         Some(Halved {
+            wide,
             kept: kept.collect(),
             mistake: part.mistake,
             triangles: part.triangles.iter().map(|it| it.map(|it| corners[it as usize])).collect(),
         })
     }
 
-    /// Goes on from what was done to a part.
-    pub(crate) fn keep(&mut self, halved: &Halved) {
+    /// Goes on from what was done to a part, and returns its triangles.
+    pub(crate) fn keep(&mut self, halved: Halved) -> Vec<[u32; 3]> {
         for kept in &halved.kept {
             let place = kept.place as usize;
             self.room[place] = self.room[place].min(kept.room);
             self.moved[place] = self.moved[place].max(kept.moved);
             self.planes[place].join(&kept.planes);
         }
+        let mut triangles = halved.triangles;
+        triangles.extend(halved.wide.iter().flat_map(|wide| self.add(wide)));
+        triangles
     }
 
     /// Leaves out the triangles with two corners in one place.
@@ -228,7 +249,7 @@ impl<'a> Work<'a> {
         });
     }
 
-    fn add_planes(&mut self) {
+    pub(crate) fn add_planes(&mut self) {
         for triangle in &self.triangles {
             let places = triangle.map(|corner| self.place_of[corner as usize] as usize);
             let [a, b, c] = places.map(|place| self.points[place]);
@@ -494,7 +515,7 @@ fn other_bones(a: &Vertex, b: &Vertex) -> f32 {
 
 /// The sum of the squares of the distances to many planes, each with its weight.
 #[derive(Clone, Copy, Default)]
-struct Planes {
+pub(crate) struct Planes {
     /// The products of their normals: xx, yy, zz, xy, xz and yz.
     square: [f32; 6],
     /// Their normals, by how far they are from `origin`.

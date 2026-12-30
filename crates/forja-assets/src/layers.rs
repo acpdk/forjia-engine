@@ -303,7 +303,7 @@ impl Pieces {
 }
 
 /// The first place of a piece, and makes the way to it shorter.
-fn first_of(of: &mut [u32], mut place: u32) -> u32 {
+pub(crate) fn first_of(of: &mut [u32], mut place: u32) -> u32 {
     while of[place as usize] != place {
         of[place as usize] = of[of[place as usize] as usize];
         place = of[place as usize];

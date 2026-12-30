@@ -304,3 +304,54 @@ fn a_part_is_never_drawn_twice_whatever_is_good_enough() {
         assert!(is_closed(&mesh, &copy) && (0.8..1.2).contains(&share), "{salt} {share}");
     }
 }
+
+/// Blades of grass of 7 corners, each with its own size and turn, over a square of 1 metre.
+fn meadow(count: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    for blade in 0..count {
+        // Numbers from 0 to 1 without order.
+        let chance = |salt: u32| {
+            let mixed = (blade * 7 + salt + 1).wrapping_mul(2_654_435_769);
+            (mixed ^ (mixed >> 15)).wrapping_mul(2_246_822_519) as f32 / u32::MAX as f32
+        };
+        let turn = Quat::from_rotation_z(chance(0) * std::f32::consts::TAU);
+        let (tall, half) = (0.05 + chance(1) * 0.05, 0.001 + chance(2) * 0.001);
+        let root = Vec3::new(chance(3), chance(4), 0.0);
+        let first = mesh.vertices.len() as u32;
+        for (side, up) in
+            [(-1.0, 0.0), (1.0, 0.0), (-0.8, 0.4), (0.8, 0.4), (-0.5, 0.7), (0.5, 0.7), (0.0, 1.0)]
+        {
+            let place = Vec3::new(side * half, up * up * tall * 0.4, up * tall);
+            mesh.vertices.push(corner(root + turn * place, turn * Vec3::Y, [side, up]));
+        }
+        let corners = [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4, 4, 5, 6];
+        mesh.indices.extend(corners.map(|it| first + it));
+    }
+    mesh.material.double_sided = true;
+    mesh
+}
+
+#[test]
+fn a_meadow_covers_the_same_from_far() {
+    let mesh = meadow(8_000);
+    let patches = model(vec![mesh.clone()]).patches().remove(0);
+    let all = Mesh { vertices: [&mesh.vertices[..], &patches.added].concat(), ..mesh.clone() };
+    let area = |copy: &Drawn| triangles(&all, copy).map(|it| across(it).length()).sum::<f32>();
+    let whole = area(&Drawn { indices: mesh.indices.clone(), mistake: 0.0 });
+    let copies = copies(&patches);
+    for copy in &copies {
+        let share = area(copy) / whole;
+        assert!((0.8..1.05).contains(&share), "{} {share}", copy.indices.len() / 3);
+    }
+    assert!(copies.last().unwrap().indices.len() < mesh.indices.len() / 100);
+}
+
+#[test]
+fn only_what_is_thin_and_loses_area_gets_more_corners() {
+    let closed = Mesh { material: Material::default(), ..meadow(1_000) };
+    let mut one_sheet = flat(0.0);
+    one_sheet.material.double_sided = true;
+    for mesh in [closed, one_sheet, ball(160)] {
+        assert!(model(vec![mesh]).patches()[0].added.is_empty());
+    }
+}

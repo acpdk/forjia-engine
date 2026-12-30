@@ -144,7 +144,8 @@ mod tests {
             patch([0, 3, 2], Some(0), None),
         ];
         let steps = vec![Step { middle: Vec3::ZERO, radius: 0.5, mistake: 0.01 }];
-        let (detail, bytes) = Detail::new(&mesh, Patches { patches, steps }, None);
+        let (detail, bytes) =
+            Detail::new(&mesh, Patches { patches, steps, ..Patches::default() }, None);
         assert_eq!(bytes.len(), 9 * 4);
 
         // 100 pixels for each metre that is one metre away, so 1 cm is half a pixel 2 metres away.

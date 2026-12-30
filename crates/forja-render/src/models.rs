@@ -323,7 +323,7 @@ impl Models {
             let material = self.plain.get_or_init(|| self.materials.plain(device, queue));
             let indices = mesh.indices.clone();
             let whole = Patch { indices, made_by: None, replaced_by: None };
-            let patches = Patches { patches: vec![whole], steps: Vec::new() };
+            let patches = Patches { patches: vec![whole], ..Patches::default() };
             let gpu = (device, queue, &self.shifts_layout);
             // Each piece has a bone, but only whoever draws them knows how many there are.
             let part = Part::new(gpu, (mesh, patches), material.clone(), (Some(0), &[]));
@@ -742,15 +742,20 @@ impl Part {
         (bones, at_rest): (Option<usize>, &[f32]),
     ) -> Self {
         // Its parts are looked for where its shapes at rest have them.
-        let shaped = (!mesh.shifts.is_empty())
-            .then(|| Mesh { vertices: mesh.shaped(at_rest), ..Mesh::default() });
+        let added = &patches.added[..];
+        let corners = mesh.vertices.iter().chain(added);
+        let shaped = if !mesh.shifts.is_empty() {
+            Some(mesh.shaped(at_rest))
+        } else {
+            (!added.is_empty()).then(|| corners.clone().copied().collect())
+        };
+        let shaped = shaped.map(|vertices| Mesh { vertices, ..Mesh::default() });
         let is_see_through = mesh.material.alpha == Alpha::Blend;
         let is_still = bones.is_none() && mesh.shifts.is_empty();
         let mut clusters = (is_still && !is_see_through).then(Clusters::default);
         let of_parts = shaped.as_ref().unwrap_or(mesh);
-        let (detail, indices) = Detail::new(of_parts, patches, clusters.as_mut());
         let mut vertices = Vec::new();
-        for vertex in &mesh.vertices {
+        for vertex in corners.clone() {
             let numbers = vertex.position.to_array().into_iter().chain(vertex.normal.to_array());
             vertices.extend(numbers.chain(vertex.uv).flat_map(f32::to_le_bytes));
             vertices.extend(vertex.color.iter().flat_map(|channel| channel.to_le_bytes()));
@@ -766,8 +771,9 @@ impl Part {
             queue.write_buffer(&buffer, 0, contents);
             buffer
         };
-        let holds = mesh.vertices.iter().flat_map(|it| it.bones.into_iter().chain(it.weights));
+        let holds = corners.flat_map(|it| it.bones.into_iter().chain(it.weights));
         let holds = bones.map(|_| holds.flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+        let (detail, indices) = Detail::new(of_parts, patches, clusters.as_mut());
         let look = Look {
             is_see_through,
             is_double_sided: mesh.material.double_sided,
