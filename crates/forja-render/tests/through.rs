@@ -1,0 +1,137 @@
+//! Materials that see what is behind. Needs a graphics driver, such as Mesa's software one.
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::disallowed_methods,
+    clippy::indexing_slicing,
+    clippy::unwrap_used
+)]
+
+use std::collections::BTreeMap;
+
+use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedCoat, Renderer};
+use forja_schema::{Camera, Coat, Look, MaterialCorners, Projection, Shape, Sun};
+use glam::Vec3;
+
+const SIDE: u32 = 60;
+/// Half of the light of what is right behind it.
+const DARK: &str = "var out = plain;
+    out.is_unlit = true;
+    out.color = behind_at(picture_at(at.world)).color * 0.5;
+    return out;";
+
+fn item(position: [f32; 3], size: [f32; 3], color: [f32; 3]) -> Item {
+    let rotation = [0.0, 0.0, 0.0, 1.0];
+    Item { id: 1, shape: Shape::Box, position, rotation, size, color }
+}
+
+fn pane(position: [f32; 3], size: [f32; 3]) -> PlacedCoat {
+    let coat = Coat { name: "own".to_string(), numbers: BTreeMap::new() };
+    PlacedCoat { coat, item: item(position, size, [1.0; 3]) }
+}
+
+/// Two metres of the scene, seen from the front, with a white wall far behind.
+fn frame(coats: Vec<PlacedCoat>) -> Frame {
+    let projection = Projection::Orthographic { height: 2.0 };
+    let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+    let sun = Sun { color: [0.0; 3], ambient: [1.0; 3], ..Sun::default() };
+    let items = vec![item([0.0, 0.0, -3.0], [2.0, 2.0, 0.1], [0.8; 3])];
+    Frame { sun, coats, items, ..Frame::new(camera, [0.0; 3]) }
+}
+
+fn material(body: &str) -> MaterialArt {
+    let source = format!("fn surface(at: At, plain: Surface) -> Surface {{\n    {body}\n}}\n");
+    let (numbers, images) = (BTreeMap::new(), BTreeMap::new());
+    MaterialArt { source, numbers, images, corners: None, sees_behind: true }
+}
+
+fn draw(material: MaterialArt, frame: &Frame) -> Image {
+    material.check().unwrap();
+    let art = Art {
+        materials: [("own".to_string(), material)].into(),
+        looks: frame.look.iter().cloned().collect(),
+        ..Art::default()
+    };
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    // The second picture has one before.
+    renderer.render(frame, SIDE, SIDE).unwrap();
+    renderer.render(frame, SIDE, SIDE).unwrap()
+}
+
+/// Linear light of a pixel.
+fn light(image: &Image, [x, y]: [u32; 2]) -> Vec3 {
+    let start = ((y * SIDE + x) * 4) as usize;
+    let parts: [u8; 3] = image.rgba[start..start + 3].try_into().unwrap();
+    Vec3::from(parts.map(|it| (f32::from(it) / 255.0).powf(2.2)))
+}
+
+fn is_near(found: f32, right: f32) -> bool {
+    (found - right).abs() < 0.03
+}
+
+#[test]
+fn a_pane_shows_what_is_behind_it_and_another_pane_too() {
+    // The nearest goes first in the list, to see that its place there says nothing.
+    let near = pane([0.0, 0.0, 1.0], [0.5, 2.0, 0.1]);
+    let far = pane([0.0, 0.0, 0.0], [1.0, 2.0, 0.1]);
+    let image = draw(material(DARK), &frame(vec![near, far]));
+    let [wall, one, two] = [[5, 30], [18, 30], [30, 30]].map(|at| light(&image, at).x);
+    assert!(is_near(one, wall / 2.0) && is_near(two, wall / 4.0), "{wall} {one} {two}");
+}
+
+#[test]
+fn a_pane_hides_nothing_in_front_of_it() {
+    let mut scene = frame(vec![pane([0.0; 3], [1.0, 2.0, 0.1])]);
+    scene.items.push(item([0.0, 0.0, 1.0], [0.4, 0.4, 0.1], [0.8, 0.0, 0.0]));
+    let image = draw(material(DARK), &scene);
+    let front = light(&image, [30, 30]);
+    assert!(front.x > 0.7 && front.y < 0.01, "{front}");
+}
+
+#[test]
+fn a_material_knows_how_far_what_is_behind_is() {
+    let body = "var out = plain;
+    out.is_unlit = true;
+    let far = distance(behind_at(picture_at(at.world)).place, at.world);
+    out.color = vec3f(far / 10);
+    return out;";
+    let image = draw(material(body), &frame(vec![pane([0.0; 3], [1.0, 2.0, 0.2])]));
+    // From the front of the pane, at 0.1, to that of the wall, at -2.95.
+    let far = light(&image, [30, 30]).x;
+    assert!(is_near(far, 0.305), "{far}");
+}
+
+#[test]
+fn a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on() {
+    let body = "var out = plain;
+    out.color = vec3f(1);
+    out.metallic = 1;
+    out.roughness = 0.05;
+    return out;";
+    // A floor in front of a red wall, seen from above.
+    let floor = pane([0.0, -0.5, 0.0], [2.0, 0.1, 4.0]);
+    let mut scene = frame(vec![floor]);
+    scene.items = vec![item([0.0, 0.5, -2.0], [2.0, 2.0, 0.1], [0.9, 0.0, 0.0])];
+    scene.camera.position = [0.0, 1.5, 4.0];
+    scene.camera.projection = Projection::Perspective { fov_degrees: 40.0 };
+    let red = light(&draw(material(body), &scene), [30, 34]);
+    assert!(red.x > 0.4 && red.y < 0.1, "{red}");
+
+    let look = Look {
+        steady: true,
+        mirrors: true,
+        contact_shade: true,
+        bounced_light: true,
+        many_lamps: true,
+        drawn: true,
+        ..serde_json::from_str("{}").unwrap()
+    };
+    scene.look = Some(look);
+    let corners = Some(MaterialCorners { cells: 8, reach: 0.1 });
+    let mut bent = MaterialArt { corners, ..material(body) };
+    bent.source.push_str("fn corner(at: At) -> vec3f { return at.own + vec3f(0, 0.1, 0); }\n");
+    bent.source
+        .push_str("fn light(at: At, facing: f32, clear: f32) -> vec3f { return vec3f(clear); }\n");
+    let red = light(&draw(bent, &scene), [30, 34]);
+    assert!(red.x > red.y, "{red}");
+}

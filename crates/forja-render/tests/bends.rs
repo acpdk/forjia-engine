@@ -20,7 +20,13 @@ fn art(corner: &str, surface: &str, reach: f32) -> Art {
         fn surface(at: At, plain: Surface) -> Surface {{ {surface} }}"
     );
     let corners = Some(MaterialCorners { cells: 16, reach });
-    let own = MaterialArt { source, numbers: BTreeMap::new(), images: BTreeMap::new(), corners };
+    let own = MaterialArt {
+        source,
+        numbers: BTreeMap::new(),
+        images: BTreeMap::new(),
+        corners,
+        sees_behind: false,
+    };
     own.check().unwrap();
     Art {
         models: [("ball".to_string(), ball(24))].into(),

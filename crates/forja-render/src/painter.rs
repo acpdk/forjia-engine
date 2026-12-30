@@ -140,6 +140,8 @@ struct Maps<'a> {
 struct Things<'a> {
     items: items::Prepared,
     coats: coats::Prepared<'a>,
+    /// Those that are drawn over the others.
+    behind: Vec<coats::Behind<'a>>,
     models: models::Prepared<'a>,
     cloths: cloths::Prepared,
     hairs: hairs::Prepared,
@@ -509,6 +511,7 @@ impl Painter {
         let mut things = Things {
             items: Items::prepare(&self.device, &shapes, past),
             coats: self.coats.prepare(&self.device, frame, past),
+            behind: self.coats.prepare_behind(&self.device, frame, &Sight::new(matrix, height)),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
             cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
                 self.models.carry(frame, cloth.on.as_ref())
@@ -639,7 +642,7 @@ impl Painter {
             return None;
         }
         let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
-        let coats = frame.coats.iter().map(|it| it.item);
+        let coats = self.coats.solid(frame).map(|it| it.item);
         let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
         let shapes = shapes.map(|item| Thing::of_shape(&item));
         let things = shapes.chain(self.models.things(frame)).collect();
@@ -724,6 +727,7 @@ impl Painter {
         let goes_on = is_drawn
             || has_mirrors
             || has_water
+            || !things.behind.is_empty()
             || !things.particles.is_empty()
             || !things.smoke.is_empty();
         let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
@@ -757,6 +761,12 @@ impl Painter {
                 let view = (&views.picture, views.matrix, camera);
                 depth = water.draw(&self.device, encoder, view, frame, (light, &depth));
                 self.end_stage(encoder, "water");
+            }
+            if !things.behind.is_empty() {
+                let view = (&views.picture, views.matrix, stage);
+                let to = (light, &depth);
+                depth = self.coats.through().draw(&self.device, encoder, view, &things.behind, to);
+                self.end_stage(encoder, "things that see behind them");
             }
             // Letters and smoke are not crossed by the lines, so they go after them.
             if is_drawn {

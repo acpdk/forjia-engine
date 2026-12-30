@@ -215,6 +215,10 @@ struct Textures<'a> {
 }
 
 impl Stage {
+    /// How a surface takes light, and what it reflects of the picture.
+    pub(crate) const SHARE: &str = include_str!("share.wgsl");
+    pub(crate) const ALONE: &str = include_str!("alone.wgsl");
+
     pub(crate) const ALL: [Self; 8] = [
         Self::Picture,
         Self::Around,
@@ -228,13 +232,14 @@ impl Stage {
 
     /// Joins a shader with what all of them share.
     pub(crate) fn source(source: &str) -> String {
-        Self::source_with(include_str!("share.wgsl"), source)
+        Self::source_with(Self::SHARE, Self::ALONE, source)
     }
 
-    /// The same with another file in place of `share.wgsl`.
-    pub(crate) fn source_with(share: &str, source: &str) -> String {
-        let light = include_str!("light.wgsl");
-        [light, include_str!("around.wgsl"), include_str!("many.wgsl"), share, source].concat()
+    /// The same with others in place of [`Self::SHARE`] and [`Self::ALONE`].
+    pub(crate) fn source_with(share: &str, alone: &str, source: &str) -> String {
+        let shared =
+            [include_str!("light.wgsl"), include_str!("around.wgsl"), include_str!("many.wgsl")];
+        [&shared.concat(), share, alone, source].concat()
     }
 
     /// Prepares a shader with what all of them share.

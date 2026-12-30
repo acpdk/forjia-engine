@@ -142,6 +142,14 @@ impl Prepared {
         self.things.count() == 0 || (stage == Stage::Moved && self.moves.is_none())
     }
 
+    /// The same for the picture, whatever is in sight, when there is one alone.
+    pub(crate) fn draw_all(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_vertex_buffer(0, self.places.slice(..));
+        let own = self.vertices.as_ref().and_then(|it| it.first().copied());
+        let usual = if self.boxes > 0 { VERTICES_PER_BOX } else { VERTICES_PER_ROUND_ITEM };
+        pass.draw(0..own.unwrap_or(usual), 0..1);
+    }
+
     /// Everything but the corners is already there.
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, stage: Stage, sight: &Sight) {
         let moves = self.moves.as_ref().filter(|_| stage == Stage::Moved);
