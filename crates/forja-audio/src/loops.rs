@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::bank::{LoopCue, LoopLayer};
 use crate::head::Head;
 use crate::loop_voice::{LoopParams, LoopVoice, SincTable};
-use crate::place::{Placement, place};
+use crate::path_filter::{PathLoss, PathModel};
+use crate::place::{Placement, SoundSource};
 use crate::voice::{Bus, Ready, samples_in};
 
 /// Most recordings of loops heard at the same time; above it the loudest are.
@@ -41,6 +42,7 @@ pub(crate) struct Loops {
     playing: BTreeMap<Voice, Playing>,
     started: u64,
     pub group: Bus,
+    path_model: PathModel,
     between: Arc<SincTable>,
     heard: BTreeMap<String, u64>,
     most_wanted: usize,
@@ -61,20 +63,20 @@ pub(crate) struct PlacedLoop<'a> {
     entity: &'a str,
     strength: f32,
     value: f32,
-    position: Option<[f32; 3]>,
+    source: Option<SoundSource>,
 }
 
 impl<'a> PlacedLoop<'a> {
     pub(crate) fn all(
         loops: &'a [SoundLoop],
-        position_of: impl Fn(&str) -> Option<[f32; 3]>,
+        source_of: impl Fn(&str) -> Option<SoundSource>,
     ) -> Vec<Self> {
         let placed = loops.iter().map(|each| Self {
             sound: each.sound,
             entity: &each.entity,
             strength: each.strength,
             value: each.value,
-            position: position_of(&each.entity),
+            source: source_of(&each.entity),
         });
         placed.collect()
     }
@@ -93,6 +95,7 @@ struct Heard {
     volume_db: f32,
     pan: f32,
     speed: f32,
+    way: PathLoss,
 }
 
 impl Heard {
@@ -102,6 +105,7 @@ impl Heard {
             strength: Decibels(self.volume_db).as_amplitude(),
             pan: if for_headphones { 0.0 } else { self.pan },
             speed: self.speed,
+            way: self.way,
             change: samples_in(seconds),
             is_last: false,
         }
@@ -113,6 +117,7 @@ impl Loops {
         cues: BTreeMap<String, LoopCue>,
         parent: &mut TrackHandle,
         group: Bus,
+        path_model: PathModel,
     ) -> Self {
         let track = parent.add_sub_track(TrackBuilder::new().sound_capacity(KIRA_CAPACITY));
         let Ok(track) = track else { unreachable!("the parent has room for this track") };
@@ -124,6 +129,7 @@ impl Loops {
             playing: BTreeMap::new(),
             started: 0,
             group,
+            path_model,
             between: Arc::new(between),
             heard,
             most_wanted: 0,
@@ -181,9 +187,8 @@ impl Loops {
                 continue;
             }
             let Some(cue) = self.cues.get(each.sound) else { continue };
-            let centre = Placement { volume_db: 0.0, pan: 0.0 };
-            let Placement { volume_db, pan } =
-                each.position.map_or(centre, |at| place(camera, at, cue.fade));
+            let Placement { volume_db, pan, way } =
+                Placement::of(each.source, camera, cue.fade, self.path_model);
             let volume_db = cue.volume_db + volume_db + decibels(each.strength).min(0.0);
             for (layer, gain, speed) in blend(&cue.layers, each.value) {
                 let volume_db = volume_db + decibels(gain);
@@ -191,7 +196,7 @@ impl Loops {
                 if volume_db > SILENCE_DB {
                     let (sound, entity) = (each.sound.to_string(), each.entity.to_string());
                     let voice = Voice { sound, entity, layer };
-                    wanted.insert(voice, Heard { volume_db, pan, speed });
+                    wanted.insert(voice, Heard { volume_db, pan, speed, way });
                 }
             }
         }
