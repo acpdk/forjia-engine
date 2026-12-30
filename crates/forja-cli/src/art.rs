@@ -135,7 +135,8 @@ fn load_materials(
         }
         let (numbers, corners) = (material.numbers.clone(), material.corners);
         let (sees_behind, reads_grid) = (material.sees_behind, material.reads_grid);
-        let art = MaterialArt { source, numbers, images, corners, sees_behind, reads_grid };
+        let fills = material.fills;
+        let art = MaterialArt { source, numbers, images, corners, sees_behind, reads_grid, fills };
         // A browser has no reader of its own, and says the mistake when it draws.
         #[cfg(not(target_arch = "wasm32"))]
         if let Err(mistake) = art.check() {

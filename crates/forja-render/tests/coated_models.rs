@@ -56,6 +56,7 @@ fn art(body: &str) -> Art {
                 corners: None,
                 sees_behind: false,
                 reads_grid: false,
+                fills: false,
             },
         )]
         .into(),

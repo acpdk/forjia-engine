@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::scene::check_name;
-use crate::{Diagnostic, Scene, unique_names};
+use crate::{Diagnostic, Scene, Shape, unique_names};
 
 /// Most materials of one scene: each one is a program that the graphics card prepares.
 pub(crate) const MAX_MATERIALS: usize = 64;
@@ -66,6 +66,11 @@ pub struct Material {
     /// `grid_at(place)`, such as how thick smoke is there. Only shapes can have it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reads_grid: bool,
+    /// Whether it fills the box of a thing, as smoke, a cloud or a flame do, with
+    /// `fn inside(at: At, plain: Inside) -> Inside` in place of `surface`. Only boxes can have it, they
+    /// leave no shadow, and it costs more the more of the picture they take.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fills: bool,
 }
 
 /// How a material moves the corners of things.
@@ -203,6 +208,14 @@ impl Material {
                 "Use 32 cells, and the metres that `corner` moves the furthest corner.",
             ));
         }
+        if self.fills && (self.sees_behind || self.corners.is_some()) {
+            found.push(Diagnostic::new(
+                "fill_with_a_surface",
+                at,
+                "one that `fills` has no surface to bend with `corners` or to see through with `sees_behind`",
+                "Remove them, or make another material for the surface.",
+            ));
+        }
         if self.numbers.len() > MAX_NUMBERS {
             found.push(Diagnostic::new(
                 "too_many_material_numbers",
@@ -279,6 +292,14 @@ impl Scene {
                     &at,
                     "only a `shape` can have a material with `sees_behind`",
                     "Give the material to a `shape` in the place of the glass or the water.",
+                ));
+            }
+            if material.fills && (entity.model.is_some() || entity.shape != Shape::Box) {
+                found.push(Diagnostic::new(
+                    "fill_without_box",
+                    &at,
+                    "only a box can have a material with `fills`",
+                    "Give the material to a `shape` that is a box, as large as what fills it.",
                 ));
             }
             if material.reads_grid && entity.model.is_some() {

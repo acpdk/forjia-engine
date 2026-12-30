@@ -27,6 +27,8 @@ pub struct Frame {
     pub items: Vec<Item>,
     /// Everything to draw as a shape with a material of the game.
     pub coats: Vec<PlacedCoat>,
+    /// Those whose material fills them. The renderer looks for them in `coats` and brings them here.
+    pub fills: Vec<PlacedCoat>,
     /// Everything to draw as a model.
     pub models: Vec<PlacedModel>,
     /// Everything to draw as a piece of something that broke.
@@ -343,6 +345,7 @@ impl Frame {
             look: None,
             items: Vec::new(),
             coats: Vec::new(),
+            fills: Vec::new(),
             models: Vec::new(),
             pieces: Vec::new(),
             sprites: Vec::new(),

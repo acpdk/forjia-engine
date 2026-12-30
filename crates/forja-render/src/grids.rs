@@ -2,6 +2,7 @@ use half::f16;
 use wgpu::util::DeviceExt;
 
 use crate::PlacedGrid;
+use crate::coats::STAGES;
 
 /// Where `grid.wgsl` finds the cells, after the images.
 pub(crate) const BINDING: u32 = 5;
@@ -10,7 +11,7 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) fn layout() -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding: BINDING,
-        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        visibility: STAGES,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D3,

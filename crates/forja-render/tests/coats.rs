@@ -26,6 +26,7 @@ fn material(body: &str) -> MaterialArt {
         corners: None,
         sees_behind: false,
         reads_grid: false,
+        fills: false,
     }
 }
 
@@ -243,6 +244,7 @@ fn says_the_line_of_each_mistake() {
             corners: None,
             sees_behind: false,
             reads_grid: false,
+            fills: false,
         }
         .check()
         .unwrap_err()
