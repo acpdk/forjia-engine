@@ -41,6 +41,7 @@ fn join(@builtin(position) clip: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(clip.xy);
     let size = vec2i(textureDimensions(depths));
     let small = vec2i(textureDimensions(light));
+    if size.x == small.x { return vec4f(textureLoad(light, pixel, 0).rgb * share_at(pixel), 1); }
     let own = metres(textureLoad(depths, pixel, 0));
     let normal = textureLoad(normals, pixel, 0).xyz;
     // How much the distance changes from a pixel to the next on the same surface.

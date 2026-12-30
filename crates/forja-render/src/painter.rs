@@ -477,7 +477,7 @@ impl Painter {
         let frame = &*self.coats.apart(frame);
         let is_sparse = crate::sparse::is_on();
         let resolution = self.resolution(frame).map_or(1.0, |it| it.min(self.most_resolution));
-        let resolution = if is_sparse { 0.5 } else { resolution };
+        let resolution = if is_sparse { crate::sparse::share() } else { resolution };
         let (width, height) = (
             finish::share_of(picture.width(), resolution),
             finish::share_of(picture.height(), resolution),
@@ -610,6 +610,33 @@ impl Painter {
         let mut joined = None;
         let mut half_depth = None;
         let last = past.map_or(matrix, |past| past.matrix);
+        // EXPERIMENT: first the surfaces, to know which light of the last picture may be used again.
+        let whole = is_sparse.then(|| {
+            let eye = Eye {
+                camera: &camera,
+                size: full,
+                has_grid: false,
+                resolution: 1.0,
+                shift: [0.0; 2],
+                last,
+                many: None,
+                flat: &flat,
+            };
+            self.draw_surfaces(encoder, frame, &things, eye)
+        });
+        if is_alone {
+            crate::sparse::forget();
+        }
+        let picked = whole.as_ref().zip(crate::sparse::budget()).map(|((depth, _), numbers)| {
+            let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+            let primed = self.create_texture(DEPTH, usage, &[], width, height);
+            let primed = primed.create_view(&Default::default());
+            let seen = (depth, matrix, size);
+            let picked = crate::sparse::pick(&self.device, encoder, seen, &primed, numbers);
+            self.end_stage(encoder, "pick");
+            crate::sparse::PRIMED.set(Some(primed));
+            picked
+        });
         for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let resolution = if is_sparse { 1.0 } else { resolution };
@@ -641,18 +668,9 @@ impl Painter {
                 crate::sparse::draw_warp(&self.device, encoder, (&light, depth, size), eyes);
             self.end_stage(encoder, "warp");
         }
-        let size = if let Some(depth) = half_depth.filter(|_| is_sparse) {
-            let eye = Eye {
-                camera: &camera,
-                size: full,
-                has_grid: false,
-                resolution: 1.0,
-                shift: [0.0; 2],
-                last,
-                many: None,
-                flat: &flat,
-            };
-            light = self.draw_whole(encoder, frame, &things, eye, (&light, &depth, size));
+        let size = if let Some((depth, whole)) = half_depth.zip(whole) {
+            let picked = picked.as_ref().map(|it| (it, matrix));
+            light = self.join_light(encoder, &whole, (&light, &depth, size), full, picked);
             full
         } else {
             size
@@ -707,14 +725,13 @@ impl Painter {
     }
 
     /// EXPERIMENT: the surfaces with every pixel, and on them the light of a smaller picture.
-    fn draw_whole(
+    fn draw_surfaces(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
         things: &Things<'_>,
         eye: Eye<'_>,
-        (light, half_depth, half): (&wgpu::TextureView, &wgpu::TextureView, (u32, u32)),
-    ) -> wgpu::TextureView {
+    ) -> (wgpu::TextureView, Surfaces) {
         let size = eye.size;
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
         let depth = self.create_texture(DEPTH, usage, &[], size.0, size.1);
@@ -752,14 +769,25 @@ impl Painter {
         self.models.draw(&mut pass, Stage::Shiny, &things.models, &sight, false);
         drop(pass);
         self.end_stage(encoder, "surfaces");
+        (depth, surfaces)
+    }
+
+    fn join_light(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        (depth, surfaces): &(wgpu::TextureView, Surfaces),
+        (light, half_depth, half): (&wgpu::TextureView, &wgpu::TextureView, (u32, u32)),
+        size: (u32, u32),
+        picked: Option<(&crate::sparse::Picked, Mat4)>,
+    ) -> wgpu::TextureView {
         let target = create_step(&self.device, LIGHT, size);
         static SPARSE: std::sync::OnceLock<crate::sparse::Sparse> = std::sync::OnceLock::new();
         SPARSE.get_or_init(|| crate::sparse::Sparse::new(&self.device)).draw(
             &self.device,
             encoder,
             (light, half_depth, half),
-            (&depth, &surfaces),
-            &target,
+            (depth, surfaces),
+            (&target, picked),
         );
         self.end_stage(encoder, "light on surfaces");
         target
@@ -819,7 +847,8 @@ impl Painter {
         if !things.smoke.is_empty() || !things.fills.is_empty() {
             self.end_stage(encoder, "smoke");
         }
-        let mut depth = depth.create_view(&Default::default());
+        let primed = crate::sparse::PRIMED.with_borrow(Clone::clone);
+        let mut depth = primed.unwrap_or_else(|| depth.create_view(&Default::default()));
         let look = frame.look.as_ref();
         let is_drawn = look.is_some_and(|look| look.drawn);
         let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
@@ -1078,6 +1107,8 @@ impl Painter {
             })
         };
         let chosen = self.choose(encoder, things, eye);
+        let is_primed = !share.is_some() && crate::sparse::PRIMED.take().is_some();
+        let clear = if is_primed { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(1.0) };
         let behind = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
         let mut targets = vec![target(light, if is_begun { wgpu::LoadOp::Load } else { behind })];
         targets.extend(share.map(|share| target(share, wgpu::LoadOp::Clear(wgpu::Color::BLACK))));
@@ -1093,7 +1124,7 @@ impl Painter {
                 color_attachments: &targets,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }),
+                    depth_ops: Some(wgpu::Operations { load: clear, store }),
                     stencil_ops: None,
                 }),
                 ..Default::default()

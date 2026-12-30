@@ -149,9 +149,12 @@ pub(crate) fn measure<G: Game>(
     pictures: u32,
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
-    let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
+    let mut replay = files.from.replay_until(game, &levels, &inputs, tick)?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
     load::<G>(&mut renderer, &levels, replay.world())?;
+    if let Ok(walk) = std::env::var("FORJA_WALK") {
+        return walk_through(&mut renderer, &mut replay, &walk, size);
+    }
     let frame = frame_of::<G>(replay.world());
     let time =
         |frame: &Frame| time_of(&renderer, frame, size, pictures, true).map_err(render_failure);
@@ -244,4 +247,47 @@ fn time_of(
     }
     let longest = times.iter().max().copied().unwrap_or_default();
     Ok((middle_of(times), longest))
+}
+
+/// EXPERIMENT: pictures one after another while the camera moves: "pictures,degrees,x,y,z,ticks,cut,name".
+fn walk_through<G: Game>(
+    renderer: &mut Renderer,
+    replay: &mut Replay<'_, G>,
+    walk: &str,
+    size: (u32, u32),
+) -> Result<Envelope, Envelope> {
+    let parts: Vec<&str> = walk.split(',').collect();
+    let number = |index: usize| parts.get(index).and_then(|it| it.parse::<f32>().ok()).unwrap_or(0.0);
+    let (count, turn, cut) = (number(0) as u32, number(1), number(6) as u32);
+    let name = parts.get(7).copied().unwrap_or("");
+    let mut pictures = Vec::new();
+    renderer.forget();
+    for index in 0..count {
+        let mut frame = frame_of::<G>(replay.world());
+        let far = index as f32 + if cut > 0 && index >= cut { 60.0 } else { 0.0 };
+        let (sin, cos) = (turn * far).to_radians().sin_cos();
+        let camera = &mut frame.camera;
+        let [x, y, z] = [0, 1, 2].map(|it| camera.target[it] - camera.position[it]);
+        let front = [x * cos + z * sin, y, z * cos - x * sin];
+        for axis in 0..3 {
+            camera.position[axis] += number(axis + 2) * far;
+            camera.target[axis] = camera.position[axis] + front[axis];
+        }
+        if name.is_empty() {
+            let times = renderer.draw_in_stages(&frame, size.0, size.1).map_err(render_failure)?;
+            let times = times.unwrap_or_default();
+            let all: Duration = times.iter().map(|it| it.1).sum();
+            let times: Vec<_> =
+                times.iter().map(|it| json!({ "part": it.0, "ms": milliseconds(it.1) })).collect();
+            pictures.push(json!({ "all": milliseconds(all), "parts": times }));
+        } else {
+            let image = renderer.render_next(&frame, size.0, size.1).map_err(render_failure)?;
+            let path = format!("{name}_{index:02}.png");
+            crate::files::write_png(std::path::Path::new(&path), &image)?;
+        }
+        for _ in 0..number(5) as u32 {
+            replay.step();
+        }
+    }
+    Ok(Envelope::success("walked".to_owned(), json!({ "pictures": pictures })))
 }
