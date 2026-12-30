@@ -591,7 +591,7 @@ mod tests {
         let next = |has_wall, contact_shade| {
             let draw = |skip_hidden| {
                 let frame = frame(has_wall, contact_shade, skip_hidden);
-                renderer.render_next(&frame, 160, 120).unwrap()
+                renderer.render_next(&frame, 640, 480).unwrap()
             };
             assert!(draw(true) == draw(false), "{has_wall} {contact_shade}");
             clusters_drawn(&renderer)

@@ -25,6 +25,9 @@ const PART: usize = 8_192;
 const CUTS: [f32; 3] = [0.5, 0.38, 0.62];
 /// Largest mistake of a step, as a share of the size of the model.
 const LARGEST_MISTAKE: f32 = 0.1;
+/// How much what is wrong in a solid thing is seen, next to the same in something thin. A leaf that moves
+/// half of its width shows what is behind it, and a stone still hides it.
+const SOLID: f32 = 0.5;
 /// Halving a mesh more times leaves nothing.
 const MOST_LEVELS: usize = 32;
 /// Levels that take away less than this share of the triangles are not worth their memory.
@@ -59,7 +62,8 @@ pub struct Step {
     pub middle: Vec3,
     /// Radius of that ball.
     pub radius: f32,
-    /// How far from its place its surface or its texture may be, in metres of the model.
+    /// How far from its place its surface or its texture seems to be, in metres of the model. In what is
+    /// solid it is half of what it is.
     pub mistake: f32,
 }
 
@@ -82,6 +86,9 @@ impl Model {
                 false => LooseOnes::Stay,
             };
             let (mut found, made_from) = patches(at_rest, (&layers.shared, gaps), largest, loose);
+            if !mesh.material.double_sided {
+                found.steps.iter_mut().for_each(|step| step.mistake *= SOLID);
+            }
             for (added, from) in found.added.iter_mut().zip(made_from) {
                 let (old, rested) = (mesh.vertices[from as usize], at_rest.vertices[from as usize]);
                 let far = added.position - rested.position;
