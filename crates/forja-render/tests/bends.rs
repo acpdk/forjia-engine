@@ -26,6 +26,7 @@ fn art(corner: &str, surface: &str, reach: f32) -> Art {
         images: BTreeMap::new(),
         corners,
         sees_behind: false,
+        reads_grid: false,
     };
     own.check().unwrap();
     Art {
@@ -59,7 +60,7 @@ fn own() -> Coat {
 }
 
 fn with_shape(item: Item) -> Frame {
-    Frame { coats: vec![PlacedCoat { coat: own(), item }], ..frame() }
+    Frame { coats: vec![PlacedCoat { coat: own(), item, grid: None }], ..frame() }
 }
 
 fn with_model() -> Frame {

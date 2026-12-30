@@ -24,6 +24,7 @@ mod flames;
 mod flat_shadows;
 mod frame;
 mod grid;
+mod grids;
 mod hairs;
 mod images;
 mod ink;
@@ -93,8 +94,8 @@ pub use coats::{ImageArt, MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
-    PlacedEffect, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel,
-    PlacedPiece, PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater,
+    PlacedEffect, PlacedGrid, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap,
+    PlacedModel, PlacedPiece, PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;

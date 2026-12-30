@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use forja_assets::Texture;
@@ -13,7 +14,7 @@ use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedCoat, RenderError, bends};
+use crate::{Art, Frame, Item, PlacedCoat, PlacedGrid, RenderError, bends, grids};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -28,6 +29,8 @@ pub struct MaterialArt {
     pub corners: Option<MaterialCorners>,
     /// Whether it reads what the picture has behind it. Only shapes can have it.
     pub sees_behind: bool,
+    /// Whether it reads the grid of each thing. Only shapes can have it.
+    pub reads_grid: bool,
 }
 
 /// An image that a material reads.
@@ -88,6 +91,8 @@ pub(crate) struct Coats {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     through: Through,
+    /// For what has no grid.
+    no_grid: OnceCell<wgpu::TextureView>,
     loaded: BTreeMap<String, Loaded>,
 }
 
@@ -99,6 +104,7 @@ struct Loaded {
     images: CoatImages,
     corners: Option<MaterialCorners>,
     sees_behind: bool,
+    reads_grid: bool,
     /// To lay it over the whole picture.
     film: Option<LatePipeline>,
 }
@@ -139,12 +145,18 @@ impl MaterialArt {
     /// What the graphics card runs for shapes.
     fn shader(&self) -> String {
         let through = if self.sees_behind { THROUGH } else { "" };
-        self.after(&[BEFORE, through].concat(), (1, 0))
+        let grid = if self.reads_grid { include_str!("grid.wgsl") } else { "" };
+        self.after(&[BEFORE, through, grid].concat(), (1, 0))
     }
 
     /// The same for models.
     pub(crate) fn shader_of_models(&self) -> String {
         self.after(BEFORE_OF_MODELS, (2, BINDING_OF_MODELS))
+    }
+
+    /// Whether models may have it.
+    pub(crate) fn goes_on_models(&self) -> bool {
+        !self.sees_behind && !self.reads_grid
     }
 
     /// Whether its shadow may change without the thing.
@@ -201,7 +213,7 @@ impl MaterialArt {
             }
         }
         self.check_in(&self.shader())?;
-        if self.sees_behind { Ok(()) } else { self.check_in(&self.shader_of_models()) }
+        if self.goes_on_models() { self.check_in(&self.shader_of_models()) } else { Ok(()) }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -254,7 +266,10 @@ impl Coats {
         };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("coats"),
-            entries: &[numbers].into_iter().chain(CoatImages::layout(1)).collect::<Vec<_>>(),
+            entries: &[numbers, grids::layout()]
+                .into_iter()
+                .chain(CoatImages::layout(1))
+                .collect::<Vec<_>>(),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("coats"),
@@ -262,7 +277,7 @@ impl Coats {
             immediate_size: 0,
         });
         let through = Through::new(device, views, &layout);
-        Self { layout, pipeline_layout, through, loaded: BTreeMap::new() }
+        Self { layout, pipeline_layout, through, no_grid: OnceCell::new(), loaded: BTreeMap::new() }
     }
 
     pub(crate) fn load(
@@ -307,6 +322,7 @@ impl Coats {
                 images: images.clone(),
                 corners: material.corners,
                 sees_behind,
+                reads_grid: material.reads_grid,
             }
         };
         let loaded = art.materials.iter().filter_map(|(name, material)| {
@@ -342,19 +358,19 @@ impl Coats {
 
     pub(crate) fn prepare(
         &self,
-        device: &wgpu::Device,
+        gpu: (&wgpu::Device, &wgpu::Queue),
         frame: &Frame,
         past: Option<&Past>,
     ) -> Prepared<'_> {
         let groups = self.loaded.iter().filter(|(_, it)| !it.sees_behind);
-        let groups = groups.filter_map(|(name, loaded)| {
+        let groups = groups.flat_map(|(name, loaded)| {
             let mut placed: Vec<_> =
                 frame.coats.iter().filter(|it| it.coat.name == *name).collect();
-            if placed.is_empty() {
-                return None;
-            }
             placed.sort_by_key(|it| it.item.shape != Shape::Box);
-            Some(self.group(device, loaded, &placed, (seconds_of(frame), past)))
+            // Each one with its own grid is drawn by itself.
+            let together = if loaded.reads_grid { 1 } else { placed.len().max(1) };
+            let group = |it: &[_]| self.group(gpu, loaded, it, (seconds_of(frame), past));
+            placed.chunks(together).map(group).collect::<Vec<_>>()
         });
         Prepared(groups.collect())
     }
@@ -362,7 +378,7 @@ impl Coats {
     /// Those that `sight` sees and that see what is behind them, the farthest first.
     pub(crate) fn prepare_behind(
         &self,
-        device: &wgpu::Device,
+        gpu: (&wgpu::Device, &wgpu::Queue),
         frame: &Frame,
         sight: &Sight,
     ) -> Vec<Behind<'_>> {
@@ -379,21 +395,23 @@ impl Coats {
             .collect();
         things.sort_by(|a, b| b.0.total_cmp(&a.0));
         let prepare = |(_, ball, loaded, placed)| {
-            let group = self.group(device, loaded, &[placed], (seconds_of(frame), None));
+            let group = self.group(gpu, loaded, &[placed], (seconds_of(frame), None));
             Behind { group, ball }
         };
         things.into_iter().map(prepare).collect()
     }
 
     /// The materials that go over the whole picture. One that is not loaded does nothing.
-    pub(crate) fn prepare_films(&self, device: &wgpu::Device, frame: &Frame) -> Vec<Film<'_>> {
+    pub(crate) fn prepare_films(
+        &self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        frame: &Frame,
+    ) -> Vec<Film<'_>> {
         let films = frame.look.iter().flat_map(|look| &look.films);
         let prepare = |coat: &Coat| {
             let loaded = self.loaded.get(&coat.name)?;
             let bytes = coat_bytes((coat, &NO_ITEM), (&loaded.numbers, None), seconds_of(frame));
-            let coats = create_coats(device, (0, 0.0), &bytes);
-            let resources = [coats.as_entire_binding()].into_iter();
-            let coats = bind(device, &self.layout, resources.chain(loaded.images.resources()));
+            let coats = self.bind(gpu, &create_coats(gpu.0, (0, 0.0), &bytes), loaded, None);
             Some(Film { pipeline: loaded.film.as_ref()?, coats })
         };
         films.filter_map(prepare).collect()
@@ -407,7 +425,7 @@ impl Coats {
     /// `placed` has the boxes first.
     fn group<'a>(
         &self,
-        device: &wgpu::Device,
+        gpu: (&wgpu::Device, &wgpu::Queue),
         loaded: &'a Loaded,
         placed: &[&PlacedCoat],
         (seconds, past): (f32, Option<&Past>),
@@ -415,16 +433,32 @@ impl Coats {
         let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
         let corners = loaded.corners.as_ref();
         let changes = loaded.has_holes || corners.is_some();
-        let mark = |bytes: &[u8]| if changes { mark_of(bytes) } else { 0 };
+        let grid = placed.first().and_then(|it| it.grid.as_ref()).filter(|_| loaded.reads_grid);
+        let of_grid = grid.filter(|_| changes).map(grids::mark);
+        let mark = |bytes: &[u8]| if changes { mark_of((bytes, &of_grid)) } else { 0 };
         let numbers = (&loaded.numbers, corners);
         let bytes: Vec<_> =
             placed.iter().map(|it| coat_bytes((&it.coat, &it.item), numbers, seconds)).collect();
         let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
-        let coats = create_coats(device, (0, ago_of(past, seconds)), &bytes.concat());
-        let resources = [coats.as_entire_binding()].into_iter().chain(loaded.images.resources());
-        let coats = bind(device, &self.layout, resources);
-        let items = items::Prepared::new(device, things, (boxes, corners, seconds), past);
+        let coats = create_coats(gpu.0, (0, ago_of(past, seconds)), &bytes.concat());
+        let coats = self.bind(gpu, &coats, loaded, grid);
+        let items = items::Prepared::new(gpu.0, things, (boxes, corners, seconds), past);
         Group { loaded, items, coats }
+    }
+
+    fn bind(
+        &self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        coats: &wgpu::Buffer,
+        loaded: &Loaded,
+        grid: Option<&PlacedGrid>,
+    ) -> wgpu::BindGroup {
+        let own = grid.map(|it| grids::upload(gpu, Some(it)));
+        let grid =
+            own.as_ref().unwrap_or_else(|| self.no_grid.get_or_init(|| grids::upload(gpu, None)));
+        let resources = [coats.as_entire_binding()].into_iter().chain(loaded.images.resources());
+        let grid = [wgpu::BindingResource::TextureView(grid)];
+        bind(gpu.0, &self.layout, resources.chain(grid))
     }
 }
 

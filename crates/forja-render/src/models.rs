@@ -248,7 +248,7 @@ impl Models {
             Some((name.clone(), LoadedCoat { pipelines, numbers, has_holes, images, corners }))
         };
         // A model already reads nearly all the textures that every graphics card allows.
-        let materials = art.materials.iter().filter(|(_, it)| !it.sees_behind);
+        let materials = art.materials.iter().filter(|(_, it)| it.goes_on_models());
         self.coats = materials.filter_map(load).collect();
     }
 
