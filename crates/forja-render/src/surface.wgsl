@@ -39,8 +39,6 @@ struct Surface {
     transmission: f32,
     // Whether its colour is shown as it is, without light.
     is_unlit: bool,
-    // How bright its edge is when the scene looks drawn.
-    edge: f32,
 }
 
 // How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
@@ -48,14 +46,6 @@ fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
     let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
     let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
     return reflection * (-1.04 * a + r.z) + (1.04 * a + r.w) * grazed(reflection);
-}
-
-// The bright edge of a figure in a drawing, which tells it from what is behind: the light from above
-// where the surface turns away from the eye, as in Team Fortress 2.
-fn edge_light(place: vec3f, normal: vec3f, eye: vec3f) -> vec3f {
-    let turned = 1 - saturate(dot(normal, eye));
-    let edge = smoothstep(0.55, 0.75, turned) * saturate(normal.y * 0.5 + 0.5);
-    return light_around(place, vec3f(0, 1, 0)) * edge * 0.6;
 }
 
 fn toward_eye(place: vec3f) -> vec3f {
@@ -125,7 +115,6 @@ fn seen(in: Corner, is_front: bool) -> Seen {
         lit += sent * ray.light;
         if is_thin { lit += through * lamp_at(index, in.world, -normal).light; }
     }
-    if view.style.x * surface.edge > 0 { lit += edge_light(in.world, normal, eye); }
     let whole = lit + surface.glow;
     return seen_in_room(vec4f(through_fog(whole, in.world), alpha), (matt + shine + fuzz) * open, in.world);
 }

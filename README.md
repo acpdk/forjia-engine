@@ -309,7 +309,7 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   most when a large part of the picture shines.
 - `look` shows the colours of a 3D scene as an eye sees them: the same in the light and in the shadow,
   and white little by little when very bright. Ask for nothing to get it. `"colors": "vivid"` makes them
-  stronger, as pixel art and `drawn` have them. For a scene that looks real, leave `tint` and
+  stronger, as pixel art has them. For a scene that looks real, leave `tint` and
   `saturation` at 1; a `contrast` of 1.1 to 1.2 is that of a photograph, and changes no colour. Then get
   these right, in linear RGB:
   - The light: `schema` says the colours of the sun, the sky, a fire and a bulb.
@@ -326,9 +326,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.
-- `look` with `"drawn": true` makes things look drawn: light falls in steps, shadows end in a line, a
-  dark line goes around what is in front, and models with bones have a bright edge that tells them
-  from what is behind. It looks best with plain colours; photographs keep their detail.
+- A drawing, with light in steps and a dark line around things, is made with materials: copy it from
+  [examples/](examples/README.md).
 - `look` can draw the scene smaller and enlarge it, for slow devices: with `"resolution": 0.5` only a
   quarter of the pixels are computed, and its edges stay sharp. 0.67 is hard to tell from the whole
   picture. `texts` keep every pixel, and pixel art goes without it. A menu can let the player choose.

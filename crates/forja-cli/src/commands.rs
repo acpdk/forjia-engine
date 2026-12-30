@@ -451,7 +451,7 @@ pub(crate) mod tests {
     use forja_core::{Input, MenuControls, World};
     use forja_schema::Diagnostic;
 
-    const EMPTY_SCENE: &str = r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera":
+    const EMPTY_SCENE: &str = r#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera":
         {"position": [0, 1, 1], "target": [0, 0, 0],
          "projection": {"kind": "orthographic", "height": 1}}, "entities": []}"#;
 
@@ -567,7 +567,7 @@ pub(crate) mod tests {
 
     #[test]
     fn capture_says_how_many_particles_each_entity_shows() {
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "effects": {"fire": {"count": 30, "life": 1, "size": [0.5, 0.5], "begun": true,
@@ -594,7 +594,7 @@ pub(crate) mod tests {
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&[250, 0, 0, 0, 250, 0, 0, 0, 250]).unwrap();
         writer.finish().unwrap();
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 16}},
             "pixels": {"width": 16, "height": 16},
@@ -655,7 +655,7 @@ pub(crate) mod tests {
 
     #[test]
     fn check_lists_the_animations_and_capture_shows_the_one_the_rules_play() {
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "models": {"arm": "arm.glb"},
@@ -691,7 +691,7 @@ pub(crate) mod tests {
         // Both are white and cover the middle; without them the hero is out of the picture.
         let scene = |soft: &str| {
             format!(
-                r#"{{"format": 1, "seed": 1, "background": [0, 0, 0],
+                r#"{{"format": 2, "seed": 1, "background": [0, 0, 0],
                 "sun": {{"direction": [0, 0, 1], "color": [2, 2, 2], "ambient": [1, 1, 1]}},
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 4}}}},
@@ -735,7 +735,7 @@ pub(crate) mod tests {
 
     #[test]
     fn check_lists_the_shapes_and_capture_shows_the_expression_of_the_rules() {
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "models": {"face": "face.glb"},
@@ -934,7 +934,7 @@ pub(crate) mod tests {
 
     #[test]
     fn capture_shows_the_letters_of_a_thing() {
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 2}},
             "fonts": {"f": "f.ttf"},
@@ -958,7 +958,7 @@ pub(crate) mod tests {
     fn capture_shows_the_smoke_that_the_rules_have() {
         for (start, is_seen) in [(0, true), (1, false)] {
             let scene = format!(
-                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], "physics": {{"space": "3d"}},
+                r#"{{"format": 2, "seed": 1, "background": [1, 1, 1], "physics": {{"space": "3d"}},
                 "sun": {{"direction": [0, 0, 1], "color": [0, 0, 0], "ambient": [0, 0, 0]}},
                 "camera": {{"position": [0.25, 0.25, 5], "target": [0.25, 0.25, 0],
                            "projection": {{"kind": "orthographic", "height": 8}}}},
@@ -984,7 +984,7 @@ pub(crate) mod tests {
         // The hero falls a metre in five ticks, and its smoke stays still.
         let scene = |trail: bool| {
             format!(
-                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
+                r#"{{"format": 2, "seed": 1, "background": [1, 1, 1],
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 1}}}},
                 "physics": {{"space": "2d", "gravity": [0, -1000, 0]}},
@@ -1012,7 +1012,7 @@ pub(crate) mod tests {
         // The hero falls five centimetres in four ticks.
         let scene = |lasts: f32| {
             format!(
-                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
+                r#"{{"format": 2, "seed": 1, "background": [1, 1, 1],
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 0.5}}}},
                 "physics": {{"space": "3d", "gravity": [0, -120, 0]}},
@@ -1040,7 +1040,7 @@ pub(crate) mod tests {
     fn capture_shows_what_is_around_the_things_of_the_scene() {
         let scene = |extra: &str, of_hero: &str| {
             format!(
-                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], {extra},
+                r#"{{"format": 2, "seed": 1, "background": [1, 1, 1], {extra},
                 "sun": {{"direction": [0, 0, 1], "color": [0, 0, 0], "ambient": [0, 0, 0]}},
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 2}}}},

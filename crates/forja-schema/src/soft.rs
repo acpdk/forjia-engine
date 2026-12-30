@@ -145,7 +145,7 @@ mod tests {
 
     fn scene() -> Value {
         json!({
-            "format": 1, "seed": 1, "background": [0, 0, 0],
+            "format": 2, "seed": 1, "background": [0, 0, 0],
             "wind": {"direction": [1, 0, 0], "speed": 5},
             "camera": {"position": [0, 0, 9], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 1}},

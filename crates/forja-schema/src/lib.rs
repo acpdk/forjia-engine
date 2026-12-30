@@ -103,5 +103,7 @@ pub use unique::unique_names;
 pub use values::{MAX_VALUE_NUMBER, MAX_VALUE_TEXT, MAX_VALUES, Value};
 pub use water::Water;
 
-/// Version of the scene and input log formats this engine reads.
+/// Version of the files this engine reads, except scenes and saved games.
 pub const FORMAT_VERSION: u32 = 1;
+/// The one of scenes and of saved games, which keep what a scene has.
+pub const SCENE_FORMAT: u32 = 2;

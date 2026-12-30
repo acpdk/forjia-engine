@@ -48,7 +48,7 @@ const MIN_TILT: f32 = 0.001;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
-    /// Format version; this engine reads 1.
+    /// Format version; this engine reads 2.
     pub format: u32,
     /// Start of the random sequence; the same seed and inputs give the same game.
     pub seed: u64,
@@ -329,7 +329,7 @@ impl Scene {
     /// Every rule the types cannot express that this scene breaks.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
-        check_format(self.format, &mut found);
+        check_scene_format(self.format, &mut found);
         check_color("background", self.background, &mut found);
         self.camera.validate(&mut found);
         if let Some(sun) = &self.sun {
@@ -531,14 +531,28 @@ impl Entity {
     }
 }
 
-pub(crate) fn check_format(format: u32, found: &mut Vec<Diagnostic>) {
-    if format != crate::FORMAT_VERSION {
+pub(crate) fn check_format(format: u32, expected: u32, found: &mut Vec<Diagnostic>) {
+    if format != expected {
         found.push(Diagnostic::new(
             "unknown_format",
             "format",
             format!("format {format} is not supported"),
-            format!("Write {}.", crate::FORMAT_VERSION),
+            format!("Write {expected}."),
         ));
+    }
+}
+
+/// Says what a scene of the first format has to change.
+fn check_scene_format(format: u32, found: &mut Vec<Diagnostic>) {
+    if format == 1 {
+        found.push(Diagnostic::new(
+            "unknown_format",
+            "format",
+            "format 1 had looks that are now materials and rules of each game",
+            "Write 2. In place of `look.drawn` copy the files of `examples/drawn`.",
+        ));
+    } else {
+        check_format(format, crate::SCENE_FORMAT, found);
     }
 }
 

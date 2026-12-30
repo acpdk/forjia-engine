@@ -187,7 +187,7 @@ mod tests {
             folder.join(name).display().to_string()
         };
         let scene = |x: f32| {
-            let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "levels": ["far"],
+            let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "levels": ["far"],
                 "camera": {"position": [x, 1, 1], "target": [x, 0, 0],
                     "projection": {"kind": "orthographic", "height": 1}},
                 "entities": [{"id": "door", "position": [x, 0, 0], "size": [1, 1, 1],
@@ -290,7 +290,7 @@ mod tests {
         let files = Files {
             scene: write(
                 "scene.json",
-                br#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position":
+                br#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera": {"position":
                 [0, 1, 1], "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}},
                 "entities": []}"#,
             ),

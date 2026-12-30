@@ -811,7 +811,7 @@ fn view_bytes(
     (shift, last, (width, height)): ([f32; 2], Mat4, (u32, u32)),
     (frame, maps): (&Frame, &[ShadowMap]),
 ) -> Vec<u8> {
-    let Frame { sun, sky, fog, background, lamps, look, .. } = frame;
+    let Frame { sun, sky, fog, background, lamps, .. } = frame;
     let direction = Vec3::from(sun.direction).normalize_or_zero();
     let (color, ambient) = (Vec3::from(sun.color), Vec3::from(sun.ambient));
     let mut numbers = matrix.to_cols_array().to_vec();
@@ -836,7 +836,7 @@ fn view_bytes(
         (0..MAPS).flat_map(|it| map(it).map_or(Mat4::IDENTITY, |map| map.matrix).to_cols_array()),
     );
     numbers.extend((0..MAPS).map(|it| map(it).map_or(0.0, |map| map.pixel)));
-    numbers.extend([is(look.as_ref().is_some_and(|look| look.drawn)), resolution]);
+    numbers.extend([0.0, resolution]);
     numbers.extend(shift);
     numbers.extend(last.to_cols_array());
     // A room has no cells.

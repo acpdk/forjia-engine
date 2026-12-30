@@ -49,12 +49,19 @@ def build(folder, programs):
     return programs
 
 
-def start(program, scene, inputs, size, processors):
+def start(program, folder, scene, inputs, size, processors):
     width, height = size.split("x")
-    # The scenes of now for both, so that only the engine differs.
     return subprocess.Popen([program, "measure", scene[1], "--inputs", inputs, "--width", width,
-                             "--height", height], cwd=ROOT / "games" / scene[0], stdout=subprocess.PIPE,
+                             "--height", height], cwd=folder / "games" / scene[0], stdout=subprocess.PIPE,
                             preexec_fn=lambda: os.sched_setaffinity(0, processors))
+
+
+def folder_for(base, scene):
+    """Where the base finds a scene: that of now, so that only the engine differs, or its own if the format of
+    scenes changed since then."""
+    formats = [json.loads((folder / "games" / scene[0] / scene[1]).read_text())["format"]
+               for folder in (base, ROOT)]
+    return ROOT if formats[0] == formats[1] else base
 
 
 def times_of(process):
@@ -103,9 +110,10 @@ def main():
             for scene in SCENES:
                 inputs = Path(folder) / f"{scene[0]}.json"
                 inputs.write_text(json.dumps({"format": 1, "ticks": TICKS, "spans": scene[2]}))
+                folders = folder_for(base, scene), ROOT
                 times = ([], [])
                 for turn in range(options.rounds):
-                    playing = [start(programs[side] / scene[0], scene, inputs, options.size,
+                    playing = [start(programs[side] / scene[0], folders[side], scene, inputs, options.size,
                                      halves[(side + turn) % 2]) for side in (0, 1)]
                     for side, process in enumerate(playing):
                         times[side].append(times_of(process))

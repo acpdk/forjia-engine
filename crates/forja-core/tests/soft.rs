@@ -33,7 +33,7 @@ fn nothing(_: &mut World<()>) {}
 
 fn scene(wind: Value, entities: Value) -> Scene {
     let mut scene = json!({
-        "format": 1, "seed": 1, "background": [0, 0, 0], "physics": {"space": "3d"},
+        "format": 2, "seed": 1, "background": [0, 0, 0], "physics": {"space": "3d"},
         "camera": {"position": [0, 0, 9], "target": [0, 0, 0],
                    "projection": {"kind": "orthographic", "height": 1}},
         "entities": entities

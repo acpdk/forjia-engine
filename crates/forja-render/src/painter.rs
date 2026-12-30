@@ -16,7 +16,6 @@ use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
-use crate::ink::Ink;
 use crate::items::Items;
 use crate::kept::{Copier, Emptier, KeptMaps, Map};
 use crate::labels::{self, Labels};
@@ -94,7 +93,6 @@ pub(crate) struct Painter {
     smoke: SmokePainter,
     /// Made when a scene first asks for them.
     pub(crate) contact: OnceCell<Contact>,
-    pub(crate) ink: OnceCell<Ink>,
     adapt: Adapt,
     finish: Finish,
     pub(crate) letters: Letters,
@@ -115,7 +113,7 @@ pub(crate) struct Painter {
     reflections: OnceCell<Reflections>,
     steady: Steady,
     /// Made when a scene first has them.
-    mirrors: OnceCell<Mirrors>,
+    pub(crate) mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     /// The shapes that the picture may have.
@@ -284,7 +282,6 @@ impl Painter {
             particles,
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
-            ink: OnceCell::new(),
             adapt,
             finish,
             letters: Letters::default(),
@@ -734,7 +731,6 @@ impl Painter {
         }
         let mut depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
-        let is_drawn = look.is_some_and(|look| look.drawn);
         let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
         // A picture cannot be read while it is drawn.
         let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
@@ -747,8 +743,7 @@ impl Painter {
             size: eye_size,
         };
         let has_water = !frame.waters.is_empty();
-        let goes_on = is_drawn
-            || has_mirrors
+        let goes_on = has_mirrors
             || has_water
             || !things.behind.is_empty()
             || !things.films.is_empty()
@@ -793,12 +788,7 @@ impl Painter {
                 depth = self.coats.through().draw(&self.device, encoder, view, &things.behind, to);
                 self.end_stage(encoder, "things that see behind them");
             }
-            // Letters and smoke are not crossed by the lines, so they go after them.
-            if is_drawn {
-                let ink = self.ink.get_or_init(|| Ink::new(&self.device, &self.views));
-                ink.draw(&self.device, encoder, &views.picture, (&depth, light));
-                self.end_stage(encoder, "drawn lines");
-            }
+            // Letters and smoke are not crossed by the lines of a drawing, so they go after them.
             if !things.films.is_empty() {
                 let view = (&views.picture, views.matrix);
                 let to = (light, &depth);

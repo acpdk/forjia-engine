@@ -736,7 +736,7 @@ mod tests {
 
     fn world_with_a_coin() -> World<()> {
         let scene = forja_schema::parse_scene(
-            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
+            r#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
             "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
             [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0],
             "values": {"worth": 5}}]}"#,
