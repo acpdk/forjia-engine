@@ -296,6 +296,12 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   light around bright things, and what is brighter than white keeps its shape and colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
   which is what pixel art usually wants.
+- `look` gets used to the colour of the light, as an eye does: white paper looks white in the evening sun
+  and beside a lamp, and some of the warmth stays. So write lights as they really are. Another style
+  is a few numbers away: `"used_to_light": 0` keeps the colour of the light, as a film does;
+  `"colors": "vivid"` with a `saturation` of 1.3 is a strong one; and `tint`, `contrast` and
+  `saturation` make any other, up to black and white. Pixel art, `vivid` colours and a camera without
+  perspective keep the colour of the light unless `used_to_light` says otherwise.
 - `look` with `"auto_exposure": {}` follows how bright the picture is, as an eye that enters a cave and
   gets used to the dark. It multiplies `exposure`, from `least` (0.25) to `most` (4): a lower `most`,
   such as 1.5, keeps the night darker. It does nine tenths of the change in `brighten_seconds` (1.5) or

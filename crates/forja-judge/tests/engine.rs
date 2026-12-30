@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use forja_judge::{Judge, compare, shown};
-use forja_render::{Frame, Item, PlacedLamp, Renderer};
+use forja_render::{Frame, Item, PlacedLamp, Renderer, used_to_light_of};
 use forja_schema::{Camera, Colors, Lamp, Look, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
@@ -67,9 +67,10 @@ fn the_judge_shows_light_with_the_colours_of_the_engine() {
         let light = renderer.light(&frame, width, height).unwrap();
         let picture = renderer.render(&frame, width, height).unwrap();
         let pixels = light.into_iter().zip(picture.rgba.as_chunks::<4>().0);
+        let seen = frame.look.as_ref().map(|look| (look, used_to_light_of(&frame)));
         let is_like = |(light, [red, green, blue, _]): (_, &[u8; 4])| {
             let asked = Vec3::from([*red, *green, *blue].map(f32::from));
-            (shown(Vec3::from(light), frame.look.as_ref()) - asked).abs().max_element() < 2.0
+            (shown(Vec3::from(light), seen) - asked).abs().max_element() < 2.0
         };
         let alike = pixels.filter(|it| is_like(*it)).count();
         // The picture has smooth edges, and its light does not.

@@ -1,6 +1,7 @@
 use std::cell::OnceCell;
 
 use forja_schema::{Colors, Look};
+use glam::{Mat3, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
@@ -143,7 +144,7 @@ impl Finish {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        (look, exposure): (Option<&Look>, Option<&wgpu::Texture>),
+        (look, exposure, eye): (Option<&Look>, Option<&wgpu::Texture>, Mat3),
         (light, size, picture): (&wgpu::TextureView, (u32, u32), &wgpu::Texture),
         (keeps_pixels, is_steady): (bool, bool),
     ) {
@@ -152,16 +153,19 @@ impl Finish {
         let spread = spread.and_then(|_| self.spread(device, encoder, light, size));
         // A picture that is enlarged hides them after that.
         let hides_bands = if keeps_pixels || size != full || is_steady { 0.0 } else { 1.0 };
-        let numbers = look.map_or([[0.0; 4]; 3], |look| {
-            let [red, green, blue] = look.tint;
-            let first = [1.0, look.exposure, look.glow, 1.0];
+        let numbers = look.map_or([[0.0; 4]; 5], |look| {
             // Pixel art is made of the exact colours that somebody chose.
             let usual = if keeps_pixels { Colors::Vivid } else { Colors::Natural };
             let is_natural = f32::from(look.colors.unwrap_or(usual) == Colors::Natural);
+            let tint = Vec3::from(look.tint) * look.exposure;
+            let [red, green, blue] = [eye.x_axis, eye.y_axis, eye.z_axis]
+                .map(|column| (column * tint).extend(0.0).to_array());
             [
-                first,
-                [red, green, blue, look.contrast],
+                [1.0, look.glow, 1.0, look.contrast],
                 [look.saturation, hides_bands, is_natural, 0.0],
+                red,
+                green,
+                blue,
             ]
         });
         let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

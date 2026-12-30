@@ -12,6 +12,7 @@ use crate::coats::{self, Coats};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
 use crate::error::gpu;
+use crate::eye::LightSense;
 use crate::fills::Filled;
 use crate::finish::{self, Finish, create_step};
 use crate::flat_shadows::{FlatMaps, FlatShadows};
@@ -99,6 +100,7 @@ pub(crate) struct Painter {
     /// Made when a scene first asks for them.
     pub(crate) contact: OnceCell<Contact>,
     adapt: Adapt,
+    eye: LightSense,
     finish: Finish,
     pub(crate) letters: Letters,
     labels: Labels,
@@ -297,6 +299,7 @@ impl Painter {
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
             adapt,
+            eye: LightSense::default(),
             finish,
             letters: Letters::default(),
             labels,
@@ -379,6 +382,7 @@ impl Painter {
     /// The next picture has nothing of those before.
     fn forget_last(&self) {
         self.steady.forget();
+        self.eye.forget();
         self.adapt.forget();
     }
 
@@ -670,6 +674,7 @@ impl Painter {
         let light = joined.as_ref().map_or((&light, size), |joined| (joined, full));
         if is_alone {
             self.adapt.forget();
+            self.eye.forget();
         }
         let exposure = self.adapt.follow(&self.device, encoder, frame, light.0);
         if exposure.is_some() {
@@ -678,7 +683,11 @@ impl Painter {
         self.finish.apply(
             &self.device,
             encoder,
-            (frame.look.as_ref(), exposure.as_ref()),
+            (
+                frame.look.as_ref(),
+                exposure.as_ref(),
+                self.eye.follow(frame, self.small_size.is_some()),
+            ),
             (light.0, light.1, picture),
             (self.small_size.is_some(), is_steady),
         );

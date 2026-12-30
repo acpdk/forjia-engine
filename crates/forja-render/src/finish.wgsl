@@ -4,17 +4,17 @@ struct Look {
     // The exposure that follows the brightness of the pictures, or 1. It is the first because
     // `finish.rs` copies it here, and DirectX 12 only copies a texture to few places of a buffer.
     adapted: f32,
-    exposure: f32,
     glow: f32,
     // 1 when the scene asks for a look, 0 to show the light as it is.
     is_asked: f32,
-    tint: vec3f,
     contrast: f32,
     saturation: f32,
     // 1 when smooth changes of colour must not show bands.
     hides_bands: f32,
     // 1 for natural colours, 0 for vivid ones.
     is_natural: f32,
+    // What an eye that is used to the colour of the light makes of it, with the exposure and the tint.
+    eye: mat3x3f,
 }
 // Whether this is the first step, which reads the light of the scene.
 override IS_FIRST: bool = false;
@@ -98,14 +98,16 @@ fn tone(light: vec3f) -> vec3f {
 
 const LUMINANCE = vec3f(0.2126, 0.7152, 0.0722);
 // Up to this light natural colours stay exactly as they are.
-const SHOULDER = 0.6;
+const SHOULDER = 0.7;
+// A little more than white, so that light about six times as strong as white is white.
+const MOST = 1.02;
 // The share that each colour takes of the light of all, as the cells of an eye or of a camera do.
 const SHARED = 0.12;
 
 // Brings light over `SHOULDER` under 1 little by little, without a corner.
 fn below_white(light: vec3f) -> vec3f {
-    let room = 1 - SHOULDER;
-    let high = 1 - room * room / max(light + 1 - 2 * SHOULDER, vec3f(room));
+    let room = MOST - SHOULDER;
+    let high = min(MOST - room * room / max(light + MOST - 2 * SHOULDER, vec3f(room)), vec3f(1));
     return select(high, light, light < vec3f(SHOULDER));
 }
 
@@ -114,10 +116,11 @@ fn below_white(light: vec3f) -> vec3f {
 // red, green and blue, fire goes from orange to yellow and to white, but the sky loses its blue. With
 // one curve for the three, the sky and skin keep their colour, but nothing gets white.
 fn tone_naturally(light: vec3f) -> vec3f {
+    let peak = max(light.r, max(light.g, light.b));
+    if peak < SHOULDER { return light; }
     let joined = mix(light, vec3f(dot(light, LUMINANCE)), SHARED);
     let curved = below_white(joined);
     let apart = (curved - dot(curved, LUMINANCE) * SHARED) / (1 - SHARED);
-    let peak = max(light.r, max(light.g, light.b));
     let kept = light * (below_white(vec3f(peak)).r / max(peak, 0.0001));
     // The brighter, the less of its own colour it keeps.
     return max(mix(apart, kept, 0.6 / (1 + peak * peak / 16)), vec3f(0));
@@ -126,7 +129,7 @@ fn tone_naturally(light: vec3f) -> vec3f {
 // The light with the colour that the scene asks for. It is changed before the tone curve, so that
 // nothing is cut.
 fn graded(light: vec3f) -> vec3f {
-    var color = light * look.exposure * look.adapted * look.tint;
+    var color = look.eye * light * look.adapted;
     if look.contrast != 1 {
         // 0.18 is the light of a middle grey.
         if look.is_natural > 0 {
