@@ -37,7 +37,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -53,6 +53,17 @@ Every command prints one JSON object (`ok`, `summary`, `data`, `warnings`, `next
 `play` shows 60 pictures in each second, or on a faster screen the whole share of its rate nearest above it:
 60 of 120 and 72 of 144. No picture is cut in two, unless `--tear` asks for it to show each one a little sooner.
 
+The player chooses one of three quality modes with `--quality-mode`, and `play` finds the rate and the pixels
+for the computer and the screen while the game goes on. No mode turns an effect of the game off:
+
+- `performance`: 60 pictures per second whatever it takes, with fewer pixels if there is no other way. A
+  faster screen gets as many as it shows evenly, up to the ticks of the game, if each keeps 0.7 of its width
+  and height.
+- `balanced`, the one without the option: 60 too, but under 0.7 a few less, such as 40 on a screen of 120 or
+  48 on one of 144. A screen of 60 has no even rate between 60 and 30, so there it goes on with fewer pixels.
+- `quality`: every pixel. If there is no time for that 60 times per second, it shows 40 or 30, and only then
+  fewer pixels.
+
 A game for competitions can ask for more with `Game::PICTURES_PER_SECOND`, and a player with `--fps N`. A slower
 screen shows as many as it can. The rate of pictures never changes the game. It cannot be higher than
 `Game::TICKS_PER_SECOND`, 120 unless the game says otherwise, because two pictures of one tick are equal. More
@@ -63,6 +74,8 @@ chooses them once for everybody. With 720 ticks, pictures move evenly on screens
 and the `longest`. A game that feels smooth has them all near the middle one:
 
 - `pictures.between_ms`: from one picture to the next. `per_second` is how many there were.
+- `pictures.wanted_per_second`: how many pictures came while each rate was wanted. More than one rate means that
+  the quality mode changed it.
 - `pictures.change_ms`: how much longer or shorter each picture stayed than the one before it. `uneven` counts
   those of more than 4 ms, or of half a picture on a screen of more than 120. Players feel a game as slow as its
   longest pictures when this is high, though none is late.
@@ -72,8 +85,8 @@ and the `longest`. A game that feels smooth has them all near the middle one:
 - `pictures.ticks_between`: how many pictures were each number of ticks after the one before. With 120
   ticks per second all but a few are 2; other numbers make what moves shake.
 - `pictures.resolution`: the share of the width and height that was drawn before enlarging it: the `least`
-  of the play, the `last` and how many `changes` there were. `play` lowers it down to 0.5 when pictures take
-  too long, and raises it when there is time. `--keep-resolution` turns this off. Null in pixel art and with
+  of the play, the `last` and how many `changes` there were. `play` lowers it, down to 0.5 at the lowest
+  rate of the quality mode, when pictures take too long, and raises it when there is time. `--keep-resolution` turns this off. Null in pixel art and with
   `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
