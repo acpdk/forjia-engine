@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "seed": 1,
+  "background": [0.5, 0.6, 0.7],
+  "camera": {"position": [0, 2.6, 7], "target": [0, 0, -1], "projection": {"kind": "perspective", "fov_degrees": 55}},
+  "sun": {"direction": [-0.4, 0.6, -0.5], "color": [2.4, 2.2, 1.9], "ambient": [0.25, 0.3, 0.36], "shadows": true},
+  "sky": {"top": [0.2, 0.35, 0.6], "horizon": [0.6, 0.7, 0.8], "ground": [0.2, 0.2, 0.18]},
+  "materials": {"water": {"file": "water.wgsl", "sees_behind": true, "corners": {"cells": 96, "reach": 2, "near_camera": true}, "numbers": {"waves": 0.12, "direction": [1, 0.3], "flow": [0, 0], "clarity": 3, "foam": 0.5}}},
+  "entities": [
+    {"id": "ground", "position": [0, -1.9, -1], "size": [14, 1, 12], "color": [0.6, 0.5, 0.35]},
+    {"id": "back", "position": [0, -0.2, -7.2], "size": [14, 2.8, 0.4], "color": [0.55, 0.5, 0.45]},
+    {"id": "left", "position": [-7.2, -0.4, -1], "size": [0.4, 2.4, 12], "color": [0.55, 0.5, 0.45]},
+    {"id": "right", "position": [7.2, -0.4, -1], "size": [0.4, 2.4, 12], "color": [0.55, 0.5, 0.45]},
+    {"id": "front", "position": [0, -0.8, 5.2], "size": [14, 1.6, 0.4], "color": [0.55, 0.5, 0.45]},
+    {"id": "box", "position": [-2, -0.5, -1], "size": [1.2, 2, 1.2], "color": [0.8, 0.25, 0.15]},
+    {"id": "ball", "position": [2, -0.9, 0], "size": [1.2, 1.2, 1.2], "color": [0.9, 0.8, 0.2], "shape": "ball"},
+    {"id": "post", "position": [3.5, 0.2, -3], "size": [0.3, 3.2, 0.3], "color": [0.9, 0.9, 0.9]},
+    {"id": "water", "position": [0, -0.7, -1], "size": [14, 1.4, 12], "color": [0.05, 0.22, 0.25], "material": {"name": "water"}}
+  ]
+}
