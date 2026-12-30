@@ -106,6 +106,7 @@ fn a_cloth_is_drawn_where_its_points_are_and_stops_the_light() {
             color: [1.0; 3],
             ambient: [0.0; 3],
             shadows: true,
+            ..Sun::default()
         };
         draw(&renderer, &Frame { sun, cloths: vec![cloth], ..frame() })
     };
@@ -147,8 +148,13 @@ fn hair_covers_what_is_under_it_from_near_and_from_far() {
 fn cloth_and_hair_cast_a_shadow() {
     let renderer = renderer();
     // The light falls to the right and backwards, on a wall a metre behind.
-    let sun =
-        Sun { direction: [-1.0, 0.0, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+    let sun = Sun {
+        direction: [-1.0, 0.0, 1.0],
+        color: [1.0; 3],
+        ambient: [0.0; 3],
+        shadows: true,
+        ..Sun::default()
+    };
     let wall = || item(0, Vec3::new(0.0, 0.0, -1.5), [4.0, 4.0, 0.1]);
     let empty = Frame { sun, items: vec![wall()], ..frame() };
     let at = Vec3::new(-0.7, 0.0, 0.0);

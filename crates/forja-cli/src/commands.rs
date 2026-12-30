@@ -33,6 +33,7 @@ use {
     crate::measure::{measure, measure_play},
     crate::play::watch_devices,
     crate::pretend::measure_presses,
+    crate::rehearse::{RehearseOptions, rehearse},
     crate::report::{describe_effects, frame_of, render_failure},
     crate::save::save,
     forja_render::Renderer,
@@ -105,6 +106,10 @@ enum Command {
     /// wrong, how much and because of which light
     #[cfg(not(target_arch = "wasm32"))]
     Judge(JudgeOptions),
+    /// Play some logs without a window and find where the maps of the shadows of the sun should end, for
+    /// `sun.shadow_ends` of the scene
+    #[cfg(not(target_arch = "wasm32"))]
+    Rehearse(RehearseOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
@@ -213,6 +218,8 @@ impl Cli {
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Judge(options) => judge(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Rehearse(options) => rehearse(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
@@ -563,6 +570,30 @@ pub(crate) mod tests {
         fn status(&self, _: &World<()>) -> Status {
             Status::Playing
         }
+    }
+
+    #[test]
+    fn rehearse_finds_ends_that_the_scene_takes_and_only_with_perspective() {
+        let with = |projection: &str, ends: &str| {
+            format!(
+                r#"{{"format": 2, "seed": 1, "background": [0, 0, 0],
+                "camera": {{"position": [0, 1.7, 0], "target": [0, 0.5, -4], "projection": {projection}}},
+                "sun": {{"direction": [1, 2, 0], "color": [1, 1, 1], "ambient": [0, 0, 0]{ends}}},
+                "entities": [{{"id": "floor", "position": [0, -0.5, 0], "size": [600, 1, 600],
+                               "color": [1, 1, 1]}}]}}"#
+            )
+        };
+        let perspective = r#"{"kind": "perspective", "fov_degrees": 60}"#;
+        let found = answer(&Jumper, &with(perspective, ""), &[], &["rehearse"]).json;
+        let data = &found["data"];
+        let coarser = &data["times_coarser_than_the_picture"];
+        assert!(coarser["with"].as_f64() < coarser["without"].as_f64(), "{found}");
+        // The scene that has them is a good one, and they come out the same.
+        let ends = format!(r#", "shadow_ends": {}"#, data["shadow_ends"]);
+        let again = answer(&Jumper, &with(perspective, &ends), &[], &["rehearse"]).json;
+        assert_eq!(&again["data"], data);
+        let flat = with(r#"{"kind": "orthographic", "height": 4}"#, "");
+        assert_eq!(answer(&Jumper, &flat, &[], &["rehearse"]).json["ok"], false);
     }
 
     #[test]
