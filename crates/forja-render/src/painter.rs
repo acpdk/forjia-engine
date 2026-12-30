@@ -607,17 +607,27 @@ impl Painter {
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
             let eye =
                 Eye { camera: &camera, size, has_grid, resolution, shift, last, many, flat: &flat };
+            let to = if is_alone { matrix } else { last };
+            let rates = (is_steady && crate::focus::is_on())
+                .then(|| self.steady.before(matrix, to))
+                .flatten()
+                .and_then(|before| {
+                    self.focus().choose(&self.device, encoder, &before, matrix, size)
+                });
+            if rates.is_some() {
+                self.end_stage(encoder, "focus rates");
+            }
             let (depth, moves) = self.draw_seen(
                 encoder,
                 frame,
                 &things,
                 eye,
                 (maps.as_ref(), rooms, world.as_ref()),
-                &light,
+                (&light, rates.as_ref()),
             );
             joined = is_steady.then(|| {
                 let (light, camera, is_same) = (&light, &camera, is_alone);
-                let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last };
+                let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last, rates };
                 let joined = self.steady.join(&self.device, encoder, fresh, full);
                 self.end_stage(encoder, "steady");
                 joined
@@ -684,7 +694,7 @@ impl Painter {
             Option<view::Rooms<'_>>,
             Option<&Around>,
         ),
-        light: &wgpu::TextureView,
+        (light, rates): (&wgpu::TextureView, Option<&wgpu::TextureView>),
     ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
         let eye_size = eye.size;
         let camera = eye.camera.position.into();
@@ -732,7 +742,10 @@ impl Painter {
         let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
         // A picture cannot be read while it is drawn.
         let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
-        let targets = (first.as_ref().unwrap_or(light), None, &depth);
+        let holed = rates.map(|_| create_step(&self.device, LIGHT, eye_size));
+        let with_holes = depth.clone();
+        let whole = first.as_ref().unwrap_or(light);
+        let targets = (holed.as_ref().unwrap_or(whole), None, &with_holes);
         let lit = (&views.picture, &sight);
         let from = cull::Eye {
             target: Target::Picture,
@@ -742,6 +755,7 @@ impl Painter {
         };
         let has_water = !frame.waters.is_empty();
         let goes_on = is_drawn
+            || rates.is_some()
             || has_mirrors
             || has_water
             || !things.behind.is_empty()
@@ -762,11 +776,16 @@ impl Painter {
                 self.begin_picture(encoder, frame, (targets.0, no_depth, &views.picture));
             self.draw_parts(&mut pass, stage, things, (&order.behind, no_depth), None);
         }
-        let extras = (keeps_depth, Some(from), is_begun);
+        let extras = (keeps_depth, Some(from), is_begun, rates);
         let mut pass = self.draw_lit(encoder, frame, things, targets, lit, extras);
         if goes_on {
             drop(pass);
             self.end_stage(encoder, "things");
+            if let Some((holed, rates)) = holed.as_ref().zip(rates) {
+                let from = (holed, &with_holes, rates);
+                depth = self.focus().fill(&self.device, encoder, from, (whole, eye_size));
+                self.end_stage(encoder, "focus fill");
+            }
             if let Some(first) = &first {
                 let surfaces = self.draw_shiny(encoder, things, lit, &depth, eye_size);
                 let mirrors = self.mirrors.get_or_init(|| Mirrors::new(&self.device, &self.views));
@@ -822,7 +841,10 @@ impl Painter {
         // Without what goes over the others, the same pass draws both.
         self.end_stage(encoder, if goes_on { "smoke, particles and labels" } else { "things" });
         let moves =
-            things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
+            things.have_moved().then(|| {
+            let depth = if rates.is_some() { &with_holes } else { &depth };
+            self.draw_moves(encoder, things, lit, depth, eye_size)
+        });
         (depth, moves)
     }
 
@@ -973,7 +995,12 @@ impl Painter {
         things: &Things<'_>,
         (light, share, depth): (&wgpu::TextureView, Option<&wgpu::TextureView>, &wgpu::TextureView),
         (view, sight): (&wgpu::BindGroup, &Sight),
-        (keeps_depth, eye, is_begun): (bool, Option<cull::Eye<'_>>, bool),
+        (keeps_depth, eye, is_begun, rates): (
+            bool,
+            Option<cull::Eye<'_>>,
+            bool,
+            Option<&wgpu::TextureView>,
+        ),
     ) -> wgpu::RenderPass<'static> {
         let [r, g, b] = frame.background.map(f64::from);
         let target = |view, load| {
@@ -1009,6 +1036,9 @@ impl Painter {
         pass.set_bind_group(0, view, &[]);
         if !is_begun && has_sky(frame, is_room) {
             self.sky.draw(&mut pass, is_room);
+        }
+        if let Some(rates) = rates {
+            self.focus().mask(&self.device, &mut pass, rates, view);
         }
         let stage = if is_room { Stage::Room } else { Stage::of_picture(frame) };
         self.draw_solid(&mut pass, stage, things, sight);
@@ -1065,6 +1095,11 @@ impl Painter {
         pass
     }
 
+    fn focus(&self) -> &crate::focus::Focus {
+        static FOCUS: std::sync::OnceLock<crate::focus::Focus> = std::sync::OnceLock::new();
+        FOCUS.get_or_init(|| crate::focus::Focus::new(&self.device))
+    }
+
     fn reflections(&self) -> &Reflections {
         self.reflections.get_or_init(|| Reflections::new(&self.device, &self.views))
     }
@@ -1106,7 +1141,7 @@ impl Painter {
             let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
             let mut pass =
-                self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None, false));
+                self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None, false, None));
             self.labels.draw(&mut pass, Stage::Room, (&things.labels, things.labels.all()));
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.

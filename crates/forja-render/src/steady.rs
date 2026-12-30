@@ -52,6 +52,8 @@ pub(crate) struct Fresh<'a> {
     pub(crate) is_same: bool,
     /// From the scene to the last one.
     pub(crate) last: Mat4,
+    /// EXPERIMENT: which pixels were skipped.
+    pub(crate) rates: Option<wgpu::TextureView>,
 }
 
 impl Steady {
@@ -82,6 +84,15 @@ impl Steady {
 
     pub(crate) fn remember(&self, past: Past) {
         self.last.borrow_mut().past = Some(past);
+    }
+
+    /// EXPERIMENT: what the choice of pixels needs of the last picture.
+    pub(crate) fn before(&self, matrix: Mat4, to: Mat4) -> Option<crate::focus::Before> {
+        let last = self.last.borrow();
+        let kept = last.kept.as_ref()?;
+        let to_last = to.as_dmat4().mul_mat4(&matrix.as_dmat4().inverse()).as_mat4();
+        let (light, depth) = (kept.light.clone(), kept.depth.clone());
+        Some(crate::focus::Before { light, depth, to_last, count: last.count })
     }
 
     /// How many pictures are joined before the next one.
@@ -128,7 +139,9 @@ impl Steady {
         });
         let light = create_step(device, LIGHT, size);
         let moves = fresh.moves.unwrap_or_else(|| self.still.clone());
+        let rates = fresh.rates.unwrap_or_else(|| self.still.clone());
         let entries = [
+            (8, wgpu::BindingResource::TextureView(&rates)),
             (0, wgpu::BindingResource::TextureView(fresh.light)),
             (1, wgpu::BindingResource::TextureView(&fresh.depth)),
             (2, wgpu::BindingResource::TextureView(&kept.light)),
@@ -147,7 +160,10 @@ impl Steady {
 }
 
 fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("steady.wgsl"));
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("steady"),
+        source: wgpu::ShaderSource::Wgsl(crate::focus::source(include_str!("steady.wgsl")).into()),
+    });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("steady"),
         layout: None,

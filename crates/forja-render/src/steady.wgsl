@@ -151,15 +151,16 @@ fn fragment(in: Corner) -> @location(0) vec4f {
         // More the nearer it is, in pixels of the result. When there is nothing of before, in pixels
         // of the picture.
         let share = exp(-4.0 * dot(away * larger, away * larger));
-        near += vec4f(color, 1) * share;
+        let is_real = !is_skipped(inside);
+        if is_real { near += vec4f(color, 1) * share; }
         wide += vec4f(color, 1) * exp(-2.3 * dot(away, away));
-        nearest = max(nearest, share);
+        if is_real { nearest = max(nearest, share); }
         mean += color / 9;
         square += color * color / 9;
         low = min(low, color);
         high = max(high, color);
         let deep = textureLoad(depths, inside, 0);
-        if deep < depth {
+        if deep < depth && is_real {
             depth = deep;
             seen = inside;
         }
@@ -169,7 +170,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     // surface the place itself: another one, as wrong in each picture, would make it slide.
     let middle = clamp(pixel, vec2i(0), size - 1);
     let own = textureLoad(depths, middle, 0);
-    if metres(depth) > metres(own) * EDGE {
+    if metres(depth) > metres(own) * EDGE && !is_skipped(middle) {
         depth = own;
         seen = middle;
     }
