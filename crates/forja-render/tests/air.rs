@@ -282,7 +282,7 @@ fn a_look_shows_smooth_changes_of_colour_without_bands() {
     frame.look = Some(Look { smooth_edges: false, contact_shade: false, ..Look::default() });
     let step = largest_step(&frame);
     assert!(step < 0.5, "{step}");
-    frame.look.as_mut().unwrap().resolution = 0.5;
+    frame.quality.resolution = 0.5;
     let step = largest_step(&frame);
     assert!(step < 0.6, "enlarged: {step}");
 }
@@ -412,25 +412,21 @@ fn strong_natural_light_gets_white_little_by_little_and_the_sky_stays_blue() {
 }
 
 #[test]
-fn pixel_art_and_drawings_have_vivid_colours_and_the_rest_natural_ones() {
+fn pixel_art_has_vivid_colours_and_the_rest_natural_ones() {
     let light = [0.5, 0.2, 0.06];
     let art = Art {
         pixels: Some(Pixels { width: SIDE, height: SIDE, palette: Vec::new() }),
         ..Art::default()
     };
-    let draw = |art: &Art, drawn: bool, colors: Option<Colors>| {
+    let draw = |art: &Art, colors: Option<Colors>| {
         let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 9.0)], light);
-        frame.look = Some(Look { drawn, colors, contact_shade: false, ..Look::default() });
+        frame.look = Some(Look { colors, contact_shade: false, ..Look::default() });
         pixel(&draw_with(art, &frame, SIDE), SIDE / 2, SIDE / 2)
     };
     let (natural, vivid) = (Some(Colors::Natural), Some(Colors::Vivid));
     let plain = Art::default();
-    for (art, drawn, usual, other) in [
-        (&plain, false, natural, vivid),
-        (&plain, true, vivid, natural),
-        (&art, false, vivid, natural),
-    ] {
-        assert_eq!(draw(art, drawn, None), draw(art, drawn, usual));
-        assert_ne!(draw(art, drawn, None), draw(art, drawn, other));
+    for (art, usual, other) in [(&plain, natural, vivid), (&art, vivid, natural)] {
+        assert_eq!(draw(art, None), draw(art, usual));
+        assert_ne!(draw(art, None), draw(art, other));
     }
 }

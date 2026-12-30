@@ -78,16 +78,19 @@ fn the_sun_and_pixel_art_do_not_have_contact_shade() {
     assert!((row(&lit, 103) - row(&lit, 160)).abs() < 0.5);
 }
 
-/// A floor seen from above whose maps of the sun have coarse pixels, because it is long, and a thin
-/// post in the middle. The sun comes from the left.
-fn post(shadows: bool) -> Image {
+/// A floor seen from above whose maps of the sun have coarse pixels, because it is long, and
+/// something thin in the middle. The sun comes from the left.
+fn thin(thing: Item, shadows: bool) -> Image {
     let projection = Projection::Orthographic { height: 1.0 };
     let camera = Camera { position: [0.0, 5.0, 3.0], target: [0.0; 3], projection };
     let sun = Sun { color: [0.8; 3], ambient: [0.1; 3], direction: [-1.0, 1.0, 0.0], shadows };
-    let items =
-        vec![cube([0.0, -0.5, 0.0], [300.0, 1.0, 300.0]), cube([0.0, 0.1, 0.0], [0.02, 0.2, 0.2])];
+    let items = vec![cube([0.0, -0.5, 0.0], [300.0, 1.0, 300.0]), thing];
     let look = Some(Look { smooth_edges: false, ..Look::default() });
     draw(&Frame { items, sun, look, ..Frame::new(camera, [0.0; 3]) }, None)
+}
+
+fn post(shadows: bool) -> Image {
+    thin(cube([0.0, 0.1, 0.0], [0.02, 0.2, 0.2]), shadows)
 }
 
 #[test]
@@ -104,4 +107,17 @@ fn what_is_thinner_than_a_pixel_of_the_maps_has_a_shadow_of_the_sun() {
     // The floor does not shade itself, and a sun that has no shadows has none of these.
     assert!(bytes(&image, 20).iter().all(|it| f32::from(*it) > open * 0.97));
     assert!(bytes(&post(false), 100)[106..124].iter().all(|it| f32::from(*it) > open * 0.9));
+}
+
+#[test]
+fn the_fine_shadow_of_the_sun_has_no_pattern_of_pixels() {
+    // A bar in the air, so narrow that some of the steps towards the sun go past it.
+    let image = thin(cube([0.0, 0.12, 0.0], [0.02, 0.02, 0.8]), true);
+    let rows: Vec<_> = (92..108).map(|row| bytes(&image, row)).collect();
+    // Nothing changes along the bar, so the shadow does not change from one row to the next.
+    for x in 104..180 {
+        let column = rows.iter().map(|it| it[x]);
+        let (low, high) = (column.clone().min().unwrap(), column.max().unwrap());
+        assert!(high - low <= 12, "column {x}: {low} {high}");
+    }
 }

@@ -49,7 +49,7 @@ pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
 pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES, Matter};
 pub use forces::Forces;
-pub use hair::{Cover, HAIR_LOCKS, Hair};
+pub use hair::{HAIR_LOCKS, Hair, HairGuide, even_directions, roots_of};
 pub use input::{
     Controls, InputFrame, InputLog, InputSpan, MAX_AXIS, MAX_ENTITY_TICKS, MAX_SPANS, MAX_TICKS,
     PHYSICS_WORK, SOFT_WORK,
@@ -103,5 +103,7 @@ pub use unique::unique_names;
 pub use values::{MAX_VALUE_NUMBER, MAX_VALUE_TEXT, MAX_VALUES, Value};
 pub use water::Water;
 
-/// Version of the scene and input log formats this engine reads.
+/// Version of the files this engine reads, except scenes and saved games.
 pub const FORMAT_VERSION: u32 = 1;
+/// The one of scenes and of saved games, which keep what a scene has.
+pub const SCENE_FORMAT: u32 = 2;

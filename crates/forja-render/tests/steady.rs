@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use common::{arm, face};
 use forja_assets::{Model, Texture};
 use forja_render::{
-    Art, Frame, Image, Item, PlacedEffect, PlacedModel, PlacedSprite, Renderer, SheetArt,
+    Art, Frame, Image, Item, PlacedEffect, PlacedModel, PlacedSprite, Quality, Renderer, SheetArt,
 };
 use forja_schema::{
     Animation, Camera, Emitter, Look, ModelAnimation, Pixels, Projection, Shape, Sheet, Sprite,
@@ -26,8 +26,9 @@ fn frame(steady: bool) -> Frame {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let sun = Sun { color: [0.0; 3], ambient: [1.0; 3], ..Sun::default() };
-    let look = Some(Look { steady, contact_shade: false, ..Look::default() });
-    Frame { sun, look, ..Frame::new(camera, [0.1; 3]) }
+    let look = Some(Look { contact_shade: false, ..Look::default() });
+    let quality = Quality { steady, ..Quality::default() };
+    Frame { sun, look, quality, ..Frame::new(camera, [0.1; 3]) }
 }
 
 fn item(id: u64, x: f32, size: [f32; 3]) -> Item {

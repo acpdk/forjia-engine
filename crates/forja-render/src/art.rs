@@ -17,6 +17,8 @@ pub struct Art {
     /// Models that will have a material, each with the name of the material, to be ready before
     /// they are seen.
     pub coated_models: BTreeSet<(String, String)>,
+    /// Materials that a cloth will have, to be ready before it is seen.
+    pub coated_cloths: BTreeSet<String>,
     /// Whether things may break into pieces, to be ready before the first one does.
     pub breaks: bool,
     /// The images of sprites and tiles.
@@ -39,6 +41,8 @@ pub struct Art {
     /// The looks that its frames may have. The first frame prepares all of them, and models send
     /// light back only if one has `bounced_light`.
     pub looks: Vec<Look>,
+    /// Whether some of its frames may be drawn with fewer pixels, which the first one prepares too.
+    pub enlarges: bool,
     /// What [`Art::prepare`] did, to draw sooner. Nothing leaves that work to whoever draws.
     pub shapes: Shapes,
 }

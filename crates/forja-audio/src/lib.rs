@@ -15,6 +15,7 @@
 #![allow(clippy::disallowed_methods, reason = "nothing here goes back to the simulation")]
 
 mod ahead;
+mod analysis;
 mod bank;
 mod ducking;
 mod echo;
@@ -30,6 +31,7 @@ mod place;
 mod rooms;
 mod voice;
 
+pub use analysis::{BandLevels, Loudness, MaskedEvent, Part, loudness, masked_events};
 pub use bank::{MAX_SOUND_SECONDS, SoundBank};
 pub use far::{FarMixer, Orders, Station};
 pub use loops::MAX_LOOP_VOICES;

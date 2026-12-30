@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::Quality;
 use forja_pieces::Piece;
 use forja_schema::{
     Actor, Camera, Cloth, Coat, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
@@ -23,6 +24,8 @@ pub struct Frame {
     pub fog: Option<Fog>,
     /// How the light becomes a picture.
     pub look: Option<Look>,
+    /// What the engine decides about it.
+    pub quality: Quality,
     /// Everything to draw as a shape.
     pub items: Vec<Item>,
     /// Everything to draw as a shape with a material of the game.
@@ -240,6 +243,8 @@ pub struct PlacedHole {
 pub struct PlacedCloth {
     /// What it is made of.
     pub cloth: Cloth,
+    /// Its material, instead of what `cloth` says of its looks.
+    pub coat: Option<Coat>,
     /// Which thing it is, and its colour. Its place says nothing here.
     pub item: Item,
     /// Its points in metres, row by row from the upper left corner seen from the front. Nothing is
@@ -259,8 +264,7 @@ pub struct PlacedHair {
     /// The box around the ball where it grows, and its colour.
     pub item: Item,
     /// The points in metres of the locks that it follows, each one from the root to the end. They
-    /// grow where [`Cover::roots`](forja_schema::Cover::roots) says for
-    /// [`HAIR_LOCKS`](forja_schema::HAIR_LOCKS). Nothing is drawn if there are more or less.
+    /// grow where [`Hair::roots`](forja_schema::Hair::roots) says. Nothing is drawn if there are more or less.
     pub points: Vec<[f32; 3]>,
     /// Points in each lock.
     pub row: usize,
@@ -343,6 +347,7 @@ impl Frame {
             sky: None,
             fog: None,
             look: None,
+            quality: Quality::default(),
             items: Vec::new(),
             coats: Vec::new(),
             fills: Vec::new(),

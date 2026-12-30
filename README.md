@@ -37,7 +37,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--keep-resolution] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -86,7 +86,7 @@ and the `longest`. A game that feels smooth has them all near the middle one:
   ticks per second all but a few are 2; other numbers make what moves shake.
 - `pictures.resolution`: the share of the width and height that was drawn before enlarging it: the `least`
   of the play, the `last` and how many `changes` there were. `play` lowers it, down to 0.5 at the lowest
-  rate of the quality mode, when pictures take too long, and raises it when there is time. `--keep-resolution` turns this off. Null in pixel art and with
+  rate of the quality mode, when pictures take too long, and raises it when there is time. Null in pixel art and with
   `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
@@ -309,7 +309,7 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   most when a large part of the picture shines.
 - `look` shows the colours of a 3D scene as an eye sees them: the same in the light and in the shadow,
   and white little by little when very bright. Ask for nothing to get it. `"colors": "vivid"` makes them
-  stronger, as pixel art and `drawn` have them. For a scene that looks real, leave `tint` and
+  stronger, as pixel art has them. For a scene that looks real, leave `tint` and
   `saturation` at 1; a `contrast` of 1.1 to 1.2 is that of a photograph, and changes no colour. Then get
   these right, in linear RGB:
   - The light: `schema` says the colours of the sun, the sky, a fire and a bulb.
@@ -326,28 +326,23 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - `look` gives the picture its colour: `tint` multiplies red, green and blue, as a filter (`[1, 0.85,
   0.7]` is warm), `saturation` goes from 0, black and white, to 2, and `contrast` from 0.5 to 2. With
   1 everywhere, nothing changes.
-- `look` with `"drawn": true` makes things look drawn: light falls in steps, shadows end in a line, a
-  dark line goes around what is in front, and models with bones have a bright edge that tells them
-  from what is behind. It looks best with plain colours; photographs keep their detail.
-- `look` can draw the scene smaller and enlarge it, for slow devices: with `"resolution": 0.5` only a
-  quarter of the pixels are computed, and its edges stay sharp. 0.67 is hard to tell from the whole
-  picture. `texts` keep every pixel, and pixel art goes without it. A menu can let the player choose.
-- `look` with `"steady": true` joins each picture with the ones before, so that edges and thin things
-  do not shake or break up when something moves. It also gives back most of the detail that a low
-  `resolution` loses. Something of what moved fast may be seen for a moment behind it. `capture` joins
-  16 pictures of the same moment, so it takes longer, and shows what is seen when nothing moves.
-- `look` with `"skip_hidden": true` lets the graphics card choose which triangles of the models it
-  draws, without those that something hides. The picture is the same. It is for scenes with many
-  detailed models behind walls or other things, and it is still a test: compare `middle` with
-  `skip hidden` in `milliseconds_without`, which `measure` gives, before leaving it on.
-- `look` with `"many_lamps": true`, which needs `"steady": true`, is for scenes with dozens or hundreds
-  of lamps. Up to 512 light one picture and the 128 nearest to the camera may have shadows, less fine
-  the farther they are. Each pixel looks at the shadow of 4 lamps chosen by chance, and joining
-  pictures cleans the noise, of which a little may stay in shadows. With 16 lamps or fewer the
-  picture is better without it. Its time on real graphics cards is not measured yet: `measure` tells it.
+- A drawing, with light in steps and a dark line around things, is made with materials: copy it from
+  [examples/](examples/README.md).
+- How sharp and how steady a picture is belongs to the engine, and a scene has nothing to say about it:
+  - Pictures of a 3D level with a `look` are joined with the ones before, so that edges and thin things do not
+    shake or break up when something moves, and fewer pixels are hard to tell from all of them. Something of
+    what moved fast may be seen for a moment behind it. `capture` joins 16 pictures of the same moment, so it
+    takes longer, and shows what is seen when nothing moves. With `"smooth_edges": false`, without a `look`
+    and in levels of drawings seen without perspective, each picture is alone.
+  - With more than 16 lamps with shadows, or more than 64 in all, each pixel of those pictures looks at a few of
+    them chosen by chance. Up to 512 light one picture and the 128 nearest to the camera may have shadows,
+    less fine the farther they are. A little noise may stay in shadows.
+  - `play` lowers the resolution when the computer needs it, as the [quality mode](#how-regular-a-play-is) of the
+    player says.
+  - None of it touches pixel art, whose pixels are always exact.
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 - A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
-  of it, say so in `"other_looks": [{"steady": true}]`, or the picture stops for a moment when it comes,
+  of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
   and with `bounced_light` models send no light back.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
@@ -383,7 +378,8 @@ fn surface(at: At, plain: Surface) -> Surface {
   nearly everything, 0 in a drawing), `reflectivity` (the share of what is around that it reflects to the camera
   there, for a file that knows it better, as that of water does: 0 leaves it to `shine` and `roughness`), `normal`,
   `glow` (light of its own, that may be above 1), `open` (the share of the light from all sides that
-  arrives), `is_unlit` (its colour as it is, without light)
+  arrives), `sheen` (light of short hairs at its edges, as velvet has), `transmission` (the share of the
+  light behind it that comes through, as in a curtain or a leaf), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
   it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
@@ -650,11 +646,11 @@ the one it has where it is deep.
 - The colour of deep water is dark: [0.03, 0.12, 0.12] in a clear lake, [0.02, 0.08, 0.12] in the sea.
 - Nothing floats or gets wet by itself: the rules, or `physics` with `"sensor": true`, decide what
   water does.
-  Reflections look clean with `"steady": true` in `look`; without it they have some grain.
+  Reflections look clean when the level has a `look`; without it they have some grain.
 
 ## Cloth and hair
 
-Flags, curtains, capes and hair are described with a few numbers, and need no model or texture:
+Flags, curtains, capes and fur are described with a few numbers, and need no model or texture:
 
 ```json
 "wind": {"direction": [1, 0, 0.2], "speed": 4},
@@ -669,12 +665,18 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
 ```
 
 - A cloth is a sheet as wide and as tall as `size`, held by its `top`, its `top_corners`, its `left`,
-  its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness`, `shine`, `fuzz` and
-  `thinness` go from 0 to 1 and make silk, canvas, satin, velvet or a thin curtain that lets light
-  through.
+  its four `corners` or `nothing`. A curtain has a `fullness` of 2. `stiffness` goes from 0, silk,
+  to 1, thick canvas. It is matt, and a [`material`](#materials-of-the-game) makes it look as the game says:
+  satin, velvet, a thin curtain that lets light through, images, emblems or holes. There
+  `at.uv` goes from its upper left corner, `at.size` is what the sheet measures with its folds, and
+  [examples/](examples/README.md) has one for these fabrics.
 - `hair` grows from the ball that fits in `size`, which is not drawn: put it around the head of a
-  model. `"cover": "all"` makes fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
-  choose the rest, and `strands` how many hairs there are.
+  model. Alone it grows everywhere, as fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
+  choose the rest, and `strands` how many hairs there are. With
+  `guides` it is a hairstyle: up to 256 guide hairs that every hair follows. Each one has its `root`, the
+  `points` that it is combed through, its `length_scale`, the `pinned_fraction` that stays as it is combed, the
+  `radius` where hairs grow around it, and its `group`: a parting opens between two of them. A formula in
+  the rules writes them, as in [examples/](examples/README.md), and the engine moves them.
 - `worn` keeps it in the place that it has at the start beside another entity. With `bone` it also
   follows that bone in the picture; `check` lists the `bones` of each model.
 - Both rest on what has [physics](#physics) and push nothing. `wind` moves them, and nothing stops it.
@@ -683,7 +685,7 @@ Flags, curtains, capes and hair are described with a few numbers, and need no mo
   how much its most pulled thread is `stretch`ed. Rules read the same with `world.soft_thing(id)`,
   change `body.cloth` and `body.hair`, and change `world.wind`.
 - Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
-- A cloth has one colour and goes through itself, and hair falls to both sides of a line in the middle.
+- A cloth has one colour and goes through itself.
 - Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
 
 ## The shape of the picture
@@ -1188,7 +1190,8 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   without a gap and is what most devices play without converting it. `check --sounds` says how to
   convert any other file with FFmpeg.
 - An agent checks the sound without speakers: `listen` writes the same mix a player hears, and
-  answers with its loudest peak and with the sounds that never played.
+  answers with its loudest peak and with the sounds that never played. [Its analysis](#analysis-of-the-sound)
+  says the rest.
 - `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
   sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
   In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
@@ -1219,6 +1222,21 @@ Two switches in `sounds.json` make events and loops lose what they lose in the w
 `"music_ducking_db": 8` in `sounds.json` is the most that the music gets quieter when an effect needs it to be
 heard. It only does so in the tones where both coincide, and only as much as is missing: the rest of the music
 goes on as it was recorded. Without it the music never changes.
+
+### Analysis of the sound
+
+`listen` answers with `analysis`, and turns what can be mended into a warning that says how:
+
+- `integrated_loudness_lufs` and `max_momentary_loudness_lufs`: how loud the whole and its loudest 0.4 seconds
+  are, as studios measure it (ITU-R BS.1770). `true_peak_db` is the highest point of the wave, also between two
+  samples.
+- `masked_events`: each kind of event that nobody notices, how many `times` of its `total`, the first tick, what
+  covers it (`masked_by`) and how much louder it should be (`needed_boost_db`), or `null` when it makes almost no
+  sound by itself.
+- `file_issues`: recordings with `leading_silence`, an `abrupt_end` that clicks, a `loop_discontinuity` where they
+  repeat, or `clipping`.
+
+It measures; it does not say whether a sound suits the game.
 
 ### Echo of a room
 

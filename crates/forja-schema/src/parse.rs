@@ -1,6 +1,7 @@
 use serde::de::DeserializeOwned;
 
 use crate::diagnostic::limit;
+use crate::scene::check_scene_format;
 use crate::{Bindings, Controls, Diagnostic, InputLog, Promises, Scene, Sounds};
 
 /// Largest file the engine reads, in bytes.
@@ -12,7 +13,8 @@ pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// The first [`MAX_DIAGNOSTICS`](crate::MAX_DIAGNOSTICS) mistakes, or only the first one when the
 /// text does not have the shape of a scene.
 pub fn parse_scene(text: &str) -> Result<Scene, Vec<Diagnostic>> {
-    let scene: Scene = parse(text, &as_in_schema("scene"))?;
+    let scene: Scene =
+        parse(text, &as_in_schema("scene")).map_err(|found| with_old_format(text, found))?;
     fail_on_any(scene.validate()).map(|()| scene)
 }
 
@@ -63,6 +65,25 @@ pub fn parse_save<T: DeserializeOwned>(text: &str) -> Result<T, Vec<Diagnostic>>
     )
 }
 
+/// Puts first what a scene of an older format has to change: a field that went away is also a mistake
+/// in its shape, which alone does not say why.
+fn with_old_format(text: &str, mut found: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        format: u32,
+        // Other files also say format 1, and only a scene has this.
+        #[serde(rename = "entities")]
+        _entities: serde::de::IgnoredAny,
+    }
+    if let Ok(Head { format: 1, .. }) = serde_json::from_str(text) {
+        let mut all = Vec::new();
+        check_scene_format(1, &mut all);
+        all.append(&mut found);
+        return all;
+    }
+    found
+}
+
 fn fail_on_any(mut found: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {
     limit(&mut found);
     if found.is_empty() { Ok(()) } else { Err(found) }
@@ -100,7 +121,7 @@ mod tests {
 
     fn scene() -> Value {
         json!({
-            "format": 1, "seed": 7, "background": [0, 0, 0],
+            "format": 2, "seed": 7, "background": [0, 0, 0],
             "camera": {"position": [0, 5, 5], "target": [0, 0, 0],
                        "projection": {"kind": "perspective", "fov_degrees": 60}},
             "entities": [{"id": "a", "tags": [], "position": [0, 0, 0],
@@ -121,9 +142,26 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_of_the_first_format_with_a_field_that_went_away_says_what_to_do() {
+        for field in ["resolution", "steady", "many_lamps", "skip_hidden", "drawn"] {
+            let mut old = scene();
+            old["look"] = json!({ field: 1 });
+            let one = |old: &Value| parse_scene(&old.to_string()).unwrap_err();
+            assert_eq!(one(&old).len(), 1, "{field}");
+            assert_eq!(one(&old)[0].code, "bad_shape", "{field}");
+            old["format"] = json!(1);
+            let found = one(&old);
+            assert_eq!((found[0].code, found[1].code), ("unknown_format", "bad_shape"), "{field}");
+            assert!(found[0].fix.contains(field), "{field}: {}", found[0].fix);
+        }
+        let other = parse_scene(r#"{"format": 1, "ticks": 9, "spans": []}"#).unwrap_err();
+        assert_eq!((other.len(), other[0].code), (1, "bad_shape"));
+    }
+
+    #[test]
     fn says_where_each_mistake_is() {
         let cases = [
-            ("/format", json!(2), "unknown_format", "format"),
+            ("/format", json!(1), "unknown_format", "format"),
             ("/seed", json!("x"), "bad_shape", "seed"),
             ("/background", json!([0, 0, 255]), "bad_color", "background"),
             ("/camera/position", json!([0, 9, 0]), "vertical_camera", "camera.target"),
@@ -596,12 +634,9 @@ mod tests {
             ),
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
             ("other_looks", json!([{}, {"glow": 1.5}]), "bad_look", "other_looks[1].glow"),
-            ("other_looks", json!([{"many_lamps": true}]), "bad_look", "other_looks[0].many_lamps"),
             ("other_looks", json!(vec![json!({}); 9]), "too_many_looks", "other_looks"),
             ("look", json!({"saturation": 2.5}), "bad_look", "look.saturation"),
-            ("look", json!({"resolution": 0.4}), "bad_look", "look.resolution"),
             ("look", json!({"contrast": 0}), "bad_look", "look.contrast"),
-            ("look", json!({"many_lamps": true}), "bad_look", "look.many_lamps"),
             ("look", json!({"tint": [1, 1, 2]}), "bad_color", "look.tint"),
         ] {
             let found = read(field, value).unwrap_err();

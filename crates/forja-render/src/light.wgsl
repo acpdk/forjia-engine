@@ -22,7 +22,7 @@ struct View {
     shadow_maps: array<mat4x4f, 4>,
     // Metres that a pixel of each shadow map measures.
     shadow_pixels: vec4f,
-    // The first number is 1 when things look drawn, and the second the share of the width of the
+    // The first number is not used. The second is the share of the width of the
     // final picture that is drawn before it is enlarged. The others say how much of the picture
     // everything is moved, to the right and down.
     style: vec4f,
@@ -245,7 +245,8 @@ fn reflected(place: vec3f, toward: vec3f, roughness: f32) -> vec4f {
     return sum;
 }
 
-// How much light from all sides reaches what is seen in a pixel, and how far it is.
+// How much light from all sides reaches what is seen in a pixel, how far it is, and the share of the
+// sun that something close hides.
 @group(0) @binding(5) var contact: texture_2d<f32>;
 
 // The camera draws nothing nearer or further, in metres, as in `scene.rs`.
@@ -273,11 +274,11 @@ fn contact_at(pixel: vec4f) -> f32 {
     var hidden = 0.0;
     for (var index = 0; index < 4; index++) {
         let corner = vec2i(index & 1, index >> 1);
-        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0).rg;
+        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0).rgb;
         let beside = mix(1 - part, part, vec2f(corner));
-        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(abs(shade.g) - away) / (away * 0.03), 0);
+        let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
         sum += vec2f(shade.r, 1) * weight;
-        hidden += select(0.0, weight, shade.g < 0);
+        hidden += shade.b * weight;
     }
     past_near = 1 - hidden / max(sum.g, 0.0001);
     return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
@@ -326,6 +327,13 @@ fn light_around(place: vec3f, normal: vec3f) -> vec3f {
     return near.rgb + (around.rgb + sky * (1 - around.a)) * (1 - near.a);
 }
 
+// The same when what the rooms and the things around the camera send is known. `light_around` does not call
+// it, because with the software driver of Mesa that made boxes and balls take 10 percent longer.
+fn light_with(near: vec4f, around: vec4f, normal: vec3f) -> vec3f {
+    let sky = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
+    return near.rgb + (around.rgb + sky * (1 - around.a)) * (1 - near.a);
+}
+
 // What the middle of a room sees of a surface.
 struct Seen {
     @location(0) light: vec4f,
@@ -337,18 +345,6 @@ fn seen_in_room(light: vec4f, share: vec3f, place: vec3f) -> Seen {
     // The fog hides it too.
     let clear = share * fog_before(place).a;
     return Seen(light, vec4f(clear, light.a));
-}
-
-// The light on a surface that faces it so much, from 0 to 1. In a drawing it falls in two steps.
-fn faced(facing: f32) -> f32 {
-    if view.style.x == 0 { return facing; }
-    return 0.35 * smoothstep(0.02, 0.08, facing) + 0.45 * smoothstep(0.45, 0.51, facing);
-}
-
-// The share of a light that is not in the shadow. In a drawing its edge is a line.
-fn unshaded(light: f32) -> f32 {
-    if view.style.x == 0 { return light; }
-    return smoothstep(0.35, 0.65, light);
 }
 
 // Light of the sun on a surface that looks at `normal`.
@@ -579,7 +575,7 @@ fn even_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
         let away = place - lamp.place;
         let share = lamp_share(lamp, length(away), 0.1);
         if share <= 0 { continue; }
-        sum += lamp.color.rgb * share * unshaded(lamp_shadow(lamp, away, normal));
+        sum += lamp.color.rgb * share * lamp_shadow(lamp, away, normal);
     }
     return sum;
 }

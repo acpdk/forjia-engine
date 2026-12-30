@@ -111,19 +111,10 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
             left_out.join(", ")
         ));
     }
-    let off = [
-        ("steady", look.is_some_and(|it| it.steady)),
-        ("many_lamps", look.is_some_and(|it| it.many_lamps)),
-        ("auto_exposure", look.is_some_and(|it| it.auto_exposure.is_some())),
-    ];
+    let off = [("auto_exposure", look.is_some_and(|it| it.auto_exposure.is_some()))];
     for (name, _) in off.into_iter().filter(|(_, is_on)| *is_on) {
         envelope =
             envelope.with_warning(format!("the engine is judged without `{name}` of `look`"));
-    }
-    if look.is_some_and(|it| it.drawn) {
-        let text =
-            "`drawn` of `look` changes the light on purpose, and here it counts as a mistake";
-        envelope = envelope.with_warning(text.to_string());
     }
     if found.noise > found.tiles / 3.0 {
         envelope = envelope

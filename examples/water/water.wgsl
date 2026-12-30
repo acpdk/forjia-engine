@@ -143,7 +143,7 @@ fn surface(at: At, plain: Surface) -> Surface {
     out.roughness = max(STILL, pow(2 * waves.lost, 0.25));
     out.shine = REFLECTION;
     let rough = out.roughness * out.roughness;
-    let share = REFLECTION + (1 - REFLECTION) * pow(1 - max(dot(out.normal, at.to_eye), 0.02), 5 / (1 + 4 * rough));
+    let share = REFLECTION + (1 - REFLECTION) * pow(1 - clamp(dot(out.normal, at.to_eye), 0.02, 1), 5 / (1 + 4 * rough));
 
     // Seen from its side, a rough surface shows many small ones that look more at the camera.
     out.reflectivity = share;

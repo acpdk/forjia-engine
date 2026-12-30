@@ -48,7 +48,7 @@ const MIN_TILT: f32 = 0.001;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
-    /// Format version; this engine reads 1.
+    /// Format version; this engine reads 2.
     pub format: u32,
     /// Start of the random sequence; the same seed and inputs give the same game.
     pub seed: u64,
@@ -75,7 +75,7 @@ pub struct Scene {
     pub look: Option<Look>,
     /// Other looks that the rules may give to the level while it is played. They are prepared when it
     /// starts, so that the picture does not stop for a moment when they come. Only what they turn on
-    /// matters, such as `steady`: `exposure`, `glow` and the colours need nothing.
+    /// matters, such as `mirrors`: `exposure`, `glow` and the colours need nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_OTHER_LOOKS))]
     pub other_looks: Vec<Look>,
@@ -329,7 +329,7 @@ impl Scene {
     /// Every rule the types cannot express that this scene breaks.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
-        check_format(self.format, &mut found);
+        check_scene_format(self.format, &mut found);
         check_color("background", self.background, &mut found);
         self.camera.validate(&mut found);
         if let Some(sun) = &self.sun {
@@ -531,14 +531,31 @@ impl Entity {
     }
 }
 
-pub(crate) fn check_format(format: u32, found: &mut Vec<Diagnostic>) {
-    if format != crate::FORMAT_VERSION {
+pub(crate) fn check_format(format: u32, expected: u32, found: &mut Vec<Diagnostic>) {
+    if format != expected {
         found.push(Diagnostic::new(
             "unknown_format",
             "format",
             format!("format {format} is not supported"),
-            format!("Write {}.", crate::FORMAT_VERSION),
+            format!("Write {expected}."),
         ));
+    }
+}
+
+/// Says what a scene of the first format has to change.
+pub(crate) fn check_scene_format(format: u32, found: &mut Vec<Diagnostic>) {
+    if format == 1 {
+        found.push(Diagnostic::new(
+            "unknown_format",
+            "format",
+            "format 1 had looks that are now materials and rules of each game, and settings that the engine \
+             now decides",
+            "Write 2. If it has `look.drawn`, `shine`, `fuzz` or `thinness` of a cloth, or `cover` of hair, \
+             copy what does the same from `examples/`. Delete `resolution`, `steady`, `many_lamps` and \
+             `skip_hidden` from every look: the engine decides them.",
+        ));
+    } else {
+        check_format(format, crate::SCENE_FORMAT, found);
     }
 }
 

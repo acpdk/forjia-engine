@@ -24,8 +24,6 @@ use crate::pace::Pace;
 use crate::pace::Rate;
 use crate::quality::QualityMode;
 use crate::report::{describe, frame_of, render_failure, status_name, with_warnings};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::resolution::ready_to_enlarge;
 use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
@@ -71,9 +69,6 @@ pub(crate) struct PlayOptions {
     /// screen shows fewer
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_TICKS_PER_SECOND)))]
     fps: Option<u32>,
-    /// Always draw every pixel, also when the computer cannot show enough pictures per second with them
-    #[arg(long)]
-    keep_resolution: bool,
     #[arg(long)]
     fullscreen: bool,
     /// Most force of the wheel, and rumble of a gamepad, in percent; start low with a strong wheel
@@ -139,7 +134,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     let mut simulation = options.from.simulation(game, &levels)?;
     let art = {
         let world = simulation.world();
-        art_of(&levels, None, (world.level(), world.look.as_ref()), options)?
+        art_of(&levels, None, (world.level(), world.look.as_ref()))?
     };
     let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
@@ -165,12 +160,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     let clock = Clock::start();
-    let screen = Screen::start(
-        renderer,
-        Some(window),
-        clock,
-        (options.quality_mode, options.keep_resolution),
-    );
+    let screen = Screen::start(renderer, Some(window), clock, options.quality_mode);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) = picture_of(&platform, &simulation, (options, clock.now(), None)) {
         screen.warm_up(&picture).await;
@@ -188,7 +178,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
         let ready = level.and_then(|level| ahead.take(level));
         #[cfg(target_arch = "wasm32")]
         let ready = None;
-        let art = art_of(&levels, ready, (level, look), options)?;
+        let art = art_of(&levels, ready, (level, look))?;
         read_bindings::<G>(&options.bindings, &art.fonts)?;
         #[cfg(not(target_arch = "wasm32"))]
         screen.load(art);
@@ -291,12 +281,10 @@ async fn run<G: Game>(
 }
 
 /// What `level` draws with, which `ready` has if it was loaded before.
-#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a page has no such option"))]
 fn art_of(
     levels: &LevelFiles,
     ready: Option<Art>,
     (level, look): (Option<&str>, Option<&Look>),
-    options: &PlayOptions,
 ) -> Result<Art, Envelope> {
     let art = match ready {
         Some(mut art) => {
@@ -305,9 +293,8 @@ fn art_of(
         }
         None => levels.load_art(level, look)?,
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let art = if options.keep_resolution { art } else { ready_to_enlarge(art) };
-    Ok(art)
+    // A browser never enlarges.
+    Ok(Art { enlarges: cfg!(not(target_arch = "wasm32")), ..art })
 }
 
 /// The game as it is now. A phone has no place to draw since a moment before it says that the game is

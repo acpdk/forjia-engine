@@ -3,7 +3,7 @@
 
 use forja_assets::Texture;
 use forja_render::{
-    Art, Frame, Image, Item, PlacedLamp, PlacedPuppet, PlacedSprite, Renderer, SheetArt,
+    Art, Frame, Image, Item, PlacedLamp, PlacedPuppet, PlacedSprite, Quality, Renderer, SheetArt,
 };
 use forja_schema::{
     Actor, Animation, Blend, Camera, Lamp, Look, ModelAnimation, Paint, Projection, Puppet, Shape,
@@ -294,8 +294,9 @@ fn a_puppet_that_moves_is_as_sharp_as_a_still_one() {
         arm.item.id = 7;
         arm.actor.turn = [("elbow".to_string(), f32::from(step) * 4.0)].into();
         let sun = Sun { color: [0.0; 3], ambient: [1.0; 3], ..Sun::default() };
-        let look = Some(Look { steady: true, contact_shade: false, ..Look::default() });
-        Frame { sun, look, ..frame(vec![arm]) }
+        let look = Some(Look { contact_shade: false, ..Look::default() });
+        let quality = Quality { steady: true, ..Quality::default() };
+        Frame { sun, look, quality, ..frame(vec![arm]) }
     };
     let difference = |a: &Image, b: &Image| {
         let sum: f64 = a.rgba.iter().zip(&b.rgba).map(|(a, b)| f64::from(a.abs_diff(*b))).sum();

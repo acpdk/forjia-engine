@@ -104,7 +104,9 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let zooms = vec2f(length(rows[0].xyz), length(rows[1].xyz));
     let zoom = zooms.y / select(1.0, -place.z, has_depth);
     let reach = min(REACH * zoom / 2, MOST_HEIGHT) * height;
-    let sun = near_sun(place, normal, zooms, f32((pixel.x + pixel.y * 3) & 3) / 4 + 0.125);
+    // The four of each 2 x 2 pixels begin at different places, and `smooth_out` joins them.
+    let begin = f32((pixel.x & 1) * 2 + ((pixel.x + pixel.y) & 1)) / 4 + 0.125;
+    let sun = near_sun(place, normal, zooms, begin);
     let away = select(place.z, -place.z, sun > 0);
     if reach < 1 { return vec4f(1, away, 0, 0); }
     // Neighbours look in different directions; the smoothing of 4 x 4 pixels joins them.
@@ -147,18 +149,23 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     return vec4f(pow(saturate(seen / f32(SLICES)), STRENGTH), away, 0, 0);
 }
 
-// Joins 4 x 4 pixels at the same distance.
+// Joins 4 x 4 pixels at the same distance. The third number is the share of the sun that something
+// close hides, of 3 x 3: with these weights each of the four beginnings of `near_sun` counts the same.
 @fragment
 fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let size = vec2i(textureDimensions(rough));
     let middle = textureLoad(rough, vec2i(at.xy), 0).rg;
     let away = abs(middle.g);
     var sum = vec2f(0);
+    var hidden = vec2f(0);
     for (var index = 0; index < 16; index++) {
-        let pixel = clamp(vec2i(at.xy) + vec2i(index % 4 - 2, index / 4 - 2), vec2i(0), size - 1);
+        let beside = vec2i(index % 4 - 2, index / 4 - 2);
+        let pixel = clamp(vec2i(at.xy) + beside, vec2i(0), size - 1);
         let other = textureLoad(rough, pixel, 0).rg;
         let weight = max(1 - abs(abs(other.g) - away) / (away * 0.05), 0.001);
         sum += vec2f(other.r, 1) * weight;
+        let tent = max(vec2f(2) - abs(vec2f(beside)), vec2f(0));
+        hidden += vec2f(f32(other.g < 0), 1) * weight * tent.x * tent.y;
     }
-    return vec4f(sum.r / sum.g, middle.g, 0, 0);
+    return vec4f(sum.r / sum.g, away, hidden.r / hidden.g, 0);
 }

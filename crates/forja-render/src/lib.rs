@@ -30,7 +30,6 @@ mod grid;
 mod grids;
 mod hairs;
 mod images;
-mod ink;
 mod items;
 mod kept;
 mod labels;
@@ -59,6 +58,7 @@ mod past;
 mod picture;
 mod puppets;
 mod pyramid;
+mod quality;
 mod reflections;
 mod ripples;
 mod rounds;
@@ -102,4 +102,5 @@ pub use frame::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;
+pub use quality::{LEAST_RESOLUTION, Quality};
 pub use window::WindowRenderer;

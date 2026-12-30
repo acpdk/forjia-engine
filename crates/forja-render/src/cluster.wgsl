@@ -25,7 +25,9 @@ struct Batch {
     draws: u32,
     // 1 for the second draw, whose pairs go from the end of its places in the list to the beginning.
     is_second: u32,
+    // Metres that the material of the game may take a corner from its place.
+    reach: f32,
 }
 
 // Numbers of a place in the buffer: three rows, a colour and the first bone.
-const PLACE = 17u;
+const PLACE_NUMBERS = 17u;

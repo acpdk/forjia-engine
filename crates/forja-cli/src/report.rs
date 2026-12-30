@@ -2,7 +2,7 @@ use forja_core::{Game, Ripple, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
     Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedCoat, PlacedEffect, PlacedGrid, PlacedHair,
     PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedPuppet,
-    PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater, RenderError,
+    PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater, Quality, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -164,7 +164,14 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             (points, soft.row, on)
         });
         if let Some(((points, row, on), cloth)) = soft.clone().zip(body.cloth.clone()) {
-            frame.cloths.push(PlacedCloth { cloth, item, points, row, on });
+            frame.cloths.push(PlacedCloth {
+                cloth,
+                coat: body.material.clone(),
+                item,
+                points,
+                row,
+                on,
+            });
             continue;
         }
         let has_hair = body.hair.is_some();
@@ -209,6 +216,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             }
         }
     }
+    frame.quality = Quality::of(&frame);
     frame
 }
 

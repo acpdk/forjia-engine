@@ -1,4 +1,4 @@
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use forja_schema::{Camera, Look, Screen};
@@ -16,7 +16,6 @@ use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
-use crate::ink::Ink;
 use crate::items::Items;
 use crate::kept::{Copier, Emptier, KeptMaps, Map};
 use crate::labels::{self, Labels};
@@ -47,7 +46,9 @@ use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
 use crate::world::{Around, World};
-use crate::{Art, Frame, Item, RenderError, items, models, sprites, view};
+use crate::{
+    Art, Frame, Item, LEAST_RESOLUTION, Quality, RenderError, items, models, sprites, view,
+};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Lowest picture where large particles may have a quarter of the pixels. In a lower one that is too few.
@@ -94,7 +95,6 @@ pub(crate) struct Painter {
     smoke: SmokePainter,
     /// Made when a scene first asks for them.
     pub(crate) contact: OnceCell<Contact>,
-    pub(crate) ink: OnceCell<Ink>,
     adapt: Adapt,
     finish: Finish,
     pub(crate) letters: Letters,
@@ -115,13 +115,15 @@ pub(crate) struct Painter {
     reflections: OnceCell<Reflections>,
     steady: Steady,
     /// Made when a scene first has them.
-    mirrors: OnceCell<Mirrors>,
+    pub(crate) mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     /// The shapes that the picture may have.
     shapes: Option<Screen>,
     /// Those that the next picture prepares.
     looks: RefCell<Vec<Look>>,
+    /// Whether some may have fewer pixels.
+    enlarges: Cell<bool>,
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
     pub(crate) most_resolution: f32,
     palette: Option<Palette>,
@@ -146,7 +148,7 @@ struct Things<'a> {
     films: Vec<coats::Film<'a>>,
     fills: Vec<Filled<'a>>,
     models: models::Prepared<'a>,
-    cloths: cloths::Prepared,
+    cloths: cloths::Prepared<'a>,
     hairs: hairs::Prepared,
     sprites: sprites::Prepared<'a>,
     puppets: puppets::Prepared<'a>,
@@ -284,7 +286,6 @@ impl Painter {
             particles,
             smoke: SmokePainter::default(),
             contact: OnceCell::new(),
-            ink: OnceCell::new(),
             adapt,
             finish,
             letters: Letters::default(),
@@ -304,6 +305,7 @@ impl Painter {
             small_size: None,
             shapes: None,
             looks: RefCell::default(),
+            enlarges: Cell::new(false),
             most_resolution: 1.0,
             palette: None,
             wanted_light: RefCell::default(),
@@ -329,6 +331,7 @@ impl Painter {
             self.labels.get_ready();
         }
         self.looks.replace(art.looks.clone());
+        self.enlarges.set(art.enlarges && art.pixels.is_none());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         self.shapes.clone_from(&art.screen);
         let colors = art.pixels.as_ref().map(|it| it.colors()).filter(|it| !it.is_empty());
@@ -398,7 +401,7 @@ impl Painter {
 
     /// The share of the width and height that `frame` asks for; nothing if its pixels are never enlarged.
     pub(crate) fn resolution(&self, frame: &Frame) -> Option<f32> {
-        self.small_size.is_none().then(|| frame.look.as_ref().map_or(1.0, |look| look.resolution))
+        self.small_size.is_none().then_some(frame.quality.resolution)
     }
 
     /// The same, if its pixels need not stay as they are.
@@ -447,12 +450,22 @@ impl Painter {
     fn prepare_looks(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) {
         let mut looks = self.looks.take();
         looks.retain(|look| frame.look.as_ref() != Some(look));
-        if looks.is_empty() {
+        let mut later: Vec<Frame> = looks
+            .into_iter()
+            .map(|look| {
+                let frame = Frame { look: Some(look), ..frame.clone() };
+                Frame { quality: frame.quality.with(Quality::of(&frame)), ..frame }
+            })
+            .collect();
+        if self.enlarges.take() {
+            let quality = Quality { resolution: LEAST_RESOLUTION, ..frame.quality };
+            later.push(Frame { quality, ..frame.clone() });
+        }
+        if later.is_empty() {
             return;
         }
         let hidden = self.create_picture(HIDDEN_SIDE, HIDDEN_SIDE);
-        for look in looks {
-            let frame = Frame { look: Some(look), ..frame.clone() };
+        for frame in later {
             self.draw_things(encoder, &frame, &hidden, true);
         }
         self.forget_last();
@@ -490,8 +503,7 @@ impl Painter {
         let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
-        let is_steady =
-            self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.steady);
+        let is_steady = self.small_size.is_none() && frame.quality.steady;
         if !is_steady || is_alone {
             self.steady.forget();
         }
@@ -503,7 +515,7 @@ impl Painter {
         let shapes: Vec<Item> =
             shapes.chain(self.puppets.missing(frame)).chain(self.coats.missing(frame)).collect();
         let new_cull = || Cull::new(&self.device, &self.views, self.models.materials());
-        let skips_hidden = frame.look.as_ref().is_some_and(|look| look.skip_hidden);
+        let skips_hidden = frame.quality.skip_hidden;
         let cull = skips_hidden.then(|| self.cull.get_or_init(new_cull));
         let aspect = width as f32 / height as f32;
         let matrix = view_projection(&camera, aspect);
@@ -529,9 +541,15 @@ impl Painter {
                 &Sight::new(matrix, height),
             ),
             models: self.models.prepare(&self.device, (frame, &broken), past, cull),
-            cloths: self.cloths.prepare(&self.device, &frame.cloths, past, |cloth| {
-                self.models.carry(frame, cloth.on.as_ref())
-            }),
+            cloths: self.cloths.prepare(
+                &self.device,
+                &frame.cloths,
+                past,
+                |cloth| self.models.carry(frame, cloth.on.as_ref()),
+                |cloth, place| {
+                    self.coats.of_cloth((&self.device, &self.queue), frame, cloth, place)
+                },
+            ),
             hairs: self.hairs.prepare(
                 &self.device,
                 &frame.hairs,
@@ -562,7 +580,7 @@ impl Painter {
         let maps_of = |camera: &Camera, aspect| {
             boxes.as_ref().and_then(|boxes| shadows::maps_of(&frame.sun, camera, aspect, boxes))
         };
-        let is_many = is_steady && frame.look.as_ref().is_some_and(|look| look.many_lamps);
+        let is_many = is_steady && frame.quality.many_lamps;
         let many = is_many.then(|| {
             if is_alone {
                 self.slots.forget();
@@ -729,7 +747,6 @@ impl Painter {
         }
         let mut depth = depth.create_view(&Default::default());
         let look = frame.look.as_ref();
-        let is_drawn = look.is_some_and(|look| look.drawn);
         let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
         // A picture cannot be read while it is drawn.
         let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
@@ -742,15 +759,14 @@ impl Painter {
             size: eye_size,
         };
         let has_water = !frame.waters.is_empty();
-        let goes_on = is_drawn
-            || has_mirrors
+        let goes_on = has_mirrors
             || has_water
             || !things.behind.is_empty()
             || !things.films.is_empty()
             || !things.particles.is_empty()
             || !things.fills.is_empty()
             || !things.smoke.is_empty();
-        let keeps_depth = goes_on || look.is_some_and(|look| look.steady);
+        let keeps_depth = goes_on || frame.quality.steady;
         let mut coarse = None;
         let order = things.order(&sight);
         // What is out of layer 0 goes behind or over everything, so no depth hides it.
@@ -788,12 +804,7 @@ impl Painter {
                 depth = self.coats.through().draw(&self.device, encoder, view, &things.behind, to);
                 self.end_stage(encoder, "things that see behind them");
             }
-            // Letters and smoke are not crossed by the lines, so they go after them.
-            if is_drawn {
-                let ink = self.ink.get_or_init(|| Ink::new(&self.device, &self.views));
-                ink.draw(&self.device, encoder, &views.picture, (&depth, light));
-                self.end_stage(encoder, "drawn lines");
-            }
+            // Letters and smoke are not crossed by the lines of a drawing, so they go after them.
             if !things.films.is_empty() {
                 let view = (&views.picture, views.matrix);
                 let to = (light, &depth);
@@ -922,6 +933,7 @@ impl Painter {
         pass.set_bind_group(0, view, &[]);
         things.coats.draw(&mut pass, Stage::Shiny, sight);
         self.models.draw(&mut pass, Stage::Shiny, &things.models, sight, false);
+        self.cloths.draw(&mut pass, Stage::Shiny, &things.cloths, sight);
         self.draw_chosen(&mut pass, Stage::Shiny, things, sight);
         drop(pass);
         surfaces
