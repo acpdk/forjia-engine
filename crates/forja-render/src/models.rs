@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::DefaultHasher;
 use std::ops::Range;
@@ -9,10 +9,11 @@ use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::broken::{Broken, Shards};
+use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::clusters::Clusters;
 use crate::coat_images::CoatImages;
 use crate::cull::{Choices, Cull, Cut, Seen};
-use crate::detail::{Detail, Placed};
+use crate::detail::{Detail, Placed, UNSEEN};
 use crate::frame::to_bytes;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::material::Materials;
@@ -27,8 +28,6 @@ use crate::{
 
 /// Triangles that take as long as to ask for one thing more. It is a guess: no card has measured it.
 const TRIANGLES_OF_WORK: u64 = 1_000;
-/// Most triangles of the models in one picture, counting each entity.
-pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
 /// Most materials of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_PARTS: u64 = 100_000;
 /// Most bones of the models in one picture, counting each entity.
@@ -52,6 +51,8 @@ const STILL: Item = Item {
 
 /// Draws models that were loaded before.
 pub(crate) struct Models {
+    /// How wrong they may be in the next picture, in pixels, so that they fit in it.
+    mistake: Cell<f32>,
     materials: Materials,
     bones_layout: wgpu::BindGroupLayout,
     shifts_layout: wgpu::BindGroupLayout,
@@ -148,6 +149,8 @@ pub(crate) struct Prepared<'a> {
     pub(crate) moves: Option<Moves>,
     /// When the graphics card chooses what to draw.
     choices: Option<Choices<'a>>,
+    /// How wrong they may be, in pixels.
+    mistake: f32,
     /// The bones of each model that says which one it is.
     pub(crate) poses: Vec<(u64, Vec<u8>)>,
 }
@@ -189,6 +192,7 @@ impl Models {
             })
         });
         Self {
+            mistake: Cell::new(UNSEEN),
             materials,
             bones_layout,
             shifts_layout,
@@ -366,41 +370,39 @@ impl Models {
         })
     }
 
-    /// Refuses a picture that would keep the graphics card busy for too long.
-    pub(crate) fn check_work(&self, frame: &Frame) -> Result<(), RenderError> {
-        let (mut triangles, mut parts, mut bones) = (0_u64, 0_u64, frame.pieces.len() as u64);
-        for loaded in frame.models.iter().filter_map(|it| self.loaded.get(&it.model)) {
-            triangles = triangles.saturating_add(loaded.triangles);
+    /// Refuses a picture with too many triangles, materials or bones, and finds how much detail the
+    /// next one has. The camera sees with `sight`.
+    pub(crate) fn check_work(&self, frame: &Frame, sight: &Sight) -> Result<(), RenderError> {
+        let (mut parts, mut bones) = (0_u64, frame.pieces.len() as u64);
+        for loaded in frame.models.iter().filter_map(|it| self.loaded(it)) {
             parts = parts.saturating_add(loaded.parts.len() as u64);
             bones = bones.saturating_add(loaded.rig.as_ref().map_or(0, Rig::size) as u64);
         }
         // Each lamp with shadows draws again what is near it, for each of its sides.
-        let mut of_lamps: Vec<(u64, u64)> = frame
-            .lamps
-            .iter()
-            .filter(|it| it.lamp.shadows)
-            .map(|it| self.work_near(frame, it))
-            .collect();
+        let lamps = frame.lamps.iter().filter(|it| it.lamp.shadows);
+        let mut of_lamps: Vec<u64> = lamps.map(|it| self.parts_near(frame, it)).collect();
         of_lamps.sort_unstable_by(|a, b| b.cmp(a));
-        for (more_triangles, more_parts) in of_lamps.into_iter().take(MAX_SHADOWS) {
-            triangles = triangles.saturating_add(more_triangles.saturating_mul(FACES as u64));
-            parts = parts.saturating_add(more_parts.saturating_mul(FACES as u64));
+        for more in of_lamps.into_iter().take(MAX_SHADOWS) {
+            parts = parts.saturating_add(more.saturating_mul(FACES as u64));
         }
-        let is_too_much = triangles > MAX_PICTURE_TRIANGLES
-            || parts > MAX_PICTURE_PARTS
-            || bones > MAX_PICTURE_BONES;
-        if is_too_much { Err(RenderError::TooMuch) } else { Ok(()) }
+        let is_too_much = parts > MAX_PICTURE_PARTS || bones > MAX_PICTURE_BONES;
+        if is_too_much {
+            return Err(RenderError::TooMuch);
+        }
+        self.mistake.set(self.mistake_within(MAX_PICTURE_TRIANGLES, frame, sight)?);
+        Ok(())
     }
 
-    /// Triangles and materials of what a lamp reaches.
-    fn work_near(&self, frame: &Frame, PlacedLamp { lamp, item }: &PlacedLamp) -> (u64, u64) {
+    /// Materials of what a lamp reaches.
+    fn parts_near(&self, frame: &Frame, PlacedLamp { lamp, item }: &PlacedLamp) -> u64 {
         let ball = Ball { middle: item.position.into(), radius: lamp.reach };
-        let loaded = frame.models.iter().filter_map(|it| Some((it, self.loaded.get(&it.model)?)));
+        let loaded = frame.models.iter().filter_map(|it| Some((it, self.loaded(it)?)));
         let near = loaded.filter(|(placed, loaded)| loaded.ball_at_rest(placed).touches(ball));
-        near.map(|(_, loaded)| loaded).fold((0, 0), |(triangles, parts), it| {
-            let more = it.parts.len() as u64;
-            (triangles.saturating_add(it.triangles), parts.saturating_add(more))
-        })
+        near.map(|(_, loaded)| loaded.parts.len() as u64).fold(0, u64::saturating_add)
+    }
+
+    pub(crate) fn loaded(&self, placed: &PlacedModel) -> Option<&Loaded> {
+        self.loaded.get(&placed.model)
     }
 
     /// The models that are not loaded.
@@ -428,6 +430,7 @@ impl Models {
         past: Option<&Past>,
         cull: Option<&Cull>,
     ) -> Prepared<'a> {
+        let mistake = self.mistake.get();
         let mut by_model: BTreeMap<_, Vec<&PlacedModel>> = BTreeMap::new();
         for placed in &frame.models {
             let coat = placed.coat.as_ref().filter(|it| self.coats.contains_key(&it.name));
@@ -546,7 +549,7 @@ impl Models {
         let choices = cull.and_then(|cull| {
             let meshes = solid.iter().filter(|it| it.coat.is_none());
             let meshes = meshes.flat_map(|it| it.loaded.meshes_in(&it.places));
-            cull.prepare(device, meshes, (&places, moves.as_ref().map(|it| &it.buffer)))
+            cull.prepare(device, (meshes, mistake), (&places, moves.as_ref().map(|it| &it.buffer)))
         });
         let see_through = see_through.into_iter().map(|(_, (loaded, places, coat))| {
             let coat = coat.and_then(|(_, group)| solid.get(group)?.coat.clone());
@@ -563,6 +566,7 @@ impl Models {
             are_moving,
             moves,
             choices,
+            mistake,
             poses,
         }
     }
@@ -639,7 +643,7 @@ impl Models {
                     pass.set_vertex_buffer(2, holds.slice(..));
                 }
                 pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                for (indices, places) in part.detail.choose(&seen, sight) {
+                for (indices, places) in part.detail.choose(&seen, sight, prepared.mistake) {
                     for indices in indices {
                         pass.draw_indexed(indices, 0, places.clone());
                     }
@@ -674,6 +678,12 @@ impl Loaded {
         u32::try_from(self.triangles / TRIANGLES_OF_WORK).unwrap_or(u32::MAX).saturating_add(1)
     }
 
+    /// Its triangles when each may be `mistake` metres of the model wrong, or a few more.
+    pub(crate) fn triangles_with(&self, mistake: f32) -> u64 {
+        let of_parts = self.parts.iter().map(|part| part.detail.triangles_with(mistake));
+        of_parts.fold(0, u64::saturating_add)
+    }
+
     /// Whether its bones or its shapes may take it from where it is at rest.
     fn moves(&self, placed: &PlacedModel) -> bool {
         let changes = placed.animation.is_some() || !placed.expression.is_empty();
@@ -696,7 +706,7 @@ impl Loaded {
 
     /// The ball around the model. One that moves may leave its shape at rest, but hardly the ball
     /// with its whole diagonal as radius.
-    fn ball_at_rest(&self, placed: &PlacedModel) -> Ball {
+    pub(crate) fn ball_at_rest(&self, placed: &PlacedModel) -> Ball {
         let [low, high] = self.bounds;
         let across = low.distance(high) * self.scale_in(placed.item.size);
         let radius = if self.moves(placed) { across } else { across / 2.0 };
@@ -720,7 +730,7 @@ impl Loaded {
     }
 
     /// What the model is multiplied by to fit in `room`.
-    fn scale_in(&self, room: [f32; 3]) -> f32 {
+    pub(crate) fn scale_in(&self, room: [f32; 3]) -> f32 {
         let [low, high] = self.bounds;
         let (room, extent) = (Vec3::from(room), high - low);
         if self.rig.as_ref().is_some_and(Rig::has_bones) && extent.y > 0.0 {

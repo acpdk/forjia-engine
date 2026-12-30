@@ -330,18 +330,17 @@ fn hidden_colours_do_not_darken_the_edges() {
 #[test]
 fn a_model_with_many_triangles_looks_the_same_however_large_it_is_seen() {
     let whole = ball(160);
-    // One corner more than it needs keeps each part apart, so that nothing can be joined.
+    // So few in each mesh that they stay as they are.
     let mut apart = whole.clone();
-    let mesh = &mut apart.meshes[0];
-    let corners = mesh.indices.iter().map(|index| mesh.vertices[*index as usize]);
-    mesh.vertices = corners.collect();
-    mesh.indices = (0..mesh.vertices.len() as u32).collect();
-    for (index, triangle) in mesh.vertices.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-        // Too little to be seen, and enough for no other one to be in the same place.
-        let away = 1.0 + index as f32 * 1e-7;
-        triangle.iter_mut().for_each(|corner| corner.position *= away);
-    }
-    assert!(apart.patches()[0].steps.is_empty() && whole.patches()[0].steps.len() > 4);
+    let mesh = &whole.meshes[0];
+    let meshes = mesh.indices.chunks(200 * 3).map(|indices| Mesh {
+        vertices: indices.iter().map(|index| mesh.vertices[*index as usize]).collect(),
+        indices: (0..indices.len() as u32).collect(),
+        ..Mesh { vertices: Vec::new(), ..mesh.clone() }
+    });
+    apart.meshes = meshes.collect();
+    assert!(apart.patches().iter().all(|it| it.steps.is_empty()));
+    assert!(whole.patches()[0].steps.len() > 4);
     for size in [2.0, 0.5, 0.2] {
         let mut place = placed();
         place.item.size = [size; 3];
@@ -401,6 +400,23 @@ fn thin_leaves_are_as_bright_together_from_far() {
         });
         assert!((0.85..1.15).contains(&(whole / apart)), "{size}: {whole} {apart}");
     }
+}
+
+#[test]
+fn a_crowd_counts_only_the_triangles_that_it_needs() {
+    // Together they have 51 million, and none is larger than a few pixels.
+    let ball = ball(160);
+    let count = 1_000;
+    assert!(ball.triangles() * count > 50_000_000);
+    let models = (0..count as u16).map(|index| {
+        let (x, y) = (f32::from(index % 50), f32::from(index / 50));
+        let mut place = placed();
+        place.item.position = [(x - 24.5) * 0.08, (y - 9.5) * 0.08, 0.0];
+        place.item.size = [0.08; 3];
+        place
+    });
+    let image = draw(&ball, models.collect(), Vec::new());
+    assert_ne!(pixel(&image, 50, 50), pixel(&image, 50, 2));
 }
 
 #[test]

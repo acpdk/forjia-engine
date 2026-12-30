@@ -8,6 +8,7 @@
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use glam::{Vec2, Vec3};
 
@@ -33,6 +34,21 @@ const MOST_AROUND: usize = 64;
 const LEAST_LOST: f32 = 0.05;
 /// How much of the gap to another surface each of both may use.
 const SHARE_OF_GAP: f32 = 0.25;
+/// How wrong it is that a piece goes through another one, as a share of its size. When half a pixel is
+/// that much, all of the piece is one pixel.
+const CROSSING: f32 = 0.5;
+
+/// What happens to the pieces of a mesh that are joined to nothing else.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum LooseOnes {
+    /// All of them stay.
+    #[default]
+    Stay,
+    /// Those that have no simpler form may go, and the others become wider to cover what they did.
+    Go,
+    /// The same, and also to cover what those that stay lose, because they are thin as leaves.
+    Thin,
+}
 
 /// A mesh, or a part of it, while its corners are joined.
 #[derive(Default)]
@@ -47,14 +63,15 @@ pub(crate) struct Work<'a> {
     pub(crate) fixed: Vec<bool>,
     /// How far the surface may go around each place without crossing another one.
     pub(crate) room: Vec<f32>,
+    /// How wrong it is to go farther than that and through the other one, in metres.
+    pub(crate) crossing: Vec<f32>,
     /// The surfaces that each place stands for.
     pub(crate) planes: Vec<Planes>,
     /// How far the texture and the light around each place already are from theirs.
     pub(crate) moved: Vec<f32>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) mistake: f32,
-    /// Whether its loose pieces become wider to cover what those that go did.
-    pub(crate) is_thin: bool,
+    pub(crate) loose: LooseOnes,
 }
 
 /// A part of a mesh with about half of its triangles.
@@ -125,15 +142,21 @@ impl Around {
 }
 
 impl<'a> Work<'a> {
-    /// `gaps` says how far another surface is from each corner, and `shared` are the places that
+    /// `gaps` says how far another surface is from each corner, `sizes` how large its piece is, and `shared` are the places that
     /// other meshes have too.
-    pub(crate) fn new(mesh: &'a Mesh, gaps: &[f32], shared: &[Bits], is_thin: bool) -> Self {
+    pub(crate) fn new(
+        mesh: &'a Mesh,
+        (gaps, sizes): (&Vec<f32>, &Vec<f32>),
+        shared: &[Bits],
+        loose: LooseOnes,
+    ) -> Self {
         let vertices = &mesh.vertices[..];
         let mut order: Vec<(Bits, u32)> =
             vertices.iter().map(|it| bits(it.position)).zip(0..).collect();
         order.sort_unstable();
         let mut place_of = vec![0; vertices.len()];
         let (mut points, mut fixed, mut room) = (Vec::new(), Vec::new(), Vec::new());
+        let mut crossing = Vec::new();
         let mut last = None;
         for (place, corner) in order {
             if last != Some(place) {
@@ -142,6 +165,7 @@ impl<'a> Work<'a> {
                 // Where two materials meet, both keep their corners, so that no hole opens there.
                 fixed.push(shared.binary_search(&place).is_ok());
                 room.push(f32::INFINITY);
+                crossing.push(sizes[corner as usize] * CROSSING);
             }
             let room: &mut f32 = &mut room[points.len() - 1];
             *room = room.min(gaps[corner as usize] * SHARE_OF_GAP);
@@ -152,11 +176,12 @@ impl<'a> Work<'a> {
             planes: vec![Planes::default(); points.len()],
             moved: vec![0.0; points.len()],
             made_from: (0..vertices.len() as u32).collect(),
-            is_thin,
+            loose,
             place_of,
             points,
             fixed,
             room,
+            crossing,
             triangles: mesh.indices.as_chunks::<3>().0.to_vec(),
             mistake: 0.0,
         };
@@ -167,12 +192,12 @@ impl<'a> Work<'a> {
     }
 
     /// Leaves a part of the mesh with half its triangles, without joining the places `on_line`.
-    /// Nothing when few can go.
+    /// `mistakes` are the one that the part already has and the largest. Nothing when few can go.
     pub(crate) fn halve(
         &self,
         triangles: &[[u32; 3]],
         on_line: &[bool],
-        largest: f32,
+        mistakes: Range<f32>,
     ) -> Option<Halved> {
         let whole = triangles.len();
         if whole < FEWEST_TRIANGLES * 2 {
@@ -196,21 +221,34 @@ impl<'a> Work<'a> {
             points: of_mesh.iter().map(|it| self.points[of(it)]).collect(),
             fixed: of_mesh.iter().map(|it| self.fixed[of(it)] || on_line[of(it)]).collect(),
             room: of_mesh.iter().map(|it| self.room[of(it)]).collect(),
+            crossing: of_mesh.iter().map(|it| self.crossing[of(it)]).collect(),
             planes: of_mesh.iter().map(|it| self.planes[of(it)]).collect(),
             moved: of_mesh.iter().map(|it| self.moved[of(it)]).collect(),
             triangles: triangles.iter().map(|it| it.map(|it| local(&corners, it))).collect(),
-            mistake: 0.0,
-            is_thin: self.is_thin,
+            mistake: mistakes.start,
+            loose: self.loose,
         };
         // Two parts may add to one place, so what each one adds is apart.
         let mut added = vec![Planes::default(); of_mesh.len()];
         let goal = whole / 2;
-        let area = if part.is_thin { part.area() } else { 0.0 };
-        while part.triangles.len() > goal && part.round(goal, largest, &mut added) {}
+        let (area, mut before) = (part.area(), part.triangles.clone());
+        while part.triangles.len() > goal && part.round(goal, mistakes.end, &mut added) {}
+        if part.triangles.len() > goal && self.loose != LooseOnes::Stay {
+            part.drop_loose(goal, mistakes.end);
+        }
         if part.triangles.len() as f32 > whole as f32 * WORTH_KEEPING {
             return None;
         }
-        let lost = if part.is_thin { area - part.area() } else { 0.0 };
+        let lost = match self.loose {
+            LooseOnes::Stay => 0.0,
+            LooseOnes::Go => {
+                std::mem::swap(&mut before, &mut part.triangles);
+                let gone = part.area_gone(&before);
+                std::mem::swap(&mut before, &mut part.triangles);
+                gone
+            }
+            LooseOnes::Thin => area - part.area(),
+        };
         let wide = if lost > area * LEAST_LOST { part.widen(lost) } else { None };
         let kept = (0..).zip(&added).filter(|(_, planes)| planes.weight > 0.0);
         let kept = kept.map(|(index, planes): (usize, _)| Kept {
@@ -400,8 +438,9 @@ impl<'a> Work<'a> {
             }
             let planes = &self.planes[from as usize];
             let far = planes.distance(self.points[to as usize]);
-            if far > self.room[from as usize] || best.as_ref().is_some_and(|best| best.cost <= far)
-            {
+            let is_across = far > self.room[from as usize];
+            let far = if is_across { far.max(self.crossing[from as usize]) } else { far };
+            if best.as_ref().is_some_and(|best| best.cost <= far) {
                 continue;
             }
             // Other shared neighbours would leave two triangles back to back.

@@ -33,6 +33,8 @@ pub(crate) struct Layers {
     /// For each corner of each mesh, how far the nearest surface is that looks the same way and is
     /// not joined to its own.
     pub(crate) gaps: Vec<Vec<f32>>,
+    /// For each corner of each mesh, how large the piece that it is of is.
+    pub(crate) sizes: Vec<Vec<f32>>,
 }
 
 /// A cube of space, as side as surfaces may be from each other.
@@ -87,9 +89,10 @@ impl Layers {
         drop(order);
         let mut gaps: Vec<Vec<f32>> = counts.map(|count| vec![f32::INFINITY; count]).collect();
         let pieces = Pieces::new(meshes, &place_of, places);
+        let sizes = pieces.sizes(meshes, &place_of);
         let side = low.distance(high) * NEAR;
         if pieces.is_one || side <= 0.0 {
-            return Self { shared, gaps };
+            return Self { shared, gaps, sizes };
         }
         let piece_of =
             |mesh: usize, corner: u32| pieces.of[place_of[mesh][corner as usize] as usize];
@@ -150,7 +153,7 @@ impl Layers {
                 *gap = gap.min(*far);
             }
         }
-        Self { shared, gaps }
+        Self { shared, gaps, sizes }
     }
 }
 
@@ -299,6 +302,22 @@ impl Pieces {
         }
         let is_one = of.iter().all(|piece| *piece == 0);
         Self { of, is_one }
+    }
+
+    /// The diagonal of the box around the piece of each corner.
+    fn sizes(&self, meshes: &[Mesh], place_of: &[Vec<u32>]) -> Vec<Vec<f32>> {
+        let mut boxes = vec![(Vec3::INFINITY, Vec3::NEG_INFINITY); self.of.len()];
+        for (mesh, place_of) in meshes.iter().zip(place_of) {
+            for (vertex, place) in mesh.vertices.iter().zip(place_of) {
+                let (low, high) = &mut boxes[self.of[*place as usize] as usize];
+                (*low, *high) = (low.min(vertex.position), high.max(vertex.position));
+            }
+        }
+        let size = |place: &u32| {
+            let (low, high) = boxes[self.of[*place as usize] as usize];
+            low.distance(high)
+        };
+        place_of.iter().map(|place_of| place_of.iter().map(size).collect()).collect()
     }
 }
 

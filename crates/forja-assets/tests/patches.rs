@@ -193,7 +193,12 @@ fn a_cap_stays_over_the_lip_of_its_bottle() {
         })
     };
     let bottle = model(vec![neck(0.0), neck(0.0015)]);
-    let copies: Vec<_> = bottle.patches().iter().map(copies).collect();
+    // With larger mistakes the whole bottle is less than a pixel.
+    let seen = |patches: &Patches| {
+        let copies = copies(patches).into_iter();
+        copies.filter(|it| it.mistake < 0.05).collect::<Vec<_>>()
+    };
+    let copies: Vec<_> = bottle.patches().iter().map(seen).collect();
     let [glass, cap] = &bottle.meshes[..] else { panic!("two meshes") };
     let simplest = |copies: &[Drawn]| copies.last().unwrap().indices.len();
     assert!(simplest(&copies[1]) < cap.indices.len(), "it is left with fewer");
@@ -347,11 +352,47 @@ fn a_meadow_covers_the_same_from_far() {
 }
 
 #[test]
-fn only_what_is_thin_and_loses_area_gets_more_corners() {
-    let closed = Mesh { material: Material::default(), ..meadow(1_000) };
+fn what_is_in_one_piece_gets_no_more_corners() {
     let mut one_sheet = flat(0.0);
     one_sheet.material.double_sided = true;
-    for mesh in [closed, one_sheet, ball(160)] {
+    for mesh in [one_sheet, ball(160)] {
         assert!(model(vec![mesh]).patches()[0].added.is_empty());
+    }
+}
+
+#[test]
+fn a_bush_has_few_triangles_from_far() {
+    // Three-sided twigs that are closed, and leaves of another material that touch them.
+    let mut twigs = Mesh::default();
+    for twig in 0..2_000_u16 {
+        let place = |salt: f32| (f32::from(twig) * salt).fract();
+        let root = Vec3::new(place(0.618), place(0.755), place(0.57) - 0.5);
+        let turn = Quat::from_rotation_z(place(0.819) * std::f32::consts::TAU);
+        let first = twigs.vertices.len() as u32;
+        for it in [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 40.0, 0.0]] {
+            let place = turn * Vec3::from(it) * 0.001;
+            twigs.vertices.push(corner(root + place, place.normalize(), [0.0; 2]));
+        }
+        twigs.indices.extend([0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0].map(|it| first + it));
+    }
+    let leaves = meadow(3_000);
+    for (mesh, patches) in
+        [&twigs, &leaves].iter().zip(model(vec![twigs.clone(), leaves.clone()]).patches())
+    {
+        let copies = copies(&patches);
+        let simplest = copies.last().unwrap();
+        assert!(simplest.indices.len() <= 256 * 3, "{}", simplest.indices.len());
+        // Those that stay cover for those that go.
+        let all =
+            Mesh { vertices: [&mesh.vertices[..], &patches.added].concat(), ..Mesh::default() };
+        let area = |indices: &[u32]| {
+            let copy = Drawn { indices: indices.to_vec(), mistake: 0.0 };
+            triangles(&all, &copy).map(|it| across(it).length()).sum::<f32>()
+        };
+        let share = area(&simplest.indices) / area(&mesh.indices);
+        assert!(share > 0.6, "{share}");
+        // Nothing goes while it is seen.
+        let near = draw(&patches, |it| it.mistake < 0.001);
+        assert!(area(&near.indices) > area(&mesh.indices) * 0.9);
     }
 }

@@ -186,7 +186,7 @@ impl WindowRenderer {
         if width == 0 || height == 0 {
             return Ok(false);
         }
-        self.painter.check_work(frame)?;
+        self.painter.check_work(frame, (width, height))?;
         if self.surface.is_none() || (self.config.width, self.config.height) != (width, height) {
             (self.config.width, self.config.height) = (width, height);
             if let Err(error) = self.prepare_surface() {

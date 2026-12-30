@@ -13,6 +13,9 @@ use glam::Vec3;
 use crate::detail::Work;
 use crate::layers::first_of;
 
+/// The normals of a flat piece add up to more than this share of its area.
+const ROUND: f32 = 0.5;
+
 /// A piece that is joined to nothing else, and how it becomes wider.
 struct Loose {
     triangles: Vec<[u32; 3]>,
@@ -21,7 +24,12 @@ struct Loose {
     side: Vec3,
     /// How far from its middle it goes to that side.
     half: f32,
+    /// How long it is.
+    long: f32,
+    /// Twice its area.
     area: f32,
+    /// How much of that it gains for each metre that it goes to the sides.
+    gains: f32,
     /// How far a corner may still go without being more wrong than the step.
     room: f32,
 }
@@ -38,10 +46,28 @@ impl Work<'_> {
         (b - a).cross(c - a)
     }
 
+    /// Leaves out whole loose pieces, the thinnest first, until `goal` triangles are left. It is
+    /// for those that have no simpler form, such as twigs.
+    pub(crate) fn drop_loose(&mut self, goal: usize, largest: f32) {
+        let mut loose = self.take_loose();
+        let thick = |piece: &Loose| piece.area / piece.long;
+        loose.sort_by(|a, b| thick(a).total_cmp(&thick(b)));
+        let mut left =
+            self.triangles.len() + loose.iter().map(|it| it.triangles.len()).sum::<usize>();
+        for piece in loose {
+            if left > goal && thick(&piece) <= largest {
+                left -= piece.triangles.len();
+                self.mistake = self.mistake.max(thick(&piece));
+            } else {
+                self.triangles.extend(piece.triangles);
+            }
+        }
+    }
+
     /// Takes the loose pieces out, and returns them as wide as is needed to cover `lost` more.
     pub(crate) fn widen(&mut self, lost: f32) -> Option<Work<'static>> {
         let loose = self.take_loose();
-        let gained: f32 = loose.iter().map(|it| it.area / it.half).sum();
+        let gained: f32 = loose.iter().map(|it| it.gains).sum();
         let mut wide = Work::default();
         for piece in loose {
             let far = (lost / gained).min(piece.room);
@@ -55,7 +81,8 @@ impl Work<'_> {
         (!wide.triangles.is_empty()).then_some(wide)
     }
 
-    fn take_loose(&mut self) -> Vec<Loose> {
+    /// The piece that each place is of.
+    pub(crate) fn pieces(&self) -> Vec<u32> {
         let mut of: Vec<u32> = (0..self.points.len() as u32).collect();
         let places = |triangle: &[u32; 3]| triangle.map(|it| self.place_of[it as usize]);
         for [a, b, c] in self.triangles.iter().map(places) {
@@ -64,10 +91,31 @@ impl Work<'_> {
                 of[one.max(other) as usize] = one.min(other);
             }
         }
+        (0..of.len() as u32).map(|place| first_of(&mut of, place)).collect()
+    }
+
+    /// Twice the area that its pieces lost, those that lost more than half of theirs, when only the
+    /// triangles of `after` are left.
+    pub(crate) fn area_gone(&self, after: &[[u32; 3]]) -> f32 {
+        let pieces = self.pieces();
+        let mut areas = vec![(0.0_f32, 0.0_f32); self.points.len()];
+        let piece_of = |it: &[u32; 3]| pieces[self.place_of[it[0] as usize] as usize] as usize;
+        for triangle in &self.triangles {
+            areas[piece_of(triangle)].0 += self.across(triangle).length();
+        }
+        for triangle in after {
+            areas[piece_of(triangle)].1 += self.across(triangle).length();
+        }
+        let gone = areas.into_iter().filter(|(before, after)| *after < before / 2.0);
+        gone.map(|(before, after)| before - after).sum()
+    }
+
+    fn take_loose(&mut self) -> Vec<Loose> {
+        let of = self.pieces();
         let mut pieces: BTreeMap<u32, Vec<[u32; 3]>> = BTreeMap::new();
         for triangle in &self.triangles {
-            let [place, ..] = places(triangle);
-            pieces.entry(first_of(&mut of, place)).or_default().push(*triangle);
+            let piece = of[self.place_of[triangle[0] as usize] as usize];
+            pieces.entry(piece).or_default().push(*triangle);
         }
         let (mut loose, mut others) = (Vec::new(), Vec::new());
         for triangles in pieces.into_values() {
@@ -94,14 +142,30 @@ impl Work<'_> {
         let from_middle = points.map(|it| it - middle);
         let longest = |a: Vec3, b: Vec3| if b.length() > a.length() { b } else { a };
         let along = from_middle.clone().fold(Vec3::ZERO, longest);
-        let normal: Vec3 = triangles.iter().map(|it| self.across(it)).sum();
+        let across = triangles.iter().map(|it| self.across(it));
+        let area = across.clone().map(Vec3::length).sum::<f32>();
+        // One that is seen from all around, such as a twig, has no side of its own.
+        let normal: Vec3 = across.clone().sum();
+        let is_round = normal.length() < area * ROUND;
+        let normal = if is_round { across.fold(Vec3::ZERO, longest) } else { normal };
         let side = normal.cross(along).normalize_or_zero();
         let half = from_middle.map(|it| it.dot(side).abs()).fold(0.0, f32::max);
-        let room = places.map(|it| self.room[it]);
+        let room = places.map(|it| {
+            let may_cross = self.mistake >= self.crossing[it];
+            if may_cross { f32::INFINITY } else { self.room[it] }
+        });
         let room = room.fold(self.mistake, f32::min);
-        let area = triangles.iter().map(|it| self.across(it).length()).sum();
-        let triangles = Vec::new();
-        (half > 0.0).then_some(Loose { triangles, middle, side, half, area, room })
+        let double = |it: &u32| {
+            let point = self.points[self.place_of[*it as usize] as usize];
+            point + side * (point - middle).dot(side)
+        };
+        let doubled = triangles.iter().map(|it| {
+            let [a, b, c] = it.each_ref().map(double);
+            (b - a).cross(c - a).length()
+        });
+        let gains = (doubled.sum::<f32>() - area).max(0.0) / half;
+        let (triangles, long) = (Vec::new(), low.distance(high));
+        (half > 0.0).then_some(Loose { triangles, middle, side, half, long, area, gains, room })
     }
 
     /// Adds a piece of `part` whose farthest corners go `far` to the sides.
@@ -119,6 +183,7 @@ impl Work<'_> {
                         self.points.push(point + piece.side * (to_side * far));
                         self.fixed.push(false);
                         self.room.push(part.room[old] - far);
+                        self.crossing.push(part.crossing[old]);
                         self.moved.push(part.moved[old]);
                         self.planes.push(Default::default());
                         self.points.len() as u32 - 1
@@ -144,6 +209,7 @@ impl Work<'_> {
         self.points.extend(&other.points);
         self.fixed.extend(&other.fixed);
         self.room.extend(&other.room);
+        self.crossing.extend(&other.crossing);
         self.planes.extend(&other.planes);
         self.moved.extend(&other.moved);
         other.triangles.iter().map(|it| it.map(|corner| corner + corners)).collect()

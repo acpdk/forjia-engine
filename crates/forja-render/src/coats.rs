@@ -5,10 +5,10 @@ use forja_assets::Texture;
 use forja_schema::{Coat, MaterialCorners, MaterialNumber, Shape};
 use wgpu::util::DeviceExt;
 
+use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::coat_images::CoatImages;
 use crate::frame::to_bytes;
 use crate::items::{self, create_pipeline};
-use crate::models::MAX_PICTURE_TRIANGLES;
 use crate::painter::LIGHT;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};

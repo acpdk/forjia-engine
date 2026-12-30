@@ -10,6 +10,7 @@ mod art;
 mod ball_for_tests;
 mod bends;
 mod broken;
+mod budget;
 mod cloths;
 mod clusters;
 mod coarse;

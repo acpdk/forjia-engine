@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use glam::{Mat3, Mat4, Vec3};
 
-use crate::detail::Work;
+use crate::detail::{LooseOnes, Work};
 use crate::layers::{Bits, Layers};
 use crate::rig::place_corner;
 use crate::{Mesh, Model, Rig, Vertex, in_parallel};
@@ -72,11 +72,16 @@ impl Model {
         let [low, high] = self.bounds;
         let largest = low.distance(high) * LARGEST_MISTAKE;
         let bones = self.rig.as_ref().map(|rig| rig.pose(&[]));
-        let meshes = self.meshes.iter().zip(meshes).zip(&layers.gaps);
+        let gaps = layers.gaps.iter().zip(&layers.sizes);
+        let meshes = self.meshes.iter().zip(meshes).zip(gaps);
         let made = meshes.map(|((mesh, at_rest), gaps)| {
             // Nothing says how the shapes move a corner that is not of the mesh.
-            let is_thin = mesh.material.double_sided && mesh.shifts.is_empty();
-            let (mut found, made_from) = patches(at_rest, (&layers.shared, gaps), largest, is_thin);
+            let loose = match mesh.shifts.is_empty() {
+                true if mesh.material.double_sided => LooseOnes::Thin,
+                true => LooseOnes::Go,
+                false => LooseOnes::Stay,
+            };
+            let (mut found, made_from) = patches(at_rest, (&layers.shared, gaps), largest, loose);
             for (added, from) in found.added.iter_mut().zip(made_from) {
                 let (old, rested) = (mesh.vertices[from as usize], at_rest.vertices[from as usize]);
                 let far = added.position - rested.position;
@@ -128,15 +133,15 @@ struct Triangle {
 /// Also returns the corner of `mesh` that each one of [`Patches::added`] is a copy of.
 fn patches(
     mesh: &Mesh,
-    (shared, gaps): (&[Bits], &[f32]),
+    (shared, gaps): (&[Bits], (&Vec<f32>, &Vec<f32>)),
     largest: f32,
-    is_thin: bool,
+    loose: LooseOnes,
 ) -> (Patches, Vec<u32>) {
     let whole = mesh.indices.as_chunks::<3>().0.iter();
     let mut triangles: Vec<_> =
         whole.map(|corners| Triangle { corners: *corners, made_by: None }).collect();
     let mut found = Patches::default();
-    let mut state = Work::new(mesh, gaps, shared, is_thin);
+    let mut state = Work::new(mesh, gaps, shared, loose);
     for level in 0..MOST_LEVELS {
         let before = triangles.len();
         let middle_of = |triangle: &Triangle| {
@@ -154,7 +159,9 @@ fn patches(
         let on_line = on_lines(&parts, &state.place_of, state.points.len());
         let halved = in_parallel(&parts, |part| {
             let corners: Vec<[u32; 3]> = part.iter().map(|it| it.corners).collect();
-            state.halve(&corners, &on_line, largest)
+            let steps = part.iter().filter_map(|it| it.made_by);
+            let wrong = steps.map(|it| found.steps[it].mistake).fold(0.0, f32::max);
+            state.halve(&corners, &on_line, wrong..largest)
         });
         let mut next = Vec::with_capacity(before);
         for (part, halved) in parts.iter().zip(halved) {
