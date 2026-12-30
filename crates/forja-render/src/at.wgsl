@@ -11,6 +11,11 @@ struct Coat {
     // Squares along each side of a box that bends, and metres to the places that say where a bent
     // surface looks.
     cells: vec4f,
+    // Where the corners are closest, from -1 to 1 along each side, and metres between those that are evenly
+    // apart.
+    near: vec4f,
+    // How much faster they get apart along each side: 0 keeps them even.
+    spread: vec4f,
     // The colour of the thing.
     color: vec4f,
     numbers: array<vec4f, COUNT>,
@@ -39,6 +44,8 @@ struct At {
     to_eye: vec3f,
     // Since the game began, without the time in menus.
     seconds: f32,
+    // In `corner`, metres to the corners beside it: what is smaller cannot be seen in them. 0 in a model.
+    apart: f32,
     // The numbers of its material, with those of its entity.
     numbers: Numbers,
 }
@@ -115,14 +122,15 @@ struct Bent {
 }
 
 // Takes a corner to where the material of the game moves it, `ago` seconds before now. `across` and
-// `down` are how `uv` changes in a metre along each axis of the thing.
-fn bend(rest: Bent, uv: vec2f, across: vec3f, down: vec3f, thing: u32, ago: f32) -> Bent {
+// `down` are how `uv` changes in a metre along each axis of the thing, and `apart` how far the next corner is.
+fn bend(rest: Bent, uv: vec2f, across: vec3f, down: vec3f, apart: f32, thing: u32, ago: f32) -> Bent {
     if !BENDS { return rest; }
     let index = thing - coats.first;
     let turned = coats.all[index].turn;
     let step = coats.all[index].cells.w;
     var at = at_of(rest.world, normalize(rest.normal), uv, index);
     at.seconds -= ago;
+    at.apart = apart;
     let normal = turn(vec4f(-turned.xyz, turned.w), at.normal);
     let right = normalize(cross(select(vec3f(1, 0, 0), vec3f(0, 1, 0), abs(normal.x) > 0.7), normal));
     let up = cross(normal, right);
