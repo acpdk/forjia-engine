@@ -386,6 +386,18 @@ impl<S: Serialize> World<S> {
         self.physics.as_ref().map(Physics::began_touching).unwrap_or_default()
     }
 
+    /// The entity that `id` is deepest inside of, and how deep, in metres. Things that rest are a
+    /// few millimetres inside each other.
+    pub fn overlap(&self, id: &str) -> Option<(f32, &str)> {
+        let (depth, other) = self.physics.as_ref()?.overlap(id)?;
+        (self.bodies.contains_key(id) && self.bodies.contains_key(other)).then_some((depth, other))
+    }
+
+    /// Where things fall to, in metres per second squared; nothing in a scene without physics.
+    pub fn gravity(&self) -> Option<Vec3> {
+        self.physics.as_ref().map(Physics::gravity)
+    }
+
     /// The first entity with physics on the way of `ray`, as the physics left them. Sensors and the
     /// entity `ignored`, usually the one that looks, do not stop it.
     pub fn cast_ray(&self, ray: &Ray, ignored: &str) -> Option<RayHit> {

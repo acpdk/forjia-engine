@@ -17,6 +17,7 @@ mod commands;
 #[path = "../../forja-assets/tests/common/mod.rs"]
 mod common;
 mod envelope;
+mod faults;
 mod files;
 mod flat;
 #[cfg(not(target_arch = "wasm32"))]
