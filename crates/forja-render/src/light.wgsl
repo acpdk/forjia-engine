@@ -314,7 +314,11 @@ fn bounced(place: vec3f, normal: vec3f) -> vec4f {
 fn light_around(place: vec3f, normal: vec3f) -> vec3f {
     let near = bounced(place, normal);
     if near.a >= 1 { return near.rgb; }
-    let around = arriving(place, normal);
+    return light_with(near, arriving(place, normal), normal);
+}
+
+// The same when what the rooms and the things around the camera send is known.
+fn light_with(near: vec4f, around: vec4f, normal: vec3f) -> vec3f {
     let sky = select(view.ambient.rgb, sky_from(normal, 1), view.ambient.w > 0);
     return near.rgb + (around.rgb + sky * (1 - around.a)) * (1 - near.a);
 }

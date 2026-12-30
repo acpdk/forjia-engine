@@ -48,8 +48,16 @@ fn toward_camera(place: vec3f) -> vec3f {
     return select(view.eye.xyz, ray / max(length(ray), 0.0001), view.eye.w > 0);
 }
 
-// The light on a surface in one box, from the eight probes around it, and how much of it they know.
-fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
+// The light on a surface, and the light that arrives at the same place from another side. The last number
+// of each is how much of it is known.
+struct Arriving {
+    normal: vec4f,
+    other: vec4f,
+}
+
+// The light on a surface in one box, from the eight probes around it, and how much of it they know. What
+// arrives from the `other` side comes from the same probes, which are looked for only once.
+fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other: bool) -> Arriving {
     let gap = levels[level].w * CELLS_PER_PROBE;
     // Away from the surface and towards the camera, which nothing hides from it, so that what is near a
     // corner is lit from its own side of a thin wall.
@@ -58,10 +66,11 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
     let last = vec3f(PROBES - 1);
     let edges = min(at, last - at);
     let share = saturate(min(edges.x, min(edges.y, edges.z)));
-    if share <= 0 { return vec4f(0); }
+    if share <= 0 { return Arriving(vec4f(0), vec4f(0)); }
     let first = floor(at);
     let part = at - first;
     var sum = vec4f(0);
+    var other_sum = vec3f(0);
     for (var index = 0; index < 8; index++) {
         let corner = vec3i(index & 1, (index >> 1) & 1, index >> 2);
         let probe = vec3i(first) + corner;
@@ -88,10 +97,12 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f) -> vec4f {
             let chance = saturate((spread / (spread + beyond * beyond) - 0.25) / 0.75);
             weight *= max(chance * chance * chance, 0.0001);
         }
-        sum += vec4f(light.rgb, 1) * (weight * (sides.x * sides.y * sides.z + 0.0001));
+        weight *= sides.x * sides.y * sides.z + 0.0001;
+        sum += vec4f(light.rgb, 1) * weight;
+        if has_other { other_sum += read_probe(probe, level, 0, other).rgb * weight; }
     }
-    if sum.a <= 0 { return vec4f(0); }
-    return vec4f(sum.rgb / sum.a, 1) * share;
+    if sum.a <= 0 { return Arriving(vec4f(0), vec4f(0)); }
+    return Arriving(vec4f(sum.rgb / sum.a, 1) * share, vec4f(other_sum / sum.a, 1) * share);
 }
 
 // The light from all sides on a surface at `place` that looks at `normal`, and how much of it is
@@ -105,7 +116,20 @@ fn arriving_from(first: i32, place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
     if !has_around() { return sum; }
     for (var level = first; level < LEVELS && sum.a < 0.999; level++) {
-        sum += arriving_in(level, place, normal) * (1 - sum.a);
+        sum += arriving_in(level, place, normal, normal, false).normal * (1 - sum.a);
+    }
+    return sum;
+}
+
+// The light on a surface and the one that arrives from another side.
+fn arriving_twice(place: vec3f, normal: vec3f, other: vec3f) -> Arriving {
+    var sum = Arriving(vec4f(0), vec4f(0));
+    if !has_around() { return sum; }
+    for (var level = 0; level < LEVELS && sum.normal.a < 0.999; level++) {
+        let more = arriving_in(level, place, normal, other, true);
+        let left = 1 - sum.normal.a;
+        sum.normal += more.normal * left;
+        sum.other += more.other * left;
     }
     return sum;
 }
@@ -113,10 +137,14 @@ fn arriving_from(first: i32, place: vec3f, normal: vec3f) -> vec4f {
 // What a surface reflects of the sky where no room says it: all of it in the open, and less where
 // things leave less light from there. A rough one reflects the light of the things too.
 fn mirrored_sky(place: vec3f, toward: vec3f, roughness: f32) -> vec3f {
+    return mirrored_with(arriving(place, toward), toward, roughness);
+}
+
+// The same when what arrives from there is known.
+fn mirrored_with(around: vec4f, toward: vec3f, roughness: f32) -> vec3f {
     let has_sky = view.ambient.w > 0;
     let sky = select(view.ambient.rgb, sky_from(toward, roughness), has_sky);
     if !has_around() { return sky; }
-    let around = arriving(place, toward);
     let open = select(view.ambient.rgb, sky_from(toward, 1), has_sky);
     let bright = vec3f(0.2126, 0.7152, 0.0722);
     let seen = min(dot(around.rgb, bright) / max(dot(open, bright), 0.0001), 1);
