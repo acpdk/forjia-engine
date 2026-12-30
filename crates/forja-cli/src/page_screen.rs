@@ -44,7 +44,7 @@ impl Screen {
         renderer: WindowRenderer,
         _: Option<SurfaceHandle>,
         clock: Clock,
-        _: (QualityMode, bool),
+        _: QualityMode,
     ) -> Self {
         let times = PictureTimes::default();
         Self(RefCell::new(Drawing {

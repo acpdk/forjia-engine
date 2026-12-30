@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedCoat, Renderer};
+use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedCoat, Quality, Renderer};
 use forja_schema::{Camera, Coat, Look, MaterialCorners, Projection, Shape, Sun};
 use glam::Vec3;
 
@@ -126,15 +126,14 @@ fn a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on()
     assert!(red.x > 0.4 && red.y < 0.1, "{red}");
 
     let look = Look {
-        steady: true,
         mirrors: true,
         contact_shade: true,
         bounced_light: true,
-        many_lamps: true,
         drawn: true,
         ..serde_json::from_str("{}").unwrap()
     };
     scene.look = Some(look);
+    scene.quality = Quality { steady: true, many_lamps: true, ..Quality::default() };
     let corners = Some(MaterialCorners { cells: 8, reach: 0.1, near_camera: false });
     let mut bent = MaterialArt { corners, ..material(body) };
     bent.source.push_str("fn corner(at: At) -> vec3f { return at.own + vec3f(0, 0.1, 0); }\n");

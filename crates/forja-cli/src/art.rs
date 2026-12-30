@@ -38,6 +38,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
     limit(&mut found);
     if found.is_empty() {
         Ok(Art {
+            enlarges: false,
             models,
             materials,
             coated_models: coated_models(scene),

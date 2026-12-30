@@ -491,9 +491,9 @@ mod tests {
         fn drawn() -> Look {
             Look { drawn: true, contact_shade: false, ..Look::default() }
         }
-        let steady = Look { steady: true, ..Look::default() };
+        let mirrors = Look { mirrors: true, ..Look::default() };
         let game = Leaky::with_rule(|_, world| {
-            world.look = (world.tick() == 7).then(|| Look { steady: true, ..drawn() });
+            world.look = (world.tick() == 7).then(|| Look { mirrors: true, ..drawn() });
         });
         let late = |look: Option<Look>, other_looks: Vec<Look>, pixels| {
             let scene = Scene { look, other_looks, pixels, ..scene(1) };
@@ -502,9 +502,9 @@ mod tests {
             replay.run_until(u64::MAX);
             replay.world().late_effects().clone().into_iter().collect::<Vec<_>>()
         };
-        assert_eq!(late(None, Vec::new(), None), [("drawn", 8), ("steady", 8)]);
-        assert_eq!(late(Some(drawn()), Vec::new(), None), [("steady", 8)]);
-        assert_eq!(late(Some(drawn()), vec![steady], None), []);
+        assert_eq!(late(None, Vec::new(), None), [("drawn", 8), ("mirrors", 8)]);
+        assert_eq!(late(Some(drawn()), Vec::new(), None), [("mirrors", 8)]);
+        assert_eq!(late(Some(drawn()), vec![mirrors], None), []);
         let pixels = forja_schema::Pixels { width: 64, height: 64, palette: Vec::new() };
         assert_eq!(late(None, Vec::new(), Some(pixels)), []);
     }

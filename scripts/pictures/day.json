@@ -7,7 +7,7 @@
   "sky": {"top": [0.16, 0.36, 0.85], "horizon": [0.62, 0.74, 0.9], "ground": [0.3, 0.27, 0.23]},
   "fog": {"visibility": 90},
   "wind": {"direction": [1, 0, -0.4], "speed": 3},
-  "look": {"exposure": 0.8, "glow": 0.05, "steady": true, "contact_shade": true, "mirrors": true},
+  "look": {"exposure": 0.8, "glow": 0.05, "contact_shade": true, "mirrors": true},
   "models": {"bricks": "bricks.glb", "metal": "metal.glb"},
   "entities": [
     {"id": "floor", "position": [0, -0.5, -8], "size": [24, 1, 24], "color": [0.35, 0.33, 0.3]},

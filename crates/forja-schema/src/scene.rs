@@ -75,7 +75,7 @@ pub struct Scene {
     pub look: Option<Look>,
     /// Other looks that the rules may give to the level while it is played. They are prepared when it
     /// starts, so that the picture does not stop for a moment when they come. Only what they turn on
-    /// matters, such as `steady`: `exposure`, `glow` and the colours need nothing.
+    /// matters, such as `mirrors`: `exposure`, `glow` and the colours need nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_OTHER_LOOKS))]
     pub other_looks: Vec<Look>,
