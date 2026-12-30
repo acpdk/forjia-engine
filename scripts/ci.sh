@@ -86,9 +86,10 @@ web)
     cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files -p forja-station \
         --target "$target" --locked -- -D warnings
     # The driver that Chrome brings also reads the compressed textures of phones.
+    # One test at a time: with several devices open at once it sometimes ends the program.
     chrome=${CHROME:-$(command -v google-chrome || command -v chromium)}
     VK_DRIVER_FILES="$(dirname "$(readlink -f "$chrome")")/vk_swiftshader_icd.json" \
-        cargo test -p forja-render --lib --locked squeeze -- --include-ignored
+        cargo test -p forja-render --lib --locked squeeze -- --include-ignored --test-threads 1
     python3 scripts/check_web.py target/pictures
     # The echo of a room and the side of a sound, as WebAssembly.
     rustup target add wasm32-wasip1
