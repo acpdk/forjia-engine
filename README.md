@@ -367,8 +367,10 @@ fn surface(at: At, plain: Surface) -> Surface {
 - `plain` is the shape without a material, with the `color` of its entity, or the model as its file says,
   with its images. Return it with what you change:
   `color`, `metallic`, `roughness`, `shine` (what it reflects seen from the front if it is not metal: 0.04 in
-  nearly everything, 0 in a drawing), `normal`, `glow` (light of its own, that may be above 1), `open`
-  (the share of the light from all sides that arrives), `is_unlit` (its colour as it is, without light)
+  nearly everything, 0 in a drawing), `reflectivity` (the share of what is around that it reflects to the camera
+  there, for a file that knows it better, as that of water does: 0 leaves it to `shine` and `roughness`), `normal`,
+  `glow` (light of its own, that may be above 1), `open` (the share of the light from all sides that
+  arrives), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
   it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;

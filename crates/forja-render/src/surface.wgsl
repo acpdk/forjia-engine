@@ -24,6 +24,9 @@ struct Surface {
     roughness: f32,
     // The share of the light that it reflects seen from the front, where it is not metal: 0 is chalk.
     shine: f32,
+    // The share of what is around that it reflects to the eye here, for what knows better than `shine` and
+    // `roughness`, such as water with waves too small to be seen. 0 is as they say.
+    reflectivity: f32,
     // Light of its own, which may be brighter than 1.
     glow: vec3f,
     // How much of the light from all sides arrives, from 0 to 1.
@@ -60,6 +63,12 @@ fn reflection_of(surface: Surface) -> vec3f {
     return mix(vec3f(surface.shine), surface.color, saturate(surface.metallic));
 }
 
+// How much of what is around it sends to the eye.
+fn mirrored_share(surface: Surface, to_eye: f32) -> vec3f {
+    if surface.reflectivity > 0 { return vec3f(surface.reflectivity); }
+    return reflected_share(to_eye, roughness_of(surface), reflection_of(surface));
+}
+
 fn roughness_of(surface: Surface) -> f32 {
     return clamp(surface.roughness, MIN_ROUGHNESS, 1.0);
 }
@@ -84,8 +93,8 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     var ambient = surface.color * view.ambient.rgb * open;
     let mirror = reflect(-eye, normal);
     let near = reflected(in.world, mirror, roughness);
-    let shine = reflected_share(max(dot(normal, eye), 0), roughness, reflection);
-    let found = from_picture(in.clip, in.world, normal, mirror, roughness);
+    let shine = mirrored_share(surface, max(dot(normal, eye), 0));
+    let found = from_picture(in.clip, in.world, normal, mirror, roughness, shine);
     if view.ambient.w > 0 || near.a + found.a > 0 || has_around() {
         let far = mirrored_sky(in.world, mirror, roughness);
         let mirrored = mix(near.rgb + far * (1 - near.a), found.rgb, found.a);
@@ -131,7 +140,7 @@ fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     let facing = max(dot(surface.normal, toward_eye(in.world)), 0);
     let roughness = roughness_of(surface);
     let open = min(surface.open, contact_at(in.clip));
-    let share = reflected_share(facing, roughness, reflection_of(surface)) * open;
+    let share = mirrored_share(surface, facing) * open;
     return Seen(vec4f(surface.normal, roughness), vec4f(share * fog_before(in.world).a, 1));
 }
 

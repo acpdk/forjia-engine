@@ -145,6 +145,29 @@ fn a_shiny_one_reflects_the_picture_and_goes_with_all_that_a_scene_may_turn_on()
 }
 
 #[test]
+fn a_material_may_say_how_much_it_reflects() {
+    let floor = pane([0.0, -0.5, 0.0], [2.0, 0.1, 4.0]);
+    let mut scene = frame(vec![floor]);
+    scene.items = vec![item([0.0, 0.5, -2.0], [2.0, 2.0, 0.1], [0.9, 0.0, 0.0])];
+    scene.camera.position = [0.0, 1.5, 4.0];
+    scene.camera.projection = Projection::Perspective { fov_degrees: 40.0 };
+    let seen = |share: f32| {
+        let body = format!(
+            "var out = plain;
+            out.color = vec3f(0);
+            out.roughness = 0.05;
+            out.reflectivity = {share:?};
+            return out;"
+        );
+        light(&draw(material(&body), &scene), [30, 34]).x
+    };
+    let [all, half, little, usual] = [1.0, 0.5, 0.01, 0.0].map(seen);
+    assert!(is_near(half, all / 2.0) && all > 0.4, "{all} {half}");
+    // So little is not looked for, and by itself it reflects a little more.
+    assert!(little < 0.02 && usual > little && usual < half, "{little} {usual}");
+}
+
+#[test]
 fn a_film_goes_over_the_whole_picture_and_the_next_one_over_it() {
     let films: Look = serde_json::from_str(
         r#"{"exposure": 1, "films": [{"name": "own", "numbers": {"left": 0.5}}, {"name": "own"},

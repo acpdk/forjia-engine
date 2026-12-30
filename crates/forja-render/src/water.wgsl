@@ -48,9 +48,6 @@ const DOWN = 0.7;
 const FOAM = vec3f(0.85);
 // What of the bend of a wave is left in the deep that is still seen.
 const LEAST_SHARP = 0.04;
-// The share of the light that the water reflects from which what the picture shows is looked for, and
-// from which all of it counts: seen from above, the sky alone looks the same.
-const LOOKS_FROM = vec2f(0.022, 0.035);
 // What is left of the light of the ground to look for the lines of the sun on it.
 const LEAST_LEFT = 0.02;
 
@@ -217,7 +214,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     // A rough surface seen from its side shows many small ones that look more at the camera.
     let grazing = pow(1 - to_eye, 5 / (1 + 4 * roughness * roughness));
     let share = REFLECTION + (1 - REFLECTION) * grazing;
-    let looks = select(smoothstep(LOOKS_FROM.x, LOOKS_FROM.y, share), 1.0, is_under);
+    let looks = select(counts_in_picture(share), 1.0, is_under);
     var found = vec4f(0);
     if looks > 0 {
         // Seen from its side, waves make reflections long but not wide.
