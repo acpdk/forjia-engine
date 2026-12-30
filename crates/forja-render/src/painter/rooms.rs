@@ -7,6 +7,7 @@ use crate::reflections;
 use crate::sight::Sight;
 use crate::spread::RoomPart;
 use crate::view::{RoomView, Stage};
+use crate::world::Around;
 use crate::{Frame, Item};
 
 impl Painter {
@@ -16,7 +17,7 @@ impl Painter {
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
         things: &Things<'_>,
-        (rooms, spread): (&[Item], u32),
+        (rooms, spread, prepared): (&[Item], u32, Option<&Around>),
         view_of: impl Fn(&Item) -> RoomView,
     ) {
         if rooms.is_empty() {
@@ -27,7 +28,7 @@ impl Painter {
         for (index, part) in self.reflections().turns.next(&marks.collect::<Vec<_>>(), spread) {
             let Some(room) = rooms.get(index) else { continue };
             let index = u32::try_from(index).unwrap_or(0);
-            self.draw_room(encoder, frame, things, (index, room, view_of(room)), &part);
+            self.draw_room(encoder, frame, things, (index, room, view_of(room)), (&part, prepared));
             self.has_shared.set(true);
             self.end_stage(encoder, "rooms");
         }
@@ -58,12 +59,12 @@ impl Painter {
         frame: &Frame,
         things: &Things<'_>,
         (index, item, room): (u32, &Item, RoomView),
-        part: &RoomPart,
+        (part, prepared): (&RoomPart, Option<&Around>),
     ) {
         let reflections = self.reflections();
         let (matrices, sun_map) = (room.faces, room.sun_map);
         let bounces = reflections.first_bounces(&self.device);
-        let of_room = (item, &bounces);
+        let of_room = (item, &bounces, prepared);
         let (faces, relight, shadows) =
             self.views.prepare_room(&self.device, &self.queue, frame, of_room, room);
         if !part.sides.is_empty() {

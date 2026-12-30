@@ -1,6 +1,7 @@
 mod rooms;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use forja_schema::{Camera, Look, Screen};
@@ -44,6 +45,7 @@ use crate::squeeze;
 use crate::stages::{self, Stages};
 use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
+use crate::summed::{Adder, Summed};
 use crate::texts::Texts;
 use crate::things::Thing;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
@@ -51,7 +53,8 @@ use crate::volume::Volume;
 use crate::water::WaterPainter;
 use crate::world::{Around, World};
 use crate::{
-    Art, Frame, Item, LEAST_RESOLUTION, Quality, RenderError, items, models, sprites, view,
+    Art, Frame, Item, LEAST_RESOLUTION, PreparedLight, Quality, RenderError, items, models,
+    sprites, view,
 };
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -85,6 +88,8 @@ pub(crate) struct Painter {
     water: OnceCell<WaterPainter>,
     /// Made when a scene first asks for its light.
     world: OnceCell<World>,
+    prepared: BTreeMap<String, Summed>,
+    adder: OnceCell<Adder>,
     items: Items,
     coats: Coats,
     pub(crate) models: Models,
@@ -286,6 +291,8 @@ impl Painter {
             volume: OnceCell::new(),
             water: OnceCell::new(),
             world: OnceCell::new(),
+            prepared: BTreeMap::new(),
+            adder: OnceCell::new(),
             items,
             coats,
             models,
@@ -341,6 +348,9 @@ impl Painter {
         self.flat_shadows.load(art);
         self.puppets.load(&self.device, (&self.views, &self.sprites), art);
         self.particles.load(&self.device, &self.queue, (art, &self.views));
+        let prepared = art.prepared_light.iter();
+        let sum = |light: &PreparedLight| Summed::new(&self.device, &self.queue, light);
+        self.prepared = prepared.map(|(name, it)| (name.clone(), sum(it))).collect();
         self.letters.load(&art.fonts);
         if !art.fonts.is_empty() {
             self.labels.get_ready();
@@ -619,10 +629,11 @@ impl Painter {
         } else {
             FlatMaps::default()
         };
+        let prepared = self.light_prepared(encoder, frame);
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         // A picture alone cannot wait, and in pixel art every pixel is exact.
         let spread = if is_alone || self.small_size.is_some() { 1 } else { frame.quality.spread };
-        self.draw_rooms(encoder, frame, &things, (&rooms, spread), |room| {
+        self.draw_rooms(encoder, frame, &things, (&rooms, spread, prepared), |room| {
             let map =
                 boxes.as_ref().and_then(|boxes| shadows::map_of_room(&frame.sun, room, boxes));
             RoomView::new(room, frame, map, (many.as_ref(), &flat))
@@ -637,7 +648,9 @@ impl Painter {
             };
             self.sun_turns.next(&maps, spread, is_kept)
         });
-        let world = self.light_world(encoder, (frame, is_alone, spread), &shapes);
+        let world = prepared
+            .cloned()
+            .or_else(|| self.light_world(encoder, (frame, is_alone, spread), &shapes));
         if world.is_some() {
             self.end_stage(encoder, "bounced light");
         }
@@ -696,6 +709,14 @@ impl Painter {
             (self.small_size.is_some(), is_steady),
         );
         self.end_stage(encoder, "finish");
+    }
+
+    /// The light that was computed before the game is played, if the scene has it.
+    fn light_prepared(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) -> Option<&Around> {
+        let look = frame.look.as_ref().filter(|look| look.bounced_light)?;
+        let light = self.prepared.get(look.prepared_light.as_ref()?)?;
+        let adder = self.adder.get_or_init(|| Adder::new(&self.device));
+        Some(light.light(&self.device, encoder, adder, frame))
     }
 
     /// The light that arrives from all sides around the camera, if the scene asks for it.
