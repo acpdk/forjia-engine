@@ -305,7 +305,7 @@ fn what_has_a_material_of_the_game_is_judged_without_it() {
     placed.coat = Some(coat.clone());
     let item = thing(Shape::Box, Vec3::ZERO, Vec3::ONE, [1.0; 3]);
     let mut frame = frame(Vec3::Z * 5.0, Vec3::ZERO);
-    frame.coats.push(PlacedCoat { coat, item });
+    frame.coats.push(PlacedCoat { coat, item, grid: None });
     frame.models.push(placed);
     assert_eq!(Judge::leaves_out(&frame), ["materials of the game"]);
 

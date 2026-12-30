@@ -21,6 +21,7 @@ fn material(light: &str) -> MaterialArt {
         images: BTreeMap::new(),
         corners: None,
         sees_behind: false,
+        reads_grid: false,
     }
 }
 
@@ -35,7 +36,7 @@ fn frame() -> Frame {
     let coat = Coat { name: "own".to_string(), numbers: BTreeMap::new() };
     let ball = item(Shape::Ball, [0.0, -0.2, 0.0], [1.4; 3]);
     let board = item(Shape::Box, [-0.4, 0.8, 0.0], [0.5, 0.1, 2.0]);
-    let coats = [ball, board].map(|item| PlacedCoat { coat: coat.clone(), item });
+    let coats = [ball, board].map(|item| PlacedCoat { coat: coat.clone(), item, grid: None });
     let sun = Sun { color: [0.0; 3], ambient: [0.0; 3], shadows: true, ..Sun::default() };
     Frame { sun, coats: coats.into(), ..Frame::new(camera, [0.0; 3]) }
 }

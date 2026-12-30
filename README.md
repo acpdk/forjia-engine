@@ -433,6 +433,18 @@ fn surface(at: At, plain: Surface) -> Surface {
   Texts, labels, particles and the smoke of rooms go over them, and then the colours of `look`.
   `away_at(uv)` is how many metres in front of the camera the picture is there, and `pixel_size()` the size of
   a pixel in `uv`. [examples/](examples/README.md) has a drawing made so.
+- `"reads_grid": true` is for what has other numbers in each place and changes with the game, such as
+  smoke, ripples or what is burnt. The rules make a grid of up to 65536 cells of 4 numbers over the box of
+  the thing, and fill it as they want:
+
+  ```rust
+  body.grid = Grid::new([64, 1, 64]);
+  body.grid.as_mut().unwrap().set([10, 0, 32], [0.2, 0.0, 0.0, 0.0]);
+  ```
+
+  `grid_at(at.own / at.size + 0.5)` reads it in both functions, little by little from one cell to the next,
+  `cell_at(vec3i(10, 0, 32))` reads one, or the nearest beyond its ends, and `grid_size()` says how many
+  there are. Without a grid all is 0. Grids are saved with the game. Only a `shape` can have it.
 - The file is WGSL with functions, constants and structures, without anything that starts with `@`.
   `check` finds its mistakes without drawing and says their line. It refuses what some graphics card
   does not have. Call `image_at`, `numbers_at`, `relief_at`, `dpdx`, `dpdy` and `fwidth` outside any `if`

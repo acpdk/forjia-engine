@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod breaking;
+mod grid;
 mod levels;
 mod looks;
 mod menu;
@@ -22,6 +23,7 @@ mod world;
 pub use forja_physics::{Ground, Ray, RayHit};
 pub use forja_pieces::{Cut, Piece};
 pub use glam::{EulerRot, Quat, Vec3};
+pub use grid::{Grid, MAX_GRID_CELLS};
 pub use levels::Levels;
 pub use menu::{MenuChoice, MenuControls};
 pub use puppets::BonePlace;

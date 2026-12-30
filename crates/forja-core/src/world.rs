@@ -14,6 +14,7 @@ use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
+use crate::grid::Grid;
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
 use crate::puppets::Puppets;
@@ -126,6 +127,9 @@ pub struct Body {
     /// How its shape looks, instead of a plain colour. [`Coat::set`] changes its numbers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<Coat>,
+    /// What a material with `reads_grid` reads at each place of it. The rules make it and change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
     /// Name of the model to draw instead of the shape, from the scene. The rules may change it.
     pub model: Option<String>,
     /// The animation that the model plays; without it the model is at rest.
@@ -571,6 +575,7 @@ impl Default for Body {
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             material: None,
+            grid: None,
             model: None,
             animation: None,
             expression: BTreeMap::new(),
@@ -623,6 +628,7 @@ impl From<&Entity> for Body {
             size: entity.size.into(),
             color: entity.color,
             material: entity.material.clone(),
+            grid: None,
             model: entity.model.clone(),
             animation: entity.animation.clone(),
             expression: entity.expression.clone(),

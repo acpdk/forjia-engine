@@ -75,6 +75,17 @@ pub struct PlacedCoat {
     pub coat: Coat,
     /// Its shape, its place and the colour that the material reads.
     pub item: Item,
+    /// What a material with `reads_grid` reads. Without it, all is 0.
+    pub grid: Option<PlacedGrid>,
+}
+
+/// Four numbers in each cell of a shape.
+#[derive(Clone, Debug)]
+pub struct PlacedGrid {
+    /// How many cells it has along x, y and z of the shape.
+    pub size: [u32; 3],
+    /// All of them, first along x, then y and then z. Those that are missing are 0.
+    pub cells: Vec<[f32; 4]>,
 }
 
 /// A sprite to draw, as wide and high as an item.
