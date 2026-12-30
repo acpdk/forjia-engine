@@ -1,18 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::FRAC_PI_2;
-use std::time::Duration;
+use std::sync::Arc;
 
 use forja_schema::{Camera, SILENCE_DB, SoundLoop};
-use kira::Tween;
-use kira::sound::PlaybackPosition;
+use kira::Decibels;
+use kira::command::CommandWriter;
+use kira::sound::Sound;
 use kira::sound::static_sound::StaticSoundData;
 use kira::track::{TrackBuilder, TrackHandle};
 use serde::{Deserialize, Serialize};
 
-use crate::ahead::Coming;
 use crate::bank::{LoopCue, LoopLayer};
-use crate::head::{Placed, Playing};
+use crate::head::Head;
+use crate::loop_voice::{LoopParams, LoopVoice, SincTable};
 use crate::place::{Placement, place};
+use crate::voice::{Bus, Ready, samples_in};
 
 /// Most recordings of loops heard at the same time; above it the loudest are.
 pub const MAX_LOOP_VOICES: usize = 64;
@@ -24,8 +26,8 @@ const MAX_WITH_ENDING: usize = 2 * MAX_LOOP_VOICES;
 /// As in the mixer: more places than are ever used, because Kira stops the program without one.
 const KIRA_CAPACITY: usize = 2 * MAX_WITH_ENDING;
 /// Quick enough to follow the game and slow enough not to click.
-const SHORTEST_CHANGE: Duration = Duration::from_millis(10);
-const ENDING: Duration = Duration::from_millis(50);
+const SHORTEST_CHANGE: f32 = 0.01;
+const ENDING: f32 = 0.05;
 /// Three octaves up or down; beyond that a recording is no longer itself.
 const SLOWEST: f32 = 0.125;
 const FASTEST: f32 = 8.0;
@@ -38,10 +40,8 @@ pub(crate) struct Loops {
     cues: BTreeMap<String, LoopCue>,
     playing: BTreeMap<Voice, Playing>,
     started: u64,
-    pub for_headphones: bool,
-    coming: Coming,
-    /// The strength of the effects.
-    volume: f32,
+    pub group: Bus,
+    between: Arc<SincTable>,
     heard: BTreeMap<String, u64>,
     most_wanted: usize,
 }
@@ -80,32 +80,51 @@ impl<'a> PlacedLoop<'a> {
     }
 }
 
+/// A recording that is heard.
+pub(crate) struct Playing {
+    tone: CommandWriter<LoopParams>,
+    side: Option<CommandWriter<f32>>,
+    last: Heard,
+}
+
 /// How a recording sounds now.
 #[derive(Clone, Copy)]
-struct Tone {
+struct Heard {
     volume_db: f32,
     pan: f32,
     speed: f32,
+}
+
+impl Heard {
+    /// The tone that it has `seconds` from now. In headphones the head makes its side.
+    fn within(self, seconds: f32, for_headphones: bool) -> LoopParams {
+        LoopParams {
+            strength: Decibels(self.volume_db).as_amplitude(),
+            pan: if for_headphones { 0.0 } else { self.pan },
+            speed: self.speed,
+            change: samples_in(seconds),
+            is_last: false,
+        }
+    }
 }
 
 impl Loops {
     pub(crate) fn new(
         cues: BTreeMap<String, LoopCue>,
         parent: &mut TrackHandle,
-        coming: Coming,
-        volume: f32,
+        group: Bus,
     ) -> Self {
         let track = parent.add_sub_track(TrackBuilder::new().sound_capacity(KIRA_CAPACITY));
         let Ok(track) = track else { unreachable!("the parent has room for this track") };
+        let between = if cues.is_empty() { SincTable::none() } else { SincTable::new() };
         let heard = cues.keys().map(|name| (name.clone(), 0)).collect();
         Self {
             track,
             cues,
             playing: BTreeMap::new(),
             started: 0,
-            for_headphones: false,
-            coming,
-            volume,
+            group,
+            between: Arc::new(between),
             heard,
             most_wanted: 0,
         }
@@ -120,10 +139,10 @@ impl Loops {
     }
 
     pub(crate) fn set(&mut self, loops: &[PlacedLoop<'_>], camera: &Camera, seconds: f32) {
-        let mut wanted: Vec<(Voice, Tone)> = self.wanted(loops, camera).into_iter().collect();
+        let mut wanted: Vec<(Voice, Heard)> = self.wanted(loops, camera).into_iter().collect();
         self.most_wanted = self.most_wanted.max(wanted.len());
         if wanted.len() > MAX_LOOP_VOICES {
-            let rank = |(voice, tone): &(Voice, Tone)| {
+            let rank = |(voice, tone): &(Voice, Heard)| {
                 let is_playing = self.playing.contains_key(voice);
                 tone.volume_db + if is_playing { PREFERENCE_DB } else { 0.0 }
             };
@@ -131,14 +150,16 @@ impl Loops {
             wanted.truncate(MAX_LOOP_VOICES);
         }
         self.end_all_but(&wanted);
-        let tick = Duration::try_from_secs_f32(seconds).unwrap_or_default();
-        let change = Tween { duration: tick.max(SHORTEST_CHANGE), ..Tween::default() };
+        let change =
+            if seconds.is_finite() { seconds.max(SHORTEST_CHANGE) } else { SHORTEST_CHANGE };
         for (voice, tone) in wanted {
             match self.playing.get_mut(&voice) {
                 Some(playing) => {
-                    playing.sound.set_volume(tone.volume_db, change);
-                    playing.move_to(tone.pan, change);
-                    playing.sound.set_playback_rate(f64::from(tone.speed), change);
+                    playing.tone.write(tone.within(change, self.group.for_headphones));
+                    if let Some(side) = &mut playing.side {
+                        side.write(tone.pan);
+                    }
+                    playing.last = tone;
                 }
                 None => self.start(voice, tone),
             }
@@ -153,7 +174,7 @@ impl Loops {
 
     /// Every recording that can be heard. Of two loops with the same name and entity only the first
     /// counts.
-    fn wanted(&self, loops: &[PlacedLoop<'_>], camera: &Camera) -> BTreeMap<Voice, Tone> {
+    fn wanted(&self, loops: &[PlacedLoop<'_>], camera: &Camera) -> BTreeMap<Voice, Heard> {
         let (mut wanted, mut seen) = (BTreeMap::new(), BTreeSet::new());
         for each in loops {
             if !seen.insert((each.sound, each.entity)) {
@@ -170,56 +191,54 @@ impl Loops {
                 if volume_db > SILENCE_DB {
                     let (sound, entity) = (each.sound.to_string(), each.entity.to_string());
                     let voice = Voice { sound, entity, layer };
-                    wanted.insert(voice, Tone { volume_db, pan, speed });
+                    wanted.insert(voice, Heard { volume_db, pan, speed });
                 }
             }
         }
         wanted
     }
 
-    fn end_all_but(&mut self, wanted: &[(Voice, Tone)]) {
+    fn end_all_but(&mut self, wanted: &[(Voice, Heard)]) {
         let wanted: BTreeSet<&Voice> = wanted.iter().map(|(voice, _)| voice).collect();
         self.playing.retain(|voice, playing| {
             let goes_on = wanted.contains(voice);
             if !goes_on {
-                playing.sound.stop(Tween { duration: ENDING, ..Tween::default() });
+                let end = playing.last.within(ENDING, self.group.for_headphones);
+                playing.tone.write(LoopParams { strength: 0.0, is_last: true, ..end });
             }
             goes_on
         });
     }
 
     /// Starts a recording, or leaves it for the next tick if too many are still ending.
-    fn start(&mut self, voice: Voice, tone: Tone) {
+    fn start(&mut self, voice: Voice, tone: Heard) {
         let layer = self.cues.get(&voice.sound).and_then(|cue| cue.layers.get(voice.layer));
         let Some(layer) = layer.filter(|_| self.track.num_sounds() < MAX_WITH_ENDING) else {
             return;
         };
-        let data = layer
-            .data
-            .start_position(start_of(&layer.data, self.started))
-            .fade_in_tween(Tween { duration: SHORTEST_CHANGE, ..Tween::default() })
-            .volume(tone.volume_db)
-            .playback_rate(f64::from(tone.speed));
-        let placed = Placed {
-            data,
-            pan: tone.pan,
-            for_headphones: self.for_headphones,
-            coming: self.coming.clone(),
-            volume: self.volume,
+        let start = start_of(&layer.data, self.started);
+        let first = tone.within(SHORTEST_CHANGE, self.group.for_headphones);
+        let frames = Arc::clone(&layer.data.frames);
+        let (sound, writer) = LoopVoice::new(frames, start, first, &self.between, &self.group);
+        let (sound, side): (Box<dyn Sound>, _) = if self.group.for_headphones {
+            let (head, side) = Head::new(Box::new(sound), tone.pan);
+            (Box::new(head), Some(side))
+        } else {
+            (Box::new(sound), None)
         };
-        if let Ok(playing) = self.track.play(placed) {
+        if self.track.play(Ready(sound)).is_ok() {
             self.started = self.started.saturating_add(1);
-            self.playing.insert(voice, playing);
+            self.playing.insert(voice, Playing { tone: writer, side, last: tone });
         }
     }
 }
 
 /// Each loop starts at another place of its file: two equal ones in step would sound like one that
 /// is too loud and hollow.
-fn start_of(data: &StaticSoundData, started: u64) -> PlaybackPosition {
+fn start_of(data: &StaticSoundData, started: u64) -> usize {
     let frames = data.num_frames();
     let start = (started as f64 * START_STEP).fract() * frames as f64;
-    PlaybackPosition::Samples((start as usize).min(frames.saturating_sub(1)))
+    (start as usize).min(frames.saturating_sub(1))
 }
 
 /// The recordings around `value`, each with its strength and speed. The strengths keep the power of

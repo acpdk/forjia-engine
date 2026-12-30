@@ -20,11 +20,13 @@ mod echo;
 mod far;
 mod head;
 mod limiter;
+mod loop_voice;
 mod loops;
 mod mixer;
 mod music;
 mod place;
 mod rooms;
+mod voice;
 
 pub use bank::{MAX_SOUND_SECONDS, SoundBank};
 pub use far::{FarMixer, Orders, Station};
