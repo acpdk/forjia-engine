@@ -111,8 +111,21 @@ fn what_can_be_seen_costs_more_the_sharper_it_is() {
         let mistakes: Vec<f32> = copies.iter().map(|it| it.mistake).collect();
         assert!(mistakes.is_sorted(), "{name} {mistakes:?}");
         // A copy is not made when all of them would be too wrong.
-        assert!(mistakes.iter().all(|it| *it > 0.001), "{name} {mistakes:?}");
+        assert!(mistakes.iter().all(|it| *it > 0.0005), "{name} {mistakes:?}");
     }
+}
+
+/// The edge of a stone is seen against anything, and what is painted on it only against itself. A leaf
+/// is all edge.
+#[test]
+fn a_texture_may_be_more_wrong_than_a_shape_and_a_stone_than_a_leaf() {
+    let shape = sheet(|x, y| corner(Vec3::new(x, y, wave(x, y) * 0.02), Vec3::Z, [x, y]));
+    let texture = sheet(|x, y| corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + wave(x, y) * 0.02, y]));
+    let material = Material { double_sided: true, ..Material::default() };
+    let leaf = Mesh { material, ..shape.clone() };
+    let first = |mesh| copies(&model(vec![mesh]).patches()[0])[0].mistake;
+    let (leaf, shape, texture) = (first(leaf), first(shape), first(texture));
+    assert!(texture < shape * 0.75 && shape < leaf * 0.75, "{texture} {shape} {leaf}");
 }
 
 #[test]

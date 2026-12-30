@@ -19,9 +19,13 @@ use crate::{Mesh, Vertex};
 const FEWEST_TRIANGLES: usize = 128;
 /// A part is worth its memory when it has at most this share of the triangles it had.
 const WORTH_KEEPING: f32 = 0.8;
-/// How far a surface seems to be from its place when its normal turns by one, as a share of the
-/// side of the triangle that shows it.
-const TURN: f32 = 0.25;
+/// How far a surface seems to be from its place when the texture on it slides by one. Its edges are
+/// against anything, and what is painted on it is only against itself.
+const SLIDE: f32 = 0.25;
+/// The same when its normal turns by one, as a share of the side of the triangle that shows it.
+const TURN: f32 = 0.0625;
+/// The same when its colour goes from none to all.
+const STAIN: f32 = 0.25;
 /// A triangle may turn this much when a corner moves: the cosine of 75 degrees.
 const LEAST_TURN: f32 = 0.25;
 /// How much more than planned the last corner joined in a round may cost.
@@ -545,7 +549,7 @@ fn slide(
     }
     // Both are seen on the whole triangle, however little its corner moves.
     let side = after.length().max(across.length()).sqrt();
-    slid.max(turned.max(stained) * TURN * side)
+    (slid * SLIDE).max((turned * TURN).max(stained * STAIN) * side)
 }
 
 /// How differently two corners follow the bones, from 0 to 1.
