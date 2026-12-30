@@ -78,6 +78,7 @@ impl Work<'_> {
         for piece in loose {
             let far = (lost / gained).min(piece.room);
             if far > 0.0 {
+                self.outline = self.outline.max(far);
                 wide.add_wider(self, &piece, far);
             } else {
                 self.triangles.extend(piece.triangles);
@@ -201,6 +202,7 @@ impl Work<'_> {
                         self.room.push(part.room[old] - far);
                         self.crossing.push(part.crossing[old]);
                         self.moved.push(part.moved[old]);
+                        self.bent.push(part.bent[old]);
                         self.planes.push(Default::default());
                         self.points.len() as u32 - 1
                     });
@@ -228,6 +230,7 @@ impl Work<'_> {
         self.crossing.extend(&other.crossing);
         self.planes.extend(&other.planes);
         self.moved.extend(&other.moved);
+        self.bent.extend(&other.bent);
         other.triangles.iter().map(|it| it.map(|corner| corner + corners)).collect()
     }
 }

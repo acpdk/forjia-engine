@@ -147,6 +147,29 @@ fn a_shadow_only_has_to_be_right_in_what_it_shows() {
     assert!(outline(Alpha::Mask(0.5)).iter().all(|(outline, mistake)| outline == mistake));
 }
 
+/// On average the corners of a branch that became flat are near its surface, and its shadow is not.
+#[test]
+fn the_shadow_of_a_branch_stays_as_wide() {
+    let mut branch = Mesh::default();
+    for ring in 0..=200_u32 {
+        for side in 0..8_u32 {
+            let turn = Quat::from_rotation_y(side as f32 * std::f32::consts::TAU / 8.0);
+            let (away, up) = (turn * Vec3::X, ring as f32 / 200.0);
+            branch.vertices.push(corner(away * 0.01 + Vec3::Y * up, away, [up, 0.0]));
+            if ring < 200 {
+                let (a, b) = (ring * 8 + side, ring * 8 + (side + 1) % 8);
+                branch.indices.extend([a, a + 8, b, b, a + 8, b + 8]);
+            }
+        }
+    }
+    let patches = model(vec![branch.clone()]).patches().remove(0);
+    let area = |copy: &Drawn| triangles(&branch, copy).map(|it| across(it).length()).sum::<f32>();
+    let whole = area(&Drawn { indices: branch.indices.clone(), mistake: 0.0 });
+    let shadow = draw(&patches, |it| it.outline < 0.002);
+    assert!(shadow.indices.len() < branch.indices.len(), "{}", shadow.indices.len());
+    assert!(area(&shadow) > whole * 0.8, "{} of {whole}", area(&shadow));
+}
+
 #[test]
 fn no_hole_opens_where_two_materials_meet() {
     let left = flat(0.0);
