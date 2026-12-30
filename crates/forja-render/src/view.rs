@@ -73,6 +73,7 @@ pub(crate) struct Views {
 }
 
 /// From where and how a picture is seen.
+#[derive(Clone, Copy)]
 pub(crate) struct Eye<'a> {
     /// The camera of the frame, maybe moved.
     pub(crate) camera: &'a Camera,
@@ -258,6 +259,13 @@ impl Stage {
                     .replace("const STEPS = 5;", &format!("const STEPS = {};", number(4, 5.0)))
                     .replace("const SLICES = 2;", &format!("const SLICES = {};", number(5, 2.0)))
             }
+            None => whole,
+        };
+        let whole = match crate::sparse::asks("FORJA_POLISH") {
+            Some(count) => whole
+                .replace("const REBOUND = 0.5;", &format!("const REBOUND = {};", crate::sparse::asks("FORJA_REBOUND").unwrap_or("0.5".to_owned())))
+                .replace("const POLISH = false;", "const POLISH = true;")
+                .replace("const SAMPLES = 1.0;", &format!("const SAMPLES = f32({count});")),
             None => whole,
         };
         match crate::sparse::asks("FORJA_TRACE") {

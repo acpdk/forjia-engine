@@ -260,8 +260,16 @@ fn metres_away(depth: f32) -> f32 {
 
 // EXPERIMENT. How much of the sun is not hidden by what is near and in the picture.
 const TRACES = false;
+const POLISH = false;
+// Colour of what hides the sky, which sends a part of its light.
+const REBOUND = 0.5;
 fn sun_near(pixel: vec4f) -> f32 {
-    if !TRACES || view.sky_horizon.w == 0 { return 1.0; }
+    if !TRACES { return 1.0; }
+    return third_at(pixel);
+}
+
+fn third_at(pixel: vec4f) -> f32 {
+    if view.sky_horizon.w == 0 { return 1.0; }
     let size = vec2i(textureDimensions(contact));
     let away = metres_away(pixel.z);
     let at = pixel.xy / 2 - 0.5;
@@ -279,6 +287,7 @@ fn sun_near(pixel: vec4f) -> f32 {
 
 // It has half the pixels of the picture, so it joins the four around that are as far as this one.
 fn contact_at(pixel: vec4f) -> f32 {
+    if POLISH { let it = third_at(pixel); return it / (1 - REBOUND * (1 - it)); }
     if view.sky_horizon.w == 0 { return 1.0; }
     let size = vec2i(textureDimensions(contact));
     let away = metres_away(pixel.z);

@@ -72,6 +72,7 @@ fn sun_clear(pixel: vec2i, place: vec3f, normal: vec3f) -> f32 {
 // bit is worth the same part of the light, so that 32 of them are as exact as the formula of GTAO.
 const BITS = false;
 const DEEP = 0.25;
+const SAMPLES = 1.0;
 
 // Light that arrives in a slice between the eye and an angle.
 fn light_before(angle: f32, lean: f32, cosine: f32) -> f32 {
@@ -90,7 +91,7 @@ fn hidden_bits(from_part: f32, to_part: f32) -> u32 {
 fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(at.xy);
     let place = place_at(pixel);
-    if -place.z > FAR * 0.99 { return vec4f(1, -place.z, 1, 0); }
+    if -place.z > FAR * 0.99 { return vec4f(1, -place.z, select(1.0, 0.0, POLISH), 0); }
     let across = shorter(place_at(pixel + vec2i(1, 0)) - place, place - place_at(pixel - vec2i(1, 0)));
     let up = shorter(place_at(pixel - vec2i(0, 1)) - place, place - place_at(pixel + vec2i(0, 1)));
     let normal = normalize(cross(across, up));
@@ -100,7 +101,7 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let height = f32(textureDimensions(depths).y);
     let zoom = length(transpose(view.view_projection)[1].xyz) / select(1.0, -place.z, has_depth);
     let reach = min(REACH * zoom / 2, MOST_HEIGHT) * height;
-    var clear = 1.0;
+    var clear = select(1.0, 0.0, POLISH);
     if TRACES { clear = sun_clear(pixel, place, normal); }
     if reach < 1 { return vec4f(1, -place.z, clear, 0); }
     // Neighbours look in different directions; the smoothing of 4 x 4 pixels joins them.
@@ -178,4 +179,25 @@ fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
         suns += vec2f(other.b, 1) * weight * exp(-0.7 * dot(off, off));
     }
     return vec4f(sum.r / sum.g, middle.g, suns.x / suns.y, 0);
+}
+
+// EXPERIMENT. The light of one direction of the sky, whose shadow map takes the place of that of the sun.
+@fragment
+fn from_sky(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let pixel = vec2i(at.xy);
+    let place = place_at(pixel);
+    if -place.z > FAR * 0.99 { return vec4f(0); }
+    let across = shorter(place_at(pixel + vec2i(1, 0)) - place, place - place_at(pixel - vec2i(1, 0)));
+    let up = shorter(place_at(pixel - vec2i(0, 1)) - place, place - place_at(pixel + vec2i(0, 1)));
+    let normal = normalize(cross(across, up));
+    let rows = transpose(view.view_projection);
+    let right = normalize(rows[0].xyz);
+    let above = normalize(rows[1].xyz);
+    let front = normalize(rows[3].xyz);
+    let turned = right * normal.x + above * normal.y - front * normal.z;
+    let world = view.eye.xyz + right * place.x + above * place.y - front * place.z;
+    let facing = dot(turned, view.sun.xyz);
+    if facing <= 0 { return vec4f(0); }
+    // Directions are spread evenly over the half of a ball that is sky.
+    return vec4f(0, 0, 2 * facing * sun_at(world, turned, 0) / SAMPLES, 0);
 }

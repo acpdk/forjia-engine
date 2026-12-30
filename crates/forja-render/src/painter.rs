@@ -825,8 +825,31 @@ impl Painter {
         // The same one for the shade of contact, though smaller, so that its surfaces are the same.
         let sight = Sight::new(views.matrix, height);
         if let Some(contact) = &contact {
-            self.draw_contact(encoder, things, (&views, &sight), (half, contact));
+            let depth = self.draw_contact(encoder, things, (&views, &sight), (half, contact));
             self.end_stage(encoder, "contact shade");
+            let count = crate::sparse::asks("FORJA_POLISH").and_then(|it| it.parse::<u32>().ok());
+            for index in 0..count.unwrap_or(0) {
+                let part = (index as f32 + 0.5) / count.unwrap_or(1) as f32;
+                let turn = (index as f32 * 0.618_034).fract() * std::f32::consts::TAU;
+                let side = (1.0 - part * part).sqrt();
+                let mut frame = frame.clone();
+                frame.sun.direction = [side * turn.cos(), part, side * turn.sin()];
+                frame.sun.shadows = true;
+                let boxes = frame.boxes(self.models.boxes(&frame).chain(things.puppets.boxes()));
+                let aspect = width as f32 / height as f32;
+                let maps = shadows::maps_of(&frame.sun, eye.camera, aspect, &boxes);
+                let nothing = (None, None, None);
+                let device = (&self.device, &self.queue);
+                let views =
+                    self.views.prepare(device.0, device.1, eye, &frame, maps.as_ref(), nothing);
+                if let Some(maps) = &maps {
+                    self.draw_sun_shadows(encoder, things, (maps, &views.shadows));
+                }
+                let shade =
+                    self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
+                shade.add_sky(&self.device, encoder, &views.picture, &depth, contact);
+                self.end_stage(encoder, "sky");
+            }
         }
         if let Some(maps) = maps {
             self.draw_sun_shadows(encoder, things, (maps, &views.shadows));
@@ -1257,7 +1280,7 @@ impl Painter {
         things: &Things<'_>,
         (views, sight): (&view::Prepared, &Sight),
         (size, target): (wgpu::Extent3d, &wgpu::TextureView),
-    ) {
+    ) -> wgpu::TextureView {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
         let depth = self.create_texture(DEPTH, usage, &[], size.width, size.height);
         let depth_view = depth.create_view(&Default::default());
@@ -1292,6 +1315,7 @@ impl Painter {
         }
         let contact = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
         contact.shade(&self.device, encoder, &views.depth, &depth, target);
+        depth_view
     }
 
     /// Draws what the sun sees in each map, two by two in one texture.
