@@ -11,6 +11,7 @@ import check_pictures
 import check_repository as repository
 import compare_speed
 import play_android
+import published
 import test_together
 
 NOW = datetime(2026, 1, 31, tzinfo=timezone.utc)
@@ -159,6 +160,35 @@ class Repository(unittest.TestCase):
     def test_a_register_is_its_document_and_its_folder(self):
         texts = {"docs/debt.md": "a", "docs/debt/E2.md": "b", "docs/debts.md": "c", "debt.md": "d"}
         self.assertEqual(list(repository.register(texts, "debt")), ["docs/debt.md", "docs/debt/E2.md"])
+
+
+class Published(unittest.TestCase):
+    SOURCE = """// The secret of the lava.
+fn cracks(place: vec3f) -> f32 { return place.x; } /* one /* inside */ other */
+  fn light(at: At, facing: f32) -> f32 {
+    let warmth = at.numbers.heat - -1.5e3; // hot
+    var max = 1;
+    return max(warmth, cracks(at.own)) * moss;
+}
+"""
+
+    def test_a_material_loses_its_comments_and_its_own_names_only(self):
+        known = {"at", "At", "light", "facing", "moss", "heat"}
+        quiet = published.quiet_material(self.SOURCE, known)
+        self.assertEqual(quiet, "fn n0(n1: vec3f) -> f32 { return n1.x; }\n"
+                                "fn light(at: At, facing: f32) -> f32 {\n"
+                                "let n2 = at.numbers.heat - -1.5e3;\n"
+                                "var max = 1;\nreturn max(n2, n0(at.own)) * moss;\n}\n")
+
+    def test_new_names_are_not_in_the_file_yet(self):
+        quiet = published.quiet_material("const long = 1; const n1 = long * n0;", {"n1"})
+        self.assertEqual(quiet, "const n2 = 1; const n1 = n2 * n0;\n")
+
+    def test_a_package_has_what_its_command_line_names_and_nothing_hidden(self):
+        names = [".env", "src", "inputs", "promises.json", "scenes"]
+        self.assertEqual(published.left_out(["play"])("game", names), set(names) - {"scenes"})
+        named = published.left_out(["run", "--inputs", "inputs/win.json"])("game", names)
+        self.assertEqual(named, {".env", "src", "promises.json"})
 
 
 class Crates(unittest.TestCase):

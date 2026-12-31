@@ -10,6 +10,7 @@ fast)
     python3 scripts/check_repository.py
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy -p forja-cli --features for_players --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
     cargo test --workspace --locked
     xvfb-run -a cargo test -p forja-cli --test drawing --locked -- --ignored
@@ -25,8 +26,10 @@ full)
     cargo test "$@" --release --locked --test "*"
     ;;
 final)
-    # Every test in a final build: about 14 minutes of compiling, so only every night.
+    # Every test in a final build, and one as players get it: over 20 minutes of compiling, so only
+    # every night.
     cargo test --workspace --release --locked
+    python3 scripts/check_published.py
     ;;
 wheel)
     # Needs Linux with the uinput module, and sudo.
@@ -71,7 +74,7 @@ ios)
     python3 scripts/play_ios.py "$package"
     package=$(mktemp -d)/starter.app
     python3 scripts/package_ios.py starter --id engine.forja.starter --out "$package" \
-        --target aarch64-apple-ios-sim -- --help
+        --target aarch64-apple-ios-sim --every-command -- --help
     python3 scripts/draw_ios.py "$package" target/pictures/iphone
     # Nothing plays the one for real phones.
     package=$(mktemp -d)/minimal.app

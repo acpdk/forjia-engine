@@ -44,6 +44,7 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | Tests in a development build, and a window played with the keyboard | `ci-fast` | Behaviour on Linux x86-64 |
 | Tests in an optimized build, those of the games in a final build, and a wheel that Linux simulates | `ci-full` | The same game in both builds; forces |
 | Every test in a final build | `ci-full`, every night | What only the slow link of a final build changes in the engine |
+| `scripts/check_published.py` | `ci-full`, every night | The program that players get tells no folder of the computer that built it, has no command that only serves to make a game, and still says the file of a panic |
 | Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, the example played on an emulated Android and a simulated iPhone, and the examples in Chrome | `ci-platforms` | The same game on every system |
 
 On a pull request `ci-platforms` leaves out Windows, macOS and the simulated iPhone, which run on `main` after each merge.

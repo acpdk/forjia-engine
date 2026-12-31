@@ -53,6 +53,7 @@ pub(crate) struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Print the JSON Schema of a file format and the controls of this game
+    #[cfg(not(feature = "for_players"))]
     Schema { format: Format },
     /// Check a scene with its models and images and, when given, an input log, control bindings and sounds
     Check {
@@ -66,6 +67,7 @@ enum Command {
         sounds: Option<String>,
     },
     /// Play an input log and report how the game ended
+    #[cfg(not(feature = "for_players"))]
     Run {
         #[command(flatten)]
         files: Files,
@@ -84,11 +86,13 @@ enum Command {
         entity: Vec<String>,
     },
     /// Play an input log twice and find the first tick that differs
+    #[cfg(not(feature = "for_players"))]
     Verify {
         #[command(flatten)]
         files: Files,
     },
     /// Play until a tick and save what the camera sees
+    #[cfg(not(feature = "for_players"))]
     Capture {
         #[command(flatten)]
         files: Files,
@@ -107,23 +111,25 @@ enum Command {
     },
     /// Compute slowly the right light of a tick, and tell which things the picture of the engine shows
     /// wrong, how much and because of which light
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Judge(JudgeOptions),
     /// Play some logs without a window and find where the maps of the shadows of the sun should end, for
     /// `sun.shadow_ends` of the scene
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Rehearse(RehearseOptions),
     /// Play a log for several players over an invented bad network, and tell how each one saw the game
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Network(NetworkOptions),
     /// Play some logs without a window and compute the light that arrives from all sides at what does not
     /// move, for the file that the scene names in `look.prepared_light`. It takes some minutes
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     PrepareLight(PrepareLightOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
+    #[cfg(not(feature = "for_players"))]
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
     /// tick, whole and without each part
+    #[cfg(not(feature = "for_players"))]
     Measure {
         #[command(flatten)]
         files: Files,
@@ -146,6 +152,7 @@ enum Command {
         fps: Option<u32>,
     },
     /// Play an input log and save what the player hears, without speakers
+    #[cfg(not(feature = "for_players"))]
     Listen {
         #[command(flatten)]
         files: Files,
@@ -162,9 +169,10 @@ enum Command {
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
     /// Let the bot of ForjIA play, step by step and without a window: `forjia play run` starts it
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Bot(BotOptions),
     /// List the controllers, wheels and joysticks connected, with the names of their controls
+    #[cfg(not(feature = "for_players"))]
     Devices {
         /// Also report which controls move during this many seconds, to find out their names
         #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(..=600))]
@@ -208,33 +216,36 @@ impl Cli {
 
     pub(crate) async fn answer<G: Game>(self, game: &G) -> Envelope {
         let answer = match self.command {
+            #[cfg(not(feature = "for_players"))]
             Command::Schema { format } => Ok(schema::<G>(format)),
             Command::Check { scene, inputs, bindings, sounds } => {
                 check(game, &scene, inputs.as_deref(), bindings.as_deref(), sounds.as_deref())
             }
+            #[cfg(not(feature = "for_players"))]
             Command::Run { files, expect, promises, physics, entity } => {
                 play(game, &files, expect, (promises.as_deref(), physics), &entity)
             }
+            #[cfg(not(feature = "for_players"))]
             Command::Verify { files } => verify(game, &files),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Capture { files, tick, out, width, height, bindings } => {
                 capture(game, &files, tick, &out, (width, height), bindings.as_deref())
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "for_players")))]
             Command::Capture { files, tick, bindings, .. } => {
                 capture(game, &files, tick, bindings.as_deref()).await
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Save(options) => save(game, &options),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Judge(options) => judge(game, &options),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Rehearse(options) => rehearse(game, &options),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Network(options) => network(game, &options),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::PrepareLight(options) => prepare_light(game, &options),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
                 match (tick, screen) {
@@ -243,16 +254,16 @@ impl Cli {
                     (None, None) => measure_play(game, &files, size),
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Listen { files, sounds, out, headphones } => {
                 listen(game, &files, &sounds, &out, headphones)
             }
             Command::Play(options) => live(game, &options).await,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Devices { watch } => watch_devices(watch).await,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Bot(options) => bot(game, &options),
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "for_players")))]
             _ => Err(Envelope::tool_missing(
                 "a browser only does `schema`, `check`, `run`, `verify`, `capture` and `play`",
                 "Run this command with the program of the game on a computer.",
