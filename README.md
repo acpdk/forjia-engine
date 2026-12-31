@@ -376,6 +376,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   computers with a capable graphics card, and has not been measured on one yet: `measure` says what
   it takes. When something changes, the light goes to the new one little by little, in about a third of
   a second at any rate of pictures, so that no picture waits for all of it.
+- `"prepared_light": "level.light"` beside `bounced_light` names a file with that light, computed before the game is
+  played. No command writes it yet.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
