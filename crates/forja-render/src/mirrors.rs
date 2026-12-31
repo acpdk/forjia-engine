@@ -1,7 +1,6 @@
 use glam::Mat4;
 use wgpu::util::DeviceExt;
 
-use crate::device::Device;
 use crate::finish::create_step;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
@@ -29,7 +28,7 @@ impl Surfaces {
 }
 
 impl Mirrors {
-    pub(crate) fn new(device: &Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let shader = {
             let source = concat!(include_str!("picture_rays.wgsl"), include_str!("mirrors.wgsl"));
             Stage::compile(device, "mirrors", source)

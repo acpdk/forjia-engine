@@ -6,7 +6,6 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::Item;
-use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::painter::{DEPTH, LIGHT};
 use crate::spread::RoomTurns;
@@ -112,7 +111,7 @@ struct Textures {
 }
 
 impl Relight {
-    fn new(device: &Device, views: &Views) -> Self {
+    fn new(device: &wgpu::Device, views: &Views) -> Self {
         let source = concat!(include_str!("seen.wgsl"), include_str!("relight.wgsl"));
         let shader = Stage::compile(device, "relight", source);
         let color = wgpu::TextureSampleType::Float { filterable: false };
@@ -165,7 +164,7 @@ impl Relight {
 }
 
 impl Reflections {
-    pub(crate) fn new(device: &Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "reflections", include_str!("reflections.wgsl"));
         let bounce = Stage::compile(
             device,

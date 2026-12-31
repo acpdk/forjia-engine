@@ -1,4 +1,3 @@
-use crate::device::Device;
 use crate::finish::create_step;
 use crate::painter::{DEPTH, LIGHT};
 use crate::view::{Stage, Views};
@@ -13,7 +12,7 @@ pub(crate) struct Coarse {
 }
 
 impl Coarse {
-    pub(crate) fn new(device: &Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "coarse", include_str!("coarse.wgsl"));
         let depth = wgpu::TextureSampleType::Depth;
         let light = wgpu::TextureSampleType::Float { filterable: false };

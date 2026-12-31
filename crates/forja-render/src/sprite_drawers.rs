@@ -6,7 +6,6 @@ use std::sync::{Arc, OnceLock};
 
 use forja_schema::Blend;
 
-use crate::device::Device;
 use crate::paints::{Mix, Painters};
 use crate::past::Moves;
 use crate::sprite_sheets::SheetLayouts;
@@ -46,7 +45,7 @@ pub(crate) struct AllDrawers([[Drawers; 2]; 2]);
 
 impl AllDrawers {
     pub(crate) fn new(
-        device: &Device,
+        device: &wgpu::Device,
         view: &wgpu::BindGroupLayout,
         sheets: &SheetLayouts,
         tiles: &wgpu::BindGroupLayout,
@@ -142,7 +141,7 @@ pub(crate) type Look = (Stage, bool, Option<wgpu::BlendState>);
 
 /// A shader, compiled when something first needs it, and what it binds.
 pub(crate) struct Program {
-    device: Device,
+    device: wgpu::Device,
     label: &'static str,
     source: &'static str,
     layout: wgpu::PipelineLayout,
@@ -152,7 +151,7 @@ pub(crate) struct Program {
 
 impl Program {
     pub(crate) fn new(
-        device: &Device,
+        device: &wgpu::Device,
         (label, source): (&'static str, &'static str),
         layout: wgpu::PipelineLayout,
         corners: &'static Corners,
