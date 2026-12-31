@@ -35,7 +35,9 @@ fn color_of(in: Corner) -> vec4f {
 
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4f {
-    return color_of(in);
+    var light = vec4f(0);
+    if is_drawn() { light = color_of(in); }
+    return light;
 }
 
 @fragment

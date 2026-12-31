@@ -30,7 +30,7 @@ struct Pipelines {
 impl Pipelines {
     fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("adapt.wgsl"));
-        let pipeline = |entry| create_pipeline(device, (&shader, entry, &[]), NUMBER, None);
+        let pipeline = |entry| create_pipeline(device, (&shader, entry, &[]), NUMBER, (None, 1));
         Self {
             measure: pipeline("measure"),
             adapt: pipeline("adapt"),

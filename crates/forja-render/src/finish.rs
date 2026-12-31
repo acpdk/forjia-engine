@@ -60,7 +60,7 @@ impl Small {
         let enlarge = with_bands(device, "enlarge", include_str!("enlarge.wgsl"));
         let edges = device.create_shader_module(wgpu::include_wgsl!("edges.wgsl"));
         let pipeline = |shader, entry_point, format, constants: &[_]| {
-            create_pipeline(device, (shader, entry_point, constants), format, None)
+            create_pipeline(device, (shader, entry_point, constants), format, (None, 1))
         };
         Self {
             finish: pipeline(&shader, "finish", LIGHT, &[]),
@@ -84,7 +84,7 @@ pub(crate) fn create_pipeline(
     device: &wgpu::Device,
     (shader, entry_point, constants): (&wgpu::ShaderModule, &str, &[(&str, f64)]),
     format: wgpu::TextureFormat,
-    blend: Option<wgpu::BlendState>,
+    (blend, samples): (Option<wgpu::BlendState>, u32),
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(entry_point),
@@ -97,7 +97,7 @@ pub(crate) fn create_pipeline(
         },
         primitive: Default::default(),
         depth_stencil: None,
-        multisample: Default::default(),
+        multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(entry_point),
@@ -121,7 +121,7 @@ impl Finish {
         let shader = with_bands(device, "finish", include_str!("finish.wgsl"));
         let edges = device.create_shader_module(wgpu::include_wgsl!("edges.wgsl"));
         let pipeline = |shader, entry_point, format, constants: &[_], blend| {
-            create_pipeline(device, (shader, entry_point, constants), format, blend)
+            create_pipeline(device, (shader, entry_point, constants), format, (blend, 1))
         };
         let component = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Constant,

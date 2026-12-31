@@ -28,9 +28,9 @@ const CLIMBS: f32 = 2.2;
 /// Most particles of one picture.
 pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 
-/// The alpha of the picture ends with the share of light that particles let through: `steady.wgsl` keeps
-/// less of the last picture where that is little.
-const LEAVES: wgpu::BlendState = wgpu::BlendState {
+/// The alpha of the picture ends with the share of light that what is drawn over things lets through:
+/// `steady.wgsl` keeps less of the last picture where that is little, and `clean.wgsl` less of the samples.
+pub(crate) const LEAVES: wgpu::BlendState = wgpu::BlendState {
     alpha: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::Zero,
         dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,

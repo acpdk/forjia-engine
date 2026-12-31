@@ -21,6 +21,10 @@ pub struct Quality {
     /// Joins each picture with the ones before, so that edges and thin things do not shake, and gives back
     /// most of what a low `resolution` loses. Pixel art goes without it.
     pub steady: bool,
+    /// Takes four samples of each pixel and nothing of the pictures before, so that nothing is left behind
+    /// what moves. It takes the place of `steady`. Pixel art goes without it. [`Self::of`] does not choose it
+    /// yet.
+    pub clean: bool,
     /// Lights each pixel only with the lamps that reach it, so that a scene may have hundreds of them, and
     /// up to 128 cast shadows instead of 16.
     pub many_lamps: bool,
@@ -41,6 +45,7 @@ impl Default for Quality {
         Self {
             resolution: 1.0,
             steady: false,
+            clean: false,
             many_lamps: false,
             skip_hidden: false,
             spread: 1,
@@ -65,6 +70,7 @@ impl Quality {
         Self {
             resolution: self.resolution.min(other.resolution),
             steady: self.steady || other.steady,
+            clean: self.clean || other.clean,
             many_lamps: self.many_lamps || other.many_lamps,
             skip_hidden: self.skip_hidden || other.skip_hidden,
             spread: self.spread.max(other.spread),
@@ -152,6 +158,7 @@ mod tests {
         let all = Quality {
             resolution: 0.5,
             steady: true,
+            clean: true,
             many_lamps: true,
             skip_hidden: true,
             spread: 4,

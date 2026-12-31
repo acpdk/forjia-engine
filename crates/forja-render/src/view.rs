@@ -309,6 +309,16 @@ impl Stage {
         if self == Self::First && !has_holes { "first_depth_whole" } else { self.entry_point() }
     }
 
+    /// The one with several samples of each pixel.
+    pub(crate) fn clean(self) -> Self {
+        match self {
+            Self::Picture => Self::CleanPicture,
+            Self::Around => Self::CleanAround,
+            Self::Flat => Self::CleanFlat,
+            _ => self,
+        }
+    }
+
     /// What draws the solid things of the pictures of a game with `art`, to make it before the game starts.
     pub(crate) fn of_game(_art: &Art) -> &'static [Self] {
         &[Self::Picture]

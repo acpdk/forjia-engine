@@ -146,7 +146,7 @@ impl Renderer {
     }
 
     /// The light of each pixel of `frame` before it is turned into colours, linear, in rows from top to
-    /// bottom: without exposure, glow, smooth edges, texts or what `steady` joins. The scene is drawn with
+    /// bottom: without exposure, glow, smooth edges, texts or several samples. The scene is drawn with
     /// every pixel, whatever its `resolution`.
     ///
     /// # Errors
@@ -157,7 +157,7 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<Vec<[f32; 3]>, RenderError> {
-        let quality = Quality { resolution: 1.0, steady: false, ..frame.quality };
+        let quality = Quality { resolution: 1.0, steady: false, clean: false, ..frame.quality };
         let frame = Frame { quality, ..frame.clone() };
         self.painter.wanted_light.replace(Some(None));
         let bytes = self.record(&frame, (width, height), true, |encoder, _| {

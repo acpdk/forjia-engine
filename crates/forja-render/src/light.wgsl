@@ -78,6 +78,13 @@ override SHOWS_NORMALS: bool = true;
 // Whether it draws samples whose depth `first_depth` already found, holes included.
 override IS_CLEAN: bool = false;
 
+// Always true, but a shader only finds it out while it runs. With several samples of each pixel, the software
+// driver of Linux runs the whole shader also where everything is hidden, and leaves out only what is inside
+// a condition.
+fn is_drawn() -> bool {
+    return view.sun_color.w >= 0;
+}
+
 // How wide the sun is seen, as a part of how far it is: 0.53 degrees.
 const SUN_WIDTH = 0.0093;
 // Places of the map that are read to know how far away what casts the shadow is, and how much farther than

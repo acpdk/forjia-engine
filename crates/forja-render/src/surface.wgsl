@@ -138,7 +138,9 @@ fn seen(in: Corner, is_front: bool) -> Seen {
 
 @fragment
 fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
-    return seen(in, is_front).light;
+    var light = vec4f(0);
+    if is_drawn() { light = seen(in, is_front).light; }
+    return light;
 }
 
 @fragment

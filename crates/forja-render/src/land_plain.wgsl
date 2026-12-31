@@ -28,5 +28,7 @@ fn shadow(in: Corner) {
 // The same for each sample.
 @fragment
 fn first_depth(in: Corner) -> @builtin(sample_mask) u32 {
-    return covered_by(opacity_of(in), material.alpha_cutoff);
+    var covered = 0u;
+    if is_drawn() { covered = covered_by(opacity_of(in), material.alpha_cutoff); }
+    return covered;
 }
