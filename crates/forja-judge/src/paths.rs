@@ -78,7 +78,7 @@ pub(crate) struct Hit {
     pub(crate) flat: Vec3,
     smooth: Vec3,
     pub(crate) surface: Surface,
-    id: u64,
+    pub(crate) id: u64,
 }
 
 impl<'a> Judge<'a> {

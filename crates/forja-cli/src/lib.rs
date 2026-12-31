@@ -34,6 +34,8 @@ mod measure;
 mod menu;
 mod models;
 #[cfg(not(target_arch = "wasm32"))]
+mod motion;
+#[cfg(not(target_arch = "wasm32"))]
 mod network;
 mod pace;
 #[cfg(target_arch = "wasm32")]

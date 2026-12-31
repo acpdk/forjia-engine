@@ -95,6 +95,7 @@ commands.
 
 The techniques the graphics will use, and those left out: [graphics.md](graphics.md).
 How an agent finds out where the light of a picture is wrong: [judge.md](judge.md).
+How it finds out what flickers, jumps or leaves a trail: [motion.md](motion.md).
 
 ## Compared with an existing engine
 

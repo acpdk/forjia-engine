@@ -12,6 +12,8 @@ use crate::{Frame, PlacedLamp, PlacedModel, RenderError};
 /// Most triangles of the models in one picture, counting for each entity those that it needs at its
 /// distance.
 pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
+/// Of [`UNSEEN`], how wrong they may be with [`Quality::fine_models`](crate::Quality::fine_models).
+const FINE: f32 = 0.25;
 /// How much more wrong the models may be each time that they do not fit.
 const COARSER: f32 = 1.25;
 /// The most wrong that they may be, in pixels. A picture that does not fit then is refused.
@@ -66,8 +68,9 @@ impl Models {
             of_camera(mistake).saturating_add(most_of_lamps(of_lamps))
         };
         // Most pictures fit so.
-        if count(UNSEEN) <= most {
-            return Ok(UNSEEN);
+        let least = if frame.quality.fine_models { UNSEEN * FINE } else { UNSEEN };
+        if count(least) <= most {
+            return Ok(least);
         }
         // That is quick, but it takes a lamp near a large model as if it drew all of it six times. When
         // it may not fit, what each map of each lamp draws is counted.
@@ -89,7 +92,7 @@ impl Models {
             let of_lamps = most_of_lamps(maps.iter().map(of_lamp).collect());
             of_camera(mistake).saturating_add(of_lamps)
         };
-        let mistakes = std::iter::successors(Some(UNSEEN), |it| Some(it * COARSER));
+        let mistakes = std::iter::successors(Some(least), |it| Some(it * COARSER));
         let mut mistakes = mistakes.take_while(|it| *it <= COARSEST);
         mistakes.find(|it| count(*it) <= most).ok_or(RenderError::TooMuch)
     }
