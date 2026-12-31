@@ -15,8 +15,9 @@ const SEEN_MOVE: f32 = 1.0;
 const SEEN_STEP: f32 = 0.5;
 /// More pixels than this change in every picture.
 const MOST_SWAY: f32 = 1_000.0;
-/// How much of what it sways something goes in a second, at most: what trees do in the wind.
-const SWAY_SPEED: f32 = 1.5;
+/// How much of its reach something that sways goes in a second: what trees do in a strong wind, where most of
+/// the reach is how far they lean.
+const SWAY_SPEED: f32 = 0.75;
 
 /// What a camera, the sun or a lamp sees, to leave out what is outside.
 pub(crate) struct Sight {
