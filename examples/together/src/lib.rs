@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use forja_core::{Game, Input, Status, Vec3, World};
+use forja_core::{Game, Input, Status, Vec3, View, World};
 use forja_schema::{Diagnostic, Scene};
 
 /// Metres per second.
@@ -56,6 +56,16 @@ impl Game for Example {
                 body.velocity += (wanted - body.velocity) * GRIP;
             }
         }
+    }
+
+    /// Each player from behind their ball.
+    fn seen_by(&self, world: &World<()>, player: usize) -> View {
+        let mut camera = world.camera.clone();
+        if let Some(body) = world.bodies.get(&body_of(player)) {
+            camera.position = (body.position + Vec3::new(0.0, 5.0, 6.0)).into();
+            camera.target = body.position.into();
+        }
+        View { camera, look: world.look.clone(), texts: world.texts.clone() }
     }
 
     fn status(&self, world: &World<()>) -> Status {

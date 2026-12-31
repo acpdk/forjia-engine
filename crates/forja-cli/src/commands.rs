@@ -107,6 +107,9 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 540)]
         height: u32,
+        /// What this player sees, in a game for several: 0 is the first
+        #[arg(long)]
+        player: Option<usize>,
         /// Also draw the touch buttons and sticks of this file, as a phone does
         #[arg(long)]
         bindings: Option<String>,
@@ -237,8 +240,9 @@ impl Cli {
             #[cfg(not(feature = "for_players"))]
             Command::Verify { files } => verify(game, &files),
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
-            Command::Capture { files, tick, out, width, height, bindings } => {
-                capture(game, &files, tick, &out, (width, height), bindings.as_deref())
+            Command::Capture { files, tick, out, width, height, player, bindings } => {
+                let who = (player, bindings.as_deref());
+                capture(game, &files, tick, &out, (width, height), who)
             }
             #[cfg(all(target_arch = "wasm32", not(feature = "for_players")))]
             Command::Capture { files, tick, bindings, .. } => {
@@ -450,17 +454,25 @@ fn capture<G: Game>(
     tick: u64,
     out: &std::path::Path,
     (width, height): (u32, u32),
-    bindings: Option<&str>,
+    (player, bindings): (Option<usize>, Option<&str>),
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "png")?;
     let (levels, inputs) = files.read(game)?;
-    let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
+    if player.is_some_and(|player| player >= G::PLAYERS) {
+        let summary = format!("--player must be less than {}", G::PLAYERS);
+        return Err(Envelope::bad_input(summary, Value::Null)
+            .with_next("`Game::PLAYERS` says how many players the game can have."));
+    }
+    let mut replay = files.from.replay_until(game, &levels, &inputs, tick)?;
     let art = levels.load_art(replay.world().level(), replay.world().look.as_ref())?;
     let marks = marks_of::<G>(bindings, &art, (width, height))?;
     let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let frame = frame_of::<G>(replay.world());
+    let frame = match player {
+        Some(player) => replay.as_seen_by(player, |seen| frame_of::<G>(seen.world())),
+        None => frame_of::<G>(replay.world()),
+    };
     let image = renderer.render_with(&frame, &marks, width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let shown = renderer.count_particles(&frame, width, height);

@@ -33,7 +33,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--physics] [--entity ID]` | How the game ended, its events and state, whether it [kept its promises](#promises-of-a-game) in every tick and [what is wrong in its physics](#faults-of-the-physics) |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
-| `capture SCENE --inputs FILE --tick N --out FILE.png [--bindings FILE] [--width W] [--height H]` | What the camera sees at a tick, with the [touch controls](#controls) of the bindings if they are given |
+| `capture SCENE --inputs FILE --tick N --out FILE.png [--bindings FILE] [--player N] [--width W] [--height H]` | What the camera sees at a tick, or what one player of several does, with the [touch controls](#controls) of the bindings if they are given |
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |

@@ -3,6 +3,12 @@
 `forja-net` plays one game from several places. The rules know nothing of it: they read what each player does
 with `Input::player`, and a game for several is written, run and verified as one for one player.
 
+## What the rules say
+
+- `Game::PLAYERS` is how many can play, and `Input::player` what each does.
+- `Game::seen_by` gives each player their camera, their look and their texts. The world is the same for all, so nothing
+  that only one may know is safe in it. `capture --player N` shows what a player sees.
+
 ## How it works
 
 Every computer plays the same rules, which give the same bits everywhere, so only what the players do is

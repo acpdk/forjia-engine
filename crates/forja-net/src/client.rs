@@ -78,6 +78,11 @@ impl<'a, G: Game> Client<'a, G> {
         &self.seen
     }
 
+    /// Shows the game to `show` as this player sees it.
+    pub fn as_seen<R>(&mut self, show: impl FnOnce(&Simulation<'a, G>) -> R) -> R {
+        self.seen.as_seen_by(self.player, show)
+    }
+
     /// The last that the server said: nothing in it will change.
     pub fn sure(&self) -> &World<G::State> {
         self.sure.world()

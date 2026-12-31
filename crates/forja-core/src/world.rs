@@ -14,6 +14,7 @@ use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
+use crate::View;
 use crate::grid::Grid;
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
@@ -417,6 +418,13 @@ impl<S: Serialize> World<S> {
     /// How the last menu was closed, only in the first tick after it.
     pub fn menu_choice(&self) -> Option<&MenuChoice> {
         self.menu.choice.as_ref()
+    }
+
+    /// Exchanges what a player sees for `view`.
+    pub(crate) fn swap_view(&mut self, view: &mut View) {
+        std::mem::swap(&mut self.camera, &mut view.camera);
+        std::mem::swap(&mut self.look, &mut view.look);
+        std::mem::swap(&mut self.texts, &mut view.texts);
     }
 
     /// Ticks played so far, those of the menus included: the count of the input logs, the events and
