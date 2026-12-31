@@ -179,7 +179,8 @@ fn create_depth(device: &wgpu::Device, shader: &wgpu::ShaderModule) -> wgpu::Ren
     })
 }
 
-fn create_samples(
+/// A texture with several samples of each pixel.
+pub(crate) fn create_samples(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     (width, height): (u32, u32),

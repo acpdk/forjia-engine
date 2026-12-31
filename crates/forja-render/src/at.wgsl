@@ -54,9 +54,22 @@ struct At {
     apart: f32,
     // Where the `wind` of the scene goes, in metres per second, in the axes of `own`.
     wind: vec3f,
+    // Only in models: where the pixel is in the model before its bones and shapes move it, in the metres of its file.
+    rest: vec3f,
+    // Only in models: the direction, in the scene and in the model at rest, along which the shapes of its face
+    // press the surface most, and what share of its length it loses there.
+    pressed_along: vec3f,
+    pressed_at_rest: vec3f,
+    pressed: f32,
     // The numbers of its material, with those of its entity.
     numbers: Numbers,
 }
+
+// `coat_model.wgsl` fills them for `at_of`.
+var<private> model_rest: vec3f;
+var<private> model_pressed_along: vec3f;
+var<private> model_pressed_at_rest: vec3f;
+var<private> model_pressed: f32;
 
 // What the name of an image is: its place among those that hold the same.
 struct ImageOfColors {
@@ -108,6 +121,10 @@ fn at_of(world: vec3f, normal: vec3f, uv: vec2f, index: u32) -> At {
     at.to_eye = toward_eye(world);
     at.seconds = coats.all[index].middle.w + coats.wind.w;
     at.wind = turn(vec4f(-turned.xyz, turned.w), coats.wind.xyz);
+    at.rest = model_rest;
+    at.pressed_along = model_pressed_along;
+    at.pressed_at_rest = model_pressed_at_rest;
+    at.pressed = model_pressed;
     at.numbers = numbers_of(index);
     return at;
 }

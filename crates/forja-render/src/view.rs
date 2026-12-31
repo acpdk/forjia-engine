@@ -48,6 +48,9 @@ pub(crate) enum Stage {
     Moved,
     /// What shines, for what it reflects of the picture.
     Shiny,
+    /// What light goes into, with that light apart, and the same with several samples of each pixel.
+    Soft,
+    CleanSoft,
 }
 
 /// A pipeline made when it is first used, because a game without rooms should not wait for theirs.
@@ -248,6 +251,9 @@ impl Stage {
         Self::Shiny,
     ];
 
+    /// Those of what light goes into, besides the others.
+    pub(crate) const OF_SOFT: [Self; 2] = [Self::Soft, Self::CleanSoft];
+
     /// Those of images, which find how far they are while they are lit.
     pub(crate) const OF_IMAGES: [Self; 10] = [
         Self::Picture,
@@ -300,6 +306,7 @@ impl Stage {
             Self::Depth | Self::Shadows => "shadow",
             Self::Moved => "moved",
             Self::Shiny => "shiny",
+            Self::Soft | Self::CleanSoft => "light_apart",
             _ => "fragment",
         }
     }
@@ -315,6 +322,7 @@ impl Stage {
             Self::Picture => Self::CleanPicture,
             Self::Around => Self::CleanAround,
             Self::Flat => Self::CleanFlat,
+            Self::Soft => Self::CleanSoft,
             _ => self,
         }
     }
@@ -330,8 +338,19 @@ impl Stage {
         [Self::Picture, Self::Depth, Self::Shadows].into_iter().chain(Self::of_game(art).to_vec())
     }
 
+    /// The ones that draw a material, which light may go into.
+    pub(crate) fn of_material(is_soft: bool) -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().chain(Self::OF_SOFT.into_iter().filter(move |_| is_soft))
+    }
+
+    /// Whether something soft needs it in the pictures that need `common`, to make it before the game starts.
+    pub(crate) fn is_soft_of(self, common: &[Self]) -> bool {
+        let is_clean = common.iter().any(|it| it.is_clean());
+        self == if is_clean { Self::CleanSoft } else { Self::Soft }
+    }
+
     pub(crate) fn is_clean(self) -> bool {
-        matches!(self, Self::CleanPicture | Self::CleanAround | Self::CleanFlat)
+        matches!(self, Self::CleanPicture | Self::CleanAround | Self::CleanFlat | Self::CleanSoft)
     }
 
     pub(crate) fn multisample(self) -> wgpu::MultisampleState {
@@ -349,6 +368,7 @@ impl Stage {
     pub(crate) fn options(self) -> wgpu::PipelineCompilationOptions<'static> {
         let constants: &[_] = match self {
             Self::Around => &[("KNOWS_SOFT", 1.0)],
+            Self::Soft => &[("KNOWS_SOFT", 1.0), ("KNOWS_FLAT", 1.0), ("MAY_BE_SOFT", 1.0)],
             Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0), ("KNOWS_SOFT", 1.0)],
             Self::CleanPicture => &[("KNOWS_AROUND", 0.0), ("IS_CLEAN", 1.0)],
             Self::CleanAround => &[("KNOWS_SOFT", 1.0), ("IS_CLEAN", 1.0)],
@@ -358,6 +378,9 @@ impl Stage {
                 ("KNOWS_SOFT", 1.0),
                 ("IS_CLEAN", 1.0),
             ],
+            Self::CleanSoft => {
+                &[("KNOWS_SOFT", 1.0), ("KNOWS_FLAT", 1.0), ("MAY_BE_SOFT", 1.0), ("IS_CLEAN", 1.0)]
+            }
             Self::First | Self::Depth | Self::Shadows | Self::Moved => {
                 &[("KNOWS_AROUND", 0.0), ("SHOWS_NORMALS", 0.0)]
             }
@@ -394,13 +417,22 @@ impl Stage {
             Self::Depth | Self::Shadows => Vec::new(),
             Self::Moved => vec![Some(MOVES.into())],
             Self::Shiny => vec![Some(LIGHT.into()), Some(SHARE.into())],
+            Self::Soft | Self::CleanSoft => {
+                vec![Some(LIGHT.into()), Some(LIGHT.into()), Some(SHARE.into())]
+            }
             _ => vec![target(LIGHT)],
         }
     }
 
     /// Whether it needs the colour of things.
     pub(crate) fn is_lit(self) -> bool {
-        matches!(self, Self::Picture | Self::Around | Self::Flat | Self::Room) || self.is_clean()
+        matches!(self, Self::Picture | Self::Around | Self::Flat | Self::Room | Self::Soft)
+            || self.is_clean()
+    }
+
+    /// Whether something soft waits for [`Self::OF_SOFT`] instead of being drawn.
+    pub(crate) fn leaves(self, is_soft: bool) -> bool {
+        is_soft && self.is_lit() && self != Self::Room && !Self::OF_SOFT.contains(&self)
     }
 
     /// Whether it only draws what the picture already shows.

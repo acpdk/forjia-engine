@@ -144,6 +144,7 @@ pub(crate) struct Loaded {
     pub(crate) numbers: BTreeMap<String, MaterialNumber>,
     /// Whether its shadow may change without the thing.
     has_holes: bool,
+    is_soft: bool,
     images: CoatImages,
     corners: Option<MaterialCorners>,
     sees_behind: bool,
@@ -223,6 +224,11 @@ impl MaterialArt {
     /// Whether models and cloth may have it.
     pub(crate) fn goes_on_models(&self) -> bool {
         !self.sees_behind && !self.reads_grid && !self.fills
+    }
+
+    /// Whether light may go into it.
+    pub(crate) fn is_soft(&self) -> bool {
+        self.source.contains("softness") && !self.sees_behind && !self.fills
     }
 
     /// Whether its shadow may change without the thing.
@@ -373,23 +379,28 @@ impl Coats {
             let sees_behind = material.sees_behind;
             let layout =
                 if sees_behind { &self.through.pipeline_layout } else { &self.pipeline_layout };
-            let pipelines = Stage::ALL.map(|stage| {
-                let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
-                let pipeline = LatePipeline::new(Box::new(move || {
-                    create_pipeline(&device, &layout, &shader, stage, has_holes)
-                }));
-                // The others are for some games, and wait until they are used.
-                let is_common = if sees_behind {
-                    stage == Stage::Picture
-                } else {
-                    common.contains(&stage) || matches!(stage, Stage::Depth | Stage::Shadows)
-                };
-                let is_common = is_common || (stage == Stage::Around && bounces);
-                if is_common && !material.fills {
-                    LatePipeline::force(&pipeline);
-                }
-                (stage, pipeline)
-            });
+            let is_soft = material.is_soft();
+            let pipelines: BTreeMap<_, _> = Stage::of_material(is_soft)
+                .map(|stage| {
+                    let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+                    let pipeline = LatePipeline::new(Box::new(move || {
+                        create_pipeline(&device, &layout, &shader, stage, has_holes)
+                    }));
+                    // The others are for some games, and wait until they are used.
+                    let is_common = if sees_behind {
+                        stage == Stage::Picture
+                    } else {
+                        common.contains(&stage)
+                            || matches!(stage, Stage::Depth | Stage::Shadows)
+                            || stage.is_soft_of(common)
+                    };
+                    let is_common = is_common || (stage == Stage::Around && bounces);
+                    if is_common && !material.fills {
+                        LatePipeline::force(&pipeline);
+                    }
+                    (stage, pipeline)
+                })
+                .collect();
             let film = sees_behind.then(|| {
                 let (device, layout) = (device.clone(), layout.clone());
                 LatePipeline::new(Box::new(move || create_film(&device, &layout, &shader)))
@@ -406,9 +417,10 @@ impl Coats {
                 cloth,
                 film,
                 filling,
-                pipelines: pipelines.into(),
+                pipelines,
                 numbers: material.numbers.clone(),
                 has_holes,
+                is_soft,
                 images: images.clone(),
                 corners: material.corners,
                 sees_behind,
@@ -715,13 +727,21 @@ impl Prepared<'_> {
         self.0.iter().map(|group| &group.items.things)
     }
 
+    /// Whether light goes into something in `sight`.
+    pub(crate) fn are_soft(&self, sight: &Sight) -> bool {
+        let mut soft = self.0.iter().filter(|it| it.loaded.is_soft).map(|it| &it.items.things);
+        soft.any(|it| !it.seen(0..it.count(), sight).is_empty())
+    }
+
     pub(crate) fn have_moved(&self) -> bool {
         self.0.iter().any(|group| group.items.moves.is_some())
     }
 
     /// The first group of bindings is already there. Only what is in `sight`.
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, stage: Stage, sight: &Sight) {
-        for Group { loaded, items, coats } in &self.0 {
+        for Group { loaded, items, coats } in
+            self.0.iter().filter(|it| !stage.leaves(it.loaded.is_soft))
+        {
             let Some(pipeline) = loaded.pipelines.get(&stage).filter(|_| !items.is_empty(stage))
             else {
                 continue;

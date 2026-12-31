@@ -459,12 +459,20 @@ fn surface(at: At, plain: Surface) -> Surface {
   there, for a file that knows it better, as that of water does: 0 leaves it to `shine` and `roughness`), `normal`,
   `glow` (light of its own, that may be above 1), `open` (the share of the light from all sides that
   arrives), `sheen` (light of short hairs at its edges, as velvet has), `transmission` (the share of the
-  light behind it that comes through, as in a curtain or a leaf), `is_unlit` (its colour as it is, without light)
-  and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
+  light behind it that comes through, as in a curtain or a leaf), `softness` (how many millimetres red, green and
+  blue light go inside it before they come out beside: about `vec3f(1.7, 0.55, 0.3)` in skin, more in wax and
+  marble), `oil` (the share of its shine that comes from a thin wet coat, twice as smooth), `is_unlit` (its colour
+  as it is, without light) and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
+- `softness` works on shapes and models, not on cloth, grounds or see-through surfaces, and light also goes through
+  what is thin, such as an ear, when the sun or the lamp has `shadows`. Give the real size to things: it is in
+  millimetres of the scene. [examples/](examples/README.md) has skin, wax, marble and jade.
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
   it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
   `size`, `normal`, `to_eye`, `seconds`, `numbers` and `wind`, that of the scene in metres per second, turned
-  as `own`.
+  as `own`. In a model it also has `rest`, the place in the metres of its file before bones and shapes move it, so
+  that what is drawn there does not slide; and where the shapes of an expression press the surface, for wrinkles:
+  `pressed`, the share of its length that it loses, `pressed_along`, the direction in the scene, and
+  `pressed_at_rest`, the same direction in the file.
 - `smooth_chance(place)` is noise from 0 to 1 that is the same on every graphics card: a place 1 away
   has another value. Add it at several sizes for stone, rust, clouds or wood. `chance(vec3i)` is one
   value for each whole place.

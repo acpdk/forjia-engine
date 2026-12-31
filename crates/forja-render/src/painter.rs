@@ -41,6 +41,7 @@ use crate::sight::Sight;
 use crate::sky::SkyPainter;
 use crate::slots::{KeptLamps, Slots};
 use crate::smoke::{self, SmokePainter};
+use crate::soft::Soft;
 use crate::spread::{SunMaps, SunTurns};
 use crate::sprites::Sprites;
 use crate::squeeze;
@@ -125,6 +126,8 @@ pub(crate) struct Painter {
     clean: Clean,
     /// Made when a scene first has them.
     pub(crate) mirrors: OnceCell<Mirrors>,
+    /// Made when light first goes into something.
+    soft: OnceCell<Soft>,
     /// Width and height of the picture of a pixel art level.
     small_size: Option<(u32, u32)>,
     /// The shapes that the picture may have.
@@ -184,6 +187,11 @@ impl Things<'_> {
             || self.puppets.have_moved()
             || self.cloths.have_moved()
             || self.hairs.have_moved()
+    }
+
+    /// Whether light goes into something in `sight`.
+    fn are_soft(&self, sight: &Sight) -> bool {
+        self.models.are_soft(sight) || self.coats.are_soft(sight)
     }
 
     /// When everything that is mixed with what is behind it is drawn.
@@ -321,6 +329,7 @@ impl Painter {
             steady,
             clean: Clean::default(),
             mirrors: OnceCell::new(),
+            soft: OnceCell::new(),
             small_size: None,
             shapes: None,
             looks: RefCell::default(),
@@ -799,6 +808,7 @@ impl Painter {
             size: eye_size,
         };
         let has_water = !frame.waters.is_empty();
+        let has_soft = things.are_soft(&sight);
         let goes_on = has_mirrors
             || has_water
             || !things.behind.is_empty()
@@ -807,7 +817,7 @@ impl Painter {
             || !things.fills.is_empty()
             || !things.smoke.is_empty();
         let is_clean = self.small_size.is_none() && frame.quality.clean;
-        let keeps_depth = goes_on || frame.quality.steady;
+        let keeps_depth = goes_on || has_soft || frame.quality.steady;
         let mut coarse = None;
         let order = things.order(&sight);
         // What is out of layer 0 goes behind or over everything, so no depth hides it.
@@ -844,7 +854,17 @@ impl Painter {
             samples = Some(drawn);
         } else {
             let extras = (keeps_depth, Some(from), is_begun);
-            pass = Some(self.draw_lit(encoder, frame, things, targets, lit, extras));
+            let mut drawn = self.draw_lit(encoder, frame, things, targets, lit, extras);
+            if has_soft {
+                drop(drawn);
+                self.end_stage(encoder, "things");
+                self.draw_soft(encoder, things, lit, (targets.0, &depth));
+                self.end_stage(encoder, "light under surfaces");
+                drawn = go_on(encoder, Some(targets.0), &depth);
+                drawn.set_bind_group(0, &views.picture, &[]);
+            }
+            self.models.draw(&mut drawn, stage, &things.models, &sight, true);
+            pass = Some(drawn);
         }
         if goes_on {
             drop(pass.take());
@@ -1008,7 +1028,8 @@ impl Painter {
         target
     }
 
-    /// Draws everything but letters and particles with its light, on the sky. With a second target, as the
+    /// Draws with its light, on the sky, everything but letters, particles, see-through models and what light goes
+    /// into. With a second target, as the
     /// middle of a room sees it. With `keeps_depth` the depth can be read later. With an `eye` the
     /// graphics card may choose what to draw. With `is_begun` the light has already what is behind.
     fn draw_lit(
@@ -1062,7 +1083,6 @@ impl Painter {
             drop(pass);
             pass = self.draw_rest(encoder, chosen, stage, (Some(light), depth, view));
         }
-        self.models.draw(&mut pass, stage, &things.models, sight, true);
         pass
     }
 

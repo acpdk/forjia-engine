@@ -1,0 +1,20 @@
+{
+  "format": 2,
+  "seed": 1,
+  "background": [0.5, 0.6, 0.7],
+  "camera": {"position": [0, 0.24, 0.8], "target": [0, 0.045, 0], "projection": {"kind": "perspective", "fov_degrees": 30}},
+  "sun": {"direction": [0.45, 0.6, -0.4], "color": [3.0, 2.8, 2.4], "ambient": [0.2, 0.24, 0.3], "shadows": true},
+  "sky": {"top": [0.2, 0.35, 0.6], "horizon": [0.6, 0.7, 0.8], "ground": [0.2, 0.2, 0.18]},
+  "look": {"focus": {"on": ["skin", "wax", "marble", "jade"]}},
+  "materials": {
+    "skin": {"file": "skin.wgsl", "numbers": {"depth": 1, "oil": 0.3, "fuzz": 0.12, "folds": 1, "blood": 0.2}},
+    "inside": {"file": "inside.wgsl", "numbers": {"goes": [8, 5, 3], "rough": 0.4, "veins": 0}}
+  },
+  "entities": [
+    {"id": "floor", "position": [0, -0.05, 0], "size": [3, 0.1, 2], "color": [0.3, 0.27, 0.24]},
+    {"id": "skin", "position": [-0.2, 0.06, 0], "size": [0.12, 0.12, 0.12], "color": [0.72, 0.42, 0.31], "shape": "ball", "material": {"name": "skin"}},
+    {"id": "wax", "position": [-0.065, 0.06, 0], "size": [0.05, 0.12, 0.05], "color": [0.85, 0.72, 0.5], "shape": "capsule", "material": {"name": "inside", "numbers": {"goes": [18, 9, 4]}}},
+    {"id": "marble", "position": [0.06, 0.05, 0], "size": [0.1, 0.1, 0.1], "rotation": [0, 30, 0], "color": [0.8, 0.79, 0.75], "material": {"name": "inside", "numbers": {"goes": [3, 2.5, 2], "rough": 0.12, "veins": 0.5}}},
+    {"id": "jade", "position": [0.2, 0.05, 0], "size": [0.1, 0.1, 0.006], "rotation": [0, 15, 0], "color": [0.35, 0.65, 0.42], "material": {"name": "inside", "numbers": {"goes": [4, 9, 5], "rough": 0.15, "veins": 0.35}}}
+  ]
+}
