@@ -40,11 +40,13 @@ struct Place {
     // Its number in `flat_shadows` or 0, and the metres that the light goes into it.
     @location(7) blocks: vec2f,
     @location(8) paint: vec2f,
+    // Metres from its front to its back. 0 when it is flat.
+    @location(9) thickness: f32,
 }
 
-fn corner_of(index: u32, place: Place) -> Corner {
-    let corner = vec2f(f32(index >> 1), f32(index & 1));
-    let world = place.centre + place.across * (corner.x - 0.5) + place.up * (0.5 - corner.y);
+// The point at `corner`, from 0 to 1 to the right and down, `lift` away from the middle of its thickness.
+fn corner_at(corner: vec2f, lift: vec3f, place: Place) -> Corner {
+    let world = place.centre + place.across * (corner.x - 0.5) + place.up * (0.5 - corner.y) + lift;
     var out: Corner;
     out.clip = view.view_projection * vec4f(world, 1);
     out.clip += vec4f(place.offset * view.sun.w * out.clip.w, 0, 0);
@@ -59,17 +61,6 @@ fn corner_of(index: u32, place: Place) -> Corner {
     out.paint = place.paint;
     out.blocks = place.blocks;
     return out;
-}
-
-@vertex
-fn vertex(@builtin(vertex_index) index: u32, place: Place) -> Corner {
-    return corner_of(index, place);
-}
-
-@vertex
-fn vertex_moved(@builtin(vertex_index) index: u32, place: Place, step: Step) -> Moved {
-    let corner = corner_of(index, place);
-    return moved_from(corner.clip, corner.world, step);
 }
 
 // Pixels of the image. A place right between two of them is always of the one after it: each graphics

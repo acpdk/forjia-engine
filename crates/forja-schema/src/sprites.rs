@@ -71,6 +71,13 @@ pub struct Sheet {
     /// a clear pixel around each drawing, or its sides are cut straight.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth: bool,
+    /// Whether its sprites have a front, a back and a side around the drawing, as something cut out of
+    /// a board: the third number of the `size` of the entity is how thick it is. Shadows, fog and
+    /// what `look` does with depth then work as with 3D things. Pixels less than half opaque are
+    /// left out, also when it is `smooth`. Give it `lit` or a `relief`. Tile maps, characters with
+    /// bones and sprites with a `paint` stay flat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thick: bool,
     /// Width and height of a cell, in pixels. Cells have numbers from 0, left to right and then
     /// top to bottom.
     #[schemars(inner(range(min = 1, max = MAX_CELL_SIDE)))]

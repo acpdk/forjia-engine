@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{LazyCell, OnceCell};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -20,7 +20,7 @@ use crate::view::{LatePipeline, Stage, Views};
 use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;
-pub(crate) const NUMBERS: usize = 20;
+pub(crate) const NUMBERS: usize = 21;
 /// The cell of a map, whose tiles say their own.
 const EACH_TILE: f32 = -1.0;
 /// Places of `cells` in the shader, one for each animation of a sheet.
@@ -57,12 +57,14 @@ struct Batch<'a> {
     /// Nothing for sprites.
     tiles: Option<wgpu::BindGroup>,
     places: Range<u32>,
+    is_smooth: bool,
+    /// The body that each place has, in [`Bodies::corners`](crate::bodies::Bodies). Nothing when it is flat.
+    body: Option<(&'a wgpu::Buffer, Range<u32>)>,
 }
 
 /// One thing that is mixed with what is behind.
 struct Painted<'a> {
     batch: Batch<'a>,
-    is_smooth: bool,
     mix: Mix,
     has_shadow: bool,
 }
@@ -75,6 +77,8 @@ struct Placed<'a> {
     item: &'a Item,
     paint: Paint,
     mark: u64,
+    /// The number in its image of the cell that it shows, when it has thickness.
+    thick: Option<u32>,
 }
 
 impl Sprites {
@@ -123,6 +127,12 @@ impl Sprites {
         for kind in sprites.chain(maps) {
             self.drawers.of(kind).get_ready(&art.blends);
         }
+        for it in art.sheets.values().filter(|it| it.sheet.thick) {
+            let drawers = self.drawers.thick(it.sheet.smooth);
+            for stage in [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
+                drawers.get(&stage).map(LazyCell::force);
+            }
+        }
         let mipmaps = OnceCell::new();
         let sheets = art.sheets.iter();
         let load = |sheet| self.layouts.load((device, queue), sheet, &mipmaps);
@@ -142,13 +152,13 @@ impl Sprites {
         sprites.map(|it| it.item).chain(maps.map(|it| it.item))
     }
 
-    /// The sheet of a sprite and the cell that it shows.
+    /// The sheet of a sprite and the cell that it shows, by its number in the image.
     fn cell_of(&self, placed: &PlacedSprite, tick: u64) -> Option<(&LoadedSheet, u32)> {
         let sprite = &placed.sprite;
         let sheet = self.sheets.get(&sprite.sheet)?;
         let animation = sheet.sheet.animations.get(&sprite.animation)?;
         let cell = animation.cell_after(tick.saturating_sub(sprite.start))?;
-        Some((sheet, sheet.number_of(cell)))
+        Some((sheet, cell))
     }
 
     /// With a grid, each image starts at a whole pixel.
@@ -164,16 +174,19 @@ impl Sprites {
             let PlacedSprite { sprite, item, paint, blocks_light } = placed;
             // Its own edges leave all of it in the light.
             let blocks = if *blocks_light { [number as f32, f32::MAX] } else { [0.0; 2] };
-            let place = Place::new(item, grid, cell as f32, sprite.flipped, blocks, paint);
+            let number = sheet.number_of(cell) as f32;
+            let place = Place::new(item, grid, number, sprite.flipped, blocks, paint);
             let mark = mark_of(&sprite.sheet);
-            let placed = Placed { sheet, tiles: None, place, item, paint: *paint, mark };
+            let thick = sheet.bodies.as_ref().filter(|_| paint.is_default()).map(|_| cell);
+            let placed = Placed { sheet, tiles: None, place, item, paint: *paint, mark, thick };
             Some((sprite.sheet.as_str(), placed))
         });
-        let mut by_sheet: BTreeMap<&str, Vec<Placed<'_>>> = BTreeMap::new();
+        // Those with thickness also by their cell, because each has its own body.
+        let mut by_sheet: BTreeMap<(&str, Option<u32>), Vec<Placed<'_>>> = BTreeMap::new();
         let mut painted = Vec::new();
         for (name, placed) in sprites {
             if placed.is_solid() {
-                by_sheet.entry(name).or_default().push(placed);
+                by_sheet.entry((name, placed.thick)).or_default().push(placed);
             } else {
                 painted.push(placed);
             }
@@ -212,7 +225,6 @@ impl Sprites {
             let places = add(&placed);
             Painted {
                 batch: placed.batch(places),
-                is_smooth: placed.sheet.sheet.smooth,
                 mix: Mix::of(placed.paint.blend),
                 has_shadow: casts_shadow(&placed.paint),
             }
@@ -262,7 +274,7 @@ impl Sprites {
         let number = number_of_map(frame, index) as f32;
         let blocks = if *blocks_light { [number, deep] } else { [0.0; 2] };
         let place = Place::new(item, grid, EACH_TILE, false, blocks, paint);
-        Some(Placed { sheet, tiles, place, item, paint: *paint, mark })
+        Some(Placed { sheet, tiles, place, item, paint: *paint, mark, thick: None })
     }
 
     /// Draws what hides everything behind it, or the shadows of all. The first group of bindings is
@@ -282,7 +294,7 @@ impl Sprites {
             pass.set_vertex_buffer(1, moves.buffer.slice(..));
         }
         let mut has_tiles = None;
-        for batch in &prepared.solid {
+        for batch in prepared.solid.iter().filter(|it| it.body.is_none()) {
             if has_tiles != Some(batch.tiles.is_some()) {
                 let kind = Kind { is_smooth: false, has_tiles: batch.tiles.is_some() };
                 let Some(pipeline) = self.drawers.of(kind).solid(stage) else { return };
@@ -293,6 +305,18 @@ impl Sprites {
             let places = vec![batch.places.clone()];
             for places in moves.map_or(places.clone(), |moves| moves.among(places)) {
                 pass.draw(0..VERTICES, places);
+            }
+        }
+        for batch in &prepared.solid {
+            let Some((corners, body)) = &batch.body else { continue };
+            let drawers = self.drawers.thick(batch.is_smooth);
+            let Some(pipeline) = drawers.get(&stage) else { return };
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(2, corners.slice(..));
+            self.bind(pass, batch);
+            let places = vec![batch.places.clone()];
+            for places in moves.map_or(places.clone(), |moves| moves.among(places)) {
+                pass.draw(body.clone(), places);
             }
         }
         if stage == Stage::Shadows {
@@ -357,13 +381,13 @@ impl Prepared<'_> {
 
 impl Painted<'_> {
     fn kind(&self) -> Kind {
-        Kind { is_smooth: self.is_smooth, has_tiles: self.batch.tiles.is_some() }
+        Kind { is_smooth: self.batch.is_smooth, has_tiles: self.batch.tiles.is_some() }
     }
 
     /// Whether both can be drawn at once.
     fn goes_with(&self, other: &Self) -> bool {
         self.mix == other.mix
-            && self.is_smooth == other.is_smooth
+            && self.batch.is_smooth == other.batch.is_smooth
             && std::ptr::eq(self.batch.sheet, other.batch.sheet)
             && self.batch.tiles.is_none()
             && other.batch.tiles.is_none()
@@ -373,12 +397,15 @@ impl Painted<'_> {
 impl<'a> Placed<'a> {
     /// Whether it hides everything behind it and goes in any order.
     fn is_solid(&self) -> bool {
-        !self.sheet.sheet.smooth && self.paint.is_default()
+        self.thick.is_some() || !self.sheet.sheet.smooth && self.paint.is_default()
     }
 
     /// Takes its tiles.
     fn batch(&mut self, places: Range<u32>) -> Batch<'a> {
-        Batch { sheet: &self.sheet.bindings, tiles: self.tiles.take(), places }
+        let is_smooth = self.sheet.sheet.smooth;
+        let bodies = self.sheet.bodies.as_ref().zip(self.thick);
+        let body = bodies.map(|(bodies, cell)| (&bodies.corners, bodies.of_cell(cell)));
+        Batch { sheet: &self.sheet.bindings, tiles: self.tiles.take(), places, is_smooth, body }
     }
 }
 
@@ -412,7 +439,7 @@ impl Place {
         paint: &Paint,
     ) -> Self {
         let turn = Quat::from_array(item.rotation);
-        let [width, height, _] = item.size;
+        let [width, height, thickness] = item.size;
         let [x, y, z] = item.position;
         let [right_x, right_y, right_z] = (turn * Vec3::X * width).to_array();
         let [up_x, up_y, up_z] = (turn * Vec3::Y * height).to_array();
@@ -422,7 +449,7 @@ impl Place {
         let [opacity, mix] = paint_numbers(paint);
         Self([
             x, y, z, right_x, right_y, right_z, up_x, up_y, up_z, red, green, blue, cell, offset.x,
-            offset.y, flip, number, deep, opacity, mix,
+            offset.y, flip, number, deep, opacity, mix, thickness,
         ])
     }
 }

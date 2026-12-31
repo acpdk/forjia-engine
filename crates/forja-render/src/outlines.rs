@@ -22,6 +22,7 @@ pub(crate) struct Outlines {
     /// A bit for each pixel, row by row.
     opaque: Vec<u8>,
     width: usize,
+    tolerance: f32,
     cells: RefCell<BTreeMap<u32, Arc<Outline>>>,
 }
 
@@ -54,13 +55,23 @@ impl Outlines {
             sheet: sheet.clone(),
             opaque: opaque.collect(),
             width: image.width as usize,
+            tolerance: TOLERANCE,
             cells: RefCell::default(),
         }
     }
 
+    /// For what is seen from its side, where pixel art keeps each of its steps.
+    pub(crate) fn for_bodies(art: &SheetArt) -> Self {
+        let tolerance = if art.sheet.smooth { TOLERANCE } else { 0.0 };
+        Self { tolerance, ..Self::new(art) }
+    }
+
     pub(crate) fn of_cell(&self, cell: u32) -> Arc<Outline> {
         let mut cells = self.cells.borrow_mut();
-        cells.entry(cell).or_insert_with(|| Arc::new(self.pixels_of(cell).outline())).clone()
+        cells
+            .entry(cell)
+            .or_insert_with(|| Arc::new(self.pixels_of(cell).outline(self.tolerance)))
+            .clone()
     }
 
     fn pixels_of(&self, cell: u32) -> Pixels {
@@ -88,15 +99,15 @@ impl Pixels {
         x < self.width && self.are_opaque.get(place).copied().unwrap_or_default()
     }
 
-    fn outline(&self) -> Outline {
+    fn outline(&self, tolerance: f32) -> Outline {
         let (right, bottom) = (self.width.checked_sub(1), self.height.checked_sub(1));
         let row = |y| (0..self.width).all(|x| self.is_opaque(Some(x), y));
         let column = |x| (0..self.height).all(|y| self.is_opaque(x, Some(y)));
         let is_closed = [row(Some(0)), column(right), row(bottom), column(Some(0))];
-        let mut edges = self.edges();
+        let mut edges = self.edges(tolerance);
         let mut coarse = self.half();
         while edges.len() > MAX_EDGES && coarse.width.max(coarse.height) > 1 {
-            edges = coarse.edges();
+            edges = coarse.edges(tolerance);
             coarse = coarse.half();
         }
         Outline { edges, is_closed }
@@ -117,11 +128,11 @@ impl Pixels {
         Self { width, height, are_opaque: places.map(|(x, y)| is_opaque(x, y)).collect() }
     }
 
-    fn edges(&self) -> Vec<[Vec2; 2]> {
+    fn edges(&self, tolerance: f32) -> Vec<[Vec2; 2]> {
         let size = Vec2::new(self.width as f32, self.height as f32);
         let mut edges = Vec::new();
         for corners in self.loops() {
-            let corners = simple(&corners);
+            let corners = simple(&corners, tolerance);
             let next = corners.iter().cycle().skip(1);
             edges.extend(corners.iter().zip(next).map(|(a, b)| [*a / size, *b / size]));
         }
@@ -197,7 +208,7 @@ fn follow(sides: &mut [u8], row: usize, first: usize) -> Vec<Vec2> {
 }
 
 /// The corners that matter of a closed line, as Douglas and Peucker choose them.
-fn simple(corners: &[Vec2]) -> Vec<Vec2> {
+fn simple(corners: &[Vec2], tolerance: f32) -> Vec<Vec2> {
     let far = |a: &Vec2, b: &Vec2| {
         let first = corners.first().copied().unwrap_or_default();
         a.distance_squared(first).total_cmp(&b.distance_squared(first))
@@ -216,7 +227,7 @@ fn simple(corners: &[Vec2]) -> Vec<Vec2> {
         let away =
             (from.saturating_add(1)..to).filter_map(|it| Some((it, distance(at(it)?, a, b))));
         let furthest = away.max_by(|(_, a), (_, b)| a.total_cmp(b));
-        if let Some((place, _)) = furthest.filter(|(_, away)| *away > TOLERANCE) {
+        if let Some((place, _)) = furthest.filter(|(_, away)| *away > tolerance) {
             parts.extend([(from, place), (place, to)]);
         }
     }
@@ -238,7 +249,7 @@ mod tests {
 
     fn outline(rows: &[&str]) -> Outline {
         let are_opaque = rows.iter().flat_map(|row| row.chars().map(|it| it == '#')).collect();
-        Pixels { width: rows[0].len(), height: rows.len(), are_opaque }.outline()
+        Pixels { width: rows[0].len(), height: rows.len(), are_opaque }.outline(TOLERANCE)
     }
 
     /// How much of the cell is inside, which only is right if every line is closed and goes around
@@ -273,7 +284,7 @@ mod tests {
     fn a_drawing_like_noise_has_few_edges_and_does_not_take_long() {
         let side = 512;
         let are_opaque = (0..side * side).map(|it| (it / side + it) % 2 == 0).collect();
-        let noise = Pixels { width: side, height: side, are_opaque }.outline();
+        let noise = Pixels { width: side, height: side, are_opaque }.outline(TOLERANCE);
         assert!((1..=MAX_EDGES).contains(&noise.edges.len()), "{}", noise.edges.len());
     }
 
@@ -287,6 +298,7 @@ mod tests {
             image: String::new(),
             relief: None,
             smooth: false,
+            thick: false,
             lit: false,
             cell: [3, 1],
             animations: BTreeMap::new(),

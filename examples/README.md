@@ -10,6 +10,7 @@ work.
 | Folder | What it shows |
 |---|---|
 | [cloth](cloth) | Fabrics for an entity with `cloth` (`cloth.wgsl`): `satin`, `velvet` and `thin` go from 0 to 1, and their threads are seen from near |
+| [cut_out](cut_out) | Drawings with thickness, as cut out of a board, with shadows and fog between them, and the blur of a lens on what is far from what matters (`lens.wgsl`): `sharp` is the distance of what is seen best, so the rules follow the hero with it. The blur costs more than the thickness, so leave it out where nothing is far |
 | [drawn](drawn) | A drawing: light in two steps and shadows that end in a line (`drawn.wgsl`), and a dark line around what is in front (`ink.wgsl`). With `edge`, a character has a bright edge |
 | [hair](hair) | Hairstyles made with a formula (`src/styles.rs`): `parted` in the middle and a `ponytail` with its band. The rules give them to the hair at the beginning. `cargo run -p hair -- capture examples/hair/scene.json …` draws them |
 | [smoke](smoke) | Smoke that takes the shape of the rooms: rules that move it in the cells of a grid (`src/cloud.rs`), and a material that `fills` a box and draws it with its light and shadows (`smoke.wgsl`). `lumps.png` is its noise. `cargo run -p smoke -- capture examples/smoke/scene.json …` draws it |

@@ -26,6 +26,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
   and palettes.
 - Done: tiles that rules change during the game and platforms crossed from below.
 - Done: shadows of sprites and tiles in a flat level, with sharp or soft edges.
+- Done: drawings with thickness, for levels with depth.
 - Done: drawn characters that move and bend with bones.
 - Done: a sun chosen by the scene, with shadows.
 - Done: contact shade, lamps with shadows, a sky that lights and is reflected, reflections and light that bounces in each room, fog, exposure, also one that follows the light, colour, glow, smooth edges, particles, and shapes and models with materials that the game writes.

@@ -32,6 +32,7 @@ fn sheet(relief: Option<[u8; 3]>) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth: false,
+            thick: false,
             lit: false,
             cell: [2, 2],
             animations: animations.map(|(name, it)| (name.to_string(), it)).into(),
@@ -292,6 +293,100 @@ fn a_sprite_also_works_without_a_small_picture_and_in_perspective() {
     assert_eq!(pixel(&small(&art, &frame), 16, 16), WHITE);
     art.pixels = None;
     assert_eq!(pixel(&draw(&art, &frame, 100, 60), 50, 30), WHITE);
+}
+
+/// The first cell of [`sheet`] with thickness, seen by a camera at `eye`. A metre is 8 pixels, so each of its
+/// pixels takes 4 and its thickness 8.
+fn thick(eye: Vec3, smooth: bool, flipped: bool, thick: bool) -> Image {
+    let mut art = art(&[]);
+    // Clear of what it is mixed with at its edges.
+    let mut sheet = if smooth { enlarged(16) } else { sheet(None) };
+    (sheet.sheet.thick, sheet.sheet.smooth) = (thick, smooth);
+    art.sheets = [("a".to_string(), sheet)].into();
+    let mut frame = frame(0.0, 0.0);
+    frame.camera.position = eye.into();
+    let mut placed = sprite([0.0; 3], "still");
+    placed.item.size = [1.0; 3];
+    placed.sprite.flipped = flipped;
+    frame.sprites = vec![placed];
+    small(&art, &frame)
+}
+
+/// [`sheet`] with each pixel as a square of `side` pixels.
+fn enlarged(side: u32) -> SheetArt {
+    let mut art = sheet(None);
+    let small = art.image.clone();
+    let (width, height) = (small.width * side, small.height * side);
+    let places = (0..height).flat_map(|y| (0..width).map(move |x| (x / side, y / side)));
+    let pixel = |(x, y)| {
+        let start = ((y * small.width + x) * 4) as usize;
+        let [red, green, blue, alpha] = small.rgba[start..start + 4].try_into().unwrap();
+        [red, green, blue, if alpha < 128 { 0 } else { alpha }]
+    };
+    art.image = Texture { width, height, rgba: places.flat_map(pixel).collect() };
+    art.sheet.cell = [2 * side; 2];
+    art
+}
+
+#[test]
+fn a_thick_drawing_is_the_same_from_the_front_and_has_a_side() {
+    let (front, right, left) = (Vec3::Z * 5.0, Vec3::X * 5.0, Vec3::NEG_X * 5.0);
+    for flipped in [false, true] {
+        assert_eq!(
+            thick(front, false, flipped, true).rgba,
+            thick(front, false, flipped, false).rgba
+        );
+        assert_eq!(find_none(&thick(right, false, flipped, false)), 0, "a flat one has no side");
+        for smooth in [false, true] {
+            // In each quarter, 4 pixels away from its corners.
+            let quarters = |image: &Image| {
+                [(14, 14), (18, 14), (14, 18), (18, 18)].map(|(x, y)| pixel(image, x, y))
+            };
+            let [red, green, below_left, grey] = quarters(&thick(front, smooth, flipped, true));
+            let front_row = if flipped {
+                [green, red, grey, below_left]
+            } else {
+                [red, green, below_left, grey]
+            };
+            assert_eq!(front_row, [RED, GREEN, BLUE, GREY]);
+            // Its right is green over grey, and its left red over the side of the grey one, farther.
+            let (of_right, of_left) = if flipped { (left, right) } else { (right, left) };
+            let side = thick(of_right, smooth, flipped, true);
+            assert_eq!(quarters(&side), [GREEN, GREEN, GREY, GREY], "{smooth} {flipped}");
+            let side = thick(of_left, smooth, flipped, true);
+            assert_eq!(quarters(&side), [RED, RED, GREY, GREY], "{smooth} {flipped}");
+        }
+    }
+}
+
+/// How many pixels are not of the background.
+fn find_none(image: &Image) -> usize {
+    image.rgba.chunks(4).filter(|it| it[..3] != BLUE).count()
+}
+
+#[test]
+fn a_thick_drawing_seen_from_above_leaves_a_shadow() {
+    let light = |thick: bool| {
+        let mut art = art(&[]);
+        art.pixels = None;
+        art.sheets.get_mut("a").unwrap().sheet.thick = thick;
+        let mut frame = frame(0.0, 0.0);
+        // The sun comes straight down, and a flat drawing is a line for it.
+        frame.sun.direction = [0.0, 1.0, 0.0];
+        frame.sun.shadows = true;
+        frame.camera.position = [0.0, 1.5, 5.0];
+        frame.camera.target = [0.0, -1.0, 0.0];
+        let mut placed = sprite([0.0; 3], "still");
+        placed.item.size = [1.0; 3];
+        frame.sprites = vec![placed];
+        let ground = Item { size: [4.0, 0.1, 4.0], ..item([0.0, -1.0, 0.0], 1.0) };
+        frame.items = vec![ground];
+        let image = draw(&art, &frame, 64, 64);
+        // The ground under the front half of its thickness.
+        pixel(&image, 32, 34)[0]
+    };
+    let (flat, thick) = (light(false), light(true));
+    assert!(thick < flat - 40, "{thick} under a thick one and {flat} under a flat one");
 }
 
 type Changed<'a> = &'a [(usize, usize, char)];
