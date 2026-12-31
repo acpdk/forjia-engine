@@ -18,8 +18,9 @@ use crate::reflections::SHARE;
 use crate::shadows::{MAPS, SIDE, ShadowMap};
 use crate::slots::KeptLamps;
 use crate::steady::moved;
+use crate::summed::ALL_LEVELS;
 use crate::volume::create_cells;
-use crate::world::{Around, LEVELS};
+use crate::world::Around;
 use crate::{Frame, Item, PlacedLamp, reflections};
 
 /// What is drawn: the picture, what the middle of a room sees, only how far each thing is, or what
@@ -239,9 +240,12 @@ impl Stage {
 
     /// The same with others in place of [`Self::SHARE`] and [`Self::ALONE`].
     pub(crate) fn source_with(share: &str, alone: &str, source: &str) -> String {
-        let shared =
-            [include_str!("light.wgsl"), include_str!("around.wgsl"), include_str!("many.wgsl")];
-        [&shared.concat(), share, alone, source].concat()
+        let shared = [
+            include_str!("light.wgsl"),
+            include_str!("around.wgsl"),
+            include_str!("prepared.wgsl"),
+        ];
+        [&shared.concat(), include_str!("many.wgsl"), share, alone, source].concat()
     }
 
     /// Prepares a shader with what all of them share.
@@ -283,8 +287,15 @@ impl Stage {
     pub(crate) fn options(self) -> wgpu::PipelineCompilationOptions<'static> {
         let constants: &[_] = match self {
             Self::Around => &[("KNOWS_SOFT", 1.0)],
-            Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0), ("KNOWS_SOFT", 1.0)],
-            _ => &[("KNOWS_AROUND", 0.0)],
+            Self::Flat => &[
+                ("KNOWS_AROUND", 0.0),
+                ("KNOWS_PREPARED", 0.0),
+                ("KNOWS_FLAT", 1.0),
+                ("KNOWS_SOFT", 1.0),
+            ],
+            // What a mirror shows has it too.
+            Self::Room => &[("KNOWS_AROUND", 0.0)],
+            _ => &[("KNOWS_AROUND", 0.0), ("KNOWS_PREPARED", 0.0)],
         };
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
     }
@@ -588,14 +599,17 @@ impl Views {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &Frame,
-        (room, bounces): (&Item, &wgpu::TextureView),
+        (room, bounces, world): (&Item, &wgpu::TextureView, Option<&Around>),
         RoomView { numbers, lamps, sun_map, flat, .. }: RoomView,
     ) -> (Vec<wgpu::BindGroup>, wgpu::BindGroup, ShadowViews) {
         let lights = Lights::new(device, queue, &lamps, &[*room]);
-        let textures = self.shadows_of(device, sun_map.is_some(), &lamps, &flat);
+        let world = world.unwrap_or(&self.no_world);
+        let of_sun = sun_map.is_some();
+        let textures = Textures { world, ..self.shadows_of(device, of_sun, &lamps, &flat) };
         let faces = numbers.iter().map(|it| self.bind(device, it, &textures, &lights)).collect();
         let [any, ..] = &numbers;
-        let relight = self.bind(device, any, &Textures { bounces, ..self.nothing() }, &lights);
+        let relight =
+            self.bind(device, any, &Textures { bounces, world, ..self.nothing() }, &lights);
         let maps = sun_map.as_slice();
         let from = (&frame.camera, frame);
         (faces, relight, self.prepare_shadows(device, from, maps, (lamps, &lights)))
@@ -858,7 +872,7 @@ fn no_world(device: &wgpu::Device) -> Around {
     let levels = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("levels"),
         // They are zeros.
-        size: 16_u64.saturating_mul(LEVELS as u64),
+        size: 16_u64.saturating_mul(ALL_LEVELS as u64),
         usage: wgpu::BufferUsages::UNIFORM,
         mapped_at_creation: false,
     });
