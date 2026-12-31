@@ -1,9 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use forja_core::{
-    Game, Levels, MAX_TICKS_PER_SECOND, Simulation, Status, controls_of, first_difference,
-};
+use forja_core::{Game, MAX_TICKS_PER_SECOND, Status, controls_of, first_difference};
 use forja_render::Art;
 use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
@@ -39,6 +37,7 @@ use {
     crate::rehearse::{RehearseOptions, rehearse},
     crate::report::{describe_effects, frame_of, render_failure},
     crate::save::save,
+    forja_core::{Levels, Simulation},
     forja_render::Renderer,
     std::panic::{AssertUnwindSafe, catch_unwind},
 };
