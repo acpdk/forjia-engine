@@ -5,23 +5,27 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import published
+
 ROOT = Path(__file__).resolve().parent.parent
-CODE = shutil.ignore_patterns("src", "tests", "Cargo.toml", "*.md")
 
 
 def run(*command, **options):
     return subprocess.run([str(part) for part in command], check=True, cwd=ROOT, **options)
 
 
-def built_program(game, target, link_arguments, environment, settings=()):
+def built_program(game, target, link_arguments, environment, settings=(), for_players=True):
     """Builds the final version of `game` for `target`, and says where it is. `settings`
     are options of Cargo that change what it is made of."""
+    folder = ROOT / "games" / game
     command = ["cargo", "rustc", "-p", game, "--bin", game, "--target", target, "--release"]
-    command += settings or ["--locked"]
+    command += [*(settings or ["--locked"]), *published.cargo_options(folder, ROOT, for_players)]
     built = run(*command, "--message-format=json-render-diagnostics", "--",
                 *(f"-Clink-arg={it}" for it in link_arguments), env=environment, stdout=subprocess.PIPE)
     programs = [json.loads(line).get("executable") for line in built.stdout.splitlines()]
-    return Path([program for program in programs if program][-1])
+    program = Path([program for program in programs if program][-1])
+    published.warn_of_folders(program, folder, ROOT)
+    return program
 
 
 def source_of(crate):
@@ -32,8 +36,9 @@ def source_of(crate):
 
 
 def copy_game(game, arguments, folder):
-    """The files of the game without its code, and its command line, one argument by line."""
-    shutil.copytree(ROOT / "games" / game, folder, ignore=CODE)
+    """The files of the game that players need, and its command line, one argument by line."""
+    shutil.copytree(ROOT / "games" / game, folder, ignore=published.left_out(arguments))
+    published.quiet_files(folder)
     (folder / "arguments.txt").write_text("".join(f"{it}\n" for it in arguments))
 
 

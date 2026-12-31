@@ -1334,6 +1334,25 @@ bindings.json
 
 So a package is a folder with the final program, that file, and the scenes, models and sounds.
 
+### What players can see
+
+A final program has no names of functions, and `package_*.py` leave out of a package what only serves to
+make the game. On a computer nothing packs the game yet: build it with the options that
+`python3 scripts/published.py options GAME` gives as a list in JSON, copy the files, and run
+`python3 scripts/published.py files FOLDER` on the copy.
+
+- The program does not tell the folders of the computer that built it. A panic still says its file and line,
+  such as `src/scripts.rs:12:5`.
+- It only does `play`, and `check` to try the package: the others are left out with the feature
+  `for_players` of `forja-cli`. Use a build without it for `run`, `capture`, `bot` and the rest.
+- Materials (`.wgsl`) have no comments, and short names in place of those that only they use. They
+  look the same. A mistake is easier to read in the originals: run `check` there first.
+- `inputs`, `promises.json`, `*.md` and hidden files stay out, unless the command line of the package names
+  them.
+
+It hides nothing from who insists, and scenes, models and sounds are there to be read (E360). Keep keys and
+secrets out of a game, and what must not be cheated on a server.
+
 ### Android
 
 `python3 scripts/package_android.py GAME --id com.example.game --out game.apk -- play SCENE --bindings FILE`
@@ -1345,7 +1364,8 @@ phone has been tried (E31).
 
 `python3 scripts/package_ios.py GAME --id com.example.game --out Game.app -- play SCENE --bindings FILE`
 packs a game of `games/` with its files, for iOS 15 or later. It needs a Mac with Xcode and CMake.
-Add `--target aarch64-apple-ios-sim` for a simulated iPhone. The package is not signed by anybody, and a
+Add `--target aarch64-apple-ios-sim` for a simulated iPhone, and `--every-command` to keep `capture` and the
+others. The package is not signed by anybody, and a
 real iPhone or iPad refuses it until it has the signature of an Apple account (E92).
 
 ### Browsers
@@ -1353,11 +1373,12 @@ real iPhone or iPad refuses it until it has the signature of an Apple account (E
 `python3 scripts/package_web.py games/GAME --out FOLDER -- play SCENE --bindings FILE [--sounds FILE]`
 makes a folder with the page of the game, for any web server that gives it with `https` or from
 `localhost`. The first argument may also be the folder of a project outside this repository. `--debug`
-builds sooner a larger and slower game. The script says what is missing to run it.
+builds sooner a larger and slower game, which keeps every command. The script says what is missing to run it.
 
 `python3 scripts/play_web.py FOLDER --hold KeyD:0:2 --picture last.png -- play SCENE --bindings FILE --ticks 300`
 plays it in a Chrome without a window, with keys and fingers, saves the last picture and prints the
-answer of the game. After the last `--` go the same commands as on a computer: `schema`, `check`, `run`,
+answer of the game. After the last `--` go the same commands as on a computer, which need a package made
+with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 `verify`, `capture` and `play`. The others only work on a computer.
 
 - The browser needs WebGPU. Without it the page says so. There is no second way to draw, because it
