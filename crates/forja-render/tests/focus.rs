@@ -84,3 +84,56 @@ fn nothing_changes_without_what_matters_nor_in_pixel_art() {
     let [with, without] = [&focused, &plain].map(|it| renderer.render(it, SIDE, SIDE).unwrap());
     assert!(with == without);
 }
+
+/// The most that the light of a line differs from the middle between its two neighbours, as a share of `most`.
+fn roughest(line: &[f32], most: f32) -> f32 {
+    let bends = line.windows(3).map(|it| (it[1] - f32::midpoint(it[0], it[2])).abs() / most);
+    bends.fold(0.0, f32::max)
+}
+
+#[test]
+fn a_soft_edge_has_no_grain_seen_very_near() {
+    let renderer = Renderer::new().unwrap();
+    let side = SIDE as usize;
+    // Each pixel of the map takes several of the picture, and the board is turned so that no row of the map
+    // goes along its edge.
+    for (sine, cosine) in [(0.0, 1.0), (0.1, 0.995), (0.28, 0.96)] {
+        let mut frame = frame(1.0, 0.02);
+        // Half the turn of the board, whose edge goes on through the middle of the picture.
+        let board = &mut frame.items[1];
+        board.rotation = [0.0, sine, 0.0, cosine];
+        board.position[0] = sine * sine - cosine * cosine;
+        board.position[2] = 2.0 * sine * cosine;
+        frame.focused[0].size = [0.4; 3];
+        let light = renderer.light(&frame, SIDE, SIDE).unwrap();
+        let most = light.iter().map(|it| it[1]).fold(0.0, f32::max);
+        let least = light.iter().map(|it| it[1]).fold(most, f32::min);
+        assert!(least < most * 0.4, "the edge is in the picture: {least} of {most}");
+        for at in (0..side).step_by(7) {
+            let row: Vec<f32> = (0..side).map(|x| light[at * side + x][1]).collect();
+            let column: Vec<f32> = (0..side).map(|y| light[y * side + at][1]).collect();
+            for line in [row, column] {
+                let bend = roughest(&line, most);
+                assert!(bend < 0.01, "turned {sine}, line {at}: {bend}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_leans_away_from_the_sun_does_not_shade_itself() {
+    let renderer = Renderer::new().unwrap();
+    let mut focused = frame(1.0, 0.2);
+    // The edge of the board falls in the middle of the picture.
+    focused.sun.direction = [0.9, 0.44, 0.0];
+    focused.items[1].position[0] = 0.9 / 0.44 - 1.0;
+    focused.focused[0].size = [0.4; 3];
+    let plain = Frame { focused: Vec::new(), ..focused.clone() };
+    // The light of a row or a column as if all of it were in one place, which does not depend on how soft it is.
+    let [soft, usual] = [&focused, &plain].map(|it| {
+        let light = renderer.light(it, SIDE, SIDE).unwrap();
+        let most = light.iter().map(|it| it[1]).fold(0.0, f32::max);
+        light.iter().map(|it| it[1] / most).sum::<f32>() / light.len() as f32
+    });
+    assert!((0.3..0.7).contains(&usual) && (soft - usual).abs() < 0.012, "{soft} {usual}");
+}
