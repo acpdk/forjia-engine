@@ -21,11 +21,22 @@ pub(crate) struct Finish {
     grow: wgpu::RenderPipeline,
     finish: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
+    zones: Zones,
     /// Made when a picture first needs it, because most have as many pixels as what shows them.
     small: OnceCell<Small>,
     sampler: wgpu::Sampler,
     /// Takes the place of the spread light when there is none.
     nothing: wgpu::TextureView,
+}
+
+/// The steps that find how strong light changes in each zone, so that white keeps its detail.
+struct Zones {
+    find: wgpu::RenderPipeline,
+    halve: wgpu::RenderPipeline,
+    /// The widest step, those after it and the last one.
+    widest: wgpu::RenderPipeline,
+    join: wgpu::RenderPipeline,
+    last: wgpu::RenderPipeline,
 }
 
 /// The last steps of a picture that is drawn small and then enlarged.
@@ -130,6 +141,13 @@ impl Finish {
             grow: pipeline(&shader, "grow", LIGHT, &[], Some(mix)),
             finish: pipeline(&shader, "finish", COLOR, &[], None),
             edges: pipeline(&edges, "fragment", COLOR, &[], None),
+            zones: Zones {
+                find: pipeline(&shader, "find_zones", LIGHT, &[], None),
+                halve: pipeline(&shader, "halve_zones", LIGHT, &[], None),
+                widest: pipeline(&shader, "join_zones", LIGHT, &[("IS_WIDEST", 1.0)], None),
+                join: pipeline(&shader, "join_zones", LIGHT, &[], None),
+                last: pipeline(&shader, "join_zones", LIGHT, &[("IS_LAST", 1.0)], None),
+            },
             small: OnceCell::new(),
             sampler,
             nothing: create_step(device, LIGHT, (1, 1)),
@@ -153,16 +171,16 @@ impl Finish {
         let spread = spread.and_then(|_| self.spread(device, encoder, light, size));
         // A picture that is enlarged hides them after that.
         let hides_bands = if keeps_pixels || size != full || is_steady { 0.0 } else { 1.0 };
+        // Pixel art is made of the exact colours that somebody chose.
+        let usual = if keeps_pixels { Colors::Vivid } else { Colors::Natural };
+        let is_natural = look.is_some_and(|look| look.colors.unwrap_or(usual) == Colors::Natural);
         let numbers = look.map_or([[0.0; 4]; 5], |look| {
-            // Pixel art is made of the exact colours that somebody chose.
-            let usual = if keeps_pixels { Colors::Vivid } else { Colors::Natural };
-            let is_natural = f32::from(look.colors.unwrap_or(usual) == Colors::Natural);
             let tint = Vec3::from(look.tint) * look.exposure;
             let [red, green, blue] = [eye.x_axis, eye.y_axis, eye.z_axis]
                 .map(|column| (column * tint).extend(0.0).to_array());
             [
                 [1.0, look.glow, 1.0, look.contrast],
-                [look.saturation, hides_bands, is_natural, 0.0],
+                [look.saturation, hides_bands, f32::from(is_natural), 0.0],
                 red,
                 green,
                 blue,
@@ -179,12 +197,15 @@ impl Finish {
             encoder.copy_texture_to_buffer(exposure.as_image_copy(), numbers, exposure.size());
         }
         let glow = spread.as_ref().unwrap_or(&self.nothing);
-        let entries = [
+        let mut entries = vec![
             (0, wgpu::BindingResource::TextureView(light)),
             (1, wgpu::BindingResource::Sampler(&self.sampler)),
             (2, wgpu::BindingResource::TextureView(glow)),
             (3, numbers.as_entire_binding()),
         ];
+        let zones = is_natural.then(|| self.find_zones(device, encoder, &entries, size)).flatten();
+        let zones = zones.as_ref().unwrap_or(&self.nothing);
+        entries.push((4, wgpu::BindingResource::TextureView(zones)));
         let target = picture.create_view(&Default::default());
         let is_smooth = !keeps_pixels && look.is_some_and(|look| look.smooth_edges);
         let small_steps = || self.small.get_or_init(|| Small::new(device));
@@ -219,6 +240,50 @@ impl Finish {
         let stepped = create_step(device, COLOR, size);
         fill(device, encoder, &self.finish, &entries, (&stepped, 0.0));
         fill(device, encoder, &self.edges, &self.source(&stepped), (&target, 0.0));
+    }
+
+    /// What strong light changes in each zone, at an eighth of the size. Nothing when the picture is
+    /// too small.
+    fn find_zones(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        entries: &[(u32, wgpu::BindingResource<'_>)],
+        (width, height): (u32, u32),
+    ) -> Option<wgpu::TextureView> {
+        let (mut width, mut height) = (width / 8, height / 8);
+        // At least three steps: the widest, one that joins and the last.
+        if width.min(height) < 4 * SMALLEST_SIDE {
+            return None;
+        }
+        let first = create_step(device, LIGHT, (width, height));
+        fill(device, encoder, &self.zones.find, entries, (&first, 0.0));
+        let mut sizes = vec![(width, height)];
+        let mut steps = vec![first];
+        while width.min(height) >= 2 * SMALLEST_SIDE {
+            (width, height) = (width / 2, height / 2);
+            let half = create_step(device, LIGHT, (width, height));
+            fill(device, encoder, &self.zones.halve, &self.source(steps.last()?), (&half, 0.0));
+            steps.push(half);
+            sizes.push((width, height));
+        }
+        let mut joined: Option<wgpu::TextureView> = None;
+        for index in (0..steps.len().saturating_sub(1)).rev() {
+            let next = create_step(device, LIGHT, *sizes.get(index)?);
+            let mut entries = self.source(steps.get(index)?).to_vec();
+            entries
+                .push((2, wgpu::BindingResource::TextureView(steps.get(index.saturating_add(1))?)));
+            let pipeline = match (&joined, index) {
+                (None, _) => &self.zones.widest,
+                (Some(_), 0) => &self.zones.last,
+                (Some(_), _) => &self.zones.join,
+            };
+            let wider = joined.as_ref().unwrap_or(&self.nothing);
+            entries.push((4, wgpu::BindingResource::TextureView(wider)));
+            fill(device, encoder, pipeline, &entries, (&next, 0.0));
+            joined = Some(next);
+        }
+        joined
     }
 
     /// The light around everything, at half the size. Nothing when the picture is too small.
