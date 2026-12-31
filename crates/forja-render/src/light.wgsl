@@ -212,11 +212,12 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32,
     return saturate((light - least) / (1 - least));
 }
 
-// Metres that a pixel of the picture covers at a place.
+// Metres that a pixel of the picture covers at a place, or 0 in a room, which does not say how many it has.
 fn pixel_at(place: vec3f) -> f32 {
+    if view.air.w == 0 { return 0.0; }
     let rows = transpose(view.view_projection);
     let away = dot(rows[3], vec4f(place, 1));
-    return max(away, 0) * 2 / (length(rows[1].xyz) * max(view.air.w, 1));
+    return max(away, 0) * 2 / (length(rows[1].xyz) * view.air.w);
 }
 
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
