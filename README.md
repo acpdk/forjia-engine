@@ -789,7 +789,6 @@ needs `"physics": {"space": "2d"}`.
 - `World::pour(id, substance, at, radius, speed)` pours into the free room of a ball; called in every
   tick it is a spring. `World::scoop` takes out what is in a ball, and `World::substances_at` tells how
   much of each there is, to know whether somebody swims or how full a tank is. All give square metres.
-- Nothing draws them yet: `World::pool` gives every point of one, for the rules and the tests.
 - What leaves the box is gone. Characters are walls for it: it does not push them.
 - It moves 60 times per second, whatever the ticks are. What rests costs nothing.
 - `clarity` is how many metres of it things are seen through, `grain` how much its grains differ,

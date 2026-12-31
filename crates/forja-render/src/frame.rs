@@ -53,6 +53,8 @@ pub struct Frame {
     pub rooms: Vec<Item>,
     /// All the water to draw.
     pub waters: Vec<PlacedWater>,
+    /// What flows or piles up in the pools.
+    pub pools: Vec<PlacedPool>,
     /// The rings on the water, from what moves in it.
     pub ripples: Vec<PlacedRipple>,
     /// All the particles to draw.
@@ -146,6 +148,25 @@ pub struct PlacedWater {
     pub water: Water,
     /// Its box, and its colour where it is deep.
     pub item: Item,
+}
+
+/// Substances in a box that looks at the camera.
+#[derive(Clone, Debug)]
+pub struct PlacedPool {
+    /// Its box. Its colour and shape say nothing here.
+    pub item: Item,
+    /// Metres of the side of a cell.
+    pub cell: f32,
+    /// How many cells it has to the right and up.
+    pub cells: [usize; 2],
+    /// What it may have, by name.
+    pub substances: std::sync::Arc<BTreeMap<String, forja_schema::Substance>>,
+    /// Of each point: metres to the right and up from the lower left corner, the place of its substance
+    /// in `substances`, its metres per second, and a number from 0 to 1 that tells it from the others.
+    pub points: Vec<[f32; 5]>,
+    /// How many cells each corner of a cell is from the nearest wall, less than 0 inside, row by row from
+    /// the bottom, with one more cell on each side.
+    pub walls: Vec<f32>,
 }
 
 /// A ring that spreads over the water around the place where something moved it.
@@ -380,6 +401,7 @@ impl Frame {
             lamps: Vec::new(),
             rooms: Vec::new(),
             waters: Vec::new(),
+            pools: Vec::new(),
             ripples: Vec::new(),
             effects: Vec::new(),
             wind: None,
