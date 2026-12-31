@@ -275,7 +275,8 @@ mod tests {
 
     #[test]
     fn the_far_maps_of_the_sun_take_turns() {
-        let map = |x| ShadowMap { matrix: glam::Mat4::IDENTITY, pixel: 1.0, origin: (x, 0) };
+        let map =
+            |x| ShadowMap { matrix: glam::Mat4::IDENTITY, pixel: 1.0, origin: (x, 0), soft: 0.0 };
         for (spread, most) in [(1, 4), (2, 3), (4, 2)] {
             let turns = SunTurns::default();
             let next = |x, is_kept: bool| turns.next(&[map(x); MAPS], spread, |_| is_kept);

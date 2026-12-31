@@ -323,6 +323,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
   camera or hidden, comes from the `room` or the sky, so a scene with both looks best. It costs the
   most when a large part of the picture shines.
+- `look` with `"focus": {"on": ["hero"]}` says what the player looks at, such as the two that talk. The sun
+  and the lamps give it the shadows of real light: fine where two things touch, and softer the further
+  they fall, as the real sun and a lamp of its size leave them. It is for talks and close views: what is
+  near the camera gets coarser shadows from the sun, and each pixel near what matters takes longer. The
+  rules turn it on and off with `world.look`.
 - `look` shows the colours of a 3D scene as an eye sees them: the same in the light and in the shadow,
   and white little by little when very bright. Ask for nothing to get it. `"colors": "vivid"` makes them
   stronger, as pixel art has them. For a scene that looks real, leave `tint` and

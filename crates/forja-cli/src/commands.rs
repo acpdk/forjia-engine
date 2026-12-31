@@ -807,7 +807,7 @@ pub(crate) mod tests {
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         let on_card = &of["milliseconds_on_card"];
         assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 20, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 21, "{answer}");
     }
 
     #[test]
@@ -1109,6 +1109,22 @@ pub(crate) mod tests {
             reader.next_frame(&mut rgba).unwrap();
             assert!(expected.contains(&u32::from(rgba[0])), "{extra}: {}", rgba[0]);
         }
+    }
+
+    #[test]
+    fn what_matters_is_found_by_its_name_and_one_that_is_missing_is_said() {
+        let warnings = |on: &str| {
+            let mut scene: Value = serde_json::from_str(EMPTY_SCENE).unwrap();
+            scene["look"] = json!({"focus": {"on": [on]}});
+            scene["entities"] = json!([{"id": "hero", "position": [0, 0, 0], "size": [1, 1, 1],
+                "color": [1, 1, 1]}]);
+            let found = answer(&Bender, &scene.to_string(), &[], &["run"]).json;
+            assert_eq!(found["ok"], true, "{found}");
+            found["warnings"].as_array().cloned().unwrap_or_default()
+        };
+        assert!(warnings("hero").is_empty());
+        let missing = warnings("nobody");
+        assert!(missing[0].as_str().unwrap().contains("`nobody`"), "{missing:?}");
     }
 
     #[test]
