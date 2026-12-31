@@ -1198,12 +1198,12 @@ mod tests {
     }
 
     fn controls() -> Controls {
-        Controls { actions: vec!["jump"], axes: vec!["steer"] }
+        Controls { actions: vec!["jump"], axes: vec!["steer"], players: 1 }
     }
 
     fn span(from: u64, to: u64, action: &str, axes: &[(&str, f32)]) -> InputSpan {
         let axes = axes.iter().map(|(name, value)| (name.to_string(), *value)).collect();
-        InputSpan { from, to, actions: [action.to_string()].into(), axes }
+        InputSpan { from, to, player: 0, actions: [action.to_string()].into(), axes }
     }
 
     fn log(ticks: u64, spans: Vec<InputSpan>) -> InputLog {
