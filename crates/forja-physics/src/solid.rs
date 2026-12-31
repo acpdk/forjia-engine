@@ -132,7 +132,9 @@ impl Solid<'_> {
         }
         // A piece has any shape in its box.
         let shape = if self.piece.is_some() { Shape::Box } else { self.shape };
-        let found = self.settings.mistakes(self.id, shape, self.size.to_array(), map);
+        let mut found = self.settings.mistakes(self.id, shape, self.size.to_array(), map);
+        // Only a whole map, which the scene has, is too large to fall.
+        found.retain(|it| it.code != "map_is_dynamic" || self.tiles.window().is_none());
         if let Some(first) = found.first() {
             assert!(found.is_empty(), "the rules broke {}: {}", first.path, first.message);
         }

@@ -241,7 +241,7 @@ mod tests {
         good["pixels"] = json!({"width": 320, "height": 180, "palette": ["#000000", "#ffFFff"]});
         good["sheets"] = json!({"a": {"image": "a.png", "relief": null, "volume": 1, "cell": [8, 8],
             "animations": {"still": {"cells": [0]}, "walk": {"cells": [1, 2], "ticks": 9}}}});
-        good["maps"] = json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"], "platforms": "#"}});
+        good["maps"] = json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"], "platforms": "#", "rim": {"color": [0.5, 0.4, 0.3], "width": 0.1}}});
         good["entities"][0]["sprite"] = json!({"sheet": "a", "animation": "walk"});
         let read = parse_scene(&good.to_string()).unwrap();
         assert_eq!(read.sheets["a"].animations["still"].ticks, 1);
@@ -273,6 +273,8 @@ mod tests {
             ("/maps/m/legend", json!({"#": "still", "ab": "still"}), "bad_legend", "maps.m.legend"),
             ("/maps/m/legend", json!({"#": "still", ".": "still"}), "bad_legend", "maps.m.legend"),
             ("/maps/m/platforms", json!("="), "unknown_tile", "maps.m.platforms"),
+            ("/maps/m/rim/width", json!(0.5), "out_of_range", "maps.m.rim.width"),
+            ("/maps/m/rim/color", json!([1, -1, 1]), "out_of_range", "maps.m.rim.color"),
             ("/maps/m/rows/1", json!("#"), "uneven_rows", "maps.m.rows[1]"),
             ("/maps/m/rows/1", json!("#?."), "unknown_tile", "maps.m.rows[1]"),
             ("/maps/m/rows", json!([]), "bad_map_size", "maps.m.rows"),

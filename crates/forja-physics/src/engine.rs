@@ -20,7 +20,8 @@ use super::rapier::{
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
 use super::{
-    collider, hull, land_collider, moved, rapier, rotation, spin, spun, turned, vector, weighed,
+    collider, hull, land_collider, moved, rapier, rotation, slab, spin, spun, turned, vector,
+    weighed,
 };
 use crate::in_order::InOrder;
 use crate::solid::Place;
@@ -510,17 +511,25 @@ impl Engine {
 
     /// Makes again the parts of a map in which the rules changed some tile.
     fn follow_tiles(&mut self, solid: &Solid, name: &str) {
-        let Some(member) = self.members.get(solid.id) else { return };
+        let Some(member) = self.members.get_mut(solid.id) else { return };
         let (first, _) = member.collider.into_raw_parts();
-        let tiles = self.tiles.maps.get_mut(&first).zip(self.maps.get(name));
-        let Some((tiles, map)) = tiles else { return };
-        let changed = tiles.follow(name, map, solid.tiles);
+        let Some(tiles) = self.tiles.maps.get_mut(&first) else { return };
+        let changed = tiles.follow(name, solid.tiles);
         if changed.is_empty() {
             return;
         }
         let handles: Vec<_> = member.colliders().collect();
+        for new in kinds_of(tiles).skip(handles.len()) {
+            let collider = finished(tiles_collider(tiles, new, solid), solid.settings);
+            let handle = self.world.insert_collider(collider, Some(member.body));
+            member.more.push(handle);
+            let (number, _) = handle.into_raw_parts();
+            self.names.insert(number, solid.id.to_string());
+            let (part, kind) = new;
+            self.tiles.parts.insert(number, PartOf { first, part, kind });
+        }
         for ((part, kind), handle) in kinds_of(tiles).zip(handles) {
-            if !changed.contains(&part) {
+            if !changed.has(part, kind) {
                 continue;
             }
             // What rested on a tile sleeps, and would stay in the air.
@@ -540,6 +549,8 @@ impl Engine {
 
     fn add(&mut self, solid: &Solid) {
         let map = solid.map.and_then(|name| self.maps.get(name));
+        let map = map.map(|it| solid.tiles.seen(it)).as_deref().cloned();
+        let map = map.as_ref();
         solid.assert_collides(map);
         let settings = solid.settings;
         let body = match settings.motion {
@@ -571,21 +582,7 @@ impl Engine {
         let land = land.map(|it| it.collision_groups(groups_of(settings)));
         let collider = land.or(piece).unwrap_or(collider);
         let piece_or_whole = collider;
-        let is_character = settings.motion == Motion::Character;
-        let finish = |collider: ColliderBuilder| {
-            collider
-                // It touches what it leaves a gap with.
-                .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
-                .sensor(settings.sensor)
-                .friction(settings.friction)
-                .restitution(settings.bounce)
-                .restitution_combine_rule(CoefficientCombineRule::Max)
-                .active_events(ActiveEvents::COLLISION_EVENTS)
-                // Without this a kinematic player would never notice a fixed coin.
-                .active_collision_types(
-                    ActiveCollisionTypes::all().difference(ActiveCollisionTypes::FIXED_FIXED),
-                )
-        };
+        let finish = |collider| finished(collider, settings);
         let more: Vec<_> = parts.map(finish).collect();
         let (body, collider) = self.world.insert(body, finish(piece_or_whole));
         let more: Vec<_> =
@@ -743,21 +740,45 @@ fn groups_of(settings: &EntityPhysics) -> InteractionGroups {
     InteractionGroups::new(Group::ALL, with, InteractionTestMode::And)
 }
 
-/// Each collider of a map, in order.
-fn kinds_of(tiles: &Tiles) -> impl Iterator<Item = (usize, Kind)> + use<> {
+/// What every collider of a solid has.
+fn finished(collider: ColliderBuilder, settings: &EntityPhysics) -> ColliderBuilder {
+    let is_character = settings.motion == Motion::Character;
+    collider
+        // It touches what it leaves a gap with.
+        .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
+        .sensor(settings.sensor)
+        .friction(settings.friction)
+        .restitution(settings.bounce)
+        .restitution_combine_rule(CoefficientCombineRule::Max)
+        .active_events(ActiveEvents::COLLISION_EVENTS)
+        // Without this a kinematic player would never notice a fixed coin.
+        .active_collision_types(
+            ActiveCollisionTypes::all().difference(ActiveCollisionTypes::FIXED_FIXED),
+        )
+}
+
+/// Each collider of a map, in order. The squares with dug tiles go last, so that a new one goes after
+/// all of them.
+fn kinds_of(tiles: &Tiles) -> impl Iterator<Item = (usize, Kind)> + '_ {
     let platforms = tiles.has_platforms().then_some(Kind::Platform);
-    tiles.parts().flat_map(move |part| {
+    let kinds = tiles.parts().flat_map(move |part| {
         std::iter::once(Kind::Solid).chain(platforms).map(move |kind| (part, kind))
-    })
+    });
+    kinds.chain(tiles.squares().iter().map(|square| (*square, Kind::Dug)))
 }
 
 /// The tiles of one kind in a part of a map; nothing when it has none.
 fn shape_of(tiles: &Tiles, part: usize, kind: Kind) -> Option<SharedShape> {
-    let boxes = tiles.boxes(part, kind).map(|(centre, size)| {
-        let place = Pose::from_parts(vector(centre), rotation(Quat::IDENTITY));
-        (place, collider(Shape::Box, size).shape)
-    });
-    let boxes: Vec<_> = boxes.collect();
+    let boxes: Vec<_> = if kind == Kind::Dug {
+        let here = Pose::from_parts(vector(Vec3::ZERO), rotation(Quat::IDENTITY));
+        tiles.pieces(part).map(|it| (here, slab(it, tiles.depth()))).collect()
+    } else {
+        let boxes = tiles.boxes(part, kind).map(|(centre, size)| {
+            let place = Pose::from_parts(vector(centre), rotation(Quat::IDENTITY));
+            (place, collider(Shape::Box, size).shape)
+        });
+        boxes.collect()
+    };
     (!boxes.is_empty()).then(|| SharedShape::compound(boxes))
 }
 
@@ -770,6 +791,15 @@ fn tiles_collider(tiles: &Tiles, (part, kind): (usize, Kind), solid: &Solid) -> 
         (MAPS, ActiveHooks::MODIFY_SOLVER_CONTACTS)
     };
     let whole = collider(Shape::Box, solid.size);
+    if solid.settings.motion == Motion::Dynamic {
+        // A piece that fell is one more thing among the others.
+        return shape
+            .map_or(whole, ColliderBuilder::new)
+            .density(solid.settings.density)
+            .enabled(is_there)
+            .collision_groups(groups_of(solid.settings))
+            .active_hooks(hooks);
+    }
     // Nothing pushes a map. Adding up all its tiles takes 40 ms in the largest one, and Rapier does it
     // again when one changes.
     let mass = whole.shape.mass_properties(solid.settings.density);
@@ -873,12 +903,19 @@ impl PhysicsHooks for AllTiles {
     /// Forgets the contacts that [`Tiles::hides`] says are false, and those with a platform that does
     /// not hold.
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
-        let (one, two) = (self.of(context.collider1), self.of(context.collider2));
-        let is_first = one.is_some();
+        // A piece that fell may lie on its map: then both are made of tiles.
+        self.forget_false(context, true);
+        self.forget_false(context, false);
+    }
+}
+
+impl AllTiles {
+    /// The same for the first or the second of what touches, if it is made of tiles.
+    fn forget_false(&self, context: &mut ContactModificationContext, is_first: bool) {
         let (map, other) = (context.collider1, context.collider2);
         let (map, other) = if is_first { (map, other) } else { (other, map) };
+        let Some((tiles, part)) = self.of(map) else { return };
         let Some(place) = context.colliders.get(map).map(|map| *map.position()) else { return };
-        let Some((tiles, part)) = one.or(two) else { return };
         let visitor = if tiles.has_platforms() {
             Self::visitor((context.bodies, context.colliders), (other, map))
         } else {
@@ -896,6 +933,8 @@ impl PhysicsHooks for AllTiles {
             let point = moved(Vec3::ZERO, place.inverse_transform_point(point));
             if part.kind == Kind::Platform {
                 visitor.is_some_and(|it| tiles.holds(block, point, normal, &it))
+            } else if part.kind == Kind::Dug {
+                !tiles.is_inside(point, normal).unwrap_or_default()
             } else {
                 !tiles.hides(block, point, normal, visitor.as_ref())
             }

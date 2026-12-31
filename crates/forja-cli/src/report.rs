@@ -82,6 +82,15 @@ fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
     if let (Some(fields), Some(soft)) = (entity.as_object_mut(), world.soft_thing(id)) {
         fields.insert("soft".into(), json!(soft.report()));
     }
+    // The depth of every point of what was dug would fill the report.
+    if let Some(dug) = entity.pointer_mut("/changed_tiles/dug")
+        && let Some(body) = world.bodies.get(id)
+    {
+        let shares = body.changed_tiles.shares(body.map.as_deref().unwrap_or_default());
+        *dug = shares
+            .map(|it| json!([it.0, it.1, f64::from((it.2 * 100.0).round()) / 100.0]))
+            .collect();
+    }
     let bones = world.bones(id);
     if let Some(fields) = entity.as_object_mut().filter(|_| !bones.is_empty()) {
         fields.insert("bones".into(), json!(bones));
