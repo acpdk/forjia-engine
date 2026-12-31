@@ -27,7 +27,7 @@ mod surface;
 mod tree;
 mod zones;
 
-pub use compare::{Difference, Tile, compare, engine_light, shown};
+pub use compare::{Difference, Seen, Tile, compare, engine_light, shown};
 pub use paths::{Judge, Point, Reference};
 pub use sources::Source;
 pub use surface::environment;

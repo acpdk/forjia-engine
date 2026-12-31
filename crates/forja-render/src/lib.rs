@@ -21,6 +21,7 @@ mod coverage;
 mod cull;
 mod detail;
 mod error;
+mod eye;
 mod fills;
 mod finish;
 mod flames;
@@ -100,6 +101,7 @@ mod world;
 pub use art::{Art, Shapes, SheetArt};
 pub use coats::{ImageArt, MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
+pub use eye::used_to_light_of;
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
     PlacedEffect, PlacedGrid, PlacedGroup, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp,

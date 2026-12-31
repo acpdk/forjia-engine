@@ -2,10 +2,14 @@ use std::collections::BTreeMap;
 
 use forja_render::{Frame, RenderError, Renderer};
 use forja_schema::{Colors, Look};
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 
 use crate::Reference;
 use crate::paths::brightness;
+
+/// The look with which light is shown, and what [`used_to_light_of`](forja_render::used_to_light_of)
+/// says for its frame. Without it, the light as it is.
+pub type Seen<'a> = Option<(&'a Look, Mat3)>;
 
 /// How far a fast picture is from the right one. Levels are those of a screen, from 0 to 255; the eye
 /// begins to see about 2 in a smooth surface.
@@ -62,7 +66,7 @@ impl Tile {
         all(&self.fast) / all(&self.right).max(1e-6)
     }
 
-    fn add(&mut self, reference: &Reference, fast: [&[Vec3]; 2], look: Option<&Look>, at: usize) {
+    fn add(&mut self, reference: &Reference, fast: [&[Vec3]; 2], look: Seen<'_>, at: usize) {
         let (light, direct) = (reference.light[at], reference.direct[at]);
         let parts = [[direct, light - direct], [fast[1][at], fast[0][at] - fast[1][at]]];
         for part in 0..2 {
@@ -117,12 +121,7 @@ pub fn engine_light(
 
 /// Compares the light of a fast picture of the same frame and size, whole and only what comes straight from
 /// the lights, in tiles of `side` pixels.
-pub fn compare(
-    reference: &Reference,
-    fast: [&[Vec3]; 2],
-    look: Option<&Look>,
-    side: u32,
-) -> Difference {
+pub fn compare(reference: &Reference, fast: [&[Vec3]; 2], look: Seen<'_>, side: u32) -> Difference {
     let (width, height) = (reference.width, reference.height);
     let columns = width.div_ceil(side);
     let mut worst = vec![Tile::default(); (columns * height.div_ceil(side)) as usize];
@@ -176,10 +175,10 @@ pub fn compare(
 
 /// The levels of a screen, from 0 to 255, that show a light with a look, as `finish.wgsl` does but for the
 /// glow, which reads the pixels around.
-pub fn shown(light: Vec3, look: Option<&Look>) -> Vec3 {
-    let light = look.map_or(light, |look| {
+pub fn shown(light: Vec3, look: Seen<'_>) -> Vec3 {
+    let light = look.map_or(light, |(look, eye)| {
         let is_natural = is_natural(look);
-        let light = graded(light, look, is_natural);
+        let light = graded(eye * light, look, is_natural);
         if is_natural { tone_naturally(light) } else { tone(light) }
     });
     Vec3::from(light.clamp(Vec3::ZERO, Vec3::ONE).to_array().map(encoded)) * 255.0
@@ -219,9 +218,12 @@ fn tone_naturally(light: Vec3) -> Vec3 {
 }
 
 fn below_white(light: f32) -> f32 {
-    let shoulder = 0.6;
-    let room = 1.0 - shoulder;
-    if light < shoulder { light } else { 1.0 - room * room / (light + 1.0 - 2.0 * shoulder) }
+    let (shoulder, most) = (0.7, 1.02);
+    let room = most - shoulder;
+    if light < shoulder {
+        return light;
+    }
+    (most - room * room / (light + most - 2.0 * shoulder)).min(1.0)
 }
 
 /// The Khronos PBR Neutral tone curve.

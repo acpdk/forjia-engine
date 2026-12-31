@@ -136,6 +136,14 @@ pub struct Look {
     /// Without it, `vivid` in pixel art, and `natural` in the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Colors>,
+    /// How much the picture gets used to the colour of its lights, as an eye does, from 0 to 1: white
+    /// paper looks white in the evening sun and beside a lamp. The engine finds that colour from the
+    /// sun, the sky and the lamps near the camera, so write them as they really are. 0 keeps the
+    /// colour of the light, as a film does: an evening is orange and a night is blue. Without it, 0.7,
+    /// and 0 in pixel art, with `vivid` colours and with a camera without perspective.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(inner(range(min = 0, max = 1)))]
+    pub used_to_light: Option<f32>,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
     /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
     #[serde(default = "white")]
@@ -176,6 +184,7 @@ impl Default for Look {
             mirrors: false,
             focus: None,
             colors: None,
+            used_to_light: None,
             tint: white(),
             saturation: one(),
             contrast: one(),
@@ -295,6 +304,7 @@ impl Look {
         for (name, value, range) in [
             ("exposure", self.exposure, 0.0..=MAX_EXPOSURE),
             ("glow", self.glow, 0.0..=1.0),
+            ("used_to_light", self.used_to_light.unwrap_or(0.0), 0.0..=1.0),
             ("saturation", self.saturation, 0.0..=MAX_SATURATION),
             ("contrast", self.contrast, MIN_CONTRAST..=MAX_CONTRAST),
         ] {

@@ -396,7 +396,7 @@ fn strong_natural_light_gets_white_little_by_little_and_the_sky_stays_blue() {
         shown(color.map(|it| it * strength), |look| look.colors = Some(Colors::Natural))
     };
     for color in [[1.0, 0.24, 0.012], [0.35, 0.6, 1.0], [1.0, 0.68, 0.5], [1.0; 3]] {
-        let steps = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 32.0].map(|it| natural(color, it));
+        let steps = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 32.0].map(|it| natural(color, it));
         let light =
             |[red, green, blue]: [u8; 3]| [red, green, blue].map(u32::from).iter().sum::<u32>();
         assert!(steps.windows(2).all(|it| light(it[0]) < light(it[1])), "{color:?}: {steps:?}");
