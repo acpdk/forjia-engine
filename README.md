@@ -414,9 +414,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
     what moved fast may be seen for a moment behind it. `capture` joins 16 pictures of the same moment, so it
     takes longer, and shows what is seen when nothing moves. With `"smooth_edges": false`, without a `look`
     and in levels of drawings seen without perspective, each picture is alone.
-  - With more than 16 lamps with shadows, or more than 64 in all, each pixel of those pictures looks at a few of
-    them chosen by chance. Up to 512 light one picture and the 128 nearest to the camera may have shadows,
-    less fine the farther they are. A little noise may stay in shadows.
+  - With more than 16 lamps with shadows, or more than 64 in all, each pixel of those pictures looks at
+    those that reach it, up to 64. Up to 512 light one picture and the 128 nearest to the camera may have
+    shadows, less fine the farther they are. The faintest ones of a place take the shadow of the others.
+    Dozens of lamps over the same place cost more than the same lamps far from each other.
   - `play` lowers the resolution when the computer needs it, as the [quality mode](#how-regular-a-play-is) of the
     player says.
   - None of it touches pixel art, whose pixels are always exact.

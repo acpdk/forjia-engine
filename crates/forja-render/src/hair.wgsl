@@ -246,7 +246,7 @@ fn seen(in: Corner) -> Seen {
     let side = normalize(eye - tangent * dot(eye, tangent) + out);
     if are_many() {
         lit += depth * many_lamps_on(
-            LitSide(side, eye, color * 0.7, color * 0.2, vec3f(0.04), 0.5), in.world, in.clip);
+            LitSide(side, eye, color * 0.7, color * 0.2, vec3f(0.04), 0.5), in.world);
     } else {
         var left = lamps_near(in.clip);
         for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {

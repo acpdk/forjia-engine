@@ -89,8 +89,8 @@ pub(crate) struct Eye<'a> {
     pub(crate) matters: Option<(Vec3, f32)>,
     /// Whether `mirrors.wgsl` adds later what shiny surfaces reflect.
     pub(crate) has_mirrors: bool,
-    /// The lamps when they are many, and how many pictures are joined before.
-    pub(crate) many: Option<(&'a KeptLamps, u32)>,
+    /// The lamps when they are many.
+    pub(crate) many: Option<&'a KeptLamps>,
     pub(crate) flat: &'a FlatMaps,
 }
 
@@ -554,10 +554,10 @@ impl Views {
         let of_eye = (shift, last, size, matters);
         let numbers = view_bytes(matrix, camera, extras, of_eye, (frame, of_sun));
         let eye = Vec3::from(camera.position);
-        let found = tiles_of(frame, (many.map(|(kept, _)| kept), flat), Some(matrix), eye, size);
-        let many = many.map(|(kept, picture)| {
+        let found = tiles_of(frame, (many, flat), Some(matrix), eye, size);
+        let many = many.map(|kept| {
             let is_deep = matches!(camera.projection, Projection::Perspective { .. });
-            ManyLamps::new(kept, &flat.rows, &Grid { matrix: still, eye, is_deep }, picture)
+            ManyLamps::new(kept, &flat.rows, &Grid { matrix: still, eye, is_deep })
         });
         let lights = Lights {
             many: many.map(|it| many_buffers(device, &it)),

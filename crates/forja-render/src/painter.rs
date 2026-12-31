@@ -607,7 +607,7 @@ impl Painter {
             let boxes = boxes.as_ref();
             boxes.and_then(|it| shadows::maps_of(&frame.sun, camera, aspect, it, matters))
         };
-        let is_many = is_steady && frame.quality.many_lamps;
+        let is_many = frame.quality.many_lamps;
         let many = is_many.then(|| {
             if is_alone {
                 self.slots.forget();
@@ -655,7 +655,6 @@ impl Painter {
         for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let has_grid = grid.is_some();
-            let many = many.as_ref().map(|kept| (kept, self.steady.count()));
             let flat = &flat;
             let camera = &camera;
             let has_mirrors = things.small.is_some();
@@ -667,7 +666,7 @@ impl Painter {
                 shift,
                 last,
                 matters,
-                many,
+                many: many.as_ref(),
                 flat,
                 has_mirrors,
             };

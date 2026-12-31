@@ -13,8 +13,6 @@ use crate::slots::KeptLamps;
 const MAX_LAMPS: usize = 512;
 /// Most lamps of one cell.
 const MAX_IN_CELL: usize = 64;
-/// Lamps that each pixel looks at, as in `many.wgsl`.
-const LOOKED: usize = 16;
 /// Cells across, down and away from the camera, as in `many.wgsl`.
 const COLUMNS: usize = 16;
 const ROWS: usize = 9;
@@ -51,12 +49,12 @@ impl ManyLamps {
     /// Takes the place of the lamps when they are not many.
     pub(crate) fn none() -> Self {
         // One lamp and one place in the list, because a buffer cannot be empty.
-        Self { lamps: to_bytes(&[0.0; LAMP_NUMBERS]), cells: cell_bytes((0.0, 0.0), [0, 0], &[]) }
+        Self { lamps: to_bytes(&[0.0; LAMP_NUMBERS]), cells: cell_bytes((0.0, 0.0), 0, &[]) }
     }
 
     /// When there are too many, the furthest do not light. `flat` says where the
-    /// flat shadows of each one are, and `picture` counts those that are joined.
-    pub(crate) fn new(kept: &KeptLamps, flat: &[f32], grid: &Grid, picture: u32) -> Self {
+    /// flat shadows of each one are.
+    pub(crate) fn new(kept: &KeptLamps, flat: &[f32], grid: &Grid) -> Self {
         let away = |it: &PlacedLamp| reach_from(it, grid.eye);
         let flat = flat.iter().copied().chain(std::iter::repeat(0.0));
         let mut lamps: Vec<_> = kept.lamps.iter().zip(&kept.shadows).zip(flat).collect();
@@ -68,7 +66,7 @@ impl ManyLamps {
         let furthest = seen.iter().map(|it| it.place.z + it.reach).fold(NEAR_METRES, f32::max);
         let span = (nearest.max(NEAR_METRES), furthest.min(FAR_METRES));
         if span.0 >= span.1 {
-            return Self { cells: cell_bytes((0.0, 1.0), [picture, 1], &[]), ..Self::none() };
+            return Self { cells: cell_bytes((0.0, 1.0), 1, &[]), ..Self::none() };
         }
         let mut cells = vec![Vec::new(); COLUMNS.saturating_mul(ROWS).saturating_mul(SLICES)];
         for (index, lamp) in (0..).zip(&seen) {
@@ -77,10 +75,7 @@ impl ManyLamps {
         let numbers = lamps.iter();
         let numbers =
             numbers.flat_map(|((lamp, shadow), flat)| lamp_numbers(lamp, **shadow, *flat));
-        Self {
-            lamps: to_bytes(&numbers.collect::<Vec<_>>()),
-            cells: cell_bytes(span, [picture, 1], &cells),
-        }
+        Self { lamps: to_bytes(&numbers.collect::<Vec<_>>()), cells: cell_bytes(span, 1, &cells) }
     }
 }
 
@@ -158,13 +153,13 @@ fn square_to(place: f32, (low, high): Span) -> f32 {
 }
 
 /// The `Cells` of the shader. `lamps` has the light and the place of those of each cell.
-fn cell_bytes((start, end): Span, numbers: [u32; 2], lamps: &[Vec<(f32, u32)>]) -> Vec<u8> {
+fn cell_bytes((start, end): Span, is_on: u32, lamps: &[Vec<(f32, u32)>]) -> Vec<u8> {
     let mut bytes = to_bytes(&[start, end]);
-    bytes.extend(numbers.into_iter().flat_map(u32::to_le_bytes));
+    bytes.extend(is_on.to_le_bytes());
     let mut list = Vec::new();
     for cell in 0..COLUMNS.saturating_mul(ROWS).saturating_mul(SLICES) {
         let mut found = lamps.get(cell).cloned().unwrap_or_default();
-        if found.len() > LOOKED {
+        if found.len() > MAX_IN_CELL {
             // With the same light, the nearest to the camera goes first.
             found.sort_by(|(a, first), (b, second)| b.total_cmp(a).then(first.cmp(second)));
             found.truncate(MAX_IN_CELL);

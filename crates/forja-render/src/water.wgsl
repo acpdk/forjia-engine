@@ -295,7 +295,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     added += water.color.rgb * sun * (crest * against * against * to_eye * (1 - foam) * 0.6);
     if are_many() {
         let side = LitSide(normal, eye, matt, vec3f(0), vec3f(REFLECTION), dull);
-        added += many_lamps_on(side, in.world, in.clip);
+        added += many_lamps_on(side, in.world);
     } else {
         var lamps_left = lamps_near(in.clip);
         for (var index = next_lamp(&lamps_left); index < 128; index = next_lamp(&lamps_left)) {

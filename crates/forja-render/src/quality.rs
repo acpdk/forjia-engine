@@ -7,9 +7,9 @@ use crate::Frame;
 /// The smallest share of the width and height that is worth enlarging: a quarter of the pixels.
 pub const LEAST_RESOLUTION: f32 = 0.5;
 
-/// Lamps with shadows that a picture can have without choosing among them.
+/// Most lamps with shadows of the other way of lighting a picture.
 const MOST_WITH_SHADOWS: usize = crate::lamp_shadows::MAX_SHADOWS;
-/// Lamps, with or without shadows, from which looking at a few of them for each pixel is worth its noise.
+/// Lamps, with or without shadows, from which listing them for each part of the picture is worth it.
 const MOST_LAMPS: usize = 64;
 
 /// How a [`Frame`] is drawn.
@@ -21,8 +21,8 @@ pub struct Quality {
     /// Joins each picture with the ones before, so that edges and thin things do not shake, and gives back
     /// most of what a low `resolution` loses. Pixel art goes without it.
     pub steady: bool,
-    /// Lights each pixel with a few lamps chosen by chance, so that hundreds of them cost the same, and up
-    /// to 128 cast shadows instead of 16. It needs `steady`, which cleans the noise.
+    /// Lights each pixel only with the lamps that reach it, so that a scene may have hundreds of them, and
+    /// up to 128 cast shadows instead of 16.
     pub many_lamps: bool,
     /// Lets the graphics card leave out what something hides. The picture is the same.
     pub skip_hidden: bool,

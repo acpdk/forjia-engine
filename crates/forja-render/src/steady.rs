@@ -84,11 +84,6 @@ impl Steady {
         self.last.borrow_mut().past = Some(past);
     }
 
-    /// How many pictures are joined before the next one.
-    pub(crate) fn count(&self) -> u32 {
-        self.last.borrow().count
-    }
-
     /// How much of a pixel the next picture is moved to the right and down, up to half to each side.
     pub(crate) fn shift(&self) -> [f32; 2] {
         let place = (self.last.borrow().count % PICTURES).saturating_add(1);

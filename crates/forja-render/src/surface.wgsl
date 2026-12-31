@@ -116,7 +116,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let of_lamps = LitSide(
         normal, eye, matt, select(vec3f(0), through, is_thin), reflection, roughness);
     var left = vec4u(0);
-    if are_many() { lit += many_lamps_on(of_lamps, in.world, in.clip); } else { left = lamps_near(in.clip); }
+    if are_many() { lit += many_lamps_on(of_lamps, in.world); } else { left = lamps_near(in.clip); }
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let ray = lamp_at(index, in.world, normal);
         var sent = matt + highlight(normal, eye, ray.toward, roughness, reflection);

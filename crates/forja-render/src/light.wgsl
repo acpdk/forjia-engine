@@ -834,12 +834,12 @@ fn lamps_near(pixel: vec4f) -> vec4u {
 
 // Light of the lamps on a surface without shine that looks at `normal`.
 fn lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
-    if are_many() { return many_lamps_on(matt_side(normal), place, pixel); }
+    if are_many() { return many_lamps_on(matt_side(normal), place); }
     return near_lamps_on(pixel, place, normal);
 }
 
 // The same with the nearest lamps alone, also when they are many: for the corners of particles,
-// which nothing would clean of noise.
+// which cover each other many times.
 fn near_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
     var left = lamps_near(pixel);
     var sum = vec3f(0);
