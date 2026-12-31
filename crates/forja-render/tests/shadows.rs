@@ -3,7 +3,7 @@
 
 use forja_assets::Texture;
 use forja_render::{Art, Frame, Image, Item, PlacedSprite, Renderer, SheetArt};
-use forja_schema::{Animation, Camera, Projection, Shape, Sheet, Sprite, Sun};
+use forja_schema::{Animation, Camera, Look, Projection, Shape, Sheet, Sprite, Sun};
 use glam::Quat;
 
 const SIDE: u32 = 200;
@@ -81,6 +81,29 @@ fn a_surface_does_not_shade_itself() {
                 assert!(is_even, "{direction:?} {side} {is_perspective}");
             }
         }
+    }
+}
+
+#[test]
+fn the_sun_does_not_come_in_where_the_thin_walls_of_a_closed_house_meet() {
+    let wall = |position, size| item(Shape::Box, position, size);
+    let items = vec![
+        floor(300.0),
+        wall([-4.0, 2.0, 0.0], [0.1, 4.0, 8.0]),
+        wall([4.0, 2.0, 0.0], [0.1, 4.0, 8.0]),
+        wall([0.0, 2.0, -4.0], [8.0, 4.0, 0.1]),
+        wall([0.0, 2.0, 4.0], [8.0, 4.0, 0.1]),
+        wall([0.0, 4.0, 0.0], [8.1, 0.1, 8.1]),
+    ];
+    for target in [[4.0, 0.0, 0.0], [4.0, 1.0, -4.0], [-1.0, 1.0, -4.0]] {
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [1.0, 2.0, 2.0], target, projection };
+        let sun = Sun { color: [3.0; 3], ambient: [0.0; 3], ..sun([0.5, 1.0, 0.3]) };
+        let look = Some(Look { contact_shade: false, ..Look::default() });
+        let frame = Frame { items: items.clone(), sun, look, ..Frame::new(camera, [0.0; 3]) };
+        let image = draw(&Art::default(), &frame);
+        let lit = image.rgba.chunks(4).filter(|it| it[0] > 40).count();
+        assert!(lit <= 4, "{target:?}: {lit}");
     }
 }
 
