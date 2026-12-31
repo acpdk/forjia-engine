@@ -177,6 +177,31 @@ fn the_edge_of_a_shadow_is_softer_the_farther_it_is_from_what_casts_it() {
 }
 
 #[test]
+fn a_soft_shadow_has_no_line_of_light_where_near_things_hide_the_start_of_far_ones() {
+    // Seen from the lamp, each one starts well behind the one before.
+    let steps = [([-1.0, -0.8, 0.0], 1.2), ([0.6, 0.5, 0.0], 1.6), ([1.7, -1.4, 0.0], 2.0)];
+    let before = steps.map(|(place, side)| sprite("full", place, side, true));
+    let mut frame = frame(before.to_vec());
+    frame.lamps[0].item.position = [-3.5, 0.0, 0.0];
+    frame.lamps[0].lamp.softness = 1.0;
+    let image = draw(&frame);
+    // From where the first one hides the whole lamp to where the edge of the last one begins.
+    let behind = (30..115).map(|y| green(&image, [3.7, 3.97 - y as f32 / 16.0]));
+    assert_eq!(behind.max(), Some(0));
+}
+
+#[test]
+fn a_soft_shadow_leaves_all_of_an_opening_in_the_light() {
+    // Seen from the middle, the walls are out of the lamp, but not so far that nobody looks at them.
+    let walls = [2.5, -2.5].map(|y| sprite("full", [0.0, y, 0.0], 3.0, true));
+    let mut frame = frame(walls.to_vec());
+    frame.lamps[0].item.position = [-3.5, 0.0, 0.0];
+    frame.lamps[0].lamp.softness = 1.0;
+    let places: Vec<_> = (-17..=17).map(|y| [3.7, y as f32 / 16.0]).collect();
+    assert_eq!(are_lit(&frame, &places), vec![true; places.len()]);
+}
+
+#[test]
 fn a_lit_sheet_receives_light_and_another_keeps_its_colours() {
     let mut frame = frame(vec![sprite("plain", [2.0, 0.0, 0.0], 1.0, false)]);
     frame.lamps[0].lamp.color = [0.5; 3];
