@@ -10,6 +10,8 @@ publish.workspace = true
 forja-core = { workspace = true }
 forja-schema = { workspace = true }
 postcard = { workspace = true }
+rand_core = { workspace = true }
+rand_pcg = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]

@@ -39,3 +39,17 @@ player.
   40 balls that push each other, 4 ms with 150 and 13 ms with 600. A game with heavy physics needs fewer ticks per
   second or fewer things that move.
 - For the same reason it is meant for tens of players and not for hundreds.
+
+## Trying it
+
+`network SCENE --inputs FILE` plays an input log, whose spans say of which `player` they are, with a server and a
+computer for each player over an invented network. It gives the same answer every time:
+
+| Field | What it says of each player |
+|---|---|
+| `error_m`, `own_error_m` | How far things were seen from where they really were at that tick, and the same for the `--entity` of this player. Over 0.1 m at `p95` others seem to jump: make them turn and stop less suddenly |
+| `ahead_ms` | How far ahead of the last news the game is played. Nobody feels it in what they do |
+| `late_ticks` | Ticks that the server had to guess because nothing had arrived. About 1 of every 100 is normal |
+| `stopped_ticks` | Ticks in which the game stood still, without news for half a second |
+| `most_replayed_at_once`, `tick_must_take_less_than_ms` | The most ticks played between two pictures, and what each may take at most for that to fit |
+| `bytes_per_second` | What was sent and received, without the 28 bytes that a network adds to each packet |

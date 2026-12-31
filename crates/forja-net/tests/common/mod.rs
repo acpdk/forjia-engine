@@ -1,8 +1,9 @@
 //! Four players who push balls and each other.
+#![allow(dead_code, reason = "each test uses a part")]
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_core::{Game, Input, Status, Vec3, World};
-use forja_schema::{Diagnostic, Scene, parse_scene};
+use forja_schema::{Diagnostic, InputLog, InputSpan, Scene, parse_scene};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -63,6 +64,10 @@ impl Game for Shove {
     }
 }
 
+pub fn owner(id: &str) -> Option<usize> {
+    id.strip_prefix("player_")?.parse().ok()
+}
+
 pub fn scene(balls: usize) -> Scene {
     let wall = |id: &str, position: [f32; 3], size: [f32; 3]| json!({"id": id, "position": position, "size": size, "physics": {"motion": "fixed"}});
     let mut entities = vec![
@@ -94,4 +99,26 @@ pub fn scene(balls: usize) -> Scene {
         "camera": {"position": [0, 20, 12], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 50}}});
     parse_scene(&scene.to_string()).unwrap()
+}
+
+/// Each player turns a few times each second, as people do, and shoots for a moment now and then.
+pub fn busy_players(seconds: u64) -> InputLog {
+    let mut spans = Vec::new();
+    for player in 0..PLAYERS {
+        let mut dice = 7_u64 + player as u64 * 13;
+        // The first moment is for the connections to settle.
+        let mut from = SECOND / 2;
+        while from < seconds * SECOND {
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963);
+            let to = (from + 20 + (dice >> 33) % 60).min(seconds * SECOND);
+            let share = |shift: u32| ((dice >> shift) % 201) as f32 / 100.0 - 1.0;
+            let axes = [("x".to_string(), share(20)), ("z".to_string(), share(40))].into();
+            spans.push(InputSpan { from, to, player, actions: Default::default(), axes });
+            let actions = ["shoot".to_string()].into();
+            let end = (from + 2).min(to);
+            spans.push(InputSpan { from, to: end, player, actions, axes: Default::default() });
+            from = to;
+        }
+    }
+    InputLog { format: 1, ticks: seconds * SECOND, spans }
 }

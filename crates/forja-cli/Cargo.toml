@@ -27,5 +27,6 @@ serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 forja-judge.workspace = true
+forja-net.workspace = true
 glam.workspace = true
 pollster.workspace = true
