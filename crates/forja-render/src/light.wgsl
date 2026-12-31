@@ -64,6 +64,9 @@ const SHADOW_SIDE = 1024.0;
 const SHADOW_MARGIN = 3.0;
 // Pixels of the map that a place is away from its surface, so that it does not shade itself.
 const RAISED_FOR_SUN = 1.5;
+// The same in pixels of the picture: from far, what it shows of a model is simpler than what the sun sees, and is wrong
+// by a part of one.
+const RAISED_FROM_FAR = 1.0;
 
 // Whether something may matter. Without it, the pipelines of `Stage` leave the soft shadows out: with the
 // software driver of Mesa, only to ask took pictures 2 to 5 percent longer.
@@ -184,7 +187,7 @@ fn soft_sun(middle: vec2f, depth: f32, normal: vec3f) -> f32 {
 // The smoothing of an edge reads both sides of a thin wall, so light would come in where the wall meets the
 // floor. Where something that stands over the surface is only a few pixels of the map away towards the sun,
 // the edge begins at it. `middle` and `depth` are those of the raised place.
-fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32) -> f32 {
+fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32, raise: f32) -> f32 {
     let rows = transpose(view.shadow_maps[index]);
     let pixel = view.shadow_pixels[index];
     // The surface as the map sees it: to the right, down and away from the sun.
@@ -197,7 +200,7 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32)
         let there = first + vec2f(f32(beside % 3), f32(beside / 3));
         let away = (depth - textureLoad(shadows, vec2i(there), 0)) / deep;
         // How far it is over the surface. What is round is under it, and does not shade itself.
-        let over = dot(vec3f(there + 0.5 - at, -away), looks) + RAISED_FOR_SUN;
+        let over = dot(vec3f(there + 0.5 - at, -away), looks) + raise / pixel;
         if away > 0 { wall = max(wall, smoothstep(0.5, 1.0, over) * (1 - smoothstep(3.0, 8.0, away))); }
     }
     // What is mostly in the sun is beside something thinner than a pixel, not behind a wall.
@@ -205,12 +208,21 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32)
     return saturate((light - least) / (1 - least));
 }
 
+// Metres that a pixel of the picture covers at a place.
+fn pixel_at(place: vec3f) -> f32 {
+    let rows = transpose(view.view_projection);
+    let away = dot(rows[3], vec4f(place, 1));
+    return max(away, 0) * 2 / (length(rows[1].xyz) * max(view.air.w, 1));
+}
+
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
 // The edge of the shadow is softer with more pixels of its map around.
 fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
+    let pixel = pixel_at(place);
     for (var index = 0u; index < u32(view.sun_color.w); index++) {
         // Away from the surface, so that it does not shade itself.
-        let raised = place + normal * view.shadow_pixels[index] * RAISED_FOR_SUN;
+        let raise = max(view.shadow_pixels[index] * RAISED_FOR_SUN, pixel * RAISED_FROM_FAR);
+        let raised = place + normal * raise;
         let seen = (view.shadow_maps[index] * vec4f(raised, 1)).xyz;
         if any(abs(seen.xy) > vec2f(1 - 2 * SHADOW_MARGIN / SHADOW_SIDE)) { continue; }
         let corner = vec2f(f32(index % 2), f32(index / 2));
@@ -227,7 +239,7 @@ fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
         let side = f32(2 * around + 1);
         light /= side * side;
         if around == 0 || light <= 0 || light >= 1 { return light; }
-        return beside_wall(light, middle, seen.z, normal, index);
+        return beside_wall(light, middle, seen.z, normal, index, raise);
     }
     return 1.0;
 }
