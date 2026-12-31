@@ -22,8 +22,8 @@ struct View {
     shadow_maps: array<mat4x4f, 4>,
     // Metres that a pixel of each shadow map measures.
     shadow_pixels: vec4f,
-    // The first number is not used. The second is the share of the width of the
-    // final picture that is drawn before it is enlarged. The others say how much of the picture
+    // The first number is how many metres deep the first map is when it is of what matters, or 0. The second
+    // is the share of the width of the final picture that is drawn before it is enlarged. The others say how much of the picture
     // everything is moved, to the right and down.
     style: vec4f,
     // From the scene to the last picture.
@@ -32,6 +32,8 @@ struct View {
     // when only the light from all sides is known; how many metres away the cells end; and the
     // pixels of the picture.
     air: vec4f,
+    // The middle and the radius of the ball around what matters, or 0.
+    matters: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.
@@ -61,6 +63,80 @@ const SHADOW_SIDE = 1024.0;
 // Pixels at the edge of a map that are not used, because the smoothing reads the neighbours.
 const SHADOW_MARGIN = 3.0;
 
+// Whether something may matter. Without it, the pipelines of `Stage` leave the soft shadows out: with the
+// software driver of Mesa, only to ask took pictures 2 to 5 percent longer.
+override KNOWS_SOFT: bool = false;
+
+// How wide the sun is seen, as a part of how far it is: 0.53 degrees.
+const SUN_WIDTH = 0.0093;
+// Places of the map that are read to know how far away what casts the shadow is, and how much farther than
+// the edge they go, so that the edge ends before they stop finding it.
+const FIND_SUN = 16;
+const FIND_LAMP = 10;
+const FIND_WIDER = 1.6;
+// Most places that are read for a soft edge of the sun and of a lamp.
+const SUN_READS = 32;
+const LAMP_READS = 20;
+// The most that half of a soft edge measures: pixels of the map of the sun, and the share of one of a lamp.
+const SUN_SOFTEST = 18.0;
+const LAMP_SOFTEST = 0.03;
+
+// The place `index` of `count` that fill a disc evenly.
+fn on_disc(index: i32, count: i32) -> vec2f {
+    let turn = f32(index) * 2.3999632;
+    return sqrt((f32(index) + 0.5) / f32(count)) * vec2f(cos(turn), sin(turn));
+}
+
+// The same for a soft edge, and how much each place counts: less near the rim. With equal shares each one that
+// finds the light is a step, which a bright sun makes seen as teeth. The disc is a little wider, to leave the
+// edge as wide as with equal shares.
+fn on_edge(index: i32, count: i32) -> vec3f {
+    return vec3f(on_disc(index, count) * 1.2, (1 - (f32(index) + 0.5) / f32(count)) * 2 / f32(count));
+}
+
+// Places that an edge needs whose half has `radius` pixels.
+fn reads_for(radius: f32) -> i32 {
+    return max(i32(radius * 3), 8);
+}
+
+// Turns the disc differently at each pixel of the map, so that its few places mix instead of making copies of
+// the edge. It belongs to the map and not to the picture, so it stays on things when the camera moves.
+fn turned_at(pixel: vec2f) -> mat2x2f {
+    let turn = 6.2831853 * fract(52.9829189 * fract(dot(floor(pixel), vec2f(0.06711056, 0.00583715))));
+    return mat2x2f(cos(turn), sin(turn), -sin(turn), cos(turn));
+}
+
+// Both ends of the edge that something round leaves begin slowly.
+fn eased(light: f32) -> f32 {
+    return light * light * (3 - 2 * light);
+}
+
+// How much of the sun reaches a place of the first map, with an edge as wide as the real sun gives it: fine
+// where two things touch, and softer the farther it is from what casts it.
+fn soft_sun(middle: vec2f, depth: f32) -> f32 {
+    let side = 2 * SHADOW_SIDE;
+    var sum = 0.0;
+    var count = 0;
+    for (var index = 0; index < FIND_SUN; index++) {
+        let away = on_disc(index, FIND_SUN) * SUN_SOFTEST * FIND_WIDER;
+        let near = textureLoad(shadows, vec2u(clamp(middle * side + away, vec2f(0), vec2f(SHADOW_SIDE - 1))), 0);
+        if near < depth { sum += near; count++; }
+    }
+    if count == 0 { return 1.0; }
+    if count == FIND_SUN { return 0.0; }
+    let metres = (depth - sum / f32(count)) * view.style.x;
+    let radius = clamp(metres * SUN_WIDTH / 2 / view.shadow_pixels[0], 1.0, SUN_SOFTEST);
+    let reads = min(reads_for(radius), SUN_READS);
+    let turned = turned_at(middle * side);
+    var light = 0.0;
+    for (var index = 0; index < reads; index++) {
+        let place = on_edge(index, reads);
+        let at = middle + turned * place.xy * radius / side;
+        light += textureSampleCompareLevel(shadows, shadow_sampler, at, depth) * place.z;
+    }
+    return eased(light);
+}
+
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
 // The edge of the shadow is softer with more pixels of its map around.
 fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
@@ -71,6 +147,8 @@ fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
         if any(abs(seen.xy) > vec2f(1 - 2 * SHADOW_MARGIN / SHADOW_SIDE)) { continue; }
         let corner = vec2f(f32(index % 2), f32(index / 2));
         let middle = (vec2f(seen.x, -seen.y) * 0.5 + 0.5 + corner) / 2;
+        // What has no side, such as smoke, is seen through and has no edge to soften.
+        if KNOWS_SOFT && index == 0 && view.style.x > 0 && any(normal != vec3f(0)) { return soft_sun(middle, seen.z); }
         var light = 0.0;
         for (var x = -around; x <= around; x++) {
             for (var y = -around; y <= around; y++) {
@@ -503,7 +581,39 @@ fn lamp_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     return light * deep_shadow(lamp, away, normal);
 }
 
-// The same for what has depth.
+// The same as `soft_sun` for a lamp as wide as its box, whose map ends between `low` and `high`. `far` and
+// `near` are how far the place and the beginning of the map are along the axis of the map.
+fn soft_lamp(lamp: Lamp, middle: vec2f, low: vec2f, depth: f32, far: f32, near: f32) -> f32 {
+    let high = low + lamp.color.w - 2 * SHADOW_MARGIN;
+    let widest = LAMP_SOFTEST * lamp.color.w;
+    var sum = 0.0;
+    var count = 0;
+    for (var index = 0; index < FIND_LAMP; index++) {
+        let at = clamp(middle + on_disc(index, FIND_LAMP) * widest * FIND_WIDER, low, high);
+        let read = textureLoad(lamp_shadows, vec2u(at), 0);
+        if read < depth {
+            sum += lamp.reach * near / (lamp.reach - read * (lamp.reach - near));
+            count++;
+        }
+    }
+    if count == 0 { return 1.0; }
+    if count == FIND_LAMP { return 0.0; }
+    let before = sum / f32(count);
+    let half = (lamp.maps.x + lamp.maps.y + lamp.maps.z) / 3;
+    let radius = clamp(half * (far - before) / (before * far) * lamp.color.w / 2, 1.0, widest);
+    let reads = min(reads_for(radius), LAMP_READS);
+    let turned = turned_at(middle);
+    let atlas = vec2f(textureDimensions(lamp_shadows));
+    var light = 0.0;
+    for (var index = 0; index < reads; index++) {
+        let place = on_edge(index, reads);
+        let at = clamp(middle + turned * place.xy * radius, low, high) / atlas;
+        light += textureSampleCompareLevel(lamp_shadows, shadow_sampler, at, depth) * place.z;
+    }
+    return eased(light);
+}
+
+// The same as `lamp_shadow` for what has depth.
 fn deep_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     if lamp.color.w == 0 { return 1.0; }
     // The part of the map without the margin.
@@ -527,6 +637,9 @@ fn deep_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     let index = u32(lamp.maps.w) + axis * 2 + select(0u, 1u, seen.x < 0);
     let corner = vec2f(f32(index % columns), f32(index / columns)) * lamp.color.w;
     let middle = corner + across * lamp.color.w;
+    if KNOWS_SOFT && distance(lamp.place + away, view.matters.xyz) < view.matters.w && any(normal != vec3f(0)) {
+        return soft_lamp(lamp, middle, corner + SHADOW_MARGIN, depth, far, near);
+    }
     var light = 0.0;
     for (var x = -1; x <= 1; x++) {
         for (var y = -1; y <= 1; y++) {

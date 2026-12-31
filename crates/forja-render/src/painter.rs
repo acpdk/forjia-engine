@@ -591,8 +591,11 @@ impl Painter {
             .sun
             .shadows
             .then(|| frame.boxes(self.models.boxes(frame).chain(things.puppets.boxes())));
+        // In pixel art every edge is a step.
+        let matters = shadows::ball_of(&frame.focused).filter(|_| self.small_size.is_none());
         let maps_of = |camera: &Camera, aspect| {
-            boxes.as_ref().and_then(|boxes| shadows::maps_of(&frame.sun, camera, aspect, boxes))
+            let boxes = boxes.as_ref();
+            boxes.and_then(|it| shadows::maps_of(&frame.sun, camera, aspect, it, matters))
         };
         let is_many = is_steady && frame.quality.many_lamps;
         let many = is_many.then(|| {
@@ -643,8 +646,9 @@ impl Painter {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let has_grid = grid.is_some();
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
-            let eye =
-                Eye { camera: &camera, size, has_grid, resolution, shift, last, many, flat: &flat };
+            let flat = &flat;
+            let camera = &camera;
+            let eye = Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat };
             let (depth, moves) = self.draw_seen(
                 encoder,
                 frame,
