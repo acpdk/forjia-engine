@@ -1,6 +1,8 @@
+mod around;
 mod rooms;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use forja_schema::{Camera, Look, Screen};
@@ -11,6 +13,7 @@ use crate::cloths::{self, Cloths};
 use crate::coats::{self, Coats};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
+use crate::device::{Device, Known};
 use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
@@ -44,14 +47,15 @@ use crate::squeeze;
 use crate::stages::{self, Stages};
 use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
+use crate::summed::{Adder, Summed};
 use crate::texts::Texts;
-use crate::things::Thing;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
 use crate::world::{Around, World};
 use crate::{
-    Art, Frame, Item, LEAST_RESOLUTION, Quality, RenderError, items, models, sprites, view,
+    Art, Frame, Item, LEAST_RESOLUTION, PreparedLight, Quality, RenderError, items, models,
+    sprites, view,
 };
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -75,7 +79,7 @@ const HIDDEN_SIDE: u32 = 60;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
-    pub(crate) device: wgpu::Device,
+    pub(crate) device: Device,
     pub(crate) queue: wgpu::Queue,
     views: Views,
     sky: SkyPainter,
@@ -85,6 +89,8 @@ pub(crate) struct Painter {
     water: OnceCell<WaterPainter>,
     /// Made when a scene first asks for its light.
     world: OnceCell<World>,
+    prepared: BTreeMap<String, Summed>,
+    adder: OnceCell<Adder>,
     items: Items,
     coats: Coats,
     pub(crate) models: Models,
@@ -262,6 +268,11 @@ impl Painter {
         let (device, queue) = adapter.request_device(&descriptor).await.map_err(gpu)?;
         #[cfg(target_arch = "wasm32")]
         crate::mistakes::keep(&device);
+        Self::with(Device::new(device, Known::default()), queue)
+    }
+
+    /// Prepares everything that `device` draws with.
+    fn with(device: Device, queue: wgpu::Queue) -> Result<Self, RenderError> {
         let watch = Watch::start(&device, wgpu::ErrorFilter::Validation);
         let views = Views::new(&device);
         let sky = SkyPainter::new(&device, &views);
@@ -288,6 +299,8 @@ impl Painter {
             volume: OnceCell::new(),
             water: OnceCell::new(),
             world: OnceCell::new(),
+            prepared: BTreeMap::new(),
+            adder: OnceCell::new(),
             items,
             coats,
             models,
@@ -332,6 +345,13 @@ impl Painter {
 
     /// Prepares what the next frames name, instead of what there was.
     pub(crate) fn load(&mut self, art: &Art) -> Result<(), RenderError> {
+        let known = Known::of(art);
+        if known != self.device.known {
+            // No game that needs only one kind of light waits for shaders that have both.
+            let device = Device::new(wgpu::Device::clone(&self.device), known);
+            let new = Self::with(device, self.queue.clone())?;
+            *self = Self { most_resolution: self.most_resolution, ..new };
+        }
         let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
@@ -343,6 +363,9 @@ impl Painter {
         self.flat_shadows.load(art);
         self.puppets.load(&self.device, (&self.views, &self.sprites), art);
         self.particles.load(&self.device, &self.queue, (art, &self.views));
+        let prepared = art.prepared_light.iter();
+        let sum = |light: &PreparedLight| Summed::new(&self.device, &self.queue, light);
+        self.prepared = prepared.map(|(name, it)| (name.clone(), sum(it))).collect();
         self.letters.load(&art.fonts);
         if !art.fonts.is_empty() {
             self.labels.get_ready();
@@ -626,10 +649,11 @@ impl Painter {
         } else {
             FlatMaps::default()
         };
+        let prepared = self.light_prepared(encoder, frame);
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         // A picture alone cannot wait, and in pixel art every pixel is exact.
         let spread = if is_alone || self.small_size.is_some() { 1 } else { frame.quality.spread };
-        self.draw_rooms(encoder, frame, &things, (&rooms, spread), |room| {
+        self.draw_rooms(encoder, frame, &things, (&rooms, spread, prepared), |room| {
             let map =
                 boxes.as_ref().and_then(|boxes| shadows::map_of_room(&frame.sun, room, boxes));
             RoomView::new(room, frame, map, (many.as_ref(), &flat))
@@ -644,7 +668,9 @@ impl Painter {
             };
             self.sun_turns.next(&maps, spread, is_kept)
         });
-        let world = self.light_world(encoder, (frame, is_alone, spread), &shapes);
+        let world = prepared
+            .cloned()
+            .or_else(|| self.light_world(encoder, (frame, is_alone, spread), &shapes));
         if world.is_some() {
             self.end_stage(encoder, "bounced light");
         }
@@ -719,33 +745,6 @@ impl Painter {
 
     fn has_mirrors(&self, frame: &Frame) -> bool {
         self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.mirrors)
-    }
-
-    /// The light that arrives from all sides around the camera, if the scene asks for it.
-    fn light_world(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        (frame, is_alone, spread): (&Frame, bool, u32),
-        shapes: &[Item],
-    ) -> Option<Around> {
-        if Stage::of_picture(frame) != Stage::Around {
-            return None;
-        }
-        let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
-        let coats = self.coats.solid(frame).map(|it| it.item);
-        let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
-        let shapes = shapes.map(|item| Thing::of_shape(&item));
-        let things = shapes.chain(self.models.things(frame)).collect();
-        let things = (things, self.models.fields(&self.device));
-        let around = world.light(
-            (&self.device, &self.queue),
-            encoder,
-            &self.views,
-            (frame, is_alone, spread),
-            things,
-        );
-        self.has_shared.set(self.has_shared.get() || world.is_working());
-        Some(around)
     }
 
     /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.

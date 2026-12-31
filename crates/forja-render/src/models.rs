@@ -14,6 +14,7 @@ use crate::clusters::Clusters;
 use crate::coat_images::CoatImages;
 use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed, Shows, UNSEEN};
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::groups::Groups;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
@@ -244,7 +245,7 @@ impl Models {
         }
     }
 
-    fn prepare_pipelines(&self, device: &wgpu::Device) {
+    fn prepare_pipelines(&self, device: &Device) {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
@@ -263,12 +264,7 @@ impl Models {
     }
 
     /// Prepares the materials of the game for the models that are already loaded.
-    fn load_coats(
-        &mut self,
-        device: &wgpu::Device,
-        art: &Art,
-        images: &BTreeMap<String, CoatImages>,
-    ) {
+    fn load_coats(&mut self, device: &Device, art: &Art, images: &BTreeMap<String, CoatImages>) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |(name, material): (&String, &MaterialArt)| {
             let models = art.coated_models.iter().filter(|(_, it)| it == name);
@@ -321,7 +317,7 @@ impl Models {
 
     pub(crate) fn load(
         &mut self,
-        device: &wgpu::Device,
+        device: &Device,
         queue: &wgpu::Queue,
         views: &Views,
         art: &Art,
@@ -352,7 +348,7 @@ impl Models {
             let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
             let at_rest = at_rest.unwrap_or_default();
             let part = |((mesh, patches), material)| {
-                let gpu = (device, queue, &self.shifts_layout);
+                let gpu = (&**device, queue, &self.shifts_layout);
                 Part::new(gpu, (mesh, patches), material, (bones, &at_rest))
             };
             let parts = parts.map(part).collect();
@@ -387,7 +383,7 @@ impl Models {
     /// What broke in `frame`, with its triangles in the graphics card.
     pub(crate) fn broken_in(
         &self,
-        device: &wgpu::Device,
+        device: &Device,
         queue: &wgpu::Queue,
         frame: &Frame,
     ) -> Vec<Broken<Loaded>> {
@@ -399,7 +395,7 @@ impl Models {
             let indices = mesh.indices.clone();
             let whole = Patch { indices, made_by: None, replaced_by: None };
             let patches = Patches { patches: vec![whole], ..Patches::default() };
-            let gpu = (device, queue, &self.shifts_layout);
+            let gpu = (&**device, queue, &self.shifts_layout);
             // Each piece has a bone, but only whoever draws them knows how many there are.
             let part = Part::new(gpu, (mesh, patches), material.clone(), (Some(0), &[]));
             Loaded {
@@ -572,7 +568,7 @@ impl Models {
 
     pub(crate) fn prepare<'a>(
         &'a self,
-        device: &wgpu::Device,
+        device: &Device,
         (frame, broken): (&Frame, &'a [Broken<Loaded>]),
         past: Option<&Past>,
         cull: Option<&Cull>,
@@ -883,7 +879,7 @@ impl Models {
 }
 
 impl<'a> PreparedCoat<'a> {
-    fn for_choice(&self, device: &wgpu::Device, cull: &Cull) -> cull::Coated<'a> {
+    fn for_choice(&self, device: &Device, cull: &Cull) -> cull::Coated<'a> {
         let LoadedCoat { images, shader_of_chosen, corners, of_chosen, .. } = self.loaded;
         cull::Coated {
             pipelines: of_chosen.get_or_init(|| cull.pipelines_of_coat(device, shader_of_chosen)),

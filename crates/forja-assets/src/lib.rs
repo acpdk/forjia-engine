@@ -37,4 +37,4 @@ pub use model::{
 pub use patches::{Patch, Patches, Step};
 pub use rig::{Layer, MAX_BONES, Rig, corner_move};
 pub use shapes::Shift;
-pub use source::read_text;
+pub use source::{read as read_file, read_text};
