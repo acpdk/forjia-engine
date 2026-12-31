@@ -11,6 +11,10 @@ fn bent_corner(rest: Bent, uv: vec2f, place: u32, is_last: bool) -> Bent {
     return rest;
 }
 
+fn is_bending() -> bool {
+    return false;
+}
+
 fn surface_of(in: Corner, is_front: bool) -> Surface {
     return plain_surface(in, is_front);
 }

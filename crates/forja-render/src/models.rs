@@ -12,6 +12,7 @@ use crate::broken::{Broken, Shards};
 use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::clusters::Clusters;
 use crate::coat_images::CoatImages;
+use crate::coats::Bends;
 use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed, Shows, UNSEEN};
 use crate::frame::to_bytes;
@@ -21,7 +22,7 @@ use crate::land::{self, Land, Lands, Nodes};
 use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
-use crate::sight::{Ball, Eye, Places, Sight, mark_of};
+use crate::sight::{Ball, Eye, Places, Sight, mark_of, seen_ago};
 use crate::small_world::{Placed as Copied, Pose, SHEET_TRIANGLES, SmallWorld, of_cloth, of_hair};
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
@@ -97,6 +98,7 @@ struct LoadedCoat {
     has_holes: bool,
     images: CoatImages,
     corners: Option<MaterialCorners>,
+    moves_with_time: bool,
     /// To draw the ground, when some of it has the material.
     on_lands: Option<land::Pipelines>,
     /// For when the graphics card chooses what to draw: its shader and, once it is used, the rest.
@@ -117,6 +119,9 @@ struct Group<'a> {
     coat: Option<PreparedCoat<'a>>,
 }
 
+/// Points of a shadow map that the shadow of what sways may be wrong.
+const UNSEEN_IN_SWAY: f32 = 2.0;
+
 #[derive(Clone)]
 struct PreparedCoat<'a> {
     loaded: &'a LoadedCoat,
@@ -124,6 +129,10 @@ struct PreparedCoat<'a> {
     numbers: wgpu::Buffer,
     /// The bones, with them.
     bones: wgpu::BindGroup,
+    /// How much of what it bends is drawn.
+    share: f32,
+    /// Whether that goes on all the time.
+    sways: bool,
 }
 
 /// What needs a pipeline of its own.
@@ -297,6 +306,7 @@ impl Models {
                 has_holes,
                 images,
                 corners,
+                moves_with_time: material.moves_with_time(),
                 on_lands,
                 shader_of_chosen,
                 of_chosen,
@@ -584,6 +594,7 @@ impl Models {
         }
         let seconds = coats::seconds_of(frame);
         let ago = coats::ago_of(past, seconds);
+        let wind = coats::wind_of(frame, 0.0);
         let (mut things, mut steps) = (Places::default(), Steps::default());
         let mut poses = Vec::new();
         let (mut matrices, mut are_moving) = (Vec::new(), Vec::new());
@@ -648,8 +659,13 @@ impl Models {
                 }
                 next = after;
             }
-            let coat =
-                loaded_coat.map(|it| (it, coats::create_coats(device, (first, ago), &numbers)));
+            let coat = loaded_coat.map(|it| {
+                (
+                    it,
+                    coats::create_coats(device, (first, (ago, Bends::WHOLE), wind), &numbers),
+                    (1.0, false),
+                )
+            });
             solid.push((loaded, first..next, None, coat));
         }
         for group in &frame.groups {
@@ -657,27 +673,47 @@ impl Models {
             let ready = self.groups.of(group, loaded);
             let coat = group.model.coat.as_ref();
             let coat = coat.and_then(|it| Some((it, self.coats.get(&it.name)?)));
+            let reach = coat.map_or(0.0, |(_, it)| reach_of(it));
+            let coat_mark = coat.map_or(0, |(it, of)| mark_of(format!("{it:?}{:?}", of.numbers)));
             for seen in ready.seen_from(self.eye.get()) {
                 let first = next;
                 let mut numbers = Vec::new();
-                for (rows, copies, places, items) in
-                    seen.copies.iter().filter_map(|it| ready.part(it))
+                // What nobody sees move does not count as something that moves.
+                let pixels = reach * seen.nearest;
+                let bends = Bends::seen_as(pixels, (reach * seen.pixels / seen.scale, seen.radius));
+                let share = bends.share;
+                let sways = share > 0.0 && coat.is_some_and(|(_, it)| it.moves_with_time);
+                let ago = if sways { seen_ago(ago, share * pixels) } else { 0.0 };
+                for (range, (rows, copies, places)) in
+                    seen.copies.iter().filter_map(|it| Some((it, ready.part(it)?)))
                 {
-                    things.extend(rows, copies, loaded.work());
-                    steps.push_still(copies.len());
+                    things.extend(rows, copies, (loaded.work(), reach * share));
+                    steps.push_all(copies.len(), ago != 0.0);
                     matrices.extend(places);
                     are_moving.resize(matrices.len(), false);
                     next = next.saturating_add(copies.len() as u32);
                     if let Some((coat, of_coat)) = coat {
                         let numbers_of = (&of_coat.numbers, of_coat.corners.as_ref());
-                        let when = (seconds, coats::NO_EYE);
-                        let own = |it| coats::coat_bytes((coat, it), numbers_of, when);
-                        numbers.extend(items.iter().flat_map(own));
+                        let when = (0.0, coats::NO_EYE);
+                        let own = |it: &Item| coats::coat_bytes((coat, it), numbers_of, when);
+                        ready.add_coats(range, coat_mark, own, &mut numbers);
                     }
                 }
-                let coat =
-                    coat.map(|(_, it)| (it, coats::create_coats(device, (first, ago), &numbers)));
-                let unseen = (seen.unseen(loaded, mistake), seen.scale);
+                if sways {
+                    things.sway(
+                        first as usize,
+                        reach * share,
+                        (seconds / frame.quality.spread.max(1) as f32, ago),
+                    );
+                }
+                let wind = coats::wind_of(frame, seconds);
+                let coat = coat.map(|(_, it)| {
+                    let numbers =
+                        coats::create_coats(device, (first, (ago, bends), wind), &numbers);
+                    (it, numbers, (share, sways))
+                });
+                // The same scale for all, so that shadows do not change when the camera goes to others.
+                let unseen = (seen.unseen(loaded, mistake), ready.scale());
                 solid.push((loaded, first..next, Some(unseen), coat));
             }
         }
@@ -715,7 +751,7 @@ impl Models {
         });
         let both = [&bones, &last_bones].map(|it| it.as_entire_binding());
         let solid = solid.into_iter().map(|(model, places, unseen, coat)| {
-            let coat = coat.map(|(loaded, numbers)| {
+            let coat = coat.map(|(loaded, numbers, (share, sways))| {
                 let of_land = model.land.as_ref().zip(self.lands.get());
                 let bones = if let Some((land, lands)) = of_land {
                     lands.bind_coat(device, land, (&numbers, &loaded.images))
@@ -724,7 +760,7 @@ impl Models {
                     let resources = resources.chain(loaded.images.resources());
                     coats::bind(device, &self.coats_layout, resources)
                 };
-                PreparedCoat { loaded, numbers, bones }
+                PreparedCoat { loaded, numbers, bones, share, sways }
             });
             let rows = |place: u32| {
                 let (all, _) = things.bytes.as_chunks::<{ BYTES_PER_PLACE as usize }>();
@@ -825,20 +861,26 @@ impl Models {
             let mut seen = prepared.things.seen(places.clone(), sight);
             if let Some(moves) = moves {
                 seen = moves.among(seen);
+                seen = prepared.things.gone_on(seen, sight);
             }
             if seen.is_empty() {
                 continue;
             }
             // The copies of a group are so many that each distance has one detail.
+            let sways = coat.as_ref().is_some_and(|it| it.sways);
             let of_all = unseen.map(|(unseen, scale)| {
                 move |is_thin| {
                     let unseen = unseen.of_part(is_thin);
-                    if stage != Stage::Shadows {
-                        return unseen;
-                    }
-                    // Half a point of the map, when the map has less detail than the picture.
                     let (_, pixels) = sight.scale();
-                    unseen.max(if sight.is_flat() { UNSEEN / (pixels * scale) } else { 0.0 })
+                    let point = 1.0 / (pixels * scale);
+                    match (stage == Stage::Shadows, sight.is_flat()) {
+                        // The map alone says it, because this shadow is always being drawn, and is seen to
+                        // change if the camera says it too.
+                        (true, true) if sways => UNSEEN_IN_SWAY * point,
+                        // Half a point of the map, when the map has less detail than the picture.
+                        (true, true) => unseen.max(UNSEEN * point),
+                        _ => unseen,
+                    }
                 }
             });
             let (seen, together): (Vec<_>, _) = match of_all {
@@ -883,14 +925,19 @@ impl Models {
     }
 }
 
+/// Metres that it may take a corner from its place.
+fn reach_of(coat: &LoadedCoat) -> f32 {
+    coat.corners.as_ref().map_or(0.0, |it| it.reach)
+}
+
 impl<'a> PreparedCoat<'a> {
     fn for_choice(&self, device: &wgpu::Device, cull: &Cull) -> cull::Coated<'a> {
-        let LoadedCoat { images, shader_of_chosen, corners, of_chosen, .. } = self.loaded;
+        let LoadedCoat { images, shader_of_chosen, of_chosen, .. } = self.loaded;
         cull::Coated {
             pipelines: of_chosen.get_or_init(|| cull.pipelines_of_coat(device, shader_of_chosen)),
             numbers: self.numbers.clone(),
             images,
-            reach: corners.map_or(0.0, |it| it.reach),
+            reach: reach_of(self.loaded) * self.share,
         }
     }
 }

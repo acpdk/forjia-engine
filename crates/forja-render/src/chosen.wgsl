@@ -65,7 +65,7 @@ fn chosen_moved(
     let is_still = all(step.row_x == vec4f(1, 0, 0, 0)) && all(step.row_y == vec4f(0, 1, 0, 0))
         && all(step.row_z == vec4f(0, 0, 1, 0));
     // Only what moved is drawn.
-    if is_still && !BENDS { return Moved(vec4f(0), vec4f(0), vec4f(0)); }
+    if is_still && !is_bending() { return Moved(vec4f(0), vec4f(0), vec4f(0)); }
     let place = place_in_list(found.place);
     let now = corner_of(found, place);
     let last = last_corner(found, place, found.position, found.normal, now.world);

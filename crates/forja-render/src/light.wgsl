@@ -73,6 +73,8 @@ const RAISED_FROM_FAR = 1.0;
 // Whether something may matter. Without it, the pipelines of `Stage` leave the soft shadows out: with the
 // software driver of Mesa, only to ask took pictures 2 to 5 percent longer.
 override KNOWS_SOFT: bool = false;
+// Whether it matters where a surface looks. It does not for what only draws where things are.
+override SHOWS_NORMALS: bool = true;
 
 // How wide the sun is seen, as a part of how far it is: 0.53 degrees.
 const SUN_WIDTH = 0.0093;
