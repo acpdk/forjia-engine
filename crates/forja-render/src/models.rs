@@ -15,7 +15,7 @@ use crate::coat_images::CoatImages;
 use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed, Shows, UNSEEN};
 use crate::frame::to_bytes;
-use crate::groups::Groups;
+use crate::groups::{Groups, Unseen};
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::land::{self, Land, Lands, Nodes};
 use crate::material::{Materials, SharedViews};
@@ -100,7 +100,7 @@ struct Group<'a> {
     places: Range<u32>,
     /// Largest mistake that is not seen in any of them, in metres of the model, if it is known, and
     /// how many times larger than the model they are at most.
-    unseen: Option<(f32, f32)>,
+    unseen: Option<(Unseen, f32)>,
     /// What is seen of the ground, for each place.
     nodes: Vec<Nodes>,
     coat: Option<PreparedCoat<'a>>,
@@ -592,7 +592,7 @@ impl Models {
                 }
                 let coat =
                     coat.map(|(_, it)| (it, coats::create_coats(device, (first, ago), &numbers)));
-                let unseen = (mistake / (2.0 * seen.pixels), seen.scale);
+                let unseen = (seen.unseen(loaded, mistake), seen.scale);
                 solid.push((loaded, first..next, Some(unseen), coat));
             }
         }
@@ -659,7 +659,7 @@ impl Models {
             let groups =
                 solid.iter().filter(|it| it.loaded.parts.iter().any(|it| it.cut.is_some()));
             let groups = groups.map(|it| cull::Group {
-                meshes: it.loaded.meshes_in(&it.places, it.unseen.map(|(it, _)| it)),
+                meshes: it.loaded.meshes_in(&it.places, it.unseen.map(|(it, _)| it.mistake)),
                 coated: it.coat.as_ref().map(|coat| coat.for_choice(device, cull)),
             });
             cull.prepare(device, (groups, mistake), (&places, moves.as_ref().map(|it| &it.buffer)))
@@ -746,12 +746,15 @@ impl Models {
             }
             // The copies of a group are so many that each distance has one detail.
             let of_all = unseen.map(|(unseen, scale)| {
-                if stage != Stage::Shadows {
-                    return unseen;
+                move |is_thin| {
+                    let unseen = unseen.of_part(is_thin);
+                    if stage != Stage::Shadows {
+                        return unseen;
+                    }
+                    // Half a point of the map, when the map has less detail than the picture.
+                    let (_, pixels) = sight.scale();
+                    unseen.max(if sight.is_flat() { UNSEEN / (pixels * scale) } else { 0.0 })
                 }
-                // Half a point of the map, when the map has less detail than the picture.
-                let (_, pixels) = sight.scale();
-                unseen.max(if sight.is_flat() { UNSEEN / (pixels * scale) } else { 0.0 })
             });
             let (seen, together): (Vec<_>, _) = match of_all {
                 Some(_) => (Vec::new(), seen),
@@ -777,7 +780,7 @@ impl Models {
                     pass.set_vertex_buffer(2, holds.slice(..));
                 }
                 pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                if let Some(mistake) = of_all {
+                if let Some(mistake) = of_all.map(|it| it(part.look.is_double_sided)) {
                     for indices in part.detail.choose_all(mistake, shown) {
                         for places in &together {
                             pass.draw_indexed(indices.clone(), 0, places.clone());
@@ -839,10 +842,10 @@ impl Loaded {
         of_parts.fold(0, u64::saturating_add)
     }
 
-    /// Its triangles when each may be `mistake` metres of the model wrong, or a few more.
-    pub(crate) fn triangles_with(&self, mistake: f32) -> u64 {
-        let of_parts = self.parts.iter().map(|part| part.detail.triangles_with(mistake));
-        of_parts.fold(0, u64::saturating_add)
+    /// Its triangles when each may be that wrong, or a few more.
+    pub(crate) fn triangles_with(&self, unseen: Unseen) -> u64 {
+        let of_part = |it: &Part| it.detail.triangles_with(unseen.of_part(it.look.is_double_sided));
+        self.parts.iter().map(of_part).fold(0, u64::saturating_add)
     }
 
     /// Whether its bones or its shapes may take it from where it is at rest.
