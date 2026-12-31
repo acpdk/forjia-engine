@@ -10,3 +10,4 @@
 | A colour that changes is seen in the same picture, and leaves nothing behind | `a_colour_that_changes_is_seen_at_once_and_ends_as_in_a_picture_alone` |
 | The sun between two directions of the plays takes a part of the light of each | `the_sun_between_two_known_directions_takes_a_part_of_each` |
 | The shaders of a level only know the light that its looks need, so a level without a prepared one draws with the same shaders as before | `shaders_only_know_the_light_that_the_looks_of_a_game_need` |
+| `prepare-light` leaves out what moves in the plays, writes a file that the scene takes, and `check` says when it is old | `prepare_light_leaves_out_what_moves_and_check_says_when_it_is_old` |
