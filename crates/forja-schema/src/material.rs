@@ -55,7 +55,8 @@ pub struct Material {
     ))]
     pub images: BTreeMap<String, MaterialImage>,
     /// For a file that moves the corners of things, such as waves or grass, with its function
-    /// `fn corner(at: At) -> vec3f`, which says where the corner at `at.own` goes.
+    /// `fn corner(at: At) -> vec3f`, which says where the corner at `at.own` goes. `at.wind` is the wind of the
+    /// scene in metres per second, turned as `at.own`, so leaves and grass follow the same wind as cloth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corners: Option<MaterialCorners>,
     /// Whether it reads what the picture has behind it, as glass, water and hot air do, with

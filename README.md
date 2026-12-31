@@ -406,7 +406,8 @@ fn surface(at: At, plain: Surface) -> Surface {
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
   it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
-  `size`, `normal`, `to_eye`, `seconds` and `numbers`.
+  `size`, `normal`, `to_eye`, `seconds`, `numbers` and `wind`, that of the scene in metres per second, turned
+  as `own`.
 - `smooth_chance(place)` is noise from 0 to 1 that is the same on every graphics card: a place 1 away
   has another value. Add it at several sizes for stone, rust, clouds or wood. `chance(vec3i)` is one
   value for each whole place.
@@ -667,6 +668,8 @@ cannot be turned. With `"physics": {"motion": "fixed"}` people walk on it and th
 The file is a JSON list with `[x, y, z, turn, size]` for each copy: the middle of its bottom, in metres
 from the entity, the degrees that it is turned around y, and its size, where 1 is that of the entity.
 A scene shows 200,000 copies at most. They are only drawn: what a player touches needs its own entity.
+To move them with the wind, give the entity a `material` whose `corner` reads `at.wind`, with a `reach` as
+short as it can be: the longer it is, the more it costs. Their shadows go with them.
 
 ## Water
 

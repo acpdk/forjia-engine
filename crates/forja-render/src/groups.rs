@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
 
@@ -40,6 +40,8 @@ pub(crate) struct Ready {
     things: Vec<(Ball, u64)>,
     matrices: Vec<Mat4>,
     squares: Vec<Square>,
+    /// The numbers of the material of every copy, and what they were made for.
+    coats: Mutex<(u64, Vec<u8>)>,
 }
 
 /// Copies that are about as far away, and so have the same detail.
@@ -47,6 +49,8 @@ pub(crate) struct Ready {
 pub(crate) struct Seen {
     /// Pixels that a metre of the model takes at most.
     pub(crate) pixels: f32,
+    /// Pixels that a metre of the scene takes where the nearest one is.
+    pub(crate) nearest: f32,
     /// How much the largest one grows the model.
     pub(crate) scale: f32,
     /// Radius of the one that takes most of the picture, in pixels.
@@ -103,7 +107,7 @@ struct Square {
     small: Vec<Square>,
 }
 
-type Part<'a> = (&'a [u8], &'a [(Ball, u64)], &'a [Mat4], &'a [Item]);
+type Part<'a> = (&'a [u8], &'a [(Ball, u64)], &'a [Mat4]);
 
 impl Groups {
     /// The copies of `group`, that are made again only when it changed.
@@ -139,6 +143,7 @@ impl Ready {
             things: Vec::new(),
             matrices: Vec::new(),
             squares: Vec::new(),
+            coats: Mutex::default(),
         };
         for together in items.chunk_by(|a, b| kind(a) == kind(b)) {
             let is_same =
@@ -178,12 +183,30 @@ impl Ready {
         let bytes = BYTES_PER_PLACE as usize;
         let rows = copies.start.checked_mul(bytes)?..copies.end.checked_mul(bytes)?;
         let copies = || copies.clone();
-        Some((
-            self.rows.get(rows)?,
-            self.things.get(copies())?,
-            self.matrices.get(copies())?,
-            self.items.get(copies())?,
-        ))
+        Some((self.rows.get(rows)?, self.things.get(copies())?, self.matrices.get(copies())?))
+    }
+
+    /// Adds to `all` the numbers of the material of some copies. `of` makes those of one, and they are the
+    /// same while `mark` is.
+    pub(crate) fn add_coats(
+        &self,
+        copies: &Range<usize>,
+        mark: u64,
+        of: impl Fn(&Item) -> Vec<u8>,
+        all: &mut Vec<u8>,
+    ) {
+        let mut coats = self.coats.lock().unwrap_or_else(PoisonError::into_inner);
+        if coats.1.is_empty() || coats.0 != mark {
+            *coats = (mark, self.items.iter().flat_map(of).collect());
+        }
+        let each = coats.1.len().checked_div(self.items.len()).unwrap_or(0);
+        let places = copies.start.saturating_mul(each)..copies.end.saturating_mul(each);
+        all.extend(coats.1.get(places).unwrap_or_default());
+    }
+
+    /// How much the largest copy grows the model.
+    pub(crate) fn scale(&self) -> f32 {
+        self.squares.iter().map(|it| it.scale).fold(0.0, f32::max)
     }
 
     /// The box around each square.
@@ -211,6 +234,7 @@ impl Ready {
             }
             let seen = found.entry(steps_of(pixels * scale)).or_default();
             seen.pixels = seen.pixels.max(pixels * scale);
+            seen.nearest = seen.nearest.max(pixels);
             seen.scale = seen.scale.max(scale);
             seen.radius = seen.radius.max(largest * pixels);
             match seen.copies.last_mut() {

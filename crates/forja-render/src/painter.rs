@@ -200,9 +200,8 @@ impl Things<'_> {
     }
 
     /// A number that changes with what a map that sees with `matrix` shows.
-    fn mark(&self, matrix: Mat4) -> u64 {
-        // Only what is in sight matters here, not how large it is seen.
-        let sight = Sight::new(matrix, 1);
+    fn mark(&self, matrix: Mat4, side: u32) -> u64 {
+        let sight = Sight::new(matrix, side);
         let mut hasher = DefaultHasher::new();
         matrix.to_cols_array().map(f32::to_bits).hash(&mut hasher);
         self.items.things.mark(&sight, &mut hasher);
@@ -1215,7 +1214,7 @@ impl Painter {
         (kept, target, side): (Maps<'_>, &wgpu::TextureView, u32),
         (maps, views, are_all): (Vec<Map>, Vec<&wgpu::BindGroup>, bool),
     ) -> bool {
-        let mark = |map: &Map| things.mark(map.matrix);
+        let mark = |map: &Map| things.mark(map.matrix, map.side);
         let (are_new, are_all) = kept.all.changed(side, &maps, are_all, mark);
         let changed = maps.into_iter().zip(views).zip(are_new).filter(|(_, is_new)| *is_new);
         let changed: Vec<_> = changed.map(|(it, _)| it).collect();
@@ -1233,7 +1232,7 @@ impl Painter {
         lamps: &KeptLamps,
     ) {
         let maps: Vec<Map> = lamps.due.iter().flat_map(maps_of_lamp).collect();
-        let mark = |map: &Map| things.mark(map.matrix);
+        let mark = |map: &Map| things.mark(map.matrix, map.side);
         let (are_new, are_all) = self.lamp_maps.changed(0, &maps, lamps.is_first, mark);
         let changed = maps.into_iter().zip(are_new).filter(|(_, is_new)| *is_new);
         let changed: Vec<Map> = changed.map(|(map, _)| map).collect();

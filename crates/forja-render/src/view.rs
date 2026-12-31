@@ -284,6 +284,9 @@ impl Stage {
         let constants: &[_] = match self {
             Self::Around => &[("KNOWS_SOFT", 1.0)],
             Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0), ("KNOWS_SOFT", 1.0)],
+            Self::Depth | Self::Shadows | Self::Moved => {
+                &[("KNOWS_AROUND", 0.0), ("SHOWS_NORMALS", 0.0)]
+            }
             _ => &[("KNOWS_AROUND", 0.0)],
         };
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
