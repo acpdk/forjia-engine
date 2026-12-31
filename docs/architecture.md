@@ -57,6 +57,7 @@ commands.
 | Each sound is made 3 ms before it is heard, and the limiter knows what comes | Every recording is in memory, so the mix gets quieter before a peak without delaying any sound, not even the one that starts now |
 | A loop that changes its height is read with a windowed sinc of 32 samples | With the four of Kira, tones above 6 kHz got others that are not in the recording |
 | Rules get actions and axes by name, never a device | A game works with every device, and the input log records the same thing whoever plays |
+| The rules read what each player does by number and know nothing of a network. A game can be copied while it is played, and the copy goes on to the same bits | A game for several is written and tested as one for one player. What was guessed of a player far away can then be corrected by playing the last ticks again |
 | Rules are Rust, not a script | The compiler finds mistakes before the game runs; a change to the rules rebuilds in under a second (0.4 s measured on 4 cores with the example) |
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
 | ForjIA copies `games/starter` to start a project, and the project asks for this repository at one commit | CI compiles the starter with the engine, so both always fit; a game changes of engine only when somebody asks |

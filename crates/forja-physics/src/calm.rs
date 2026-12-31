@@ -23,6 +23,7 @@ const TREMBLING: Real = 10.0;
 const FEW: usize = 50;
 
 /// What is remembered of one solid to know whether it only trembles.
+#[derive(Clone)]
 pub(crate) struct Calm {
     /// Where it was, up to once and up to twice `OFTEN` ago: the oldest first.
     before: [(Vec3, Quat); 2],

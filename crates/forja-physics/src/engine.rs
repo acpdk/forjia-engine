@@ -11,11 +11,11 @@ use glam::{Quat, Vec3};
 use super::calm::{Ballot, Calm};
 use super::rapier::{
     ActiveCollisionTypes, ActiveEvents, ActiveHooks, CoefficientCombineRule, Collider,
-    ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, ContactModificationContext,
-    ContactPair, EventHandler, Group, InteractionGroups, InteractionTestMode, PairFilterContext,
-    PhysicsHooks, PhysicsWorld, Pose, QueryFilter, QueryPipeline, Real, RigidBody,
-    RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SharedShape, SoftBodySet, SoftBodyTearEvent,
-    SolverFlags, Vector,
+    ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, CollisionPipeline,
+    ContactModificationContext, ContactPair, EventHandler, Group, InteractionGroups,
+    InteractionTestMode, PairFilterContext, PhysicsHooks, PhysicsPipeline, PhysicsWorld, Pose,
+    QueryFilter, QueryPipeline, Real, RigidBody, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
+    SharedShape, SoftBodySet, SoftBodyTearEvent, SolverFlags, Vector,
 };
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
@@ -50,6 +50,7 @@ pub(crate) struct Engine {
 const MAX_SPEED: Real = 400.0;
 
 /// What Rapier knows of a solid, to notice what the rules change.
+#[derive(Clone)]
 struct Member {
     body: RigidBodyHandle,
     /// The only one, or the first of a map.
@@ -73,6 +74,40 @@ struct Member {
     /// Whether it was fixed or asleep when the game was told, and the rules did not change it since.
     rests: bool,
     calm: Calm,
+}
+
+/// The copy goes on exactly as the original.
+impl Clone for Engine {
+    fn clone(&self) -> Self {
+        Self {
+            world: PhysicsWorld {
+                gravity: self.world.gravity,
+                integration_parameters: self.world.integration_parameters,
+                // Only the room to work in of a step: Rapier cannot copy them and fills them again.
+                physics_pipeline: PhysicsPipeline::default(),
+                collision_pipeline: CollisionPipeline::default(),
+                islands: self.world.islands.clone(),
+                broad_phase: self.world.broad_phase.clone(),
+                narrow_phase: self.world.narrow_phase.clone(),
+                bodies: self.world.bodies.clone(),
+                colliders: self.world.colliders.clone(),
+                impulse_joints: self.world.impulse_joints.clone(),
+                multibody_joints: self.world.multibody_joints.clone(),
+                soft_bodies: self.world.soft_bodies.clone(),
+                ccd_solver: self.world.ccd_solver.clone(),
+            },
+            gravity: self.gravity,
+            maps: Arc::clone(&self.maps),
+            members: self.members.clone(),
+            names: self.names.clone(),
+            tiles: self.tiles.clone(),
+            began_touching: self.began_touching.clone(),
+            cells: self.cells.clone(),
+            touched_before: self.touched_before.clone(),
+            has_moved: self.has_moved,
+            awake: self.awake.clone(),
+        }
+    }
 }
 
 impl Engine {
@@ -756,7 +791,7 @@ fn up_of(map: &Collider) -> Vector {
 }
 
 /// The tiles of every solid that has a map.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct AllTiles {
     /// By the number of the first collider of each one.
     maps: BTreeMap<u32, Tiles>,

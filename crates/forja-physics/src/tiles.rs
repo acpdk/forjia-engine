@@ -43,13 +43,14 @@ pub(crate) struct Block {
 }
 
 /// Some whole rows of a map.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Part {
     solid: Vec<Block>,
     platforms: Vec<Block>,
 }
 
 /// The tiles of one map with the size of one entity.
+#[derive(Clone)]
 pub(crate) struct Tiles {
     size: Vec3,
     tile: Vec3,

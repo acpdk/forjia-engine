@@ -30,7 +30,7 @@ pub use puppets::BonePlace;
 pub use ripples::Ripple;
 pub use save::SaveError;
 pub use simulation::{
-    Divergence, Game, Input, LEVEL_ENTERED, Replay, Simulation, Status, controls_of,
+    Divergence, Game, Input, LEVEL_ENTERED, MAX_PLAYERS, Replay, Simulation, Status, controls_of,
     first_difference, first_divergence,
 };
 pub use smoke::{MAX_SMOKE_HOLES, SmokeCloud, SmokeHole};
