@@ -844,7 +844,8 @@ impl Painter {
                 let mirrors = self.mirrors.get_or_init(|| Mirrors::new(&self.device, &self.views));
                 let view = (&views.picture, views.matrix);
                 let sources = (first, &depth, &surfaces);
-                mirrors.draw(&self.device, encoder, view, sources, (small, eye_size), light);
+                let small = (small, eye_size, frame.has_flat());
+                mirrors.draw(&self.device, encoder, view, sources, small, light);
                 self.end_stage(encoder, "mirrors");
             }
             if has_water {

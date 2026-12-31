@@ -485,9 +485,7 @@ impl Models {
         let sheets = sheets.into_iter().map(|it| it.1);
         let things = shapes.map(Copied::Shape).chain(models).chain(sheets);
         let lamps = u32::try_from(frame.lamps.len().min(128)).unwrap_or(0);
-        let has_flat =
-            !(frame.sprites.is_empty() && frame.puppets.is_empty() && frame.maps.is_empty());
-        self.small.prepare((device, queue), things, (mark, copies), (lamps, has_flat, is_alone))
+        self.small.prepare((device, queue), things, (mark, copies), (lamps, is_alone))
     }
 
     /// The cells of all the models, for `things.wgsl`.

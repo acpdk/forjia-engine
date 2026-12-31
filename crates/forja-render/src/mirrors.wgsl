@@ -25,6 +25,11 @@ const WIDEST_SHARE = 0.03;
 const BRIGHTEST = 8.0;
 // The cosine of what looks away from the camera. The copy does not know it exactly.
 const AWAY = -0.2;
+// What sends on a smaller share, or is rougher, sends no ray of its own.
+const LEAST_SENT = 0.06;
+const ROUGH_COPY = 0.35;
+// Metres where something may stop the sun.
+const SUN_REACH = 200.0;
 // What reflects more is looked for in the copy again.
 const MIRROR = 0.12;
 
@@ -85,13 +90,13 @@ fn is_mirror_at(seen: vec2f) -> bool {
     return max(share.r, max(share.g, share.b)) > MIRROR;
 }
 
-// What stops a ray before `far` in the picture itself, which also has what is flat and the copy does not
+// What stops a ray in the picture itself, which also has what is flat and the copy does not
 // know: its light and how far it is, or -1.
-fn flat_along(pixel: vec2f, start: vec3f, toward: vec3f, far: f32) -> vec4f {
+fn flat_along(pixel: vec2f, start: vec3f, toward: vec3f) -> vec4f {
     let nothing = vec4f(0, 0, 0, -1);
     let begins = view.view_projection * vec4f(start, 1);
     let goes = view.view_projection * vec4f(toward, 0);
-    var end = min(far, LENGTH);
+    var end = LENGTH;
     if goes.w < 0 { end = min(end, (begins.w - NEAR * 2) / -goes.w); }
     if end <= 0 { return nothing; }
     let ends = begins + goes * end;
@@ -151,29 +156,93 @@ fn through_fog_along(light: vec3f, start: vec3f, ray: vec3f) -> vec3f {
     return mix(fog, light, seen_through(start, ray));
 }
 
-// What a ray of the picture finds in the whole scene.
-fn light_along(pixel: vec2f, start: vec3f, toward: vec3f, away: f32, roughness: f32) -> vec4f {
-    let found = cross_world(start, toward, FAR, false);
-    if settings.has_flat > 0 {
-        let flat = flat_along(pixel, start, toward, found.far);
-        if flat.a >= 0 { return flat; }
+// The light that a ray of the picture finds in the whole scene, and how far. What is almost a mirror sends it on
+// once, and each place may need a ray toward the sun. The compiler of Direct3D copies every function where it is
+// called, and gives up when the search in the copy of the scene is there five times, so one loop sends them
+// all. Nor does it take `return` in it.
+fn light_along(first_start: vec3f, first_toward: vec3f, away: f32, first_roughness: f32) -> vec4f {
+    var start = first_start;
+    var toward = first_toward;
+    var roughness = first_roughness;
+    var share = vec3f(1);
+    var light = vec3f(0);
+    var far = FAR;
+    // Places found until now.
+    var places = 0;
+    // The light of the sun that waits for its ray, and whether another place is looked for.
+    var is_waiting = false;
+    var sunlight = vec3f(0);
+    var goes_on = true;
+    var shaded = vec3f(0);
+    // The picture already has the fog before the camera, and `sky.wgsl` says whether the sky has it.
+    var has_fog = true;
+    for (var step = 0; step < 4; step++) {
+        let found = cross_world(select(start, shaded, is_waiting), select(toward, view.sun.xyz, is_waiting),
+            select(FAR, SUN_REACH, is_waiting), is_waiting);
+        if is_waiting {
+            if found.thing < 0 { light += sunlight; }
+            is_waiting = false;
+            if goes_on { continue; }
+            break;
+        }
+        places++;
+        let is_first = places == 1;
+        if is_first { far = found.far; }
+        if found.thing < 0 {
+            light += share * sky_or_ambient(toward, 0);
+            if is_first { has_fog = view.air.x > 0; }
+            break;
+        }
+        var wide = found.far * (0.01 + roughness * roughness);
+        if is_first {
+            // How wide what a pixel reflects is there.
+            let angle = 2 / (zoom_of_picture() * f32(textureDimensions(depths).y));
+            wide = (away + far) * angle + far * roughness * roughness * 0.5;
+        }
+        let small = small_surface(found, start, toward, wide);
+        // The picture shows the other side of what looks away from the camera.
+        if is_first && dot(small.normal, normalize(view.eye.xyz - small.place * view.eye.w)) > AWAY {
+            let shown = shown_at(small.place);
+            if shown.a > 0 {
+                light = shown.rgb;
+                has_fog = false;
+                break;
+            }
+        }
+        light += share * matt_light(small, toward);
+        sunlight = share * sunlight_on(small, toward);
+        if any(sunlight > vec3f(0)) {
+            let reaches = small_sun(small.place, small.normal);
+            is_waiting = reaches < 0;
+            light += sunlight * max(reaches, 0);
+        }
+        shaded = small.place + small.normal * 0.01;
+        share *= small_share(small, toward);
+        let ray = reflect(toward, small.normal);
+        goes_on = !small.is_unlit && max(share.r, max(share.g, share.b)) >= LEAST_SENT;
+        if goes_on && (!is_first || small.roughness > ROUGH_COPY) {
+            // No more rays: without this, metal would be black.
+            light += share * mirrored_sky(small.place, ray, small.roughness);
+            goes_on = false;
+        }
+        start = shaded;
+        toward = ray;
+        roughness = small.roughness;
+        if !goes_on && !is_waiting { break; }
     }
-    if found.thing < 0 {
-        let sky = sky_or_ambient(toward, 0);
-        // As `sky.wgsl` has it.
-        if view.air.x > 0 { return vec4f(through_fog_along(sky, start, toward * FAR), FAR); }
-        return vec4f(sky, FAR);
-    }
-    // How wide what a pixel reflects is there.
-    let angle = 2 / (zoom_of_picture() * f32(textureDimensions(depths).y));
-    let wide = (away + found.far) * angle + found.far * roughness * roughness * 0.5;
-    let small = small_surface(found, start, toward, wide);
-    // The picture shows the other side of what looks away from the camera.
-    if dot(small.normal, normalize(view.eye.xyz - small.place * view.eye.w)) > AWAY {
-        let shown = shown_at(small.place);
-        if shown.a > 0 { return vec4f(shown.rgb, found.far); }
-    }
-    return vec4f(through_fog_along(small_light(small, toward), start, toward * found.far), found.far);
+    if has_fog { light = through_fog_along(light, first_start, first_toward * far); }
+    return vec4f(light, far);
+}
+
+// A place a little out of its surface, more where a pixel covers more.
+fn out_of(place: vec3f, normal: vec3f, away: f32) -> vec3f {
+    return place + normal * (0.003 + away * 0.002);
+}
+
+fn bounded(light: vec3f, roughness: f32) -> vec3f {
+    if roughness <= SHARP { return light; }
+    let most = max(light.r, max(light.g, light.b)) * view.mirrors.y;
+    return light * min(1, BRIGHTEST / max(most, 0.0001));
 }
 
 @fragment
@@ -186,11 +255,23 @@ fn trace(@builtin(position) pixel: vec4f) -> Traced {
     let away = metres_away(textureLoad(depths, at, 0));
     let eye = normalize(view.eye.xyz - place * view.eye.w);
     let toward = way_of(at, eye, surface);
-    let light = light_along(pixel.xy, place + normal * (0.003 + away * 0.002), toward, away, surface.w);
-    let most = max(light.r, max(light.g, light.b)) * view.mirrors.y;
-    let share = select(1.0, min(1, BRIGHTEST / max(most, 0.0001)), surface.w > SHARP);
+    let light = light_along(out_of(place, normal, away), toward, away, surface.w);
     let had = many_look(max(dot(normalize(toward + eye), normal), 0), surface.w);
-    return Traced(vec4f(light.rgb * share, light.a), vec4f(toward, min(had, 60000)));
+    return Traced(vec4f(bounded(light.rgb, surface.w), light.a), vec4f(toward, min(had, 60000)));
+}
+
+// The same light where nothing of the picture stops the ray before, and that of the picture where it does. Only
+// pictures with flat drawings need it. It is not in `trace` because the compiler of Direct3D gives up with both.
+@fragment
+fn with_flat(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    let at = vec2i(pixel.xy);
+    let found = textureLoad(from_rays, at, 0);
+    if found.a < 0 { return found; }
+    let surface = textureLoad(surfaces, at, 0);
+    let start = out_of(place_of(at), surface.xyz, metres_away(textureLoad(depths, at, 0)));
+    let flat = flat_along(pixel.xy, start, textureLoad(ways, at, 0).xyz);
+    if flat.a < 0 || flat.a >= found.a { return found; }
+    return vec4f(bounded(flat.rgb, surface.w), flat.a);
 }
 
 // What a rough surface reflects: it joins what its neighbours found, because they sent their rays to other

@@ -374,14 +374,14 @@ impl SmallWorld {
         things.into_iter().zip(&still.things).filter(|(_, it)| it.1).map(|it| it.0).collect()
     }
 
-    /// What `mirrors.wgsl` reads for a picture with `things`, those that bend from the nearest on. The picture
-    /// may have flat drawings, and one that is alone needs all of it now.
+    /// What `mirrors.wgsl` reads for a picture with `things`, those that bend from the nearest on. One that is
+    /// alone needs all of it now.
     pub(crate) fn prepare<'a>(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         things: impl Iterator<Item = Placed<'a>>,
         copies: Copies<'a>,
-        (lamps, has_flat, is_alone): (u32, bool, bool),
+        (lamps, is_alone): (u32, bool),
     ) -> wgpu::BindGroup {
         let loaded = self.load(device, queue);
         let things: Vec<_> = things.collect();
@@ -418,7 +418,7 @@ impl SmallWorld {
         let storage = wgpu::BufferUsages::STORAGE;
         let (tops, things) = (buffer(&tops, storage), buffer(&bytes, storage));
         let settings: Vec<u8> =
-            [lamps, count, u32::from(has_flat), 0].into_iter().flat_map(u32::to_le_bytes).collect();
+            [lamps, count, 0, 0].into_iter().flat_map(u32::to_le_bytes).collect();
         let settings = buffer(&settings, wgpu::BufferUsages::UNIFORM);
         let resources = [
             settings.as_entire_binding(),

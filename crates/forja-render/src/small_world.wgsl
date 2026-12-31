@@ -5,9 +5,7 @@ struct Settings {
     // Lamps of the picture and things of the copy.
     lamps: u32,
     things: u32,
-    // 1 when the picture has flat drawings, which are not in the copy.
-    has_flat: u32,
-    unused: u32,
+    unused: vec2u,
 }
 struct Node {
     low: vec3f,
@@ -324,34 +322,38 @@ fn small_surface(found: Found, start: vec3f, toward: vec3f, wide: f32) -> Small 
     return small;
 }
 
-// How much of the sun reaches a place of the copy: from the maps of the picture where they are, and with one
-// more ray where they are not.
+// How much of the sun reaches a place of the copy, from the maps of the picture, or -1 where they are not and
+// only one more ray says it.
 fn small_sun(place: vec3f, normal: vec3f) -> f32 {
     if view.sun_color.w == 0 { return 1.0; }
+    var reaches = -1.0;
     for (var index = 0u; index < u32(view.sun_color.w); index++) {
         let raised = place + normal * view.shadow_pixels[index] * 1.5;
         let seen = (view.shadow_maps[index] * vec4f(raised, 1)).xyz;
         if all(abs(seen.xy) < vec2f(1 - 2 * SHADOW_MARGIN / SHADOW_SIDE)) && seen.z > 0 && seen.z < 1 {
-            return sun_at(place, normal, 0);
+            reaches = sun_at(place, normal, 0);
+            break;
         }
     }
-    let found = cross_world(place + normal * 0.01, view.sun.xyz, 200.0, true);
-    return select(1.0, 0.0, found.thing >= 0);
+    return reaches;
 }
 
-// The light that a surface of the copy sends back to where `toward` comes from.
+// The light of the sun that a surface of the copy sends back to where `toward` comes from, without shadow.
+fn sunlight_on(small: Small, toward: vec3f) -> vec3f {
+    let facing = dot(small.normal, view.sun.xyz);
+    if small.is_unlit || facing <= 0 { return vec3f(0); }
+    let mirror = mix(vec3f(0.04), small.color, small.metallic);
+    let shine = highlight(small.normal, -toward, view.sun.xyz, max(small.roughness, 0.08), mirror);
+    return (small.color * (1 - small.metallic) + shine) * view.sun_color.rgb * facing;
+}
+
+// The rest of the light that it sends back, without what it reflects.
 fn matt_light(small: Small, toward: vec3f) -> vec3f {
     if small.is_unlit { return small.color; }
     // Seen from here, and not from the camera, which may be on the other side of a wall.
     looked_from = vec4f(-toward, 1);
     let matt = small.color * (1 - small.metallic);
-    let mirror = mix(vec3f(0.04), small.color, small.metallic);
     var light = small.glow + matt * light_around(small.place, small.normal);
-    let facing = dot(small.normal, view.sun.xyz);
-    if facing > 0 && any(view.sun_color.rgb > vec3f(0)) {
-        let shine = highlight(small.normal, -toward, view.sun.xyz, max(small.roughness, 0.08), mirror);
-        light += (matt + shine) * view.sun_color.rgb * facing * small_sun(small.place, small.normal);
-    }
     for (var index = 0u; index < settings.lamps; index++) {
         let away = lamps[index].place - small.place;
         if dot(away, away) >= lamps[index].reach * lamps[index].reach { continue; }
@@ -369,26 +371,4 @@ fn sky_or_ambient(toward: vec3f, width: f32) -> vec3f {
 fn small_share(small: Small, toward: vec3f) -> vec3f {
     let reflection = mix(vec3f(0.04), small.color, small.metallic);
     return reflected_share(dot(small.normal, -toward), small.roughness, reflection);
-}
-
-// The same with what it reflects, which one more ray looks for where it is almost a mirror.
-fn small_light(small: Small, toward: vec3f) -> vec3f {
-    let light = matt_light(small, toward);
-    if small.is_unlit { return light; }
-    let mirror = small_share(small, toward);
-    if max(mirror.r, max(mirror.g, mirror.b)) < 0.06 { return light; }
-    let ray = reflect(toward, small.normal);
-    if small.roughness > 0.35 {
-        return light + mirror * mirrored_sky(small.place, ray, small.roughness);
-    }
-    let start = small.place + small.normal * 0.01;
-    let found = cross_world(start, ray, FAR, false);
-    if found.thing < 0 { return light + mirror * sky_or_ambient(ray, 0); }
-    let next = small_surface(found, start, ray, found.far * (0.01 + small.roughness * small.roughness));
-    var last = matt_light(next, ray);
-    if !next.is_unlit && next.metallic > 0.2 {
-        // No more rays: without this, metal would be black.
-        last += small_share(next, ray) * mirrored_sky(next.place, reflect(ray, next.normal), next.roughness);
-    }
-    return light + mirror * last;
 }

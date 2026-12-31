@@ -12,6 +12,7 @@ use crate::view::{Stage, Views};
 /// Adds to a picture what its shiny surfaces reflect of it.
 pub(crate) struct Mirrors {
     trace: wgpu::RenderPipeline,
+    with_flat: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
     nothing: wgpu::TextureView,
     sampler: wgpu::Sampler,
@@ -109,6 +110,7 @@ impl Mirrors {
         };
         let light = || Some(LIGHT.into());
         let trace = pipeline("trace", &[light(), light()]);
+        let with_flat = pipeline("with_flat", &[light()]);
         let pipeline = pipeline("fragment", &[light()]);
         let nothing = create_step(device, LIGHT, (1, 1));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -117,18 +119,18 @@ impl Mirrors {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Self { trace, pipeline, nothing, sampler }
+        Self { trace, with_flat, pipeline, nothing, sampler }
     }
 
     /// Writes in `target` the picture `light` with its reflections. Its camera is in `view`, and
-    /// `matrix` goes from the scene to it.
+    /// `matrix` goes from the scene to it. It may have flat drawings, which are not in `small`.
     pub(crate) fn draw(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         (view, matrix): (&wgpu::BindGroup, Mat4),
         (light, depth, surfaces): (&wgpu::TextureView, &wgpu::TextureView, &Surfaces),
-        (small, size): (&wgpu::BindGroup, (u32, u32)),
+        (small, size, has_flat): (&wgpu::BindGroup, (u32, u32), bool),
         target: &wgpu::TextureView,
     ) {
         // In 64 bits, because far things are only told apart by the last digits.
@@ -138,12 +140,13 @@ impl Mirrors {
             contents: &to_bytes(&to_scene.to_cols_array()),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let traced = [0, 1].map(|_| create_step(device, LIGHT, size));
-        let nothing = [&self.nothing; 2];
-        let steps = [
-            (&self.trace, nothing, traced.iter().collect::<Vec<_>>()),
-            (&self.pipeline, [&traced[0], &traced[1]], vec![target]),
-        ];
+        let [found, ways] = [0, 1].map(|_| create_step(device, LIGHT, size));
+        let flat = has_flat.then(|| create_step(device, LIGHT, size));
+        let mut steps = vec![(&self.trace, [&self.nothing; 2], vec![&found, &ways])];
+        if let Some(flat) = &flat {
+            steps.push((&self.with_flat, [&found, &ways], vec![flat]));
+        }
+        steps.push((&self.pipeline, [flat.as_ref().unwrap_or(&found), &ways], vec![target]));
         for (pipeline, [screen, copy], targets) in steps {
             let entries = [
                 to_scene.as_entire_binding(),
