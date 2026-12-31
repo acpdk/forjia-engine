@@ -11,7 +11,10 @@ const MOST_HEIGHT = 0.15;
 const SLICES = 2;
 const STEPS = 5;
 // How dark corners get: 1 is what the numbers say.
-const STRENGTH = 1.3;
+const STRENGTH = 1.7;
+// How much counts what one step finds and the step before does not. A thin twig is found by one step, in
+// some pictures and not in others: if it counted whole, the ground beside it would flicker.
+const TRUST = 0.3;
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
@@ -127,6 +130,7 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
         // The highest thing to each side, as the cosine of its angle to the eye.
         let lowest = vec2f(cos(lean + PI / 2), cos(lean - PI / 2));
         var highest = lowest;
+        var before = lowest;
         for (var step = 0; step < STEPS; step++) {
             // More steps near the place.
             let part = (f32(step) + start + 0.1) / f32(STEPS);
@@ -138,8 +142,11 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
                 let raised = smoothstep(0.02, 0.12, dot(other, normal) / max(distance, 0.0001));
                 let near = saturate(2 - 2 * distance / REACH) * raised;
                 let cosine = dot(other, eye) / max(distance, 0.0001);
-                let found = max(highest, mix(lowest, vec2f(cosine), near));
-                highest = select(highest, found, vec2<bool>(end == 0, end == 1));
+                let found = mix(lowest, vec2f(cosine), near);
+                let both = max(highest, mix(min(found, before), found, TRUST));
+                let is_end = vec2<bool>(end == 0, end == 1);
+                highest = select(highest, both, is_end);
+                before = select(before, found, is_end);
             }
         }
         let limits = vec2f(acos(clamp(highest.x, -1, 1)), -acos(clamp(highest.y, -1, 1)));
@@ -168,4 +175,19 @@ fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
         hidden += vec2f(f32(other.g < 0), 1) * weight * tent.x * tent.y;
     }
     return vec4f(sum.r / sum.g, away, hidden.r / hidden.g, 0);
+}
+
+// Joins four places of `smooth_out`, two pixels away, so that the shade is the mean of 8 x 8 pixels.
+@fragment
+fn smooth_more(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let size = vec2i(textureDimensions(rough));
+    let middle = textureLoad(rough, vec2i(at.xy), 0);
+    var sum = vec2f(0);
+    for (var index = 0; index < 4; index++) {
+        let beside = vec2i(index % 2, index / 2) * 4 - 2;
+        let other = textureLoad(rough, clamp(vec2i(at.xy) + beside, vec2i(0), size - 1), 0).rg;
+        let weight = max(1 - abs(other.g - middle.g) / (middle.g * 0.05), 0.001);
+        sum += vec2f(other.r, 1) * weight;
+    }
+    return vec4f(sum.r / sum.g, middle.gba);
 }

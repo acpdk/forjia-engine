@@ -10,6 +10,7 @@ const ROUGH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 pub(crate) struct Contact {
     measure: wgpu::RenderPipeline,
     smooth: wgpu::RenderPipeline,
+    smooth_more: wgpu::RenderPipeline,
 }
 
 impl Contact {
@@ -56,13 +57,11 @@ impl Contact {
                 cache: None,
             })
         };
+        let plain = wgpu::TextureSampleType::Float { filterable: false };
         Self {
             measure: pipeline("measure", wgpu::TextureSampleType::Depth, ROUGH),
-            smooth: pipeline(
-                "smooth_out",
-                wgpu::TextureSampleType::Float { filterable: false },
-                SHADE,
-            ),
+            smooth: pipeline("smooth_out", plain, SHADE),
+            smooth_more: pipeline("smooth_more", plain, SHADE),
         }
     }
 
@@ -77,9 +76,12 @@ impl Contact {
     ) {
         let depths = depth.create_view(&Default::default());
         let rough = create(device, depth.size(), ROUGH);
-        for (pipeline, source, target) in
-            [(&self.measure, &depths, &rough), (&self.smooth, &rough, target)]
-        {
+        let smooth = create_shade(device, depth.size());
+        for (pipeline, source, target) in [
+            (&self.measure, &depths, &rough),
+            (&self.smooth, &rough, &smooth),
+            (&self.smooth_more, &smooth, target),
+        ] {
             let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("contact"),
                 layout: &pipeline.get_bind_group_layout(1),
