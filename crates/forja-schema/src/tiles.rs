@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -22,6 +23,10 @@ pub struct TileChanges {
     /// The tiles that are only partly there, by row and column.
     #[serde(default, skip_serializing_if = "is_whole", with = "dug_tiles")]
     dug: Arc<DugTiles>,
+    /// The first column and row, and how many of each, when the entity only has a part of the map,
+    /// such as a piece that fell. Every place is then counted from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<[u16; 4]>,
 }
 
 type DugTiles = BTreeMap<(u16, u16), Depths>;
@@ -52,12 +57,57 @@ mod dug_tiles {
 impl TileChanges {
     /// Whether every tile is the one of the scene.
     pub fn is_empty(&self) -> bool {
-        self.tiles.is_empty() && self.dug.is_empty()
+        self.tiles.is_empty() && self.dug.is_empty() && self.window.is_none()
     }
 
     /// Whether every tile of the map called `name` is the one of the scene.
     pub fn is_first(&self, name: &str) -> bool {
         self.map != name || self.is_empty()
+    }
+
+    /// The part of its map that the entity has, as [`TileChanges::window`] says.
+    pub(crate) fn of_window(name: &str, window: [u16; 4]) -> Self {
+        Self { map: name.to_string(), window: Some(window), ..Self::default() }
+    }
+
+    /// The first column and row, and how many of each, when the entity only has a part of the map.
+    pub fn window(&self) -> Option<[u16; 4]> {
+        self.window
+    }
+
+    /// The map as the entity has it, which may be only a part of it. All the rest of what this type
+    /// does is with this one.
+    pub fn seen<'a>(&self, map: &'a TileMap) -> Cow<'a, TileMap> {
+        let Some(window) = self.window else { return Cow::Borrowed(map) };
+        let [left, top, columns, rows] = window.map(usize::from);
+        let row = |it: &String| it.chars().skip(left).take(columns).collect();
+        let rows = map.rows.iter().skip(top).take(rows).map(row).collect();
+        Cow::Owned(TileMap { rows, ..map.clone() })
+    }
+
+    /// Counts the window from the first place of the map, when it was counted from another one.
+    pub fn move_window(&mut self, [first_column, first_row, ..]: [u16; 4]) {
+        if let Some([left, top, ..]) = &mut self.window {
+            *left = left.saturating_add(first_column);
+            *top = top.saturating_add(first_row);
+        }
+    }
+
+    /// Whether every tile is empty now.
+    pub fn has_no_ground(&self, name: &str, map: &TileMap) -> bool {
+        let (columns, rows) = map.size();
+        let mut places = (0..rows).flat_map(|row| (0..columns).map(move |it| (it, row)));
+        !places.any(|(column, row)| {
+            self.tile(name, map, column, row).is_some_and(|it| map.animation(it).is_some())
+        })
+    }
+
+    pub(crate) fn depths_of(&self, name: &str, place: (u16, u16)) -> Option<&Depths> {
+        self.dug.get(&place).filter(|_| self.map == name)
+    }
+
+    pub(crate) fn set_depths(&mut self, place: (u16, u16), depths: Depths) {
+        Arc::make_mut(&mut self.dug).insert(place, depths);
     }
 
     /// Those of the map called `name`, by rows from the top and then from left to right.

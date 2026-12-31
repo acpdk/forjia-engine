@@ -15,6 +15,8 @@ pub(crate) struct LoadedMap {
     first: Drawn,
     /// One for each entity with other tiles.
     changed: RefCell<Vec<Drawn>>,
+    /// The parts of the map that some entities have, such as the pieces that fell.
+    windows: RefCell<BTreeMap<[u16; 4], LoadedMap>>,
 }
 
 /// The tiles of an entity.
@@ -48,7 +50,15 @@ impl LoadedMap {
         map: &TileMap,
         sheet: &Sheet,
     ) -> Self {
-        let numbers: BTreeMap<String, u16> = sheet.animations.keys().cloned().zip(1..).collect();
+        let numbers = sheet.animations.keys().cloned().zip(1..).collect();
+        Self::of((device, queue), map, numbers)
+    }
+
+    fn of(
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        map: &TileMap,
+        numbers: BTreeMap<String, u16>,
+    ) -> Self {
         let (columns, rows) = map.size();
         let mut tiles = vec![0_u16; columns.saturating_mul(rows)];
         for (text, tiles) in map.rows.iter().zip(tiles.chunks_mut(columns.max(1))) {
@@ -80,6 +90,7 @@ impl LoadedMap {
             numbers,
             first,
             changed: RefCell::default(),
+            windows: RefCell::default(),
         };
         loaded.write(queue, &loaded.first, (0, 0), (columns, rows));
         loaded
@@ -87,6 +98,35 @@ impl LoadedMap {
 
     /// The tiles of the entities that show this map, called `name`, in the same order.
     pub(crate) fn follow(
+        &self,
+        card: (&wgpu::Device, &wgpu::Queue),
+        name: &str,
+        entities: &[&TileChanges],
+    ) -> Vec<Tiles> {
+        let mut by_window: BTreeMap<Option<[u16; 4]>, Vec<(usize, &TileChanges)>> = BTreeMap::new();
+        for (index, changes) in entities.iter().enumerate() {
+            by_window.entry(changes.window()).or_default().push((index, changes));
+        }
+        let mut windows = self.windows.borrow_mut();
+        windows.retain(|window, _| by_window.contains_key(&Some(*window)));
+        let mut found = Vec::new();
+        for (window, some) in by_window {
+            let (places, some): (Vec<usize>, Vec<&TileChanges>) = some.into_iter().unzip();
+            let tiles = match (window, some.first()) {
+                (Some(window), Some(first)) => windows
+                    .entry(window)
+                    .or_insert_with(|| Self::of(card, &first.seen(&self.map), self.numbers.clone()))
+                    .follow_same(card, name, &some),
+                _ => self.follow_same(card, name, &some),
+            };
+            found.extend(places.into_iter().zip(tiles));
+        }
+        found.sort_by_key(|it| it.0);
+        found.into_iter().map(|it| it.1).collect()
+    }
+
+    /// The same for entities that all have the same part of the map.
+    fn follow_same(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         name: &str,

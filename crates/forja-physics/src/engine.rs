@@ -549,6 +549,8 @@ impl Engine {
 
     fn add(&mut self, solid: &Solid) {
         let map = solid.map.and_then(|name| self.maps.get(name));
+        let map = map.map(|it| solid.tiles.seen(it)).as_deref().cloned();
+        let map = map.as_ref();
         solid.assert_collides(map);
         let settings = solid.settings;
         let body = match settings.motion {
@@ -789,6 +791,15 @@ fn tiles_collider(tiles: &Tiles, (part, kind): (usize, Kind), solid: &Solid) -> 
         (MAPS, ActiveHooks::MODIFY_SOLVER_CONTACTS)
     };
     let whole = collider(Shape::Box, solid.size);
+    if solid.settings.motion == Motion::Dynamic {
+        // A piece that fell is one more thing among the others.
+        return shape
+            .map_or(whole, ColliderBuilder::new)
+            .density(solid.settings.density)
+            .enabled(is_there)
+            .collision_groups(groups_of(solid.settings))
+            .active_hooks(hooks);
+    }
     // Nothing pushes a map. Adding up all its tiles takes 40 ms in the largest one, and Rapier does it
     // again when one changes.
     let mass = whole.shape.mass_properties(solid.settings.density);
@@ -892,12 +903,19 @@ impl PhysicsHooks for AllTiles {
     /// Forgets the contacts that [`Tiles::hides`] says are false, and those with a platform that does
     /// not hold.
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
-        let (one, two) = (self.of(context.collider1), self.of(context.collider2));
-        let is_first = one.is_some();
+        // A piece that fell may lie on its map: then both are made of tiles.
+        self.forget_false(context, true);
+        self.forget_false(context, false);
+    }
+}
+
+impl AllTiles {
+    /// The same for the first or the second of what touches, if it is made of tiles.
+    fn forget_false(&self, context: &mut ContactModificationContext, is_first: bool) {
         let (map, other) = (context.collider1, context.collider2);
         let (map, other) = if is_first { (map, other) } else { (other, map) };
+        let Some((tiles, part)) = self.of(map) else { return };
         let Some(place) = context.colliders.get(map).map(|map| *map.position()) else { return };
-        let Some((tiles, part)) = one.or(two) else { return };
         let visitor = if tiles.has_platforms() {
             Self::visitor((context.bodies, context.colliders), (other, map))
         } else {

@@ -606,13 +606,53 @@ fn the_front_of_a_dug_map_holds_things_too() {
     assert!(end(1.0) < 0.0, "through the hole: {}", end(1.0));
 }
 
+/// Cuts a post in the first tick, and what fell in two parts later.
+fn cut(world: &mut World<()>) {
+    fn cut(world: &mut World<()>, id: &str, from: [f32; 2], to: [f32; 2]) -> Vec<String> {
+        let hole = Dig::Line { from, to, radius: 0.1 };
+        world.dig(id, &hole);
+        world.drop_loose(id, &hole)
+    }
+    match world.tick() {
+        1 => assert_eq!(cut(world, "level", [-2.0, -0.5], [2.0, -0.5]), ["level.1.0"]),
+        400 => {
+            let pieces = cut(world, "level.1.0", [0.0, -2.0], [0.0, 3.0]);
+            assert_eq!(pieces, ["level.1.0.400.0", "level.1.0.400.1"]);
+            assert!(!world.bodies.contains_key("level.1.0"), "nothing is left of it");
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn what_nothing_holds_falls_rests_and_breaks_again() {
+    let post = rows(&["........", "...##...", "...##...", "...##...", "########"]);
+    for space in SPACES {
+        let level = level(space, post.clone(), fixed(), Vec::new());
+        let piece = after(&level, 390, cut, "level.1.0");
+        assert!(piece.tags.contains("loose") && piece.map.as_deref() == Some("m"), "{piece:?}");
+        // The cut took 0.1 of it and as much of the part of the post that stays.
+        let bottom = piece.position.y - piece.size.y / 2.0;
+        assert_eq!(piece.size.truncate(), Vec3::new(2.0, 2.0, 0.0).truncate(), "{piece:?}");
+        assert!((bottom + 0.7).abs() < 0.01, "{space:?} {bottom}");
+        assert!(piece.position.x.abs() < 0.02 && piece.velocity.length() < 0.02, "{piece:?}");
+        for (id, side) in [("level.1.0.400.0", -1.0), ("level.1.0.400.1", 1.0)] {
+            let half = after(&level, 500, cut, id);
+            assert!(half.position.x * side > 0.4, "{space:?} {half:?}");
+            assert!((half.position.y - piece.position.y).abs() < 0.1, "{space:?} {half:?}");
+        }
+    }
+}
+
 #[test]
 fn a_hole_that_cannot_be_dug_says_why() {
     const HOLE: Dig = Dig::Ball { middle: [0.0; 2], radius: 1.0 };
-    let cases: [(Rule, &str); 3] = [
+    let cases: [(Rule, &str); 5] = [
         (|world| drop(world.dig("moon", &HOLE)), "`moon`, which does not exist"),
         (|world| drop(world.dig("thing", &HOLE)), "`thing`, which has no `map`"),
         (|world| drop(world.fill("level", &HOLE, 'z')), "`z`, which the `legend` of `m`"),
+        (|world| drop(world.drop_loose("moon", &HOLE)), "`moon`, which does not exist"),
+        (|world| drop(world.drop_loose("thing", &HOLE)), "`thing`, which has no `map`"),
     ];
     for (rule, complaint) in cases {
         let level =

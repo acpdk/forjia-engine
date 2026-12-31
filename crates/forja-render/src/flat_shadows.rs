@@ -67,6 +67,9 @@ struct LoadedMap {
     first: MapEdges,
     /// Those of the entities whose tiles the rules changed.
     changed: RefCell<Vec<Changed>>,
+    /// The parts of the map that some entities have, such as the pieces that fell.
+    windows: RefCell<BTreeMap<[u16; 4], LoadedMap>>,
+    is_window: bool,
 }
 
 struct Changed {
@@ -130,8 +133,7 @@ impl FlatShadows {
         asked.truncate(MAX_LAMPS);
         let mut rows = vec![0.0; frame.lamps.len()];
         let mut places: Vec<Place> = Vec::new();
-        let changed = || self.maps.values().map(|it| it.changed.borrow_mut());
-        changed().for_each(|mut maps| maps.iter_mut().for_each(|it| it.is_used = false));
+        self.maps.values().for_each(LoadedMap::begin);
         for (index, lamp) in asked {
             if let Some(row) = rows.get_mut(index) {
                 *row = places.len() as f32 / DIRECTIONS as f32 + 1.0;
@@ -143,7 +145,7 @@ impl FlatShadows {
             places.extend(coarse);
             places.extend(soft.into_iter().flatten().flatten());
         }
-        changed().for_each(|mut maps| maps.retain(|it| it.is_used));
+        self.maps.values().for_each(LoadedMap::end);
         let bytes = to_bytes(places.as_flattened());
         let mut hasher = DefaultHasher::new();
         bytes.hash(&mut hasher);
@@ -241,8 +243,10 @@ pub(crate) fn create(device: &wgpu::Device, height: u32) -> wgpu::Texture {
 
 impl LoadedMap {
     fn new(map: &TileMap, outlines: &Outlines) -> Self {
-        let numbers: BTreeMap<String, usize> =
-            outlines.sheet.animations.keys().cloned().zip(1..).collect();
+        Self::of(map, outlines.sheet.animations.keys().cloned().zip(1..).collect())
+    }
+
+    fn of(map: &TileMap, numbers: BTreeMap<String, usize>) -> Self {
         let (columns, rows) = map.size();
         let mut tiles = vec![0; columns.saturating_mul(rows)];
         for (column, row, animation) in map.tiles() {
@@ -254,7 +258,22 @@ impl LoadedMap {
         let first =
             MapEdges { columns, rows, tiles, dug: BTreeMap::new(), found: RefCell::default() };
         let (sheet, map) = (map.sheet.clone(), map.clone());
-        Self { sheet, map, numbers, first, changed: RefCell::default() }
+        let changed = RefCell::default();
+        Self { sheet, map, numbers, first, changed, windows: RefCell::default(), is_window: false }
+    }
+
+    /// Before a picture, nobody has used anything.
+    fn begin(&self) {
+        self.changed.borrow_mut().iter_mut().for_each(|it| it.is_used = false);
+        self.windows.borrow().values().for_each(Self::begin);
+    }
+
+    /// Forgets what the picture did not use.
+    fn end(&self) {
+        self.changed.borrow_mut().retain(|it| it.is_used);
+        let mut windows = self.windows.borrow_mut();
+        windows.values().for_each(Self::end);
+        windows.retain(|_, it| !it.changed.borrow().is_empty());
     }
 
     /// Looks at the tiles of an entity with these changes. `name` is the one of the map.
@@ -266,6 +285,14 @@ impl LoadedMap {
     ) -> T {
         if changes.is_first(name) {
             return look(&self.first);
+        }
+        if let Some(window) = changes.window().filter(|_| !self.is_window) {
+            let mut windows = self.windows.borrow_mut();
+            let part = windows.entry(window).or_insert_with(|| Self {
+                is_window: true,
+                ..Self::of(&changes.seen(&self.map), self.numbers.clone())
+            });
+            return part.look_at(name, changes, look);
         }
         let mut changed = self.changed.borrow_mut();
         let is_same = |it: &&mut Changed| it.changes.differences(changes, name).is_empty();

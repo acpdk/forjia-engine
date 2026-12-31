@@ -564,3 +564,39 @@ fn many_dug_tiles_are_drawn_and_too_many_stay_whole() {
         assert_eq!(solid, whole, "{tiles}");
     }
 }
+
+#[test]
+fn a_piece_that_was_cut_off_is_drawn_as_when_it_was_in_the_map() {
+    let rim = Rim { color: [0.2, 0.4, 0.2], width: 0.1 };
+    for smooth in [false, true] {
+        let (art, map) = white(4, smooth, Some(rim.clone()));
+        let mut changes = TileChanges::default();
+        let corners = vec![[1.3, 0.2], [2.8, 0.9], [2.4, 2.9], [0.3, 2.2]];
+        let hole = Dig::Shape(corners.clone());
+        let around = corners.iter().zip(corners.iter().cycle().skip(1));
+        for (from, to) in around {
+            changes.dig(("m", &map), [1.0; 2], &Dig::Line { from: *from, to: *to, radius: 0.1 });
+        }
+        let mut renderer = Renderer::new().unwrap();
+        renderer.load(&art).unwrap();
+        let before = renderer.render(&filled(&changes), 256, 256).unwrap();
+        let pieces = changes.take_loose(("m", &map), [1.0; 2], &hole);
+        assert_eq!(pieces.len(), 1);
+        let mut frame = filled(&changes);
+        for piece in pieces {
+            let [left, top, columns, rows] = piece.window().unwrap().map(f32::from);
+            assert!(columns < 4.0 && rows < 4.0);
+            let mut placed = frame.maps[0].clone();
+            placed.changes = piece;
+            placed.item.position = [left + columns / 2.0 - 2.0, 2.0 - top - rows / 2.0, 0.0];
+            placed.item.size = [columns, rows, 4.0];
+            frame.maps.push(placed);
+        }
+        let alone = renderer.render(&filled(&changes), 256, 256).unwrap();
+        assert_eq!(pixel(&alone, 110, 100), BLUE, "it is not there any more");
+        let after = renderer.render(&frame, 256, 256).unwrap();
+        let bytes = after.rgba.iter().zip(&before.rgba);
+        let different = bytes.filter(|(one, two)| one.abs_diff(**two) > 2).count();
+        assert!(different < 40, "{different} with smooth {smooth}");
+    }
+}

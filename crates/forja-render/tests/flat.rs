@@ -45,20 +45,23 @@ fn steps() -> TileMap {
 }
 
 fn renderer(pixels: Option<Pixels>) -> Renderer {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art(pixels)).unwrap();
+    renderer
+}
+
+fn art(pixels: Option<Pixels>) -> Art {
     let sheets = [
         ("full", sheet(true, |_| true)),
         ("left", sheet(true, |x| x < 4)),
         ("plain", sheet(false, |_| true)),
     ];
-    let art = Art {
+    Art {
         sheets: sheets.map(|(name, it)| (name.to_string(), it)).into(),
         maps: [("steps".to_string(), steps())].into(),
         pixels,
         ..Art::default()
-    };
-    let mut renderer = Renderer::new().unwrap();
-    renderer.load(&art).unwrap();
-    renderer
+    }
 }
 
 fn item(position: [f32; 3], side: f32) -> Item {
@@ -313,4 +316,30 @@ fn a_drawing_with_thickness_and_volume_keeps_its_relief() {
     let image = renderer.render(&frame, SIDE, SIDE).unwrap();
     let [left, right] = [-1.0, 1.0].map(|x| green(&image, [x, 0.0]));
     assert!(left < right.saturating_sub(15), "{left} {right}");
+}
+
+#[test]
+fn a_piece_that_was_cut_off_stops_the_light_where_it_is() {
+    let mut frame = frame(Vec::new());
+    let map = TileMap { rows: ["...", ".#.", "...", "###"].map(str::to_string).into(), ..steps() };
+    let mut changes = TileChanges::default();
+    let hole = Dig::Ball { middle: [1.5, 1.0], radius: 0.2 };
+    changes.dig(("steps", &map), [1.0, 1.0], &hole);
+    let pieces = changes.take_loose(("steps", &map), [1.0, 1.0], &hole);
+    let mut art = art(None);
+    art.maps.insert("steps".to_string(), map);
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    // It fell on the right, one metre wide around x = 1.
+    frame.maps = vec![PlacedMap {
+        changes: pieces[0].clone(),
+        map: "steps".to_string(),
+        item: item([1.0, 0.0, 0.0], 1.0),
+        paint: Paint::default(),
+        blocks_light: true,
+    }];
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    let light = |at| green(&image, at);
+    assert_eq!([light([3.5, 0.0]), light([3.0, -0.5])], [0, 0], "behind it");
+    assert!(light([3.5, 2.5]) > 60 && light([0.0, 0.0]) > 60, "beside it and before it");
 }

@@ -16,6 +16,7 @@ mod input;
 mod lamp;
 mod lands;
 mod levels;
+mod loose;
 mod material;
 mod menu;
 mod movement;
@@ -60,6 +61,7 @@ pub use input::{
 pub use lamp::Lamp;
 pub use lands::{Copies, Heights, Land};
 pub use levels::MAX_LEVELS;
+pub use loose::MAX_LOOSE_TILES;
 pub use material::{Coat, ImageContent, Material, MaterialCorners, MaterialImage, MaterialNumber};
 pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};

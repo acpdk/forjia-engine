@@ -914,6 +914,10 @@ let stone = taken.get(&'#').copied().unwrap_or_default();
 world.fill("level", &Dig::Line { from: [4.0, 0.0], to: [9.0, 0.5], radius: 0.2 }, '#');
 ```
 
+- `world.drop_loose("level", &hole)`, right after `dig` with the same hole, makes an entity of each piece that it
+  left in the air, and returns their names. A piece falls, turns, collides and stops the light as it was, has the
+  tag `loose`, and may be dug and dropped again. Other ground holds a piece, and so do the left, the right and
+  the bottom of the map. One of more than 256 tiles stays, and what is as small as dust disappears.
 - `Dig::Ball` is an explosion, `Dig::Line` a tunnel or the cut of a beam, and `Dig::Shape` the inside of any
   closed line. All are in metres of a level seen from the front, also when the map moves or turns.
 - Each tile that is only partly there keeps how deep 16 x 16 points of it are. `World::is_solid_at` says whether
