@@ -48,8 +48,12 @@ fn radius_step(radius: f32) -> f32 {
     if power < radius { (radius / step).ceil() * step } else { radius }
 }
 
+/// Metres of a pixel of its map that are always enough for what matters. Very near it the usual maps are
+/// finer, but so fine that the edge of the real sun does not fit in what the shader reads.
+const FINE_ENOUGH: f32 = 0.004;
+
 /// The maps that cover what the camera sees of `items`, the finest first. When `matters` fits in a map
-/// finer than the second one, the first is of it, and the second begins where the first did.
+/// finer than the second one, or fine enough, the first is of it, and the second begins where the first did.
 pub(crate) fn maps_of(
     sun: &Sun,
     camera: &Camera,
@@ -80,7 +84,7 @@ pub(crate) fn maps_of(
     });
     if let ([first, second, ..], Some((middle, radius))) = (&mut maps, matters) {
         let subject = look_from(sun, middle, radius, (lowest, highest));
-        if subject.pixel < second.pixel {
+        if subject.pixel < second.pixel.max(FINE_ENOUGH) {
             *first = ShadowMap { soft: highest - lowest, ..subject };
             let end = ends.map_or(end_of(1, near, far), |[_, end, _]| end);
             let (middle, radius) = eye.ball_around(near, end);
@@ -308,6 +312,13 @@ mod tests {
         let large = maps(&[cube([0.0, 0.0, -100.0], 150.0)]);
         assert_eq!(large.map(|it| it.pixel), usual.map(|it| it.pixel));
         assert!(ball_of(&[cube([0.0, f32::NAN, 0.0], 1.0)]).is_none());
+        // Very near it the usual maps are finer, and its shadow stays as soft as it was.
+        let small = cube([0.0, 1.0, -0.3], 0.6);
+        let projection = Projection::Perspective { fov_degrees: 5.0 };
+        let camera = Camera { projection, ..camera };
+        let matters = ball_of(std::slice::from_ref(&small));
+        let near = maps_of(&Sun::default(), &camera, 1.5, &[small], matters).unwrap();
+        assert!(near[1].pixel < near[0].pixel && near[0].soft > 0.0);
     }
 
     #[test]
