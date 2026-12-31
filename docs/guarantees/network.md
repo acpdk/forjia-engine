@@ -4,6 +4,7 @@
 |---|---|
 | Everybody plays the same game to the last bit, whatever the network does, and over a good one it is the game of a single computer | `over_a_good_network_the_game_is_the_one_of_a_single_computer`, `over_a_bad_network_everybody_ends_in_the_same_game_and_it_costs_little` |
 | A bad connection is only felt by who has it, and they come back after a cut | `one_player_with_a_terrible_connection_does_not_slow_down_the_others`, `a_player_who_goes_silent_leaves_and_comes_back_without_starting_again` |
+| What was guessed wrong slides to its place and is not seen as a jump, but what the rules put far away is seen there at once | `over_a_bad_network_everybody_ends_in_the_same_game_and_it_costs_little`, `what_the_rules_put_far_away_is_seen_there_at_once` |
 | `network` tells how each player saw the game and what it cost, and refuses players that the game cannot have | `network_tells_how_each_player_saw_the_game` |
 | A press that arrives late counts, and once | `a_press_that_arrives_late_counts_once` |
 | Nobody changes what they did, plays in the future or does what no player can | `nobody_changes_what_they_did_nor_plays_in_the_future`, `what_no_player_can_do_is_found` |

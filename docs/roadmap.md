@@ -47,7 +47,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: commands to serve a game and to join it with an input log, for an agent.
 - Done: to join it with a window, with a camera for each player.
 - Done: to join it from a browser.
-- Entering a game that has begun, and corrections that are not seen as jumps.
+- Done: corrections that are not seen as jumps.
+- Entering a game that has begun.
 
 ## 0.3: an engine of ForjIA
 

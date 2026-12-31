@@ -427,6 +427,16 @@ impl<S: Serialize> World<S> {
         std::mem::swap(&mut self.texts, &mut view.texts);
     }
 
+    /// Exchanges where some things are for `places`.
+    pub(crate) fn swap_places(&mut self, places: &mut BTreeMap<String, (Vec3, Quat)>) {
+        for (id, (position, rotation)) in places {
+            if let Some(body) = self.bodies.get_mut(id) {
+                std::mem::swap(&mut body.position, position);
+                std::mem::swap(&mut body.rotation, rotation);
+            }
+        }
+    }
+
     /// Ticks played so far, those of the menus included: the count of the input logs, the events and
     /// the commands. The rules use [`tick`](Self::tick).
     pub fn ticks_played(&self) -> u64 {

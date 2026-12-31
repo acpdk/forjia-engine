@@ -70,8 +70,9 @@ stand still for some tenths of a second while the browser compiles it, and then 
 
 ## What it does not do well
 
-- A player far away who turns suddenly is seen to go on for as long as the news take, and then put in their place.
-  The rules help when nothing turns or stops at once.
+- A player far away who turns suddenly is seen to go on for as long as the news take, and then to slide to their
+  place, with half or less of it left after 0.07 seconds. What the rules put far away is seen there at once. The
+  rules help when nothing turns or stops at once.
 - Every computer has the whole game, so a cheat can see through walls. It cannot do what the rules do not allow.
 - What was guessed wrong is played again, as many ticks as the delay lasts: with 100 ms between both, about 13 ticks at
   120 per second, and all of them have to fit in the time of a picture. On one core of a server that takes 1 ms with
@@ -86,7 +87,8 @@ computer for each player over an invented network. It gives the same answer ever
 
 | Field | What it says of each player |
 |---|---|
-| `error_m`, `own_error_m` | How far things were seen from where they really were at that tick, and the same for the `--entity` of this player. Over 0.1 m at `p95` others seem to jump: make them turn and stop less suddenly |
+| `error_m`, `own_error_m` | How far things were seen from where they really were at that tick, and the same for the `--entity` of this player. Over 0.3 m at `p95` others are seen where they are not: make them turn and stop less suddenly |
+| `jump_m` | How much farther than it really did something seemed to go in one tick, which is what is seen as a jump |
 | `ahead_ms` | How far ahead of the last news the game is played. Nobody feels it in what they do |
 | `late_ticks` | Ticks that the server had to guess because nothing had arrived. About 1 of every 100 is normal |
 | `stopped_ticks` | Ticks in which the game stood still, without news for half a second |
