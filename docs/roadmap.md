@@ -20,6 +20,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: levels that lead to others.
 - Done: saved games, from any tick, as text.
 - Done: the delay from input to picture, measured and reported.
+- Done: a ground of heights, things in many places, water, smoke that fills rooms, a lens that focuses and eyes that get used to the colour of the light.
+- Done: three quality modes, which find the rate and the pixels by themselves.
 - What a person played, saved as an input log.
 - Done: 3D models with their textures, from GLB files.
 - Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief,
@@ -32,7 +34,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: contact shade, lamps with shadows, a sky that lights and is reflected, reflections and light that bounces in each room, fog, exposure, also one that follows the light, colour, glow, smooth edges, particles, and shapes and models with materials that the game writes.
 - Done: text on screen.
 - Done: equal results on Linux x86-64 and ARM64, Windows x86-64 and macOS ARM64.
-- The same picture on every system, within a small tolerance, by [the graphics rules](platforms.md).
+- The same picture on every system, within a small tolerance, by [the graphics rules](platforms.md). Done with
+  the software drivers and the simulated phones of CI; real graphics cards are missing (E2).
 
 ## Several players over a network
 
@@ -44,17 +47,19 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 
 ## 0.3: an engine of ForjIA
 
-- The twelve operations of ForjIA's engine contract, and `engine-forjia` in ForjIA. Done here: `games/starter`,
-  the project that ForjIA copies, and games that open without a command line.
+- Done: ForjIA makes games with it, from `games/starter`, the project that it copies. They open without a
+  command line.
 - Done: what a game promises, checked in every tick of a play.
+- Done: `run --physics`, which finds what goes wrong in the physics, `judge`, which finds the things with the
+  wrong light, and `rehearse`, which finds where the fine shadows go.
 - Done: a bot that plays step by step without a window, for ForjIA.
 - Done: animated models, with bones or by parts, that change from one animation to another little by little,
   and faces with expressions.
 - Models that break into pieces.
 - Done: characters that climb steps and slopes.
 - Done: cloth and hair that move with the wind and with who wears them.
-- More physics: joints, layers that ignore each other, and
-  collisions with the shape of a model.
+- More physics: joints, layers that ignore each other, and collisions with the shape of a model. The ones with
+  the shape of the ground are done.
 - Done: packages for Android and iOS, played in simulated phones.
 - The advanced graphics level of [platforms](platforms.md). Built, off and not measured: light that bounces around the camera in any scene.
 - Done: games in a browser with WebGPU.

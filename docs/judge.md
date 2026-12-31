@@ -2,7 +2,8 @@
 
 `judge` tells an agent where the picture of the engine is wrong, how much, and because
 of which light. It follows paths of light at random in the processor (`crates/forja-judge`), so it needs
-no graphics card, does not depend on the one there is, and shares no code with `forja-render`.
+no graphics card, does not depend on the one there is, and computes the light with no code of `forja-render`, which only
+gives it the scene and the picture to compare.
 
     cargo run --profile optimized -p minimal -- judge SCENE.json --inputs INPUTS.json --tick 300 \
         --reference SCENE.ref --out SCENE.png

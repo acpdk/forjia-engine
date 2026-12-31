@@ -161,6 +161,23 @@ class Repository(unittest.TestCase):
         texts = {"docs/debt.md": "a", "docs/debt/E2.md": "b", "docs/debts.md": "c", "debt.md": "d"}
         self.assertEqual(list(repository.register(texts, "debt")), ["docs/debt.md", "docs/debt/E2.md"])
 
+    def test_a_link_leads_to_a_file_or_a_heading(self):
+        def problems(text):
+            documents = {"docs/a.md": f"# A `b`, c!\n\n## Twice\n\n## Twice\n\n{text}\n", "b.md": "# B\n"}
+            return repository.link_problems(documents, [*documents, "games/x/y.rs"])
+
+        for link in ["#a-b-c", "#twice-1", "../b.md", "../b.md#b", "../games/x", "../games/x/y.rs#L3", "https://a.b/c#d"]:
+            self.assertEqual(problems(f"[x]({link})"), [], link)
+        for link in ["#a", "#twice-2", "b.md", "../b.md#c", "../games/z", "../../b.md"]:
+            self.assertEqual(len(problems(f"[x]({link})")), 1, link)
+        self.assertEqual(problems("`[x](gone.md)`\n\n```sh\n# A\n[x](gone.md)\n```"), [])
+        self.assertEqual(len(problems("[x](#d)\n\n```sh\n# d\n```")), 1)
+
+    def test_the_manual_names_every_crate(self):
+        paths = ["crates/a/Cargo.toml", "crates/a/src/lib.rs", "games/b/Cargo.toml"]
+        self.assertEqual(repository.crate_problems("| `crates/a` | x |", paths), [])
+        self.assertEqual(len(repository.crate_problems("| `crates/ab` | x |", paths)), 1)
+
 
 class Published(unittest.TestCase):
     SOURCE = """// The secret of the lava.

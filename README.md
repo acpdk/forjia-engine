@@ -2,12 +2,14 @@
 
 A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There is no editor: an
 agent writes a level as text and rules as code, plays the game without a window and reads the
-result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
+result as JSON. It is one of the engines of [ForjIA](https://github.com/acpdk/forjia), which uses it for a
+new game unless told otherwise.
 
-**State: early.** It draws boxes, balls, capsules, 3D models with textures and animations, pixel art
-and drawn characters with bones, moves things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
-ForjIA cannot use it yet. What comes next is in
-[docs/roadmap.md](docs/roadmap.md).
+**State: early.** It draws 3D models with textures and animations, grounds, water, cloth, hair, particles,
+smoke, pixel art and drawn characters with bones, with materials that each game writes. It moves things with
+physics in 2D or 3D and plays with sound, in a window, in a browser, on a phone or without a screen. Few real
+graphics cards and devices have been tried. What comes next is in
+[docs/roadmap.md](docs/roadmap.md), and what is not good enough yet in [docs/debt.md](docs/debt.md).
 
 ## Try it
 
@@ -26,25 +28,25 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input\|bindings\|sounds\|promises` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
+| `schema scene\|input\|bindings\|sounds\|promises` | JSON Schema of the format, the actions and axes of the game, its most players and its ticks per second |
 | `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--physics] [--entity ID]` | How the game ended, its events and state, whether it [kept its promises](#promises-of-a-game) in every tick and [what is wrong in its physics](#faults-of-the-physics) |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
-| `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
+| `capture SCENE --inputs FILE --tick N --out FILE.png [--bindings FILE] [--width W] [--height H]` | What the camera sees at a tick, with the [touch controls](#controls) of the bindings if they are given |
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
-| `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
+| `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png] [--width W] [--height H] [--paths N] [--bounces N]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
 | `motion SCENE --inputs FILE --tick N [--pictures N] [--aside M/S] [--ahead M/S] [--turn DEG/S] [--resolution SHARE] [--spread N] [--width W] [--height H] [--out FILE.png]` | [What flickers, jumps or leaves a trail](docs/motion.md) while the camera and the things move, on which entity, where and how much |
 | `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `network SCENE --inputs FILE [--players N] [--entity ID...] [--delay MS] [--jitter MS] [--loss PERCENT] [--seed N]` | How a game for several players is [seen by each one](docs/network.md) over an invented bad network, and what it costs |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
-`run`, `verify`, `capture`, `measure`, `listen`, `save` and `play` go on from a saved game with
+`run`, `verify`, `capture`, `measure`, `judge`, `motion`, `listen`, `save` and `play` go on from a saved game with
 `--from FILE.json`. Tick 0 of the inputs is then the next tick of the saved game, while `--tick` still counts
 from the start of the game.
 
@@ -162,6 +164,60 @@ bot   {"quit": true}
 - `audio` measures the mix that `listen` would save.
 - `--save-inputs` writes what the bot did as an input log. Played with `run`, it gives the same `hash`, so a
   game that a bot finished once becomes a test.
+
+## A scene
+
+A level is a JSON file. This one is whole, and [the example](games/minimal/scenes/arena.json) has more in it:
+
+```json
+{"format": 2, "seed": 7, "background": [0.02, 0.03, 0.06],
+ "camera": {"position": [0, 11, 9], "target": [0, 0, 0], "projection": {"kind": "perspective", "fov_degrees": 50}},
+ "entities": [
+   {"id": "player", "tags": ["alive"], "position": [0, 0.4, 0], "size": [0.8, 0.8, 0.8], "color": [0.1, 0.45, 1]}]}
+```
+
+- Places and sizes are in metres, y goes up, turns are in degrees and colours are linear from 0 to 1.
+- `fov_degrees` is the angle that the camera sees from top to bottom. For 2D and isometric games, the
+  `projection` `{"kind": "orthographic", "height": 10}` shows 10 metres and makes nothing smaller with distance.
+- An entity is a box unless something else in it says what it shows, such as a `model`, a `sprite` or a `cloth`.
+- `check` finds the mistakes, and `schema scene` explains every field. The sections below say how to use them.
+
+## Rules of a game
+
+The rules are a type with the trait `Game`, and `main` gives it to `forja_cli::run`. Start from
+[games/starter](games/starter/src/lib.rs); [games/minimal](games/minimal/src/lib.rs) is a whole small game.
+
+- `State` is what the rules remember between ticks, with `Clone`, `Serialize` and `Deserialize`. Everything that changes goes there or in `World`: what is
+  kept elsewhere is neither saved nor repeated, and `verify` finds it.
+- `Action` and `Axis` are what a player does, and `ACTIONS` and `AXES` name them for input logs and bindings.
+- `check_scene` says what the rules need and the scene lacks, `start` gives the first `State`, and `status`
+  whether the game goes on.
+- `step` runs in each tick, before the physics. `input.is_held(action)` is true or false, and
+  `input.axis(axis)` goes from -1 to 1, from 0 to 1 for a pedal, or in counts for a mouse.
+- `PLAYERS` is how many can play at once, 1 unless the game says otherwise and 64 at most.
+  `input.player(number)` has what each one does, from 0, and nothing for one who is not in the game. In the input
+  log a span has its `player`. `play` gives all the devices to player 0.
+  [docs/network.md](docs/network.md) says how one game is played from several places.
+- `after_physics` runs when everything has moved, in the same tick: report there what hit something.
+- `world.bodies` has the entities by their id, `world.ids_with_tag("coin")` finds some, and `world.camera` is
+  the camera. The rules change, add and remove them, and the next picture shows it.
+- `world.tick()` is the clock and `world.random_u32()` the only source of chance, which starts at the `seed`
+  of the scene. Use no other clock or chance, and nothing whose order changes, such as a `HashMap`: the same
+  scene and inputs must give the same game.
+- `world.emit("coin_collected", "coin_1")` reports an event, which `run` shows and [a sound](#sound) may
+  follow. `world.new_events()` are those of the last tick.
+- The other functions of `Game` are in [Levels](#levels), [Menus](#menus), [Sound](#sound) and
+  [Force feedback](#force-feedback).
+
+What a player does is an input log. Ticks count from 0, and `to` is the first one without it:
+
+```json
+{"format": 1, "ticks": 600, "spans": [
+  {"from": 0, "to": 240, "actions": ["right"]},
+  {"from": 240, "to": 480, "actions": ["up"], "axes": {"x": 0.5}}]}
+```
+
+- Limits: 1,000,000 ticks, fewer with many entities, and 1,000 spans.
 
 ## Models and textures
 
@@ -741,8 +797,10 @@ Flags, curtains, capes and fur are described with a few numbers, and need no mod
   corners `low` and `high` of the box around it, the speed of its `fastest` point, near 0 at rest, and
   how much its most pulled thread is `stretch`ed. Rules read the same with `world.soft_thing(id)`,
   change `body.cloth` and `body.hair`, and change `world.wind`.
+- `gusts` of `wind`, from 0 to 1, is how much it changes from one moment and place to another. Without them a
+  flag hardly moves.
 - Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
-- A cloth has one colour and goes through itself.
+- Without a material a cloth has one colour. It goes through itself.
 - Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
 
 ## The shape of the picture
@@ -969,7 +1027,8 @@ in pixel art or `smooth`, each one alone with a clear background.
 - `parts` go from the one behind to the one in front. A part with several bones, each one hanging from the one
   before, bends at their joints without getting thinner. `bend` says how softly: few pixels for an elbow and
   many for a tail. The two arms may be the same drawing, with a darker `color` for the one behind.
-- A pose only names what changes; each bone goes on by itself to the next pose that names it, and at the end
+- A pose moves bones with `turn` and `move`, makes them larger with `scale`, across and up, and changes a
+  `drawing`. It only names what changes; each bone goes on by itself to the next pose that names it, and at the end
   to the first one. `way` is `smooth`, `straight` for what turns evenly, or `hold` to change at once.
 - `animation` of the entity works as that of [models](#animations): `body.animation` plays, mixes and repeats
   in the same way. Without it the puppet is at rest.
@@ -988,7 +1047,8 @@ in pixel art or `smooth`, each one alone with a clear background.
 
 A game names what a player does: actions, such as `jump`, and axes, such as `steer`. `bindings.json`
 says which keys, mouse, gamepad, wheel, pedals or joystick do it; `schema bindings` explains the
-format and [the example](games/minimal/bindings.json) uses it. Gamepad buttons have the same names on
+format and [the example](games/minimal/bindings.json) uses it: an axis takes a `source`, with its `deadzone`,
+`scale` and `invert`, or `pedal` for one that rests at an end, or two keys, `negative` and `positive`. Gamepad buttons have the same names on
 every brand. The controls of wheels and joysticks have numbers that depend on the model:
 `devices --watch 10` shows them while somebody moves each one.
 
@@ -1116,6 +1176,8 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
   {"name": "go_on", "text": "Go on"}, {"name": "again", "text": "Start again"}]}}
 ```
 
+- `color` is the colour of the entries and `chosen_color` the one of the entry that would be chosen. With
+  `can_go_back` as false, the player has to choose.
 - `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
   that is bound to them works.
 - `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
@@ -1127,7 +1189,7 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
 - In the first tick after it, `world.menu_choice()` says the menu and the entry; without an entry, the
   player went back. The rules decide what follows, such as opening another menu or `world.enter`.
 - Input logs, events, `--tick` and saved games count the ticks of menus too: `world.ticks_played()`.
-- The answers have the open menu as `menu`, with its entries and the one that would be chosen. The events
+- The answers have the open menu as `menu`, with its entries and the one that would be chosen, and the rules read it with `world.open_menu_entry()`. The events
   `menu_opened`, `menu_moved`, `menu_chosen` and `menu_left` say what happened, and can have a sound.
 - To open one in a new level, do it in `Game::enter`: `world.enter` takes away the one opened in its tick.
   When the game ends in the tick that opens a menu, it is seen but nobody can answer it: end it after the
@@ -1150,7 +1212,7 @@ cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json -
 - It is JSON on one line. An agent may read it, or change it to try a situation without playing until
   there: `world.state` is the state of the game and `world.bodies` its entities.
   Some numbers take 64 bits, which JavaScript would change: edit it with something else, such as Python.
-- The state of a game has to be readable too: `#[derive(Deserialize, Serialize)]`. A saved game is read back
+- The state of a game has to be readable too: `#[derive(Clone, Deserialize, Serialize)]`. A saved game is read back
   before it is written, and refused when something would be lost.
 - With physics, what rests or slides may end a hair away from where it would have without stopping.
 - A change of the state in the rules makes older saved games unreadable, unless the new field has a
@@ -1259,6 +1321,12 @@ A box, a ball or a capsule with `breaks` breaks into pieces that fall, roll and 
 `schema sounds` explains the format and [the example](games/minimal/sounds.json) uses it. The rules
 do not change: `world.emit("coin_collected", &coin)` is enough. Report the event before removing its
 entity, and the sound comes from its side of the screen.
+
+```json
+"events": {"coin_collected": {"files": ["sounds/coin_1.flac", "sounds/coin_2.flac"], "volume_db": -3}}
+```
+
+The `files` of an event take turns, so that a frequent sound does not tire.
 
 A sound that lasts, such as an engine, is a loop. `Game::sound_loops` says after each tick which there
 are, as `Game::forces` does with the wheel:
@@ -1467,6 +1535,9 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 | `games/starter` | A project without a game, which ForjIA copies to start a new one |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |
+| `examples` | [Fabrics, hairstyles, a drawn look, smoke and water](examples/README.md) that a game copies and changes |
+| `scripts` | The checks of each CI level, the packages for each system and the tools that prepare files |
+| `docs` | Why the engine is as it is, what it promises, its limits and its plans |
 
 How the parts fit and why: [docs/architecture.md](docs/architecture.md). Systems and graphics rules:
 [docs/platforms.md](docs/platforms.md). What every change keeps, the security model and the checks:
