@@ -5,8 +5,8 @@ use std::sync::Arc;
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
-    Actor, Breaks, Camera, Cloth, Coat, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp,
-    Land, Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text,
+    Actor, Breaks, Camera, Cloth, Coat, Copies, Emitter, Entity, EntityPhysics, Fog, Hair, Label,
+    Lamp, Land, Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text,
     TileChanges, TileMap, Value, Water, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
@@ -76,6 +76,9 @@ pub struct World<S> {
     /// The grounds of the scene. Left out of the hash because nothing changes them.
     #[serde(skip)]
     pub(crate) lands: Arc<BTreeMap<String, Land>>,
+    /// Where the copies of the scene are, for the same reason.
+    #[serde(skip)]
+    pub(crate) copies: Arc<BTreeMap<String, Copies>>,
     /// Left out of the hash because no rule changes it.
     #[serde(skip)]
     pub(crate) puppets: Puppets,
@@ -151,6 +154,9 @@ pub struct Body {
     pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
+    /// Name of the places, from the scene, in which its model is drawn instead of here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<String>,
     /// Name of the ground to draw instead of the shape, from the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land: Option<String>,
@@ -257,6 +263,7 @@ impl<S: Serialize> World<S> {
             physics: None,
             maps: Arc::new(scene.maps.clone()),
             lands: Arc::new(scene.lands.clone()),
+            copies: Arc::new(scene.copies.clone()),
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
@@ -275,6 +282,11 @@ impl<S: Serialize> World<S> {
     /// may bring more.
     pub fn enter(&mut self, level: &str) {
         self.entering = Some(level.to_string());
+    }
+
+    /// Where the copies `name` of the scene are.
+    pub fn copies(&self, name: &str) -> Option<&Arc<Vec<[f32; 5]>>> {
+        self.copies.get(name)?.read.as_ref()
     }
 
     /// The level entered last with [`enter`](Self::enter); nothing in the scene where the game started.
@@ -304,6 +316,7 @@ impl<S: Serialize> World<S> {
             trails,
             maps,
             lands,
+            copies,
             ripples,
             looks: _,
             puppets,
@@ -320,7 +333,7 @@ impl<S: Serialize> World<S> {
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
         (self.menus, self.maps, self.puppets) = (menus, maps, puppets);
-        (self.ripples, self.lands) = (ripples, lands);
+        (self.ripples, self.lands, self.copies) = (ripples, lands, copies);
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -607,6 +620,7 @@ impl Default for Body {
             puppet: None,
             map: None,
             land: None,
+            copies: None,
             changed_tiles: TileChanges::default(),
             paint: Paint::default(),
             blocks_light: false,
@@ -661,6 +675,7 @@ impl From<&Entity> for Body {
             puppet: entity.puppet.clone(),
             map: entity.map.clone(),
             land: entity.land.clone(),
+            copies: entity.copies.clone(),
             changed_tiles: TileChanges::default(),
             paint: entity.paint,
             blocks_light: entity.blocks_light,
@@ -818,6 +833,7 @@ mod tests {
                 puppet: None,
                 map: None,
                 land: None,
+                copies: None,
                 paint: Paint::default(),
                 blocks_light: false,
                 emitter: None,

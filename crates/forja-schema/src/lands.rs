@@ -3,7 +3,7 @@ use std::sync::Arc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::scene::check_name;
+use crate::scene::{MAX_COORDINATE, check_name};
 use crate::{Diagnostic, Scene, Space};
 
 /// Ground made of heights, such as a valley or a mountain.
@@ -67,6 +67,109 @@ impl Heights {
         let column = column.min(self.columns.saturating_sub(1));
         let place = row.saturating_mul(self.columns).saturating_add(column);
         self.values.get(place).map_or(0.0, |it| f32::from(*it) / 65_535.0 - 0.5)
+    }
+}
+
+/// Many copies of a model that stand still, such as the trees of a forest.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Copies {
+    /// A JSON file with a list for each copy: `[x, y, z, turn, size]`. The first three are the middle
+    /// of its bottom, in metres from the entity that shows them; then the degrees that it is turned
+    /// around y, and its size, where 1 is that of the entity.
+    pub file: String,
+    /// What `file` has, once somebody read it.
+    #[serde(skip)]
+    pub read: Option<Arc<Vec<[f32; 5]>>>,
+}
+
+/// Most lists of copies of a scene.
+const MAX_LISTS: usize = 64;
+/// Most copies of a scene.
+const MAX_COPIES: usize = 200_000;
+/// Smallest and largest size of a copy.
+const COPY_SIZES: std::ops::RangeInclusive<f32> = 0.01..=100.0;
+
+impl Scene {
+    /// What is wrong in the lists of copies, once their files were read.
+    pub fn check_places(&self) -> Vec<Diagnostic> {
+        let mut found = Vec::new();
+        let mut total = 0_usize;
+        for (name, copies) in &self.copies {
+            let path = format!("copies.{name}.file");
+            let read = copies.read.iter().flat_map(|it| it.iter());
+            let is_wrong = |[x, y, z, turn, size]: &[f32; 5]| {
+                let is_near = [x, y, z].iter().all(|it| it.abs() <= MAX_COORDINATE);
+                !is_near || !turn.is_finite() || !COPY_SIZES.contains(size)
+            };
+            if let Some(index) = read.clone().position(is_wrong) {
+                found.push(Diagnostic::new(
+                    "bad_copy",
+                    &path,
+                    format!("the copy {index}, counting from 0, is too far or has a wrong size"),
+                    "Write `[x, y, z, turn, size]` in metres and degrees, with a size from 0.01 to 100.",
+                ));
+            }
+            let shown = self.entities.iter().filter(|it| it.copies.as_ref() == Some(name));
+            total = total.saturating_add(read.count().saturating_mul(shown.count()));
+        }
+        if total > MAX_COPIES {
+            found.push(Diagnostic::new(
+                "too_many_copies",
+                "copies",
+                format!("{total} copies, the limit is {MAX_COPIES}"),
+                "Use fewer, or join several plants in one model.",
+            ));
+        }
+        found
+    }
+
+    pub(crate) fn check_copies(&self, found: &mut Vec<Diagnostic>) {
+        if self.copies.len() > MAX_LISTS {
+            found.push(Diagnostic::new(
+                "too_many_lists",
+                "copies",
+                format!("{} lists of copies, the limit is {MAX_LISTS}", self.copies.len()),
+                "Join those of the same model.",
+            ));
+            return;
+        }
+        for name in self.copies.keys() {
+            check_name("copies", name, found);
+        }
+        for (index, entity) in self.entities.iter().enumerate() {
+            let Some(copies) = &entity.copies else { continue };
+            let path = format!("entities[{index}]");
+            if !self.copies.contains_key(copies) {
+                found.push(Diagnostic::new(
+                    "unknown_copies",
+                    format!("{path}.copies"),
+                    format!("`copies` has no `{copies}`"),
+                    "Add it to `copies` with its file, or use a name from there.",
+                ));
+            }
+            if entity.model.is_none() {
+                found.push(Diagnostic::new(
+                    "copies_without_model",
+                    format!("{path}.copies"),
+                    "only a `model` can be in many places",
+                    "Add `model`, or remove `copies`.",
+                ));
+            }
+            let alone = [
+                ("physics", entity.physics.is_some()),
+                ("breaks", entity.breaks.is_some()),
+                ("animation", entity.animation.is_some()),
+            ];
+            for (field, _) in alone.iter().filter(|(_, is_there)| *is_there) {
+                found.push(Diagnostic::new(
+                    "copies_that_do_more",
+                    format!("{path}.{field}"),
+                    format!("copies are only drawn, so `{field}` would do nothing"),
+                    "Use an entity of its own for each thing that does more than being seen.",
+                ));
+            }
+        }
     }
 }
 
@@ -147,6 +250,39 @@ mod tests {
             json!({"id": id, "position": [0, 0, 0], "size": [10, 2, 10], "color": [1, 1, 1]});
         entity.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         entity
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_copies() {
+        let text = scene(json!({
+            "models": {"tree": "tree.glb"},
+            "copies": {"forest": {"file": "forest.json"}},
+            "entities": [
+                entity("good", json!({"model": "tree", "copies": "forest"})),
+                entity("other", json!({"model": "tree", "copies": "wood"})),
+                entity("bare", json!({"copies": "forest"})),
+                entity("solid", json!({"model": "tree", "copies": "forest",
+                    "physics": {"motion": "fixed"}})),
+            ]
+        }));
+        let found = crate::parse_scene(&text.to_string()).unwrap_err();
+        for wrong in ["entities[1].copies", "entities[2].copies", "entities[3].physics"] {
+            assert!(found.iter().any(|it| it.path == wrong), "{wrong} is not in {found:?}");
+        }
+        assert!(!found.iter().any(|it| it.path.starts_with("entities[0]")), "{found:?}");
+
+        let mut good = text;
+        good["entities"].as_array_mut().unwrap().truncate(1);
+        let mut good = crate::parse_scene(&good.to_string()).unwrap();
+        let mut check = |copies: Vec<[f32; 5]>| {
+            good.copies.get_mut("forest").unwrap().read = Some(std::sync::Arc::new(copies));
+            good.check_places().iter().map(|it| it.code).collect::<Vec<_>>()
+        };
+        let one = [1.0, 2.0, 3.0, 90.0, 1.5];
+        assert!(check(vec![one; super::MAX_COPIES]).is_empty());
+        assert_eq!(check(vec![one; super::MAX_COPIES + 1]), ["too_many_copies"]);
+        assert_eq!(check(vec![one, [1.0, 2.0, 3.0, 90.0, 0.0]]), ["bad_copy"]);
+        assert_eq!(check(vec![[f32::NAN, 2.0, 3.0, 90.0, 1.0]]), ["bad_copy"]);
     }
 
     #[test]

@@ -88,6 +88,19 @@ impl Detail {
         found.or(self.counts.last()).map_or(0, |(_, triangles)| *triangles)
     }
 
+    /// The simplest patches whose mistakes are at most `mistake` metres of the model.
+    pub(crate) fn choose_all(&self, mistake: f32, seen: Shows) -> Vec<Range<u32>> {
+        let mut found: Vec<Range<u32>> = Vec::new();
+        let chosen = self.patches.choose(|step| seen.mistake(step) <= mistake);
+        for ((indices, _), _) in self.drawn.iter().zip(chosen).filter(|(_, is_chosen)| *is_chosen) {
+            match found.last_mut() {
+                Some(last) if last.end == indices.start => last.end = indices.end,
+                _ => found.push(indices.clone()),
+            }
+        }
+        found
+    }
+
     /// For each place, the simplest patches whose mistakes are at most `mistake` pixels, without those out of
     /// `sight`. Places that follow each other with the same patches are together.
     pub(crate) fn choose(

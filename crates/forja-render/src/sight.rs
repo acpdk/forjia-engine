@@ -76,6 +76,11 @@ impl Sight {
         !self.sides.iter().any(is_out)
     }
 
+    /// Whether far things look as large as near ones.
+    pub(crate) fn is_flat(&self) -> bool {
+        self.away.0 == Vec3::ZERO
+    }
+
     /// How far away a place is, as a direction and where the scene begins, and the pixels of one metre
     /// that is 1 away.
     pub(crate) fn scale(&self) -> (Vec4, f32) {
@@ -112,6 +117,13 @@ impl Places {
         self.bytes.extend(bytes);
         self.things.push((ball, hasher.finish()));
         self.works.push(1);
+    }
+
+    /// Adds things that are ready, with the bytes and the work of each one.
+    pub(crate) fn extend(&mut self, bytes: &[u8], things: &[(Ball, u64)], work: u32) {
+        self.bytes.extend(bytes);
+        self.things.extend(things);
+        self.works.resize(self.things.len(), work);
     }
 
     /// Says how much work the last one is.
@@ -171,9 +183,9 @@ impl Places {
 
     /// Adds to `hasher` everything in sight.
     pub(crate) fn mark(&self, sight: &Sight, hasher: &mut DefaultHasher) {
-        for (_, mark) in self.things.iter().filter(|(ball, _)| sight.sees(*ball)) {
-            mark.hash(hasher);
-        }
+        // Those of a group change their order when the camera moves.
+        let seen = self.things.iter().filter(|(ball, _)| sight.sees(*ball));
+        seen.fold(0_u64, |sum, (_, mark)| sum.wrapping_add(*mark)).hash(hasher);
         // Where what comes next begins.
         u64::MAX.hash(hasher);
     }

@@ -18,6 +18,8 @@ pub(crate) struct Clusters {
     pub(crate) bytes: Vec<u8>,
     /// Corners of the largest one.
     pub(crate) most_corners: u32,
+    /// The mistake of what takes the place of each one; without end when nothing does.
+    pub(crate) replaced: Vec<f32>,
 }
 
 impl Clusters {
@@ -44,9 +46,21 @@ impl Clusters {
             let mistakes =
                 [made.map_or(0.0, |it| it.mistake), replaced.map_or(NONE, |it| it.mistake)];
             self.bytes.extend(to_bytes(&[mistakes[0], mistakes[1], 0.0, 0.0]));
+            self.replaced.push(replaced.map_or(f32::INFINITY, |it| it.mistake));
             first = first.saturating_add(corners);
             self.most_corners = self.most_corners.max(corners);
         }
+    }
+
+    /// Puts first those that are drawn from farther.
+    pub(crate) fn sort(&mut self) {
+        let clusters = self.bytes.as_chunks::<BYTES>().0;
+        let mut all: Vec<_> = self.replaced.iter().copied().zip(clusters.iter().copied()).collect();
+        all.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+        (self.replaced, self.bytes) = {
+            let (replaced, bytes): (Vec<f32>, Vec<[u8; BYTES]>) = all.into_iter().unzip();
+            (replaced, bytes.into_flattened())
+        };
     }
 
     pub(crate) fn count(&self) -> u32 {
