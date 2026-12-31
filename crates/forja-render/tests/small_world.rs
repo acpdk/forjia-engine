@@ -157,6 +157,7 @@ fn a_sprite_that_the_picture_shows_is_reflected() {
         smooth: false,
         lit: false,
         thick: false,
+        volume: 0.0,
         cell: [2, 2],
         animations: [("still".to_string(), still)].into(),
     };

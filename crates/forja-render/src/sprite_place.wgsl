@@ -5,7 +5,8 @@ override HAS_TILES: bool = true;
 struct Sheet {
     cell: vec2u,
     columns: u32,
-    // 0 when it receives no light, 1 with `relief`, and 2 when all of it looks at every light.
+    // 0 when it receives no light, 1 with `relief`, 2 when all of it looks at every light, and 3
+    // with a relief worked out from the drawing.
     light: u32,
 }
 @group(1) @binding(0) var<uniform> sheet: Sheet;
@@ -98,6 +99,11 @@ fn light_on(in: Corner, bump: vec3f, is_front: bool, contact: f32) -> vec3f {
             + even_lamps_on(in.clip, in.world, front);
     }
     let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
+    if sheet.light == 3 {
+        return light_around(in.world, normal) * contact
+            + view.sun_color.rgb * sun_at(in.world, front, 1) * facing_beside(normal, front, view.sun.xyz)
+            + raised_lamps_on(in.clip, in.world, normal, front);
+    }
     return light_around(in.world, normal) * contact + sun_on(in.world, normal)
         + lamps_on(in.clip, in.world, normal);
 }

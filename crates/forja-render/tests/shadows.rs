@@ -185,6 +185,7 @@ fn a_sprite_casts_the_shadow_of_its_drawing() {
         relief: None,
         smooth: false,
         thick: false,
+        volume: 0.0,
         lit: false,
         cell: [2, 1],
         animations: [("still".to_string(), animation)].into(),

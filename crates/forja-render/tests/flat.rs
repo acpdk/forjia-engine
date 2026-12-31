@@ -23,6 +23,7 @@ fn sheet(lit: bool, is_opaque: impl Fn(usize) -> bool) -> SheetArt {
             relief: None,
             smooth: false,
             thick: false,
+            volume: 0.0,
             lit,
             cell: [8, 8],
             animations: [("still".to_string(), still)].into(),
@@ -230,4 +231,61 @@ fn no_line_of_light_goes_between_two_drawings_that_touch_in_the_eyes_of_the_lamp
             assert!(green(&image, at) <= 2, "{at:?}: {} with {softness}", green(&image, at));
         }
     }
+}
+
+#[test]
+fn a_drawing_with_volume_is_as_light_as_a_lit_one_and_more_where_it_turns_to_the_light() {
+    // Its columns look to the front, to the left and to the right.
+    let art = |volume| {
+        let lit = sheet(volume == 0.0, |_| true);
+        let looks = |x| match x {
+            0..4 => [128, 128, 255, 255],
+            4 | 5 => [38, 128, 218, 255],
+            _ => [218, 128, 218, 255],
+        };
+        let rgba = (0..64).flat_map(|it| looks(it % 8)).collect();
+        let relief = (volume > 0.0).then_some(Texture { width: 8, height: 8, rgba });
+        let sheet = SheetArt { sheet: Sheet { volume, ..lit.sheet }, relief, ..lit };
+        Art { sheets: [("full".to_string(), sheet)].into(), ..Art::default() }
+    };
+    let draw = |volume, frame: &Frame| {
+        let mut renderer = Renderer::new().unwrap();
+        renderer.load(&art(volume)).unwrap();
+        let image = renderer.render(frame, SIDE, SIDE).unwrap();
+        [-2.0, 1.0, 3.0].map(|x| green(&image, [x, -2.0]))
+    };
+    let mut frame = frame(Vec::new());
+    frame.lamps[0].lamp.color = [1.5; 3];
+    let from_the_lamp = |frame: &Frame| {
+        let (even, raised) = (draw(0.0, frame), draw(1.0, frame));
+        assert!(even[0].abs_diff(raised[0]) <= 2, "the front: {even:?} {raised:?}");
+        assert!(raised[1] > even[1] + 10 && raised[2] < even[2] / 2, "{even:?} {raised:?}");
+    };
+    from_the_lamp(&frame);
+    // Also at the depth of the drawing, where nothing that looks to the front would have light.
+    frame.lamps[0].item.position[2] = -1.0;
+    from_the_lamp(&frame);
+    frame.lamps.clear();
+    frame.sun = Sun { direction: [-1.0, 0.0, 0.5], color: [0.3; 3], ..frame.sun };
+    from_the_lamp(&frame);
+}
+
+#[test]
+fn a_drawing_with_thickness_and_volume_keeps_its_relief() {
+    // The left half looks to the left, away from the lamp, and the right one to the front.
+    let lit = sheet(false, |_| true);
+    let looks = |x| if x < 4 { [38, 128, 218, 255] } else { [128, 128, 255, 255] };
+    let rgba = (0..64).flat_map(|it| looks(it % 8)).collect();
+    let relief = Some(Texture { width: 8, height: 8, rgba });
+    let sheet = Sheet { volume: 1.0, thick: true, ..lit.sheet };
+    let sheets = [("full".to_string(), SheetArt { sheet, relief, ..lit })].into();
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&Art { sheets, ..Art::default() }).unwrap();
+    let mut frame = frame(Vec::new());
+    frame.sprites[0].item.size = [8.0, 8.0, 0.2];
+    frame.lamps[0].lamp.color = [1.0; 3];
+    frame.lamps[0].item.position = [0.0, 0.0, 1.0];
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    let [left, right] = [-1.0, 1.0].map(|x| green(&image, [x, 0.0]));
+    assert!(left < right.saturating_sub(15), "{left} {right}");
 }

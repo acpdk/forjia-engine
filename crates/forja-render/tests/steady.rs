@@ -46,6 +46,7 @@ fn renderer() -> Renderer {
         relief: None,
         smooth: false,
         thick: false,
+        volume: 0.0,
         lit: false,
         cell: [4, 4],
         animations,

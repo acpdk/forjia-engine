@@ -29,6 +29,8 @@ pub const MAX_MAPS: usize = 64;
 pub const MAX_MAP_SIDE: usize = 1_024;
 /// Longest time an animation stays in one cell, in ticks.
 const MAX_TICKS_PER_CELL: u32 = 1_000_000;
+/// Most volume of a sheet.
+pub const MAX_VOLUME: f32 = 4.0;
 /// The characters of a tile map that draw nothing.
 const EMPTY: [char; 2] = [' ', '.'];
 
@@ -51,7 +53,7 @@ pub struct Pixels {
 }
 
 /// A PNG image cut in cells of the same size, and the animations made with them.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
     /// The PNG file, relative to the scene and with `/`. Without `smooth`, a pixel less
@@ -62,6 +64,12 @@ pub struct Sheet {
     /// colours are the ones of `image`, unless it is `lit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relief: Option<String>,
+    /// How much volume the engine gives to a flat drawing without a `relief`, 1 for the natural one: it
+    /// works out the relief from the outline, the colours and the lines of each cell. The sheet then
+    /// receives light as with `lit`, a lamp may have the same z, and what looks at a lamp is brighter.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = MAX_VOLUME))]
+    pub volume: f32,
     /// Whether it receives light without a `relief`: the sun and the lamps light every pixel as if it
     /// looked at them, so a lamp may have the same z. In the dark it is black.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -139,6 +147,11 @@ pub struct TileMap {
     pub platforms: String,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
+fn is_zero(number: &f32) -> bool {
+    *number == 0.0
+}
+
 fn one() -> u32 {
     1
 }
@@ -205,6 +218,21 @@ impl Sheet {
                 format!("{path}.cell"),
                 format!("each side must be between 1 and {MAX_CELL_SIDE} pixels"),
                 "Use the size of one drawing of the sheet, such as [16, 16].",
+            ));
+        }
+        if !(0.0..=MAX_VOLUME).contains(&self.volume) {
+            found.push(Diagnostic::new(
+                "bad_volume",
+                format!("{path}.volume"),
+                format!("{} is outside 0 to {MAX_VOLUME}", self.volume),
+                "Use 1 for the natural volume, or leave it out for a flat drawing.",
+            ));
+        } else if self.volume > 0.0 && self.relief.is_some() {
+            found.push(Diagnostic::new(
+                "two_reliefs",
+                format!("{path}.volume"),
+                "the sheet already has a `relief`",
+                "Keep only one of them: `volume` makes the relief from the drawing.",
             ));
         }
         if self.animations.len() > MAX_ANIMATIONS {

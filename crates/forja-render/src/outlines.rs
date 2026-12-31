@@ -299,6 +299,7 @@ mod tests {
             relief: None,
             smooth: false,
             thick: false,
+            volume: 0.0,
             lit: false,
             cell: [3, 1],
             animations: BTreeMap::new(),

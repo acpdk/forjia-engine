@@ -33,6 +33,7 @@ fn sheet(relief: Option<[u8; 3]>) -> SheetArt {
             relief: None,
             smooth: false,
             thick: false,
+            volume: 0.0,
             lit: false,
             cell: [2, 2],
             animations: animations.map(|(name, it)| (name.to_string(), it)).into(),

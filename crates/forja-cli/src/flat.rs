@@ -29,8 +29,8 @@ pub(crate) fn lost_shadows(scene: &Scene) -> Option<String> {
             let is_seen = scene.entities.iter().any(|it| receives_light(scene, it));
             (!is_seen).then(|| {
                 format!(
-                    "`{}`: its shadows are not seen, because no sheet receives light; `\"lit\": true` \
-                     or a `relief` in the sheets of the background and the walls solves it",
+                    "`{}`: its shadows are not seen, because no sheet receives light; `\"lit\": true`, \
+                     a `volume` or a `relief` in the sheets of the background and the walls solves it",
                     lamp.id
                 )
             })
@@ -51,7 +51,7 @@ fn receives_light(scene: &Scene, entity: &Entity) -> bool {
             return entity.model.is_some() || !is_hidden;
         }
     };
-    scene.sheets.get(sheet).is_some_and(|it| it.lit || it.relief.is_some())
+    scene.sheets.get(sheet).is_some_and(|it| it.lit || it.volume > 0.0 || it.relief.is_some())
 }
 
 #[cfg(test)]
@@ -89,6 +89,11 @@ mod tests {
         assert!(no_lamp.unwrap().contains("`wall`: it has `blocks_light`, but no lamp"));
         let not_lit = warning(|it| it["sheets"]["rock"]["lit"] = json!(false));
         assert!(not_lit.unwrap().contains("no sheet receives light"));
+        let swollen = warning(|it| {
+            it["sheets"]["rock"]["lit"] = json!(false);
+            it["sheets"]["rock"]["volume"] = json!(1);
+        });
+        assert_eq!(swollen, None);
         let bounces = warning(|it| it["look"] = json!({"bounced_light": true}));
         assert!(bounces.unwrap().contains("`bounced_light` in the `look` takes away"));
         let on_a_shape = warning(|it| {

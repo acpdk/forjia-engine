@@ -257,6 +257,7 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
         relief: None,
         smooth: false,
         thick: false,
+        volume: 0.0,
         lit: false,
         cell: [2, 2],
         animations,

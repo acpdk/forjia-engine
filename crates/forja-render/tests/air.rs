@@ -139,6 +139,7 @@ fn fog_covers_models_and_sprites_too() {
         relief: None,
         smooth: false,
         thick: false,
+        volume: 0.0,
         lit: false,
         cell: [1, 1],
         animations: [("still".to_string(), animation)].into(),

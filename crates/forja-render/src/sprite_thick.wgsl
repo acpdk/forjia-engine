@@ -56,7 +56,7 @@ fn seen(in: Corner) -> Seen {
     if sheet.light == 0 { return Seen(vec4f(through_fog(base, in.world), 1), vec4f(0)); }
     own_blocker = in.blocks;
     var normal = in.front;
-    if sheet.light == 1 && !on_side {
+    if sheet.light != 2 && !on_side {
         normal = normalize(in.across * drawn.bump.x + in.up * drawn.bump.y + in.front * drawn.bump.z);
     }
     let light = light_around(in.world, normal) * contact_at(in.clip) + sun_on(in.world, normal)
