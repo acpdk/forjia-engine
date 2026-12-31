@@ -630,6 +630,36 @@ them through their doors, hides players and lets a shot through. An entity gives
 - All the smoke of a scene fills 4,000 cubic metres at most.
 - How long it takes on a graphics card has not been measured yet; `measure` tells the time without it.
 
+## Ground
+
+`land` shows ground made of heights, such as a valley or a mountain, in the box of an entity:
+
+```json
+"lands": {"valley": {"heights": "valley.png", "colors": "valley-colors.png"}},
+"entities": [{"id": "ground", "position": [0, 0, 0], "size": [1000, 130, 1000], "color": [1, 1, 1],
+  "land": "valley", "material": {"name": "grass"}}]
+```
+
+`heights` is a grey PNG of 2 to 4,097 pixels a side, best of 16 bits: black is the bottom of the box and
+white its top, the first row is at -z and the first column at -x. `colors` is stretched over all of it.
+Its squares are small near the camera and large far away, so its size costs nearly nothing. A `material`
+of the game starts from those colours, and `at.normal.y` says how flat the ground is there. The ground
+cannot be turned. With `"physics": {"motion": "fixed"}` people walk on it and things rest on it, in 3D only.
+
+## Models in many places
+
+`copies` draws one model in thousands of places, such as the trees of a forest, and counts as one entity:
+
+```json
+"copies": {"forest": {"file": "forest.json"}},
+"entities": [{"id": "trees", "position": [0, 0, 0], "size": [6, 9, 6], "color": [1, 1, 1],
+  "model": "pine", "copies": "forest"}]
+```
+
+The file is a JSON list with `[x, y, z, turn, size]` for each copy: the middle of its bottom, in metres
+from the entity, the degrees that it is turned around y, and its size, where 1 is that of the entity.
+A scene shows 200,000 copies at most. They are only drawn: what a player touches needs its own entity.
+
 ## Water
 
 `water` fills the box of an entity up to its top: a puddle, a river, a lake or the sea. Its `color` is

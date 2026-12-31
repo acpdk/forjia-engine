@@ -414,6 +414,7 @@ name = "forja-assets"
 version = "0.1.0"
 dependencies = [
  "forja-files",
+ "forja-schema",
  "forja-work",
  "glam 0.34.3",
  "gltf",

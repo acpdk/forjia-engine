@@ -155,6 +155,7 @@ fn depths(renderer: &Renderer, frame: &Frame, half: f32) -> Result<Vec<f32>, Ren
     bare.sun.color = [0.0; 3];
     bare.items.clone_from(&frame.items);
     bare.models.clone_from(&frame.models);
+    bare.groups.clone_from(&frame.groups);
     bare.coats.clone_from(&frame.coats);
     bare.pieces.clone_from(&frame.pieces);
     bare.cloths.clone_from(&frame.cloths);

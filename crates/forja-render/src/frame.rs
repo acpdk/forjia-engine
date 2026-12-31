@@ -36,6 +36,8 @@ pub struct Frame {
     pub fills: Vec<PlacedCoat>,
     /// Everything to draw as a model.
     pub models: Vec<PlacedModel>,
+    /// Models that are in many places at once.
+    pub groups: Vec<PlacedGroup>,
     /// Everything to draw as a piece of something that broke.
     pub pieces: Vec<PlacedPiece>,
     /// Everything to draw as a sprite.
@@ -301,6 +303,16 @@ pub struct PlacedModel {
     pub item: Item,
 }
 
+/// Many copies of a model that do not move by themselves.
+#[derive(Clone, Debug)]
+pub struct PlacedGroup {
+    /// The model, where the whole group is and as large as a copy whose size is 1.
+    pub model: PlacedModel,
+    /// Of each copy, from the middle of the group: `x`, `y` and `z` of the middle of its bottom,
+    /// degrees that it is turned around y and its size.
+    pub copies: std::sync::Arc<Vec<[f32; 5]>>,
+}
+
 /// A piece of something that broke.
 #[derive(Clone, Copy, Debug)]
 pub struct PlacedPiece {
@@ -355,6 +367,7 @@ impl Frame {
             coats: Vec::new(),
             fills: Vec::new(),
             models: Vec::new(),
+            groups: Vec::new(),
             pieces: Vec::new(),
             sprites: Vec::new(),
             puppets: Vec::new(),

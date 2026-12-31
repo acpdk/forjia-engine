@@ -15,11 +15,13 @@ use crate::coat_images::CoatImages;
 use crate::cull::{Choices, Cull, Cut, Seen};
 use crate::detail::{Detail, Placed, Shows, UNSEEN};
 use crate::frame::to_bytes;
+use crate::groups::Groups;
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
+use crate::land::{self, Land, Lands, Nodes};
 use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
-use crate::sight::{Ball, Places, Sight, mark_of};
+use crate::sight::{Ball, Eye, Places, Sight, mark_of};
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{
@@ -33,7 +35,7 @@ pub(crate) const MAX_PICTURE_PARTS: u64 = 100_000;
 /// Most bones of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_BONES: u64 = 1_000_000;
 const BYTES_PER_VERTEX: u64 = 40;
-const BYTES_PER_PLACE: u64 = 68;
+pub(crate) const BYTES_PER_PLACE: u64 = 68;
 const BYTES_PER_HOLD: u64 = 16;
 const BYTES_PER_BONE: usize = 48;
 /// Numbers that a shift takes in `place.wgsl`.
@@ -66,6 +68,10 @@ pub(crate) struct Models {
     pipelines: OnceCell<BTreeMap<(Stage, Look), LatePipeline>>,
     loaded: BTreeMap<String, Loaded>,
     shards: Shards<Loaded>,
+    pub(crate) groups: Groups,
+    lands: OnceCell<Lands>,
+    /// From where the next picture is seen.
+    pub(crate) eye: Cell<Eye>,
     /// How the shapes that break look.
     plain: OnceCell<wgpu::BindGroup>,
     /// What light needs to know of the models from afar, and the same in the graphics card.
@@ -80,6 +86,8 @@ struct LoadedCoat {
     has_holes: bool,
     images: CoatImages,
     corners: Option<MaterialCorners>,
+    /// To draw the ground, when some of it has the material.
+    on_lands: Option<land::Pipelines>,
     /// For when the graphics card chooses what to draw: its shader and, once it is used, the rest.
     shader_of_chosen: String,
     of_chosen: OnceCell<cull::Pipelines>,
@@ -90,6 +98,11 @@ struct Group<'a> {
     loaded: &'a Loaded,
     /// Where they are in the buffer.
     places: Range<u32>,
+    /// Largest mistake that is not seen in any of them, in metres of the model, if it is known, and
+    /// how many times larger than the model they are at most.
+    unseen: Option<(f32, f32)>,
+    /// What is seen of the ground, for each place.
+    nodes: Vec<Nodes>,
     coat: Option<PreparedCoat<'a>>,
 }
 
@@ -121,6 +134,7 @@ pub(crate) struct Loaded {
     rig: Option<Rig>,
     /// Nothing when light goes through it.
     field: Option<FieldPlace>,
+    land: Option<Land>,
 }
 
 /// The triangles of one material.
@@ -208,6 +222,9 @@ impl Models {
             pipelines: OnceCell::new(),
             loaded: BTreeMap::new(),
             shards: Shards::default(),
+            groups: Groups::default(),
+            lands: OnceCell::new(),
+            eye: Cell::default(),
             plain: OnceCell::new(),
             fields: Fields::default(),
             field_buffer: OnceCell::new(),
@@ -253,6 +270,11 @@ impl Models {
                     let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
                     looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
                 });
+            let mut models = art.coated_models.iter().filter(|(_, it)| it == name);
+            let is_on_land = models.any(|(model, _)| art.lands.contains_key(model));
+            // Also for a ground that takes the material later.
+            let on_lands =
+                self.lands.get().map(|it| it.pipelines_with(device, material, is_on_land));
             let (numbers, has_holes) = (material.numbers.clone(), material.has_holes());
             let (images, corners) = (images.get(name)?.clone(), material.corners);
             let (shader_of_chosen, of_chosen) = (material.shader_of_chosen(), OnceCell::new());
@@ -262,6 +284,7 @@ impl Models {
                 has_holes,
                 images,
                 corners,
+                on_lands,
                 shader_of_chosen,
                 of_chosen,
             };
@@ -287,6 +310,7 @@ impl Models {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        views: &Views,
         art: &Art,
         images: &BTreeMap<String, CoatImages>,
     ) -> Result<(), RenderError> {
@@ -296,8 +320,15 @@ impl Models {
         let mut shared = SharedViews::new();
         let mut fields = Fields::default();
         let mut shapes = art.shapes();
-        let mut load = |model: &Model, (patches, field): (Vec<Patches>, Option<Field>)| {
-            let materials = self.materials.upload(device, queue, model, &mut shared);
+        let mut load = |(name, model): (&String, &Model),
+                        (patches, field): (Vec<Patches>, Option<Field>)| {
+            let mut materials = self.materials.upload(device, queue, model, &mut shared);
+            let land = art.lands.get(name).and_then(|heights| {
+                let new = || Lands::new(device, views, self.materials.layout());
+                let [low, high] = model.bounds;
+                let lands = self.lands.get_or_init(new);
+                Some(lands.load(device, heights, high - low, materials.pop()?))
+            });
             let parts = model.meshes.iter().zip(patches).zip(materials);
             let bones = model.rig.as_ref().map(Rig::bones);
             let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
@@ -317,12 +348,13 @@ impl Models {
                 parts,
                 rig: model.rig.clone(),
                 field: field.and_then(|it| fields.add(&it)),
+                land,
             })
         };
         let loaded = art
             .models
             .iter()
-            .map(|(name, model)| Ok((name.clone(), load(model, shapes.take(name))?)));
+            .map(|(name, model)| Ok((name.clone(), load((name, model), shapes.take(name))?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
         self.load_coats(device, art, images);
         self.fields = fields;
@@ -356,6 +388,7 @@ impl Models {
                 parts: vec![part],
                 rig: None,
                 field: None,
+                land: None,
             }
         })
     }
@@ -406,6 +439,12 @@ impl Models {
         if is_too_much {
             return Err(RenderError::TooMuch);
         }
+        let (away, pixels) = sight.scale();
+        self.eye.set(Eye {
+            position: frame.camera.position.into(),
+            pixels,
+            has_perspective: away.truncate() != Vec3::ZERO,
+        });
         self.mistake.set(self.mistake_within(MAX_PICTURE_TRIANGLES, frame, sight)?);
         Ok(())
     }
@@ -428,16 +467,20 @@ impl Models {
         missing.map(|it| it.item)
     }
 
-    /// The box around each model. One that moves may leave its own, but hardly the ball with the
+    /// The box around each model and each square of a group. One that moves may leave its own, but hardly the ball with the
     /// diagonal of its shape at rest as radius, so its box is as large as that ball.
     pub(crate) fn boxes<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = Item> + 'a {
-        frame.models.iter().map(|placed| {
+        let groups = frame.groups.iter().filter_map(|group| {
+            Some(self.groups.of(group, self.loaded(&group.model)?).boxes().collect::<Vec<_>>())
+        });
+        let models = frame.models.iter().map(|placed| {
             let loaded = self.loaded.get(&placed.model).filter(|it| it.moves(placed));
             let Some(loaded) = loaded else { return placed.item };
             let [low, high] = loaded.bounds;
             let side = 2.0 * low.distance(high) * loaded.scale_in(placed.item.size);
             Item { size: [side; 3], ..placed.item }
-        })
+        });
+        models.chain(groups.flatten())
     }
 
     pub(crate) fn prepare<'a>(
@@ -522,7 +565,36 @@ impl Models {
             }
             let coat =
                 loaded_coat.map(|it| (it, coats::create_coats(device, (first, ago), &numbers)));
-            solid.push((loaded, first..next, coat));
+            solid.push((loaded, first..next, None, coat));
+        }
+        for group in &frame.groups {
+            let Some(loaded) = self.loaded(&group.model) else { continue };
+            let ready = self.groups.of(group, loaded);
+            let coat = group.model.coat.as_ref();
+            let coat = coat.and_then(|it| Some((it, self.coats.get(&it.name)?)));
+            for seen in ready.seen_from(self.eye.get()) {
+                let first = next;
+                let mut numbers = Vec::new();
+                for (rows, copies, places, items) in
+                    seen.copies.iter().filter_map(|it| ready.part(it))
+                {
+                    things.extend(rows, copies, loaded.work());
+                    steps.push_still(copies.len());
+                    matrices.extend(places);
+                    are_moving.resize(matrices.len(), false);
+                    next = next.saturating_add(copies.len() as u32);
+                    if let Some((coat, of_coat)) = coat {
+                        let numbers_of = (&of_coat.numbers, of_coat.corners.as_ref());
+                        let when = (seconds, coats::NO_EYE);
+                        let own = |it| coats::coat_bytes((coat, it), numbers_of, when);
+                        numbers.extend(items.iter().flat_map(own));
+                    }
+                }
+                let coat =
+                    coat.map(|(_, it)| (it, coats::create_coats(device, (first, ago), &numbers)));
+                let unseen = (mistake / (2.0 * seen.pixels), seen.scale);
+                solid.push((loaded, first..next, Some(unseen), coat));
+            }
         }
         for Broken { id, color, pose, ball, shard } in broken {
             let mut bytes = row_bytes(Mat4::IDENTITY, *color);
@@ -540,7 +612,7 @@ impl Models {
             are_moving.push(true);
             poses.push((*id, pose));
             let after = next.saturating_add(1);
-            solid.push((&shard.loaded, next..after, None));
+            solid.push((&shard.loaded, next..after, None, None));
             next = after;
         }
         see_through.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -557,14 +629,29 @@ impl Models {
             })
         });
         let both = [&bones, &last_bones].map(|it| it.as_entire_binding());
-        let solid = solid.into_iter().map(|(loaded, places, coat)| {
+        let solid = solid.into_iter().map(|(model, places, unseen, coat)| {
             let coat = coat.map(|(loaded, numbers)| {
-                let resources = both.iter().cloned().chain([numbers.as_entire_binding()]);
-                let resources = resources.chain(loaded.images.resources());
-                let bones = coats::bind(device, &self.coats_layout, resources);
+                let of_land = model.land.as_ref().zip(self.lands.get());
+                let bones = if let Some((land, lands)) = of_land {
+                    lands.bind_coat(device, land, (&numbers, &loaded.images))
+                } else {
+                    let resources = both.iter().cloned().chain([numbers.as_entire_binding()]);
+                    let resources = resources.chain(loaded.images.resources());
+                    coats::bind(device, &self.coats_layout, resources)
+                };
                 PreparedCoat { loaded, numbers, bones }
             });
-            Group { loaded, places, coat }
+            let rows = |place: u32| {
+                let (all, _) = things.bytes.as_chunks::<{ BYTES_PER_PLACE as usize }>();
+                all.get(place as usize).map(|it| &it[..]).unwrap_or_default()
+            };
+            let nodes = model.land.iter().flat_map(|land| {
+                let place = |it: u32| Some((it, *matrices.get(it as usize)?, rows(it)));
+                let places = places.clone().filter_map(place);
+                places.map(|place| land.nodes(device, self.eye.get(), place))
+            });
+            let nodes = nodes.collect();
+            Group { loaded: model, places, unseen, nodes, coat }
         });
         let solid: Vec<_> = solid.collect();
         let moves = steps.finish(device);
@@ -572,14 +659,14 @@ impl Models {
             let groups =
                 solid.iter().filter(|it| it.loaded.parts.iter().any(|it| it.cut.is_some()));
             let groups = groups.map(|it| cull::Group {
-                meshes: it.loaded.meshes_in(&it.places),
+                meshes: it.loaded.meshes_in(&it.places, it.unseen.map(|(it, _)| it)),
                 coated: it.coat.as_ref().map(|coat| coat.for_choice(device, cull)),
             });
             cull.prepare(device, (groups, mistake), (&places, moves.as_ref().map(|it| &it.buffer)))
         });
         let see_through = see_through.into_iter().map(|(_, (loaded, places, coat))| {
             let coat = coat.and_then(|(_, group)| solid.get(group)?.coat.clone());
-            Group { loaded, places, coat }
+            Group { loaded, places, unseen: None, nodes: Vec::new(), coat }
         });
         let see_through = see_through.collect();
         Prepared {
@@ -639,7 +726,14 @@ impl Models {
         };
         let shown = if stage == Stage::Shadows { Shows::Shape } else { Shows::All };
         let list = if is_see_through { &prepared.see_through } else { &prepared.solid };
-        for Group { loaded, places, coat } in list {
+        for Group { loaded, places, nodes, unseen, coat } in list {
+            if let Some((land, lands)) = loaded.land.as_ref().zip(self.lands.get()) {
+                let coat = coat.as_ref();
+                let coat = coat.and_then(|it| Some((it.loaded.on_lands.as_ref()?, &it.bones)));
+                nodes.iter().for_each(|it| lands.draw(pass, stage, (land, it, coat), sight));
+                pass.set_vertex_buffer(1, prepared.places.slice(..));
+                continue;
+            }
             if loaded.parts.iter().all(&is_chosen) {
                 continue;
             }
@@ -650,8 +744,22 @@ impl Models {
             if seen.is_empty() {
                 continue;
             }
-            let seen: Vec<_> =
-                seen.into_iter().flatten().filter_map(|it| prepared.whole(it)).collect();
+            // The copies of a group are so many that each distance has one detail.
+            let of_all = unseen.map(|(unseen, scale)| {
+                if stage != Stage::Shadows {
+                    return unseen;
+                }
+                // Half a point of the map, when the map has less detail than the picture.
+                let (_, pixels) = sight.scale();
+                unseen.max(if sight.is_flat() { UNSEEN / (pixels * scale) } else { 0.0 })
+            });
+            let (seen, together): (Vec<_>, _) = match of_all {
+                Some(_) => (Vec::new(), seen),
+                None => {
+                    let each = seen.into_iter().flatten().filter_map(|it| prepared.whole(it));
+                    (each.collect(), Vec::new())
+                }
+            };
             let (pipelines, bones) = match coat {
                 Some(coat) => (Some(&coat.loaded.pipelines), &coat.bones),
                 None => (self.pipelines.get(), &prepared.bones),
@@ -669,6 +777,13 @@ impl Models {
                     pass.set_vertex_buffer(2, holds.slice(..));
                 }
                 pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                if let Some(mistake) = of_all {
+                    for indices in part.detail.choose_all(mistake, shown) {
+                        for places in &together {
+                            pass.draw_indexed(indices.clone(), 0, places.clone());
+                        }
+                    }
+                }
                 for (indices, places) in part.detail.choose(&seen, sight, (prepared.mistake, shown))
                 {
                     for indices in indices {
@@ -717,6 +832,13 @@ impl Loaded {
         u32::try_from(self.triangles / TRIANGLES_OF_WORK).unwrap_or(u32::MAX).saturating_add(1)
     }
 
+    /// The same in the shadows of what `sight` sees, counting only the parts of it that are there.
+    pub(crate) fn triangles_of_shadow(&self, placed: &Placed, sight: &Sight, mistake: f32) -> u64 {
+        let of_parts =
+            self.parts.iter().map(|it| it.detail.triangles_of_shadow(placed, sight, mistake));
+        of_parts.fold(0, u64::saturating_add)
+    }
+
     /// Its triangles when each may be `mistake` metres of the model wrong, or a few more.
     pub(crate) fn triangles_with(&self, mistake: f32) -> u64 {
         let of_parts = self.parts.iter().map(|part| part.detail.triangles_with(mistake));
@@ -730,10 +852,16 @@ impl Loaded {
     }
 
     /// The meshes that the graphics card may choose from.
-    fn meshes_in(&self, places: &Range<u32>) -> impl Iterator<Item = cull::Mesh<'_>> {
-        self.parts.iter().filter_map(|part| {
+    fn meshes_in(
+        &self,
+        places: &Range<u32>,
+        unseen: Option<f32>,
+    ) -> impl Iterator<Item = cull::Mesh<'_>> {
+        self.parts.iter().filter_map(move |part| {
+            let cut = part.cut.as_ref()?;
             Some(cull::Mesh {
-                cut: part.cut.as_ref()?,
+                count: unseen.map_or(cut.count(), |it| cut.count_with(it)),
+                cut,
                 vertices: &part.vertices,
                 indices: &part.indices,
                 material: &part.material,
@@ -745,6 +873,12 @@ impl Loaded {
 
     /// The ball around the model. One that moves may leave its shape at rest, but hardly the ball
     /// with its whole diagonal as radius.
+    /// Where all of it is, before anything moves its parts.
+    pub(crate) fn placed(&self, placed: &PlacedModel) -> Placed {
+        let (matrix, moves) = (place_of(placed, self), self.moves(placed));
+        Placed { place: 0, matrix, ball: self.ball_at_rest(placed), moves }
+    }
+
     pub(crate) fn ball_at_rest(&self, placed: &PlacedModel) -> Ball {
         let [low, high] = self.bounds;
         let across = low.distance(high) * self.scale_in(placed.item.size);
@@ -823,6 +957,7 @@ impl Part {
         let holds = corners.flat_map(|it| it.bones.into_iter().chain(it.weights));
         let holds = bones.map(|_| holds.flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
         let (detail, indices) = Detail::new(of_parts, patches, clusters.as_mut());
+        clusters.iter_mut().for_each(Clusters::sort);
         let look = Look {
             is_see_through,
             is_double_sided: mesh.material.double_sided,
@@ -854,7 +989,7 @@ impl Part {
 }
 
 /// The three rows that move a point of the model to its place, and the colour that multiplies it.
-fn place_bytes(placed: &PlacedModel, loaded: &Loaded) -> Vec<u8> {
+pub(crate) fn place_bytes(placed: &PlacedModel, loaded: &Loaded) -> Vec<u8> {
     row_bytes(place_of(placed, loaded), placed.item.color)
 }
 
@@ -864,7 +999,7 @@ fn row_bytes(place: Mat4, [r, g, b]: [f32; 3]) -> Vec<u8> {
 }
 
 /// Moves a point of the model to its place.
-fn place_of(placed: &PlacedModel, loaded: &Loaded) -> Mat4 {
+pub(crate) fn place_of(placed: &PlacedModel, loaded: &Loaded) -> Mat4 {
     let [low, high] = loaded.bounds;
     let scale = Vec3::splat(loaded.scale_in(placed.item.size));
     let turn = Quat::from_array(placed.item.rotation);

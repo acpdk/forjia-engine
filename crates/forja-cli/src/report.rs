@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
+
 use forja_core::{Game, Ripple, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedCoat, PlacedEffect, PlacedGrid, PlacedHair,
-    PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece, PlacedPuppet,
-    PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater, Quality, RenderError,
+    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedCoat, PlacedEffect, PlacedGrid, PlacedGroup,
+    PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece,
+    PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater, Quality, RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -190,6 +192,17 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         }
         if let Some(model) = body.model.clone() {
             let (animation, expression) = (body.animation.clone(), body.expression.clone());
+            let coat = body.material.clone();
+            let placed = PlacedModel { model, animation, expression, coat, item };
+            match body.copies.as_ref().and_then(|it| world.copies(it)) {
+                Some(copies) => {
+                    frame.groups.push(PlacedGroup { model: placed, copies: copies.clone() });
+                }
+                None => frame.models.push(placed),
+            }
+        } else if let Some(land) = &body.land {
+            let model = format!("land/{land}");
+            let (animation, expression) = (None, BTreeMap::new());
             let coat = body.material.clone();
             frame.models.push(PlacedModel { model, animation, expression, coat, item });
         } else if let Some(piece) = body.piece {

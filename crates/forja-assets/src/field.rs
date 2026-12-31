@@ -7,8 +7,10 @@ use crate::{Alpha, Material, Mesh, Model, Texture, TextureUse, Wrap};
 
 /// Metres of a side of a cell, unless the model is too small or too large for it.
 const CELL_METRES: f32 = 0.25;
-/// Fewest and most cells along the longest side of a model.
+/// Fewest cells along the longest side of a model, and most of them unless it is low or thin.
 const CELLS: [f32; 2] = [24.0, 96.0];
+/// How much smaller the cells of a wide model get each time that there is room for more of them.
+const FINER: f32 = 1.1;
 /// Empty cells around the model.
 const MARGIN: f32 = 1.0;
 /// Points looked at along a cell of each triangle, and most of them in a model.
@@ -77,7 +79,15 @@ impl Model {
             return None;
         }
         let [fewest, most] = CELLS;
-        let cell = longest / (longest / CELL_METRES).clamp(fewest, most);
+        let mut cell = longest / (longest / CELL_METRES).clamp(fewest, most);
+        // One that is wide and low, as a ground, has smaller cells without having too many.
+        let count =
+            |cell: f32| ((extent / cell).ceil().max(Vec3::ONE) + 2.0 * MARGIN).element_product();
+        // As many as a model that is as wide as it is high and deep.
+        let room = Vec3::splat(most + 2.0 * MARGIN).element_product();
+        while cell > CELL_METRES && count(cell / FINER) <= room {
+            cell = (cell / FINER).max(CELL_METRES);
+        }
         let size = (extent / cell).ceil().max(Vec3::ONE) + 2.0 * MARGIN;
         // The model stays in the middle.
         let corner = low.midpoint(high) - size * cell / 2.0;
