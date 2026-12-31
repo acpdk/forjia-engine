@@ -11,7 +11,6 @@ use wgpu::util::DeviceExt;
 use crate::clusters::Clusters;
 use crate::coat_images::CoatImages;
 use crate::detail::UNSEEN;
-use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::pyramid::{Builder, Pyramid};
 use crate::sight::Sight;
@@ -168,7 +167,11 @@ pub(crate) struct Cull {
 }
 
 impl Cull {
-    pub(crate) fn new(device: &Device, views: &Views, materials: &wgpu::BindGroupLayout) -> Self {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        views: &Views,
+        materials: &wgpu::BindGroupLayout,
+    ) -> Self {
         let (compute, vertex) = (wgpu::ShaderStages::COMPUTE, wgpu::ShaderStages::VERTEX);
         let (read, write) = (storage(true), storage(false));
         let depths = wgpu::BindingType::Texture {
@@ -252,7 +255,7 @@ impl Cull {
         [Stage::Picture, Stage::Around, Stage::Flat, Stage::Depth, Stage::Moved, Stage::Shiny];
 
     /// Those of a material of the game with that `shader`.
-    pub(crate) fn pipelines_of_coat(&self, device: &Device, shader: &str) -> Pipelines {
+    pub(crate) fn pipelines_of_coat(&self, device: &wgpu::Device, shader: &str) -> Pipelines {
         let shader = Stage::compile_whole(device, "clusters", shader.to_string());
         pipelines_of(device, &self.for_coated, &shader)
     }

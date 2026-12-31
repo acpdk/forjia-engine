@@ -15,20 +15,18 @@ const PROBE_SIGHT = 2.0;
 const PROBE_STEP = 0.35;
 
 // Whether the light is computed at all. Without it, the pipelines of `Stage` leave this code out, so
-// that no game waits for what it does not ask for. `HAS_BOXES` does it for all those of a game.
+// that no game waits for what it does not ask for.
 override KNOWS_AROUND: bool = true;
 
 // The lowest corner of each box and the side of its cells, which is 0 when there are none.
-// Those of `prepared.wgsl` come after them.
-@group(0) @binding(12) var<uniform> levels: array<vec4f, LEVELS + PREPARED_LEVELS>;
+@group(0) @binding(12) var<uniform> levels: array<vec4f, LEVELS>;
 // Two squares for each probe: the light on a surface that looks at each side, with where the
 // probe moved in the last number, or -1 when it has no place out of things; and how far things are, with its square.
-// Or the cubes of `prepared.wgsl`.
 @group(0) @binding(13) var probes: texture_2d<f32>;
 
 // Whether this picture has it.
 fn has_around() -> bool {
-    return has_prepared() || (HAS_BOXES && KNOWS_AROUND && levels[0].w > 0);
+    return KNOWS_AROUND && levels[0].w > 0;
 }
 
 // The corner of a square of a probe, in pixels.
@@ -110,7 +108,6 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other:
 // The light from all sides on a surface at `place` that looks at `normal`, and how much of it is
 // known, from the finest box that has it.
 fn arriving(place: vec3f, normal: vec3f) -> vec4f {
-    if has_prepared() { return prepared_on(prepared_at(place, normal), normal); }
     return arriving_from(0, place, normal);
 }
 
@@ -128,10 +125,6 @@ fn arriving_from(first: i32, place: vec3f, normal: vec3f) -> vec4f {
 fn arriving_twice(place: vec3f, normal: vec3f, other: vec3f) -> Arriving {
     var sum = Arriving(vec4f(0), vec4f(0));
     if !has_around() { return sum; }
-    if has_prepared() {
-        let light = prepared_at(place, normal);
-        return Arriving(prepared_on(light, normal), prepared_on(light, other));
-    }
     for (var level = 0; level < LEVELS && sum.normal.a < 0.999; level++) {
         let more = arriving_in(level, place, normal, other, true);
         let left = 1 - sum.normal.a;

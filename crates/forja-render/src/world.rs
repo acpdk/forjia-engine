@@ -6,11 +6,9 @@ use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use crate::Frame;
-use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
 use crate::rounds::{Clock, Ramp, Round};
-use crate::summed::ALL_LEVELS;
 use crate::things::Thing;
 use crate::view::{Stage, Views, WorldView};
 
@@ -239,7 +237,7 @@ impl Program {
 }
 
 impl World {
-    pub(crate) fn new(device: &Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let compile = |label, source: &str| Stage::compile(device, label, source);
         let fill = concat!(
             include_str!("world.wgsl"),
@@ -387,9 +385,8 @@ impl World {
         (things, fields): (&[Thing], &wgpu::Buffer),
         (changes, target): (&[Change; LEVELS], usize),
     ) -> Work {
-        let mut numbers: Vec<f32> =
+        let numbers: Vec<f32> =
             levels.iter().flat_map(|it| it.corner.extend(it.cell).to_array()).collect();
-        numbers.resize(ALL_LEVELS.saturating_mul(4), 0.0);
         let buffer = |label, contents: &[u8], usage| {
             let label = Some(label);
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage })
