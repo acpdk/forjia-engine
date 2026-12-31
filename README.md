@@ -855,6 +855,31 @@ is behind. Both also work in pixel art, for example for a soft light, and nothin
 - An image casts a shadow when it hides at least half of the light: with `blend` `over` and an `opacity` from 0.5.
 - Limits: a smooth sheet shows up to 256 different cells.
 
+### Drawings with thickness
+
+With `"thick": true` in a sheet, its sprites are bodies cut out of a board: the drawing in front, the same behind,
+and a side with the colours of its edge. The third number of the `size` of the entity is how thick it is, in metres.
+
+```json
+"sheets": {"fox": {"image": "art/fox.png", "smooth": true, "lit": true, "thick": true, "cell": [331, 400],
+                   "animations": {"still": {"cells": [0]}}}},
+"entities": [
+  {"id": "fox", "position": [0, 0.85, 0], "size": [1.4, 1.7, 0.1], "color": [1, 1, 1],
+   "sprite": {"sheet": "fox", "animation": "still"}}
+]
+```
+
+- It is for a camera with perspective in a level with different z: the drawings hide each other and leave shadows on
+  the rest, and fog and what `look` does with depth, such as `contact_shade`, work as with 3D things.
+- Lines and colours stay as they were drawn. With `lit`, light only goes softly from the side that looks at it to
+  the other. With a `relief`, each pixel takes the light of where it looks.
+- From 0.05 to 0.15 metres are enough for a character or a tree. Pixel art looks best with a whole number of its
+  pixels: 0.125 is two of them with 16 in a metre.
+- Put the light of a lamp in front of its drawing. Inside of the thickness it lights from behind.
+- Pixels less than half opaque are left out, also with `smooth`. What has a `paint`, tile maps and characters with
+  bones stay flat.
+- [examples/](examples/README.md) has a level made so, with the blur of a lens.
+
 ## Shadows in a flat level
 
 In a level of sprites and tile maps, the light of a `lamp` with `flat_shadows` stops at the entities with

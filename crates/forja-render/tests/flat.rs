@@ -22,6 +22,7 @@ fn sheet(lit: bool, is_opaque: impl Fn(usize) -> bool) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth: false,
+            thick: false,
             lit,
             cell: [8, 8],
             animations: [("still".to_string(), still)].into(),

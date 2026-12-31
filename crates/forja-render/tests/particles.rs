@@ -256,6 +256,7 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
         image: String::new(),
         relief: None,
         smooth: false,
+        thick: false,
         lit: false,
         cell: [2, 2],
         animations,
