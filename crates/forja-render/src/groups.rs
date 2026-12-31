@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::f32::consts::PI;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -14,8 +15,16 @@ use crate::{Item, PlacedGroup, PlacedModel};
 
 /// Side of the squares whose copies are chosen together, in metres.
 const SQUARE: f32 = 32.0;
+/// Side of the smaller squares that each of those has. Near the camera they are chosen apart.
+const SMALL_SQUARE: f32 = 4.0;
 /// Smallest radius of a copy that is drawn, in pixels.
 const SMALLEST: f32 = 0.75;
+/// How much more wrong a copy with too many triangles may be each time.
+const COARSER: f32 = 1.25;
+/// The most that it may be, next to one with few triangles.
+const COARSEST: f32 = 8.0;
+/// The same for what is thin.
+const COARSEST_THIN: f32 = 4.0;
 
 /// What is ready of each group, by its number.
 #[derive(Default)]
@@ -40,12 +49,44 @@ pub(crate) struct Seen {
     pub(crate) pixels: f32,
     /// How much the largest one grows the model.
     pub(crate) scale: f32,
+    /// Radius of the one that takes most of the picture, in pixels.
+    pub(crate) radius: f32,
     pub(crate) copies: Vec<Range<usize>>,
 }
 
 impl Seen {
+    /// How wrong its copies may be where `mistake` pixels are not seen. It is more when they would
+    /// have more triangles than their pixels can show.
+    pub(crate) fn unseen(&self, loaded: &Loaded, mistake: f32) -> Unseen {
+        let most = PI * self.radius * self.radius;
+        let with = |coarser| Unseen { mistake: mistake / (2.0 * self.pixels), coarser };
+        let fits = |it: &Unseen| loaded.triangles_with(*it) as f32 <= most;
+        let coarser = std::iter::successors(Some(1.0), |it| Some(it * COARSER));
+        let found = coarser.take_while(|it| *it < COARSEST).map(with).find(fits);
+        found.unwrap_or(with(COARSEST))
+    }
+
     pub(crate) fn count(&self) -> u64 {
         self.copies.iter().map(|it| it.len() as u64).fold(0, u64::saturating_add)
+    }
+}
+
+/// How wrong a model may be, in metres of the model.
+#[derive(Clone, Copy)]
+pub(crate) struct Unseen {
+    pub(crate) mistake: f32,
+    /// How many times as much, because it is so small that its triangles are not seen.
+    coarser: f32,
+}
+
+impl Unseen {
+    pub(crate) fn only(mistake: f32) -> Self {
+        Self { mistake, coarser: 1.0 }
+    }
+
+    /// The same for a part. In what is thin, as leaves, it is seen sooner, because what is behind shows.
+    pub(crate) fn of_part(self, is_thin: bool) -> f32 {
+        self.mistake * if is_thin { self.coarser.min(COARSEST_THIN) } else { self.coarser }
     }
 }
 
@@ -58,6 +99,8 @@ struct Square {
     largest: f32,
     /// How much its largest copy grows the model.
     scale: f32,
+    /// The same copies in smaller squares, or nothing when it is already small.
+    small: Vec<Square>,
 }
 
 type Part<'a> = (&'a [u8], &'a [(Ball, u64)], &'a [Mat4], &'a [Item]);
@@ -83,10 +126,12 @@ impl Ready {
     fn new(group: &PlacedGroup, loaded: &Loaded, mark: u64) -> Self {
         let mut items: Vec<Item> =
             group.copies.iter().map(|it| copy_of(&group.model, it)).collect();
-        let square = |item: &Item| {
-            [item.position[0], item.position[2]].map(|it| (it / SQUARE).floor() as i32)
+        let square_of = |item: &Item, side: f32| {
+            [item.position[0], item.position[2]].map(|it| (it / side).floor() as i32)
         };
-        items.sort_by_key(square);
+        // Those of about the same size are together, because they need the same detail.
+        let kind = |it: &Item| (square_of(it, SQUARE), steps_of(loaded.scale_in(it.size)));
+        items.sort_by_key(|it| (kind(it), square_of(it, SMALL_SQUARE)));
         let mut ready = Self {
             mark,
             items: Vec::new(),
@@ -95,29 +140,37 @@ impl Ready {
             matrices: Vec::new(),
             squares: Vec::new(),
         };
-        for together in items.chunk_by(|a, b| square(a) == square(b)) {
-            let start = ready.things.len();
-            let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-            let (mut largest, mut scale) = (0.0_f32, 0.0_f32);
-            for item in together {
-                let placed = PlacedModel { item: *item, ..group.model.clone() };
-                let mut bytes = place_bytes(&placed, loaded);
-                bytes.extend(1_u32.to_le_bytes());
-                let ball = loaded.ball_at_rest(&placed);
-                (low, high) =
-                    (low.min(ball.middle - ball.radius), high.max(ball.middle + ball.radius));
-                largest = largest.max(ball.radius);
-                scale = scale.max(loaded.scale_in(item.size));
-                ready.things.push((ball, mark_of((mark, &bytes))));
-                ready.rows.extend(bytes);
-                ready.matrices.push(place_of(&placed, loaded));
-            }
-            let ball = Ball { middle: low.midpoint(high), radius: low.distance(high) / 2.0 };
-            let copies = start..ready.things.len();
-            ready.squares.push(Square { copies, ball, size: high - low, largest, scale });
+        for together in items.chunk_by(|a, b| kind(a) == kind(b)) {
+            let is_same =
+                |a: &Item, b: &Item| square_of(a, SMALL_SQUARE) == square_of(b, SMALL_SQUARE);
+            let small = together.chunk_by(is_same);
+            let small = small.map(|it| ready.add(it, (group, loaded))).collect();
+            ready.squares.extend(Square::around(small));
         }
         ready.items = items;
         ready
+    }
+
+    /// Adds the copies of a small square.
+    fn add(&mut self, together: &[Item], (group, loaded): (&PlacedGroup, &Loaded)) -> Square {
+        let start = self.things.len();
+        let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        let (mut largest, mut scale) = (0.0_f32, 0.0_f32);
+        for item in together {
+            let placed = PlacedModel { item: *item, ..group.model.clone() };
+            let mut bytes = place_bytes(&placed, loaded);
+            bytes.extend(1_u32.to_le_bytes());
+            let ball = loaded.ball_at_rest(&placed);
+            (low, high) = (low.min(ball.middle - ball.radius), high.max(ball.middle + ball.radius));
+            largest = largest.max(ball.radius);
+            scale = scale.max(loaded.scale_in(item.size));
+            self.things.push((ball, mark_of((self.mark, &bytes))));
+            self.rows.extend(bytes);
+            self.matrices.push(place_of(&placed, loaded));
+        }
+        let ball = Ball { middle: low.midpoint(high), radius: low.distance(high) / 2.0 };
+        let copies = start..self.things.len();
+        Square { copies, ball, size: high - low, largest, scale, small: Vec::new() }
     }
 
     /// The bytes of some copies, what they are, their places and the things that they draw.
@@ -159,23 +212,67 @@ impl Ready {
     /// The copies that `eye` may see, wherever it looks, those at about the same distance together.
     pub(crate) fn seen_from(&self, eye: Eye) -> Vec<Seen> {
         let mut found: BTreeMap<u32, Seen> = BTreeMap::new();
+        let pixels_at = |ball: Ball| {
+            let away = eye.position.distance(ball.middle) - ball.radius;
+            if eye.has_perspective { eye.pixels / away.max(0.1) } else { eye.pixels }
+        };
+        let mut add = |copies: Range<usize>, (pixels, largest, scale): (f32, f32, f32)| {
+            if largest * pixels < SMALLEST {
+                return;
+            }
+            let seen = found.entry(steps_of(pixels * scale)).or_default();
+            seen.pixels = seen.pixels.max(pixels * scale);
+            seen.scale = seen.scale.max(scale);
+            seen.radius = seen.radius.max(largest * pixels);
+            match seen.copies.last_mut() {
+                Some(last) if last.end == copies.start => last.end = copies.end,
+                _ => seen.copies.push(copies),
+            }
+        };
+        // Its nearest copy needs more than twice the detail of the farthest one.
+        let is_wide = |ball: Ball| {
+            eye.has_perspective && eye.position.distance(ball.middle) < 3.0 * ball.radius
+        };
         for square in &self.squares {
-            let away = eye.position.distance(square.ball.middle) - square.ball.radius;
-            let pixels = if eye.has_perspective { eye.pixels / away.max(0.1) } else { eye.pixels };
-            if square.largest * pixels < SMALLEST {
+            if !is_wide(square.ball) {
+                add(square.copies.clone(), (pixels_at(square.ball), square.largest, square.scale));
                 continue;
             }
-            // The exponent of the number and its first digit: 1, 1.5, 2, 3, 4, 6...
-            let seen = found.entry(pixels.to_bits() >> 22).or_default();
-            seen.pixels = seen.pixels.max(pixels * square.scale);
-            seen.scale = seen.scale.max(square.scale);
-            match seen.copies.last_mut() {
-                Some(last) if last.end == square.copies.start => last.end = square.copies.end,
-                _ => seen.copies.push(square.copies.clone()),
+            for small in &square.small {
+                if !is_wide(small.ball) {
+                    add(small.copies.clone(), (pixels_at(small.ball), small.largest, small.scale));
+                    continue;
+                }
+                let balls = self.things.get(small.copies.clone()).into_iter().flatten();
+                for (copy, (ball, _)) in small.copies.clone().zip(balls) {
+                    // All of them are the same model, larger or smaller.
+                    let scale = small.scale * ball.radius / small.largest;
+                    let after = copy.saturating_add(1);
+                    add(copy..after, (pixels_at(*ball), ball.radius, scale));
+                }
             }
         }
         found.into_values().collect()
     }
+}
+
+impl Square {
+    /// One with all that some smaller ones have, which follow each other.
+    fn around(small: Vec<Self>) -> Option<Self> {
+        let copies = small.first()?.copies.start..small.last()?.copies.end;
+        let half = |it: &Self| it.size / 2.0;
+        let low = small.iter().map(|it| it.ball.middle - half(it)).reduce(Vec3::min)?;
+        let high = small.iter().map(|it| it.ball.middle + half(it)).reduce(Vec3::max)?;
+        let ball = Ball { middle: low.midpoint(high), radius: low.distance(high) / 2.0 };
+        let largest = small.iter().map(|it| it.largest).fold(0.0, f32::max);
+        let scale = small.iter().map(|it| it.scale).fold(0.0, f32::max);
+        Some(Self { copies, ball, size: high - low, largest, scale, small })
+    }
+}
+
+/// The exponent of a number and its first digit, so that it changes at 1, 1.5, 2, 3, 4, 6...
+fn steps_of(number: f32) -> u32 {
+    number.to_bits() >> 22
 }
 
 /// Where a copy is: `x`, `y` and `z` of the middle of its bottom, degrees that it is turned around y

@@ -73,7 +73,7 @@ fn changes(frames: &[Frame; 3]) -> [usize; 2] {
 fn a_group_looks_as_its_copies_one_by_one() {
     let [shown, wrong] = changes(&frames());
     assert!(shown > 2_000, "{shown}");
-    // The detail of a group is that of its nearest copy, so some edges change.
+    // Copies that need about the same detail are drawn with the same one, so some edges change.
     assert!(wrong * 25 < shown, "{wrong} of {shown}");
 }
 
@@ -90,4 +90,33 @@ fn the_sun_and_a_rehearsal_see_a_group_with_nothing_around() {
     });
     assert_eq!(ends[0], None);
     assert!(ends[1].is_some() && ends[2].is_some(), "{ends:?}");
+}
+
+#[test]
+fn small_copies_around_the_camera_leave_a_large_one_its_detail() {
+    // With all the detail they have 1,000 million triangles, more than a picture may have.
+    let near = [0.0, 0.0, -3.0, 0.0, 1.0];
+    let small = (0..19_600_u16).map(|it| {
+        let (column, row) = (f32::from(it % 140), f32::from(it / 140));
+        [column * 0.2 - 14.0, -2.0, 14.0 - row * 0.2, 0.0, 0.01]
+    });
+    let projection = Projection::Perspective { fov_degrees: 60.0 };
+    let camera = Camera { position: [0.0, 1.0, 0.0], target: [0.0, 1.0, -3.0], projection };
+    let sun = Sun { direction: [1.0, 1.0, 0.5], color: [0.6; 3], ..Sun::default() };
+    let empty = Frame { sun, ..Frame::new(camera, [0.0; 3]) };
+    let with = |copies: Vec<[f32; 5]>| {
+        let whole = model(item(Shape::Box, [0.0; 3], [2.0; 3]));
+        let group = PlacedGroup { model: whole, copies: Arc::new(copies) };
+        Frame { groups: vec![group], ..empty.clone() }
+    };
+    let frames =
+        [empty.clone(), with(vec![near]), with(std::iter::once(near).chain(small).collect())];
+    let art = Art { models: [("ball".to_string(), ball(160))].into(), ..Art::default() };
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    let pictures = frames.each_ref().map(|frame| renderer.render(frame, SIDE, SIDE).unwrap().rgba);
+    // The upper half, where no small copy is seen.
+    let half = pictures.each_ref().map(|it| &it[..it.len() / 2]);
+    assert_ne!(half[0], half[1]);
+    assert!(half[1] == half[2], "the large one changes");
 }

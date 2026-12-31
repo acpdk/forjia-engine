@@ -4,6 +4,7 @@ use forja_schema::{Camera, Projection};
 use glam::Vec3;
 
 use crate::detail::UNSEEN;
+use crate::groups::Unseen;
 use crate::lamp_shadows::{FACES, LampShadow, MAX_SHADOWS, side_of};
 use crate::models::{Loaded, Models};
 use crate::sight::{Ball, Sight};
@@ -45,20 +46,23 @@ impl Models {
         let groups: Vec<_> = groups
             .flat_map(|(group, loaded)| {
                 let seen = self.groups.of(group, loaded).seen_from(self.eye.get());
-                seen.into_iter().map(move |it| (loaded, it.count(), it.pixels))
+                seen.into_iter().map(move |it| (loaded, it))
             })
             .collect();
         let of_eye = |pixels: &dyn Fn(Ball) -> Option<f32>, mistake: f32| {
             let triangles = models.iter().filter_map(|(loaded, seen)| {
-                Some(loaded.triangles_with(mistake / (pixels(seen.ball)? * seen.scale)))
+                Some(
+                    loaded
+                        .triangles_with(Unseen::only(mistake / (pixels(seen.ball)? * seen.scale))),
+                )
             });
             triangles.fold(0, u64::saturating_add)
         };
         let of_camera = |mistake: f32| {
             // Lamps do not count them yet.
-            let of_groups = groups.iter().fold(0_u64, |sum, (loaded, copies, pixels)| {
-                let each = loaded.triangles_with(mistake / pixels);
-                sum.saturating_add(each.saturating_mul(*copies))
+            let of_groups = groups.iter().fold(0_u64, |sum, (loaded, seen)| {
+                let each = loaded.triangles_with(seen.unseen(loaded, mistake));
+                sum.saturating_add(each.saturating_mul(seen.count()))
             });
             of_eye(&camera, mistake).saturating_add(of_groups)
         };
