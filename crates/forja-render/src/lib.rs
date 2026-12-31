@@ -87,7 +87,6 @@ mod squeeze;
 mod stages;
 mod steady;
 mod still;
-mod summed;
 mod texts;
 mod things;
 mod through;
