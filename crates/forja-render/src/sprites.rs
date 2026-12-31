@@ -1,13 +1,15 @@
 use std::cell::{LazyCell, OnceCell};
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use forja_schema::{Animation, Paint};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::flat_bounces::Region;
 use crate::flat_shadows::number_of_map;
-use crate::frame::to_bytes;
+use crate::frame::{item_bytes, to_bytes};
 use crate::grid::Grid;
 use crate::order::Turn;
 use crate::paints::{Mix, casts_shadow, paint_numbers};
@@ -17,7 +19,7 @@ use crate::sprite_drawers::{AllDrawers, Kind};
 use crate::sprite_sheets::{LoadedSheet, SheetLayouts, create_layout, upload};
 use crate::tile_maps::{LoadedMap, Tiles};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
+use crate::{Art, Frame, Item, PlacedLamp, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;
 pub(crate) const NUMBERS: usize = 21;
@@ -49,6 +51,8 @@ pub(crate) struct Prepared<'a> {
     /// What `places` has.
     pub(crate) things: Places,
     pub(crate) moves: Option<Moves>,
+    /// Of the tiles of each map of the picture, in the same order.
+    versions: Vec<Option<u64>>,
 }
 
 /// Images of the same sheet, drawn together.
@@ -197,7 +201,9 @@ impl Sprites {
                 painted.push(placed);
             }
         }
-        let maps = self.tiles_of((device, queue), frame).into_iter().enumerate();
+        let tiles = self.tiles_of((device, queue), frame);
+        let versions = tiles.iter().map(|it| it.as_ref().map(|it| it.version)).collect();
+        let maps = tiles.into_iter().enumerate();
         let maps =
             maps.filter_map(|(index, tiles)| self.place_map(device, (frame, index), tiles?, grid));
         let (maps, painted_maps): (Vec<_>, Vec<_>) = maps.partition(Placed::is_solid);
@@ -241,7 +247,8 @@ impl Sprites {
             contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, solid, painted, turns, things, moves: steps.finish(device) }
+        let moves = steps.finish(device);
+        Prepared { places, solid, painted, turns, things, moves, versions }
     }
 
     /// The tiles of each map of a picture as they are now; nothing for one that was not loaded.
@@ -343,6 +350,59 @@ impl Sprites {
         let some = prepared.painted.get(some).unwrap_or_default();
         let pipeline = |it: &Painted<'_>| Some(self.drawers.of(it.kind()).painted(stage, it.mix));
         self.draw_runs(pass, some.iter(), pipeline);
+    }
+
+    /// A number that changes with the light that bounces in a region of a flat level.
+    pub(crate) fn mark_flat(
+        &self,
+        (frame, prepared): (&Frame, &Prepared<'_>),
+        region: &Region,
+    ) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        region.mark(&mut hasher);
+        let Frame { sun, sky, .. } = frame;
+        let sky =
+            sky.as_ref().map(|it| [it.top, it.horizon, it.ground].map(|it| it.map(f32::to_bits)));
+        let sun = [sun.direction, sun.color, sun.ambient].map(|it| it.map(f32::to_bits));
+        (sun, sky).hash(&mut hasher);
+        let outer = region.outer();
+        let place = |item: &Item| Vec3::from(item.position).truncate();
+        let lamps = frame.lamps.iter();
+        let lamps: Vec<_> =
+            lamps.filter(|it| outer.touches(place(&it.item), it.lamp.reach)).collect();
+        for it in &lamps {
+            let numbers = [it.lamp.reach, it.lamp.softness].map(f32::to_bits);
+            (item_bytes(&it.item), it.lamp.color.map(f32::to_bits), numbers).hash(&mut hasher);
+            it.lamp.flat_shadows.hash(&mut hasher);
+        }
+        // What stops the light counts where it is seen and where it shades, and the rest if it is lit.
+        let counts = |item: &Item, blocks: bool, sheet: &LoadedSheet| {
+            let (at, half) = (place(item), Vec3::from(item.size).truncate().length() / 2.0);
+            let shades = |it: &&PlacedLamp| at.distance(place(&it.item)) <= it.lamp.reach + half;
+            if blocks {
+                return outer.touches(at, half) || lamps.iter().any(shades);
+            }
+            (sheet.sheet.lit || sheet.sheet.volume > 0.0 || sheet.sheet.relief.is_some())
+                && region.touches(at, half)
+        };
+        for it in &frame.sprites {
+            let Some((sheet, cell)) = self.cell_of(it, frame.tick) else { continue };
+            if counts(&it.item, it.blocks_light, sheet) {
+                (&it.sprite.sheet, cell, it.sprite.flipped, it.blocks_light).hash(&mut hasher);
+                (item_bytes(&it.item), paint_mark(&it.paint)).hash(&mut hasher);
+            }
+        }
+        for (it, version) in frame.maps.iter().zip(&prepared.versions) {
+            let map = self.maps.get(&it.map);
+            let Some(sheet) = map.and_then(|map| self.sheets.get(&map.sheet)) else { continue };
+            if counts(&it.item, it.blocks_light, sheet) {
+                let cells = sheet.sheet.animations.values().map(|it| it.cell_after(frame.tick));
+                (&it.map, cells.collect::<Vec<_>>(), it.blocks_light).hash(&mut hasher);
+                (item_bytes(&it.item), paint_mark(&it.paint)).hash(&mut hasher);
+                version.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
     }
 
     /// Draws all of a flat level that `stage` wants, for the light that bounces in it. The first group of
@@ -470,6 +530,10 @@ impl Place {
             offset.y, flip, number, deep, opacity, mix, thickness,
         ])
     }
+}
+
+fn paint_mark(paint: &Paint) -> ([u32; 2], i64) {
+    (paint_numbers(paint).map(f32::to_bits), i64::from(paint.layer))
 }
 
 fn bind_tiles(

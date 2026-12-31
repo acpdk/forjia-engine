@@ -377,6 +377,9 @@ impl Painter {
         if let Some(world) = self.world.get() {
             world.forget();
         }
+        if let Some(bounces) = self.flat_bounces.get() {
+            bounces.forget();
+        }
     }
 
     /// The same when nobody knows what the textures have.
@@ -649,7 +652,7 @@ impl Painter {
             self.sun_turns.next(&maps, spread, is_kept)
         });
         let world = self.light_world(encoder, (frame, is_alone, spread), &shapes).or_else(|| {
-            self.light_flat(encoder, frame, (&camera, (width, height)), &things, &flat)
+            self.light_flat(encoder, (frame, is_alone), (&camera, (width, height)), &things, &flat)
         });
         if world.is_some() {
             self.end_stage(encoder, "bounced light");

@@ -149,7 +149,7 @@ impl Regulator {
             Some(_) => self.mode.spread_enough(rate.wanted),
             None => MOST_SPREAD,
         };
-        let can_spread = most.is_some() && has_work && self.spread < most_spread;
+        let can_spread = has_work && self.spread < most_spread;
         // Pixels wait until sharing out more is not enough.
         let least = if can_spread { self.share(most_share) } else { least };
         let is_stuck = self.resolution.note(time, rate.budget(), (least, most_share));
@@ -300,6 +300,16 @@ mod tests {
             assert_eq!(play.draw(3_000, 2.0, 5.0), (60, 1.0, 0));
             assert_eq!(play.it.spread(), 1, "{mode:?} does it all again when there is time");
         }
+    }
+
+    #[test]
+    fn pixel_art_shares_its_work_out_and_keeps_every_pixel() {
+        let mut play = Play::new(QualityMode::Balanced, 60, 60.0);
+        play.most = None;
+        play.kept = 12.0;
+        assert_eq!(play.draw(600, 2.0, 7.0).0, 60);
+        assert_eq!(play.it.spread(), 2);
+        assert_eq!(play.draw(3_000, 2.0, 7.0), (60, 1.0, 0), "and it stays there");
     }
 
     #[test]
