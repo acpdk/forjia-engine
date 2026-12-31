@@ -67,6 +67,7 @@ mod sound;
 mod sound_analysis;
 #[cfg_attr(target_arch = "wasm32", path = "page_speaking.rs")]
 mod speaking;
+mod table;
 mod times;
 mod value_at;
 

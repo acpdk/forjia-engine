@@ -16,5 +16,6 @@
 | Who loses the connection gets their place back, and nobody else does | `who_loses_the_connection_gets_the_same_place_back_and_nobody_else_does` |
 | Who cannot play is told why: another engine, another game, no place or too late | `who_cannot_play_is_told_why`, `who_says_nothing_or_nonsense_is_not_let_in` |
 | `serve` and `join` play one game in several programs, and all end with the same | `a_game_is_served_and_everybody_who_joins_plays_the_same`, `who_has_another_scene_is_told_so_and_who_finds_no_server_too` |
+| A person in a window plays with others, and what they press is seen as soon as in a game of one | `a_person_in_a_window_plays_with_somebody_far_away` |
 | After a cut, the clock of a player does not run because of what the cut held back | `it_hurries_for_a_slow_connection_and_not_for_one_that_was_broken` |
 | A client whose game is not the one of the server says so within a second | `a_client_with_another_game_finds_it_out` |

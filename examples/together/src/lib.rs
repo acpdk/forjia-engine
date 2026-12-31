@@ -23,15 +23,29 @@ pub enum Stick {
     Y,
 }
 
+/// The keys, for who has no stick.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Way {
+    /// To the left.
+    Left,
+    /// To the right.
+    Right,
+    /// Away from the camera.
+    Up,
+    /// Towards the camera.
+    Down,
+}
+
 fn body_of(player: usize) -> String {
     format!("player_{player}")
 }
 
 impl Game for Example {
     type State = ();
-    type Action = ();
+    type Action = Way;
     type Axis = Stick;
-    const ACTIONS: &'static [(&'static str, ())] = &[];
+    const ACTIONS: &'static [(&'static str, Way)] =
+        &[("left", Way::Left), ("right", Way::Right), ("up", Way::Up), ("down", Way::Down)];
     const AXES: &'static [(&'static str, Stick)] = &[("x", Stick::X), ("y", Stick::Y)];
     const PLAYERS: usize = 4;
 
@@ -49,7 +63,10 @@ impl Game for Example {
         for player in 0..Self::PLAYERS {
             // Nobody in the place: the ball of that player brakes.
             let way = input.player(player).map_or(Vec3::ZERO, |player| {
-                Vec3::new(player.axis(Stick::X), 0.0, -player.axis(Stick::Y)).clamp_length_max(1.0)
+                let key = |way: Way| f32::from(u8::from(player.is_held(way)));
+                let x = player.axis(Stick::X) + key(Way::Right) - key(Way::Left);
+                let y = player.axis(Stick::Y) + key(Way::Up) - key(Way::Down);
+                Vec3::new(x, 0.0, -y).clamp_length_max(1.0)
             });
             if let Some(body) = world.bodies.get_mut(&body_of(player)) {
                 let wanted = Vec3::new(way.x * SPEED, body.velocity.y, way.z * SPEED);

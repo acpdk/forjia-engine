@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use clap::Args;
 use forja_connect::{Door, Event, Identity, Line, Problem, State};
-use forja_core::Game;
-use forja_net::{Guest, Host, Key};
+use forja_core::{Game, Simulation, Status};
+use forja_net::{Client, Guest, Host, Key};
+use forja_schema::InputFrame;
 use serde_json::{Value, json};
 
 use crate::commands::Files;
@@ -18,6 +19,7 @@ use crate::envelope::Envelope;
 use crate::levels::LevelFiles;
 use crate::report::{describe, status_name};
 use crate::save::SavedGame;
+use crate::table::{Step, Table};
 use crate::times::Clock;
 
 /// Packets are looked at this often. When one arrived is measured with this error.
@@ -30,6 +32,10 @@ const FAREWELL: Duration = Duration::from_secs(2);
 const ALONE: Duration = Duration::from_secs(30);
 /// How long somebody who lost the connection tries to come back.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// How often who lost the connection tries to come back.
+const BETWEEN_TRIES: Duration = Duration::from_millis(500);
+/// How often a window looks whether the game began.
+const BEFORE_THE_START: Duration = Duration::from_millis(8);
 /// Connections besides those of the players, for who is told that there is no place.
 const SPARE_CONNECTIONS: usize = 8;
 
@@ -47,14 +53,30 @@ pub(crate) struct ServeOptions {
     ticks: Option<u64>,
 }
 
-#[derive(Args)]
-pub(crate) struct JoinOptions {
+#[derive(Args, Clone)]
+pub(crate) struct ServerPlace {
     /// Where the server is, such as `203.0.113.7:4433`
     address: String,
-    scene: String,
     /// The one that `serve` wrote. Without it, this computer has to trust the certificate of the server
     #[arg(long)]
     fingerprint: Option<String>,
+}
+
+impl ServerPlace {
+    pub(crate) fn new(address: String, fingerprint: Option<String>) -> Self {
+        Self { address, fingerprint }
+    }
+
+    fn connect(&self) -> Result<Line, Envelope> {
+        Line::to(&self.address, self.fingerprint.as_deref()).map_err(|problem| no_network(&problem))
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct JoinOptions {
+    #[command(flatten)]
+    server: ServerPlace,
+    scene: String,
     /// What this player does: the spans of `--player`
     #[arg(long)]
     inputs: String,
@@ -136,9 +158,15 @@ pub(crate) fn serve<G: Game>(game: &G, options: &ServeOptions) -> Result<Envelop
     Ok(Envelope::success(format!("{} after {} ticks", status_name(status), server.ticks()), data))
 }
 
-/// What joining cost, as it is told at the end.
-#[derive(Default)]
-struct Seen {
+/// The place of one player in a game that somebody serves, kept while the connection breaks and comes back.
+pub(crate) struct Away<'a, G: Game> {
+    guest: Guest<'a, G>,
+    line: Line,
+    server: ServerPlace,
+    lost_at: Option<Duration>,
+    /// When to look again whether the game began.
+    looks_at: Duration,
+    tried_at: Duration,
     corrections: u64,
     replayed: usize,
     most_replayed: usize,
@@ -147,97 +175,208 @@ struct Seen {
     round_trip: Duration,
 }
 
-/// Plays an input log as one more player of a game that somebody serves, until one of both ends.
-pub(crate) fn join<G: Game>(game: &G, options: &JoinOptions) -> Result<Envelope, Envelope> {
-    let (scene, inputs) = (options.scene.clone(), options.inputs.clone());
-    let (levels, inputs) = Files { scene, inputs, from: SavedGame::default() }.read(game)?;
-    let mut guest = Guest::new(game, levels.levels(), new_key())?;
-    let connect = || Line::to(&options.address, options.fingerprint.as_deref());
-    let mut line = connect().map_err(|problem| no_network(&problem))?;
-    let clock = Clock::start();
-    let (mut seen, mut lost_at) = (Seen::default(), None);
-    let has_played_all = |guest: &mut Guest<'_, G>| {
-        guest.client().is_some_and(|client| client.sure_ticks() >= inputs.ticks)
-    };
-    while !guest.is_over() && !has_played_all(&mut guest) {
-        let now = clock.now();
-        while let Some(packet) = line.arrived() {
-            // What is not of this game is as good as lost.
-            let _ignored = guest.receive(&packet, now).ok();
+impl<'a, G: Game> Away<'a, G> {
+    /// Asks for a place, which comes later.
+    pub(crate) fn new(
+        game: &'a G,
+        levels: &'a LevelFiles,
+        server: ServerPlace,
+    ) -> Result<Self, Envelope> {
+        Ok(Self {
+            guest: Guest::new(game, levels.levels(), new_key())?,
+            line: server.connect()?,
+            server,
+            lost_at: None,
+            looks_at: Duration::ZERO,
+            tried_at: Duration::ZERO,
+            corrections: 0,
+            replayed: 0,
+            most_replayed: 0,
+            stopped: 0,
+            times_away: 0,
+            round_trip: Duration::ZERO,
+        })
+    }
+
+    /// Waits until the server gives a place.
+    pub(crate) fn enter(
+        game: &'a G,
+        levels: &'a LevelFiles,
+        server: ServerPlace,
+        clock: Clock,
+    ) -> Result<Self, Envelope> {
+        let mut away = Self::new(game, levels, server)?;
+        while away.client().is_none() {
+            away.hear(clock.now())?;
+            away.play(clock.now(), &InputFrame::default());
+            thread::sleep(TURN);
         }
-        if let Some(refusal) = guest.refusal() {
+        Ok(away)
+    }
+
+    /// Nothing until the server gives a place.
+    pub(crate) fn client(&mut self) -> Option<&mut Client<'a, G>> {
+        self.guest.client()
+    }
+
+    /// Takes what arrived and puts right what was guessed wrong. Call it often, and just before each tick.
+    ///
+    /// Fails when there is no place, or no connection for too long.
+    pub(crate) fn hear(&mut self, now: Duration) -> Result<(), Envelope> {
+        if self.guest.is_over() {
+            return Ok(());
+        }
+        while let Some(packet) = self.line.arrived() {
+            // What is not of this game is as good as lost.
+            let _ignored = self.guest.receive(&packet, now).ok();
+        }
+        if let Some(refusal) = self.guest.refusal() {
             return Err(Envelope::check_failed(refusal.to_string(), Value::Null).with_next(
                 "Both sides need the same program and the same scene, and a free place.",
             ));
         }
-        match line.state() {
-            State::Open => lost_at = None,
+        match self.line.state() {
+            State::Open => self.lost_at = None,
             State::Coming => {}
             State::Broken(problem) => {
-                let since = *lost_at.get_or_insert(now);
-                if guest.client().is_none() || now.saturating_sub(since) > PATIENCE {
+                let since = *self.lost_at.get_or_insert(now);
+                if self.guest.client().is_none() || now.saturating_sub(since) > PATIENCE {
                     return Err(no_network(&problem));
                 }
-                thread::sleep(IDLE_TURN);
-                line = connect().map_err(|problem| no_network(&problem))?;
-                guest.reconnected();
-                seen.times_away = seen.times_away.saturating_add(1);
-            }
-        }
-        if let Some(client) = guest.client() {
-            let settled = client.settle()?;
-            seen.corrections = seen.corrections.saturating_add((settled.replayed > 0).into());
-            seen.replayed = seen.replayed.saturating_add(settled.replayed);
-            seen.most_replayed = seen.most_replayed.max(settled.replayed);
-            let mut has_played = client.next_at().is_none();
-            while client.next_at().is_some_and(|due| due <= now) {
-                has_played = true;
-                if !client.play(&inputs.of_player(options.player, client.ticks())) {
-                    seen.stopped = seen.stopped.saturating_add(1);
-                    break;
+                if now.saturating_sub(self.tried_at) >= BETWEEN_TRIES {
+                    self.tried_at = now;
+                    self.line = self.server.connect()?;
+                    self.guest.reconnected();
+                    self.times_away = self.times_away.saturating_add(1);
                 }
             }
-            if !has_played {
-                thread::sleep(TURN);
-                continue;
+        }
+        if let Some(client) = self.guest.client() {
+            let replayed = client.settle()?.replayed;
+            self.corrections = self.corrections.saturating_add((replayed > 0).into());
+            self.replayed = self.replayed.saturating_add(replayed);
+            self.most_replayed = self.most_replayed.max(replayed);
+        }
+        Ok(())
+    }
+
+    /// Plays the tick that is due, if one is, and tells the server. Returns whether it was played: nothing is
+    /// before the game begins, nor when nothing has been heard for too long.
+    pub(crate) fn play(&mut self, now: Duration, holds: &InputFrame) -> bool {
+        let mut has_played = false;
+        if let Some(client) = self.guest.client()
+            && let Some(due) = client.next_at()
+        {
+            if due > now {
+                return false;
+            }
+            has_played = client.play(holds);
+            self.stopped = self.stopped.saturating_add((!has_played).into());
+        }
+        self.tell(now);
+        has_played
+    }
+
+    fn tell(&mut self, now: Duration) {
+        if let Some(packet) = self.guest.packet(now) {
+            self.line.send(&packet);
+        }
+        self.round_trip = self.line.round_trip().unwrap_or(self.round_trip);
+    }
+
+    /// Leaves, and tells how it was.
+    fn leave(mut self, now: Duration) -> Result<(String, Value), Envelope> {
+        // So that the server knows that the end is known. If all are lost it only waits a little longer.
+        for _ in 0..3 {
+            self.tell(now);
+            thread::sleep(TURN);
+        }
+        let Some(client) = self.guest.client() else {
+            return Err(Envelope::check_failed("the game never began", Value::Null));
+        };
+        let data = json!({
+            "player": client.player(),
+            "ticks": client.sure_ticks(),
+            "hash": format!("{:016x}", client.sure().hash()?),
+            "corrections": self.corrections,
+            "replayed_ticks": self.replayed,
+            "most_replayed_at_once": self.most_replayed,
+            "stopped_ticks": self.stopped,
+            "times_away": self.times_away,
+            "round_trip_ms": self.round_trip.as_secs_f64() * 1000.0,
+        });
+        if let Some(tick) = client.differs_since() {
+            let summary = format!("by tick {tick} this was not the game of the server");
+            return Err(Envelope::check_failed(summary, data).with_next(
+                "Run `verify` with the same files: it finds state kept outside `World`.",
+            ));
+        }
+        let summary = format!("Played {} ticks as player {}", client.sure_ticks(), client.player());
+        Ok((summary, data))
+    }
+}
+
+impl<'a, G: Game> Table<'a, G> for Away<'a, G> {
+    const WAITS_FOR_THE_PLAYER: bool = false;
+
+    fn look<R>(&mut self, show: impl FnOnce(&Simulation<'a, G>) -> R) -> R {
+        match self.guest.client() {
+            Some(client) => client.as_seen(show),
+            None => unreachable!("`enter` waits for it, and it never goes away"),
+        }
+    }
+
+    fn left(&self, now: Duration) -> Duration {
+        self.guest.next_at().unwrap_or(self.looks_at).saturating_sub(now)
+    }
+
+    fn prepare(&mut self, now: Duration) -> Result<(), Envelope> {
+        self.hear(now)
+    }
+
+    fn step(&mut self, holds: &InputFrame, now: Duration) -> Step {
+        let has_played = self.play(now, holds);
+        self.looks_at = now.saturating_add(BEFORE_THE_START);
+        match self.look(Simulation::status) {
+            Status::Playing if has_played => Step::Played,
+            Status::Playing => Step::Waiting,
+            Status::Won | Status::Lost => Step::Ended,
+        }
+    }
+
+    fn is_over(&mut self) -> bool {
+        // How the game ended is seen for a moment.
+        self.guest.is_over() && self.look(Simulation::status) == Status::Playing
+    }
+
+    fn finish(self, now: Duration) -> Result<(Envelope, Value), Envelope> {
+        let (summary, data) = self.leave(now)?;
+        Ok((Envelope::success(summary, Value::Null), data))
+    }
+}
+
+/// Plays an input log as one more player of a game that somebody serves, until one of both ends.
+pub(crate) fn join<G: Game>(game: &G, options: &JoinOptions) -> Result<Envelope, Envelope> {
+    let (scene, inputs) = (options.scene.clone(), options.inputs.clone());
+    let (levels, inputs) = Files { scene, inputs, from: SavedGame::default() }.read(game)?;
+    let mut away = Away::new(game, &levels, options.server.clone())?;
+    let clock = Clock::start();
+    while !away.is_over() {
+        let now = clock.now();
+        away.hear(now)?;
+        if away.client().is_some_and(|client| client.sure_ticks() >= inputs.ticks) {
+            break;
+        }
+        loop {
+            let tick = away.client().map_or(0, |client| client.ticks());
+            if !away.play(now, &inputs.of_player(options.player, tick)) {
+                break;
             }
         }
-        if let Some(packet) = guest.packet(now) {
-            line.send(&packet);
-        }
-        seen.round_trip = line.round_trip().unwrap_or(seen.round_trip);
         thread::sleep(TURN);
     }
-    // So that the server knows that it is known. If all are lost it only waits a little longer.
-    for _ in 0..3 {
-        if let Some(packet) = guest.packet(clock.now()) {
-            line.send(&packet);
-        }
-        thread::sleep(TURN);
-    }
-    let Some(client) = guest.client() else {
-        return Err(Envelope::check_failed("the game never began", Value::Null));
-    };
-    let data = json!({
-        "player": client.player(),
-        "ticks": client.sure_ticks(),
-        "hash": format!("{:016x}", client.sure().hash()?),
-        "corrections": seen.corrections,
-        "replayed_ticks": seen.replayed,
-        "most_replayed_at_once": seen.most_replayed,
-        "stopped_ticks": seen.stopped,
-        "times_away": seen.times_away,
-        "round_trip_ms": seen.round_trip.as_secs_f64() * 1000.0,
-    });
-    if let Some(tick) = client.differs_since() {
-        let summary = format!("by tick {tick} this was not the game of the server");
-        return Err(Envelope::check_failed(summary, data)
-            .with_next("Run `verify` with the same files: it finds state kept outside `World`."));
-    }
-    Ok(Envelope::success(
-        format!("Played {} ticks as player {}", client.sure_ticks(), client.player()),
-        data,
-    ))
+    let (summary, data) = away.leave(clock.now())?;
+    Ok(Envelope::success(summary, data))
 }
 
 /// The seeds of the hash maps of Rust come from the randomness of the system, and are different each time.

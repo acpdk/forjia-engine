@@ -15,6 +15,7 @@ fast)
     cargo test --workspace --locked
     xvfb-run -a cargo test -p forja-cli --test drawing --locked -- --ignored
     xvfb-run -a cargo test -p minimal --test window --locked -- --ignored
+    xvfb-run -a cargo test -p together --test window --locked -- --ignored
     ;;
 full)
     # Everything without the slow link of a final build, and then every game as players get it.
