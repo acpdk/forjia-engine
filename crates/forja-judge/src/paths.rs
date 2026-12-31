@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use forja_assets::{Model, in_parallel};
 use forja_render::{Art, Frame, PlacedGroup, PlacedLamp, PlacedModel};
-use forja_schema::{Heights, NEAR_METRES, Projection};
+use forja_schema::{Camera, Heights, NEAR_METRES, Projection};
 use glam::{Mat3, Quat, Vec3};
 
 use crate::chance::Chance;
@@ -197,6 +197,23 @@ impl<'a> Judge<'a> {
         (0..u64::from(paths)).map(one).sum::<Vec3>() / paths as f32
     }
 
+    /// The first surface in a direction that receives light, and where it looks.
+    pub(crate) fn seen_from(&self, start: Vec3, toward: Vec3) -> Option<(Vec3, Vec3)> {
+        let hit = self.hit(start, toward, true, |opacity| opacity >= 0.5)?;
+        (!hit.surface.is_unlit).then_some((hit.place, hit.smooth))
+    }
+
+    /// Whether the first surface in a direction is seen from behind, as from inside a thing.
+    pub(crate) fn sees_a_back(&self, start: Vec3, toward: Vec3) -> bool {
+        let touch = self.geometry.touch::<false>(start, toward, f32::INFINITY, |_| true);
+        touch.is_some_and(|it| self.side_of(&it, toward) > 0.0)
+    }
+
+    /// Whether something is so near in a direction.
+    pub(crate) fn is_near(&self, start: Vec3, toward: Vec3, far: f32) -> bool {
+        self.geometry.touch::<true>(start, toward, far, |_| true).is_some()
+    }
+
     /// What is in the middle of a pixel.
     pub fn point(&self, pixel: (u32, u32), size: (u32, u32)) -> Option<Point> {
         let (start, toward) = self.ray(pixel, size, [0.5; 2]);
@@ -234,26 +251,9 @@ impl<'a> Judge<'a> {
 
     /// The ray of a place in a pixel, from where the camera starts to see.
     fn ray(&self, pixel: (u32, u32), size: (u32, u32), part: [f32; 2]) -> (Vec3, Vec3) {
-        let camera = &self.frame.camera;
-        let eye = Vec3::from(camera.position);
-        let front = (Vec3::from(camera.target) - eye).normalize();
-        let right = front.cross(Vec3::Y).normalize();
-        let up = right.cross(front);
         let x = (pixel.0 as f32 + part[0]) / size.0 as f32 * 2.0 - 1.0;
         let y = 1.0 - (pixel.1 as f32 + part[1]) / size.1 as f32 * 2.0;
-        let aspect = size.0 as f32 / size.1 as f32;
-        match camera.projection {
-            Projection::Perspective { fov_degrees } => {
-                let high = (fov_degrees.to_radians() / 2.0).tan();
-                let ray = front + right * (x * high * aspect) + up * (y * high);
-                (eye + ray * NEAR_METRES, ray.normalize())
-            }
-            Projection::Orthographic { height } => {
-                let half = height / 2.0;
-                let start = eye + right * (x * half * aspect) + up * (y * half);
-                (start + front * NEAR_METRES, front)
-            }
-        }
+        ray_of(&self.frame.camera, [x, y], size.0 as f32 / size.1 as f32)
     }
 
     /// The light that arrives along a ray, against `toward`: what comes straight from a light to the
@@ -466,6 +466,26 @@ impl<'a> Judge<'a> {
         let disc = if toward.y >= 0.0 { part * part * (3.0 - 2.0 * part) } else { 0.0 };
         let sun = Vec3::from(self.frame.sun.color) * (disc * SUN_BRIGHTNESS);
         environment(self.frame, toward) + sun
+    }
+}
+
+/// The ray of a place in a picture, from -1 to 1 to the right and up, from where the camera starts to see.
+pub(crate) fn ray_of(camera: &Camera, [x, y]: [f32; 2], aspect: f32) -> (Vec3, Vec3) {
+    let eye = Vec3::from(camera.position);
+    let front = (Vec3::from(camera.target) - eye).normalize();
+    let right = front.cross(Vec3::Y).normalize();
+    let up = right.cross(front);
+    match camera.projection {
+        Projection::Perspective { fov_degrees } => {
+            let high = (fov_degrees.to_radians() / 2.0).tan();
+            let ray = front + right * (x * high * aspect) + up * (y * high);
+            (eye + ray * NEAR_METRES, ray.normalize())
+        }
+        Projection::Orthographic { height } => {
+            let half = height / 2.0;
+            let start = eye + right * (x * half * aspect) + up * (y * half);
+            (start + front * NEAR_METRES, front)
+        }
     }
 }
 
