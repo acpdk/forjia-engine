@@ -41,8 +41,12 @@ fn read_probe(probe: vec3i, level: i32, kind: i32, toward: vec3f) -> vec4f {
     return textureSampleLevel(probes, reflection_sampler, at / vec2f(textureDimensions(probes)), 0);
 }
 
+// The way back to what looks at a surface, and 1, when it is not the camera.
+var<private> looked_from: vec4f = vec4f(0);
+
 // Without a picture there is no camera.
 fn toward_camera(place: vec3f) -> vec3f {
+    if looked_from.w > 0 { return looked_from.xyz; }
     if view.air.z == 0 { return vec3f(0); }
     let ray = view.place.xyz - place;
     return select(view.eye.xyz, ray / max(length(ray), 0.0001), view.eye.w > 0);
