@@ -34,6 +34,8 @@ struct View {
     air: vec4f,
     // The middle and the radius of the ball around what matters, or 0.
     matters: vec4f,
+    // 1 when `mirrors.wgsl` adds later what shiny surfaces reflect.
+    mirrors: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.
@@ -64,10 +66,15 @@ const SHADOW_SIDE = 1024.0;
 const SHADOW_MARGIN = 3.0;
 // Pixels of the map that a place is away from its surface, so that it does not shade itself.
 const RAISED_FOR_SUN = 1.5;
+// The same in pixels of the picture: from far, what it shows of a model is simpler than what the sun sees, and is wrong
+// by a part of one.
+const RAISED_FROM_FAR = 1.0;
 
 // Whether something may matter. Without it, the pipelines of `Stage` leave the soft shadows out: with the
 // software driver of Mesa, only to ask took pictures 2 to 5 percent longer.
 override KNOWS_SOFT: bool = false;
+// Whether it matters where a surface looks. It does not for what only draws where things are.
+override SHOWS_NORMALS: bool = true;
 
 // How wide the sun is seen, as a part of how far it is: 0.53 degrees.
 const SUN_WIDTH = 0.0093;
@@ -184,7 +191,7 @@ fn soft_sun(middle: vec2f, depth: f32, normal: vec3f) -> f32 {
 // The smoothing of an edge reads both sides of a thin wall, so light would come in where the wall meets the
 // floor. Where something that stands over the surface is only a few pixels of the map away towards the sun,
 // the edge begins at it. `middle` and `depth` are those of the raised place.
-fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32) -> f32 {
+fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32, raise: f32) -> f32 {
     let rows = transpose(view.shadow_maps[index]);
     let pixel = view.shadow_pixels[index];
     // The surface as the map sees it: to the right, down and away from the sun.
@@ -197,7 +204,7 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32)
         let there = first + vec2f(f32(beside % 3), f32(beside / 3));
         let away = (depth - textureLoad(shadows, vec2i(there), 0)) / deep;
         // How far it is over the surface. What is round is under it, and does not shade itself.
-        let over = dot(vec3f(there + 0.5 - at, -away), looks) + RAISED_FOR_SUN;
+        let over = dot(vec3f(there + 0.5 - at, -away), looks) + raise / pixel;
         if away > 0 { wall = max(wall, smoothstep(0.5, 1.0, over) * (1 - smoothstep(3.0, 8.0, away))); }
     }
     // What is mostly in the sun is beside something thinner than a pixel, not behind a wall.
@@ -205,12 +212,21 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32)
     return saturate((light - least) / (1 - least));
 }
 
+// Metres that a pixel of the picture covers at a place.
+fn pixel_at(place: vec3f) -> f32 {
+    let rows = transpose(view.view_projection);
+    let away = dot(rows[3], vec4f(place, 1));
+    return max(away, 0) * 2 / (length(rows[1].xyz) * max(view.air.w, 1));
+}
+
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
 // The edge of the shadow is softer with more pixels of its map around.
 fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
+    let pixel = pixel_at(place);
     for (var index = 0u; index < u32(view.sun_color.w); index++) {
         // Away from the surface, so that it does not shade itself.
-        let raised = place + normal * view.shadow_pixels[index] * RAISED_FOR_SUN;
+        let raise = max(view.shadow_pixels[index] * RAISED_FOR_SUN, pixel * RAISED_FROM_FAR);
+        let raised = place + normal * raise;
         let seen = (view.shadow_maps[index] * vec4f(raised, 1)).xyz;
         if any(abs(seen.xy) > vec2f(1 - 2 * SHADOW_MARGIN / SHADOW_SIDE)) { continue; }
         let corner = vec2f(f32(index % 2), f32(index / 2));
@@ -227,7 +243,7 @@ fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
         let side = f32(2 * around + 1);
         light /= side * side;
         if around == 0 || light <= 0 || light >= 1 { return light; }
-        return beside_wall(light, middle, seen.z, normal, index);
+        return beside_wall(light, middle, seen.z, normal, index, raise);
     }
     return 1.0;
 }
@@ -359,6 +375,21 @@ fn unfold(pixel: vec4f, side: f32) -> vec3f {
     let turned = (1 - abs(at.yx)) * select(vec2f(-1), vec2f(1), at >= vec2f(0));
     let flat = select(turned, at, height >= 0);
     return normalize(vec3f(flat.x, height, flat.y));
+}
+
+// How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
+fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
+    let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
+    return reflection * (-1.04 * a + r.z) + (1.04 * a + r.w) * grazed(reflection);
+}
+
+// How much of what a surface reflects `mirrors.wgsl` looks for, when it is there. A rough one reflects light
+// from so many sides that a ray says nothing: from the first number on it counts less, and nothing at the
+// second.
+const TOO_ROUGH = vec2f(0.4, 0.6);
+fn mirrored_part(roughness: f32) -> f32 {
+    return 1 - smoothstep(TOO_ROUGH.x, TOO_ROUGH.y, roughness);
 }
 
 // What a surface at `place` reflects from a direction, and how much of it the rooms know.
@@ -592,55 +623,67 @@ fn soft_shadow(half_width: f32, row: i32, away: f32, stretch: f32, at: f32, arou
     let middle = i32(floor(at + 0.5));
     // Directions that an edge right at the lamp would take, for each unit of the first number.
     let wide = half_width * stretch * FLAT_SIDE / 2;
-    var hidden = 0.0;
-    // To the left and to the right at once.
+    // To the left and to the right at once: what is hidden, and how much of that half of the lamp was looked
+    // at, from its middle at 0 to its end at 1. Where the edges jump from near to far, what is between them is
+    // hidden too, or light would come through solid things in thin lines.
+    var left = Half(0, -1, false);
+    var right = Half(0, -1, false);
     var places = vec2i(middle) + DIRECTIONS;
     for (var index = 0; index < SOFT_STEPS; index++) {
         let gone = abs(places - middle - DIRECTIONS);
-        let are_near = vec2f(gone) <= vec2f(around + 1);
-        if !any(are_near) { break; }
+        let are_left = (vec2f(gone) <= vec2f(around + 1)) & (vec2f(left.seen, right.seen) < vec2f(1));
+        if !any(are_left) { break; }
         // As large as its place allows, and up to a part of how far it is.
         let levels = min(min(firstTrailingBit(places), firstLeadingBit(max(gone / 2, vec2i(1)))), vec2i(7));
         let sizes = vec2i(1) << vec2u(levels);
         places.x -= sizes.x;
-        let starts = vec2f(places - DIRECTIONS) - at - 0.5;
-        if are_near.x { hidden += hidden_by(row, levels.x, places.x, starts.x, f32(sizes.x), wide, away, stretch); }
-        if are_near.y { hidden += hidden_by(row, levels.y, places.y, starts.y, f32(sizes.y), wide, away, stretch); }
+        // How many directions from that of the place each group begins.
+        let starts = vec2f(at + 0.5 - f32(places.x + sizes.x - DIRECTIONS), f32(places.y - DIRECTIONS) - at - 0.5);
+        if are_left.x { left = look_at(left, row, levels.x, places.x, starts.x, f32(sizes.x), wide, away, stretch); }
+        if are_left.y { right = look_at(right, row, levels.y, places.y, starts.y, f32(sizes.y), wide, away, stretch); }
         places.y += sizes.y;
-        if hidden >= 1 { return 0.0; }
+        if left.hidden + right.hidden >= 1 { return 0.0; }
     }
-    return 1 - hidden;
+    return saturate(1 - left.hidden - right.hidden);
 }
 
-// The share of the lamp that the edges in a group of directions hide. It starts so many directions to the
-// left of the place.
-fn hidden_by(row: i32, level: i32, place: i32, start: f32, size: f32, wide: f32, away: f32, stretch: f32) -> f32 {
+// What is known of the half of a lamp at one side.
+struct Half {
+    // The share of the whole lamp that is hidden.
+    hidden: f32,
+    seen: f32,
+    // Whether all the directions of the last group had an edge before the place.
+    was_whole: bool,
+}
+
+// The same after the edges in a group of directions, which starts so many directions away from the place.
+fn look_at(half: Half, row: i32, level: i32, place: i32, start: f32, size: f32, wide: f32, away: f32, stretch: f32) -> Half {
     let index = place % DIRECTIONS;
+    var near = vec2f(0);
+    var far = vec2f(0);
     if level == 0 {
-        let edge = textureLoad(flat_shadows, vec2i(index, row), 0).xy;
-        return covered(edge, start, size, wide, away, stretch);
+        near = textureLoad(flat_shadows, vec2i(index, row), 0).xy + vec2f(0, 0.5);
+    } else {
+        // The groups of each size go after the ones of half of it.
+        let column = DIRECTIONS - ((2 * DIRECTIONS) >> u32(level)) + (index >> u32(level));
+        near = textureLoad(flat_shadows, vec2i(column, row + 2), 0).xy;
+        // Without a far one, the near one has all the directions with an edge.
+        if near.x > 0 && fract(near.y) < 0.499 { far = textureLoad(flat_shadows, vec2i(column, row + 3), 0).xy; }
     }
-    // The groups of each size go after the ones of half of it.
-    let column = DIRECTIONS - ((2 * DIRECTIONS) >> u32(level)) + (index >> u32(level));
-    let near = textureLoad(flat_shadows, vec2i(column, row + 2), 0).xy;
-    if near.x == 0 { return 0.0; }
-    let number = floor(near.y);
-    let share = (near.y - number) * 2;
-    let hidden = covered(vec2f(near.x, number), start, size, wide, away, stretch) * share;
-    if share > 0.99 { return hidden; }
-    let far = textureLoad(flat_shadows, vec2i(column, row + 3), 0).xy;
-    let other = floor(far.y);
-    return hidden + covered(vec2f(far.x, other), start, size, wide, away, stretch) * (far.y - other) * 2;
-}
-
-// The same for an edge that takes all of them.
-fn covered(edge: vec2f, start: f32, size: f32, wide: f32, away: f32, stretch: f32) -> f32 {
-    // How many directions to each side the lamp takes, seen from the place through the edge.
-    let half = wide * (edge.x - 1 / away);
-    if half <= 0 { return 0.0; }
-    let both = min(start + size, half) - max(start, -half);
-    if both <= 0 { return 0.0; }
-    return both / (2 * half) * (1 - past_edge(edge, away, stretch));
+    // How many directions half of the lamp takes, seen through each edge, and the share of them that has it.
+    let wides = wide * (vec2f(near.x, far.x) - 1 / away);
+    let numbers = floor(vec2f(near.y, far.y));
+    let shares = select(vec2f(0), (vec2f(near.y, far.y) - numbers) * 2, wides > vec2f(0));
+    let share = shares.x + shares.y;
+    if share <= 0 { return Half(half.hidden, half.seen, false); }
+    let whole = dot(wides, shares) / share;
+    let first = select(max(start / whole, half.seen), half.seen, half.was_whole);
+    let last = min((start + size) / whole, 1.0);
+    let is_whole = share > 0.99;
+    if last <= first { return Half(half.hidden, max(last, half.seen), is_whole); }
+    var hides = shares.x * (1 - past_edge(vec2f(near.x, numbers.x), away, stretch));
+    if shares.y > 0 { hides += shares.y * (1 - past_edge(vec2f(far.x, numbers.y), away, stretch)); }
+    return Half(half.hidden + (last - first) / 2 * hides, last, is_whole);
 }
 
 // How much of a lamp reaches a place, which is `away` from it, whose surface looks at `normal`.
@@ -751,6 +794,35 @@ fn even_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
         let share = lamp_share(lamp, length(away), 0.1);
         if share <= 0 { continue; }
         sum += lamp.color.rgb * share * lamp_shadow(lamp, away, normal);
+    }
+    return sum;
+}
+
+// Furthest to one side that a light comes from for a drawing with volume, for each metre before it.
+const MOST_ASIDE = 1.4;
+
+// How much of a light arrives, next to what the flat front receives: 1 where `normal` looks to the
+// front, more where it turns to the light, whatever the depth at which the light is.
+fn facing_beside(normal: vec3f, front: vec3f, toward: vec3f) -> f32 {
+    let before = dot(toward, front);
+    let aside = toward - front * before;
+    let far = length(aside);
+    let side = aside / max(max(before, 0.0), far / MOST_ASIDE + 0.0001);
+    return max(dot(normal, front) + dot(normal, side), 0.0);
+}
+
+// The same as `even_lamps_on`, on a drawing with volume whose relief is `normal`.
+fn raised_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f, front: vec3f) -> vec3f {
+    var left = lamps_near(pixel);
+    var sum = vec3f(0);
+    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
+        let lamp = lamps[index];
+        let away = place - lamp.place;
+        let share = lamp_share(lamp, length(away), 0.1);
+        if share <= 0 { continue; }
+        let facing = facing_beside(normal, front, -away);
+        if facing <= 0 { continue; }
+        sum += lamp.color.rgb * share * facing * lamp_shadow(lamp, away, front);
     }
     return sum;
 }

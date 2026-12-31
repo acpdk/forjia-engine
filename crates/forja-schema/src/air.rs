@@ -125,9 +125,8 @@ pub struct Look {
     /// with bones receive this light but do not change it. It needs a capable graphics card.
     #[serde(default)]
     pub bounced_light: bool,
-    /// Shiny surfaces of models, such as a polished floor, a puddle or a metal, reflect what the
-    /// picture shows near them. What it does not show comes from the room or the sky, as without
-    /// it. Pixel art goes without it.
+    /// Shiny surfaces of models, such as a polished floor, a puddle or a metal, reflect the whole
+    /// scene, also what is hidden or behind the camera. Pixel art goes without it.
     #[serde(default)]
     pub mirrors: bool,
     /// Gives what matters finer and more natural shadows. Pixel art goes without it.

@@ -87,6 +87,8 @@ pub(crate) struct Eye<'a> {
     pub(crate) last: Mat4,
     /// The ball around what matters, whose shadows are as soft as real ones.
     pub(crate) matters: Option<(Vec3, f32)>,
+    /// Whether `mirrors.wgsl` adds later what shiny surfaces reflect.
+    pub(crate) has_mirrors: bool,
     /// The lamps when they are many, and how many pictures are joined before.
     pub(crate) many: Option<(&'a KeptLamps, u32)>,
     pub(crate) flat: &'a FlatMaps,
@@ -140,7 +142,7 @@ impl RoomView {
         let faces = reflections::faces_of(room);
         let numbers = faces.map(|it| {
             let of_sun = sun_map.as_slice();
-            view_bytes(it, &camera, (false, false, -1.0, 1.0), STILL, (frame, of_sun))
+            view_bytes(it, &camera, ([false; 3], -1.0, 1.0), STILL, (frame, of_sun))
         });
         let size = (reflections::SIDE, reflections::SIDE);
         let lamps = tiles_of(frame, (kept, flat), None, room.position.into(), size);
@@ -189,7 +191,7 @@ impl WorldView {
             target: (middle + Vec3::X).into(),
             projection: Projection::Perspective { fov_degrees: 90.0 },
         };
-        let extras = (false, false, 0.0, 1.0);
+        let extras = ([false; 3], 0.0, 1.0);
         let numbers = view_bytes(Mat4::IDENTITY, &camera, extras, STILL, (frame, &[]));
         // The light looks for what hides each lamp in its own cells, so it needs none of their maps.
         let shadow = |it: &PlacedLamp| it.lamp.shadows.then(|| LampShadow::new(it, 0, 1));
@@ -284,6 +286,9 @@ impl Stage {
         let constants: &[_] = match self {
             Self::Around => &[("KNOWS_SOFT", 1.0)],
             Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0), ("KNOWS_SOFT", 1.0)],
+            Self::Depth | Self::Shadows | Self::Moved => {
+                &[("KNOWS_AROUND", 0.0), ("SHOWS_NORMALS", 0.0)]
+            }
             _ => &[("KNOWS_AROUND", 0.0)],
         };
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
@@ -530,7 +535,7 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat }: Eye<'_>,
+        Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat, has_mirrors }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms, world): Lit<'_>,
@@ -541,7 +546,8 @@ impl Views {
         let (rooms, textures) = rooms.map_or((&[][..], None), |(rooms, it)| (rooms, Some(it)));
         let [reflections, bounces] = textures
             .map_or([&self.no_reflections; 2], |[reflections, bounces]| [reflections, bounces]);
-        let extras = (has_grid, contact.is_some(), rooms.len() as f32, resolution);
+        let has = [has_grid, contact.is_some(), has_mirrors];
+        let extras = (has, rooms.len() as f32, resolution);
         let [right, down] = shift;
         let shift = [right / size.0 as f32, down / size.1 as f32];
         let matters = matters.map_or(Vec4::ZERO, |(middle, radius)| middle.extend(radius));
@@ -641,7 +647,7 @@ impl Views {
         (camera, frame): (&Camera, &Frame),
         lights: &Lights,
     ) -> wgpu::BindGroup {
-        let numbers = view_bytes(matrix, camera, (false, false, 0.0, 1.0), STILL, (frame, &[]));
+        let numbers = view_bytes(matrix, camera, ([false; 3], 0.0, 1.0), STILL, (frame, &[]));
         self.bind(device, &numbers, &self.nothing(), lights)
     }
 
@@ -813,7 +819,7 @@ const CELLS_REACH: f32 = 1.5;
 fn view_bytes(
     matrix: Mat4,
     camera: &Camera,
-    (has_grid, has_contact, rooms, resolution): (bool, bool, f32, f32),
+    ([has_grid, has_contact, has_mirrors], rooms, resolution): ([bool; 3], f32, f32),
     (shift, last, (width, height), matters): ([f32; 2], Mat4, (u32, u32), Vec4),
     (frame, maps): (&Frame, &[ShadowMap]),
 ) -> Vec<u8> {
@@ -850,6 +856,8 @@ fn view_bytes(
     let reach = fog.as_ref().map_or(1.0, |fog| (fog.visibility * CELLS_REACH).min(FAR_METRES));
     numbers.extend([if is_lit { lit } else { 0.0 }, reach, width as f32, height as f32]);
     numbers.extend(matters.to_array());
+    let exposure = frame.look.as_ref().map_or(1.0, |look| look.exposure);
+    numbers.extend([is(has_mirrors), exposure, 0.0, 0.0]);
     to_bytes(&numbers)
 }
 

@@ -352,6 +352,11 @@ pub struct Image {
 }
 
 impl Frame {
+    /// Whether it has drawings without depth of their own.
+    pub(crate) fn has_flat(&self) -> bool {
+        !(self.sprites.is_empty() && self.puppets.is_empty() && self.maps.is_empty())
+    }
+
     /// A picture with nothing in it.
     pub fn new(camera: Camera, background: [f32; 3]) -> Self {
         Self {

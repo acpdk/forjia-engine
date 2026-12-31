@@ -8,6 +8,7 @@
 @group(2) @binding(3) var smoothing: sampler;
 
 // The picture is there already, so what it reflects is looked for in it.
+override IS_WAITING: bool = false;
 fn from_picture(clip: vec4f, place: vec3f, normal: vec3f, mirror: vec3f, roughness: f32, share: vec3f) -> vec4f {
     let counts = counts_in_picture(max(share.r, max(share.g, share.b)));
     if counts <= 0 { return vec4f(0); }

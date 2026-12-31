@@ -23,6 +23,7 @@ mod shapes;
 mod source;
 mod texture;
 mod tree;
+mod volume;
 mod widen;
 
 pub use error::AssetError;
@@ -35,6 +36,7 @@ pub use model::{
     Model, SharedTextures, Texture, TextureUse, Vertex, Wrap,
 };
 pub use patches::{Patch, Patches, Step};
-pub use rig::{Layer, MAX_BONES, Rig};
+pub use rig::{Layer, MAX_BONES, Rig, corner_move};
 pub use shapes::Shift;
 pub use source::read_text;
+pub use volume::volume_of;

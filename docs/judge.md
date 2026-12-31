@@ -2,7 +2,8 @@
 
 `judge` tells an agent where the picture of the engine is wrong, how much, and because
 of which light. It follows paths of light at random in the processor (`crates/forja-judge`), so it needs
-no graphics card, does not depend on the one there is, and shares no code with `forja-render`.
+no graphics card, does not depend on the one there is, and computes the light with no code of `forja-render`, which only
+gives it the scene and the picture to compare.
 
     cargo run --profile optimized -p minimal -- judge SCENE.json --inputs INPUTS.json --tick 300 \
         --reference SCENE.ref --out SCENE.png
@@ -42,12 +43,19 @@ how a surface shines are the ones of the engine (`light.wgsl` and `model.wgsl`),
 judged. That includes a sun without size, lamps that end at their `reach`, and a surface that adds its
 shine to its colour.
 
+Fog is air that light crosses. With `lit`, it takes light on the way between things and from a lamp to what
+it lights, and sends it on to other sides, as many times as it does, so it has rays and shadows. Without
+`lit`, it adds its colour to every ray, also in reflections. The sun, the sky and `ambient` are the light that
+arrives at each place of the scene: fog takes nothing from them, and covers the sky only for the camera and
+only with `lit`.
+
 What it does not know is debt E200:
 
-- Not seen, and left out of both pictures: fog, water, particles, smoke, sprites, puppets, maps, pieces, cloth,
+- Not seen, and left out of both pictures: water, particles, smoke, sprites, puppets, maps, pieces, cloth,
   hair, labels and texts. The answer lists them in `left_out`.
 - What has a material of the game is there without it, as a plain shape or as the file of its model says,
   in both pictures. `left_out` says `materials of the game`.
+- `Judge::arriving_each` and `Judge::prepare` follow light as if there were no fog.
 - It compares one picture alone, with each lamp lighting every pixel.
 - `auto_exposure` is not followed: both pictures are shown with `look.exposure`.
 - The occlusion texture of a model is not used: its shape already hides the light.

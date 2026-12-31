@@ -359,9 +359,9 @@ fn a_surface_that_gives_light_does_not_need_any() {
 }
 
 /// The colour of a texture `side` pixels wide seen from so far that it is one or two pixels.
-fn far(side: u32, alpha: Alpha, at: impl Fn(u32, u32) -> [u8; 4]) -> [u8; 3] {
+fn far(side: u32, at: impl Fn(u32, u32) -> [u8; 4]) -> [u8; 3] {
     let pixels: Vec<_> = (0..side * side).map(|it| at(it % side, it / side)).collect();
-    let material = Material { base_texture: first_texture(), alpha, ..unlit([1.0; 4]) };
+    let material = Material { base_texture: first_texture(), ..unlit([1.0; 4]) };
     let mut place = placed();
     place.item.size = [0.12; 3];
     let model = sheet(material, vec![texture(side, &pixels)]);
@@ -373,15 +373,30 @@ fn a_far_texture_shows_the_average_of_its_colours() {
     let stripes = |x: u32, _| if x.is_multiple_of(2) { [0, 0, 0, 255] } else { [255; 4] };
     // Half the light is 188 in sRGB.
     for side in [64, 63, 127, 255] {
-        let [r, ..] = far(side, Alpha::Opaque, stripes);
+        let [r, ..] = far(side, stripes);
         assert!((178..198).contains(&r), "{side}: {r}");
     }
 }
 
 #[test]
 fn hidden_colours_do_not_darken_the_edges() {
-    let leaves = |x: u32, _| if x.is_multiple_of(2) { [0; 4] } else { [255; 4] };
-    assert_eq!(far(64, Alpha::Mask(0.4), leaves), [255; 3]);
+    for (leaf, side) in [(1, 64), (3, 63), (20, 128)] {
+        let is_leaf = |it: u32| it / leaf % 2 == 1;
+        let pixels: Vec<_> =
+            (0..side * side).map(|it| if is_leaf(it % side) { [255; 4] } else { [0; 4] }).collect();
+        for size in [0.3, 0.8, 2.0] {
+            let (base_texture, alpha) = (first_texture(), Alpha::Mask(0.4));
+            let material = Material { base_texture, alpha, ..unlit([1.0; 4]) };
+            let mut place = placed();
+            place.item.size = [size; 3];
+            let image =
+                draw(&sheet(material, vec![texture(side, &pixels)]), vec![place], Vec::new());
+            let colors: Vec<_> = image.rgba.as_chunks::<4>().0.iter().map(|it| it[0]).collect();
+            assert!(colors.contains(&255), "{leaf} {size}");
+            // Either all of a leaf or nothing of it.
+            assert!(colors.iter().all(|it| [0, 255].contains(it)), "{leaf} {size}: {colors:?}");
+        }
+    }
 }
 
 #[test]
@@ -398,18 +413,24 @@ fn small_leaves_of_a_texture_are_still_there_from_far() {
     let pixels: Vec<_> =
         pixels.iter().map(|(x, y)| if is_leaf(*x, *y) { [255; 4] } else { [0; 4] }).collect();
     let covered = |size: f32| {
-        let mut place = placed();
-        place.item.size = [size; 3];
+        // Four of them, each in another place inside its pixels, as when pictures are joined.
+        let places = [[-1.0, -0.99], [1.02, -1.01], [-1.01, 1.02], [1.01, 1.0]].map(|[x, y]| {
+            let mut place = placed();
+            place.item.size = [size; 3];
+            place.item.position = [x, y, 0.0];
+            place
+        });
         let (base_texture, alpha) = (first_texture(), Alpha::Mask(0.5));
         let material = Material { base_texture, alpha, ..unlit([1.0; 4]) };
-        let image = draw(&sheet(material, vec![texture(256, &pixels)]), vec![place], Vec::new());
+        let leaves = sheet(material, vec![texture(256, &pixels)]);
+        let image = draw(&leaves, places.to_vec(), Vec::new());
         let light: u32 = image.rgba.as_chunks::<4>().0.iter().map(|it| u32::from(it[0])).sum();
         let side = SIDE as f32 * size / 4.0;
-        light as f32 / (255.0 * side * side)
+        light as f32 / (255.0 * side * side * 4.0)
     };
-    for size in [4.0, 2.0, 1.0, 0.7, 0.5] {
+    for size in [1.9, 1.0, 0.7, 0.5] {
         let covered = covered(size);
-        assert!((0.5..1.5).contains(&(covered / share)), "{size}: {covered} of {share}");
+        assert!((0.85..1.15).contains(&(covered / share)), "{size}: {covered} of {share}");
     }
 }
 

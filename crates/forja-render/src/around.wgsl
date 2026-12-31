@@ -41,8 +41,12 @@ fn read_probe(probe: vec3i, level: i32, kind: i32, toward: vec3f) -> vec4f {
     return textureSampleLevel(probes, reflection_sampler, at / vec2f(textureDimensions(probes)), 0);
 }
 
+// The way back to what looks at a surface, and 1, when it is not the camera.
+var<private> looked_from: vec4f = vec4f(0);
+
 // Without a picture there is no camera.
 fn toward_camera(place: vec3f) -> vec3f {
+    if looked_from.w > 0 { return looked_from.xyz; }
     if view.air.z == 0 { return vec3f(0); }
     let ray = view.place.xyz - place;
     return select(view.eye.xyz, ray / max(length(ray), 0.0001), view.eye.w > 0);
@@ -65,7 +69,13 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other:
     let at = (place - levels[level].xyz) / gap - 0.5;
     let last = vec3f(PROBES - 1);
     let edges = min(at, last - at);
-    let share = saturate(min(edges.x, min(edges.y, edges.z)));
+    var share = saturate(min(edges.x, min(edges.y, edges.z)));
+    // The box goes with the camera by whole probes, and where it ends would jump with it. So its light ends a
+    // little before, at places that go with the camera itself.
+    if view.air.z != 0 && view.eye.w > 0 {
+        let within = last / 2 - 0.5 - abs(place - view.place.xyz) / gap;
+        share = min(share, saturate(min(within.x, min(within.y, within.z))));
+    }
     if share <= 0 { return Arriving(vec4f(0), vec4f(0)); }
     let first = floor(at);
     let part = at - first;

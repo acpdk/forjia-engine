@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use forja_assets::{Model, in_parallel};
 use forja_render::{Art, Frame, PlacedGroup, PlacedLamp, PlacedModel};
-use forja_schema::{Camera, Heights, NEAR_METRES, Projection};
+use forja_schema::{Camera, FAR_METRES, Heights, NEAR_METRES, Projection};
 use glam::{Mat3, Quat, Vec3};
 
+use crate::air::{Air, TO_EACH_SIDE, from_before, turned};
 use crate::chance::Chance;
 use crate::geometry::Geometry;
 use crate::surface::{Surface, environment, of_material, plain};
@@ -31,6 +32,7 @@ pub struct Judge<'a> {
     pub(crate) models: &'a BTreeMap<String, Model>,
     pub(crate) lands: Lands,
     geometry: Geometry,
+    air: Option<Air>,
     to_sun: Vec3,
     pub(crate) bounces: u32,
 }
@@ -69,7 +71,26 @@ pub struct Point {
     pub id: u64,
 }
 
+/// What is left to follow of a path of light.
+struct Way {
+    start: Vec3,
+    toward: Vec3,
+    /// The share of what arrives along it that counts.
+    share: Vec3,
+    bounce: u32,
+    /// Whether it comes from the camera.
+    is_seen: bool,
+}
+
+/// What becomes of a path in the fog.
+enum Crossed {
+    Arrives,
+    /// Its light comes from a place on the way, where it goes on by another one or ends.
+    Turns(Option<Way>),
+}
+
 pub(crate) struct Hit {
+    distance: f32,
     pub(crate) place: Vec3,
     /// From where a ray that leaves the surface starts, so that flat triangles that look round do not
     /// shade themselves.
@@ -78,7 +99,7 @@ pub(crate) struct Hit {
     pub(crate) flat: Vec3,
     smooth: Vec3,
     pub(crate) surface: Surface,
-    id: u64,
+    pub(crate) id: u64,
 }
 
 impl<'a> Judge<'a> {
@@ -96,7 +117,8 @@ impl<'a> Judge<'a> {
     fn with_lands(frame: &'a Frame, models: &'a BTreeMap<String, Model>, lands: Lands) -> Self {
         let geometry = Geometry::new(frame, models, &lands);
         let to_sun = Vec3::from(frame.sun.direction).normalize_or(Vec3::Y);
-        Self { frame, models, lands, geometry, to_sun, bounces: MOST_BOUNCES }
+        let air = Air::of(frame);
+        Self { frame, models, lands, geometry, air, to_sun, bounces: MOST_BOUNCES }
     }
 
     /// The same with light that bounces at most so many times, to find out how much an engine loses that
@@ -112,7 +134,6 @@ impl<'a> Judge<'a> {
             || frame.models.iter().any(|it| it.coat.is_some())
             || frame.groups.iter().any(|it| it.model.coat.is_some());
         let all = [
-            ("fog", frame.fog.is_some()),
             ("materials of the game", is_coated),
             ("water", !frame.waters.is_empty()),
             ("particles", !frame.effects.is_empty()),
@@ -143,7 +164,6 @@ impl<'a> Judge<'a> {
             coats: Vec::new(),
             models: frame.models.iter().map(uncoated).collect(),
             groups: frame.groups.iter().map(plain_group).collect(),
-            fog: None,
             waters: Vec::new(),
             effects: Vec::new(),
             smokes: Vec::new(),
@@ -265,35 +285,120 @@ impl<'a> Judge<'a> {
         is_seen: bool,
         chance: &mut Chance,
     ) -> (Vec3, Vec3) {
-        let (mut start, mut toward) = (start, toward);
-        let (mut direct, mut around) = (Vec3::ZERO, Vec3::ZERO);
-        let mut share = Vec3::ONE;
-        for bounce in 0..=self.bounces.saturating_add(1) {
+        let mut found = [Vec3::ZERO; 2];
+        self.go(Way { start, toward, share: Vec3::ONE, bounce: 0, is_seen }, chance, &mut found);
+        found.into()
+    }
+
+    /// Adds to `found` what a path finds from there on.
+    fn go(&self, mut way: Way, chance: &mut Chance, found: &mut [Vec3; 2]) {
+        while way.bounce <= self.bounces.saturating_add(1) {
+            let Way { start, toward, bounce, .. } = way;
             let is_first = bounce == 0;
-            let sum = if is_first { &mut direct } else { &mut around };
+            let is_seen = is_first && way.is_seen;
             let drawn = |opacity: f32| chance.is_in(opacity);
-            let Some(hit) = self.hit(start, toward, is_first && is_seen, drawn) else {
-                let light = if is_first && is_seen {
-                    self.background(toward)
-                } else {
-                    environment(self.frame, toward)
-                };
-                *sum += share * light;
+            let hit = self.hit(start, toward, is_seen, drawn);
+            let far = hit.as_ref().map(|it| it.distance);
+            if let Crossed::Turns(turned) = self.cross(&mut way, far, chance, found) {
+                let Some(turned) = turned else { break };
+                way = turned;
+                continue;
+            }
+            let sum = &mut found[usize::from(!is_first)];
+            let Some(hit) = hit else {
+                let light =
+                    if is_seen { self.background(toward) } else { environment(self.frame, toward) };
+                *sum += way.share * light;
                 break;
             };
-            *sum += share * hit.surface.glow;
-            if hit.surface.is_unlit {
-                break;
-            }
-            if bounce > self.bounces {
+            *sum += way.share * hit.surface.glow;
+            if hit.surface.is_unlit || bounce > self.bounces {
                 break;
             }
             let eye = -toward;
-            *sum += share * self.straight_light(&hit, eye);
-            let Some(next) = self.next(&hit, eye, &mut share, bounce, chance) else { break };
-            (start, toward) = next;
+            *sum += way.share * self.straight_light(&hit, eye);
+            let Some(next) = self.next(&hit, eye, &mut way.share, bounce, chance) else { break };
+            (way.start, way.toward) = next;
+            way.bounce += 1;
         }
-        (direct, around)
+    }
+
+    /// Takes a path through the fog, up to the thing that is so `far`.
+    ///
+    /// The light of the sun and the sky is what arrives at every place, so fog takes nothing from it.
+    fn cross(
+        &self,
+        way: &mut Way,
+        far: Option<f32>,
+        chance: &mut Chance,
+        found: &mut [Vec3; 2],
+    ) -> Crossed {
+        let is_seen = way.is_seen && way.bounce == 0;
+        let Some(air) = &self.air else { return Crossed::Arrives };
+        // Only fog with light covers what is behind everything, as in `sky.wgsl`.
+        let covers = is_seen && air.is_lit;
+        let Some(far) = far.or(covers.then_some(FAR_METRES)) else { return Crossed::Arrives };
+        let crossed = air.crossed(way.start, way.toward, far);
+        if !air.is_lit {
+            found[usize::from(way.bounce > 0)] += way.share * air.color * (1.0 - crossed);
+            way.share *= crossed;
+            return Crossed::Arrives;
+        }
+        if !is_seen {
+            let part = chance.part();
+            if part < crossed {
+                return Crossed::Arrives;
+            }
+            return Crossed::Turns(self.turn_in_air(air, way, part, chance, found));
+        }
+        // What the camera sees has much less noise with both.
+        let part = 1.0 - chance.part() * (1.0 - crossed);
+        let of_air = Way { share: way.share * (1.0 - crossed), ..*way };
+        if let Some(turned) = self.turn_in_air(air, &of_air, part, chance, found) {
+            self.go(turned, chance, found);
+        }
+        way.share *= crossed;
+        Crossed::Arrives
+    }
+
+    /// Where a path goes on from the place in the fog that this share of the light gets to.
+    fn turn_in_air(
+        &self,
+        air: &Air,
+        way: &Way,
+        part: f32,
+        chance: &mut Chance,
+        found: &mut [Vec3; 2],
+    ) -> Option<Way> {
+        let Way { toward, bounce, .. } = *way;
+        if bounce > self.bounces {
+            return None;
+        }
+        let start = way.start + toward * air.metres_to(way.start, toward, part).min(FAR_METRES);
+        let mut share = way.share * air.color;
+        found[usize::from(bounce > 0)] += share * self.straight_in_air(air, start, toward);
+        goes_on(&mut share, bounce, chance).then(|| {
+            let toward = from_before(toward, chance);
+            Way { start, toward, share, bounce: bounce + 1, is_seen: false }
+        })
+    }
+
+    /// The light straight from the sun and the lamps that the fog at a place sends against `toward`.
+    fn straight_in_air(&self, air: &Air, place: Vec3, toward: Vec3) -> Vec3 {
+        let Frame { sun, lamps, .. } = self.frame;
+        let is_clear = |has_shadows: bool, to_light: Vec3, far: f32| {
+            if has_shadows { self.clear_from(place, to_light, far) } else { 1.0 }
+        };
+        let mut sum = Vec3::from(sun.color)
+            * (turned(toward.dot(self.to_sun)) * is_clear(sun.shadows, self.to_sun, f32::INFINITY));
+        for placed in lamps {
+            let Some((to_lamp, distance, light)) = reaches(placed, place) else { continue };
+            let light = light * turned(toward.dot(to_lamp)) * air.crossed(place, to_lamp, distance);
+            let far = distance * (1.0 - part_inside(placed, to_lamp, distance));
+            let light = light * is_clear(placed.lamp.shadows, to_lamp, far);
+            sum += Vec3::from(placed.lamp.color) * light;
+        }
+        sum * TO_EACH_SIDE
     }
 
     /// Where a path goes on after a thing, and what is left of its share. Nothing if it ends there.
@@ -312,12 +417,8 @@ impl<'a> Judge<'a> {
             return None;
         }
         *share *= sent;
-        if bounce >= SURE_BOUNCES {
-            let goes_on = share.max_element().min(0.95);
-            if chance.part() >= goes_on {
-                return None;
-            }
-            *share /= goes_on;
+        if !goes_on(share, bounce, chance) {
+            return None;
         }
         Some((hit.place + hit.flat * (nudge(hit.place) * side.signum()), next))
     }
@@ -332,7 +433,14 @@ impl<'a> Judge<'a> {
         for placed in &self.frame.lamps {
             let color = Vec3::from(placed.lamp.color);
             if color.max_element() > 0.0 {
-                sum += color * self.lamp_light(hit, eye, placed);
+                let crossed = match &self.air {
+                    Some(air) if air.is_lit => {
+                        let away = Vec3::from(placed.item.position) - hit.place;
+                        air.crossed(hit.place, away.normalize_or_zero(), away.length())
+                    }
+                    _ => 1.0,
+                };
+                sum += color * crossed * self.lamp_light(hit, eye, placed);
             }
         }
         sum
@@ -349,15 +457,8 @@ impl<'a> Judge<'a> {
 
     /// The share of the light of a lamp that a surface sends to `eye`.
     pub(crate) fn lamp_light(&self, hit: &Hit, eye: Vec3, placed: &PlacedLamp) -> Vec3 {
-        let away = Vec3::from(placed.item.position) - hit.place;
-        let distance = away.length();
-        if distance >= placed.lamp.reach {
-            return Vec3::ZERO;
-        }
-        let toward = away / distance.max(1e-4);
-        // As `lamp_share` of `light.wgsl`.
-        let end = 1.0 - (distance / placed.lamp.reach).powi(4);
-        let sent = hit.surface.sends(toward, eye) * (end * end / (distance * distance).max(0.01));
+        let Some((toward, distance, light)) = reaches(placed, hit.place) else { return Vec3::ZERO };
+        let sent = hit.surface.sends(toward, eye) * light;
         if sent.max_element() <= 0.0 || !placed.lamp.shadows {
             return sent;
         }
@@ -369,7 +470,10 @@ impl<'a> Judge<'a> {
     fn clear(&self, hit: &Hit, toward: Vec3, far: f32) -> f32 {
         let side = hit.surface.normal.dot(toward).signum();
         let start = if side > 0.0 { hit.raised } else { hit.place };
-        let start = start + hit.flat * (nudge(hit.place) * side);
+        self.clear_from(start + hit.flat * (nudge(hit.place) * side), toward, far)
+    }
+
+    fn clear_from(&self, start: Vec3, toward: Vec3, far: f32) -> f32 {
         let mut clear = 1.0;
         let stopped = self.geometry.touch::<true>(start, toward, far, |touch| {
             clear *= 1.0 - self.surface(touch, toward).1.opacity;
@@ -417,7 +521,7 @@ impl<'a> Judge<'a> {
         };
         let raised = place + corners.iter().zip(shares).map(raise).sum::<Vec3>();
         let id = self.geometry.thing(touch).id;
-        Hit { place, raised, flat, smooth, surface, id }
+        Hit { distance: touch.distance, place, raised, flat, smooth, surface, id }
     }
 
     /// 1 if `flat` is on the front of the triangle, and -1 if not.
@@ -467,6 +571,29 @@ impl<'a> Judge<'a> {
         let sun = Vec3::from(self.frame.sun.color) * (disc * SUN_BRIGHTNESS);
         environment(self.frame, toward) + sun
     }
+}
+
+/// Whether a path goes on after some bounces, and then its share counts for those that do not.
+fn goes_on(share: &mut Vec3, bounce: u32, chance: &mut Chance) -> bool {
+    if bounce < SURE_BOUNCES {
+        return true;
+    }
+    let part = share.max_element().min(0.95);
+    if chance.part() >= part {
+        return false;
+    }
+    *share /= part;
+    true
+}
+
+/// The way to a lamp that reaches a place, how far it is and the share of its light that arrives, as
+/// `lamp_share` of `light.wgsl` says.
+fn reaches(placed: &PlacedLamp, place: Vec3) -> Option<(Vec3, f32, f32)> {
+    let away = Vec3::from(placed.item.position) - place;
+    let distance = away.length();
+    let end = 1.0 - (distance / placed.lamp.reach).powi(4);
+    let light = end * end / (distance * distance).max(0.01);
+    (distance < placed.lamp.reach).then(|| (away / distance.max(1e-4), distance, light))
 }
 
 /// The ray of a place in a picture, from -1 to 1 to the right and up, from where the camera starts to see.

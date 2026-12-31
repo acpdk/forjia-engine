@@ -29,9 +29,12 @@ struct Steps {
 
 // Pictures that count in the result: with more, what changes takes longer to be seen.
 const MOST = 16.0;
-const MOST_MOVED = 6.0;
+// The same for what moves: each step to another place blurs the last result a little.
+const MOST_MOVED = 4.0;
 // The same just after something that moved leaves the place free.
 const MOST_FREE = 1.0;
+// How much sharper what is new goes in where it moves, to make up for the blur of each step.
+const SHARPER = 0.5;
 // What the first picture counts at least, so that the next ones are not lost in it.
 const LEAST = 0.1;
 // How far from the mean of its neighbours a colour of before may be, in standard deviations.
@@ -198,9 +201,11 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     let moved = length((at - in.at) * vec2f(textureDimensions(last)));
     let is_still = select(saturate(1 - moved * 4), 0.0, step.a > 0 || is_free);
     let color = mix(likely, known.rgb, max(is_still * KEPT * left, steps.is_same));
-    // Each step from one picture to the next blurs a little what moves.
     let most = mix(MOST_AIRY, mix(MOST, MOST_MOVED, saturate(moved * 4)), max(left, steps.is_same));
     let count = min(known.a + nearest, most);
-    let fresh = near.rgb / max(near.a, 0.0001);
+    let plain = near.rgb / max(near.a, 0.0001);
+    let sharper = SHARPER * saturate(moved * 4) * (1 - steps.is_same);
+    // Within the colours around, so that no edge gets a line that is not there.
+    let fresh = clamp(plain + sharper * (plain - mean), low, high);
     return vec4f(untame(mix(color, fresh, nearest / count)), count);
 }

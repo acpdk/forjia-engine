@@ -230,6 +230,11 @@ impl MaterialArt {
         ["opacity", "cutoff"].iter().any(|it| self.source.contains(it))
     }
 
+    /// Whether what it bends may move while its numbers stay the same.
+    pub(crate) fn moves_with_time(&self) -> bool {
+        ["seconds", "wind"].iter().any(|it| self.source.contains(it))
+    }
+
     /// The file goes last, after what says its numbers and where they are.
     fn after(&self, before: &str, (group, binding): (u32, u32)) -> String {
         // A structure cannot be empty, nor a list.
@@ -484,9 +489,7 @@ impl Coats {
             placed.sort_by_key(|it| it.item.shape != Shape::Box);
             // Each one with its own grid is drawn by itself.
             let together = if loaded.reads_grid { 1 } else { placed.len().max(1) };
-            let group = |it: &[_]| {
-                self.group(gpu, loaded, it, (seconds_of(frame), eye_of(&frame.camera), past))
-            };
+            let group = |it: &[_]| self.group(gpu, loaded, it, (frame, past));
             placed.chunks(together).map(group).collect::<Vec<_>>()
         });
         Prepared(groups.collect())
@@ -512,12 +515,7 @@ impl Coats {
             .collect();
         things.sort_by(|a, b| b.0.total_cmp(&a.0));
         let prepare = |(_, ball, loaded, placed)| {
-            let group = self.group(
-                gpu,
-                loaded,
-                &[placed],
-                (seconds_of(frame), eye_of(&frame.camera), None),
-            );
+            let group = self.group(gpu, loaded, &[placed], (frame, None));
             Behind { group, ball }
         };
         things.into_iter().map(prepare).collect()
@@ -534,7 +532,12 @@ impl Coats {
             let loaded = self.loaded.get(&coat.name)?;
             let bytes =
                 coat_bytes((coat, &NO_ITEM), (&loaded.numbers, None), (seconds_of(frame), NO_EYE));
-            let coats = self.bind(gpu, &create_coats(gpu.0, (0, 0.0), &bytes), loaded, None);
+            let coats = self.bind(
+                gpu,
+                &create_coats(gpu.0, (0, (0.0, Bends::WHOLE), wind_of(frame, 0.0)), &bytes),
+                loaded,
+                None,
+            );
             Some(Film { pipeline: loaded.film.as_ref()?, coats })
         };
         films.filter_map(prepare).collect()
@@ -587,7 +590,7 @@ impl Coats {
         let numbers = (&loaded.numbers, None);
         let bytes = coat_bytes((coat, &item), numbers, (seconds_of(frame), NO_EYE));
         let mark = if loaded.has_holes { mark_of(&bytes) } else { 0 };
-        let coats = create_coats(gpu.0, (place, 0.0), &bytes);
+        let coats = create_coats(gpu.0, (place, (0.0, Bends::WHOLE), wind_of(frame, 0.0)), &bytes);
         Some(Coated { pipelines, coats: self.bind(gpu, &coats, loaded, None), mark })
     }
 
@@ -607,21 +610,26 @@ impl Coats {
         gpu: (&wgpu::Device, &wgpu::Queue),
         loaded: &'a Loaded,
         placed: &[&PlacedCoat],
-        (seconds, eye, past): (f32, [f32; 4], Option<&Past>),
+        (frame, past): (&Frame, Option<&Past>),
     ) -> Group<'a> {
+        let (seconds, eye) = (seconds_of(frame), eye_of(&frame.camera));
+        let wind = wind_of(frame, 0.0);
         let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
         let corners = loaded.corners.as_ref();
         let changes = loaded.has_holes || corners.is_some();
         let grid = placed.first().and_then(|it| it.grid.as_ref()).filter(|_| loaded.reads_grid);
         let of_grid = grid.filter(|_| changes).map(grids::mark);
-        let mark = |bytes: &[u8]| if changes { mark_of((bytes, &of_grid)) } else { 0 };
+        let mark = |bytes: &[u8]| {
+            if changes { mark_of((bytes, &of_grid, wind.map(f32::to_bits))) } else { 0 }
+        };
         let numbers = (&loaded.numbers, corners);
         let bytes: Vec<_> = placed
             .iter()
             .map(|it| coat_bytes((&it.coat, &it.item), numbers, (seconds, eye)))
             .collect();
         let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
-        let coats = create_coats(gpu.0, (0, ago_of(past, seconds)), &bytes.concat());
+        let coats =
+            create_coats(gpu.0, (0, (ago_of(past, seconds), Bends::WHOLE), wind), &bytes.concat());
         let coats = self.bind(gpu, &coats, loaded, grid);
         let items = items::Prepared::new(
             gpu.0,
@@ -745,14 +753,44 @@ pub(crate) fn ago_of(past: Option<&Past>, seconds: f32) -> f32 {
     past.map_or(0.0, |past| seconds - past.seconds)
 }
 
+/// The wind of the scene as `at.wgsl` reads it, with `seconds` for things whose bytes have none.
+pub(crate) fn wind_of(frame: &Frame, seconds: f32) -> [f32; 4] {
+    let wind = frame.wind.as_ref();
+    let wind = wind.map(|it| glam::Vec3::from(it.direction).normalize_or_zero() * it.speed);
+    wind.unwrap_or_default().extend(seconds).to_array()
+}
+
+/// How much of what a material of the game bends is drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct Bends {
+    /// The share of their way that the corners go.
+    pub(crate) share: f32,
+    /// Whether the surface looks another way too, which needs three times as many corners.
+    pub(crate) turns: bool,
+}
+
+impl Bends {
+    pub(crate) const WHOLE: Self = Self { share: 1.0, turns: true };
+
+    /// For things whose corners go up to `far`. The largest has that `radius`, and its corners go up to
+    /// `far_there`. All are in pixels. It ends little by little where nobody sees it.
+    pub(crate) fn seen_as(far: f32, (far_there, radius): (f32, f32)) -> Self {
+        // The surface turns as much as the way is long beside the thing.
+        let turned = far_there * far_there / (2.0 * radius);
+        Self { share: ((far - 2.0) / 2.0).clamp(0.0, 1.0), turns: turned > 1.0 }
+    }
+}
+
 /// The `Coats` of `at.wgsl`, from the thing with the number `first`.
 pub(crate) fn create_coats(
     device: &wgpu::Device,
-    (first, ago): (u32, f32),
+    (first, (ago, bends), wind): (u32, (f32, Bends), [f32; 4]),
     coats: &[u8],
 ) -> wgpu::Buffer {
-    // The list begins where four numbers end.
-    let start = [first, ago.to_bits(), 0, 0].into_iter().flat_map(u32::to_le_bytes);
+    let [x, y, z, seconds] = wind.map(f32::to_bits);
+    // The list begins where eight numbers end.
+    let start = [first, ago.to_bits(), bends.share.to_bits(), bends.turns.into(), x, y, z, seconds];
+    let start = start.into_iter().flat_map(u32::to_le_bytes);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("coats"),
         contents: &start.chain(coats.iter().copied()).collect::<Vec<u8>>(),

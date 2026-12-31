@@ -4,6 +4,7 @@ use forja_schema::{Camera, Projection};
 use glam::Vec3;
 
 use crate::detail::UNSEEN;
+use crate::groups::Unseen;
 use crate::lamp_shadows::{FACES, LampShadow, MAX_SHADOWS, side_of};
 use crate::models::{Loaded, Models};
 use crate::sight::{Ball, Sight};
@@ -12,6 +13,8 @@ use crate::{Frame, PlacedLamp, PlacedModel, RenderError};
 /// Most triangles of the models in one picture, counting for each entity those that it needs at its
 /// distance.
 pub(crate) const MAX_PICTURE_TRIANGLES: u64 = 50_000_000;
+/// Of [`UNSEEN`], how wrong they may be with [`Quality::fine_models`](crate::Quality::fine_models).
+const FINE: f32 = 0.25;
 /// How much more wrong the models may be each time that they do not fit.
 const COARSER: f32 = 1.25;
 /// The most wrong that they may be, in pixels. A picture that does not fit then is refused.
@@ -43,20 +46,23 @@ impl Models {
         let groups: Vec<_> = groups
             .flat_map(|(group, loaded)| {
                 let seen = self.groups.of(group, loaded).seen_from(self.eye.get());
-                seen.into_iter().map(move |it| (loaded, it.count(), it.pixels))
+                seen.into_iter().map(move |it| (loaded, it))
             })
             .collect();
         let of_eye = |pixels: &dyn Fn(Ball) -> Option<f32>, mistake: f32| {
             let triangles = models.iter().filter_map(|(loaded, seen)| {
-                Some(loaded.triangles_with(mistake / (pixels(seen.ball)? * seen.scale)))
+                Some(
+                    loaded
+                        .triangles_with(Unseen::only(mistake / (pixels(seen.ball)? * seen.scale))),
+                )
             });
             triangles.fold(0, u64::saturating_add)
         };
         let of_camera = |mistake: f32| {
             // Lamps do not count them yet.
-            let of_groups = groups.iter().fold(0_u64, |sum, (loaded, copies, pixels)| {
-                let each = loaded.triangles_with(mistake / pixels);
-                sum.saturating_add(each.saturating_mul(*copies))
+            let of_groups = groups.iter().fold(0_u64, |sum, (loaded, seen)| {
+                let each = loaded.triangles_with(seen.unseen(loaded, mistake));
+                sum.saturating_add(each.saturating_mul(seen.count()))
             });
             of_eye(&camera, mistake).saturating_add(of_groups)
         };
@@ -66,8 +72,9 @@ impl Models {
             of_camera(mistake).saturating_add(most_of_lamps(of_lamps))
         };
         // Most pictures fit so.
-        if count(UNSEEN) <= most {
-            return Ok(UNSEEN);
+        let least = if frame.quality.fine_models { UNSEEN * FINE } else { UNSEEN };
+        if count(least) <= most {
+            return Ok(least);
         }
         // That is quick, but it takes a lamp near a large model as if it drew all of it six times. When
         // it may not fit, what each map of each lamp draws is counted.
@@ -89,7 +96,7 @@ impl Models {
             let of_lamps = most_of_lamps(maps.iter().map(of_lamp).collect());
             of_camera(mistake).saturating_add(of_lamps)
         };
-        let mistakes = std::iter::successors(Some(UNSEEN), |it| Some(it * COARSER));
+        let mistakes = std::iter::successors(Some(least), |it| Some(it * COARSER));
         let mut mistakes = mistakes.take_while(|it| *it <= COARSEST);
         mistakes.find(|it| count(*it) <= most).ok_or(RenderError::TooMuch)
     }

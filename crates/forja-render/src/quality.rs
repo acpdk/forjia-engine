@@ -30,12 +30,22 @@ pub struct Quality {
     /// shadow maps of the sun that are far away, what rooms reflect and the bounced light. It costs the
     /// same with few pixels, and what stops moving ends the same. Pixel art goes without it.
     pub spread: u32,
+    /// Draws the models with a quarter of the mistakes that their distance allows, so that they change little
+    /// when the camera comes nearer. It is to compare with; no game needs it.
+    pub fine_models: bool,
 }
 
 impl Default for Quality {
     /// The plainest way: every pixel once.
     fn default() -> Self {
-        Self { resolution: 1.0, steady: false, many_lamps: false, skip_hidden: false, spread: 1 }
+        Self {
+            resolution: 1.0,
+            steady: false,
+            many_lamps: false,
+            skip_hidden: false,
+            spread: 1,
+            fine_models: false,
+        }
     }
 }
 
@@ -58,6 +68,7 @@ impl Quality {
             many_lamps: self.many_lamps || other.many_lamps,
             skip_hidden: self.skip_hidden || other.skip_hidden,
             spread: self.spread.max(other.spread),
+            fine_models: self.fine_models || other.fine_models,
         }
     }
 }
@@ -144,6 +155,7 @@ mod tests {
             many_lamps: true,
             skip_hidden: true,
             spread: 4,
+            fine_models: true,
         };
         let chosen = Frame { quality: all, ..plain.clone() };
         let [plain, chosen] = [plain, chosen].map(|it| renderer.render(&it, 128, 72).unwrap());

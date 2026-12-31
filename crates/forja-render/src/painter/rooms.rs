@@ -38,7 +38,7 @@ impl Painter {
         let mut hasher = DefaultHasher::new();
         room.mark(&mut hasher);
         for matrix in room.matrices() {
-            things.mark(matrix).hash(&mut hasher);
+            things.mark(matrix, reflections::SIDE).hash(&mut hasher);
         }
         for corner in room.kept_corners() {
             self.lamp_maps.mark_at(corner).hash(&mut hasher);

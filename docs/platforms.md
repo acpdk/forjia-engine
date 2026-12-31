@@ -13,7 +13,7 @@ card. These rules decide what `forja-render` may use. Every change to it follows
   the resolution by itself down to half the width and height, or the pictures per second, as the quality
   mode of the player says, but not in a browser ([debt](debt.md) E34).
 - **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
-  needs a small tolerance. `scripts/check_pictures.py` makes it with five scenes, from pixel art to
+  needs a small tolerance. `scripts/check_pictures.py` makes it with six scenes, from pixel art to
   realistic, between Linux, Windows, macOS, an emulated Android, a simulated iPhone and Chrome,
   with the drivers of CI (E2).
 - **Not promised**: which of two surfaces is seen when they are almost in the same place, such as a

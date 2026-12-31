@@ -211,6 +211,37 @@ fn the_light_goes_little_by_little_to_the_one_of_a_picture_alone() {
     assert!(next(&away, 1) == draw(&away), "another place has all its light at once");
 }
 
+#[test]
+fn the_light_does_not_jump_when_the_camera_walks() {
+    // Lamps between a wall and the ground, whose light larger cells know worse.
+    let wall = thing(Vec3::new(0.0, 5.0, -5.0), Vec3::new(200.0, 10.0, 1.0), [0.8; 3]);
+    let ground = thing(Vec3::new(0.0, -0.5, 0.0), Vec3::new(200.0, 1.0, 200.0), [0.8; 3]);
+    let lamps = (0..20_u8).map(|index| {
+        let place = Vec3::new(f32::from(index) * 2.0 - 10.0, 0.4, -4.1);
+        let lamp = Lamp { color: [2.0; 3], reach: 6.0, ..Lamp::default() };
+        PlacedLamp { lamp, item: thing(place, Vec3::splat(0.05), [1.0; 3]) }
+    });
+    let lamps: Vec<_> = lamps.collect();
+    let at = |right: f32| {
+        let eye = Vec3::new(right, 2.0, 0.0);
+        let mut frame = frame(eye, eye + Vec3::new(9.0, 0.0, -4.5), vec![wall, ground]);
+        frame.lamps = lamps.clone();
+        draw(&frame)
+    };
+    // The smallest box goes one probe to the right at half a metre, the second at one metre, and so on.
+    for place in [0.5, 1.0, 2.0, 4.0] {
+        let [last, next] = [-0.001, 0.001].map(|step| at(place + step));
+        let places = (1..16_u8).flat_map(|y| (1..16_u8).map(move |x| (x, y)));
+        let jumps = places.map(|(x, y)| {
+            let [last, next] =
+                [&last, &next].map(|it| color(it, f32::from(x) / 16.0, f32::from(y) / 16.0)[0]);
+            (last - next).abs()
+        });
+        let most = jumps.fold(0.0, f32::max);
+        assert!(most <= 4.0, "{place}: {most}");
+    }
+}
+
 /// A cube of one metre that gives light.
 fn cube(emissive: [f32; 3], looks: Vec<Look>) -> Renderer {
     cube_of(Material { emissive, ..Material::default() }, looks)

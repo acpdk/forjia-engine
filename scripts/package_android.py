@@ -3,8 +3,8 @@
     python3 scripts/package_android.py GAME --id com.example.game --out game.apk \\
         [--target aarch64-linux-android] [--debug] -- play scenes/arena.json --bindings bindings.json
 
-GAME is a program of the workspace in `games/GAME`, whose folder goes in the package without its
-code. What follows `--` is its command line, with each file as an argument of its own: `--sounds FILE`,
+GAME is a program of the workspace in `games/GAME`, whose folder goes in the package without what
+only serves to make it (`published.py`). What follows `--` is its command line, with each file as an argument of its own: `--sounds FILE`,
 not `--sounds=FILE`. It runs on Linux x86-64 with `zip`, the Android SDK in `ANDROID_HOME` with platform
 35 and build tools 35 or later, its NDK in `ANDROID_NDK_HOME`, a JDK, and `rustup target add` for the
 target.
@@ -29,7 +29,7 @@ TEST_KEY = ROOT / "target/android-test.keystore"
 TEST_PASSWORD = "android"
 
 
-def build(game, target, is_library=True):
+def build(game, target, is_library=True, for_players=True):
     """The program as a library, because SDL's activity loads it and calls its `main`; or as it is, for a
     console."""
     ndk = Path(os.environ["ANDROID_NDK_HOME"])
@@ -46,7 +46,7 @@ def build(game, target, is_library=True):
     # SDL has some C++, whose library Android does not provide. Some devices have pages of 16 KB.
     link = [*["-shared"] * is_library, "-lc++_static", "-lc++abi",
             "-Wl,--no-undefined,-z,max-page-size=16384"]
-    return built_program(game, target, link, environment)
+    return built_program(game, target, link, environment, for_players=for_players)
 
 
 def sdl_java():

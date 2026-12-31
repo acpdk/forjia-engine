@@ -2,12 +2,14 @@
 
 A game engine written for AI agents, in Rust on [wgpu](https://wgpu.rs). There is no editor: an
 agent writes a level as text and rules as code, plays the game without a window and reads the
-result as JSON. It is meant to become one of the engines of [ForjIA](https://github.com/acpdk/forjia).
+result as JSON. It is one of the engines of [ForjIA](https://github.com/acpdk/forjia), which uses it for a
+new game unless told otherwise.
 
-**State: early.** It draws boxes, balls, capsules, 3D models with textures and animations, pixel art
-and drawn characters with bones, moves things with physics in 2D or 3D, and plays two small examples, in a window or without one, with sound.
-ForjIA cannot use it yet. What comes next is in
-[docs/roadmap.md](docs/roadmap.md).
+**State: early.** It draws 3D models with textures and animations, grounds, water, cloth, hair, particles,
+smoke, pixel art and drawn characters with bones, with materials that each game writes. It moves things with
+physics in 2D or 3D and plays with sound, in a window, in a browser, on a phone or without a screen. Few real
+graphics cards and devices have been tried. What comes next is in
+[docs/roadmap.md](docs/roadmap.md), and what is not good enough yet in [docs/debt.md](docs/debt.md).
 
 ## Try it
 
@@ -26,24 +28,25 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input\|bindings\|sounds\|promises` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
+| `schema scene\|input\|bindings\|sounds\|promises` | JSON Schema of the format, the actions and axes of the game, its most players and its ticks per second |
 | `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--physics] [--entity ID]` | How the game ended, its events and state, whether it [kept its promises](#promises-of-a-game) in every tick and [what is wrong in its physics](#faults-of-the-physics) |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
-| `capture SCENE --inputs FILE --tick N --out FILE.png [--width W] [--height H]` | What the camera sees at a tick |
+| `capture SCENE --inputs FILE --tick N --out FILE.png [--bindings FILE] [--width W] [--height H]` | What the camera sees at a tick, with the [touch controls](#controls) of the bindings if they are given |
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
-| `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
+| `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png] [--width W] [--height H] [--paths N] [--bounces N]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
+| `motion SCENE --inputs FILE --tick N [--pictures N] [--aside M/S] [--ahead M/S] [--turn DEG/S] [--resolution SHARE] [--spread N] [--width W] [--height H] [--out FILE.png]` | [What flickers, jumps or leaves a trail](docs/motion.md) while the camera and the things move, on which entity, where and how much |
 | `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `network SCENE --inputs FILE [--players N] [--entity ID...] [--delay MS] [--jitter MS] [--loss PERCENT] [--seed N]` | How a game for several players is [seen by each one](docs/network.md) over an invented bad network, and what it costs |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
-`run`, `verify`, `capture`, `measure`, `listen`, `save` and `play` go on from a saved game with
+`run`, `verify`, `capture`, `measure`, `judge`, `motion`, `listen`, `save` and `play` go on from a saved game with
 `--from FILE.json`. Tick 0 of the inputs is then the next tick of the saved game, while `--tick` still counts
 from the start of the game.
 
@@ -161,6 +164,60 @@ bot   {"quit": true}
 - `audio` measures the mix that `listen` would save.
 - `--save-inputs` writes what the bot did as an input log. Played with `run`, it gives the same `hash`, so a
   game that a bot finished once becomes a test.
+
+## A scene
+
+A level is a JSON file. This one is whole, and [the example](games/minimal/scenes/arena.json) has more in it:
+
+```json
+{"format": 2, "seed": 7, "background": [0.02, 0.03, 0.06],
+ "camera": {"position": [0, 11, 9], "target": [0, 0, 0], "projection": {"kind": "perspective", "fov_degrees": 50}},
+ "entities": [
+   {"id": "player", "tags": ["alive"], "position": [0, 0.4, 0], "size": [0.8, 0.8, 0.8], "color": [0.1, 0.45, 1]}]}
+```
+
+- Places and sizes are in metres, y goes up, turns are in degrees and colours are linear from 0 to 1.
+- `fov_degrees` is the angle that the camera sees from top to bottom. For 2D and isometric games, the
+  `projection` `{"kind": "orthographic", "height": 10}` shows 10 metres and makes nothing smaller with distance.
+- An entity is a box unless something else in it says what it shows, such as a `model`, a `sprite` or a `cloth`.
+- `check` finds the mistakes, and `schema scene` explains every field. The sections below say how to use them.
+
+## Rules of a game
+
+The rules are a type with the trait `Game`, and `main` gives it to `forja_cli::run`. Start from
+[games/starter](games/starter/src/lib.rs); [games/minimal](games/minimal/src/lib.rs) is a whole small game.
+
+- `State` is what the rules remember between ticks, with `Clone`, `Serialize` and `Deserialize`. Everything that changes goes there or in `World`: what is
+  kept elsewhere is neither saved nor repeated, and `verify` finds it.
+- `Action` and `Axis` are what a player does, and `ACTIONS` and `AXES` name them for input logs and bindings.
+- `check_scene` says what the rules need and the scene lacks, `start` gives the first `State`, and `status`
+  whether the game goes on.
+- `step` runs in each tick, before the physics. `input.is_held(action)` is true or false, and
+  `input.axis(axis)` goes from -1 to 1, from 0 to 1 for a pedal, or in counts for a mouse.
+- `PLAYERS` is how many can play at once, 1 unless the game says otherwise and 64 at most.
+  `input.player(number)` has what each one does, from 0, and nothing for one who is not in the game. In the input
+  log a span has its `player`. `play` gives all the devices to player 0.
+  [docs/network.md](docs/network.md) says how one game is played from several places.
+- `after_physics` runs when everything has moved, in the same tick: report there what hit something.
+- `world.bodies` has the entities by their id, `world.ids_with_tag("coin")` finds some, and `world.camera` is
+  the camera. The rules change, add and remove them, and the next picture shows it.
+- `world.tick()` is the clock and `world.random_u32()` the only source of chance, which starts at the `seed`
+  of the scene. Use no other clock or chance, and nothing whose order changes, such as a `HashMap`: the same
+  scene and inputs must give the same game.
+- `world.emit("coin_collected", "coin_1")` reports an event, which `run` shows and [a sound](#sound) may
+  follow. `world.new_events()` are those of the last tick.
+- The other functions of `Game` are in [Levels](#levels), [Menus](#menus), [Sound](#sound) and
+  [Force feedback](#force-feedback).
+
+What a player does is an input log. Ticks count from 0, and `to` is the first one without it:
+
+```json
+{"format": 1, "ticks": 600, "spans": [
+  {"from": 0, "to": 240, "actions": ["right"]},
+  {"from": 240, "to": 480, "actions": ["up"], "axes": {"x": 0.5}}]}
+```
+
+- Limits: 1,000,000 ticks, fewer with many entities, and 1,000 spans.
 
 ## Models and textures
 
@@ -321,10 +378,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   it takes. When something changes, the light goes to the new one little by little, in about a third of
   a second at any rate of pictures, so that no picture waits for all of it.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
-  or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
-  blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
-  camera or hidden, comes from the `room` or the sky, so a scene with both looks best. It costs the
-  most when a large part of the picture shines.
+  or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
+  they are, the more it blurs, and a matt one shows nothing. What the picture does not show is a little
+  simpler in them, so nothing needs to be prepared and no `room` is needed for it. Sprites, puppets and maps
+  are reflected only where the picture shows them, and fire, smoke, particles and water are not. It costs the most when a large part of the picture shines.
 - `look` with `"focus": {"on": ["hero"]}` says what the player looks at, such as the two that talk. The sun
   and the lamps give it the shadows of real light: fine where two things touch, and softer the further
   they fall, as the real sun and a lamp of its size leave them. It is for talks and close views: what is
@@ -366,7 +423,7 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 - A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
   of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
-  and with `bounced_light` models send no light back.
+  with `bounced_light` models send no light back, and with `mirrors` they are not reflected.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
 ## Materials of the game
@@ -406,7 +463,8 @@ fn surface(at: At, plain: Surface) -> Surface {
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
   it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
-  `size`, `normal`, `to_eye`, `seconds` and `numbers`.
+  `size`, `normal`, `to_eye`, `seconds`, `numbers` and `wind`, that of the scene in metres per second, turned
+  as `own`.
 - `smooth_chance(place)` is noise from 0 to 1 that is the same on every graphics card: a place 1 away
   has another value. Add it at several sizes for stone, rust, clouds or wood. `chance(vec3i)` is one
   value for each whole place.
@@ -667,6 +725,8 @@ cannot be turned. With `"physics": {"motion": "fixed"}` people walk on it and th
 The file is a JSON list with `[x, y, z, turn, size]` for each copy: the middle of its bottom, in metres
 from the entity, the degrees that it is turned around y, and its size, where 1 is that of the entity.
 A scene shows 200,000 copies at most. They are only drawn: what a player touches needs its own entity.
+To move them with the wind, give the entity a `material` whose `corner` reads `at.wind`, with a `reach` as
+short as it can be: the longer it is, the more it costs. Their shadows go with them.
 
 ## Water
 
@@ -737,8 +797,10 @@ Flags, curtains, capes and fur are described with a few numbers, and need no mod
   corners `low` and `high` of the box around it, the speed of its `fastest` point, near 0 at rest, and
   how much its most pulled thread is `stretch`ed. Rules read the same with `world.soft_thing(id)`,
   change `body.cloth` and `body.hair`, and change `world.wind`.
+- `gusts` of `wind`, from 0 to 1, is how much it changes from one moment and place to another. Without them a
+  flag hardly moves.
 - Limits: 16 entities with cloth or hair, a cloth of 50 metres a side, and hair of 2 metres.
-- A cloth has one colour and goes through itself.
+- Without a material a cloth has one colour. It goes through itself.
 - Its cost on a graphics card is not measured yet; `measure` tells the time without each one.
 
 ## The shape of the picture
@@ -792,7 +854,8 @@ shows its middle.
   layers, see [drawings in high resolution](#drawings-in-high-resolution).
 - `palette` limits the whole picture to those colours. Without it any colour is possible.
 - `relief` is a normal map: with it the sheet receives the light of the `sun` and the lamps. `"lit": true`
-  receives it without one, evenly.
+  receives it without one, evenly. `"volume": 1` makes the relief from the drawing: see
+  [volume from a flat drawing](#volume-from-a-flat-drawing).
 - Positions stay exact in the rules. With an orthographic camera, the camera, sprites and maps are only
   moved to a whole pixel when they are drawn, so nothing shakes.
 - Rules change what is seen with `body.sprite`: `sprite.play("walk", world.tick())` starts an animation
@@ -820,6 +883,25 @@ if let Some((column, row)) = world.tile_at("level", front) {
   What is seen, what collides and the light that it stops change together, and only for that entity.
 - Saved games keep the changed tiles. `run` shows them in `changed_tiles` of the entity, as
   `[row, column, tile]`.
+
+### Volume from a flat drawing
+
+`"volume": 1` in a sheet gives relief to its drawings with nothing to prepare, in pixel art and with `smooth`:
+
+```json
+"sheets": {"dragon": {"image": "art/dragon.png", "smooth": true, "volume": 1, "cell": [512, 512],
+                      "animations": {"stand": {"cells": [0]}}}}
+```
+
+- The drawing swells from its outline to its middle, dark lines and changes of colour are grooves, and what is
+  lighter than its surroundings stands out. From 0 to 4: 1 is the natural one, and 2 is twice as steep.
+- The sheet receives light as with `lit`: what looks to the front has the same light, what turns to the sun or to a
+  lamp has more, and what turns away has less. A lamp may have the same z.
+- Use it for characters, plants, rocks and objects. It looks wrong in a sky, a far landscape or a whole painting,
+  because it does not know what is in front of what: leave those `lit`. Shadows painted in the drawing stay.
+- A drawing cut at the edge of its cell goes on in the next tile, so it has no outline there.
+- It cannot be together with `relief`. It is made when the level loads: about 40 ms for a drawing of 680 x 472
+  pixels in one core of a server, and each drawing takes one core.
 
 ## Drawings in high resolution
 
@@ -851,6 +933,31 @@ is behind. Both also work in pixel art, for example for a soft light, and nothin
 - An image casts a shadow when it hides at least half of the light: with `blend` `over` and an `opacity` from 0.5.
 - Limits: a smooth sheet shows up to 256 different cells.
 
+### Drawings with thickness
+
+With `"thick": true` in a sheet, its sprites are bodies cut out of a board: the drawing in front, the same behind,
+and a side with the colours of its edge. The third number of the `size` of the entity is how thick it is, in metres.
+
+```json
+"sheets": {"fox": {"image": "art/fox.png", "smooth": true, "lit": true, "thick": true, "cell": [331, 400],
+                   "animations": {"still": {"cells": [0]}}}},
+"entities": [
+  {"id": "fox", "position": [0, 0.85, 0], "size": [1.4, 1.7, 0.1], "color": [1, 1, 1],
+   "sprite": {"sheet": "fox", "animation": "still"}}
+]
+```
+
+- It is for a camera with perspective in a level with different z: the drawings hide each other and leave shadows on
+  the rest, and fog and what `look` does with depth, such as `contact_shade`, work as with 3D things.
+- Lines and colours stay as they were drawn. With `lit`, light only goes softly from the side that looks at it to
+  the other. With a `relief`, each pixel takes the light of where it looks.
+- From 0.05 to 0.15 metres are enough for a character or a tree. Pixel art looks best with a whole number of its
+  pixels: 0.125 is two of them with 16 in a metre.
+- Put the light of a lamp in front of its drawing. Inside of the thickness it lights from behind.
+- Pixels less than half opaque are left out, also with `smooth`. What has a `paint`, tile maps and characters with
+  bones stay flat.
+- [examples/](examples/README.md) has a level made so, with the blur of a lens.
+
 ## Shadows in a flat level
 
 In a level of sprites and tile maps, the light of a `lamp` with `flat_shadows` stops at the entities with
@@ -868,7 +975,7 @@ resolution.
 ]
 ```
 
-- `"lit": true` makes a sheet receive the light of the sun and the lamps evenly. Use it, or a `relief`, for all
+- `"lit": true` makes a sheet receive the light of the sun and the lamps evenly. Use it, a `volume` or a `relief` for all
   that must be dark in the shadows. A sheet without them keeps its colours. In the dark a lit sheet is black, so give
   the `sun` some `ambient`.
 - Only x and y count: a background is in the shadow of a wall whatever the z of each. Leave `blocks_light`
@@ -920,7 +1027,8 @@ in pixel art or `smooth`, each one alone with a clear background.
 - `parts` go from the one behind to the one in front. A part with several bones, each one hanging from the one
   before, bends at their joints without getting thinner. `bend` says how softly: few pixels for an elbow and
   many for a tail. The two arms may be the same drawing, with a darker `color` for the one behind.
-- A pose only names what changes; each bone goes on by itself to the next pose that names it, and at the end
+- A pose moves bones with `turn` and `move`, makes them larger with `scale`, across and up, and changes a
+  `drawing`. It only names what changes; each bone goes on by itself to the next pose that names it, and at the end
   to the first one. `way` is `smooth`, `straight` for what turns evenly, or `hold` to change at once.
 - `animation` of the entity works as that of [models](#animations): `body.animation` plays, mixes and repeats
   in the same way. Without it the puppet is at rest.
@@ -939,7 +1047,8 @@ in pixel art or `smooth`, each one alone with a clear background.
 
 A game names what a player does: actions, such as `jump`, and axes, such as `steer`. `bindings.json`
 says which keys, mouse, gamepad, wheel, pedals or joystick do it; `schema bindings` explains the
-format and [the example](games/minimal/bindings.json) uses it. Gamepad buttons have the same names on
+format and [the example](games/minimal/bindings.json) uses it: an axis takes a `source`, with its `deadzone`,
+`scale` and `invert`, or `pedal` for one that rests at an end, or two keys, `negative` and `positive`. Gamepad buttons have the same names on
 every brand. The controls of wheels and joysticks have numbers that depend on the model:
 `devices --watch 10` shows them while somebody moves each one.
 
@@ -1067,6 +1176,8 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
   {"name": "go_on", "text": "Go on"}, {"name": "again", "text": "Start again"}]}}
 ```
 
+- `color` is the colour of the entries and `chosen_color` the one of the entry that would be chosen. With
+  `can_go_back` as false, the player has to choose.
 - `Game::MENU_CONTROLS` says which actions of the game go up and down, choose and go back. Every device
   that is bound to them works.
 - `world.open_menu("pause")` opens it. Until the player closes it, the rules do not run, nothing moves and
@@ -1078,7 +1189,7 @@ A menu is part of the scene, as its texts, and part of the game: an input log pl
 - In the first tick after it, `world.menu_choice()` says the menu and the entry; without an entry, the
   player went back. The rules decide what follows, such as opening another menu or `world.enter`.
 - Input logs, events, `--tick` and saved games count the ticks of menus too: `world.ticks_played()`.
-- The answers have the open menu as `menu`, with its entries and the one that would be chosen. The events
+- The answers have the open menu as `menu`, with its entries and the one that would be chosen, and the rules read it with `world.open_menu_entry()`. The events
   `menu_opened`, `menu_moved`, `menu_chosen` and `menu_left` say what happened, and can have a sound.
 - To open one in a new level, do it in `Game::enter`: `world.enter` takes away the one opened in its tick.
   When the game ends in the tick that opens a menu, it is seen but nobody can answer it: end it after the
@@ -1101,7 +1212,7 @@ cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json -
 - It is JSON on one line. An agent may read it, or change it to try a situation without playing until
   there: `world.state` is the state of the game and `world.bodies` its entities.
   Some numbers take 64 bits, which JavaScript would change: edit it with something else, such as Python.
-- The state of a game has to be readable too: `#[derive(Deserialize, Serialize)]`. A saved game is read back
+- The state of a game has to be readable too: `#[derive(Clone, Deserialize, Serialize)]`. A saved game is read back
   before it is written, and refused when something would be lost.
 - With physics, what rests or slides may end a hair away from where it would have without stopping.
 - A change of the state in the rules makes older saved games unreadable, unless the new field has a
@@ -1210,6 +1321,12 @@ A box, a ball or a capsule with `breaks` breaks into pieces that fall, roll and 
 `schema sounds` explains the format and [the example](games/minimal/sounds.json) uses it. The rules
 do not change: `world.emit("coin_collected", &coin)` is enough. Report the event before removing its
 entity, and the sound comes from its side of the screen.
+
+```json
+"events": {"coin_collected": {"files": ["sounds/coin_1.flac", "sounds/coin_2.flac"], "volume_db": -3}}
+```
+
+The `files` of an event take turns, so that a frequent sound does not tire.
 
 A sound that lasts, such as an engine, is a loop. `Game::sound_loops` says after each tick which there
 are, as `Game::forces` does with the wheel:
@@ -1333,6 +1450,25 @@ bindings.json
 
 So a package is a folder with the final program, that file, and the scenes, models and sounds.
 
+### What players can see
+
+A final program has no names of functions, and `package_*.py` leave out of a package what only serves to
+make the game. On a computer nothing packs the game yet: build it with the options that
+`python3 scripts/published.py options GAME` gives as a list in JSON, copy the files, and run
+`python3 scripts/published.py files FOLDER` on the copy.
+
+- The program does not tell the folders of the computer that built it. A panic still says its file and line,
+  such as `src/scripts.rs:12:5`.
+- It only does `play`, and `check` to try the package: the others are left out with the feature
+  `for_players` of `forja-cli`. Use a build without it for `run`, `capture`, `bot` and the rest.
+- Materials (`.wgsl`) have no comments, and short names in place of those that only they use. They
+  look the same. A mistake is easier to read in the originals: run `check` there first.
+- `inputs`, `promises.json`, `*.md` and hidden files stay out, unless the command line of the package names
+  them.
+
+It hides nothing from who insists, and scenes, models and sounds are there to be read (E360). Keep keys and
+secrets out of a game, and what must not be cheated on a server.
+
 ### Android
 
 `python3 scripts/package_android.py GAME --id com.example.game --out game.apk -- play SCENE --bindings FILE`
@@ -1344,7 +1480,8 @@ phone has been tried (E31).
 
 `python3 scripts/package_ios.py GAME --id com.example.game --out Game.app -- play SCENE --bindings FILE`
 packs a game of `games/` with its files, for iOS 15 or later. It needs a Mac with Xcode and CMake.
-Add `--target aarch64-apple-ios-sim` for a simulated iPhone. The package is not signed by anybody, and a
+Add `--target aarch64-apple-ios-sim` for a simulated iPhone, and `--every-command` to keep `capture` and the
+others. The package is not signed by anybody, and a
 real iPhone or iPad refuses it until it has the signature of an Apple account (E92).
 
 ### Browsers
@@ -1352,11 +1489,12 @@ real iPhone or iPad refuses it until it has the signature of an Apple account (E
 `python3 scripts/package_web.py games/GAME --out FOLDER -- play SCENE --bindings FILE [--sounds FILE]`
 makes a folder with the page of the game, for any web server that gives it with `https` or from
 `localhost`. The first argument may also be the folder of a project outside this repository. `--debug`
-builds sooner a larger and slower game. The script says what is missing to run it.
+builds sooner a larger and slower game, which keeps every command. The script says what is missing to run it.
 
 `python3 scripts/play_web.py FOLDER --hold KeyD:0:2 --picture last.png -- play SCENE --bindings FILE --ticks 300`
 plays it in a Chrome without a window, with keys and fingers, saves the last picture and prints the
-answer of the game. After the last `--` go the same commands as on a computer: `schema`, `check`, `run`,
+answer of the game. After the last `--` go the same commands as on a computer, which need a package made
+with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 `verify`, `capture` and `play`. The others only work on a computer.
 
 - The browser needs WebGPU. Without it the page says so. There is no second way to draw, because it
@@ -1379,12 +1517,14 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
+| `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D; no scene uses it yet |
 | `crates/forja-work` | Shares work out among the cores of the processor |
 | `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
-| `crates/forja-net` | One game played from several places; it opens no connection yet |
+| `crates/forja-net` | One game played from several places; it opens no connection |
+| `crates/forja-connect` | Encrypted connections between the computers that play; the only crate that opens any |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
-| `crates/forja-judge` | The right light of a picture, computed slowly in the processor, to compare with |
+| `crates/forja-judge` | The right light of a picture, computed slowly in the processor, to compare with, and what fails when pictures follow each other |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
 | `crates/forja-station` | The mix as a program of its own, for the thread of a browser that feeds the speakers |
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |
@@ -1395,6 +1535,9 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `games/starter` | A project without a game, which ForjIA copies to start a new one |
 | `games/minimal` | The example: collect the coins, avoid the guard |
 | `games/lift` | Physics: ride the lift, push the crates, in 2D and in 3D |
+| `examples` | [Fabrics, hairstyles, a drawn look, smoke and water](examples/README.md) that a game copies and changes |
+| `scripts` | The checks of each CI level, the packages for each system and the tools that prepare files |
+| `docs` | Why the engine is as it is, what it promises, its limits and its plans |
 
 How the parts fit and why: [docs/architecture.md](docs/architecture.md). Systems and graphics rules:
 [docs/platforms.md](docs/platforms.md). What every change keeps, the security model and the checks:

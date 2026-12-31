@@ -20,9 +20,10 @@ play: devices ──► forja-platform + bindings.json ──► the same step �
 
 Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,
 `schema ← puppets ← core`, `puppets ← render`, `schema ← platform`,
-`schema ← audio`, `core ← net`, `files ← assets ← render`, `files ← audio`, and `cli` joins them. The rules of a
-game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
-commands.
+`schema ← audio ← station`, `core ← net`, `files ← assets ← render ← judge`, `files ← audio`, and `cli`
+joins them all but `station`, which is a program of its own. `work` depends on nothing, and `assets` and
+`pieces` use it. The rules of a game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked
+by the commands.
 
 ## Decisions
 
@@ -39,7 +40,7 @@ commands.
 | `play` shows 60 pictures per second, or more if the game or `--fps` asks for them, and none is torn, unless `--tear` asks for it | What stays equally long looks smoother than what is sometimes faster |
 | The player chooses among three quality modes and nothing else about quality; `play` does the rest while the game goes on | Nobody has to know what a computer can do, and an agent has no menu of settings to write |
 | A picture is chosen and drawn as late as is safe, by what the last 5 seconds left free, and never more than one ahead | Waiting for the screen would otherwise show input up to one refresh older |
-| A device that does not reach 60 pictures per second draws fewer pixels by itself, never less light or fewer things | The game looks the same everywhere, and a stutter is seen more than a softer edge |
+| A device that does not reach 60 pictures per second first shares out far shadows, reflections and bounced light between pictures, and then draws fewer pixels, never less light or fewer things | The game looks the same everywhere, and a stutter is seen more than a softer edge |
 | The ticks move by 0.5% at most to be ready just before each picture | Every picture then goes on by the same number of ticks, with input that is new. Nothing in the game changes: only when each tick is played |
 | A picture is finished in a texture of the engine and then copied to the window | Colours do not depend on the format the window offers |
 | Pictures show the last tick, without smoothing between two | Smoothing would show the past |
@@ -82,6 +83,7 @@ commands.
 | A map collides in parts of about 4,096 tiles | Changing a tile only makes its part again: about 1 ms at worst, in a map of a million tiles |
 | A platform lets things through by where they are and how they move when they touch it, not by a memory of who is crossing | A game that is saved while something crosses goes on in the same way |
 | What breaks is cut when it breaks, by a few numbers that its pieces carry, instead of a file with the pieces | An agent only writes how many and how strong, pieces are smaller where it was hit, and the physics, the picture and the hash need no more than those numbers |
+| Water, mud, lava and sand are one simulation with other numbers (`forja-matter`): points carry the matter, and one solver on a grid finds its pushes, its friction and the speed of the bodies in it together | A new substance is a few numbers and no code. That wood floats, stone sinks and heaps stay comes out of it, so there is no rule for each case that an agent has to know |
 | Pieces are what is nearer to one point than to the others (Voronoi) | They have flat sides and no hollows, the shape that physics handle fast, and together they fill the whole. The cuts are written in `forja-pieces`, because no library that was found promises the same bits on every system |
 | A character is moved by `walker.rs` with the contacts of Rapier, not with its character controller | That controller takes any slope as ground, mixes the speed of a lift with that of the character and uses shape casts, which were off by more than a millimetre in 1 of 8 slanted cases. The normals of the contacts were right in all of 400,000 |
 | `forja-pieces` gives Rapier the sides of each 3D piece, and `forja-physics` its mass | Rapier can find both, but also in its deterministic mode it asks the system for some sines, and pieces fell in another way on Windows and macOS |
@@ -90,11 +92,13 @@ commands.
 | In a browser the engine runs without SDL, on `wasm32-unknown-unknown` and the one thread of the page, except for the mix | SDL needs Emscripten, whose graphics in wgpu are WebGL, without the compute shaders that the engine uses; threads need headers that many web servers do not let a page set |
 | `play` is one `async` function for every system | A computer waits inside it and a page gives its thread back, and the game loop is written once |
 | A page brings every file before the game starts | The rest of the engine reads files as on a disk, and nothing arrives late during the game |
+| Connections speak WebTransport, in a crate that nobody needs | It is the only way that programs and browsers share to send packets without waiting for the lost ones, and it is encrypted. It brings about 100 crates, which a game for one player never compiles |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 
 The techniques the graphics will use, and those left out: [graphics.md](graphics.md).
 How an agent finds out where the light of a picture is wrong: [judge.md](judge.md).
+How it finds out what flickers, jumps or leaves a trail: [motion.md](motion.md).
 
 ## Compared with an existing engine
 
