@@ -47,7 +47,8 @@ cross)
     export DOCS_RS=1
     for target in aarch64-linux-android aarch64-apple-ios aarch64-pc-windows-msvc x86_64-apple-darwin; do
         rustup target add "$target"
-        cargo check --workspace --target "$target" --locked
+        # The encryption of forja-connect is C, and needs the tools of each system: `native` compiles it.
+        cargo check --workspace --exclude forja-connect --target "$target" --locked
     done
     ;;
 android)

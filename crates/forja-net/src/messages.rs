@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::held::{Held, Tick};
 
 /// Largest packet, unless what the players do in a single tick does not fit: every network carries
-/// it whole.
-pub const MAX_PACKET_BYTES: usize = 1_200;
+/// it whole, also inside an encrypted connection.
+pub const MAX_PACKET_BYTES: usize = 1_100;
 
 /// What a client says in each tick. It repeats what the server may not have, so nothing is asked
 /// again when a packet is lost.

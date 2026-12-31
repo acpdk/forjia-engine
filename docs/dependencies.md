@@ -13,6 +13,7 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | schemars | JSON Schema of the formats, from the same types |
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
 | postcard | Compact bytes of the world for its hash, with the exact bits of each number; the packets of a game played over a network |
+| wtransport, tokio | Only in `forja-connect`: WebTransport, which is QUIC as browsers speak it, with the encryption of rustls and ring. They bring about 100 crates, so only a game that is played over a network should have them |
 | clap | Command line |
 | sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels, joysticks and speakers; SDL 3 is built from source with CMake |
 | kira | Mixes the sounds; it also decodes FLAC, through symphonia. Its output to the sound card (cpal) is left out |
