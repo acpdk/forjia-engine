@@ -75,6 +75,9 @@ impl Judge<'_> {
                 (name, image.is_color, image.image.width, &image.image.rgba).hash(&mut hasher);
             }
             format!("{:?}", material.numbers).hash(&mut hasher);
+            if let Some(corners) = &material.corners {
+                format!("{corners:?}").hash(&mut hasher);
+            }
         }
         hasher.finish()
     }

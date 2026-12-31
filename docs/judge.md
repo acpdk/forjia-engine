@@ -50,17 +50,21 @@ arrives at each place of the scene: fog takes nothing from them, and covers the 
 only with `lit`.
 
 A material of the game is followed on shapes and models. The judge reads its WGSL and runs it on the
-processor: `surface`, `light`, its numbers and its images, with the exact pixels of the largest copy of each
-image. `dpdx`, `dpdy` and `fwidth` compare it with two places beside, much closer than the pixels of a screen,
-so an edge that `fwidth` makes smooth is sharp. A scene with many of them takes about twice the time.
+processor: `surface`, `light`, `corner`, its numbers and its images, with the exact pixels of the largest copy
+of each image. `dpdx`, `dpdy` and `fwidth` compare it with two places beside, much closer than the pixels of a
+screen, so an edge that `fwidth` makes smooth is sharp. A scene with many of them takes about twice the time.
+
+A leaf whose normals look away from its triangles takes light on the side where they look, as in the engine.
+Its shine is not seen from behind.
 
 What it does not know is debt E200:
 
 - Not seen, and left out of both pictures: water, particles, smoke, sprites, puppets, maps, pieces, cloth,
   hair, labels and texts. The answer lists them in `left_out`.
-- A material of the game with `sees_behind`, `fills`, `corners`, or that reads its grid, `light_from` or
-  `view`, is not followed. What has it is there without it, as a plain shape or as the file of its model
-  says, in both pictures. `left_out` has `the material` and its name.
+- A material of the game with `sees_behind` or `fills`, or that reads its grid, `light_from` or `view`, is not
+  followed. Nor is one with `corners` on models in many places with more than 5 million triangles in all.
+  What has it is there without it, as a plain shape or as the file of its model says, in both pictures.
+  `left_out` has `the material` and its name.
 - `look.films` are left out of both pictures.
 - `Judge::arriving_each` and `Judge::prepare` follow light as if there were no fog.
 - It compares one picture alone, with each lamp lighting every pixel.

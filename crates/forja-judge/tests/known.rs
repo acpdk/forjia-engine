@@ -315,6 +315,27 @@ fn what_has_a_material_that_is_not_there_is_judged_without_it() {
     assert!(Judge::leaves_out(&seen, &art).is_empty());
 }
 
+#[test]
+fn a_leaf_that_looks_away_from_its_triangles_takes_light_where_it_looks() {
+    let corners =
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let light = |looks: f32, sun: f32| {
+        let material = Material { metallic: 0.0, double_sided: true, ..matt(0.5, 0.0) };
+        let mut mesh = Mesh { material, ..Mesh::default() };
+        quad(&mut mesh, corners, [Vec3::Z * looks; 4]);
+        let (models, mut leaf) = model(mesh);
+        leaf.item.size[2] = 0.0;
+        let mut frame = frame(Vec3::Z * 3.0, Vec3::ZERO);
+        frame.models.push(leaf);
+        (frame.sun.direction, frame.sun.color) = ([0.0, 0.0, sun], [1.0; 3]);
+        mean(&frame, &models, 2, 4).x
+    };
+    // Its shine is seen only from where it looks.
+    assert!(light(1.0, 1.0) > 0.5);
+    near(light(-1.0, -1.0), 0.5, 1e-3);
+    assert!(light(1.0, -1.0) < 1e-3 && light(-1.0, 1.0) < 1e-3);
+}
+
 /// The share of the light that crosses so many metres of a fog with this visibility.
 fn crossed(metres: f32, visibility: f32) -> f32 {
     (-3.0 * metres / visibility).exp()

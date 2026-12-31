@@ -273,6 +273,10 @@ pub(crate) fn sky_shares(toward: Vec3) -> [f32; 3] {
 }
 
 impl Surface {
+    pub(crate) fn without_shine(self) -> Self {
+        Self { reflection: Vec3::ZERO, sheen: Vec3::ZERO, reflectivity: 0.0, ..self }
+    }
+
     /// The share of a light from `toward` that goes to `eye`, times how much the surface faces it.
     /// A white surface without shine that looks at the light sends all of it.
     pub(crate) fn sends(&self, toward: Vec3, eye: Vec3) -> Vec3 {

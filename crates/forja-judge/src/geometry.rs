@@ -6,6 +6,7 @@ use forja_render::{Frame, Item, PlacedModel};
 use forja_schema::Shape;
 use glam::{BVec3, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
+use crate::bent::Bent;
 use crate::land::Land;
 use crate::paths::Lands;
 use crate::skins::{Skins, Stand, Worn};
@@ -90,7 +91,8 @@ impl Geometry {
         let items = frame.items.iter().chain(missing).map(|it| (it, None));
         let coated = frame.coats.iter().map(|it| (&it.item, skins.worn(&it.coat)));
         for (item, worn) in items.chain(coated) {
-            let triangles = triangles_of_shape(item);
+            let bent = Bent::new((item, worn.as_ref()), frame, skins);
+            let triangles = bent.map_or_else(|| triangles_of_shape(item), |it| it.shape());
             owners.resize(owners.len() + triangles.len(), things.len() as u32);
             corners.extend(triangles);
             things.push(Thing {
@@ -108,15 +110,29 @@ impl Geometry {
                 let place = place_of(model, placed);
                 found.push(Land::new(heights, (model, placed.item.color), place, things.len()));
             }
-            let of_model = triangles_of_model(model, placed, frame, place_of(model, placed));
+            let worn = placed.coat.as_ref().and_then(|it| skins.worn(it));
+            let bent = Bent::new((&placed.item, worn.as_ref()), frame, skins);
+            let whole = place_of(model, placed);
+            let of_model = triangles_of_model((model, placed), frame, (whole, bent.as_ref()));
             add_model((placed, skins), of_model, (&mut corners, &mut owners, &mut things));
         }
-        let single = Mesh::new(corners, owners);
         let (mut copied, mut copies) = (Vec::new(), Vec::new());
         for group in &frame.groups {
             let Some(model) = models.get(&group.model.model) else { continue };
+            let worn = group.model.coat.as_ref().and_then(|it| skins.worn(it));
+            if worn.as_ref().is_some_and(|it| skins.bend(it).is_some()) {
+                // Each one moves in its own way.
+                for copy in group.copies.iter() {
+                    let copy = place_of_copy(&group.model, copy);
+                    let bent = Bent::new((&copy.item, worn.as_ref()), frame, skins);
+                    let whole = (place_of(model, &copy), bent.as_ref());
+                    let of_model = triangles_of_model((model, &copy), frame, whole);
+                    add_model((&copy, skins), of_model, (&mut corners, &mut owners, &mut things));
+                }
+                continue;
+            }
             let (mut corners, mut owners) = (Vec::new(), Vec::new());
-            let of_model = triangles_of_model(model, &group.model, frame, Mat4::IDENTITY);
+            let of_model = triangles_of_model((model, &group.model), frame, (Mat4::IDENTITY, None));
             add_model((&group.model, skins), of_model, (&mut corners, &mut owners, &mut things));
             copies.extend(group.copies.iter().map(|copy| {
                 let copy = place_of_copy(&group.model, copy);
@@ -126,6 +142,7 @@ impl Geometry {
             }));
             copied.push(Mesh::new(corners, owners));
         }
+        let single = Mesh::new(corners, owners);
         let bounds = |copy: &Copied| {
             let Bounds(low, high) = copied[copy.mesh].tree.bounds();
             let corners = (0..8).map(|it| {
@@ -306,20 +323,7 @@ fn triangles_of_shape(item: &Item) -> Vec<[Corner; 3]> {
         };
         return faces.flat_map(face).collect();
     }
-    let half_side = if item.shape == Shape::Ball { 0.0 } else { (size.y - size.x).max(0.0) / 2.0 };
-    let radii = Vec3::new(size.x, size.y - 2.0 * half_side, size.z) / 2.0;
-    let at = |row: u32, slice: u32| {
-        // The equator is there twice, once for each half.
-        let is_top = row > BANDS / 2;
-        let step = (if is_top { row - 1 } else { row }) as f32;
-        let latitude = PI * (step / (BANDS - 1) as f32 - 0.5);
-        let longitude = 2.0 * PI * (slice % SLICES) as f32 / SLICES as f32;
-        let flat = latitude.cos();
-        let way = Vec3::new(flat * longitude.sin(), latitude.sin(), flat * longitude.cos());
-        let middle = Vec3::Y * if is_top { half_side } else { -half_side };
-        let uv = Vec2::new(slice as f32 / SLICES as f32, 1.0 - step / (BANDS - 1) as f32);
-        (middle + way * radii, (way / radii).normalize(), uv)
-    };
+    let at = |row, slice| round(item, (row, slice), (BANDS, SLICES));
     let patches = (0..BANDS).flat_map(|row| (0..SLICES).map(move |slice| (row, slice)));
     let patches = patches.flat_map(|(row, slice)| {
         quad([at(row, slice), at(row, slice + 1), at(row + 1, slice + 1), at(row + 1, slice)])
@@ -327,16 +331,36 @@ fn triangles_of_shape(item: &Item) -> Vec<[Corner; 3]> {
     patches.filter(has_area).collect()
 }
 
-fn has_area([a, b, c]: &[Corner; 3]) -> bool {
+/// A corner of a ball or a capsule, from its middle, where it looks and its `uv`.
+pub(crate) fn round(
+    item: &Item,
+    (row, slice): (u32, u32),
+    (bands, slices): (u32, u32),
+) -> (Vec3, Vec3, Vec2) {
+    let size = Vec3::from(item.size);
+    let half_side = if item.shape == Shape::Ball { 0.0 } else { (size.y - size.x).max(0.0) / 2.0 };
+    let radii = Vec3::new(size.x, size.y - 2.0 * half_side, size.z) / 2.0;
+    // The equator is there twice, once for each half.
+    let is_top = row > bands / 2;
+    let step = (if is_top { row - 1 } else { row }) as f32;
+    let latitude = PI * (step / (bands - 1) as f32 - 0.5);
+    let longitude = 2.0 * PI * (slice % slices) as f32 / slices as f32;
+    let flat = latitude.cos();
+    let way = Vec3::new(flat * longitude.sin(), latitude.sin(), flat * longitude.cos());
+    let middle = Vec3::Y * if is_top { half_side } else { -half_side };
+    let uv = Vec2::new(slice as f32 / slices as f32, 1.0 - step / (bands - 1) as f32);
+    (middle + way * radii, (way / radii).normalize(), uv)
+}
+
+pub(crate) fn has_area([a, b, c]: &[Corner; 3]) -> bool {
     (b.place - a.place).cross(c.place - a.place).length_squared() > 0.0
 }
 
-/// The triangles of each mesh, moved to `whole`.
+/// The triangles of each mesh, moved to `whole` and then by its material.
 fn triangles_of_model(
-    model: &Model,
-    placed: &PlacedModel,
+    (model, placed): (&Model, &PlacedModel),
     frame: &Frame,
-    whole: Mat4,
+    (whole, bent): (Mat4, Option<&Bent<'_>>),
 ) -> Vec<Vec<[Corner; 3]>> {
     let moments = placed.animation.as_ref().map(|it| it.moments(frame.tick)).unwrap_or_default();
     let layers: Vec<_> = moments
@@ -374,12 +398,13 @@ fn triangles_of_model(
                     ];
                     normal = Mat3::from_cols(across[0], across[1], across[2]) * normal * side;
                 }
-                Corner {
+                let corner = Corner {
                     place: whole.transform_point3(place),
                     normal: whole.transform_vector3(normal).normalize_or_zero(),
                     uv: vertex.uv.into(),
                     color: Vec4::from_array(vertex.color.map(|it| f32::from(it) / 65535.0)) * tint,
-                }
+                };
+                bent.map_or(corner, |it| it.corner(corner))
             })
             .collect();
         let triangles = mesh.indices.as_chunks::<3>().0.iter();

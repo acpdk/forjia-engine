@@ -101,6 +101,7 @@ pub(crate) struct Hit {
     /// shade themselves.
     raised: Vec3,
     /// Of the triangle, on the side that is seen.
+    /// The direction of the triangle, on the side of `smooth`.
     pub(crate) flat: Vec3,
     smooth: Vec3,
     pub(crate) surface: Surface,
@@ -128,7 +129,7 @@ impl<'a> Judge<'a> {
 
     /// The same with all that a level has to be drawn.
     pub fn of_art(frame: &'a Frame, art: &'a Art) -> Self {
-        Self::with_lands(frame, &art.models, art.lands.clone(), Skins::of(frame, &art.materials))
+        Self::with_lands(frame, &art.models, art.lands.clone(), Skins::of(frame, art))
     }
 
     fn with_lands(
@@ -153,7 +154,7 @@ impl<'a> Judge<'a> {
     /// Names of what `frame` has and the judge does not see. Leave it out of the fast picture too.
     /// `art` has its materials.
     pub fn leaves_out(frame: &Frame, art: &Art) -> Vec<String> {
-        let skins = Skins::of(frame, &art.materials);
+        let skins = Skins::of(frame, art);
         let coats = frame.coats.iter().map(|it| &it.coat);
         let models = frame.models.iter().chain(frame.groups.iter().map(|it| &it.model));
         let coats = coats.chain(models.filter_map(|it| it.coat.as_ref()));
@@ -182,7 +183,7 @@ impl<'a> Judge<'a> {
     /// The same frame with only what the judge sees. What has a material that it cannot follow stays,
     /// because it gives shadow and light to the rest, and looks as it does without one.
     pub fn seen_part(frame: &Frame, art: &Art) -> Frame {
-        let skins = Skins::of(frame, &art.materials);
+        let skins = Skins::of(frame, art);
         let (coats, plain): (Vec<PlacedCoat>, Vec<_>) =
             frame.coats.iter().cloned().partition(|it| skins.has(&it.coat));
         let uncoated = |it: &PlacedModel| PlacedModel {
@@ -566,14 +567,18 @@ impl<'a> Judge<'a> {
 
     fn surface_hit(&self, touch: &Touch, start: Vec3, toward: Vec3) -> Hit {
         let Seen { flat, surface, smooth, spot } = self.surface(touch, toward);
+        // Many leaves look the other way than their triangles. Light comes to them from there, and nobody
+        // sees the shine of that side.
+        let is_turned = smooth.dot(flat) < 0.0;
+        let (flat, surface) =
+            if is_turned { (-flat, surface.without_shine()) } else { (flat, surface) };
         let corners = self.geometry.corners(touch);
         let place = start + toward * touch.distance;
         let [second, third] = touch.near;
         let shares = [1.0 - second - third, second, third];
         // The way of Johannes Hanika, "Hacking the Shadow Terminator".
-        let out = if smooth.dot(flat) >= 0.0 { 1.0 } else { -1.0 };
         let raise = |(corner, share): (&crate::geometry::Corner, f32)| {
-            let normal = corner.normal * out * self.side_of(touch, flat);
+            let normal = corner.normal * self.side_of(touch, flat);
             let below = (place - corner.place).dot(normal).min(0.0);
             normal * (-below * share)
         };

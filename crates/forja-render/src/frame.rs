@@ -449,7 +449,7 @@ fn box_around(points: &[[f32; 3]], is_carried: bool) -> Item {
 }
 
 /// Where the camera is, then 1; or the direction towards it, then 0, when it has no place.
-pub(crate) fn eye_of(camera: &Camera) -> [f32; 4] {
+pub fn eye_of(camera: &Camera) -> [f32; 4] {
     let position = Vec3::from(camera.position);
     match camera.projection {
         Projection::Perspective { .. } => position.extend(1.0),

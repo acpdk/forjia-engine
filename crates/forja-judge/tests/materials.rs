@@ -2,12 +2,20 @@
 //! programs that share no code agree. Needs a graphics driver, such as Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "../../forja-render/tests/ball/mod.rs"]
+mod ball;
+
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ball::ball;
 
 use forja_assets::Texture;
 use forja_judge::Judge;
-use forja_render::{Art, Frame, ImageArt, Item, MaterialArt, PlacedCoat, Renderer};
-use forja_schema::{Camera, Coat, MaterialNumber, Projection, Shape, Sun};
+use forja_render::{
+    Art, Frame, ImageArt, Item, MaterialArt, PlacedCoat, PlacedGroup, PlacedModel, Renderer,
+};
+use forja_schema::{Camera, Coat, MaterialCorners, MaterialNumber, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
 const SIZE: (u32, u32) = (96, 54);
@@ -69,18 +77,24 @@ fn art_of(material: MaterialArt) -> Art {
 
 /// Checks that nearly all the pixels have the same light in the engine and, before it bounces, in the judge.
 /// The edges of things are smooth only in the judge.
-fn agree(name: &str, material: MaterialArt, frame: &Frame) {
+fn agree(name: &str, material: MaterialArt, frames: &[Frame]) {
     assert_eq!(material.check(), Ok(()), "{name}");
-    let art = art_of(material);
-    assert!(
-        Judge::leaves_out(frame, &art).is_empty(),
-        "{name}: {:?}",
-        Judge::leaves_out(frame, &art)
-    );
+    let mut art = art_of(material);
+    if frames.iter().any(|it| it.coats.is_empty()) {
+        // So few triangles that the engine shows all of them.
+        art.models = [("ball".to_string(), ball(12))].into();
+        art.coated_models = [("ball".to_string(), "own".to_string())].into();
+    }
     let mut renderer = Renderer::new().unwrap();
     renderer.load(&art).unwrap();
+    frames.iter().for_each(|frame| agree_on(name, &renderer, frame, &art));
+}
+
+fn agree_on(name: &str, renderer: &Renderer, frame: &Frame, art: &Art) {
+    let left_out = Judge::leaves_out(frame, art);
+    assert!(left_out.is_empty(), "{name}: {left_out:?}");
     let light = renderer.light(frame, SIZE.0, SIZE.1).unwrap();
-    let right = Judge::of_art(frame, &art).picture(SIZE.0, SIZE.1, 16).direct;
+    let right = Judge::of_art(frame, art).picture(SIZE.0, SIZE.1, 16).direct;
     let (across, down) = (SIZE.0 as usize, SIZE.1 as usize);
     let is_seen = |at: usize| light[at].iter().any(|it| *it > 0.0);
     // Its four neighbours are seen too.
@@ -172,12 +186,12 @@ fn a_material_gives_the_same_colours_as_on_the_graphics_card() {
         ),
     ];
     for (name, body, more) in cases {
-        agree(name, painted(body, more), &numbers());
+        agree(name, painted(body, more), &[numbers()]);
     }
     // The three faces of the box that look back have their own `uv`.
     let mut behind = numbers();
     behind.camera.position = [-1.0, -1.6, -5.0];
-    agree("the image from behind", painted("color = vec3f(at.uv, 0.3);", ""), &behind);
+    agree("the image from behind", painted("color = vec3f(at.uv, 0.3);", ""), &[behind]);
 }
 
 #[test]
@@ -211,7 +225,7 @@ fn a_material_reads_its_images_and_its_numbers() {
         ("relief", "color = relief_at(at, numbers_at(relief, pixelated, at.uv)) * 0.4 + 0.5;"),
     ];
     for (name, body) in cases {
-        agree(name, of(body), &frame);
+        agree(name, of(body), std::slice::from_ref(&frame));
     }
 }
 
@@ -238,11 +252,61 @@ fn a_material_takes_the_light_of_the_sun_as_in_the_engine() {
         ),
     ];
     for (name, source) in cases {
-        let mut frame = things(BTreeMap::new());
-        agree(name, material(&source), &frame);
+        let frame = things(BTreeMap::new());
+        let mut behind = frame.clone();
         // Now from behind.
-        frame.sun.direction = [-0.7, 0.8, -0.3];
-        agree(name, material(&source), &frame);
+        behind.sun.direction = [-0.7, 0.8, -0.3];
+        agree(name, material(&source), &[frame, behind]);
+    }
+}
+
+/// Both show where the surface looks, so that corners in another place and other normals are seen.
+fn bending(corner: &str, (cells, reach, near_camera): (u32, f32, bool)) -> MaterialArt {
+    let more = format!("fn corner(at: At) -> vec3f {{ {corner} }}");
+    MaterialArt {
+        corners: Some(MaterialCorners { cells, reach, near_camera }),
+        ..painted("color = at.normal * 0.4 + 0.5 + 0.1 * vec3f(at.uv, 0);", &more)
+    }
+}
+
+#[test]
+fn a_material_moves_the_corners_as_in_the_engine() {
+    let waves = "var to = at.own;
+        to.y += 0.25 * sin(at.world.x * 3 + at.seconds) * (at.uv.x + 0.5);
+        return to;";
+    let swells = "return at.own + at.normal * 0.2 * smooth_chance(at.own * 2 + at.apart);";
+    let far = "return at.own + vec3f(0, 9, 0);";
+    let cases = [
+        ("waves", bending(waves, (12, 0.5, false))),
+        ("waves with more corners near the camera", bending(waves, (24, 0.5, true))),
+        ("a swollen thing", bending(swells, (16, 0.3, false))),
+        ("no further than it says", bending(far, (4, 0.3, false))),
+    ];
+    let capsules = |frame: &mut Frame| {
+        for it in frame.coats.iter_mut().filter(|it| it.item.shape == Shape::Ball) {
+            (it.item.shape, it.item.size) = (Shape::Capsule, [1.2, 2.4, 1.2]);
+        }
+    };
+    for (name, it) in cases {
+        let shapes = things(BTreeMap::new());
+        let mut round = shapes.clone();
+        capsules(&mut round);
+        // The same things as a model in one place, and as one that is in two.
+        let model = |coated: &PlacedCoat| PlacedModel {
+            model: "ball".to_string(),
+            animation: None,
+            expression: BTreeMap::new(),
+            coat: Some(coated.coat.clone()),
+            item: coated.item,
+        };
+        let mut models = things(BTreeMap::new());
+        models.models = std::mem::take(&mut models.coats).iter().map(model).collect();
+        let mut whole = models.models[0].clone();
+        whole.item.position = [0.0; 3];
+        let copies = vec![[-1.2, -1.0, 0.0, 30.0, 1.0], [1.2, -0.7, 0.0, 80.0, 0.8]];
+        let groups = vec![PlacedGroup { model: whole, copies: Arc::new(copies) }];
+        let many = Frame { groups, models: Vec::new(), ..models.clone() };
+        agree(name, it, &[shapes, round, models, many]);
     }
 }
 

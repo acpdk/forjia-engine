@@ -3,14 +3,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use forja_assets::{Texture, TextureUse, Wrap};
 use forja_render::naga::valid::{Capabilities, ValidationFlags, Validator};
 use forja_render::naga::{Module, TypeInner, front::wgsl};
-use forja_render::{Frame, ImageArt, Item, MaterialArt};
-use forja_schema::Coat;
+use forja_render::{Art, Frame, ImageArt, Item, MaterialArt, PlacedGroup};
+use forja_schema::{Coat, MaterialCorners};
 use glam::{Quat, Vec2, Vec3, Vec4};
 
+use crate::bent::Place;
 use crate::compile::{Compiler, Refused};
 use crate::machine::Formula;
 use crate::surface::{Looks, look_up};
 
+/// The triangles of models in many places whose corners move, which are kept one by one. More of them do not
+/// fit in the memory of a usual computer.
+const MOST_BENT: usize = 5_000_000;
 /// The numbers of the `At` of `at.wgsl` before those of the material.
 const AT: [&str; 9] =
     ["world", "own", "size", "normal", "uv", "to_eye", "seconds", "apart", "numbers"];
@@ -42,6 +46,8 @@ pub(crate) struct Skin<'a> {
     surface: Formula,
     /// Its function that says how it takes light, if it has one.
     light: Option<Formula>,
+    /// Where a corner goes, if it moves them.
+    corner: Option<(Formula, MaterialCorners)>,
     /// In the order that the shader gives them.
     images: [Vec<&'a Texture>; 2],
 }
@@ -49,9 +55,9 @@ pub(crate) struct Skin<'a> {
 /// Where a thing with a material is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stand {
-    turn: Quat,
-    middle: Vec3,
-    size: Vec3,
+    pub(crate) turn: Quat,
+    pub(crate) middle: Vec3,
+    pub(crate) size: Vec3,
 }
 
 /// What a thing gives to its material.
@@ -74,6 +80,14 @@ pub(crate) struct Spot {
     pub(crate) beside: [Vec3; 2],
 }
 
+/// A thing with a material that moves its corners.
+pub(crate) struct Bend<'a> {
+    skin: &'a Skin<'a>,
+    formula: &'a Formula,
+    corners: &'a MaterialCorners,
+    worn: &'a Worn,
+}
+
 impl Stand {
     pub(crate) fn of(item: &Item) -> Self {
         Self {
@@ -86,13 +100,16 @@ impl Stand {
 
 impl<'a> Skins<'a> {
     /// Those that `frame` has, but for those that cannot be followed.
-    pub(crate) fn of(frame: &Frame, materials: &'a BTreeMap<String, MaterialArt>) -> Self {
+    pub(crate) fn of(frame: &Frame, art: &'a Art) -> Self {
         let coats = frame.coats.iter().map(|it| &it.coat);
         let models = frame.models.iter().chain(frame.groups.iter().map(|it| &it.model));
         let coats = coats.chain(models.filter_map(|it| it.coat.as_ref()));
         let names: BTreeSet<&String> = coats.map(|it| &it.name).collect();
         let skins = names.into_iter().filter_map(|name| {
-            let skin = Skin::new(materials.get(name)?).ok()?;
+            let skin = Skin::new(art.materials.get(name)?).ok()?;
+            if skin.corner.is_some() && triangles_with(name, frame, art) > MOST_BENT {
+                return None;
+            }
             Some((name.clone(), skin))
         });
         Self(skins.collect())
@@ -117,6 +134,13 @@ impl<'a> Skins<'a> {
         &self.0[&worn.name]
     }
 
+    /// How a thing moves its corners, if it does.
+    pub(crate) fn bend<'b>(&'b self, worn: &'b Worn) -> Option<Bend<'b>> {
+        let skin = self.skin(worn);
+        let (formula, corners) = skin.corner.as_ref()?;
+        Some(Bend { skin, formula, corners, worn })
+    }
+
     pub(crate) fn sources(&self) -> impl Iterator<Item = (&String, &MaterialArt)> {
         self.0.iter().map(|(name, skin)| (name, skin.art))
     }
@@ -124,7 +148,7 @@ impl<'a> Skins<'a> {
 
 impl<'a> Skin<'a> {
     fn new(art: &'a MaterialArt) -> Result<Self, Refused> {
-        if art.sees_behind || art.fills || art.corners.is_some() {
+        if art.sees_behind || art.fills {
             return Err("more than a surface".to_string());
         }
         let module = wgsl::parse_str(&art.shader()).map_err(|it| it.to_string())?;
@@ -138,8 +162,13 @@ impl<'a> Skin<'a> {
             let those = art.images.values().filter(|it: &&ImageArt| it.is_color == is_color);
             those.map(|it| &it.image).collect()
         };
+        let corner = match art.corners {
+            Some(corners) => Some((formula("moved_to")?.ok_or("no `corner`")?, corners)),
+            None => None,
+        };
         Ok(Self {
             art,
+            corner,
             surface: formula("surface")?.ok_or("no `surface`")?,
             light: formula("light")?,
             images: [images(true), images(false)],
@@ -190,21 +219,63 @@ impl<'a> Skin<'a> {
     }
 }
 
+impl Bend<'_> {
+    pub(crate) fn corners(&self) -> &MaterialCorners {
+        self.corners
+    }
+
+    /// Where a corner goes, in the axes of the thing.
+    pub(crate) fn moved(&self, place: &Place) -> Vec3 {
+        let mut found = [0.0; 3];
+        let images = |a, b, c, d| self.skin.image(a, b, c, d);
+        self.formula.run(|_| vec![place.at(self.worn)], &images, &mut found);
+        found.into()
+    }
+}
+
+impl Place {
+    /// The numbers of an `At`.
+    fn at(&self, worn: &Worn) -> Vec<f32> {
+        let mut all = Vec::with_capacity(19 + worn.numbers.len());
+        [self.world, self.own, self.size, self.normal]
+            .iter()
+            .for_each(|it| all.extend(it.to_array()));
+        all.extend(self.uv.to_array());
+        all.extend(self.to_eye.to_array());
+        all.extend([self.seconds, self.apart]);
+        all.extend(&worn.numbers);
+        all
+    }
+}
+
 impl Spot {
     /// The numbers of an `At`, for this pixel, for the one on its right or for the one below.
     fn at(&self, pixel: usize, normal: Vec3, worn: &Worn) -> Vec<f32> {
         let step = if pixel == 0 { Vec3::ZERO } else { self.beside[pixel - 1] };
         let world = self.world + step;
-        let own = self.stand.turn.inverse() * (world - self.stand.middle);
-        let uv = self.uv + Vec2::from(self.slopes.map(|it| it.dot(step)));
-        let mut all = Vec::with_capacity(19 + worn.numbers.len());
-        [world, own, self.stand.size, normal].iter().for_each(|it| all.extend(it.to_array()));
-        all.extend(uv.to_array());
-        all.extend(self.to_eye.to_array());
-        all.extend([self.seconds, 0.0]);
-        all.extend(&worn.numbers);
-        all
+        let place = Place {
+            world,
+            own: self.stand.turn.inverse() * (world - self.stand.middle),
+            size: self.stand.size,
+            normal,
+            uv: self.uv + Vec2::from(self.slopes.map(|it| it.dot(step))),
+            to_eye: self.to_eye,
+            seconds: self.seconds,
+            apart: 0.0,
+        };
+        place.at(worn)
     }
+}
+
+/// How many triangles the models in many places that have a material would be, each one apart.
+fn triangles_with(name: &str, frame: &Frame, art: &Art) -> usize {
+    let has_it = |it: &&PlacedGroup| it.model.coat.as_ref().is_some_and(|it| it.name == name);
+    let of = |group: &PlacedGroup| {
+        let model = art.models.get(&group.model.model)?;
+        let triangles = model.meshes.iter().map(|it| it.indices.len() / 3).sum::<usize>();
+        Some(triangles.saturating_mul(group.copies.len()))
+    };
+    frame.groups.iter().filter(has_it).filter_map(of).fold(0, usize::saturating_add)
 }
 
 /// Refuses a shader whose structure is not the one that this file knows.
