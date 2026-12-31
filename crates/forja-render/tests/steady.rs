@@ -151,6 +151,34 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
 }
 
 #[test]
+fn fine_detail_stays_while_the_camera_moves() {
+    let renderer = renderer();
+    // Bars of two pixels, with as much between them.
+    let bars: Vec<Item> = (0..48_u8)
+        .map(|at| item(at.into(), f32::from(at) * 0.125 - 2.9, [0.0625, 9.0, 0.1]))
+        .collect();
+    let contrast = |image: &Image| {
+        let rows = image.rgba.chunks(SIDE as usize * 4);
+        let row = |row: &[u8]| {
+            let steps = row.chunks(4).zip(row.chunks(4).skip(1));
+            steps.map(|(a, b)| f64::from(a[0].abs_diff(b[0]))).sum::<f64>()
+        };
+        rows.map(row).sum::<f64>()
+    };
+    // Four tenths of a pixel each time.
+    let seen_from = |step: u16| {
+        let mut frame = Frame { items: bars.clone(), ..frame(true) };
+        let x = f32::from(step) * 0.0125;
+        (frame.camera.position[0], frame.camera.target[0]) = (x, x);
+        frame
+    };
+    let last = (0..20).map(|step| next(&renderer, &seen_from(step))).last().unwrap();
+    let alone = renderer.render(&seen_from(19), SIDE, SIDE).unwrap();
+    let kept = contrast(&last) / contrast(&alone);
+    assert!((0.65..1.1).contains(&kept), "{kept}");
+}
+
+#[test]
 fn a_line_thinner_than_a_pixel_stays_whole() {
     let renderer = renderer();
     // The weakest row of the line, from 0 when it is missing there.
