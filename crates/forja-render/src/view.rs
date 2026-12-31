@@ -2,7 +2,7 @@ use std::cell::{LazyCell, OnceCell};
 use std::hash::{DefaultHasher, Hash};
 
 use forja_schema::{Camera, FAR_METRES, Projection};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::contact::create_shade;
@@ -29,7 +29,7 @@ pub(crate) enum Stage {
     Picture,
     /// The picture with the light that bounces around the camera.
     Around,
-    /// The picture with lamps that have `flat_shadows`.
+    /// The picture with the shadows that few scenes ask for: lamps with `flat_shadows`, or a `focus`.
     Flat,
     Room,
     Depth,
@@ -85,6 +85,8 @@ pub(crate) struct Eye<'a> {
     pub(crate) shift: [f32; 2],
     /// From the scene to the last picture, without its shift.
     pub(crate) last: Mat4,
+    /// The ball around what matters, whose shadows are as soft as real ones.
+    pub(crate) matters: Option<(Vec3, f32)>,
     /// The lamps when they are many, and how many pictures are joined before.
     pub(crate) many: Option<(&'a KeptLamps, u32)>,
     pub(crate) flat: &'a FlatMaps,
@@ -276,12 +278,12 @@ impl Stage {
         if self == Self::Moved { "vertex_moved" } else { "vertex" }
     }
 
-    /// Leaves out of the shader the light that only [`Self::Around`] has, and the shadows that only
-    /// [`Self::Flat`] has.
+    /// Leaves out of the shader the light that only [`Self::Around`] has, the shadows that only
+    /// [`Self::Flat`] has, and the soft ones that both have.
     pub(crate) fn options(self) -> wgpu::PipelineCompilationOptions<'static> {
         let constants: &[_] = match self {
-            Self::Around => &[],
-            Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0)],
+            Self::Around => &[("KNOWS_SOFT", 1.0)],
+            Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0), ("KNOWS_SOFT", 1.0)],
             _ => &[("KNOWS_AROUND", 0.0)],
         };
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
@@ -290,7 +292,9 @@ impl Stage {
     /// The one that draws `frame`.
     pub(crate) fn of_picture(frame: &Frame) -> Self {
         let has_around = frame.look.as_ref().is_some_and(|look| look.bounced_light);
-        match frame.lamps.iter().any(|it| it.lamp.flat_shadows) {
+        let has_focus = frame.look.as_ref().is_some_and(|look| look.focus.is_some())
+            || !frame.focused.is_empty();
+        match has_focus || frame.lamps.iter().any(|it| it.lamp.flat_shadows) {
             _ if has_around => Self::Around,
             true => Self::Flat,
             false => Self::Picture,
@@ -526,7 +530,7 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        Eye { camera, size, has_grid, resolution, shift, last, many, flat }: Eye<'_>,
+        Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms, world): Lit<'_>,
@@ -540,7 +544,9 @@ impl Views {
         let extras = (has_grid, contact.is_some(), rooms.len() as f32, resolution);
         let [right, down] = shift;
         let shift = [right / size.0 as f32, down / size.1 as f32];
-        let numbers = view_bytes(matrix, camera, extras, (shift, last, size), (frame, of_sun));
+        let matters = matters.map_or(Vec4::ZERO, |(middle, radius)| middle.extend(radius));
+        let of_eye = (shift, last, size, matters);
+        let numbers = view_bytes(matrix, camera, extras, of_eye, (frame, of_sun));
         let eye = Vec3::from(camera.position);
         let found = tiles_of(frame, (many.map(|(kept, _)| kept), flat), Some(matrix), eye, size);
         let many = many.map(|(kept, picture)| {
@@ -796,9 +802,9 @@ fn tiles_of(
 /// Fog that leaves 5 % of what is behind it, as the exponent of e.
 const NEARLY_HIDDEN: f32 = 3.0;
 
-/// How much a view that no other follows is moved, what the last one saw, and its pixels, which
-/// only the light in the fog needs.
-const STILL: ([f32; 2], Mat4, (u32, u32)) = ([0.0; 2], Mat4::ZERO, (0, 0));
+/// How much a view that no other follows is moved, what the last one saw, its pixels, which only the light
+/// in the fog needs, and nothing that matters.
+const STILL: ([f32; 2], Mat4, (u32, u32), Vec4) = ([0.0; 2], Mat4::ZERO, (0, 0), Vec4::ZERO);
 
 /// How far the cells of the light in the fog go, for each metre that it lets see.
 const CELLS_REACH: f32 = 1.5;
@@ -808,7 +814,7 @@ fn view_bytes(
     matrix: Mat4,
     camera: &Camera,
     (has_grid, has_contact, rooms, resolution): (bool, bool, f32, f32),
-    (shift, last, (width, height)): ([f32; 2], Mat4, (u32, u32)),
+    (shift, last, (width, height), matters): ([f32; 2], Mat4, (u32, u32), Vec4),
     (frame, maps): (&Frame, &[ShadowMap]),
 ) -> Vec<u8> {
     let Frame { sun, sky, fog, background, lamps, .. } = frame;
@@ -836,13 +842,14 @@ fn view_bytes(
         (0..MAPS).flat_map(|it| map(it).map_or(Mat4::IDENTITY, |map| map.matrix).to_cols_array()),
     );
     numbers.extend((0..MAPS).map(|it| map(it).map_or(0.0, |map| map.pixel)));
-    numbers.extend([0.0, resolution]);
+    numbers.extend([map(0).map_or(0.0, |map| map.soft), resolution]);
     numbers.extend(shift);
     numbers.extend(last.to_cols_array());
     // A room has no cells.
     let lit = if width == 0 { -1.0 } else { 1.0 };
     let reach = fog.as_ref().map_or(1.0, |fog| (fog.visibility * CELLS_REACH).min(FAR_METRES));
     numbers.extend([if is_lit { lit } else { 0.0 }, reach, width as f32, height as f32]);
+    numbers.extend(matters.to_array());
     to_bytes(&numbers)
 }
 

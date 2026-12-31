@@ -15,3 +15,6 @@
 | `check` says why the shadows of a flat level are not seen | `says_why_the_shadows_of_a_flat_level_are_not_seen` |
 | Natural colours are the ones of a real chart of 24 in the light and in the shadow, and strong light gets white little by little: fire is not pink and the sky stays blue | `natural_colours_are_the_ones_of_a_chart_in_the_light_and_in_the_shadow`, `strong_natural_light_gets_white_little_by_little_and_the_sky_stays_blue` |
 | Pixel art keeps its vivid colours, and the rest has natural ones, unless the scene asks for others | `pixel_art_has_vivid_colours_and_the_rest_natural_ones` |
+| With `look.focus`, the shadow on what matters is as soft as the real sun, or a lamp of that size, leaves it, and it changes nothing without it nor in pixel art | `the_shadow_of_what_matters_is_as_soft_as_the_real_sun_leaves_it`, `a_lamp_leaves_a_shadow_as_soft_as_it_is_large`, `nothing_changes_without_what_matters_nor_in_pixel_art` |
+| What matters takes the finest map of the sun only when it is finer so, and its shadows do not shake when several things move apart | `what_matters_has_the_finest_map_and_the_second_one_begins_nearer`, `the_ball_around_what_matters_has_all_and_grows_in_steps` |
+| The rules say what matters by its name, and are told of one that is not in the level | `what_matters_is_found_by_its_name_and_one_that_is_missing_is_said` |
