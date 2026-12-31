@@ -24,6 +24,12 @@ impl Chance {
         mixed.rotate_right((old >> 59) as u32)
     }
 
+    /// Whether something that happens this part of the times does. What is sure takes no number, so that the
+    /// order of what a ray passes through does not change the rest of its way.
+    pub(crate) fn is_in(&mut self, part: f32) -> bool {
+        part >= 1.0 || part > 0.0 && self.part() < part
+    }
+
     /// From 0 to less than 1.
     pub(crate) fn part(&mut self) -> f32 {
         (self.bits() >> 8) as f32 / 16_777_216.0

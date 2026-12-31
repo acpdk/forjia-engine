@@ -49,5 +49,9 @@ What it does not know is debt E200:
 - See-through surfaces let through what is not opaque, also in shadows, where the engine lets all of it.
 - A mirror that sends the light of a lamp to a matt surface makes bright dots, which take many paths.
 
+A ground of heights is followed at its full detail, also far away, and a model in many places is kept once,
+so 20,000 plants of 13,000 triangles fit in the memory. A library that has them calls `Judge::of_art`.
+
 `tests/known.rs` checks it with scenes that have an exact answer, and `tests/engine.rs` with the light of
-the engine that does not bounce.
+the engine that does not bounce. `tests/ground.rs` checks that ground and models in many places have the
+light of their triangles one by one.

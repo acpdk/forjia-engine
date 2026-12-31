@@ -99,7 +99,7 @@ impl Judge<'_> {
     ) -> Option<(usize, Vec3)> {
         let mut share = Vec3::ONE;
         for bounce in 0..=MOST_BOUNCES {
-            let drawn = |opacity: f32| opacity >= 1.0 || chance.part() < opacity;
+            let drawn = |opacity: f32| chance.is_in(opacity);
             let Some(hit) = self.hit(start, toward, false, drawn) else {
                 for (source, sum) in sources.iter().zip(&mut *found) {
                     *sum += share * source.share_of_nothing(self.frame, toward);

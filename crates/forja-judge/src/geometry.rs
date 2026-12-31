@@ -4,9 +4,11 @@ use std::f32::consts::PI;
 use forja_assets::{Layer, Material, Model, Rig};
 use forja_render::{Frame, Item, PlacedModel};
 use forja_schema::Shape;
-use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+use glam::{BVec3, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
-use crate::tree::{Tree, Triangle};
+use crate::land::Land;
+use crate::paths::Lands;
+use crate::tree::{Bounds, Boxes, Touch, Tree, Triangle};
 
 /// The slices and bands of a ball, as `item.wgsl` draws it.
 const SLICES: u32 = 24;
@@ -14,11 +16,31 @@ const BANDS: u32 = 13;
 
 /// Every triangle of a frame, in its place.
 pub(crate) struct Geometry {
-    pub(crate) tree: Tree,
-    pub(crate) corners: Vec<[Corner; 3]>,
+    /// What is in one place. The first part.
+    single: Mesh,
+    /// The models that are in many places, each one once.
+    copied: Vec<Mesh>,
+    /// A part for each of those places.
+    copies: Vec<Copied>,
+    around_copies: Boxes,
+    /// The last parts.
+    lands: Vec<Land>,
+    things: Vec<Thing>,
+}
+
+/// Triangles that go together.
+struct Mesh {
+    tree: Tree,
+    corners: Vec<[Corner; 3]>,
     /// Which of `things` each triangle is a part of.
-    pub(crate) owners: Vec<u32>,
-    pub(crate) things: Vec<Thing>,
+    owners: Vec<u32>,
+}
+
+/// One of the places of a model.
+struct Copied {
+    mesh: usize,
+    place: Mat4,
+    back: Mat4,
 }
 
 #[derive(Clone, Copy)]
@@ -38,52 +60,181 @@ pub(crate) struct Thing {
     pub(crate) tint: Vec3,
 }
 
-impl Geometry {
-    pub(crate) fn new(frame: &Frame, models: &BTreeMap<String, Model>) -> Self {
-        let mut corners = Vec::new();
-        let mut owners = Vec::new();
-        let mut things = Vec::new();
-        let mut add = |thing: Thing, triangles: Vec<[Corner; 3]>| {
-            owners.resize(owners.len() + triangles.len(), things.len() as u32);
-            corners.extend(triangles);
-            things.push(thing);
-        };
-        // What was not loaded is drawn as a shape.
-        let is_there = |it: &&PlacedModel| models.contains_key(&it.model);
-        let missing = frame.models.iter().filter(|it| !is_there(it)).map(|it| &it.item);
-        for item in frame.items.iter().chain(missing) {
-            let thing = Thing { id: item.id, mesh: None, tint: Vec3::ONE };
-            add(thing, triangles_of_shape(item));
-        }
-        for placed in frame.models.iter().filter(is_there) {
-            let model = &models[&placed.model];
-            let tint = Vec3::from(placed.item.color);
-            for (index, triangles) in
-                triangles_of_model(model, placed, frame).into_iter().enumerate()
-            {
-                let mesh = Some((placed.model.clone(), index));
-                add(Thing { id: placed.item.id, mesh, tint }, triangles);
-            }
-        }
+impl Mesh {
+    fn new(corners: Vec<[Corner; 3]>, owners: Vec<u32>) -> Self {
         let flat = |[a, b, c]: &[Corner; 3]| Triangle {
             corner: a.place,
             sides: [b.place - a.place, c.place - a.place],
         };
         let tree = Tree::new(&corners.iter().map(flat).collect::<Vec<_>>());
-        Self { tree, corners, owners, things }
+        Self { tree, corners, owners }
+    }
+}
+
+impl Geometry {
+    pub(crate) fn new(frame: &Frame, models: &BTreeMap<String, Model>, lands: &Lands) -> Self {
+        let (mut corners, mut owners, mut things) = (Vec::new(), Vec::new(), Vec::new());
+        // What was not loaded is drawn as a shape.
+        let is_there = |it: &&PlacedModel| models.contains_key(&it.model);
+        let missing = frame.models.iter().filter(|it| !is_there(it)).map(|it| &it.item);
+        for item in frame.items.iter().chain(missing) {
+            let triangles = triangles_of_shape(item);
+            owners.resize(owners.len() + triangles.len(), things.len() as u32);
+            corners.extend(triangles);
+            things.push(Thing { id: item.id, mesh: None, tint: Vec3::ONE });
+        }
+        let mut found = Vec::new();
+        for placed in frame.models.iter().filter(is_there) {
+            let model = &models[&placed.model];
+            if let Some(heights) = lands.get(&placed.model) {
+                let place = place_of(model, placed);
+                found.push(Land::new(heights, (model, placed.item.color), place, things.len()));
+            }
+            let of_model = triangles_of_model(model, placed, frame, place_of(model, placed));
+            add_model(placed, of_model, (&mut corners, &mut owners, &mut things));
+        }
+        let single = Mesh::new(corners, owners);
+        let (mut copied, mut copies) = (Vec::new(), Vec::new());
+        for group in &frame.groups {
+            let Some(model) = models.get(&group.model.model) else { continue };
+            let (mut corners, mut owners) = (Vec::new(), Vec::new());
+            let of_model = triangles_of_model(model, &group.model, frame, Mat4::IDENTITY);
+            add_model(&group.model, of_model, (&mut corners, &mut owners, &mut things));
+            copies.extend(group.copies.iter().map(|copy| {
+                let place = place_of(model, &place_of_copy(&group.model, copy));
+                Copied { mesh: copied.len(), place, back: place.inverse() }
+            }));
+            copied.push(Mesh::new(corners, owners));
+        }
+        let bounds = |copy: &Copied| {
+            let Bounds(low, high) = copied[copy.mesh].tree.bounds();
+            let corners = (0..8).map(|it| {
+                let corner =
+                    Vec3::select(BVec3::new(it & 1 > 0, it & 2 > 0, it & 4 > 0), high, low);
+                let corner = copy.place.transform_point3(corner);
+                Bounds(corner, corner)
+            });
+            corners.fold(Bounds::NONE, Bounds::with)
+        };
+        copies.retain(|it: &Copied| !copied[it.mesh].corners.is_empty());
+        let around_copies = Boxes::new(&copies.iter().map(bounds).collect::<Vec<_>>());
+        Self { single, copied, copies, around_copies, lands: found, things }
+    }
+
+    /// The nearest triangle that a ray touches before `far` and that `accepts` takes, or with `ANY` the
+    /// first one that is found.
+    pub(crate) fn touch<const ANY: bool>(
+        &self,
+        start: Vec3,
+        toward: Vec3,
+        far: f32,
+        mut accepts: impl FnMut(&Touch) -> bool,
+    ) -> Option<Touch> {
+        let mut found = self.single.tree.touch::<ANY>(start, toward, far, &mut accepts);
+        let distance = |it: &Option<Touch>| match it {
+            Some(_) if ANY => f32::NEG_INFINITY,
+            Some(touch) => touch.distance,
+            None => far,
+        };
+        self.around_copies.visit(start, toward, distance(&found), |_, index, far| {
+            let copy = &self.copies[index as usize];
+            // It is as many times its length, so that the distance is the same.
+            let (start, toward) =
+                (copy.back.transform_point3(start), copy.back.transform_vector3(toward));
+            let mine = |touch: &Touch| Touch { part: index + 1, ..*touch };
+            let accepts = |touch: &Touch| accepts(&mine(touch));
+            let touch = self.copied[copy.mesh].tree.touch::<ANY>(start, toward, far, accepts)?;
+            found = Some(mine(&touch));
+            Some(distance(&found))
+        });
+        for (part, land) in (self.copies.len() as u32 + 1..).zip(&self.lands) {
+            let mine = |touch: &Touch| Touch { part, ..*touch };
+            let far = distance(&found);
+            let accepts = |touch: &Touch| accepts(&mine(touch));
+            found = land.touch::<ANY>(start, toward, far, accepts).map(|it| mine(&it)).or(found);
+        }
+        found
+    }
+
+    fn land(&self, touch: &Touch) -> Option<&Land> {
+        self.lands.get((touch.part as usize).checked_sub(self.copies.len() + 1)?)
+    }
+
+    /// The copy that a ray touched and its triangles, or those of what is in one place.
+    fn mesh(&self, touch: &Touch) -> (Option<&Copied>, &Mesh) {
+        let copy = (touch.part as usize).checked_sub(1).and_then(|it| self.copies.get(it));
+        (copy, copy.map_or(&self.single, |it| &self.copied[it.mesh]))
+    }
+
+    /// The corners of the triangle that a ray touched.
+    pub(crate) fn corners(&self, touch: &Touch) -> [Corner; 3] {
+        if let Some(land) = self.land(touch) {
+            return land.corners(touch.triangle);
+        }
+        let (copy, mesh) = self.mesh(touch);
+        let corners = mesh.corners[touch.triangle as usize];
+        let Some(copy) = copy else { return corners };
+        corners.map(|it| Corner {
+            place: copy.place.transform_point3(it.place),
+            normal: copy.place.transform_vector3(it.normal).normalize_or_zero(),
+            ..it
+        })
+    }
+
+    pub(crate) fn thing(&self, touch: &Touch) -> &Thing {
+        let owner = self.land(touch).map_or_else(
+            || self.mesh(touch).1.owners[touch.triangle as usize] as usize,
+            |land| land.owner,
+        );
+        &self.things[owner]
     }
 
     /// The material of a triangle, if it is of a model.
     pub(crate) fn material<'a>(
         &self,
-        triangle: u32,
+        touch: &Touch,
         models: &'a BTreeMap<String, Model>,
     ) -> Option<(&'a Model, &'a Material)> {
-        let thing = &self.things[self.owners[triangle as usize] as usize];
-        let (name, mesh) = thing.mesh.as_ref()?;
+        let (name, mesh) = self.thing(touch).mesh.as_ref()?;
         let model = models.get(name)?;
         Some((model, &model.meshes[*mesh].material))
     }
+
+    /// How many triangles there are.
+    pub(crate) fn count(&self) -> usize {
+        let of_copies = self.copies.iter().map(|it| self.copied[it.mesh].corners.len());
+        let of_lands = self.lands.iter().map(Land::count);
+        self.single.corners.len() + of_copies.sum::<usize>() + of_lands.sum::<usize>()
+    }
+}
+
+/// Adds the triangles of each mesh of a model.
+fn add_model(
+    placed: &PlacedModel,
+    meshes: Vec<Vec<[Corner; 3]>>,
+    (corners, owners, things): (&mut Vec<[Corner; 3]>, &mut Vec<u32>, &mut Vec<Thing>),
+) {
+    for (index, triangles) in meshes.into_iter().enumerate() {
+        owners.resize(owners.len() + triangles.len(), things.len() as u32);
+        corners.extend(triangles);
+        let mesh = Some((placed.model.clone(), index));
+        things.push(Thing { id: placed.item.id, mesh, tint: placed.item.color.into() });
+    }
+}
+
+/// One of the copies of a model, from the middle of its bottom, how much it is turned around y in degrees
+/// and its size.
+fn place_of_copy(model: &PlacedModel, [x, y, z, turn, scale]: &[f32; 5]) -> PlacedModel {
+    let whole = Quat::from_array(model.item.rotation);
+    let size = Vec3::from(model.item.size) * *scale;
+    let middle = whole * Vec3::new(*x, *y + size.y / 2.0, *z);
+    let item = Item {
+        position: (Vec3::from(model.item.position) + middle).into(),
+        rotation: (whole * Quat::from_rotation_y(turn.to_radians())).to_array(),
+        size: size.into(),
+        ..model.item
+    };
+    PlacedModel { item, ..model.clone() }
 }
 
 fn triangles_of_shape(item: &Item) -> Vec<[Corner; 3]> {
@@ -135,9 +286,13 @@ fn has_area([a, b, c]: &[Corner; 3]) -> bool {
     (b.place - a.place).cross(c.place - a.place).length_squared() > 0.0
 }
 
-/// The triangles of each mesh.
-fn triangles_of_model(model: &Model, placed: &PlacedModel, frame: &Frame) -> Vec<Vec<[Corner; 3]>> {
-    let whole = place_of(model, placed);
+/// The triangles of each mesh, moved to `whole`.
+fn triangles_of_model(
+    model: &Model,
+    placed: &PlacedModel,
+    frame: &Frame,
+    whole: Mat4,
+) -> Vec<Vec<[Corner; 3]>> {
     let moments = placed.animation.as_ref().map(|it| it.moments(frame.tick)).unwrap_or_default();
     let layers: Vec<_> = moments
         .iter()

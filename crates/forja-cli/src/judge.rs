@@ -70,7 +70,7 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
         look.colors.get_or_insert(Colors::Vivid);
     }
 
-    let judge = Judge::new(&frame, &art.models).with_bounces(bounces.unwrap_or(u32::MAX));
+    let judge = Judge::of_art(&frame, &art).with_bounces(bounces.unwrap_or(u32::MAX));
     let kept = reference.as_ref().and_then(|path| kept_reference(&judge, path, size));
     let is_kept = kept.is_some();
     let right = kept.unwrap_or_else(|| judge.picture(*width, *height, *paths));
