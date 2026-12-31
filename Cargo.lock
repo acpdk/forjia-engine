@@ -491,6 +491,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "forja-matter"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "forja-net"
 version = "0.1.0"
 dependencies = [
