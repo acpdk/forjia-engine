@@ -1,14 +1,18 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use forja_assets::{Model, in_parallel};
-use forja_render::{Frame, PlacedLamp, PlacedModel};
-use forja_schema::{NEAR_METRES, Projection};
+use forja_render::{Art, Frame, PlacedGroup, PlacedLamp, PlacedModel};
+use forja_schema::{Heights, NEAR_METRES, Projection};
 use glam::{Mat3, Quat, Vec3};
 
 use crate::chance::Chance;
 use crate::geometry::Geometry;
 use crate::surface::{Surface, environment, of_material, plain};
 use crate::tree::Touch;
+
+/// The heights of the models that are a ground.
+pub(crate) type Lands = BTreeMap<String, Arc<Heights>>;
 
 /// Bounces after which a path may end by chance; what goes on counts for what does not.
 const SURE_BOUNCES: u32 = 3;
@@ -25,6 +29,7 @@ const INSIDE: f32 = 0.99;
 pub struct Judge<'a> {
     pub(crate) frame: &'a Frame,
     pub(crate) models: &'a BTreeMap<String, Model>,
+    pub(crate) lands: Lands,
     geometry: Geometry,
     to_sun: Vec3,
     pub(crate) bounces: u32,
@@ -78,10 +83,20 @@ pub(crate) struct Hit {
 
 impl<'a> Judge<'a> {
     /// Gets ready to follow the light of `frame`, whose models are in `models`.
+    /// A ground of heights is seen only with [`Self::of_art`].
     pub fn new(frame: &'a Frame, models: &'a BTreeMap<String, Model>) -> Self {
-        let geometry = Geometry::new(frame, models);
+        Self::with_lands(frame, models, Lands::new())
+    }
+
+    /// The same with all that a level has to be drawn.
+    pub fn of_art(frame: &'a Frame, art: &'a Art) -> Self {
+        Self::with_lands(frame, &art.models, art.lands.clone())
+    }
+
+    fn with_lands(frame: &'a Frame, models: &'a BTreeMap<String, Model>, lands: Lands) -> Self {
+        let geometry = Geometry::new(frame, models, &lands);
         let to_sun = Vec3::from(frame.sun.direction).normalize_or(Vec3::Y);
-        Self { frame, models, geometry, to_sun, bounces: MOST_BOUNCES }
+        Self { frame, models, lands, geometry, to_sun, bounces: MOST_BOUNCES }
     }
 
     /// The same with light that bounces at most so many times, to find out how much an engine loses that
@@ -93,7 +108,9 @@ impl<'a> Judge<'a> {
 
     /// Names of what `frame` has and the judge does not see. Leave it out of the fast picture too.
     pub fn leaves_out(frame: &Frame) -> Vec<&'static str> {
-        let is_coated = !frame.coats.is_empty() || frame.models.iter().any(|it| it.coat.is_some());
+        let is_coated = !frame.coats.is_empty()
+            || frame.models.iter().any(|it| it.coat.is_some())
+            || frame.groups.iter().any(|it| it.model.coat.is_some());
         let all = [
             ("fog", frame.fog.is_some()),
             ("materials of the game", is_coated),
@@ -117,10 +134,15 @@ impl<'a> Judge<'a> {
     pub fn seen_part(frame: &Frame) -> Frame {
         let plain = frame.coats.iter().map(|it| it.item);
         let uncoated = |it: &PlacedModel| PlacedModel { coat: None, ..it.clone() };
+        let plain_group = |it: &PlacedGroup| PlacedGroup {
+            model: uncoated(&it.model),
+            copies: it.copies.clone(),
+        };
         Frame {
             items: frame.items.iter().copied().chain(plain).collect(),
             coats: Vec::new(),
             models: frame.models.iter().map(uncoated).collect(),
+            groups: frame.groups.iter().map(plain_group).collect(),
             fog: None,
             waters: Vec::new(),
             effects: Vec::new(),
@@ -140,7 +162,7 @@ impl<'a> Judge<'a> {
 
     /// How many triangles there are.
     pub fn triangles(&self) -> usize {
-        self.geometry.corners.len()
+        self.geometry.count()
     }
 
     /// Follows `paths` paths of light from each pixel. Four times as many halve the noise.
@@ -249,7 +271,7 @@ impl<'a> Judge<'a> {
         for bounce in 0..=self.bounces.saturating_add(1) {
             let is_first = bounce == 0;
             let sum = if is_first { &mut direct } else { &mut around };
-            let drawn = |opacity: f32| opacity >= 1.0 || chance.part() < opacity;
+            let drawn = |opacity: f32| chance.is_in(opacity);
             let Some(hit) = self.hit(start, toward, is_first && is_seen, drawn) else {
                 let light = if is_first && is_seen {
                     self.background(toward)
@@ -349,7 +371,7 @@ impl<'a> Judge<'a> {
         let start = if side > 0.0 { hit.raised } else { hit.place };
         let start = start + hit.flat * (nudge(hit.place) * side);
         let mut clear = 1.0;
-        let stopped = self.geometry.tree.touch::<true>(start, toward, far, |touch| {
+        let stopped = self.geometry.touch::<true>(start, toward, far, |touch| {
             clear *= 1.0 - self.surface(touch, toward).1.opacity;
             clear <= 0.0
         });
@@ -366,9 +388,9 @@ impl<'a> Judge<'a> {
         mut is_drawn: impl FnMut(f32) -> bool,
     ) -> Option<Hit> {
         let accepts = |touch: &Touch| {
-            let material = self.geometry.material(touch.triangle, self.models);
+            let material = self.geometry.material(touch, self.models);
             if is_seen && !material.is_some_and(|it| it.1.double_sided) {
-                let [a, b, c] = self.geometry.corners[touch.triangle as usize].map(|it| it.place);
+                let [a, b, c] = self.geometry.corners(touch).map(|it| it.place);
                 if (b - a).cross(c - a).dot(toward) >= 0.0 {
                     return false;
                 }
@@ -376,13 +398,13 @@ impl<'a> Judge<'a> {
             let is_whole = material.is_none_or(|it| it.1.alpha == forja_assets::Alpha::Opaque);
             is_whole || is_drawn(self.surface(touch, toward).1.opacity)
         };
-        let touch = self.geometry.tree.touch::<false>(start, toward, f32::INFINITY, accepts)?;
+        let touch = self.geometry.touch::<false>(start, toward, f32::INFINITY, accepts)?;
         Some(self.surface_hit(&touch, start, toward))
     }
 
     fn surface_hit(&self, touch: &Touch, start: Vec3, toward: Vec3) -> Hit {
         let (flat, surface, smooth) = self.surface(touch, toward);
-        let corners = &self.geometry.corners[touch.triangle as usize];
+        let corners = self.geometry.corners(touch);
         let place = start + toward * touch.distance;
         let [second, third] = touch.near;
         let shares = [1.0 - second - third, second, third];
@@ -394,20 +416,20 @@ impl<'a> Judge<'a> {
             normal * (-below * share)
         };
         let raised = place + corners.iter().zip(shares).map(raise).sum::<Vec3>();
-        let id = self.geometry.things[self.geometry.owners[touch.triangle as usize] as usize].id;
+        let id = self.geometry.thing(touch).id;
         Hit { place, raised, flat, smooth, surface, id }
     }
 
     /// 1 if `flat` is on the front of the triangle, and -1 if not.
     fn side_of(&self, touch: &Touch, flat: Vec3) -> f32 {
-        let [a, b, c] = self.geometry.corners[touch.triangle as usize].map(|it| it.place);
+        let [a, b, c] = self.geometry.corners(touch).map(|it| it.place);
         (b - a).cross(c - a).dot(flat).signum()
     }
 
     /// The direction of the triangle on the side that `toward` finds, its surface, and the smooth
     /// direction.
     fn surface(&self, touch: &Touch, toward: Vec3) -> (Vec3, Surface, Vec3) {
-        let [a, b, c] = &self.geometry.corners[touch.triangle as usize];
+        let [a, b, c] = self.geometry.corners(touch);
         let [second, third] = touch.near;
         let first = 1.0 - second - third;
         let (across, down) = (b.place - a.place, c.place - a.place);
@@ -417,7 +439,7 @@ impl<'a> Judge<'a> {
         let normal = (a.normal * first + b.normal * second + c.normal * third).normalize_or(flat);
         let color = a.color * first + b.color * second + c.color * third;
         let side = if is_front { 1.0 } else { -1.0 };
-        let Some(material) = self.geometry.material(touch.triangle, self.models) else {
+        let Some(material) = self.geometry.material(touch, self.models) else {
             let looks = normal * side;
             return (flat * side, plain(color.truncate(), looks), looks);
         };
@@ -429,8 +451,7 @@ impl<'a> Judge<'a> {
             along_across * uv_across.x + along_down * uv_down.x,
             along_across * uv_across.y + along_down * uv_down.y,
         ];
-        let owner = self.geometry.owners[touch.triangle as usize] as usize;
-        let tint = self.geometry.things[owner].tint;
+        let tint = self.geometry.thing(touch).tint;
         let surface = of_material(material, (uv, color, tint), (normal, slopes, is_front));
         (flat * side, surface, normal * side)
     }

@@ -66,6 +66,9 @@ impl Judge<'_> {
             }
             model.textures.iter().for_each(|it| it.rgba.hash(&mut hasher));
         }
+        for (name, heights) in &self.lands {
+            (name, heights.columns, &heights.values).hash(&mut hasher);
+        }
         hasher.finish()
     }
 }

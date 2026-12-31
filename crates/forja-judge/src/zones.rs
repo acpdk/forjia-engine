@@ -169,7 +169,7 @@ impl Judge<'_> {
             for _ in 0..SCOUT_BOUNCES {
                 let start = place + normal * nudge(place);
                 let toward = chance.around(normal);
-                let drawn = |opacity: f32| opacity >= 1.0 || chance.part() < opacity;
+                let drawn = |opacity: f32| chance.is_in(opacity);
                 let Some(hit) = self.hit(start, toward, false, drawn) else { break };
                 (place, normal) = (hit.place, hit.flat);
                 found.push((place, normal));
