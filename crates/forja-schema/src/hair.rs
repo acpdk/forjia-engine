@@ -41,6 +41,16 @@ pub struct Hair {
     #[serde(default)]
     #[schemars(range(min = 0, max = 1))]
     pub curl: f32,
+    /// How much the hairs gather in small locks, one inside another: 0 lie one by one, as brushed fur, and 0.9
+    /// is short hair combed with the fingers.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = 1))]
+    pub clump: f32,
+    /// How much each lock goes its own way, over or under those beside it, and how many hairs leave them:
+    /// 0.35 is natural.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = 1))]
+    pub messy: f32,
     /// The colour of the ends. `color` of the entity is that of the roots, and of the whole hair
     /// without this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,6 +84,10 @@ pub struct HairGuide {
     /// A hair only follows guides with the same number, so that a parting opens between two of them.
     #[serde(default)]
     pub group: u32,
+}
+
+fn is_zero(share: &f32) -> bool {
+    *share == 0.0
 }
 
 impl Hair {
@@ -156,7 +170,12 @@ impl Hair {
             (MIN_STRANDS..=MAX_STRANDS).contains(&self.strands),
             format!("{} is outside {MIN_STRANDS} to {MAX_STRANDS}", self.strands),
         );
-        for (field, value) in [("stiffness", self.stiffness), ("curl", self.curl)] {
+        for (field, value) in [
+            ("stiffness", self.stiffness),
+            ("curl", self.curl),
+            ("clump", self.clump),
+            ("messy", self.messy),
+        ] {
             let is_right = (0.0..=1.0).contains(&value);
             check(&format!("hair.{field}"), is_right, format!("{value} is outside 0 to 1"));
         }

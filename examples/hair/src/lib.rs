@@ -6,10 +6,11 @@ mod styles;
 
 use forja_core::{Game, Input, Status, Vec3, World};
 use forja_schema::{Diagnostic, Hair, HairGuide, Scene};
-pub use styles::{parted, ponytail};
+pub use styles::{parted, ponytail, tousled};
 
 /// Each entity with a hairstyle, and what makes it.
-const STYLES: [(&str, Style); 2] = [("parted", parted), ("ponytail", ponytail)];
+const STYLES: [(&str, Style); 3] =
+    [("parted", parted), ("ponytail", ponytail), ("tousled", tousled)];
 type Style = fn(&Hair, Vec3) -> Vec<HairGuide>;
 
 /// The rules: each head of the scene gets its hairstyle at the beginning.

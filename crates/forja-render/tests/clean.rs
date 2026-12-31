@@ -153,6 +153,8 @@ fn hair_hides_the_fire_behind_it() {
     let renderer = renderer();
     let at = Vec3::new(0.0, -0.8, 2.5);
     let hair = Hair {
+        clump: 0.0,
+        messy: 0.0,
         length: 0.3,
         strands: 40_000,
         stiffness: 1.0,

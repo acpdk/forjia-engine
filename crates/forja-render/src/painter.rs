@@ -579,7 +579,7 @@ impl Painter {
                 &self.device,
                 &frame.hairs,
                 past,
-                (&Sight::new(matrix, height), is_steady || is_clean),
+                &Sight::new(matrix, height),
                 |hair| self.models.carry(frame, hair.on.as_ref()),
             ),
             sprites,

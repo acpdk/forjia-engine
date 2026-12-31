@@ -14,8 +14,8 @@ use forja_render::{
     Quality, Renderer,
 };
 use forja_schema::{
-    Camera, Cloth, Coat, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape, Sun,
-    even_directions,
+    Camera, Cloth, Coat, HAIR_LOCKS, Hair, HairGuide, Lamp, Look, ModelAnimation, Projection,
+    Shape, Sun, even_directions,
 };
 use glam::Vec3;
 use serde_json::json;
@@ -54,6 +54,8 @@ fn sheet(at: Vec3) -> PlacedCloth {
 /// A ball of straight fur, a metre wide without it.
 fn fur(at: Vec3, strands: u32) -> PlacedHair {
     let hair = Hair {
+        clump: 0.0,
+        messy: 0.0,
         length: 0.3,
         strands,
         stiffness: 1.0,
@@ -320,4 +322,41 @@ fn a_material_makes_holes_in_a_cloth_and_knows_its_size() {
     let image = draw(&renderer, &Frame { cloths: vec![cloth], ..frame() });
     let seen = [(-0.25, 0.25), (0.25, 0.25), (-0.25, -0.25)].map(|(x, y)| red(&image, x, y) > 100);
     assert_eq!(seen, [true, false, false]);
+}
+
+#[test]
+fn hair_gathers_in_locks_and_each_one_goes_its_own_way() {
+    let renderer = renderer();
+    let look = |clump, messy| {
+        let mut hair = fur(Vec3::ZERO, 20_000);
+        (hair.hair.clump, hair.hair.messy) = (clump, messy);
+        // Only a handful, so that what is between its locks is seen.
+        let points = (1..4).map(|part| [0.5 + part as f32 * 0.1, 0.0, 0.0]);
+        hair.hair.guides = vec![HairGuide {
+            root: [1.0, 0.0, 0.0],
+            points: points.collect(),
+            length_scale: 1.0,
+            pinned_fraction: 0.0,
+            radius: 0.15,
+            group: 0,
+        }];
+        hair.points = (0..4).map(|part| [0.5 + part as f32 * 0.1, 0.0, 0.0]).collect();
+        let projection = Projection::Orthographic { height: 0.2 };
+        let camera = Camera { position: [0.75, 0.0, 5.0], target: [0.75, 0.0, 0.0], projection };
+        let image = draw(&renderer, &Frame { camera, hairs: vec![hair], ..frame() });
+        // How many pixels hair covers in each row, among 32 near its end.
+        let side = SIDE as usize;
+        let covered = |y: usize| (48..80).filter(|x| image.rgba[(y * side + x) * 4] > 8).count();
+        (0..side).map(covered).skip_while(|it| *it == 0).collect::<Vec<_>>()
+    };
+    // Rows without hair before the last one that has it, and how much one differs from the next.
+    let gaps = |rows: &[usize]| {
+        let last = rows.iter().rposition(|it| *it > 0).unwrap();
+        rows[..last].iter().filter(|it| **it == 0).count()
+    };
+    let uneven = |rows: &[usize]| rows.windows(2).map(|it| it[0].abs_diff(it[1])).sum::<usize>();
+    let [plain, locks, messy] = [(0.0, 0.0), (1.0, 0.0), (0.0, 0.7)].map(|(a, b)| look(a, b));
+    assert_eq!(gaps(&plain), 0);
+    assert!(gaps(&locks) > 2, "{locks:?}");
+    assert!(uneven(&messy) > uneven(&plain) * 2, "{messy:?} {plain:?}");
 }

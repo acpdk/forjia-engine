@@ -785,7 +785,9 @@ Flags, curtains, capes and fur are described with a few numbers, and need no mod
   [examples/](examples/README.md) has one for these fabrics.
 - `hair` grows from the ball that fits in `size`, which is not drawn: put it around the head of a
   model. Alone it grows everywhere, as fur. `length` is in metres. `stiffness`, `curl` and `tip_color`
-  choose the rest, and `strands` how many hairs there are. With
+  choose the rest, and `strands` how many hairs there are. `clump`, from 0 to 1, gathers them in small locks, and
+  `messy` takes each lock its own way: 0.9 and 0.35 are short hair combed with the fingers, and without them it is
+  as brushed fur. With
   `guides` it is a hairstyle: up to 256 guide hairs that every hair follows. Each one has its `root`, the
   `points` that it is combed through, its `length_scale`, the `pinned_fraction` that stays as it is combed, the
   `radius` where hairs grow around it, and its `group`: a parting opens between two of them. A formula in

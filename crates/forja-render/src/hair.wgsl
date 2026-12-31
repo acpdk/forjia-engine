@@ -11,6 +11,13 @@ struct Hair {
     // Pieces of each hair, and points of each lock.
     pieces: f32,
     row: f32,
+    // How much alike the hairs are drawn, from 0 to 1: from far each stands for many, and has their mean.
+    alike: f32,
+    // How much they gather in small locks, and how much each lock goes its own way.
+    clump: f32,
+    messy: f32,
+    // How much of what the smallest locks have of their own is seen, from 0 to 1: less from far.
+    seen: f32,
 }
 @group(1) @binding(0) var<uniform> hair: Hair;
 // The points of the locks from the root to the end, lock by lock, and then the middle of the ball
@@ -26,6 +33,25 @@ struct Root {
     // The locks that it follows, and how much.
     @location(1) weights: vec3f,
     @location(2) locks: vec4u,
+    // The middle of the small lock where it is, with its number, and that of the smaller one inside.
+    @location(3) gathers: vec4f,
+    @location(4) inner: vec4f,
+}
+
+// From 0 to 1 between two parts of a hair, and how fast it changes there.
+fn rising(from_part: f32, to_part: f32, part: f32) -> vec2f {
+    let way = saturate((part - from_part) / (to_part - from_part));
+    return vec2f(way * way * (3 - 2 * way), 6 * way * (1 - way) / (to_part - from_part));
+}
+
+// Three numbers from -1 to 1 without any order.
+fn any_of(number: f32) -> vec3f {
+    return fract(sin(number * vec3f(127.1, 311.7, 74.7) + vec3f(1.3, 4.1, 2.7)) * 4375.85) * 2 - 1;
+}
+
+// From 0 for hair that is cut as short as a beard, which stands by itself, to 1 for hair that is long enough to gather.
+fn grown_long(way: vec3f) -> f32 {
+    return smoothstep(0.012, 0.06, length(way));
 }
 
 struct Corner {
@@ -34,7 +60,7 @@ struct Corner {
     @location(1) tangent: vec3f,
     // Away from the ball.
     @location(2) out: vec3f,
-    // The part of the hair, from the root to the end; its number; and that of its lock.
+    // The part of the hair, from the root to the end; its number; and the tone of its lock.
     @location(3) part: vec3f,
 }
 
@@ -52,8 +78,14 @@ fn point_of(is_last: bool, index: u32) -> vec3f {
     return points[index].xyz;
 }
 
+// A place, and how it changes along a hair, for the whole of it.
+struct Going {
+    place: vec3f,
+    way: vec3f,
+}
+
 // The place of a lock at a part of its length: a curve through its points.
-fn along_lock(is_last: bool, lock: u32, part: f32) -> vec3f {
+fn along_lock(is_last: bool, lock: u32, part: f32) -> Going {
     let row = u32(hair.row);
     let at = saturate(part) * f32(row - 1);
     let index = min(u32(at), row - 2);
@@ -69,7 +101,9 @@ fn along_lock(is_last: bool, lock: u32, part: f32) -> vec3f {
     let two = (after - from_point) / 2;
     let bend = 2 * (from_point - to_point) + one + two;
     let lean = 3 * (to_point - from_point) - 2 * one - two;
-    return ((bend * way + lean) * way + one) * way + from_point;
+    return Going(
+        ((bend * way + lean) * way + one) * way + from_point,
+        ((3 * bend * way + 2 * lean) * way + one) * f32(row - 1));
 }
 
 struct Ball {
@@ -85,52 +119,110 @@ fn ball_of(is_last: bool) -> Ball {
         point_of(is_last, first + 3)));
 }
 
+// How far a place is from the middle, where 1 is on the ball: its radii look along axes with a right angle between them.
+fn reach_of(ball: Ball, place: vec3f) -> f32 {
+    return length((place - ball.middle) * ball.radii / vec3f(
+        dot(ball.radii[0], ball.radii[0]),
+        dot(ball.radii[1], ball.radii[1]),
+        dot(ball.radii[2], ball.radii[2])));
+}
+
 // Where a hair is at a part of its length.
-fn hair_at(is_last: bool, root: Root, whole: f32) -> vec3f {
+fn hair_at(is_last: bool, root: Root, whole: f32) -> Going {
     let chance = root.toward.w;
-    let part = whole * (1 - SHORTER * chance * chance);
+    // Those of a lock end together, more or less.
+    let shorter = (0.22 * root.gathers.w + 0.14 * root.inner.w) * hair.messy;
+    let part = whole * (1 - SHORTER * chance * chance) * (1 - shorter);
     let ball = ball_of(is_last);
     let grows = ball.middle + ball.radii * root.toward.xyz;
+    // Some hairs leave their lock.
+    let leaves = smoothstep(1 - 0.06 * hair.messy, 1, fract(chance * 91.7)) * step(0.001, hair.messy);
+    let inwards = rising(0.0, 0.7, part) * hair.clump * 0.95 * (1 - leaves);
+    let together = rising(0.15, 1.0, part) * hair.clump * 0.75 * (1 - leaves);
+    let to_inner = ball.radii * (root.inner.xyz - root.toward.xyz);
+    let to_lock = ball.radii * (root.gathers.xyz - root.inner.xyz);
     // Towards the end it follows one lock more than the others.
     var weights = pow(root.weights, vec3f(1 + 1.5 * part));
     weights /= weights.x + weights.y + weights.z;
     // Curls stay together.
-    let joined = select(JOINED, JOINED * 0.6, hair.curls > 0);
+    let joined = mix(select(JOINED, JOINED * 0.6, hair.curls > 0), 1.0, hair.clump);
     var place = vec3f(0);
+    var way = vec3f(0);
+    var high = 0.0;
     for (var index = 0u; index < 3; index++) {
         let lock = root.locks[index];
         let aside = grows - point_of(is_last, lock * u32(hair.row));
-        place += (along_lock(is_last, lock, part) + aside * mix(1, joined, part)) * weights[index];
+        let along = along_lock(is_last, lock, part);
+        place += (along.place + aside * mix(1, joined, part)) * weights[index];
+        way += (along.way + aside * (joined - 1)) * weights[index];
+        high += reach_of(ball, along.place) * weights[index];
     }
+    // As high over the ball as its locks: what is under them is a head, which goes out more here than there.
+    place = ball.middle + (place - ball.middle) * high / max(reach_of(ball, place), 0.001);
+    let long = grown_long(way);
+    let tied = mix(0.25, 1.0, long);
+    place += (to_inner * inwards.x + to_lock * together.x) * tied;
+    way += (to_inner * inwards.y + to_lock * together.y) * tied;
     let out = normalize(ball.radii * root.toward.xyz);
     let across = normalize(cross(out, ball.radii[1] + ball.radii[2] * 0.01 + ball.radii[0] * 0.03));
+    if hair.messy > 0 {
+        // Each lock bends as a whole, those inside it a little less, and a hair that leaves the most.
+        let far = length(way) * hair.messy * mix(0.4, 1.0, long);
+        let aside = normalize(cross(out, way));
+        let one = any_of(root.gathers.w);
+        let two = any_of(root.inner.w);
+        let own = any_of(chance);
+        let bends = one * vec3f(0.12, 0.28, 0) + two * vec3f(0.05, 0.12, 0) * hair.seen
+            + own * vec3f(0.30, 0.45, 0) * leaves + own.zxy * vec3f(0.025, 0.035, 0);
+        let bent = (out * bends.x + aside * bends.y) * far;
+        place += bent * part * part;
+        way += bent * 2 * part;
+        // And goes to one side and back.
+        let start_swing = one.z * 3.1 + two.z * 0.7;
+        let side = (aside + out * 0.5 * one.y) * (0.11 * far);
+        place += side * (sin(5 * part + start_swing) - sin(start_swing));
+        way += side * 5 * cos(5 * part + start_swing);
+    }
     let turn = 6.2831853;
     // The hairs of a lock curl together, more or less.
     let start = f32(root.locks.x) * 0.38 + (chance - 0.5) * 0.2;
     let angle = turn * (hair.turns * part + start);
     let wave = turn * (part * hair.length * 7 + chance * 13);
-    let loose = LOOSE * smoothstep(0, 0.4, part) * min(hair.length * 5, 1);
+    // A short lock does not have long hair's waves.
+    let waves = mix(1, smoothstep(0.0, 0.12, length(way)), step(0.001, hair.clump + hair.messy));
+    let loose = LOOSE * smoothstep(0, 0.4, part) * min(hair.length * 5, 1) * (1 - 0.8 * hair.alike) * waves;
     let grown = hair.curls * smoothstep(0, 0.25, part);
     place += (out * sin(angle) + across * cos(angle)) * grown
         + (out * sin(wave) + across * sin(wave * 0.7 + chance * 40)) * loose;
-    // Not under the ball: its radii look along axes with a right angle between them.
-    let away = place - ball.middle;
-    let seen = away * ball.radii / vec3f(
-        dot(ball.radii[0], ball.radii[0]),
-        dot(ball.radii[1], ball.radii[1]),
-        dot(ball.radii[2], ball.radii[2]));
-    let reach = length(seen);
-    if reach < 1.01 { place = ball.middle + away * 1.01 / max(reach, 0.001); }
-    return place;
+    // Not under the ball.
+    let reach = reach_of(ball, place);
+    if reach < 1.01 { place = ball.middle + (place - ball.middle) * 1.01 / max(reach, 0.001); }
+    way += (out * cos(angle) - across * sin(angle)) * grown * turn * hair.turns
+        + (out * cos(wave) + across * cos(wave * 0.7 + chance * 40) * 0.7) * loose * turn * hair.length * 7;
+    return Going(place, way);
+}
+
+// Whether a hair grows behind the ball that others cover, and is too short to come round it.
+fn is_behind(root: Root) -> bool {
+    let ball = ball_of(false);
+    let out = ball.radii * root.toward.xyz;
+    if hair.length > length(out) { return false; }
+    // As the camera sees them: to the right, up and away from it.
+    let rows = transpose(view.view_projection);
+    let metre = vec2f(length(rows[0].xyz), length(rows[1].xyz));
+    let place = view.view_projection * vec4f(ball.middle + out, 1);
+    let looks = view.view_projection * vec4f(normalize(out), 0);
+    let is_flat = dot(rows[3].xyz, rows[3].xyz) == 0;
+    let to_place = vec3f(place.xy / metre, place.w);
+    return !is_flat && dot(to_place, vec3f(looks.xy / metre, looks.w)) > 0.5 * length(to_place);
 }
 
 fn corner_of(root: Root) -> Corner {
+    if is_behind(root) { return Corner(vec4f(0, 0, -1, 1), vec3f(0), vec3f(1), vec3f(1), vec3f(0)); }
     let whole = f32(root.corner / 2) / hair.pieces;
-    let step = 0.25 / hair.pieces;
-    let place = hair_at(false, root, whole);
-    let ahead = hair_at(false, root, whole + step);
-    let behind = hair_at(false, root, whole - step);
-    let tangent = normalize(ahead - behind);
+    let hair_there = hair_at(false, root, whole);
+    let place = hair_there.place;
+    let tangent = normalize(hair_there.way);
     var clip = view.view_projection * vec4f(place, 1);
     // To the side of where it goes in the picture.
     let going = view.view_projection * vec4f(tangent, 0);
@@ -138,10 +230,16 @@ fn corner_of(root: Root) -> Corner {
     let metre = vec2f(length(rows[0].xyz), length(rows[1].xyz));
     let way = (going.xy * clip.w - clip.xy * going.w) / metre;
     let aside = vec2f(-way.y, way.x) / max(length(way), 0.000001);
-    let width = hair.width * mix(1, 0.3, smoothstep(0.5, 1.0, whole));
+    let width = hair.width * mix(1, 0.3, smoothstep(0.5, 1.0, whole))
+        * mix(1, mix(0.4, 1.0, smoothstep(0.0, 0.25, whole)), hair.clump);
     clip += vec4f(aside * metre * width * (f32(root.corner % 2) - 0.5), 0, 0);
     let away = normalize(place - ball_of(false).middle);
-    return Corner(clip, place, tangent, away, vec3f(whole, root.toward.w, fract(f32(root.locks.x) * 0.618)));
+    var tone = fract(f32(root.locks.x) * 0.618);
+    if hair.clump > 0 {
+        tone = 0.5 + 0.3 * any_of(root.gathers.w).x + 0.2 * hair.seen * any_of(root.inner.w).x;
+        tone = mix(0.6, tone, grown_long(hair_there.way));
+    }
+    return Corner(clip, place, tangent, away, vec3f(whole, root.toward.w, tone));
 }
 
 @vertex
@@ -152,7 +250,7 @@ fn vertex(root: Root) -> Corner {
 @vertex
 fn vertex_moved(root: Root) -> Moved {
     let corner = corner_of(root);
-    let last = hair_at(true, root, corner.part.x);
+    let last = hair_at(true, root, corner.part.x).place;
     return Moved(
         corner.clip, view.view_projection * vec4f(corner.world, 1), view.last * vec4f(last, 1));
 }
@@ -174,7 +272,7 @@ fn sun_through(place: vec3f) -> f32 {
             let depth = textureLoad(shadows, vec2i(floor(at)) + beside, 0);
             let share = mix(1 - part, part, vec2f(beside));
             let before = max((seen.z - depth) / deep - view.shadow_pixels[index], 0);
-            light += exp(-THICK * before) * share.x * share.y;
+            light += exp(-THICK * (1 + 1.4 * hair.clump) * before) * share.x * share.y;
         }
         return light;
     }
@@ -192,7 +290,7 @@ fn mirrored(facing: f32) -> f32 {
 // Light that a hair sends to the eye, from Marschner and others, 2003, with the shorter formulas of
 // Karis, 2016: what its surface reflects, what goes through it, what enters and comes back, and
 // what goes from one hair to another. `open` is how much arrives there.
-fn sent(color: vec3f, tangent: vec3f, eye: vec3f, light: vec3f, out: vec3f, open: f32) -> vec3f {
+fn sent(color: vec3f, tangent: vec3f, eye: vec3f, light: vec3f, out: vec3f, open: f32, chance: f32) -> vec3f {
     let climb_light = clamp(dot(tangent, light), -1, 1);
     let climb_eye = clamp(dot(tangent, eye), -1, 1);
     let cos_half = cos(0.5 * abs(asin(climb_eye) - asin(climb_light)));
@@ -203,13 +301,19 @@ fn sent(color: vec3f, tangent: vec3f, eye: vec3f, light: vec3f, out: vec3f, open
     let half_around = sqrt(saturate(0.5 + 0.5 * around));
     let climb = climb_light + climb_eye;
     let facing = dot(eye, light);
-    let rough = 0.3;
-    let lean = 0.035;
+    let gathered = max(hair.clump, hair.messy);
+    // Rougher from far, where one stands for many that do not look the same way.
+    let rough = mix(0.3 - 0.09 * gathered, 0.36 - 0.05 * gathered * hair.seen, hair.alike)
+        + 0.08 * gathered * (1 - hair.seen);
+    // No two hairs shine at the same place.
+    let lean = 0.035 + (fract(chance * 57.3) - 0.5) * 0.16 * gathered * (1 - hair.alike);
     // The surface, whose scales lean towards the root.
     let turned = 2 * sin(-lean) * (cos(lean) * half_around * sqrt(max(1 - climb_eye * climb_eye, 0))
         + sin(-lean) * climb_eye);
     var sum = vec3f(bell(rough * rough * 1.414 * max(half_around, 0.1), climb - turned)
-        * 0.5 * half_around * mirrored(sqrt(saturate(0.5 + 0.5 * facing))));
+        * mix(0.5, 0.28, gathered) * half_around * mirrored(sqrt(saturate(0.5 + 0.5 * facing)))
+        // Where the light only grazes the head, the hairs around shade it: single tips would sparkle.
+        * smoothstep(-0.15, 0.4, dot(out, light)));
     // Through it.
     let bend = 1 / (1.19 / cos_half + 0.36 * cos_half);
     let aside = half_around * (1 + bend * (0.6 - 0.8 * around));
@@ -220,11 +324,11 @@ fn sent(color: vec3f, tangent: vec3f, eye: vec3f, light: vec3f, out: vec3f, open
     // Inside it and back.
     let inner = mirrored(cos_half * 0.5);
     sum += bell(rough * rough * 2, climb - 4 * lean) * (1 - inner) * (1 - inner) * inner
-        * pow(color, vec3f(0.8 / cos_half)) * exp(17 * around - 16.78) * 2;
+        * pow(color, vec3f(0.8 / cos_half)) * exp(17 * around - 16.78) * mix(2, 7, gathered);
     // From one to another, as the light on something round and soft.
     let side = normalize(eye - tangent * climb_eye + out * 0.6);
     let soft = saturate((dot(side, light) + 0.6) / 2.56);
-    sum += pow(color, vec3f(0.85)) * soft / 3.14159265;
+    sum += pow(color, vec3f(0.85)) * soft * mix(1, 0.7, gathered) / 3.14159265;
     return sum * 3.14159265;
 }
 
@@ -234,14 +338,19 @@ fn seen(in: Corner) -> Seen {
     let eye = normalize(view.eye.xyz - in.world * view.eye.w);
     let whole = in.part.x;
     let chance = in.part.y;
-    let color = max(mix(hair.color, hair.tip, smoothstep(0.15, 1.0, whole)), vec3f(0.002))
-        * mix(0.7, 1.3, fract(chance * 7.3)) * mix(0.75, 1.2, in.part.z);
+    // Each hair has its tone, and each lock too: more of both in hair that gathers, and less from far.
+    let own = mix(mix(0.7, 1.3, fract(chance * 7.3)), 1, hair.alike)
+        * mix(1, mix(0.5, 1.5, fract(chance * 31.7)), hair.clump * (1 - hair.alike));
+    let of_lock = mix(
+        mix(0.75, 1.2, in.part.z), mix(0.2, 1.6, in.part.z), hair.clump * (1 - 0.5 * hair.alike));
+    let color = max(mix(hair.color, hair.tip, smoothstep(0.15, 1.0, whole)), vec3f(0.002)) * own * of_lock;
     // The roots are under the rest.
-    let depth = mix(0.35, 1.0, smoothstep(0.0, 0.45, whole)) * mix(0.75, 1.0, chance);
+    let depth = mix(mix(0.35, 0.5, hair.clump), 1.0, smoothstep(0.0, 0.45, whole))
+        * mix(0.75, 1.0, mix(chance, 0.5, hair.alike));
 
     let through = sun_through(in.world);
     var lit = view.sun_color.rgb * through * depth
-        * sent(color, tangent, eye, view.sun.xyz, out, through);
+        * sent(color, tangent, eye, view.sun.xyz, out, through, chance);
     // Its side towards the camera, for what needs one.
     let side = normalize(eye - tangent * dot(eye, tangent) + out);
     if are_many() {
@@ -253,11 +362,16 @@ fn seen(in: Corner) -> Seen {
             let toward = normalize(lamps[index].place - in.world);
             // It would shade itself whole.
             let ray = lamp_at(index, in.world + toward * 0.015, toward);
-            lit += ray.light * depth * sent(color, tangent, eye, toward, out, 1.0);
+            lit += ray.light * depth * sent(color, tangent, eye, toward, out, 1.0, chance);
         }
     }
     let share = color * depth;
     lit += light_around(in.world, normalize(out + side * 0.5)) * share;
+    if hair.clump > 0 {
+        // What the hair mirrors of the sky, more in the locks that are over the others.
+        lit += light_around(in.world, reflect(-eye, side)) * hair.clump * depth * in.part.z * in.part.z
+            * (0.25 * mirrored(saturate(dot(eye, side))) + 0.12 * color);
+    }
     return seen_in_room(vec4f(through_fog(lit, in.world), 1), share, in.world);
 }
 
