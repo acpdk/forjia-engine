@@ -902,6 +902,28 @@ if let Some((column, row)) = world.tile_at("level", front) {
 - A drawing cut at the edge of its cell goes on in the next tile, so it has no outline there.
 - It cannot be together with `relief`. It is made when the level loads: about 40 ms for a drawing of 680 x 472
   pixels in one core of a server, and each drawing takes one core.
+### Ground that breaks at any point
+
+```rust
+use forja_schema::Dig;
+
+// The hero gets what the explosion took: the square metres of each tile of the `legend`.
+let taken = world.dig("level", &Dig::Ball { middle: [3.0, -1.5], radius: 1.2 });
+let stone = taken.get(&'#').copied().unwrap_or_default();
+// A bridge, only where there was nothing.
+world.fill("level", &Dig::Line { from: [4.0, 0.0], to: [9.0, 0.5], radius: 0.2 }, '#');
+```
+
+- `Dig::Ball` is an explosion, `Dig::Line` a tunnel or the cut of a beam, and `Dig::Shape` the inside of any
+  closed line. All are in metres of a level seen from the front, also when the map moves or turns.
+- Each tile that is only partly there keeps how deep 16 x 16 points of it are. `World::is_solid_at` says whether
+  a point is ground, and `World::tile` still says which one. `fill` never changes the character of a tile
+  that has some ground.
+- A thin platform goes whole, when the hole reaches the middle of its top.
+- Saved games keep it. `run` shows how much of each tile is left in `dug` of `changed_tiles`, as
+  `[row, column, share]`.
+- What collides, what is seen and the light do not follow the hole yet: a tile that has some ground is still
+  whole for them ([debt E370](docs/debt/E370.md)).
 
 ## Drawings in high resolution
 

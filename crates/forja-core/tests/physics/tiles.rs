@@ -1,6 +1,6 @@
 //! Collisions with the tiles of a map.
 
-use forja_schema::{Animation, Sheet, TileMap};
+use forja_schema::{Animation, Dig, Sheet, TileMap};
 
 use super::*;
 
@@ -497,6 +497,49 @@ fn a_tile_that_cannot_change_says_why() {
             |world| world.set_tile("level", 0, 0, 'z'),
             "`level`: the `legend` of the map `m` has no `z`",
         ),
+    ];
+    for (rule, complaint) in cases {
+        let level =
+            level(Space::Flat, rows(&["#"]), fixed(), vec![cube("thing", [9.0; 3], fixed())]);
+        let play = || after(&level, 1, rule, "level");
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(play)).unwrap_err();
+        let message = panic.downcast_ref::<String>().unwrap();
+        assert!(message.contains(complaint), "{message}");
+    }
+}
+
+#[test]
+fn rules_dig_and_fill_in_metres_of_the_level_however_the_map_is_turned() {
+    fn rule(world: &mut World<()>) {
+        let level = &world.bodies["level"];
+        let place = |x: f32, y: f32| level.position + level.rotation * Vec3::new(x, y, 0.0);
+        let [hole, beside, sky] = [place(1.0, -1.0), place(-3.0, -1.0), place(1.0, 2.0)];
+        let ball = |at: Vec3| Dig::Ball { middle: [at.x, at.y], radius: 0.9 };
+        assert!([hole, beside].iter().all(|it| world.is_solid_at("level", *it)));
+        let taken = world.dig("level", &ball(hole))[&'#'];
+        assert!((taken - 2.54).abs() < 0.1, "{taken} of a circle");
+        assert!(!world.is_solid_at("level", hole) && world.is_solid_at("level", beside));
+        assert!(!world.is_solid_at("level", sky));
+        let put = world.fill("level", &ball(sky), '#')[&'#'];
+        assert!((put - 2.54).abs() < 0.1 && world.is_solid_at("level", sky), "{put}");
+        assert!(!world.is_solid_at("moon", sky), "it does not exist");
+    }
+    let mut turned = level(Space::Flat, rows(&["....", "####", "####"]), fixed(), Vec::new());
+    turned.entities[0].position = [10.0, 5.0, 0.0];
+    turned.entities[0].size = [8.0, 6.0, 1.0];
+    for angle in [0.0, 90.0, 180.0] {
+        turned.entities[0].rotation = [0.0, 0.0, angle];
+        after(&turned, 1, rule, "level");
+    }
+}
+
+#[test]
+fn a_hole_that_cannot_be_dug_says_why() {
+    const HOLE: Dig = Dig::Ball { middle: [0.0; 2], radius: 1.0 };
+    let cases: [(Rule, &str); 3] = [
+        (|world| drop(world.dig("moon", &HOLE)), "`moon`, which does not exist"),
+        (|world| drop(world.dig("thing", &HOLE)), "`thing`, which has no `map`"),
+        (|world| drop(world.fill("level", &HOLE, 'z')), "`z`, which the `legend` of `m`"),
     ];
     for (rule, complaint) in cases {
         let level =
