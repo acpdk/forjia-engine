@@ -33,6 +33,13 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: equal results on Linux x86-64 and ARM64, Windows x86-64 and macOS ARM64.
 - The same picture on every system, within a small tolerance, by [the graphics rules](platforms.md).
 
+## Several players over a network
+
+- Done: rules for several players, a server, and clients that guess and correct.
+- A command to rehearse a game over an invented bad network, for an agent.
+- Connections, encrypted and known, on computers and in a browser; commands to serve a game and to join it.
+- Entering a game that has begun, and corrections that are not seen as jumps.
+
 ## 0.3: an engine of ForjIA
 
 - The twelve operations of ForjIA's engine contract, and `engine-forjia` in ForjIA. Done here: `games/starter`,

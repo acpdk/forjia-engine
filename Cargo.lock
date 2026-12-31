@@ -490,6 +490,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "forja-net"
+version = "0.1.0"
+dependencies = [
+ "forja-core",
+ "forja-schema",
+ "postcard",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "forja-physics"
 version = "0.1.0"
 dependencies = [

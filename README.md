@@ -1381,6 +1381,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-work` | Shares work out among the cores of the processor |
 | `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
+| `crates/forja-net` | One game played from several places; it opens no connection yet |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-judge` | The right light of a picture, computed slowly in the processor, to compare with |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
