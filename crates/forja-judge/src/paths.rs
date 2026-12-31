@@ -13,7 +13,7 @@ use crate::tree::Touch;
 /// Bounces after which a path may end by chance; what goes on counts for what does not.
 const SURE_BOUNCES: u32 = 3;
 /// A path that is still there ends. Not even one in a million gets so far.
-const MOST_BOUNCES: u32 = 256;
+pub(crate) const MOST_BOUNCES: u32 = 256;
 /// How much brighter the sun is than a white surface under it, and the cosines of its edge, as in
 /// `sky.wgsl`.
 const SUN_BRIGHTNESS: f32 = 40.0;
@@ -64,15 +64,15 @@ pub struct Point {
     pub id: u64,
 }
 
-struct Hit {
-    place: Vec3,
+pub(crate) struct Hit {
+    pub(crate) place: Vec3,
     /// From where a ray that leaves the surface starts, so that flat triangles that look round do not
     /// shade themselves.
     raised: Vec3,
     /// Of the triangle, on the side that is seen.
-    flat: Vec3,
+    pub(crate) flat: Vec3,
     smooth: Vec3,
-    surface: Surface,
+    pub(crate) surface: Surface,
     id: u64,
 }
 
@@ -268,57 +268,79 @@ impl<'a> Judge<'a> {
             }
             let eye = -toward;
             *sum += share * self.straight_light(&hit, eye);
-            let Some((next, sent)) = hit.surface.choose(eye, chance) else { break };
-            // Relief may send light into the surface, where it is lost.
-            let side = hit.flat.dot(next);
-            if side * hit.surface.normal.dot(next) <= 0.0 {
-                break;
-            }
-            share *= sent;
-            if bounce >= SURE_BOUNCES {
-                let goes_on = share.max_element().min(0.95);
-                if chance.part() >= goes_on {
-                    break;
-                }
-                share /= goes_on;
-            }
-            start = hit.place + hit.flat * (nudge(hit.place) * side.signum());
-            toward = next;
+            let Some(next) = self.next(&hit, eye, &mut share, bounce, chance) else { break };
+            (start, toward) = next;
         }
         (direct, around)
     }
 
+    /// Where a path goes on after a thing, and what is left of its share. Nothing if it ends there.
+    pub(crate) fn next(
+        &self,
+        hit: &Hit,
+        eye: Vec3,
+        share: &mut Vec3,
+        bounce: u32,
+        chance: &mut Chance,
+    ) -> Option<(Vec3, Vec3)> {
+        let (next, sent) = hit.surface.choose(eye, chance)?;
+        // Relief may send light into the surface, where it is lost.
+        let side = hit.flat.dot(next);
+        if side * hit.surface.normal.dot(next) <= 0.0 {
+            return None;
+        }
+        *share *= sent;
+        if bounce >= SURE_BOUNCES {
+            let goes_on = share.max_element().min(0.95);
+            if chance.part() >= goes_on {
+                return None;
+            }
+            *share /= goes_on;
+        }
+        Some((hit.place + hit.flat * (nudge(hit.place) * side.signum()), next))
+    }
+
     /// The light straight from the sun and the lamps that a surface sends to `eye`.
     fn straight_light(&self, hit: &Hit, eye: Vec3) -> Vec3 {
+        let sun = Vec3::from(self.frame.sun.color);
         let mut sum = Vec3::ZERO;
-        let sent = hit.surface.sends(self.to_sun, eye) * Vec3::from(self.frame.sun.color);
-        if sent.max_element() > 0.0 {
-            let clear = if self.frame.sun.shadows {
-                self.clear(hit, self.to_sun, f32::INFINITY)
-            } else {
-                1.0
-            };
-            sum += sent * clear;
+        if sun.max_element() > 0.0 {
+            sum += sun * self.sun_light(hit, eye, self.to_sun);
         }
         for placed in &self.frame.lamps {
-            let away = Vec3::from(placed.item.position) - hit.place;
-            let distance = away.length();
-            if distance >= placed.lamp.reach {
-                continue;
-            }
-            let toward = away / distance.max(1e-4);
-            // As `lamp_share` of `light.wgsl`.
-            let end = 1.0 - (distance / placed.lamp.reach).powi(4);
-            let light =
-                Vec3::from(placed.lamp.color) * (end * end / (distance * distance).max(0.01));
-            let sent = hit.surface.sends(toward, eye) * light;
-            if sent.max_element() > 0.0 {
-                let far = distance * (1.0 - part_inside(placed, toward, distance));
-                let clear = if placed.lamp.shadows { self.clear(hit, toward, far) } else { 1.0 };
-                sum += sent * clear;
+            let color = Vec3::from(placed.lamp.color);
+            if color.max_element() > 0.0 {
+                sum += color * self.lamp_light(hit, eye, placed);
             }
         }
         sum
+    }
+
+    /// The share of the light of a sun in the direction `toward` that a surface sends to `eye`.
+    pub(crate) fn sun_light(&self, hit: &Hit, eye: Vec3, toward: Vec3) -> Vec3 {
+        let sent = hit.surface.sends(toward, eye);
+        if sent.max_element() <= 0.0 || !self.frame.sun.shadows {
+            return sent;
+        }
+        sent * self.clear(hit, toward, f32::INFINITY)
+    }
+
+    /// The share of the light of a lamp that a surface sends to `eye`.
+    pub(crate) fn lamp_light(&self, hit: &Hit, eye: Vec3, placed: &PlacedLamp) -> Vec3 {
+        let away = Vec3::from(placed.item.position) - hit.place;
+        let distance = away.length();
+        if distance >= placed.lamp.reach {
+            return Vec3::ZERO;
+        }
+        let toward = away / distance.max(1e-4);
+        // As `lamp_share` of `light.wgsl`.
+        let end = 1.0 - (distance / placed.lamp.reach).powi(4);
+        let sent = hit.surface.sends(toward, eye) * (end * end / (distance * distance).max(0.01));
+        if sent.max_element() <= 0.0 || !placed.lamp.shadows {
+            return sent;
+        }
+        let far = distance * (1.0 - part_inside(placed, toward, distance));
+        sent * self.clear(hit, toward, far)
     }
 
     /// The share of the light from `toward`, up to `far`, that nothing stops.
@@ -336,7 +358,7 @@ impl<'a> Judge<'a> {
 
     /// The first thing in the way of a ray. `is_drawn` says whether it stops at one of an opacity. The
     /// camera sees through the back of what has only one side.
-    fn hit(
+    pub(crate) fn hit(
         &self,
         start: Vec3,
         toward: Vec3,
@@ -432,7 +454,7 @@ pub(crate) fn brightness(light: Vec3) -> f32 {
 }
 
 /// Metres to leave a surface behind without missing what is near.
-fn nudge(place: Vec3) -> f32 {
+pub(crate) fn nudge(place: Vec3) -> f32 {
     place.abs().max_element().max(1.0) * 1e-4
 }
 
