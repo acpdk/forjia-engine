@@ -49,6 +49,7 @@ static CORNERS: Corners = Corners {
             5 => Float32, 6 => Float32x2, 7 => Float32x2, 8 => Float32x2
         ],
     },
+    body: None,
     moves: wgpu::VertexBufferLayout {
         array_stride: BYTES_PER_PLACE,
         step_mode: wgpu::VertexStepMode::Vertex,

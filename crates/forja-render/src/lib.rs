@@ -9,6 +9,7 @@ mod art;
 #[path = "../tests/ball/mod.rs"]
 mod ball_for_tests;
 mod bends;
+mod bodies;
 mod broken;
 mod budget;
 mod cloths;
@@ -76,6 +77,7 @@ mod shadows;
 mod sight;
 mod sky;
 mod slots;
+mod small_world;
 mod smoke;
 mod spread;
 mod sprite_drawers;

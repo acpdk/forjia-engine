@@ -1,3 +1,4 @@
+mod around;
 mod rooms;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -48,7 +49,6 @@ use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
 use crate::summed::{Adder, Summed};
 use crate::texts::Texts;
-use crate::things::Thing;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
@@ -173,6 +173,8 @@ struct Things<'a> {
     labels: labels::Prepared,
     particles: particles::Prepared,
     smoke: smoke::Prepared,
+    /// The light copy of the scene for what reflects.
+    small: Option<wgpu::BindGroup>,
 }
 
 impl Things<'_> {
@@ -206,9 +208,8 @@ impl Things<'_> {
     }
 
     /// A number that changes with what a map that sees with `matrix` shows.
-    fn mark(&self, matrix: Mat4) -> u64 {
-        // Only what is in sight matters here, not how large it is seen.
-        let sight = Sight::new(matrix, 1);
+    fn mark(&self, matrix: Mat4, side: u32) -> u64 {
+        let sight = Sight::new(matrix, side);
         let mut hasher = DefaultHasher::new();
         matrix.to_cols_array().map(f32::to_bits).hash(&mut hasher);
         self.items.things.mark(&sight, &mut hasher);
@@ -612,6 +613,11 @@ impl Painter {
                 may_be_coarse.then_some((matrix, aspect)),
             ),
             smoke: self.smoke.prepare(&self.device, &self.queue, frame),
+            small: self.has_mirrors(frame).then(|| {
+                let coats = self.coats.solid(frame).map(|it| it.item);
+                let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
+                self.models.small_world((&self.device, &self.queue), frame, (shapes, is_alone))
+            }),
         };
         self.find_still(frame, &mut things);
         let boxes = frame
@@ -678,7 +684,19 @@ impl Painter {
             let many = many.as_ref().map(|kept| (kept, self.steady.count()));
             let flat = &flat;
             let camera = &camera;
-            let eye = Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat };
+            let has_mirrors = things.small.is_some();
+            let eye = Eye {
+                camera,
+                size,
+                has_grid,
+                resolution,
+                shift,
+                last,
+                matters,
+                many,
+                flat,
+                has_mirrors,
+            };
             let (depth, moves) = self.draw_seen(
                 encoder,
                 frame,
@@ -724,31 +742,8 @@ impl Painter {
         self.end_stage(encoder, "finish");
     }
 
-    /// The light that arrives from all sides around the camera, if the scene asks for it.
-    fn light_world(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        (frame, is_alone, spread): (&Frame, bool, u32),
-        shapes: &[Item],
-    ) -> Option<Around> {
-        if Stage::of_picture(frame) != Stage::Around {
-            return None;
-        }
-        let world = self.world.get_or_init(|| World::new(&self.device, &self.views));
-        let coats = self.coats.solid(frame).map(|it| it.item);
-        let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
-        let shapes = shapes.map(|item| Thing::of_shape(&item));
-        let things = shapes.chain(self.models.things(frame)).collect();
-        let things = (things, self.models.fields(&self.device));
-        let around = world.light(
-            (&self.device, &self.queue),
-            encoder,
-            &self.views,
-            (frame, is_alone, spread),
-            things,
-        );
-        self.has_shared.set(self.has_shared.get() || world.is_working());
-        Some(around)
+    fn has_mirrors(&self, frame: &Frame) -> bool {
+        self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.mirrors)
     }
 
     /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
@@ -806,8 +801,7 @@ impl Painter {
             self.end_stage(encoder, "smoke");
         }
         let mut depth = depth.create_view(&Default::default());
-        let look = frame.look.as_ref();
-        let has_mirrors = self.small_size.is_none() && look.is_some_and(|look| look.mirrors);
+        let has_mirrors = things.small.is_some();
         // A picture cannot be read while it is drawn.
         let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
         let targets = (first.as_ref().unwrap_or(light), None, &depth);
@@ -844,12 +838,13 @@ impl Painter {
         if goes_on {
             drop(pass);
             self.end_stage(encoder, "things");
-            if let Some(first) = &first {
+            if let Some((first, small)) = first.as_ref().zip(things.small.as_ref()) {
                 let surfaces = self.draw_shiny(encoder, things, lit, &depth, eye_size);
                 let mirrors = self.mirrors.get_or_init(|| Mirrors::new(&self.device, &self.views));
                 let view = (&views.picture, views.matrix);
                 let sources = (first, &depth, &surfaces);
-                mirrors.draw(&self.device, encoder, view, sources, light);
+                let small = (small, eye_size, frame.has_flat());
+                mirrors.draw(&self.device, encoder, view, sources, small, light);
                 self.end_stage(encoder, "mirrors");
             }
             if has_water {
@@ -1241,7 +1236,7 @@ impl Painter {
         (kept, target, side): (Maps<'_>, &wgpu::TextureView, u32),
         (maps, views, are_all): (Vec<Map>, Vec<&wgpu::BindGroup>, bool),
     ) -> bool {
-        let mark = |map: &Map| things.mark(map.matrix);
+        let mark = |map: &Map| things.mark(map.matrix, map.side);
         let (are_new, are_all) = kept.all.changed(side, &maps, are_all, mark);
         let changed = maps.into_iter().zip(views).zip(are_new).filter(|(_, is_new)| *is_new);
         let changed: Vec<_> = changed.map(|(it, _)| it).collect();
@@ -1259,7 +1254,7 @@ impl Painter {
         lamps: &KeptLamps,
     ) {
         let maps: Vec<Map> = lamps.due.iter().flat_map(maps_of_lamp).collect();
-        let mark = |map: &Map| things.mark(map.matrix);
+        let mark = |map: &Map| things.mark(map.matrix, map.side);
         let (are_new, are_all) = self.lamp_maps.changed(0, &maps, lamps.is_first, mark);
         let changed = maps.into_iter().zip(are_new).filter(|(_, is_new)| *is_new);
         let changed: Vec<Map> = changed.map(|(map, _)| map).collect();

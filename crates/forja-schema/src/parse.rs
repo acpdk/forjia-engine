@@ -239,7 +239,7 @@ mod tests {
     fn says_where_each_mistake_of_a_sprite_or_a_map_is() {
         let mut good = scene();
         good["pixels"] = json!({"width": 320, "height": 180, "palette": ["#000000", "#ffFFff"]});
-        good["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8],
+        good["sheets"] = json!({"a": {"image": "a.png", "relief": null, "volume": 1, "cell": [8, 8],
             "animations": {"still": {"cells": [0]}, "walk": {"cells": [1, 2], "ticks": 9}}}});
         good["maps"] = json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"], "platforms": "#"}});
         good["entities"][0]["sprite"] = json!({"sheet": "a", "animation": "walk"});
@@ -254,6 +254,8 @@ mod tests {
             ("/pixels/palette/1", json!("red"), "bad_palette_color", "pixels.palette[1]"),
             ("/pixels/palette", json!(vec!["#000000"; 257]), "too_many_colors", "pixels.palette"),
             ("/sheets/a/cell", json!([0, 8]), "bad_cell", "sheets.a.cell"),
+            ("/sheets/a/volume", json!(5), "bad_volume", "sheets.a.volume"),
+            ("/sheets/a/relief", json!("b.png"), "two_reliefs", "sheets.a.volume"),
             (
                 "/sheets/a/animations/walk/cells",
                 json!([]),

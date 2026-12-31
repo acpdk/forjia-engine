@@ -1,6 +1,6 @@
 use glam::{Quat, Vec3};
 
-use crate::coats::{Loaded, NO_EYE, coat_bytes, create_coats, seconds_of};
+use crate::coats::{Bends, Loaded, NO_EYE, coat_bytes, create_coats, seconds_of, wind_of};
 use crate::frame::eye_of;
 use crate::painter::LIGHT;
 use crate::sight::{Ball, Sight};
@@ -191,7 +191,11 @@ impl<'a> Filled<'a> {
                 (&loaded.numbers, None),
                 (seconds_of(frame), NO_EYE),
             );
-            let coats = bind(&create_coats(device, (0, 0.0), &bytes), loaded, placed);
+            let coats = bind(
+                &create_coats(device, (0, (0.0, Bends::WHOLE), wind_of(frame, 0.0)), &bytes),
+                loaded,
+                placed,
+            );
             let cells = cells_of(&placed.item, placed.grid.as_ref());
             Some(Self { filling, coats, lights: create_lights(device, cells), cells })
         };

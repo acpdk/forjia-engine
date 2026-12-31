@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use forja_assets::{Font, Texture, read_file, read_text};
+use forja_assets::{Font, Texture, read_file, read_text, volume_of};
 use forja_render::{Art, ImageArt, MaterialArt, PreparedLight, Shapes, SheetArt};
 use forja_schema::{Diagnostic, Entity, ImageContent, Projection, Scene, Sheet, limit};
 
@@ -299,7 +299,10 @@ fn load_sheet(
         ));
     }
     check_cells(at, sheet, &image, found);
-    (found.len() == before).then(|| SheetArt { sheet: sheet.clone(), image, relief })
+    (found.len() == before).then(|| {
+        let relief = relief.or_else(|| (sheet.volume > 0.0).then(|| volume_of(&image, sheet)));
+        SheetArt { sheet: sheet.clone(), image, relief }
+    })
 }
 
 fn check_cells(at: &str, sheet: &Sheet, image: &Texture, found: &mut Vec<Diagnostic>) {
@@ -564,6 +567,8 @@ mod tests {
             with("/sheets/a", sheet)
         };
         let good = load(&sheet("relief", json!("a.png")));
+        let swollen = load(&sheet("volume", json!(1)));
+        let flat = load(&sheet("lit", json!(true)));
         let cases = [
             ("image", json!("none.png"), "bad_image", "sheets.a.image"),
             ("image", json!("../a.png"), "bad_image", "sheets.a.image"),
@@ -580,6 +585,8 @@ mod tests {
         });
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(good.ok().unwrap().sheets["a"].relief.is_some());
+        assert!(swollen.ok().unwrap().sheets["a"].relief.is_some(), "made from the drawing");
+        assert!(flat.ok().unwrap().sheets["a"].relief.is_none());
         for (answer, code, at) in answers {
             let found = &answer["data"]["diagnostics"];
             assert_eq!((&found[0]["code"], &found[0]["path"]), (&json!(code), &json!(at)));

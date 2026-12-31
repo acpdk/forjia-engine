@@ -29,6 +29,17 @@ player.
 | A short cut throws a player out | For 30 seconds the server remembers what they missed, and they catch up. After 5 seconds of silence the rules see an empty place |
 | Too much is sent | Only what changes since the last tick that the other side has |
 
+## Connections
+
+`forja-connect` opens them. `Door` is the one of the server, `Line` the one of each player, and both carry packets
+without waiting for one that was lost. They speak WebTransport, so the same door will serve computers, phones and
+browsers, over one UDP port.
+
+- Everything is encrypted. Who joins knows that the server is the right one by its fingerprint, 64 digits that go with
+  the address, or because the system trusts it, as with a page.
+- A door takes as many as it is told, 16 from one address, and drops what somebody sends faster than a game reads.
+- In one computer, a packet goes and comes back in about 0.1 ms, so what is felt is the network and not the engine.
+
 ## What it does not do well
 
 - A player far away who turns suddenly is seen to go on for as long as the news take, and then put in their place.

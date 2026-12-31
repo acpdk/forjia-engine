@@ -5,12 +5,14 @@ use forja_schema::Sheet;
 use wgpu::util::DeviceExt;
 
 use crate::SheetArt;
+use crate::bodies::Bodies;
 use crate::images::{copy_layer, create_layers, create_sampler, cut, view_of_layers};
 use crate::mipmaps::{Kind, Mipmaps};
 
 /// How a sheet receives light, as in `sprite_place.wgsl`; 0 when it does not.
 const BY_RELIEF: u32 = 1;
 const EVENLY: u32 = 2;
+const BY_VOLUME: u32 = 3;
 
 /// The bindings of the sheets, of those in pixels and of the smooth ones.
 pub(crate) struct SheetLayouts {
@@ -24,6 +26,8 @@ pub(crate) struct LoadedSheet {
     pub(crate) bindings: wgpu::BindGroup,
     /// The cell that each layer of a smooth sheet has, in order.
     layers: Vec<u32>,
+    /// Only of a sheet with thickness.
+    pub(crate) bodies: Option<Bodies>,
 }
 
 impl LoadedSheet {
@@ -66,9 +70,11 @@ impl SheetLayouts {
         mipmaps: &OnceCell<Mipmaps>,
     ) -> LoadedSheet {
         let SheetArt { sheet, image, relief } = art;
+        let bodies = sheet.thick.then(|| Bodies::new(device, art));
         let [width, height] = sheet.cell;
         let columns = image.width.checked_div(width).unwrap_or_default().max(1);
         let light = match relief {
+            Some(_) if sheet.relief.is_none() && sheet.volume > 0.0 => BY_VOLUME,
             Some(_) => BY_RELIEF,
             None if sheet.lit => EVENLY,
             None => 0,
@@ -97,7 +103,7 @@ impl SheetLayouts {
                 wgpu::BindingResource::TextureView(&relief),
             ];
             let bindings = bind(device, &self.pixels, resources);
-            return LoadedSheet { sheet: sheet.clone(), bindings, layers: Vec::new() };
+            return LoadedSheet { sheet: sheet.clone(), bindings, layers: Vec::new(), bodies };
         }
         let (mipmaps, cells) = (mipmaps.get_or_init(|| Mipmaps::new(device)), sheet.used_cells());
         let load = |kind, format, image: &Texture| {
@@ -125,7 +131,7 @@ impl SheetLayouts {
             wgpu::BindingResource::Sampler(&sampler),
         ];
         let bindings = bind(device, &self.smooth, resources);
-        LoadedSheet { sheet: sheet.clone(), bindings, layers: cells }
+        LoadedSheet { sheet: sheet.clone(), bindings, layers: cells, bodies }
     }
 }
 

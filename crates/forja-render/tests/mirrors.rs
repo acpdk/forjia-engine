@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use forja_assets::{Material, Mesh, Model, Vertex};
-use forja_render::{Art, Frame, Image, Item, PlacedModel, Renderer};
-use forja_schema::{Camera, Colors, Look, Pixels, Projection, Shape, Sun};
+use forja_assets::{Alpha, Material, Mesh, Model, Vertex};
+use forja_render::{Art, Frame, Image, Item, PlacedCloth, PlacedGroup, PlacedModel, Renderer};
+use forja_schema::{Camera, Cloth, Colors, Look, Pixels, Projection, Shape, Sun};
 use glam::{Quat, Vec3, camera};
 
 const SIDE: u32 = 200;
@@ -29,11 +29,28 @@ fn floor(roughness: f32) -> Model {
     Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() }
 }
 
+/// A floor whose red comes only from its corners.
+fn painted() -> Model {
+    let mut model = floor(1.0);
+    let mesh = &mut model.meshes[0];
+    mesh.material.metallic = 0.0;
+    mesh.material.double_sided = true;
+    for vertex in &mut mesh.vertices {
+        vertex.color = [u16::MAX, 0, 0, u16::MAX];
+    }
+    model
+}
+
 fn renderer(pixels: Option<Pixels>) -> Renderer {
     let models = [("polished", 0.0), ("satin", 0.3), ("matt", 1.0)];
-    let models = models.map(|(name, rough)| (name.to_string(), floor(rough))).into();
+    let mut models: BTreeMap<_, _> =
+        models.map(|(name, rough)| (name.to_string(), floor(rough))).into();
+    let mut glass = floor(0.0);
+    glass.meshes[0].material.alpha = Alpha::Blend;
+    models.insert("glass".to_string(), glass);
+    models.insert("painted".to_string(), painted());
     let mut renderer = Renderer::new().unwrap();
-    let looks = vec![Look { bounced_light: true, ..Look::default() }];
+    let looks = vec![Look { bounced_light: true, mirrors: true, ..Look::default() }];
     renderer.load(&Art { models, pixels, looks, ..Art::default() }).unwrap();
     renderer
 }
@@ -101,7 +118,9 @@ fn a_polished_floor_shows_what_is_over_it_where_it_should() {
         // Beside the reflection of the box the floor is as it was.
         let beside = Vec3::new(2.0, 0.0, 1.0);
         let [with, without] = [true, false].map(|mirrors| seen_at(&look(mirrors), beside));
-        assert_eq!(with, without);
+        // A room only knows more or less what is seen from its middle, and the ray knows it.
+        let near = with.iter().zip(without).all(|(a, b)| a.abs_diff(b) < 6);
+        assert!(near && (with == without || !rooms.is_empty()), "{with:?} {without:?}");
     }
 }
 
@@ -139,9 +158,71 @@ fn a_rougher_floor_blurs_what_it_shows_and_a_matt_one_shows_nothing() {
 }
 
 #[test]
+fn what_is_see_through_reflects_the_sky_as_without_mirrors() {
+    let renderer = renderer(None);
+    let look = |mirrors| renderer.render(&frame("glass", mirrors), SIDE, SIDE).unwrap();
+    assert!(look(true) == look(false));
+}
+
+#[test]
 fn pixel_art_has_no_reflections_of_the_picture() {
     let pixels = Pixels { width: 100, height: 100, palette: Vec::new() };
     let renderer = renderer(Some(pixels));
     let look = |mirrors| renderer.render(&frame("polished", mirrors), SIDE, SIDE).unwrap();
     assert!(look(true) == look(false));
+}
+
+/// A mirror that stands in front of the camera, under the same sky.
+fn standing_mirror() -> Frame {
+    let mut frame = frame("polished", true);
+    frame.items.clear();
+    frame.models[0].item.rotation = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2).to_array();
+    frame
+}
+
+/// Whether what the middle of the mirror shows is red.
+fn is_red(renderer: &Renderer, frame: &Frame) -> bool {
+    let image = renderer.render(frame, SIDE, SIDE).unwrap();
+    let [red, green, _] = seen_at(&image, Vec3::ZERO);
+    red > 60 && u32::from(green) * 2 < u32::from(red)
+}
+
+/// Where the ray that the middle of the mirror reflects goes, behind the camera.
+const BEHIND: Vec3 = Vec3::new(-0.6, -3.2, 8.0);
+
+#[test]
+fn a_mirror_shows_what_is_behind_the_camera() {
+    let renderer = renderer(None);
+    let red = item(BEHIND, 3.0, [0.8, 0.0, 0.0]);
+    let empty = standing_mirror();
+    assert!(!is_red(&renderer, &empty));
+
+    let shape = Frame { items: vec![red], ..standing_mirror() };
+    assert!(is_red(&renderer, &shape));
+
+    let mut painted = standing_mirror();
+    let turned = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2).to_array();
+    let white = Item { rotation: turned, color: [1.0; 3], ..red };
+    let model =
+        PlacedModel { model: "painted".to_string(), item: white, ..painted.models[0].clone() };
+    painted.models.push(model.clone());
+    assert!(is_red(&renderer, &painted));
+
+    let corner = |x: f32, y: f32| (BEHIND + Vec3::new(x, y, 0.0)).to_array();
+    let points = vec![corner(-1.5, 1.5), corner(1.5, 1.5), corner(-1.5, -1.5), corner(1.5, -1.5)];
+    let cloth =
+        PlacedCloth { cloth: Cloth::default(), coat: None, item: red, points, row: 2, on: None };
+    let cloth = Frame { cloths: vec![cloth], ..standing_mirror() };
+    assert!(is_red(&renderer, &cloth));
+
+    // Copies are kept from one picture to the next, until they or the camera change.
+    let group = |far: f32| {
+        let item = Item { position: (BEHIND + Vec3::X * far).to_array(), ..white };
+        let model = PlacedModel { item, ..model.clone() };
+        let copies = vec![[0.0, -1.5, 0.0, 0.0, 1.0]].into();
+        Frame { groups: vec![PlacedGroup { model, copies }], ..standing_mirror() }
+    };
+    let (near, far) = (group(0.0), group(20.0));
+    let seen = [&near, &near, &far, &near].map(|it| is_red(&renderer, it));
+    assert_eq!(seen, [true, true, false, true]);
 }

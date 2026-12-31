@@ -6,14 +6,17 @@
 - No code file has more than MAX_LINES lines.
 - Every guarantee names a test that exists, even an ignored one, and every debt row that a document
   or the Rust code names exists. A file of `docs/debt/` holds one row and is named after its id.
+- Every link of a document to a file or a heading of this repository leads somewhere, and the manual,
+  `README.md`, names every crate.
 - Every file with no BINARY extension is UTF-8, so that these rules reach it.
 """
 
 import itertools
+import posixpath
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_LINES = 1500
@@ -29,6 +32,12 @@ HIDDEN = re.compile(
 TEST = re.compile(r"#\[test\]\s*(?:(?:#\[[^\]]*\]|//[^\n]*)\s*)*fn (\w+)\(")
 DEBT = re.compile(r"\bE\d{1,3}\b")
 DEBT_FILE = re.compile(r"docs/debt/(E\d{1,3})\.md")
+
+FENCE = re.compile(r"^ *```.*?^ *```", re.DOTALL | re.MULTILINE)
+CODE_SPAN = re.compile(r"`[^`\n]+`")
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+HEADING = re.compile(r"^#+ +(.+?) *$", re.MULTILINE)
+CRATE = re.compile(r"(crates/[^/]+)/Cargo\.toml")
 
 
 def text_problems(path, text):
@@ -102,15 +111,48 @@ def debt_problems(documents, debt):
     return found
 
 
-def tracked_files():
-    """The contents of every tracked file that is not binary, by its path."""
+def anchors(document):
+    """What a link writes after `#` for each heading of a document, as GitHub makes it."""
+    found = []
+    for heading in HEADING.findall(FENCE.sub("", document)):
+        text = re.sub(r"\]\([^)]*\)", "]", heading).lower()
+        name = re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+        repeated = sum(re.fullmatch(re.escape(name) + r"(-\d+)?", other) is not None for other in found)
+        found.append(f"{name}-{repeated}" if repeated else name)
+    return set(found)
+
+
+def link_problems(documents, paths):
+    """Links of the documents, by path, to a file that is not one of `paths` or to a missing heading."""
+    known = set(paths).union(str(parent) for path in paths for parent in PurePosixPath(path).parents)
+    found = []
+    for path, text in documents.items():
+        for link in LINK.findall(CODE_SPAN.sub("", FENCE.sub("", text))):
+            if re.match(r"[a-z]+:", link):
+                continue
+            file, _, heading = link.partition("#")
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(path), file)) if file else path
+            missing_heading = heading and target in documents and heading not in anchors(documents[target])
+            if target not in known or missing_heading:
+                found.append(f"{path}: the link `{link}` leads nowhere")
+    return found
+
+
+def crate_problems(manual, paths):
+    """Crates that the manual does not name."""
+    crates = [crate[1] for path in paths if (crate := CRATE.fullmatch(path))]
+    return [f"README.md: `{crate}` is not in it" for crate in crates if f"`{crate}`" not in manual]
+
+
+def tracked_paths():
+    """The path of every tracked file."""
     listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True)
-    paths = [path for path in listed.stdout.decode().split("\0") if (ROOT / path).is_file()]
-    return {path: (ROOT / path).read_bytes() for path in paths if Path(path).suffix not in BINARY}
+    return [path for path in listed.stdout.decode().split("\0") if (ROOT / path).is_file()]
 
 
 def main():
-    files = tracked_files()
+    paths = tracked_paths()
+    files = {path: (ROOT / path).read_bytes() for path in paths if Path(path).suffix not in BINARY}
     texts = {path: data.decode(errors="replace") for path, data in files.items()}
     found = [f"{path}: it is not UTF-8" for path in files if texts[path].encode() != files[path]]
     found += [problem for path, text in texts.items() for problem in text_problems(path, text)]
@@ -119,6 +161,8 @@ def main():
     found += guarantee_problems(register(texts, "guarantees"), tests)
     documents = {path: text for path, text in texts.items() if path.endswith((".md", ".rs"))}
     found += debt_problems(documents, register(texts, "debt"))
+    found += link_problems({path: text for path, text in texts.items() if path.endswith(".md")}, paths)
+    found += crate_problems(texts.get("README.md", ""), paths)
     print("\n".join(found) or f"repository: {len(texts)} files, {sum(map(len, tests.values()))} tests, no problem")
     return 1 if found else 0
 

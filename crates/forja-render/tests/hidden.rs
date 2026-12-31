@@ -145,12 +145,14 @@ fn frame(step: u16, projection: Projection, look: Look, has_materials: bool) -> 
     Frame { items, models, tick, look: Some(look), ..Frame::new(camera, [0.1, 0.2, 0.4]) }
 }
 
-/// Fails when more than a few pixels, which each graphics card may round, are different.
+/// Fails when more than a few pixels, which each graphics card may round, are different. Another step
+/// of detail may move a texture by a pixel, so the holes of a net change some of them; a part of a model
+/// that is missing changes about a hundred.
 fn check(a: &Image, b: &Image, name: &str) {
     let pairs = a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0);
     let is_far = |(a, b): &(&[u8; 4], &[u8; 4])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 6);
     let far = pairs.filter(is_far).count();
-    assert!(far <= 8, "{name}: {far} pixels");
+    assert!(far <= 12, "{name}: {far} pixels");
 }
 
 /// Draws some pictures that follow each other in both ways, each with its own renderer.

@@ -13,6 +13,7 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | schemars | JSON Schema of the formats, from the same types |
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
 | postcard | Compact bytes of the world for its hash, with the exact bits of each number; the packets of a game played over a network |
+| wtransport, tokio | Only in `forja-connect`: WebTransport, which is QUIC as browsers speak it, with the encryption of rustls and ring. They bring about 100 crates, so only a game that is played over a network should have them |
 | clap | Command line |
 | sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels, joysticks and speakers; SDL 3 is built from source with CMake |
 | kira | Mixes the sounds; it also decodes FLAC, through symphonia. Its output to the sound card (cpal) is left out |
@@ -27,8 +28,9 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | pollster | Wait for wgpu without an async runtime |
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between
-Rust versions. It finds differences; it is not for security. Also the limiter of the mix (20 lines),
-because Kira only has a compressor, which lets peaks through. And the cuts of what breaks
+Rust versions. It finds differences; it is not for security. Also the limiter of the mix,
+because Kira only has a compressor, which lets peaks through, the reader of loops that change their height,
+the echo of rooms and the side of a sound in headphones, so that they have the same bits on every system. And the cuts of what breaks
 (`forja-pieces`), so that they have the same bits on every system.
 
 ## Licences of what a game ships

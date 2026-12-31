@@ -3,8 +3,12 @@
 //! A game is a Rust program whose `main` calls [`run`] with its rules. Every command prints one
 //! JSON object with the fields `ok`, `summary`, `data`, `warnings` and `next`, and exits with 0
 //! (ok), 1 (the check failed), 2 (bad input) or 3 (a graphics driver or a screen is missing).
+//!
+//! With the feature `for_players` there are only `check` and `play`.
 
 #![forbid(unsafe_code)]
+// The linker leaves out what the commands that are missing used.
+#![cfg_attr(feature = "for_players", allow(dead_code, unused_imports))]
 
 #[cfg(not(target_arch = "wasm32"))]
 mod ahead;
@@ -29,10 +33,14 @@ mod letters;
 mod levels;
 #[cfg(not(target_arch = "wasm32"))]
 mod listen;
+#[cfg(test)]
+mod manual;
 #[cfg(not(target_arch = "wasm32"))]
 mod measure;
 mod menu;
 mod models;
+#[cfg(not(target_arch = "wasm32"))]
+mod motion;
 #[cfg(not(target_arch = "wasm32"))]
 mod network;
 mod pace;
