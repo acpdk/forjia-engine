@@ -22,7 +22,7 @@ use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Eye, Places, Sight, mark_of};
-use crate::small_world::{Placed as Copied, Pose, SmallWorld, of_cloth, of_hair};
+use crate::small_world::{Placed as Copied, Pose, SHEET_TRIANGLES, SmallWorld, of_cloth, of_hair};
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{
@@ -429,23 +429,25 @@ impl Models {
         })
     }
 
-    /// The light copy of what `frame` has, with its `shapes`, for `mirrors.wgsl`.
+    /// The light copy of what `frame` has, with its `shapes`, for `mirrors.wgsl`. A picture that is alone
+    /// needs all of it now.
     pub(crate) fn small_world(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         frame: &Frame,
-        shapes: impl Iterator<Item = Item>,
+        (shapes, is_alone): (impl Iterator<Item = Item>, bool),
     ) -> wgpu::BindGroup {
         let eye = Vec3::from(frame.camera.position);
-        let far = |placed: &PlacedModel| Vec3::from(placed.item.position).distance(eye);
+        let far = |item: &Item| Vec3::from(item.position).distance(eye);
         let mut models: Vec<&PlacedModel> = frame.models.iter().collect();
-        models.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        models.sort_by(|a, b| far(&a.item).total_cmp(&far(&b.item)));
         let models = models.into_iter().filter_map(|placed| {
             let loaded = self.loaded.get(&placed.model)?;
             let pose = loaded
                 .rig
                 .as_ref()
-                .map(|rig| -> Pose<'_> { Box::new(move || rig.pose(&layers_of(placed, frame))) });
+                .map(|rig| -> Pose<'_> { Box::new(move || rig.pose(&layers_of(placed, frame))) })
+                .map(|pose| (placed.item.id, pose));
             Some(Copied::Model(&placed.model, place_of(placed, loaded), placed.item.color, pose))
         });
         // They are looked for again only when the camera went some metres away.
@@ -465,19 +467,31 @@ impl Models {
             let copies = groups.iter().flat_map(|(group, ready)| {
                 let color = group.model.item.color;
                 let near = ready.near(middle, COPIES_REACH);
-                near.into_iter().map(move |it| (&group.model.model[..], it, color))
+                near.into_iter().map(move |(seen, it)| (seen, (&group.model.model[..], it, color)))
             });
-            copies.take(MOST_COPIES).collect()
+            let mut copies: Vec<_> = copies.collect();
+            // The trees matter more than so many blades of grass.
+            copies.sort_by(|a, b| b.0.total_cmp(&a.0));
+            copies.into_iter().map(|it| it.1).take(MOST_COPIES).collect()
         });
+        let count = frame.cloths.len().saturating_add(frame.hairs.len());
+        let most = SHEET_TRIANGLES.checked_div(count).unwrap_or(0);
         let cloths = frame.cloths.iter().filter_map(|cloth| {
-            of_cloth(cloth, &self.carry(frame, cloth.on.as_ref())).map(Copied::Sheet)
+            let sheet = of_cloth(cloth, &self.carry(frame, cloth.on.as_ref()))?;
+            Some((far(&cloth.item), Copied::Sheet(sheet)))
         });
         let hairs = frame.hairs.iter().filter_map(|hair| {
-            of_hair(hair, &self.carry(frame, hair.on.as_ref())).map(Copied::Sheet)
+            let sheet = of_hair(hair, &self.carry(frame, hair.on.as_ref()), most)?;
+            Some((far(&hair.item), Copied::Sheet(sheet)))
         });
-        let things = shapes.map(Copied::Shape).chain(models).chain(cloths).chain(hairs);
+        let mut sheets: Vec<_> = cloths.chain(hairs).collect();
+        sheets.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let sheets = sheets.into_iter().map(|it| it.1);
+        let things = shapes.map(Copied::Shape).chain(models).chain(sheets);
         let lamps = u32::try_from(frame.lamps.len().min(128)).unwrap_or(0);
-        self.small.prepare(device, queue, things, (mark, copies), lamps)
+        let has_flat =
+            !(frame.sprites.is_empty() && frame.puppets.is_empty() && frame.maps.is_empty());
+        self.small.prepare((device, queue), things, (mark, copies), (lamps, has_flat, is_alone))
     }
 
     /// The cells of all the models, for `things.wgsl`.

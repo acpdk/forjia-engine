@@ -594,7 +594,7 @@ impl Painter {
             small: self.has_mirrors(frame).then(|| {
                 let coats = self.coats.solid(frame).map(|it| it.item);
                 let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
-                self.models.small_world((&self.device, &self.queue), frame, shapes)
+                self.models.small_world((&self.device, &self.queue), frame, (shapes, is_alone))
             }),
         };
         self.find_still(frame, &mut things);

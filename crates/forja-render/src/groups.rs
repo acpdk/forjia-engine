@@ -133,13 +133,15 @@ impl Ready {
         ))
     }
 
-    /// The places of the copies that are near.
-    pub(crate) fn near(&self, eye: Vec3, reach: f32) -> Vec<Mat4> {
+    /// The places of the copies that are near, and how large each one is for its distance.
+    pub(crate) fn near(&self, eye: Vec3, reach: f32) -> Vec<(f32, Mat4)> {
         let near = |ball: &Ball| ball.middle.distance(eye) - ball.radius < reach;
         let squares = self.squares.iter().filter(|it| near(&it.ball));
         let copies = squares.flat_map(|it| it.copies.clone());
-        let copies = copies.filter(|it| self.things.get(*it).is_some_and(|it| near(&it.0)));
-        copies.filter_map(|it| self.matrices.get(it).copied()).collect()
+        let copies =
+            copies.filter_map(|it| Some((self.things.get(it)?.0, *self.matrices.get(it)?)));
+        let seen = |ball: Ball| ball.radius / ball.middle.distance(eye).max(1.0);
+        copies.filter(|it| near(&it.0)).map(|(ball, place)| (seen(ball), place)).collect()
     }
 
     /// The box around each square.

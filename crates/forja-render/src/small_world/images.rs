@@ -10,25 +10,28 @@ use glam::{Vec3, Vec4};
 const SIDE: u32 = 256;
 const LEVELS: u32 = 9;
 
-/// The mean of a texture, from 0 to 1, as it is written. White without one.
-pub(super) fn mean(texture: Option<TextureUse>, model: &Model) -> [f32; 4] {
+/// The mean of the numbers of a texture, from 0 to 1, or with `is_color` of the light that they are. 1 without
+/// one.
+pub(super) fn mean(texture: Option<TextureUse>, model: &Model, is_color: bool) -> [f32; 4] {
     let Some(texture) = texture.and_then(|it| model.textures.get(it.index)) else {
         return [1.0; 4];
     };
     // Some thousands of its pixels say it.
     let step = (texture.rgba.len() / 4 / 4096).max(1) | 1;
+    let table = table();
     let mut sum = [0.0; 4];
     let mut count = 0.0;
     for pixel in texture.rgba.as_chunks::<4>().0.iter().step_by(step) {
-        for (sum, it) in sum.iter_mut().zip(pixel) {
-            *sum += f32::from(*it) / 255.0;
+        for (channel, (sum, it)) in sum.iter_mut().zip(pixel).enumerate() {
+            let is_light = is_color && channel < 3;
+            *sum += if is_light { table[usize::from(*it)] } else { f32::from(*it) / 255.0 };
         }
         count += 1.0;
     }
     sum.map(|it| it / count)
 }
 
-pub(super) fn linear(it: f32) -> f32 {
+fn linear(it: f32) -> f32 {
     it * (it * (it * 0.305_306_01 + 0.682_171_1) + 0.012_522_878)
 }
 
@@ -114,7 +117,8 @@ pub(super) fn upload(
         texture_binding_view_dimension: None,
     });
     let table = table();
-    let small = in_parallel(textures, |it| levels_of(it));
+    // Some at once, because each one takes a megabyte until it is there.
+    let small = textures.chunks(16).flat_map(|some| in_parallel(some, |it| levels_of(it)));
     for (layer, levels) in (0..).zip(small) {
         for (level, pixels) in (0..).zip(levels) {
             let side = SIDE >> level;

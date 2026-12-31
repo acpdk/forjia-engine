@@ -11,7 +11,8 @@ use glam::Vec3;
 const FEW: usize = 3;
 /// Places along an axis where a box may be cut.
 const BINS: usize = 12;
-/// How deep the boxes may go, as in `small_world.wgsl`.
+/// How deep the boxes may go. `DEEP` of `small_world.wgsl` has room for two more: the first box, and the one
+/// that joins what stays with what moves.
 const DEEPEST: usize = 26;
 
 /// The lowest and the highest corner.
@@ -119,6 +120,24 @@ fn cut(some: &mut [u32], bounds: &[Bounds]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shader_has_room_for_the_deepest_boxes() {
+        let shader = include_str!("../small_world.wgsl");
+        assert!(shader.contains(&format!("const DEEP = {};", DEEPEST + 2)));
+        // Each one is far from all the smaller ones, so that a cut only takes one away.
+        let bounds: Vec<Bounds> = (0..120)
+            .map(|it| Vec3::splat((1_u128 << it) as f32 * if it % 2 == 0 { 1.0 } else { -1.0 }))
+            .map(|it| Bounds(it, it))
+            .collect();
+        let (nodes, _) = boxes_around(&bounds);
+        let mut depths = vec![0; nodes.len()];
+        for (index, node) in nodes.iter().enumerate().filter(|(_, it)| it.count == 0) {
+            let first = node.first as usize;
+            (depths[first], depths[first + 1]) = (depths[index] + 1, depths[index] + 1);
+        }
+        assert_eq!(depths.iter().max(), Some(&DEEPEST));
+    }
 
     #[test]
     fn the_boxes_hold_everything_once() {

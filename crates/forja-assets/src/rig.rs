@@ -277,10 +277,5 @@ pub fn corner_move(vertex: &Vertex, bones: &[Mat4]) -> Mat4 {
 
 /// Where `bones`, from [`Rig::pose`], put a corner.
 pub(crate) fn place_corner(vertex: &Vertex, bones: &[Mat4]) -> Vec3 {
-    let influences = vertex.bones.into_iter().zip(vertex.weights);
-    influences.filter(|(_, weight)| *weight > 0).fold(Vec3::ZERO, |sum, (bone, weight)| {
-        let bone = bones.get(usize::from(bone)).copied().unwrap_or_default();
-        let share = f32::from(weight) / f32::from(u16::MAX);
-        sum + bone.transform_point3(vertex.position) * share
-    })
+    corner_move(vertex, bones).transform_point3(vertex.position)
 }

@@ -74,18 +74,22 @@ pub(crate) fn of_cloth(cloth: &PlacedCloth, carry: &Mat4) -> Option<Sheet> {
 }
 
 /// The locks that its hairs follow, as wide as it takes to cover the ball where they grow.
-pub(crate) fn of_hair(hair: &PlacedHair, carry: &Mat4) -> Option<Sheet> {
+/// With more than `most` triangles, some locks as wide as all.
+pub(crate) fn of_hair(hair: &PlacedHair, carry: &Mat4, most: usize) -> Option<Sheet> {
     let locks = hair.points.len().checked_div(hair.row)?;
     if hair.row < 2 || locks == 0 || locks != hair.hair.roots().len() {
         return None;
     }
+    let each = (hair.row - 1) * AROUND.len().saturating_sub(1) * 2;
+    let step = locks.saturating_mul(each).div_ceil(most.max(1)).max(1);
+    let locks = locks.div_ceil(step);
     let [width, height, depth] = hair.item.size.map(|it| it / 2.0);
     // Locks of a hairstyle grow on half of the ball, more or less.
     let share = if hair.hair.guides.is_empty() { 4.0 } else { 2.0 };
     let wide = (share * width.max(depth) * height / locks as f32).sqrt();
     let last = hair.row.saturating_sub(1) as f32;
     let mut triangles = Vec::new();
-    for lock in hair.points.chunks_exact(hair.row) {
+    for lock in hair.points.chunks_exact(hair.row).step_by(step) {
         let places: Vec<Vec3> =
             lock.iter().map(|it| carry.transform_point3(Vec3::from(*it))).collect();
         let (Some(root), Some(end)) = (places.first(), places.last()) else { continue };

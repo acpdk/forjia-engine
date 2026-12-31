@@ -147,8 +147,8 @@ fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     if surface.is_unlit { return Seen(vec4f(0), vec4f(0)); }
     let facing = max(dot(surface.normal, toward_eye(in.world)), 0);
     let roughness = roughness_of(surface);
-    let open = min(surface.open, contact_at(in.clip));
-    let share = mirrored_share(surface, facing) * open;
+    // Without the contact shade: a ray over the whole scene already finds what is close.
+    let share = mirrored_share(surface, facing) * surface.open;
     return Seen(vec4f(surface.normal, roughness), vec4f(share * fog_before(in.world).a, 1));
 }
 

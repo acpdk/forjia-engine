@@ -5,7 +5,9 @@ struct Settings {
     // Lamps of the picture and things of the copy.
     lamps: u32,
     things: u32,
-    unused: vec2u,
+    // 1 when the picture has flat drawings, which are not in the copy.
+    has_flat: u32,
+    unused: u32,
 }
 struct Node {
     low: vec3f,
@@ -21,7 +23,10 @@ struct Thing {
     half: vec4f,
     // Its colour, and how many metres of the scene one of its own has.
     color: vec4f,
-    root: vec4u,
+    root: u32,
+    // How far in the scene its triangles may be from the real ones.
+    mistake: f32,
+    unused: vec2u,
 }
 struct Triangle {
     // A corner and the way to the other two. The last numbers are where each corner looks.
@@ -36,7 +41,8 @@ struct Skin {
     // The last numbers are the layer of its texture, or -1, and the opacity that is a hole.
     color: vec4f,
     glow: vec4f,
-    // Metal, roughness, 1 with two sides, and 1 without light.
+    // Metal, roughness, 1 with two sides, and a sum: 1 without light, 2 or 4 when the texture is mirrored
+    // or stops at its edges across, and 8 or 16 down.
     looks: vec4f,
 }
 @group(2) @binding(0) var<uniform> settings: Settings;
@@ -80,6 +86,15 @@ fn uv_in(triangle: Triangle, near: vec2f) -> vec2f {
         + unpack2x16float(triangle.rest.y) * near.x + unpack2x16float(triangle.rest.z) * near.y;
 }
 
+// Where a texture that does not only start again is read.
+fn wrapped(uv: vec2f, looks: f32) -> vec2f {
+    let how = vec2u(u32(looks) >> 1, u32(looks) >> 3) & vec2u(3);
+    let mirrored = 1 - abs(fract(uv / 2) * 2 - 1);
+    // Half a pixel inside, because the sampler repeats.
+    let edge = 0.5 / vec2f(textureDimensions(small_textures));
+    return select(select(uv, mirrored, how == vec2u(1)), clamp(uv, edge, 1 - edge), how == vec2u(2));
+}
+
 // The nearest triangle of a model. The direction has any length, so that `far` is the same in the scene.
 fn cross_model(thing: i32, start: vec3f, toward: vec3f, is_shadow: bool, before: Found) -> Found {
     var found = before;
@@ -87,7 +102,7 @@ fn cross_model(thing: i32, start: vec3f, toward: vec3f, is_shadow: bool, before:
     var waiting: array<u32, DEEP>;
     var gaps: array<f32, DEEP>;
     var count = 0;
-    var at = things[thing].root.x;
+    var at = things[thing].root;
     loop {
         let first = nodes[at].first;
         let many = nodes[at].count;
@@ -98,7 +113,7 @@ fn cross_model(thing: i32, start: vec3f, toward: vec3f, is_shadow: bool, before:
                 let side = cross(toward, third);
                 let facing = dot(second, side);
                 // Its back is not drawn, unless it has two sides. From inside a simple thing the ray gets out.
-                if abs(facing) < 1e-12 { continue; }
+                if facing == 0 { continue; }
                 let away = start - triangles[index].corner.xyz;
                 let u = dot(away, side) / facing;
                 if u < 0 || u > 1 { continue; }
@@ -108,9 +123,14 @@ fn cross_model(thing: i32, start: vec3f, toward: vec3f, is_shadow: bool, before:
                 let far = dot(third, other) / facing;
                 if far <= 0 || far >= found.far { continue; }
                 let skin = triangles[index].rest.w & 0xFFFF;
-                if facing < 0 && !is_shadow && skins[skin].looks.z == 0 { continue; }
+                if facing < 0 && !is_shadow {
+                    if skins[skin].looks.z == 0 { continue; }
+                    // What is so near its plane is the real surface, that these triangles hide.
+                    let over = abs(dot(away, normalize(cross(second, third))));
+                    if over * things[thing].color.w <= things[thing].mistake { continue; }
+                }
                 if skins[skin].glow.w > 0 && skins[skin].color.w >= 0 {
-                    let uv = uv_in(triangles[index], vec2f(u, v));
+                    let uv = wrapped(uv_in(triangles[index], vec2f(u, v)), skins[skin].looks.w);
                     let opacity = textureSampleLevel(small_textures, repeated, uv, i32(skins[skin].color.w), 0.0).a;
                     if opacity < skins[skin].glow.w { continue; }
                 }
@@ -279,13 +299,13 @@ fn small_surface(found: Found, start: vec3f, toward: vec3f, wide: f32) -> Small 
             let area = length(cross(triangle.second.xyz, triangle.third.xyz));
             let dense = sqrt(part / max(area, 1e-12)) / things[thing].color.w;
             let level = log2(max(wide * dense * f32(textureDimensions(small_textures).x), 1.0));
-            let uv = uv_in(triangle, near);
+            let uv = wrapped(uv_in(triangle, near), skin.looks.w);
             small.color *= textureSampleLevel(small_textures, repeated, uv, i32(skin.color.w), level).rgb;
         }
         small.glow = skin.glow.rgb * tint;
         small.metallic = skin.looks.x;
         small.roughness = skin.looks.y;
-        small.is_unlit = skin.looks.w > 0;
+        small.is_unlit = (u32(skin.looks.w) & 1) > 0;
     } else {
         let at = own_place(thing, vec4f(place, 1));
         if half.w == 0 {
@@ -340,22 +360,35 @@ fn matt_light(small: Small, toward: vec3f) -> vec3f {
     return light;
 }
 
+// What arrives from the sky, or from all sides without one.
+fn sky_or_ambient(toward: vec3f, width: f32) -> vec3f {
+    return select(view.ambient.rgb, sky_from(toward, width), view.ambient.w > 0);
+}
+
+// How much of what it reflects a surface of the copy sends back.
+fn small_share(small: Small, toward: vec3f) -> vec3f {
+    let reflection = mix(vec3f(0.04), small.color, small.metallic);
+    return reflected_share(dot(small.normal, -toward), small.roughness, reflection);
+}
+
 // The same with what it reflects, which one more ray looks for where it is almost a mirror.
 fn small_light(small: Small, toward: vec3f) -> vec3f {
     let light = matt_light(small, toward);
     if small.is_unlit { return light; }
-    let reflection = mix(vec3f(0.04), small.color, small.metallic);
-    let mirror = reflected_share(dot(small.normal, -toward), small.roughness, reflection);
+    let mirror = small_share(small, toward);
     if max(mirror.r, max(mirror.g, mirror.b)) < 0.06 { return light; }
     let ray = reflect(toward, small.normal);
-    if small.roughness > 0.35 || small.metallic < 0.2 {
+    if small.roughness > 0.35 {
         return light + mirror * mirrored_sky(small.place, ray, small.roughness);
     }
     let start = small.place + small.normal * 0.01;
-    let found = cross_world(start, ray, 1000.0, false);
-    if found.thing < 0 {
-        return light + mirror * select(view.ambient.rgb, sky_from(ray, 0), view.ambient.w > 0);
-    }
+    let found = cross_world(start, ray, FAR, false);
+    if found.thing < 0 { return light + mirror * sky_or_ambient(ray, 0); }
     let next = small_surface(found, start, ray, found.far * (0.01 + small.roughness * small.roughness));
-    return light + mirror * matt_light(next, ray);
+    var last = matt_light(next, ray);
+    if !next.is_unlit && next.metallic > 0.2 {
+        // No more rays: without this, metal would be black.
+        last += small_share(next, ray) * mirrored_sky(next.place, reflect(ray, next.normal), next.roughness);
+    }
+    return light + mirror * last;
 }

@@ -25,6 +25,9 @@ const LAND: usize = 64;
 /// A triangle as `small_world.wgsl` reads it.
 pub(super) type Words = [[u8; 4]; TRIANGLE_WORDS];
 
+/// The corners of a triangle and the number of its mesh.
+pub(super) type Numbered = ([Vertex; 3], u32);
+
 pub(super) type TriangleBytes = [u8; TRIANGLE_WORDS * 4];
 
 pub(super) struct Bends {
@@ -48,6 +51,11 @@ impl Bends {
         };
         let corners = corners.iter().map(|it| it.each_ref().map(&mut number)).collect();
         Self { vertices, corners, words, nodes }
+    }
+
+    /// How many boxes or triangles it has, whatever is more.
+    pub(super) fn most(&self) -> usize {
+        self.nodes.len().max(self.words.len())
     }
 
     /// The boxes and the triangles with the corners where the bones put them. Each box is before those
@@ -104,13 +112,14 @@ pub(super) fn bent(corner: &Vertex, pose: Option<&[Mat4]>) -> (Vec3, Vec3) {
     (moved.transform_point3(corner.position), normal.normalize_or(corner.normal))
 }
 
-/// One corner and the way to the others, where each one looks, its place in the texture, and the material.
+/// One corner and the way to the others, where each one looks, its place in the texture, and the material. They come with
+/// whether its texture stops at its edges.
 pub(super) fn triangle_words(
     corners: &[[Vertex; 3]],
-    materials: &[u32],
+    materials: &[(u32, bool)],
     pose: Option<&[Mat4]>,
 ) -> Vec<Words> {
-    let of = |(corners, material): (&[Vertex; 3], &u32)| {
+    let of = |(corners, &(material, stops)): (&[Vertex; 3], &(u32, bool))| {
         let mut words = Words::default();
         place_in(
             &mut words,
@@ -119,12 +128,13 @@ pub(super) fn triangle_words(
                 (place, packed_direction(normal))
             }),
         );
-        // Whole turns say nothing, and small numbers keep more.
-        let first = corners[0].uv.map(f32::floor);
+        // Two whole turns say nothing, unless the texture stops at its edges, and small numbers keep more.
+        let turns = |it: f32| if stops { 0.0 } else { (it / 2.0).floor() * 2.0 };
+        let first = corners[0].uv.map(turns);
         let uv = corners.map(|it| [it.uv[0] - first[0], it.uv[1] - first[1]]);
         let [a, b, c] = uv.map(|[u, v]| u32::from(half(u)) | u32::from(half(v)) << 16);
         words[12..]
-            .copy_from_slice(&[a, b, c, *material | color_of(corners) << 16].map(u32::to_le_bytes));
+            .copy_from_slice(&[a, b, c, material | color_of(corners) << 16].map(u32::to_le_bytes));
         words
     };
     corners.iter().zip(materials).map(of).collect()
@@ -160,8 +170,9 @@ fn half(number: f32) -> u16 {
     ((bits >> 16) & 0x8000 | value) as u16
 }
 
-/// The simplest triangles that are about [`TRIANGLES`], each with the number of its mesh.
-pub(super) fn simple_corners(model: &Model, patches: &[Patches]) -> Vec<([Vertex; 3], u32)> {
+/// The simplest triangles that are about [`TRIANGLES`], each with the number of its mesh, and how far they may be
+/// from the real ones, in metres of the model.
+pub(super) fn simple_corners(model: &Model, patches: &[Patches]) -> (Vec<Numbered>, f32) {
     let chosen = |most: f32| -> Vec<Vec<bool>> {
         patches.iter().map(|it| it.choose(|step| step.mistake <= most)).collect()
     };
@@ -198,15 +209,15 @@ pub(super) fn simple_corners(model: &Model, patches: &[Patches]) -> Vec<([Vertex
                 }));
         }
     }
-    found
+    (found, mistakes[at])
 }
 
 /// The same with about [`TRIANGLES`], where the patches had no simpler ones: the corners in each cell of a grid
 /// become one, and what loses its shape goes away.
-pub(super) fn simpler(corners: Vec<([Vertex; 3], u32)>) -> Vec<([Vertex; 3], u32)> {
+pub(super) fn simpler((corners, mut mistake): (Vec<Numbered>, f32)) -> (Vec<Numbered>, f32) {
     let Bounds(low, high) =
         Bounds::around(corners.iter().flat_map(|it| it.0.each_ref().map(|it| it.position)));
-    let mut cell = (high - low).max_element() / 200.0;
+    let mut cell = (high - low).max_element() / 100.0;
     let mut found = corners.clone();
     while found.len() > TRIANGLES * 3 / 2 && cell > 0.0 {
         let mut firsts: BTreeMap<[i32; 3], Vertex> = BTreeMap::new();
@@ -222,12 +233,15 @@ pub(super) fn simpler(corners: Vec<([Vertex; 3], u32)>) -> Vec<([Vertex; 3], u32
                 found.push((joined, *mesh));
             }
         }
-        cell *= 1.25;
+        // In a cell, two corners may be as far as its diagonal.
+        mistake = cell * 1.8;
+        // A surface has a quarter of the triangles in cells of twice the size.
+        cell *= (found.len() as f32 / TRIANGLES as f32).sqrt().clamp(1.1, 4.0);
     }
-    found
+    (found, mistake)
 }
 
-pub(super) fn land_corners(heights: &Heights, [low, high]: [Vec3; 2]) -> Vec<([Vertex; 3], u32)> {
+pub(super) fn land_corners(heights: &Heights, [low, high]: [Vec3; 2]) -> Vec<Numbered> {
     let corner = |column: usize, row: usize| {
         let part = Vec3::new(column as f32, 0.0, row as f32) / LAND as f32;
         // Outside of the last ones there is no height.
@@ -291,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_model_that_nobody_could_make_simpler_gets_few_triangles_and_keeps_its_size() {
-        let (few, many) = (simpler(sheet(10)), simpler(sheet(100)));
+        let [few, many] = [10, 100].map(|it| simpler((sheet(it), 0.0)).0);
         assert_eq!(few.len(), 200);
         assert!((TRIANGLES / 3..=TRIANGLES * 3 / 2).contains(&many.len()), "{}", many.len());
         let around = Bounds::around(many.iter().flat_map(|it| it.0.map(|it| it.position)));
@@ -305,7 +319,7 @@ mod tests {
             corners.iter().map(|it| Bounds::around(it.map(|it| it.position))).collect();
         let (nodes, order) = boxes_around(&bounds);
         let corners: Vec<_> = order.iter().map(|it| corners[*it as usize]).collect();
-        let words = triangle_words(&corners, &vec![0; corners.len()], None);
+        let words = triangle_words(&corners, &vec![(0, false); corners.len()], None);
         let bends = Bends::new(&corners, words, nodes);
         assert_eq!(bends.vertices.len(), 25);
         let (nodes, moved) = bends.moved(&[Mat4::from_translation(Vec3::Y * 2.0)]);

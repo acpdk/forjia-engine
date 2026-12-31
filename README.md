@@ -323,8 +323,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
   they are, the more it blurs, and a matt one shows nothing. What the picture does not show is a little
-  simpler in them, so nothing needs to be prepared and no `room` is needed for it. Fire, smoke and particles are
-  not reflected. It costs the most when a large part of the picture shines.
+  simpler in them, so nothing needs to be prepared and no `room` is needed for it. Sprites, puppets and maps
+  are reflected only where the picture shows them, and fire, smoke, particles and water are not. It costs the most when a large part of the picture shines.
 - `look` with `"focus": {"on": ["hero"]}` says what the player looks at, such as the two that talk. The sun
   and the lamps give it the shadows of real light: fine where two things touch, and softer the further
   they fall, as the real sun and a lamp of its size leave them. It is for talks and close views: what is
