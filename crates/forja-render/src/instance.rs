@@ -20,6 +20,6 @@ mod tests {
     fn a_build_for_tests_draws_with_the_shaders_that_players_get() {
         let flags = asked_for().flags;
         assert!(!flags.contains(wgpu::InstanceFlags::DEBUG));
-        assert!(flags.contains(wgpu::InstanceFlags::VALIDATION));
+        assert_eq!(flags.contains(wgpu::InstanceFlags::VALIDATION), cfg!(debug_assertions));
     }
 }
