@@ -67,7 +67,13 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other:
     let at = (place - levels[level].xyz) / gap - 0.5;
     let last = vec3f(PROBES - 1);
     let edges = min(at, last - at);
-    let share = saturate(min(edges.x, min(edges.y, edges.z)));
+    var share = saturate(min(edges.x, min(edges.y, edges.z)));
+    // The box goes with the camera by whole probes, and where it ends would jump with it. So its light ends a
+    // little before, at places that go with the camera itself.
+    if view.air.z != 0 && view.eye.w > 0 {
+        let within = last / 2 - 0.5 - abs(place - view.place.xyz) / gap;
+        share = min(share, saturate(min(within.x, min(within.y, within.z))));
+    }
     if share <= 0 { return Arriving(vec4f(0), vec4f(0)); }
     let first = floor(at);
     let part = at - first;
