@@ -15,8 +15,8 @@ mod walker;
 
 use forja_pieces::Cell;
 use forja_schema::{Heights, Shape};
-use glam::{Quat, Vec3};
-use rapier::{AngVector, ColliderBuilder, Rotation, Vector};
+use glam::{Quat, Vec2, Vec3};
+use rapier::{AngVector, ColliderBuilder, Rotation, SharedShape, Vector};
 use rapier2d::{parry, prelude as rapier};
 
 pub(crate) use engine::Engine;
@@ -89,4 +89,11 @@ fn hull(cell: &Cell, place: impl Fn(&[Vec3]) -> Vec<Vector>) -> Option<ColliderB
 
 fn weighed(hull: ColliderBuilder, _: &Cell, _: Vec3, density: f32) -> ColliderBuilder {
     hull.density(density)
+}
+
+/// A convex piece of ground, whose corners go clockwise.
+fn slab(corners: &[Vec2], _: f32) -> SharedShape {
+    let points = corners.iter().rev().map(|it| Vector::new(it.x, it.y)).collect();
+    // Two corners may be so near that it has no normal between them.
+    SharedShape::convex_polyline(points).unwrap_or_else(|| SharedShape::ball(1e-3))
 }

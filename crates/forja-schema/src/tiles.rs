@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::dug::{Depths, STEP};
-use crate::{Dig, MAX_MAP_SIDE, POINTS, SURFACE, TileMap};
+use crate::dug::{Beside, Depths, STEP};
+use crate::{Dig, DugTile, MAX_MAP_SIDE, POINTS, SURFACE, TileMap};
 
 /// Row, column and character of a tile that is not the one of the scene.
 pub type ChangedTile = (u16, u16, char);
@@ -280,6 +280,32 @@ impl TileChanges {
     pub fn shares(&self, name: &str) -> impl Iterator<Item = (u16, u16, f32)> + '_ {
         let dug = (self.map == name).then(|| self.dug.iter());
         dug.into_iter().flatten().map(|((row, column), depths)| (*row, *column, depths.share()))
+    }
+
+    /// What is left of a tile that is only partly there; nothing for a whole or an empty one.
+    pub fn dug_tile(
+        &self,
+        name: &str,
+        map: &TileMap,
+        column: usize,
+        row: usize,
+    ) -> Option<DugTile> {
+        let own = place(column, row).filter(|_| self.map == name);
+        let own = self.dug.get(&own?)?;
+        Some(DugTile::new(own, |right, down| {
+            let beside = column.checked_add_signed(right).zip(row.checked_add_signed(down));
+            let Some((column, row)) = beside else { return Beside::Air };
+            if let Some(dug) = place(column, row).and_then(|it| self.dug.get(&it)) {
+                return Beside::Dug(dug.clone());
+            }
+            let Some(tile) = self.tile(name, map, column, row) else { return Beside::Air };
+            let is_ground = |tile| map.animation(tile).is_some() && !map.platforms.contains(tile);
+            match (is_ground(tile), map.tile(column, row).is_some_and(is_ground)) {
+                (true, _) => Beside::All(u8::MAX),
+                (false, true) => Beside::All(0),
+                (false, false) => Beside::Air,
+            }
+        }))
     }
 
     /// The places that may be different in `other`, for the map called `name`. The dug tiles beside a

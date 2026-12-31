@@ -922,8 +922,8 @@ world.fill("level", &Dig::Line { from: [4.0, 0.0], to: [9.0, 0.5], radius: 0.2 }
 - A thin platform goes whole, when the hole reaches the middle of its top.
 - Saved games keep it. `run` shows how much of each tile is left in `dug` of `changed_tiles`, as
   `[row, column, share]`.
-- What collides, what is seen and the light do not follow the hole yet: a tile that has some ground is still
-  whole for them ([debt E370](docs/debt/E370.md)).
+- What collides follows the edge of the hole. What is seen and the light do not yet: a tile that has some ground
+  is still whole for them ([debt E370](docs/debt/E370.md)).
 
 ## Drawings in high resolution
 

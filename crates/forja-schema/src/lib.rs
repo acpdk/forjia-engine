@@ -49,7 +49,7 @@ pub use breaks::{
 };
 pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
-pub use dug::{Dig, POINTS, SURFACE};
+pub use dug::{Dig, DugTile, GroundEdge, GroundLine, POINTS, SURFACE};
 pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES, Matter};
 pub use forces::Forces;
 pub use hair::{HAIR_LOCKS, Hair, HairGuide, even_directions, roots_of};

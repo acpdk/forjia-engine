@@ -1,7 +1,9 @@
 //! Tiles that are only partly there, because something dug them: how deep under the surface each of
-//! 16 x 16 points of the tile is.
+//! 16 x 16 points of the tile is,
+//! and the line where the ground ends.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, reason = "small fixed grids")]
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -12,6 +14,16 @@ pub const POINTS: usize = 16;
 pub const SURFACE: u8 = 128;
 /// How much deeper each point is than the one before: 4 of them are as deep as it is told.
 pub(crate) const STEP: f32 = 32.0;
+
+/// Points along each side, with one more around from the tiles beside it.
+const AROUND: usize = POINTS + 2;
+const NODES: usize = POINTS + 1;
+/// How far the line may be from the points that it follows, in points.
+const TOLERANCE: f32 = 0.2;
+
+/// From a corner to another one, as shares of the tile to the right and down. The ground is at the
+/// right hand of who walks it.
+pub type GroundEdge = [[f32; 2]; 2];
 
 /// How deep each point of a tile is, by rows from the top: 128 is the surface, less is air.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,6 +169,236 @@ impl<'de> Deserialize<'de> for Depths {
     }
 }
 
+/// What is beside a tile that was dug.
+#[derive(Clone)]
+pub(crate) enum Beside {
+    /// Nothing was ever there: the ground ends in a straight line.
+    Air,
+    /// All of it is there, or nothing is left.
+    All(u8),
+    Dug(Depths),
+}
+
+/// A dug tile with the nearest points of the tiles around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DugTile {
+    /// Nothing where nothing was ever there.
+    points: Vec<Option<u8>>,
+}
+
+/// Where the ground of a dug tile ends.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroundLine {
+    /// The edges that were dug.
+    pub inside: Vec<GroundEdge>,
+    /// The ground along the top, the right, the bottom and the left of the tile.
+    pub sides: [Vec<GroundEdge>; 4],
+}
+
+impl DugTile {
+    /// `beside` says what is a column to the right and a row down.
+    pub(crate) fn new(own: &Depths, beside: impl Fn(isize, isize) -> Beside) -> Self {
+        let mut points = vec![None; AROUND * AROUND];
+        for down in -1..=1_isize {
+            for right in -1..=1_isize {
+                let tile = if (right, down) == (0, 0) {
+                    Beside::Dug(own.clone())
+                } else {
+                    beside(right, down)
+                };
+                // The places of this grid, and those of the tile where they are.
+                let range = |way: isize| match way {
+                    -1 => (0..1, POINTS - 1),
+                    0 => (1..POINTS + 1, 0),
+                    _ => (POINTS + 1..AROUND, 0),
+                };
+                let ((columns, left), (rows, top)) = (range(right), range(down));
+                for (y, row) in rows.enumerate() {
+                    for (x, column) in columns.clone().enumerate() {
+                        points[row * AROUND + column] = match &tile {
+                            Beside::Air => None,
+                            Beside::All(depth) => Some(*depth),
+                            Beside::Dug(depths) => Some(depths.at(left + x, top + y)),
+                        };
+                    }
+                }
+            }
+        }
+        Self { points }
+    }
+
+    /// How deep each of 18 x 18 points is, by rows: those of the tile and one more around.
+    pub fn depths(&self) -> impl Iterator<Item = u8> + '_ {
+        let own = |at: usize| at.clamp(1, POINTS);
+        (0..AROUND * AROUND).map(move |place| {
+            let (x, y) = (place % AROUND, place / AROUND);
+            let known = |x: usize, y: usize| self.points[y * AROUND + x];
+            let found = known(x, y).or_else(|| known(x, own(y))).or_else(|| known(own(x), y));
+            found.or_else(|| known(own(x), own(y))).unwrap_or_default()
+        })
+    }
+
+    /// Where the ground ends. Two tiles side by side end at the same places of the side between them.
+    pub fn line(&self) -> GroundLine {
+        let mut nodes = [0.0_f32; NODES * NODES];
+        for (place, node) in nodes.iter_mut().enumerate() {
+            let (x, y) = (place % NODES, place / NODES);
+            let known = |x: usize, y: usize| {
+                let is_here = x < AROUND && y < AROUND;
+                is_here.then(|| self.points[y * AROUND + x])?.map(f32::from)
+            };
+            let (mut sum, mut count) = (0.0, 0.0_f32);
+            for (right, down) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let Some(own) = known(x + right, y + down) else { continue };
+                // Where nothing was ever beside it the depth goes on as it came, or the edge would turn
+                // steep right before the side.
+                let (across, below) = (x + 1 - right, y + 1 - down);
+                let mut depth = own;
+                if known(across, y + down).is_none() {
+                    let inner = known((x + 3 * right).wrapping_sub(1), y + down);
+                    depth += (own - inner.unwrap_or(own)) / 2.0;
+                }
+                if known(x + right, below).is_none() {
+                    let inner = known(x + right, (y + 3 * down).wrapping_sub(1));
+                    depth += (own - inner.unwrap_or(own)) / 2.0;
+                }
+                (sum, count) = (sum + depth, count + 1.0);
+            }
+            // Never exactly at the surface, so that every line goes between two points.
+            let depth = sum / count.max(1.0) - f32::from(SURFACE);
+            *node = if depth.abs() < 0.5 { 0.5 } else { depth };
+        }
+        let inside = lines(&nodes);
+        GroundLine { inside, sides: sides(&nodes) }
+    }
+}
+
+type Nodes = [f32; NODES * NODES];
+
+/// A side between two points that the line goes through: the one more to the left and up, and whether
+/// the other one is under it.
+type Crossing = (usize, usize, bool);
+
+fn place_of(nodes: &Nodes, (x, y, is_down): Crossing) -> [f32; 2] {
+    let one = nodes[y * NODES + x];
+    let other = if is_down { nodes[(y + 1) * NODES + x] } else { nodes[y * NODES + x + 1] };
+    let share = one / (one - other);
+    if is_down { [x as f32, y as f32 + share] } else { [x as f32 + share, y as f32] }
+}
+
+fn lines(nodes: &Nodes) -> Vec<GroundEdge> {
+    // From each crossing to the next one, with the ground at the right hand.
+    let mut next: BTreeMap<Crossing, Crossing> = BTreeMap::new();
+    for y in 0..POINTS {
+        for x in 0..POINTS {
+            let corners = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)];
+            let depths = corners.map(|(x, y)| nodes[y * NODES + x]);
+            let sides = [(x, y, false), (x + 1, y, true), (x, y + 1, false), (x, y, true)];
+            // Clockwise, a side goes into the ground or out of it.
+            let ways: [i8; 4] = std::array::from_fn(|side| {
+                match (depths[side] > 0.0, depths[(side + 1) % 4] > 0.0) {
+                    (false, true) => 1,
+                    (true, false) => -1,
+                    _ => 0,
+                }
+            });
+            // With two pieces of ground in opposite corners, the middle says if they are one.
+            let is_joined = depths.iter().sum::<f32>() > 0.0;
+            for side in (0..4).filter(|it| ways[*it] == -1) {
+                let turns = if is_joined { [1, 2, 3] } else { [3, 2, 1] };
+                let to = turns.into_iter().map(|it| (side + it) % 4).find(|it| ways[*it] == 1);
+                if let Some(to) = to {
+                    next.insert(sides[side], sides[to]);
+                }
+            }
+        }
+    }
+    let ends: std::collections::BTreeSet<Crossing> = next.values().copied().collect();
+    let mut found = Vec::new();
+    // First the lines that start at a side of the tile, and then the closed ones.
+    while let Some(first) =
+        next.keys().find(|it| !ends.contains(it)).or_else(|| next.keys().next()).copied()
+    {
+        let mut line = vec![place_of(nodes, first)];
+        let mut at = first;
+        while let Some(to) = next.remove(&at) {
+            line.push(place_of(nodes, to));
+            at = to;
+        }
+        let line = simple(&line);
+        // What is smaller than a point is not there.
+        let size = line.iter().fold([[f32::MAX; 2], [f32::MIN; 2]], |[low, high], it| {
+            [[low[0].min(it[0]), low[1].min(it[1])], [high[0].max(it[0]), high[1].max(it[1])]]
+        });
+        let size = (size[1][0] - size[0][0]).max(size[1][1] - size[0][1]);
+        if at == first && size < 1.0 {
+            continue;
+        }
+        let share = |it: [f32; 2]| it.map(|it| it / POINTS as f32);
+        found.extend(line.windows(2).map(|it| [share(it[0]), share(it[1])]));
+    }
+    found
+}
+
+/// The corners that matter, as Douglas and Peucker choose them. The first and the last one stay.
+fn simple(line: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let last = line.len().saturating_sub(1);
+    let mut kept = vec![false; line.len()];
+    (kept[0], kept[last]) = (true, true);
+    let mut parts = vec![(0, last)];
+    if line[0] == line[last] {
+        // A closed one is cut in two at its furthest corner.
+        let far = |it: &usize| length(minus(line[*it], line[0]));
+        let middle = (0..last).max_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0);
+        kept[middle] = true;
+        parts = vec![(0, middle), (middle, last)];
+    }
+    while let Some((from, to)) = parts.pop() {
+        let away = |it: &usize| to_line(line[*it], line[from], line[to]);
+        let furthest = (from + 1..to).max_by(|a, b| away(a).total_cmp(&away(b)));
+        if let Some(middle) = furthest.filter(|it| away(it) > TOLERANCE) {
+            kept[middle] = true;
+            parts.extend([(from, middle), (middle, to)]);
+        }
+    }
+    line.iter().zip(kept).filter(|(_, kept)| *kept).map(|(it, _)| *it).collect()
+}
+
+/// The ground along each side of the tile, clockwise.
+fn sides(nodes: &Nodes) -> [Vec<GroundEdge>; 4] {
+    std::array::from_fn(|side| {
+        let is_down = side % 2 == 1;
+        let line = if side == 1 || side == 2 { POINTS } else { 0 };
+        let node = |at: usize| if is_down { (line, at) } else { (at, line) };
+        let depth = |at: usize| {
+            let (x, y) = node(at);
+            nodes[y * NODES + x]
+        };
+        let mut runs: Vec<[[f32; 2]; 2]> = Vec::new();
+        let corner = |at: usize| {
+            let (x, y) = node(at);
+            [x as f32, y as f32]
+        };
+        let mut start = (depth(0) > 0.0).then(|| corner(0));
+        for at in 0..POINTS {
+            let (x, y) = node(at);
+            match (depth(at) > 0.0, depth(at + 1) > 0.0) {
+                (false, true) => start = Some(place_of(nodes, (x, y, is_down))),
+                (true, false) => {
+                    let end = place_of(nodes, (x, y, is_down));
+                    runs.extend(start.take().map(|start| [start, end]));
+                }
+                _ => {}
+            }
+        }
+        runs.extend(start.map(|start| [start, corner(POINTS)]));
+        let share = |it: [f32; 2]| it.map(|it| it / POINTS as f32);
+        let runs = runs.into_iter().map(|[a, b]| [share(a), share(b)]);
+        // The bottom goes to the left, and the left side up.
+        if side >= 2 { runs.map(|[a, b]| [b, a]).collect() } else { runs.collect() }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -173,8 +415,17 @@ mod tests {
         }
     }
 
+    fn area(changes: &TileChanges, map: &TileMap) -> f32 {
+        let areas = changes.dug("m").map(|(column, row)| {
+            let line = changes.dug_tile("m", map, column, row).unwrap().line();
+            let edges = line.inside.iter().chain(line.sides.iter().flatten());
+            edges.map(|[a, b]| (a[0] * b[1] - a[1] * b[0]) / 2.0).sum::<f32>()
+        });
+        areas.sum::<f32>()
+    }
+
     #[test]
-    fn a_ball_takes_its_area_and_leaves_the_rest() {
+    fn a_ball_takes_its_area_and_the_line_goes_around_what_is_left() {
         let map = map();
         for middle in [[2.0, 1.9], [1.37, 1.0], [2.2, 2.31]] {
             let mut changes = TileChanges::default();
@@ -183,6 +434,8 @@ mod tests {
             let whole = 8 - changes.of("m").len() - changes.dug("m").count();
             let left: f32 = changes.shares("m").map(|it| it.2).sum();
             assert!((8.0 - whole as f32 - left - taken).abs() < 0.001, "{middle:?}: {left}");
+            let inside = area(&changes, &map);
+            assert!((inside - left).abs() < 0.04, "{middle:?}: {inside} inside the line of {left}");
             assert!(!changes.is_solid("m", &map, middle[0], middle[1] + 0.05));
             assert!(changes.is_solid("m", &map, 3.9, 1.1));
             let text = serde_json::to_string(&changes).unwrap();
