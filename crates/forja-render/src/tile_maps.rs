@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use forja_schema::{Sheet, TileChanges, TileMap};
+use forja_schema::{DugTile, POINTS, Sheet, TileChanges, TileMap};
 
 /// One map of the scene.
 pub(crate) struct LoadedMap {
@@ -23,6 +23,8 @@ struct Drawn {
     /// The number of the animation of each tile, row by row; 0 for an empty one.
     tiles: Vec<u16>,
     texture: wgpu::Texture,
+    /// The tiles that are only partly there.
+    dug: Dug,
     /// Another one after each change.
     version: u64,
     is_used: bool,
@@ -31,6 +33,10 @@ struct Drawn {
 /// What to bind for the tiles of an entity.
 pub(crate) struct Tiles {
     pub(crate) view: wgpu::TextureView,
+    /// How deep the points of the dug tiles are.
+    pub(crate) dug: wgpu::TextureView,
+    /// As the shader reads it: red, green and blue, and its width in points.
+    pub(crate) rim: [f32; 4],
     /// Changes with them.
     pub(crate) version: u64,
 }
@@ -60,13 +66,14 @@ impl LoadedMap {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R16Uint,
+            format: wgpu::TextureFormat::Rg16Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
         let changes = TileChanges::default();
-        let first = Drawn { changes, tiles, texture, version: 0, is_used: true };
+        let dug = Dug::new(device, 1);
+        let first = Drawn { changes, tiles, texture, dug, version: 0, is_used: true };
         let loaded = Self {
             sheet: map.sheet.clone(),
             map: map.clone(),
@@ -90,13 +97,13 @@ impl LoadedMap {
         let mut found: Vec<Option<Tiles>> = entities
             .iter()
             .map(|changes| {
-                if changes.of(name).is_empty() {
-                    return Some(self.first.bind());
+                if changes.is_first(name) {
+                    return Some(self.first.bind(&self.map));
                 }
                 let is_same = |it: &&mut Drawn| it.changes.differences(changes, name).is_empty();
                 let same = changed.iter_mut().find(is_same)?;
                 same.is_used = true;
-                Some(same.bind())
+                Some(same.bind(&self.map))
             })
             .collect();
         // Those that changed since the last picture, over the ones that nobody has any more.
@@ -104,8 +111,8 @@ impl LoadedMap {
             let old = changed.iter().position(|it| !it.is_used);
             let old = old.map(|at| changed.swap_remove(at));
             let mut drawn = old.unwrap_or_else(|| self.copy_first(device, queue));
-            self.change(queue, name, &mut drawn, changes);
-            *tiles = Some(drawn.bind());
+            self.change((device, queue), name, &mut drawn, changes);
+            *tiles = Some(drawn.bind(&self.map));
             changed.push(drawn);
         }
         changed.retain(|it| it.is_used);
@@ -127,18 +134,26 @@ impl LoadedMap {
         });
         let changes = TileChanges::default();
         let tiles = self.first.tiles.clone();
-        let copy = Drawn { changes, tiles, texture, version: 0, is_used: true };
+        let dug = Dug::new(device, 1);
+        let copy = Drawn { changes, tiles, texture, dug, version: 0, is_used: true };
         self.write(queue, &copy, (0, 0), self.map.size());
         copy
     }
 
     /// Writes only the tiles that are different.
-    fn change(&self, queue: &wgpu::Queue, name: &str, drawn: &mut Drawn, changes: &TileChanges) {
+    fn change(
+        &self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        name: &str,
+        drawn: &mut Drawn,
+        changes: &TileChanges,
+    ) {
         let (columns, _) = self.map.size();
         // The first column to write of each row and the one after the last.
         let mut spans: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
         for (column, row) in drawn.changes.differences(changes, name) {
             let place = row.saturating_mul(columns).saturating_add(column);
+            drawn.dug.set((device, queue), place, changes.dug_tile(name, &self.map, column, row));
             let tile = changes.tile(name, &self.map, column, row);
             let Some((old, tile)) = drawn.tiles.get_mut(place).zip(tile) else { continue };
             *old = number_of(&self.map, &self.numbers, tile);
@@ -161,15 +176,19 @@ impl LoadedMap {
         (left, top): (usize, usize),
         (columns, rows): (usize, usize),
     ) {
-        let lines = drawn.tiles.chunks(self.map.size().0.max(1)).skip(top).take(rows);
-        let numbers = lines.flat_map(|line| line.iter().skip(left).take(columns));
-        let bytes: Vec<u8> = numbers.flat_map(|it| it.to_le_bytes()).collect();
+        let width = self.map.size().0.max(1);
+        let lines = drawn.tiles.chunks(width).enumerate().skip(top).take(rows);
+        let numbers = lines.flat_map(|(row, line)| {
+            let places = (row.saturating_mul(width)..).zip(line);
+            places.skip(left).take(columns).map(|(place, it)| [*it, drawn.dug.slot(place)])
+        });
+        let bytes: Vec<u8> = numbers.flatten().flat_map(u16::to_le_bytes).collect();
         let size = wgpu::Extent3d {
             width: as_count(columns),
             height: as_count(rows),
             depth_or_array_layers: 1,
         };
-        let bytes_per_row = Some(size.width.saturating_mul(2));
+        let bytes_per_row = Some(size.width.saturating_mul(4));
         let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row, rows_per_image: None };
         let to = wgpu::TexelCopyTextureInfo {
             origin: wgpu::Origin3d { x: as_count(left), y: as_count(top), z: 0 },
@@ -180,8 +199,104 @@ impl LoadedMap {
 }
 
 impl Drawn {
-    fn bind(&self) -> Tiles {
-        Tiles { view: self.texture.create_view(&Default::default()), version: self.version }
+    fn bind(&self, map: &TileMap) -> Tiles {
+        let rim = map.rim.as_ref().map_or([1.0, 1.0, 1.0, 0.0], |it| {
+            let [red, green, blue] = it.color;
+            [red, green, blue, it.width * POINTS as f32]
+        });
+        let dug = self.dug.texture.create_view(&Default::default());
+        let view = self.texture.create_view(&Default::default());
+        Tiles { view, dug, rim, version: self.version }
+    }
+}
+
+/// Points along each side of a dug tile with one more around, as in `sprite_place.wgsl`.
+const AROUND: u32 = POINTS as u32 + 2;
+/// Dug tiles in each row of their texture, as in `sprite_place.wgsl`.
+const ACROSS: u32 = 113;
+/// Rows of them at most: 2,048 pixels is the largest side that every graphics card takes.
+const MOST_ROWS: u32 = 113;
+
+/// How deep the points of the dug tiles of an entity are, one beside another.
+struct Dug {
+    texture: wgpu::Texture,
+    /// By the place of its tile, 1 plus the place of each one in the texture, and what is there.
+    slots: BTreeMap<usize, (u16, Vec<u8>)>,
+    free: Vec<u16>,
+}
+
+impl Dug {
+    fn new(device: &wgpu::Device, rows: u32) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dug tiles"),
+            size: wgpu::Extent3d {
+                width: ACROSS.saturating_mul(AROUND),
+                height: rows.saturating_mul(AROUND),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let most = u16::try_from(rows.saturating_mul(ACROSS)).unwrap_or(u16::MAX);
+        Self { texture, slots: BTreeMap::new(), free: (1..=most).rev().collect() }
+    }
+
+    /// 0 for a tile that is not dug.
+    fn slot(&self, place: usize) -> u16 {
+        self.slots.get(&place).map_or(0, |it| it.0)
+    }
+
+    fn set(&mut self, card: (&wgpu::Device, &wgpu::Queue), place: usize, tile: Option<DugTile>) {
+        let Some(tile) = tile else {
+            self.free.extend(self.slots.remove(&place).map(|it| it.0));
+            return;
+        };
+        let known = self.slots.get(&place).map(|it| it.0);
+        if known.is_none() && self.free.is_empty() {
+            self.grow(card);
+        }
+        // With too many, the last ones are drawn whole.
+        let Some(slot) = known.or_else(|| self.free.pop()) else { return };
+        let depths: Vec<u8> = tile.depths().collect();
+        self.write(card.1, slot, &depths);
+        self.slots.insert(place, (slot, depths));
+    }
+
+    /// Makes place for twice as many, up to the most that every graphics card takes.
+    fn grow(&mut self, (device, queue): (&wgpu::Device, &wgpu::Queue)) {
+        let rows = self.texture.height().checked_div(AROUND).unwrap_or(MOST_ROWS);
+        if rows >= MOST_ROWS {
+            return;
+        }
+        let mut larger = Self::new(device, rows.saturating_mul(2).min(MOST_ROWS));
+        larger.slots = std::mem::take(&mut self.slots);
+        larger.free.retain(|it| u32::from(*it) > rows.saturating_mul(ACROSS));
+        for (slot, depths) in larger.slots.values() {
+            larger.write(queue, *slot, depths);
+        }
+        *self = larger;
+    }
+
+    fn write(&self, queue: &wgpu::Queue, slot: u16, depths: &[u8]) {
+        let place = u32::from(slot).saturating_sub(1);
+        let size = wgpu::Extent3d { width: AROUND, height: AROUND, depth_or_array_layers: 1 };
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(AROUND),
+            rows_per_image: None,
+        };
+        let origin = wgpu::Origin3d {
+            x: (place % ACROSS).saturating_mul(AROUND),
+            y: (place / ACROSS).saturating_mul(AROUND),
+            z: 0,
+        };
+        let to = wgpu::TexelCopyTextureInfo { origin, ..self.texture.as_image_copy() };
+        queue.write_texture(to, depths, layout, size);
     }
 }
 

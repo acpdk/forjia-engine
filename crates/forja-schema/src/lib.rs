@@ -95,7 +95,7 @@ pub use sounds::{
 };
 pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
-    MAX_SHEETS, MAX_SMOOTH_CELLS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
+    MAX_SHEETS, MAX_SMOOTH_CELLS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Rim, Sheet, Sprite, TileMap,
 };
 pub use sun::Sun;
 pub use text::{Label, LabelPlace, Text, TextPlace};

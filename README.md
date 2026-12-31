@@ -922,8 +922,12 @@ world.fill("level", &Dig::Line { from: [4.0, 0.0], to: [9.0, 0.5], radius: 0.2 }
 - A thin platform goes whole, when the hole reaches the middle of its top.
 - Saved games keep it. `run` shows how much of each tile is left in `dug` of `changed_tiles`, as
   `[row, column, share]`.
-- What collides follows the edge of the hole. What is seen and the light do not yet: a tile that has some ground
-  is still whole for them ([debt E370](docs/debt/E370.md)).
+- What collides, what is seen and the light that it stops follow the edge of the hole in the same tick. In pixel
+  art each pixel is there or not; a drawing with `"smooth": true` has a smooth edge. The light finds a round edge.
+- `"rim": {"color": [0.4, 0.3, 0.25], "width": 0.12}` in the map multiplies the colours along the edge of what
+  was dug, such as burnt earth. The width is a share of a tile, up to 0.25.
+- Up to 12,769 tiles of an entity may be partly there; the ones after them are drawn whole
+  ([debt E370](docs/debt/E370.md)).
 
 ## Drawings in high resolution
 

@@ -407,6 +407,7 @@ fn a_character_walks_on_the_tiles_of_a_map() {
     let rows = ["..........", "......####", "...#######", "##########"];
     let map = TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "rock".to_string(),
         legend: [("#".to_string(), "wall".to_string())].into(),
         rows: rows.map(str::to_string).to_vec(),
@@ -441,6 +442,7 @@ fn a_character_walks_through_a_hollow_that_was_dug() {
     }
     let map = TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "rock".to_string(),
         legend: [("#".to_string(), "wall".to_string())].into(),
         rows: vec!["#".repeat(12); 3],

@@ -28,7 +28,13 @@ pub(crate) fn level(
     let legend = ["#", "="].map(|it| (it.to_string(), "wall".to_string())).into();
     // Without them nothing in a level looks ahead, unless it asks for it.
     let platforms = if rows.iter().any(|row| row.contains('=')) { "=" } else { "" };
-    let map = TileMap { sheet: "rock".to_string(), legend, rows, platforms: platforms.to_string() };
+    let map = TileMap {
+        sheet: "rock".to_string(),
+        legend,
+        rows,
+        platforms: platforms.to_string(),
+        rim: None,
+    };
     let level = Entity { size, map: Some("m".to_string()), ..cube("level", [0.0; 3], level) };
     let scene = Scene {
         sheets: [("rock".to_string(), sheet)].into(),

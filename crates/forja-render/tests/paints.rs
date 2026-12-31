@@ -51,6 +51,7 @@ fn sheet(side: u32, smooth: bool, alpha: impl Fn(u32, u32) -> u8) -> SheetArt {
 fn art() -> Art {
     let map = TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "smooth".to_string(),
         legend: [("#".to_string(), "still".to_string())].into(),
         rows: vec!["###".to_string(); 3],

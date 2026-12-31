@@ -412,6 +412,7 @@ mod tests {
             legend: [("#".to_string(), "wall".to_string())].into(),
             rows: vec!["....".to_string(), "####".to_string(), "####".to_string()],
             platforms: String::new(),
+            rim: None,
         }
     }
 

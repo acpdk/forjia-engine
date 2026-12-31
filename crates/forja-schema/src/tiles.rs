@@ -381,6 +381,7 @@ mod tests {
             legend: ["#", "x"].map(|it| (it.to_string(), "wall".to_string())).into(),
             rows: ["#..", "..#"].map(str::to_string).into(),
             platforms: String::new(),
+            rim: None,
         }
     }
 

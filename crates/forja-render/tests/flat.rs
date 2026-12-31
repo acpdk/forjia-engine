@@ -6,7 +6,8 @@ use forja_render::{
     Art, Frame, Image, Item, PlacedLamp, PlacedMap, PlacedSprite, Renderer, SheetArt,
 };
 use forja_schema::{
-    Animation, Camera, Lamp, Paint, Pixels, Projection, Shape, Sheet, Sprite, Sun, TileMap,
+    Animation, Camera, Dig, Lamp, Paint, Pixels, Projection, Shape, Sheet, Sprite, Sun,
+    TileChanges, TileMap,
 };
 
 /// Pixels of a side of the picture, which shows 8 metres.
@@ -33,13 +34,17 @@ fn sheet(lit: bool, is_opaque: impl Fn(usize) -> bool) -> SheetArt {
     }
 }
 
-fn renderer(pixels: Option<Pixels>) -> Renderer {
-    let map = TileMap {
+fn steps() -> TileMap {
+    TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "full".to_string(),
         legend: [("#".to_string(), "still".to_string())].into(),
         rows: vec!["#.".to_string(), "##".to_string()],
-    };
+    }
+}
+
+fn renderer(pixels: Option<Pixels>) -> Renderer {
     let sheets = [
         ("full", sheet(true, |_| true)),
         ("left", sheet(true, |x| x < 4)),
@@ -47,7 +52,7 @@ fn renderer(pixels: Option<Pixels>) -> Renderer {
     ];
     let art = Art {
         sheets: sheets.map(|(name, it)| (name.to_string(), it)).into(),
-        maps: [("steps".to_string(), map)].into(),
+        maps: [("steps".to_string(), steps())].into(),
         pixels,
         ..Art::default()
     };
@@ -157,6 +162,26 @@ fn the_tiles_of_a_map_stop_the_light_and_its_holes_do_not() {
     // A lamp in the ground lights out of it.
     frame.lamps[0].item.position = [-0.5, -0.5, 0.0];
     assert_eq!(are_lit(&frame, &[[-3.0, -0.5], [0.0, -3.0]]), [true, true]);
+}
+
+#[test]
+fn the_light_goes_through_what_was_dug_and_no_further() {
+    let mut frame = frame(Vec::new());
+    let mut changes = TileChanges::default();
+    let map = steps();
+    // A tunnel through the two tiles below, 0.4 metres high.
+    let tunnel = Dig::Line { from: [-1.0, 1.5], to: [3.0, 1.5], radius: 0.2 };
+    changes.dig(("steps", &map), [1.0, 1.0], &tunnel);
+    frame.maps = vec![PlacedMap {
+        changes,
+        map: "steps".to_string(),
+        item: item([0.0; 3], 2.0),
+        paint: Paint::default(),
+        blocks_light: true,
+    }];
+    frame.lamps[0].item.position = [3.0, -0.5, 0.0];
+    let places = [[0.0, -0.5], [-3.0, -0.5], [-3.0, -0.65], [-3.0, 0.1], [-3.0, -1.1]];
+    assert_eq!(are_lit(&frame, &places), [true, true, true, false, false]);
 }
 
 #[test]

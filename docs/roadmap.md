@@ -27,7 +27,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief,
   also worked out from the drawing, and palettes.
 - Done: tiles that rules change during the game and platforms crossed from below.
-- Ground of tiles that breaks at any point. The rules already dig, fill and save it, and it collides.
+- Done: ground of tiles that the rules dig and fill at any point, which collides, is seen and stops the light.
 - Done: shadows of sprites and tiles in a flat level, with sharp or soft edges.
 - Done: drawings with thickness, for levels with depth.
 - Done: drawn characters that move and bend with bones.

@@ -9,7 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use forja_schema::{TileChanges, TileMap};
+use forja_schema::{GroundLine, TileChanges, TileMap};
 use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 
 use crate::frame::to_bytes;
@@ -83,6 +83,8 @@ struct MapEdges {
     rows: usize,
     /// 0 for an empty tile, or 1 plus the place of its animation in the sheet.
     tiles: Vec<usize>,
+    /// Those that are only partly there, by row and column.
+    dug: BTreeMap<(usize, usize), GroundLine>,
     found: RefCell<Found>,
 }
 
@@ -249,7 +251,8 @@ impl LoadedMap {
                 *tile = *number;
             }
         }
-        let first = MapEdges { columns, rows, tiles, found: RefCell::default() };
+        let first =
+            MapEdges { columns, rows, tiles, dug: BTreeMap::new(), found: RefCell::default() };
         let (sheet, map) = (map.sheet.clone(), map.clone());
         Self { sheet, map, numbers, first, changed: RefCell::default() }
     }
@@ -261,7 +264,7 @@ impl LoadedMap {
         changes: &TileChanges,
         look: impl FnOnce(&MapEdges) -> T,
     ) -> T {
-        if changes.of(name).is_empty() {
+        if changes.is_first(name) {
             return look(&self.first);
         }
         let mut changed = self.changed.borrow_mut();
@@ -283,6 +286,11 @@ impl LoadedMap {
             let animation = tile.and_then(|it| self.map.animation(it));
             let number = animation.and_then(|it| self.numbers.get(it)).copied();
             edges.change(column, row, number.unwrap_or_default());
+            let line = changes.dug_tile(name, &self.map, column, row).map(|it| it.line());
+            match line {
+                Some(line) => drop(edges.dug.insert((row, column), line)),
+                None => drop(edges.dug.remove(&(row, column))),
+            }
         }
         let found = look(&edges);
         changed.push(Changed { changes: changes.clone(), edges, is_used: true });
@@ -373,11 +381,20 @@ impl MapEdges {
             ];
             let are_hidden: [bool; 4] = std::array::from_fn(|side| {
                 let (column, row) = beside.get(side).copied().unwrap_or_default();
+                if row.zip(column).is_some_and(|it| self.dug.contains_key(&it)) {
+                    return true;
+                }
                 let other = self.outline_at(outlines, column, row);
                 let facing = side.saturating_add(2) % 4;
                 other.is_some_and(|it| it.is_closed.get(facing).copied().unwrap_or_default())
             });
             let corner = Vec2::new(column as f32, row as f32);
+            if let Some(line) = self.dug.get(&(row, column)) {
+                let sides = line.sides.iter().zip(are_hidden).filter(|(_, is_hidden)| !is_hidden);
+                let left = line.inside.iter().chain(sides.flat_map(|(side, _)| side));
+                edges.extend(left.map(|edge| edge.map(|it| corner + Vec2::from(it))));
+                continue;
+            }
             for edge in &outline.edges {
                 match side_of(edge) {
                     Some((side, _)) if are_hidden.get(side).copied().unwrap_or_default() => {}
@@ -608,6 +625,7 @@ mod tests {
             legend: legend.map(|(letter, name)| (letter.to_string(), name.to_string())).into(),
             rows: rows.iter().map(ToString::to_string).collect(),
             platforms: String::new(),
+            rim: None,
         };
         Art {
             sheets: [("s".to_string(), SheetArt { sheet, image, relief: None })].into(),

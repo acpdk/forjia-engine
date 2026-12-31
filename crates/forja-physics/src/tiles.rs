@@ -487,6 +487,7 @@ mod tests {
             legend: ["#", "x", "="].map(|it| (it.to_string(), "wall".to_string())).into(),
             rows: rows.iter().map(|it| it.to_string()).collect(),
             platforms: "=".to_string(),
+            rim: None,
         }
     }
 

@@ -146,6 +146,7 @@ mod tests {
             legend: [("#".to_string(), "wall".to_string())].into(),
             rows: vec!["#####".to_string(); 5],
             platforms: String::new(),
+            rim: None,
         };
         let mut changes = TileChanges::default();
         let mut taken = 0.0;
