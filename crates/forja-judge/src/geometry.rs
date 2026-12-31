@@ -8,6 +8,7 @@ use glam::{BVec3, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
 use crate::land::Land;
 use crate::paths::Lands;
+use crate::skins::{Skins, Stand, Worn};
 use crate::tree::{Bounds, Boxes, Touch, Tree, Triangle};
 
 /// The slices and bands of a ball, as `item.wgsl` draws it.
@@ -41,6 +42,7 @@ struct Copied {
     mesh: usize,
     place: Mat4,
     back: Mat4,
+    stand: Stand,
 }
 
 #[derive(Clone, Copy)]
@@ -58,6 +60,9 @@ pub(crate) struct Thing {
     /// The name of its model and which of its meshes, or nothing for a shape.
     pub(crate) mesh: Option<(String, usize)>,
     pub(crate) tint: Vec3,
+    /// The material of the game that it has, if it can be followed.
+    pub(crate) worn: Option<Worn>,
+    stand: Stand,
 }
 
 impl Mesh {
@@ -72,16 +77,29 @@ impl Mesh {
 }
 
 impl Geometry {
-    pub(crate) fn new(frame: &Frame, models: &BTreeMap<String, Model>, lands: &Lands) -> Self {
+    pub(crate) fn new(
+        frame: &Frame,
+        models: &BTreeMap<String, Model>,
+        lands: &Lands,
+        skins: &Skins<'_>,
+    ) -> Self {
         let (mut corners, mut owners, mut things) = (Vec::new(), Vec::new(), Vec::new());
         // What was not loaded is drawn as a shape.
         let is_there = |it: &&PlacedModel| models.contains_key(&it.model);
         let missing = frame.models.iter().filter(|it| !is_there(it)).map(|it| &it.item);
-        for item in frame.items.iter().chain(missing) {
+        let items = frame.items.iter().chain(missing).map(|it| (it, None));
+        let coated = frame.coats.iter().map(|it| (&it.item, skins.worn(&it.coat)));
+        for (item, worn) in items.chain(coated) {
             let triangles = triangles_of_shape(item);
             owners.resize(owners.len() + triangles.len(), things.len() as u32);
             corners.extend(triangles);
-            things.push(Thing { id: item.id, mesh: None, tint: Vec3::ONE });
+            things.push(Thing {
+                id: item.id,
+                mesh: None,
+                tint: Vec3::ONE,
+                worn,
+                stand: Stand::of(item),
+            });
         }
         let mut found = Vec::new();
         for placed in frame.models.iter().filter(is_there) {
@@ -91,7 +109,7 @@ impl Geometry {
                 found.push(Land::new(heights, (model, placed.item.color), place, things.len()));
             }
             let of_model = triangles_of_model(model, placed, frame, place_of(model, placed));
-            add_model(placed, of_model, (&mut corners, &mut owners, &mut things));
+            add_model((placed, skins), of_model, (&mut corners, &mut owners, &mut things));
         }
         let single = Mesh::new(corners, owners);
         let (mut copied, mut copies) = (Vec::new(), Vec::new());
@@ -99,10 +117,12 @@ impl Geometry {
             let Some(model) = models.get(&group.model.model) else { continue };
             let (mut corners, mut owners) = (Vec::new(), Vec::new());
             let of_model = triangles_of_model(model, &group.model, frame, Mat4::IDENTITY);
-            add_model(&group.model, of_model, (&mut corners, &mut owners, &mut things));
+            add_model((&group.model, skins), of_model, (&mut corners, &mut owners, &mut things));
             copies.extend(group.copies.iter().map(|copy| {
-                let place = place_of(model, &place_of_copy(&group.model, copy));
-                Copied { mesh: copied.len(), place, back: place.inverse() }
+                let copy = place_of_copy(&group.model, copy);
+                let place = place_of(model, &copy);
+                let stand = Stand::of(&copy.item);
+                Copied { mesh: copied.len(), place, back: place.inverse(), stand }
             }));
             copied.push(Mesh::new(corners, owners));
         }
@@ -189,6 +209,12 @@ impl Geometry {
         &self.things[owner]
     }
 
+    /// Where the thing of a triangle is.
+    pub(crate) fn stand(&self, touch: &Touch) -> Stand {
+        let copy = (touch.part as usize).checked_sub(1).and_then(|it| self.copies.get(it));
+        copy.map_or(self.thing(touch).stand, |it| it.stand)
+    }
+
     /// The material of a triangle, if it is of a model.
     pub(crate) fn material<'a>(
         &self,
@@ -210,7 +236,7 @@ impl Geometry {
 
 /// Adds the triangles of each mesh of a model.
 fn add_model(
-    placed: &PlacedModel,
+    (placed, skins): (&PlacedModel, &Skins<'_>),
     meshes: Vec<Vec<[Corner; 3]>>,
     (corners, owners, things): (&mut Vec<[Corner; 3]>, &mut Vec<u32>, &mut Vec<Thing>),
 ) {
@@ -218,7 +244,13 @@ fn add_model(
         owners.resize(owners.len() + triangles.len(), things.len() as u32);
         corners.extend(triangles);
         let mesh = Some((placed.model.clone(), index));
-        things.push(Thing { id: placed.item.id, mesh, tint: placed.item.color.into() });
+        things.push(Thing {
+            id: placed.item.id,
+            mesh,
+            tint: placed.item.color.into(),
+            worn: placed.coat.as_ref().and_then(|it| skins.worn(it)),
+            stand: Stand::of(&placed.item),
+        });
     }
 }
 
@@ -241,13 +273,13 @@ fn triangles_of_shape(item: &Item) -> Vec<[Corner; 3]> {
     let turn = Quat::from_array(item.rotation);
     let middle = Vec3::from(item.position);
     let color = Vec3::from(item.color).extend(1.0);
-    let corner = |(place, normal): (Vec3, Vec3)| Corner {
+    let corner = |(place, normal, uv): (Vec3, Vec3, Vec2)| Corner {
         place: middle + turn * place,
         normal: turn * normal,
-        uv: Vec2::ZERO,
+        uv,
         color,
     };
-    let quad = |[a, b, c, d]: [(Vec3, Vec3); 4]| {
+    let quad = |[a, b, c, d]: [(Vec3, Vec3, Vec2); 4]| {
         let [a, b, c, d] = [a, b, c, d].map(corner);
         [[a, b, c], [a, c, d]]
     };
@@ -258,7 +290,19 @@ fn triangles_of_shape(item: &Item) -> Vec<[Corner; 3]> {
             let up = if normal.y == 0.0 { Vec3::Y } else { Vec3::Z };
             let across = up.cross(normal);
             let ends = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-            quad(ends.map(|(x, y)| ((normal + across * x + up * y) * size / 2.0, normal)))
+            // The two sides of `on_side` of `shape.wgsl`, the second one downwards.
+            let sides = match normal.abs().max_position() {
+                0 => (Vec3::Y, Vec3::Z),
+                1 => (Vec3::Z, Vec3::X),
+                _ => (Vec3::X, Vec3::Y),
+            };
+            quad(ends.map(|(x, y)| {
+                let corner = normal + across * x + up * y;
+                // An image is not seen in a mirror on the faces that look back.
+                let right = corner.dot(sides.0) * normal.element_sum();
+                let uv = Vec2::new(right, -corner.dot(sides.1)) / 2.0 + 0.5;
+                (corner * size / 2.0, normal, uv)
+            }))
         };
         return faces.flat_map(face).collect();
     }
@@ -273,7 +317,8 @@ fn triangles_of_shape(item: &Item) -> Vec<[Corner; 3]> {
         let flat = latitude.cos();
         let way = Vec3::new(flat * longitude.sin(), latitude.sin(), flat * longitude.cos());
         let middle = Vec3::Y * if is_top { half_side } else { -half_side };
-        (middle + way * radii, (way / radii).normalize())
+        let uv = Vec2::new(slice as f32 / SLICES as f32, 1.0 - step / (BANDS - 1) as f32);
+        (middle + way * radii, (way / radii).normalize(), uv)
     };
     let patches = (0..BANDS).flat_map(|row| (0..SLICES).map(move |slice| (row, slice)));
     let patches = patches.flat_map(|(row, slice)| {

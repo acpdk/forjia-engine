@@ -101,6 +101,10 @@ mod water;
 mod window;
 mod world;
 
+/// Reads the materials of the game, for who follows their light without a graphics card.
+#[cfg(not(target_arch = "wasm32"))]
+pub use wgpu::naga;
+
 pub use art::{Art, Shapes, SheetArt};
 pub use coats::{ImageArt, MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};

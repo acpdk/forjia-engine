@@ -49,12 +49,19 @@ it lights, and sends it on to other sides, as many times as it does, so it has r
 arrives at each place of the scene: fog takes nothing from them, and covers the sky only for the camera and
 only with `lit`.
 
+A material of the game is followed on shapes and models. The judge reads its WGSL and runs it on the
+processor: `surface`, `light`, its numbers and its images, with the exact pixels of the largest copy of each
+image. `dpdx`, `dpdy` and `fwidth` compare it with two places beside, much closer than the pixels of a screen,
+so an edge that `fwidth` makes smooth is sharp. A scene with many of them takes about twice the time.
+
 What it does not know is debt E200:
 
 - Not seen, and left out of both pictures: water, particles, smoke, sprites, puppets, maps, pieces, cloth,
   hair, labels and texts. The answer lists them in `left_out`.
-- What has a material of the game is there without it, as a plain shape or as the file of its model says,
-  in both pictures. `left_out` says `materials of the game`.
+- A material of the game with `sees_behind`, `fills`, `corners`, or that reads its grid, `light_from` or
+  `view`, is not followed. What has it is there without it, as a plain shape or as the file of its model
+  says, in both pictures. `left_out` has `the material` and its name.
+- `look.films` are left out of both pictures.
 - `Judge::arriving_each` and `Judge::prepare` follow light as if there were no fog.
 - It compares one picture alone, with each lamp lighting every pixel.
 - `auto_exposure` is not followed: both pictures are shown with `look.exposure`.
@@ -63,8 +70,9 @@ What it does not know is debt E200:
 - A mirror that sends the light of a lamp to a matt surface makes bright dots, which take many paths.
 
 A ground of heights is followed at its full detail, also far away, and a model in many places is kept once,
-so 20,000 plants of 13,000 triangles fit in the memory. A library that has them calls `Judge::of_art`.
+so 20,000 plants of 13,000 triangles fit in the memory. A library that has them, or materials of the game,
+calls `Judge::of_art`.
 
 `tests/known.rs` checks it with scenes that have an exact answer, and `tests/engine.rs` with the light of
-the engine that does not bounce. `tests/ground.rs` checks that ground and models in many places have the
-light of their triangles one by one.
+the engine that does not bounce. `tests/materials.rs` runs materials of a game in both and compares them.
+`tests/ground.rs` checks that ground and models in many places have the light of their triangles one by one.

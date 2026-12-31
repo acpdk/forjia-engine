@@ -56,7 +56,7 @@ impl Judge<'_> {
     /// A number that changes with all that changes the light.
     fn mark(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        format!("{:?}", Frame { look: None, ..Self::seen_part(self.frame) }).hash(&mut hasher);
+        format!("{:?}", Frame { look: None, ..self.frame.clone() }).hash(&mut hasher);
         self.bounces.hash(&mut hasher);
         for (name, model) in self.models {
             name.hash(&mut hasher);
@@ -68,6 +68,13 @@ impl Judge<'_> {
         }
         for (name, heights) in &self.lands {
             (name, heights.columns, &heights.values).hash(&mut hasher);
+        }
+        for (name, material) in self.skins.sources() {
+            (name, &material.source).hash(&mut hasher);
+            for (name, image) in &material.images {
+                (name, image.is_color, image.image.width, &image.image.rgba).hash(&mut hasher);
+            }
+            format!("{:?}", material.numbers).hash(&mut hasher);
         }
         hasher.finish()
     }
