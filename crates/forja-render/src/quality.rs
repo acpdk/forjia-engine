@@ -18,12 +18,11 @@ pub struct Quality {
     /// The share of the width and height that is drawn before the picture is enlarged. Texts over the
     /// picture keep every pixel. Pixel art goes without it.
     pub resolution: f32,
-    /// Joins each picture with the ones before, so that edges and thin things do not shake, and gives back
-    /// most of what a low `resolution` loses. Pixel art goes without it.
+    /// Joins each picture with the ones before, so that edges and thin things do not shake. Something of
+    /// what moved may be left behind it. It is to compare with; no game needs it.
     pub steady: bool,
     /// Takes four samples of each pixel and nothing of the pictures before, so that nothing is left behind
-    /// what moves. It takes the place of `steady`. Pixel art goes without it. [`Self::of`] does not choose it
-    /// yet.
+    /// what moves. It takes the place of `steady`. Pixel art goes without it.
     pub clean: bool,
     /// Lights each pixel only with the lamps that reach it, so that a scene may have hundreds of them, and
     /// up to 128 cast shadows instead of 16.
@@ -58,11 +57,11 @@ impl Quality {
     /// The best for `frame`, whatever the computer: only the resolution follows it, and `play` changes it.
     pub fn of(frame: &Frame) -> Self {
         // Without a look, or with one that keeps the steps of its edges, each pixel is as it was written.
-        let steady = frame.look.as_ref().is_some_and(|look| look.smooth_edges) && !is_flat(frame);
+        let clean = frame.look.as_ref().is_some_and(|look| look.smooth_edges) && !is_flat(frame);
         let shadows = frame.lamps.iter().filter(|it| it.lamp.shadows).count();
-        let many_lamps = steady && (shadows > MOST_WITH_SHADOWS || frame.lamps.len() > MOST_LAMPS);
+        let many_lamps = clean && (shadows > MOST_WITH_SHADOWS || frame.lamps.len() > MOST_LAMPS);
         // Nobody has measured yet when `skip_hidden` is faster.
-        Self { steady, many_lamps, ..Self::default() }
+        Self { clean, many_lamps, ..Self::default() }
     }
 
     /// The same, prepared for what may come: with as much as either has.
@@ -125,12 +124,12 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_with_depth_is_steady_and_drawings_are_not() {
-        assert!(Quality::of(&frame(DEEP)).steady);
-        assert!(Quality::of(&frame(Projection::Orthographic { height: 4.0 })).steady);
+    fn a_scene_with_depth_is_clean_and_drawings_are_not() {
+        assert!(Quality::of(&frame(DEEP)).clean);
+        assert!(Quality::of(&frame(Projection::Orthographic { height: 4.0 })).clean);
         let hard = Some(Look { smooth_edges: false, ..Look::default() });
-        assert!(!Quality::of(&Frame { look: hard, ..frame(DEEP) }).steady);
-        assert!(!Quality::of(&Frame { look: None, ..frame(DEEP) }).steady);
+        assert!(!Quality::of(&Frame { look: hard, ..frame(DEEP) }).clean);
+        assert!(!Quality::of(&Frame { look: None, ..frame(DEEP) }).clean);
         let sprite: Sprite =
             serde_json::from_str(r#"{"sheet": "a", "animation": "still"}"#).unwrap();
         let sprites = vec![PlacedSprite {
@@ -140,7 +139,7 @@ mod tests {
             blocks_light: false,
         }];
         let flat = Frame { sprites, ..frame(Projection::Orthographic { height: 4.0 }) };
-        assert!(!Quality::of(&flat).steady);
+        assert!(!Quality::of(&flat).clean);
     }
 
     #[test]

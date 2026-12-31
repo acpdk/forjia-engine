@@ -31,7 +31,7 @@ const PARTS: [Part; 21] = [
         }
     }),
     ("many lamps", |frame| frame.quality.many_lamps = false),
-    ("steady", |frame| frame.quality.steady = false),
+    ("samples", |frame| frame.quality.clean = false),
     ("rooms", |frame| frame.rooms.clear()),
     ("contact shade", |frame| {
         if let Some(look) = &mut frame.look {

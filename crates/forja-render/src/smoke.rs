@@ -259,8 +259,7 @@ impl Tools {
                 module: &picture,
                 entry_point: None,
                 compilation_options: Default::default(),
-                targets: &Stage::Picture
-                    .targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
+                targets: &Stage::Picture.targets(Some(crate::particles::LEAVES)),
             }),
             multiview_mask: None,
             cache: None,

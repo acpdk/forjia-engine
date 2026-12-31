@@ -320,8 +320,9 @@ impl Stage {
     }
 
     /// What draws the solid things of the pictures of a game with `art`, to make it before the game starts.
-    pub(crate) fn of_game(_art: &Art) -> &'static [Self] {
-        &[Self::Picture]
+    pub(crate) fn of_game(art: &Art) -> &'static [Self] {
+        let is_clean = art.pixels.is_none() && art.looks.iter().any(|look| look.smooth_edges);
+        if is_clean { &[Self::First, Self::CleanPicture] } else { &[Self::Picture] }
     }
 
     /// The same for images, which a level seen without perspective draws with one sample of each pixel.

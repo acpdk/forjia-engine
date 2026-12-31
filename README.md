@@ -408,12 +408,11 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   1 everywhere, nothing changes.
 - A drawing, with light in steps and a dark line around things, is made with materials: copy it from
   [examples/](examples/README.md).
-- How sharp and how steady a picture is belongs to the engine, and a scene has nothing to say about it:
-  - Pictures of a 3D level with a `look` are joined with the ones before, so that edges and thin things do not
-    shake or break up when something moves, and fewer pixels are hard to tell from all of them. Something of
-    what moved fast may be seen for a moment behind it. `capture` joins 16 pictures of the same moment, so it
-    takes longer, and shows what is seen when nothing moves. With `"smooth_edges": false`, without a `look`
-    and in levels of drawings seen without perspective, each picture is alone.
+- How clean a picture is belongs to the engine, and a scene has nothing to say about it:
+  - Each pixel of a 3D level with a `look` has 4 samples, so that edges are smooth and thin things do not
+    break up when something moves. Nothing is kept from the pictures before: what moves leaves no trail, and
+    `capture` shows the same as a player sees. With `"smooth_edges": false`, without a `look` and in levels
+    of drawings seen without perspective, each pixel has one.
   - With more than 16 lamps with shadows, or more than 64 in all, each pixel of those pictures looks at
     those that reach it, up to 64. Up to 512 light one picture and the 128 nearest to the camera may have
     shadows, less fine the farther they are. The faintest ones of a place take the shadow of the others.
