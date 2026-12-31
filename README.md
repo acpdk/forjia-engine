@@ -40,6 +40,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png] [--width W] [--height H] [--paths N] [--bounces N]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
 | `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `network SCENE --inputs FILE [--players N] [--entity ID...] [--delay MS] [--jitter MS] [--loss PERCENT] [--seed N]` | How a game for several players is [seen by each one](docs/network.md) over an invented bad network, and what it costs |
+| `prepare-light SCENE --inputs FILE...` | [The light that bounces](#light-and-shadows), computed before the game from what some plays saw |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
@@ -376,8 +377,14 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   computers with a capable graphics card, and has not been measured on one yet: `measure` says what
   it takes. When something changes, the light goes to the new one little by little, in about a third of
   a second at any rate of pictures, so that no picture waits for all of it.
-- `"prepared_light": "level.light"` beside `bounced_light` names a file with that light, computed before the game is
-  played. No command writes it yet.
+- `"prepared_light": "level.light"` beside `bounced_light` computes that light before the game is played,
+  for a level that is finished: it is closer to the real one, and each picture takes less. Write it, play
+  the level a few times going everywhere that can be reached, and give the logs to `prepare-light`. It
+  takes from one to ten minutes and writes that file, of 10 to 50 MB, beside the scene. The sun, the
+  sky and the lamps may change their colour in the game, and the sun may move between the directions that
+  it had in the plays. What moved in the plays is not in it: it receives this light, but does not stop it
+  or send its own. A lamp that moves lights only what it reaches. Run it again when something still
+  changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
   blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
