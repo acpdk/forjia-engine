@@ -138,6 +138,7 @@ fn fog_covers_models_and_sprites_too() {
         image: "a.png".to_string(),
         relief: None,
         smooth: false,
+        volume: 0.0,
         lit: false,
         cell: [1, 1],
         animations: [("still".to_string(), animation)].into(),

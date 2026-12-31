@@ -45,6 +45,7 @@ fn renderer() -> Renderer {
         image: "a.png".to_string(),
         relief: None,
         smooth: false,
+        volume: 0.0,
         lit: false,
         cell: [4, 4],
         animations,

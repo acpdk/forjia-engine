@@ -595,6 +595,7 @@ mod tests {
             image: "a.png".to_string(),
             relief: None,
             smooth: false,
+            volume: 0.0,
             lit: true,
             cell: [4, 4],
             animations: animations.map(|(name, it)| (name.to_string(), it)).into(),

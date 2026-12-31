@@ -37,6 +37,7 @@ fn sheet(side: u32, smooth: bool, alpha: impl Fn(u32, u32) -> u8) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth,
+            volume: 0.0,
             lit: false,
             cell: [side, side],
             animations: [("still".to_string(), still)].into(),

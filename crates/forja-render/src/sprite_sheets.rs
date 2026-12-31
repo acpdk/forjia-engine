@@ -11,6 +11,7 @@ use crate::mipmaps::{Kind, Mipmaps};
 /// How a sheet receives light, as in `sprite_place.wgsl`; 0 when it does not.
 const BY_RELIEF: u32 = 1;
 const EVENLY: u32 = 2;
+const BY_VOLUME: u32 = 3;
 
 /// The bindings of the sheets, of those in pixels and of the smooth ones.
 pub(crate) struct SheetLayouts {
@@ -69,6 +70,7 @@ impl SheetLayouts {
         let [width, height] = sheet.cell;
         let columns = image.width.checked_div(width).unwrap_or_default().max(1);
         let light = match relief {
+            Some(_) if sheet.relief.is_none() && sheet.volume > 0.0 => BY_VOLUME,
             Some(_) => BY_RELIEF,
             None if sheet.lit => EVENLY,
             None => 0,

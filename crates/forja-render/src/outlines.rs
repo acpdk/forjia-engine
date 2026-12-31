@@ -287,6 +287,7 @@ mod tests {
             image: String::new(),
             relief: None,
             smooth: false,
+            volume: 0.0,
             lit: false,
             cell: [3, 1],
             animations: BTreeMap::new(),

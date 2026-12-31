@@ -40,6 +40,7 @@ fn sheet(smooth: bool, relief: Option<[u8; 3]>) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth,
+            volume: 0.0,
             lit: false,
             cell: [8, 8],
             animations: drawings.map(|(name, cell)| (name.to_string(), drawing(cell))).into(),

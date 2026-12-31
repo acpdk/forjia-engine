@@ -18,6 +18,7 @@ pub(crate) fn level(
         image: "rock.png".to_string(),
         relief: None,
         smooth: false,
+        volume: 0.0,
         lit: false,
         cell: [8, 8],
         animations: [("wall".to_string(), wall)].into(),

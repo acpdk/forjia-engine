@@ -792,7 +792,8 @@ shows its middle.
   layers, see [drawings in high resolution](#drawings-in-high-resolution).
 - `palette` limits the whole picture to those colours. Without it any colour is possible.
 - `relief` is a normal map: with it the sheet receives the light of the `sun` and the lamps. `"lit": true`
-  receives it without one, evenly.
+  receives it without one, evenly. `"volume": 1` makes the relief from the drawing: see
+  [volume from a flat drawing](#volume-from-a-flat-drawing).
 - Positions stay exact in the rules. With an orthographic camera, the camera, sprites and maps are only
   moved to a whole pixel when they are drawn, so nothing shakes.
 - Rules change what is seen with `body.sprite`: `sprite.play("walk", world.tick())` starts an animation
@@ -820,6 +821,25 @@ if let Some((column, row)) = world.tile_at("level", front) {
   What is seen, what collides and the light that it stops change together, and only for that entity.
 - Saved games keep the changed tiles. `run` shows them in `changed_tiles` of the entity, as
   `[row, column, tile]`.
+
+### Volume from a flat drawing
+
+`"volume": 1` in a sheet gives relief to its drawings with nothing to prepare, in pixel art and with `smooth`:
+
+```json
+"sheets": {"dragon": {"image": "art/dragon.png", "smooth": true, "volume": 1, "cell": [512, 512],
+                      "animations": {"stand": {"cells": [0]}}}}
+```
+
+- The drawing swells from its outline to its middle, dark lines and changes of colour are grooves, and what is
+  lighter than its surroundings stands out. From 0 to 4: 1 is the natural one, and 2 is twice as steep.
+- The sheet receives light as with `lit`: what looks to the front has the same light, what turns to the sun or to a
+  lamp has more, and what turns away has less. A lamp may have the same z.
+- Use it for characters, plants, rocks and objects. It looks wrong in a sky, a far landscape or a whole painting,
+  because it does not know what is in front of what: leave those `lit`. Shadows painted in the drawing stay.
+- A drawing cut at the edge of its cell goes on in the next tile, so it has no outline there.
+- It cannot be together with `relief`. It is made when the level loads: about 40 ms for a drawing of 680 x 472
+  pixels in one core of a server, and each drawing takes one core.
 
 ## Drawings in high resolution
 
@@ -868,7 +888,7 @@ resolution.
 ]
 ```
 
-- `"lit": true` makes a sheet receive the light of the sun and the lamps evenly. Use it, or a `relief`, for all
+- `"lit": true` makes a sheet receive the light of the sun and the lamps evenly. Use it, a `volume` or a `relief` for all
   that must be dark in the shadows. A sheet without them keeps its colours. In the dark a lit sheet is black, so give
   the `sun` some `ambient`.
 - Only x and y count: a background is in the shadow of a wall whatever the z of each. Leave `blocks_light`

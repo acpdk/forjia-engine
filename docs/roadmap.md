@@ -22,8 +22,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: the delay from input to picture, measured and reported.
 - What a person played, saved as an input log.
 - Done: 3D models with their textures, from GLB files.
-- Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief
-  and palettes.
+- Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief,
+  also worked out from the drawing, and palettes.
 - Done: tiles that rules change during the game and platforms crossed from below.
 - Done: shadows of sprites and tiles in a flat level, with sharp or soft edges.
 - Done: drawn characters that move and bend with bones.

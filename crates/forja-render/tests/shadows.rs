@@ -130,6 +130,7 @@ fn a_sprite_casts_the_shadow_of_its_drawing() {
         image: "a.png".to_string(),
         relief: None,
         smooth: false,
+        volume: 0.0,
         lit: false,
         cell: [2, 1],
         animations: [("still".to_string(), animation)].into(),
