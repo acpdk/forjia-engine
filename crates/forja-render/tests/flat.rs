@@ -189,3 +189,19 @@ fn a_lit_sheet_receives_light_and_another_keeps_its_colours() {
     frame.sun = Sun::default();
     assert_eq!(green(&draw(&frame), [-1.0, 0.0]), 255, "the sun of a scene without one");
 }
+
+#[test]
+fn no_line_of_light_goes_between_two_drawings_that_touch_in_the_eyes_of_the_lamp() {
+    // One near the lamp hides what is above its height, and one far from it what is below.
+    let near = sprite("full", [0.0, 1.0, 0.0], 2.0, true);
+    let far = sprite("full", [2.0, -1.0, 0.0], 2.0, true);
+    let mut frame = frame(vec![near, far]);
+    for softness in [0.1, 0.25, 0.5] {
+        frame.lamps[0].lamp.softness = softness;
+        let image = draw(&frame);
+        for step in -8_i16..=8 {
+            let at = [3.6, f32::from(step) / 16.0];
+            assert!(green(&image, at) <= 2, "{at:?}: {} with {softness}", green(&image, at));
+        }
+    }
+}
