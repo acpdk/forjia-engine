@@ -11,7 +11,7 @@ use crate::bends::Orders;
 use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::cloths::{self, Coated};
 use crate::coat_images::CoatImages;
-use crate::device::{Device, Known};
+use crate::device::Device;
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::{eye_of, to_bytes};
 use crate::items::{self, create_pipeline};
@@ -292,6 +292,8 @@ impl MaterialArt {
     fn check_in(&self, whole: &str) -> Result<(), MaterialMistake> {
         use wgpu::naga::front::wgsl;
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        use crate::device::Known;
 
         // With what the shaders of any game have at their end.
         let whole = &[whole, &Known::default().source()].concat();
