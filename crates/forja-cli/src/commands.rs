@@ -31,6 +31,7 @@ use {
     crate::judge::{JudgeOptions, judge},
     crate::listen::listen,
     crate::measure::{measure, measure_play},
+    crate::network::{NetworkOptions, network},
     crate::play::watch_devices,
     crate::pretend::measure_presses,
     crate::rehearse::{RehearseOptions, rehearse},
@@ -110,6 +111,9 @@ enum Command {
     /// `sun.shadow_ends` of the scene
     #[cfg(not(target_arch = "wasm32"))]
     Rehearse(RehearseOptions),
+    /// Play a log for several players over an invented bad network, and tell how each one saw the game
+    #[cfg(not(target_arch = "wasm32"))]
+    Network(NetworkOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
@@ -220,6 +224,8 @@ impl Cli {
             Command::Judge(options) => judge(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Rehearse(options) => rehearse(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Network(options) => network(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
@@ -488,7 +494,12 @@ pub(crate) mod tests {
 
     /// Runs a command of `game` with `scene.json`, `inputs.json` and `files` in a folder.
     #[allow(clippy::disallowed_methods)]
-    fn answer<G: Game>(game: &G, scene: &str, files: &[(&str, &[u8])], tail: &[&str]) -> Answer {
+    pub(crate) fn answer<G: Game>(
+        game: &G,
+        scene: &str,
+        files: &[(&str, &[u8])],
+        tail: &[&str],
+    ) -> Answer {
         // Tests run at the same time, each in its thread.
         let test = std::thread::current().name().unwrap().replace("::", "-");
         let folder = format!("forja-cli-{}-{test}", std::process::id());
@@ -514,8 +525,8 @@ pub(crate) mod tests {
         Answer { json, picture }
     }
 
-    struct Answer {
-        json: Value,
+    pub(crate) struct Answer {
+        pub(crate) json: Value,
         picture: Vec<u8>,
     }
 

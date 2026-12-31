@@ -18,6 +18,7 @@ forja-audio = { path = "crates/forja-audio" }
 forja-work = { path = "crates/forja-work" }
 forja-pieces = { path = "crates/forja-pieces" }
 forja-physics = { path = "crates/forja-physics" }
+forja-net = { path = "crates/forja-net" }
 forja-puppets = { path = "crates/forja-puppets" }
 forja-platform = { path = "crates/forja-platform" }
 forja-render = { path = "crates/forja-render" }

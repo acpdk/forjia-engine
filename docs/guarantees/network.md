@@ -2,7 +2,9 @@
 
 | Guarantee | Tests |
 |---|---|
-| A player of whom nothing is heard leaves an empty place, does not stop the game and comes back to the same one | `a_player_who_goes_silent_leaves_and_comes_back_without_starting_again` |
+| Everybody plays the same game to the last bit, whatever the network does, and over a good one it is the game of a single computer | `over_a_good_network_the_game_is_the_one_of_a_single_computer`, `over_a_bad_network_everybody_ends_in_the_same_game_and_it_costs_little` |
+| A bad connection is only felt by who has it, and they come back after a cut | `one_player_with_a_terrible_connection_does_not_slow_down_the_others`, `a_player_who_goes_silent_leaves_and_comes_back_without_starting_again` |
+| `network` tells how each player saw the game and what it cost, and refuses players that the game cannot have | `network_tells_how_each_player_saw_the_game` |
 | A press that arrives late counts, and once | `a_press_that_arrives_late_counts_once` |
 | Nobody changes what they did, plays in the future or does what no player can | `nobody_changes_what_they_did_nor_plays_in_the_future`, `what_no_player_can_do_is_found` |
 | No packet, damaged or invented, stops a server or a client | `no_packet_stops_the_server_or_a_client`, `a_damaged_packet_is_refused` |
