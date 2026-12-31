@@ -18,6 +18,7 @@ pub struct Sun {
     /// is `[1, 0.89, 0.75]` when high, `[1, 0.73, 0.5]` low in the sky and `[1, 0.58, 0.26]` at its
     /// end, times how strong it is: 5 to 10 times the light of the sky. The sky is
     /// `[0.41, 0.54, 1]` when clear and `[0.77, 0.8, 1]` with clouds.
+    /// The light of a full moon with its sky is almost white, `[0.94, 0.91, 1]`, and only weaker.
     #[schemars(inner(range(min = 0, max = MAX_LIGHT)))]
     pub color: [f32; 3],
     /// Light on every surface, also in the shadow.
