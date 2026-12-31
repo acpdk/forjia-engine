@@ -98,13 +98,18 @@ impl Stand {
     }
 }
 
+/// Every material of the game that `frame` names.
+pub(crate) fn coats_of(frame: &Frame) -> impl Iterator<Item = &Coat> {
+    let models = frame.models.iter().chain(frame.groups.iter().map(|it| &it.model));
+    let of_models = models.filter_map(|it| it.coat.as_ref());
+    let of_cloths = frame.cloths.iter().filter_map(|it| it.coat.as_ref());
+    frame.coats.iter().map(|it| &it.coat).chain(of_models).chain(of_cloths)
+}
+
 impl<'a> Skins<'a> {
     /// Those that `frame` has, but for those that cannot be followed.
     pub(crate) fn of(frame: &Frame, art: &'a Art) -> Self {
-        let coats = frame.coats.iter().map(|it| &it.coat);
-        let models = frame.models.iter().chain(frame.groups.iter().map(|it| &it.model));
-        let coats = coats.chain(models.filter_map(|it| it.coat.as_ref()));
-        let names: BTreeSet<&String> = coats.map(|it| &it.name).collect();
+        let names: BTreeSet<&String> = coats_of(frame).map(|it| &it.name).collect();
         let skins = names.into_iter().filter_map(|name| {
             let skin = Skin::new(art.materials.get(name)?).ok()?;
             if skin.corner.is_some() && triangles_with(name, frame, art) > MOST_BENT {

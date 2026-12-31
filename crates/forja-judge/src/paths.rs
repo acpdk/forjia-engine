@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use forja_assets::{Model, in_parallel};
-use forja_render::{Art, Frame, PlacedCoat, PlacedGroup, PlacedLamp, PlacedModel};
+use forja_render::{Art, Frame, PlacedCloth, PlacedCoat, PlacedGroup, PlacedLamp, PlacedModel};
 use forja_schema::{Camera, FAR_METRES, Heights, Look, NEAR_METRES, Projection};
 use glam::{Mat3, Quat, Vec3};
 
 use crate::air::{Air, TO_EACH_SIDE, from_before, turned};
 use crate::chance::Chance;
-use crate::geometry::Geometry;
-use crate::skins::{Skins, Spot};
+use crate::geometry::{Geometry, Kind};
+use crate::skins::{Skins, Spot, coats_of};
 use crate::surface::{Looks, Surface, environment, of_material, plain};
 use crate::tree::Touch;
 
@@ -155,10 +155,7 @@ impl<'a> Judge<'a> {
     /// `art` has its materials.
     pub fn leaves_out(frame: &Frame, art: &Art) -> Vec<String> {
         let skins = Skins::of(frame, art);
-        let coats = frame.coats.iter().map(|it| &it.coat);
-        let models = frame.models.iter().chain(frame.groups.iter().map(|it| &it.model));
-        let coats = coats.chain(models.filter_map(|it| it.coat.as_ref()));
-        let refused: BTreeSet<_> = coats
+        let refused: BTreeSet<_> = coats_of(frame)
             .filter(|it| !skins.has(it))
             .map(|it| format!("the material {}", it.name))
             .collect();
@@ -170,8 +167,6 @@ impl<'a> Judge<'a> {
             ("sprites", !frame.sprites.is_empty()),
             ("puppets", !frame.puppets.is_empty()),
             ("maps", !frame.maps.is_empty()),
-            ("pieces", !frame.pieces.is_empty()),
-            ("cloth", !frame.cloths.is_empty()),
             ("hair", !frame.hairs.is_empty()),
             ("labels", !frame.labels.is_empty()),
             ("texts", !frame.texts.is_empty()),
@@ -187,6 +182,10 @@ impl<'a> Judge<'a> {
         let (coats, plain): (Vec<PlacedCoat>, Vec<_>) =
             frame.coats.iter().cloned().partition(|it| skins.has(&it.coat));
         let uncoated = |it: &PlacedModel| PlacedModel {
+            coat: it.coat.clone().filter(|it| skins.has(it)),
+            ..it.clone()
+        };
+        let plain_cloth = |it: &PlacedCloth| PlacedCloth {
             coat: it.coat.clone().filter(|it| skins.has(it)),
             ..it.clone()
         };
@@ -207,8 +206,7 @@ impl<'a> Judge<'a> {
             sprites: Vec::new(),
             puppets: Vec::new(),
             maps: Vec::new(),
-            pieces: Vec::new(),
-            cloths: Vec::new(),
+            cloths: frame.cloths.iter().map(plain_cloth).collect(),
             hairs: Vec::new(),
             labels: Vec::new(),
             texts: Vec::new(),
@@ -549,7 +547,8 @@ impl<'a> Judge<'a> {
     ) -> Option<Hit> {
         let accepts = |touch: &Touch| {
             let material = self.geometry.material(touch, self.models);
-            if is_seen && !material.is_some_and(|it| it.1.double_sided) {
+            let is_cloth = self.geometry.thing(touch).kind == Kind::Cloth;
+            if is_seen && !is_cloth && !material.is_some_and(|it| it.1.double_sided) {
                 let [a, b, c] = self.geometry.corners(touch).map(|it| it.place);
                 if (b - a).cross(c - a).dot(toward) >= 0.0 {
                     return false;
@@ -619,7 +618,7 @@ impl<'a> Judge<'a> {
         let (flat, smooth) = (flat * side, normal * side);
         let material = self.geometry.material(touch, self.models);
         let thing = self.geometry.thing(touch);
-        if material.is_none() && thing.worn.is_none() {
+        if matches!(thing.kind, Kind::Shape) && thing.worn.is_none() {
             return Seen { flat, surface: plain(color.truncate(), smooth), smooth, spot: None };
         }
         let uv = a.uv * first + b.uv * second + c.uv * third;
@@ -632,6 +631,7 @@ impl<'a> Judge<'a> {
         ];
         let looks = match material {
             Some(it) => of_material(it, (uv, color, thing.tint), (normal, slopes, is_front)),
+            None if thing.kind == Kind::Cloth => Looks::cloth(color.truncate(), smooth),
             None => Looks::plain(color.truncate(), smooth),
         };
         let Some(worn) = &thing.worn else {

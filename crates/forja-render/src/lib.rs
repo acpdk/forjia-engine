@@ -106,6 +106,8 @@ mod world;
 pub use wgpu::naga;
 
 pub use art::{Art, Shapes, SheetArt};
+pub use broken::triangles_of_piece;
+pub use cloths::{ClothCorner, triangles_of_cloth};
 pub use coats::{ImageArt, MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use eye::used_to_light_of;

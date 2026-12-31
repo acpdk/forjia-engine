@@ -78,6 +78,11 @@ impl Looks {
         }
     }
 
+    /// A cloth, as `sheet.wgsl` has it.
+    pub(crate) fn cloth(color: Vec3, normal: Vec3) -> Self {
+        Self { roughness: 0.85, shine: 0.02, ..Self::plain(color, normal) }
+    }
+
     /// In the order of the shader, where what is true is another whole number than 0.
     pub(crate) fn numbers(&self) -> [f32; Self::NUMBERS] {
         let ([r, g, b], [x, y, z]) = (self.color.to_array(), self.normal.to_array());

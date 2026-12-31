@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
 use forja_assets::{Layer, Material, Model, Rig};
-use forja_render::{Frame, Item, PlacedModel};
+use forja_render::{
+    ClothCorner, Frame, Item, OnBone, PlacedModel, triangles_of_cloth, triangles_of_piece,
+};
 use forja_schema::Shape;
 use glam::{BVec3, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
@@ -58,12 +60,23 @@ pub(crate) struct Corner {
 pub(crate) struct Thing {
     /// The one of its item.
     pub(crate) id: u64,
-    /// The name of its model and which of its meshes, or nothing for a shape.
-    pub(crate) mesh: Option<(String, usize)>,
+    pub(crate) kind: Kind,
     pub(crate) tint: Vec3,
     /// The material of the game that it has, if it can be followed.
     pub(crate) worn: Option<Worn>,
     stand: Stand,
+}
+
+/// What says how a thing looks before a material of the game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Shape,
+    /// The name of a model, and which of its meshes.
+    Model(String, usize),
+    /// Both its sides are seen.
+    Cloth,
+    /// A part of something that broke.
+    Piece,
 }
 
 impl Mesh {
@@ -97,10 +110,47 @@ impl Geometry {
             corners.extend(triangles);
             things.push(Thing {
                 id: item.id,
-                mesh: None,
+                kind: Kind::Shape,
                 tint: Vec3::ONE,
                 worn,
                 stand: Stand::of(item),
+            });
+        }
+        for cloth in &frame.cloths {
+            let carry = carried(frame, models, cloth.on.as_ref());
+            // What the sheet measures, with its folds.
+            let [width, height, depth] = cloth.item.size;
+            let item = Item { size: [width * cloth.cloth.fullness, height, depth], ..cloth.item };
+            let whole = Vec2::new(item.size[0], item.size[1]).max(Vec2::splat(0.001));
+            let color = Vec3::from(item.color).extend(1.0);
+            let corner = |it: ClothCorner| {
+                let uv = Vec2::from(it.along) / whole;
+                Corner { place: it.place, normal: it.normal, uv, color }
+            };
+            let triangles = triangles_of_cloth(cloth, &carry).into_iter();
+            corners.extend(triangles.map(|it| it.map(corner)).filter(has_area));
+            owners.resize(corners.len(), things.len() as u32);
+            let worn = cloth.coat.as_ref().and_then(|it| skins.worn(it));
+            things.push(Thing {
+                id: item.id,
+                kind: Kind::Cloth,
+                tint: Vec3::ONE,
+                worn,
+                stand: Stand::of(&item),
+            });
+        }
+        for piece in &frame.pieces {
+            let color = Vec3::from(piece.item.color).extend(1.0);
+            let corner = |(place, normal)| Corner { place, normal, uv: Vec2::ZERO, color };
+            let triangles = triangles_of_piece(piece).into_iter();
+            corners.extend(triangles.map(|it| it.map(corner)).filter(has_area));
+            owners.resize(corners.len(), things.len() as u32);
+            things.push(Thing {
+                id: piece.item.id,
+                kind: Kind::Piece,
+                tint: Vec3::ONE,
+                worn: None,
+                stand: Stand::of(&piece.item),
             });
         }
         let mut found = Vec::new();
@@ -238,7 +288,7 @@ impl Geometry {
         touch: &Touch,
         models: &'a BTreeMap<String, Model>,
     ) -> Option<(&'a Model, &'a Material)> {
-        let (name, mesh) = self.thing(touch).mesh.as_ref()?;
+        let Kind::Model(name, mesh) = &self.thing(touch).kind else { return None };
         let model = models.get(name)?;
         Some((model, &model.meshes[*mesh].material))
     }
@@ -260,10 +310,9 @@ fn add_model(
     for (index, triangles) in meshes.into_iter().enumerate() {
         owners.resize(owners.len() + triangles.len(), things.len() as u32);
         corners.extend(triangles);
-        let mesh = Some((placed.model.clone(), index));
         things.push(Thing {
             id: placed.item.id,
-            mesh,
+            kind: Kind::Model(placed.model.clone(), index),
             tint: placed.item.color.into(),
             worn: placed.coat.as_ref().and_then(|it| skins.worn(it)),
             stand: Stand::of(&placed.item),
@@ -356,14 +405,22 @@ pub(crate) fn has_area([a, b, c]: &[Corner; 3]) -> bool {
     (b.place - a.place).cross(c.place - a.place).length_squared() > 0.0
 }
 
-/// The triangles of each mesh, moved to `whole` and then by its material.
-fn triangles_of_model(
-    (model, placed): (&Model, &PlacedModel),
-    frame: &Frame,
-    (whole, bent): (Mat4, Option<&Bent<'_>>),
-) -> Vec<Vec<[Corner; 3]>> {
+/// What a bone does to what it carries, from where that is with the model at rest.
+fn carried(frame: &Frame, models: &BTreeMap<String, Model>, on: Option<&OnBone>) -> Mat4 {
+    let step = || {
+        let on = on?;
+        let placed = frame.models.iter().find(|it| it.item.id == on.model)?;
+        let model = models.get(&placed.model)?;
+        let step = model.rig.as_ref()?.carry(&on.bone, &layers_of(placed, frame))?;
+        let place = place_of(model, placed);
+        Some(place * step * place.inverse())
+    };
+    step().unwrap_or(Mat4::IDENTITY)
+}
+
+fn layers_of<'a>(placed: &'a PlacedModel, frame: &Frame) -> Vec<Layer<'a>> {
     let moments = placed.animation.as_ref().map(|it| it.moments(frame.tick)).unwrap_or_default();
-    let layers: Vec<_> = moments
+    moments
         .iter()
         .map(|moment| Layer {
             animation: moment.name,
@@ -371,7 +428,16 @@ fn triangles_of_model(
             repeats: !moment.once,
             weight: moment.weight,
         })
-        .collect();
+        .collect()
+}
+
+/// The triangles of each mesh, moved to `whole` and then by its material.
+fn triangles_of_model(
+    (model, placed): (&Model, &PlacedModel),
+    frame: &Frame,
+    (whole, bent): (Mat4, Option<&Bent<'_>>),
+) -> Vec<Vec<[Corner; 3]>> {
+    let layers = layers_of(placed, frame);
     let pose = model.rig.as_ref().map(|rig| rig.pose(&layers));
     let weights = model.rig.as_ref().map(|rig| rig.weights(&layers, &placed.expression));
     let tint = Vec3::from(placed.item.color).extend(1.0);

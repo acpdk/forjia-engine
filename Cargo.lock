@@ -661,6 +661,7 @@ name = "forja-judge"
 version = "0.1.0"
 dependencies = [
  "forja-assets",
+ "forja-pieces",
  "forja-render",
  "forja-schema",
  "glam 0.34.3",

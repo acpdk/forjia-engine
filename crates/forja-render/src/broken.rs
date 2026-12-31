@@ -93,12 +93,7 @@ fn groups(pieces: &[PlacedPiece]) -> BTreeMap<(u64, u32), Group<'_>> {
 impl Group<'_> {
     fn pose(&self, middles: &[Vec3]) -> Vec<Mat4> {
         let place = |(number, middle): (u32, &Vec3)| {
-            let Some(PlacedPiece { piece, item }) = self.pieces.get(&number) else {
-                return Mat4::ZERO;
-            };
-            let (scale, turn) = (piece.scale(item.size[2]), Quat::from_array(item.rotation));
-            let place = Mat4::from_scale_rotation_translation(scale, turn, item.position.into());
-            place.mul_mat4(&Mat4::from_translation(-*middle))
+            self.pieces.get(&number).map_or(Mat4::ZERO, |it| place_of(it, *middle))
         };
         (0..).zip(middles).map(place).collect()
     }
@@ -112,6 +107,30 @@ impl Group<'_> {
         }
         Ball { middle: low.midpoint(high), radius: low.distance(high) / 2.0 }
     }
+}
+
+/// What takes a piece from where it was, with its middle there, to where it is.
+fn place_of(PlacedPiece { piece, item }: &PlacedPiece, middle: Vec3) -> Mat4 {
+    let (scale, turn) = (piece.scale(item.size[2]), Quat::from_array(item.rotation));
+    let place = Mat4::from_scale_rotation_translation(scale, turn, item.position.into());
+    place.mul_mat4(&Mat4::from_translation(-middle))
+}
+
+/// The triangles of a piece where it is: the place of each corner and where its surface looks.
+pub fn triangles_of_piece(placed: &PlacedPiece) -> Vec<[(Vec3, Vec3); 3]> {
+    let cut = placed.piece.cut;
+    let cells = cut.shared_cells();
+    let number = usize::try_from(placed.piece.number).unwrap_or(usize::MAX);
+    let Some(cell) = cells.get(number).and_then(Option::as_ref) else { return Vec::new() };
+    let place = place_of(placed, cell.middle().unwrap_or_default());
+    let of_face = |face: &forja_pieces::Face| {
+        let corner = |it: Vec3| {
+            let normal = place.transform_vector3(cut.normal_at(it, face));
+            (place.transform_point3(it), normal.normalize_or_zero())
+        };
+        face.triangles().map(|it| it.map(corner)).collect::<Vec<_>>()
+    };
+    cell.faces.iter().flat_map(of_face).collect()
 }
 
 fn key_of(cut: &Cut) -> u64 {

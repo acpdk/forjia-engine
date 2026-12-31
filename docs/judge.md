@@ -49,18 +49,21 @@ it lights, and sends it on to other sides, as many times as it does, so it has r
 arrives at each place of the scene: fog takes nothing from them, and covers the sky only for the camera and
 only with `lit`.
 
-A material of the game is followed on shapes and models. The judge reads its WGSL and runs it on the
+A material of the game is followed on shapes, models and cloth. The judge reads its WGSL and runs it on the
 processor: `surface`, `light`, `corner`, its numbers and its images, with the exact pixels of the largest copy
 of each image. `dpdx`, `dpdy` and `fwidth` compare it with two places beside, much closer than the pixels of a
 screen, so an edge that `fwidth` makes smooth is sharp. A scene with many of them takes about twice the time.
+
+Cloth has the folds that the engine draws between its points, on the bone that carries it, and what broke has
+its pieces.
 
 A leaf whose normals look away from its triangles takes light on the side where they look, as in the engine.
 Its shine is not seen from behind.
 
 What it does not know is debt E200:
 
-- Not seen, and left out of both pictures: water, particles, smoke, sprites, puppets, maps, pieces, cloth,
-  hair, labels and texts. The answer lists them in `left_out`.
+- Not seen, and left out of both pictures: water, particles, smoke, sprites, puppets, maps, hair, labels
+  and texts. The answer lists them in `left_out`.
 - A material of the game with `sees_behind` or `fills`, or that reads its grid, `light_from` or `view`, is not
   followed. Nor is one with `corners` on models in many places with more than 5 million triangles in all.
   What has it is there without it, as a plain shape or as the file of its model says, in both pictures.
@@ -79,4 +82,5 @@ calls `Judge::of_art`.
 
 `tests/known.rs` checks it with scenes that have an exact answer, and `tests/engine.rs` with the light of
 the engine that does not bounce. `tests/materials.rs` runs materials of a game in both and compares them.
-`tests/ground.rs` checks that ground and models in many places have the light of their triangles one by one.
+`tests/soft.rs` does so with cloth and what broke. `tests/ground.rs` checks that ground and models in many
+places have the light of their triangles one by one.

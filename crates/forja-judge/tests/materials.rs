@@ -2,12 +2,14 @@
 //! programs that share no code agree. Needs a graphics driver, such as Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+mod agree;
 #[path = "../../forja-render/tests/ball/mod.rs"]
 mod ball;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use agree::agree_on;
 use ball::ball;
 
 use forja_assets::Texture;
@@ -17,8 +19,6 @@ use forja_render::{
 };
 use forja_schema::{Camera, Coat, MaterialCorners, MaterialNumber, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
-
-const SIZE: (u32, u32) = (96, 54);
 
 fn material(source: &str) -> MaterialArt {
     MaterialArt {
@@ -88,39 +88,6 @@ fn agree(name: &str, material: MaterialArt, frames: &[Frame]) {
     let mut renderer = Renderer::new().unwrap();
     renderer.load(&art).unwrap();
     frames.iter().for_each(|frame| agree_on(name, &renderer, frame, &art));
-}
-
-fn agree_on(name: &str, renderer: &Renderer, frame: &Frame, art: &Art) {
-    let left_out = Judge::leaves_out(frame, art);
-    assert!(left_out.is_empty(), "{name}: {left_out:?}");
-    let light = renderer.light(frame, SIZE.0, SIZE.1).unwrap();
-    let right = Judge::of_art(frame, art).picture(SIZE.0, SIZE.1, 16).direct;
-    let (across, down) = (SIZE.0 as usize, SIZE.1 as usize);
-    let is_seen = |at: usize| light[at].iter().any(|it| *it > 0.0);
-    // Its four neighbours are seen too.
-    let is_inside = |at: &usize| {
-        let (x, y) = (at % across, at / across);
-        x > 0
-            && y > 0
-            && x + 1 < across
-            && y + 1 < down
-            && [*at, at - 1, at + 1, at - across, at + across].into_iter().all(is_seen)
-    };
-    let pairs: Vec<(Vec3, Vec3)> =
-        (0..light.len()).filter(is_inside).map(|at| (light[at].into(), right[at])).collect();
-    assert!(pairs.len() > 100, "{name}: only {} pixels are seen", pairs.len());
-    let apart = |(light, right): &(Vec3, Vec3)| {
-        (light - right).abs().max_element() / right.max_element().max(0.1)
-    };
-    let wrong: Vec<_> = pairs.iter().filter(|it| apart(it) > 0.04).collect();
-    // What has a border is smooth only in the judge.
-    let seen = pairs.len();
-    assert!(
-        wrong.len() * 10 < seen,
-        "{name}: {} of {seen}, {:?}",
-        wrong.len(),
-        wrong[wrong.len() / 2]
-    );
 }
 
 #[test]
