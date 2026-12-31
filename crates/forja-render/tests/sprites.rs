@@ -4,7 +4,8 @@
 use forja_assets::Texture;
 use forja_render::{Art, Frame, Image, Item, PlacedMap, PlacedSprite, Renderer, SheetArt};
 use forja_schema::{
-    Animation, Camera, Paint, Pixels, Projection, Shape, Sheet, Sprite, TileChanges, TileMap,
+    Animation, Camera, Dig, Paint, Pixels, Projection, Rim, Shape, Sheet, Sprite, TileChanges,
+    TileMap,
 };
 use glam::{Quat, Vec3};
 
@@ -47,6 +48,7 @@ fn art(palette: &[&str]) -> Art {
     let palette = palette.iter().map(ToString::to_string).collect();
     let map = TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "a".to_string(),
         legend: [("#".to_string(), "still".to_string()), ("b".to_string(), "blink".to_string())]
             .into(),
@@ -400,6 +402,7 @@ fn a_changed_tile_is_drawn_as_if_the_map_had_always_been_so() {
             .into(),
         rows: rows.iter().map(|it| it.to_string()).collect(),
         platforms: String::new(),
+        rim: None,
     };
     let first = map(&["####", "####", "..#.", "####"]);
     let steps: [(Changed, TileMap); 4] = [
@@ -452,5 +455,148 @@ fn a_changed_tile_is_drawn_as_if_the_map_had_always_been_so() {
             before = changes.clone();
         }
         assert_eq!(changes, none);
+    }
+}
+
+/// A map of so many white tiles of 16 x 16 pixels on each side, called `m`.
+fn white(tiles: usize, smooth: bool, rim: Option<Rim>) -> (Art, TileMap) {
+    let still = Animation { cells: vec![0], ticks: 10, once: false };
+    let sheet = SheetArt {
+        sheet: Sheet {
+            smooth,
+            cell: [16, 16],
+            animations: [("still".to_string(), still)].into(),
+            ..sheet(None).sheet
+        },
+        image: Texture { width: 16, height: 16, rgba: vec![255; 1024] },
+        relief: None,
+    };
+    let map = TileMap {
+        sheet: "a".to_string(),
+        legend: [("#".to_string(), "still".to_string())].into(),
+        rows: vec!["#".repeat(tiles); tiles],
+        platforms: String::new(),
+        rim,
+    };
+    let art = Art {
+        sheets: [("a".to_string(), sheet)].into(),
+        maps: [("m".to_string(), map.clone())].into(),
+        ..Art::default()
+    };
+    (art, map)
+}
+
+/// A map that fills the picture.
+fn filled(changes: &TileChanges) -> Frame {
+    let mut frame = frame(0.0, 0.0);
+    frame.maps = vec![PlacedMap {
+        map: "m".to_string(),
+        changes: changes.clone(),
+        blocks_light: false,
+        item: item([0.0; 3], 4.0),
+        paint: Paint::default(),
+    }];
+    frame
+}
+
+#[test]
+fn what_was_dug_is_drawn_where_its_edge_is() {
+    for smooth in [false, true] {
+        let (art, map) = white(4, smooth, None);
+        let mut renderer = Renderer::new().unwrap();
+        renderer.load(&art).unwrap();
+        let mut changes = TileChanges::default();
+        let holes = [
+            Dig::Ball { middle: [1.9, 2.1], radius: 1.2 },
+            Dig::Shape(vec![[2.2, 0.2], [3.8, 0.9], [3.1, 1.7]]),
+            Dig::Line { from: [0.0, 3.4], to: [4.0, 3.7], radius: 0.15 },
+        ];
+        for hole in holes {
+            changes.dig(("m", &map), [1.0, 1.0], &hole);
+            let image = renderer.render(&filled(&changes), 256, 256).unwrap();
+            let mut different = 0;
+            for (y, x) in (0..256).flat_map(|y| (0..256).map(move |x| (y, x))) {
+                let place = |at: u32| (at as f32 + 0.5) / 64.0;
+                let is_solid = changes.is_solid("m", &map, place(x), place(y));
+                let color = pixel(&image, x, y);
+                assert!(smooth || [WHITE, BLUE].contains(&color), "pixel art has no half colours");
+                different += usize::from((color[0] >= 128) != is_solid);
+            }
+            // The edge goes between the points: up to half of one, which are 4 pixels wide.
+            let most = if smooth { 1500 } else { 0 };
+            assert!(different <= most, "{hole:?}: {different} pixels with smooth {smooth}");
+            let again = draw(&art, &filled(&changes), 256, 256);
+            assert!(again.rgba == image.rgba, "a change is as if it had always been so");
+        }
+    }
+}
+
+#[test]
+fn the_edge_of_what_was_dug_has_its_own_colour() {
+    let rim = Rim { color: [0.0, 1.0, 0.0], width: 0.125 };
+    let (art, map) = white(4, false, Some(rim));
+    let mut changes = TileChanges::default();
+    let hole = Dig::Line { from: [0.0, 2.0], to: [4.0, 2.0], radius: 0.5 };
+    changes.dig(("m", &map), [1.0, 1.0], &hole);
+    let image = draw(&art, &filled(&changes), 256, 256);
+    // The hole starts 96 pixels from the top, and each pixel of the drawing takes 4.
+    let column: Vec<_> = (74..102).step_by(4).map(|y| pixel(&image, 30, y)).collect();
+    let green = [0, 255, 0];
+    assert_eq!(column, [WHITE, WHITE, WHITE, WHITE, green, green, BLUE]);
+}
+
+#[test]
+fn many_dug_tiles_are_drawn_and_too_many_stay_whole() {
+    // The places for 12,769 of them are one square of 113 x 113.
+    for (tiles, whole) in [(40, 0), (120, 120 * 120 - 113 * 113)] {
+        let (art, map) = white(tiles, true, None);
+        let mut changes = TileChanges::default();
+        for (row, column) in (0..tiles).flat_map(|row| (0..tiles).map(move |it| (row, it))) {
+            let middle = [column as f32 + 0.5, row as f32 + 0.5];
+            changes.dig(("m", &map), [1.0, 1.0], &Dig::Ball { middle, radius: 0.35 });
+        }
+        assert_eq!(changes.dug("m").count(), tiles * tiles);
+        let side = tiles as u32 * 8;
+        let image = draw(&art, &filled(&changes), side, side);
+        let middles =
+            (0..side / 8).flat_map(|y| (0..side / 8).map(move |x| (x * 8 + 4, y * 8 + 4)));
+        let solid = middles.filter(|(x, y)| pixel(&image, *x, *y) == WHITE).count();
+        assert_eq!(solid, whole, "{tiles}");
+    }
+}
+
+#[test]
+fn a_piece_that_was_cut_off_is_drawn_as_when_it_was_in_the_map() {
+    let rim = Rim { color: [0.2, 0.4, 0.2], width: 0.1 };
+    for smooth in [false, true] {
+        let (art, map) = white(4, smooth, Some(rim.clone()));
+        let mut changes = TileChanges::default();
+        let corners = vec![[1.3, 0.2], [2.8, 0.9], [2.4, 2.9], [0.3, 2.2]];
+        let hole = Dig::Shape(corners.clone());
+        let around = corners.iter().zip(corners.iter().cycle().skip(1));
+        for (from, to) in around {
+            changes.dig(("m", &map), [1.0; 2], &Dig::Line { from: *from, to: *to, radius: 0.1 });
+        }
+        let mut renderer = Renderer::new().unwrap();
+        renderer.load(&art).unwrap();
+        let before = renderer.render(&filled(&changes), 256, 256).unwrap();
+        let pieces = changes.take_loose(("m", &map), [1.0; 2], &hole);
+        assert_eq!(pieces.len(), 1);
+        let mut frame = filled(&changes);
+        for piece in pieces {
+            let [left, top, columns, rows] = piece.window().unwrap().map(f32::from);
+            assert!(columns < 4.0 && rows < 4.0);
+            let mut placed = frame.maps[0].clone();
+            placed.changes = piece;
+            placed.item.position = [left + columns / 2.0 - 2.0, 2.0 - top - rows / 2.0, 0.0];
+            placed.item.size = [columns, rows, 4.0];
+            frame.maps.push(placed);
+        }
+        let alone = renderer.render(&filled(&changes), 256, 256).unwrap();
+        assert_eq!(pixel(&alone, 110, 100), BLUE, "it is not there any more");
+        let after = renderer.render(&frame, 256, 256).unwrap();
+        let bytes = after.rgba.iter().zip(&before.rgba);
+        let different = bytes.filter(|(one, two)| one.abs_diff(**two) > 2).count();
+        assert!(different < 40, "{different} with smooth {smooth}");
     }
 }

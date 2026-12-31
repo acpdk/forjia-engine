@@ -906,6 +906,36 @@ if let Some((column, row)) = world.tile_at("level", front) {
 - A drawing cut at the edge of its cell goes on in the next tile, so it has no outline there.
 - It cannot be together with `relief`. It is made when the level loads: about 40 ms for a drawing of 680 x 472
   pixels in one core of a server, and each drawing takes one core.
+### Ground that breaks at any point
+
+```rust
+use forja_schema::Dig;
+
+// The hero gets what the explosion took: the square metres of each tile of the `legend`.
+let taken = world.dig("level", &Dig::Ball { middle: [3.0, -1.5], radius: 1.2 });
+let stone = taken.get(&'#').copied().unwrap_or_default();
+// A bridge, only where there was nothing.
+world.fill("level", &Dig::Line { from: [4.0, 0.0], to: [9.0, 0.5], radius: 0.2 }, '#');
+```
+
+- `world.drop_loose("level", &hole)`, right after `dig` with the same hole, makes an entity of each piece that it
+  left in the air, and returns their names. A piece falls, turns, collides and stops the light as it was, has the
+  tag `loose`, and may be dug and dropped again. Other ground holds a piece, and so do the left, the right and
+  the bottom of the map. One of more than 256 tiles stays, and what is as small as dust disappears.
+- `Dig::Ball` is an explosion, `Dig::Line` a tunnel or the cut of a beam, and `Dig::Shape` the inside of any
+  closed line. All are in metres of a level seen from the front, also when the map moves or turns.
+- Each tile that is only partly there keeps how deep 16 x 16 points of it are. `World::is_solid_at` says whether
+  a point is ground, and `World::tile` still says which one. `fill` never changes the character of a tile
+  that has some ground.
+- A thin platform goes whole, when the hole reaches the middle of its top.
+- Saved games keep it. `run` shows how much of each tile is left in `dug` of `changed_tiles`, as
+  `[row, column, share]`.
+- What collides, what is seen and the light that it stops follow the edge of the hole in the same tick. In pixel
+  art each pixel is there or not; a drawing with `"smooth": true` has a smooth edge. The light finds a round edge.
+- `"rim": {"color": [0.4, 0.3, 0.25], "width": 0.12}` in the map multiplies the colours along the edge of what
+  was dug, such as burnt earth. The width is a share of a tile, up to 0.25.
+- Up to 12,769 tiles of an entity may be partly there; the ones after them are drawn whole
+  ([debt E370](docs/debt/E370.md)).
 
 ## Drawings in high resolution
 
