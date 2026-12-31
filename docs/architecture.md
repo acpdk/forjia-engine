@@ -20,7 +20,8 @@ play: devices ──► forja-platform + bindings.json ──► the same step �
 
 Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,
 `schema ← puppets ← core`, `puppets ← render`, `schema ← platform`,
-`schema ← audio`, `files ← assets ← render`, `files ← audio`, and `cli` joins them. The rules of a
+`schema ← audio ← station`, `files ← assets ← render ← judge`, `files ← audio`, and `cli` joins them all but
+`station`, which is a program of its own. `work` depends on nothing, and `assets` and `pieces` use it. The rules of a
 game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked by the
 commands.
 
@@ -39,7 +40,7 @@ commands.
 | `play` shows 60 pictures per second, or more if the game or `--fps` asks for them, and none is torn, unless `--tear` asks for it | What stays equally long looks smoother than what is sometimes faster |
 | The player chooses among three quality modes and nothing else about quality; `play` does the rest while the game goes on | Nobody has to know what a computer can do, and an agent has no menu of settings to write |
 | A picture is chosen and drawn as late as is safe, by what the last 5 seconds left free, and never more than one ahead | Waiting for the screen would otherwise show input up to one refresh older |
-| A device that does not reach 60 pictures per second draws fewer pixels by itself, never less light or fewer things | The game looks the same everywhere, and a stutter is seen more than a softer edge |
+| A device that does not reach 60 pictures per second first shares out far shadows, reflections and bounced light between pictures, and then draws fewer pixels, never less light or fewer things | The game looks the same everywhere, and a stutter is seen more than a softer edge |
 | The ticks move by 0.5% at most to be ready just before each picture | Every picture then goes on by the same number of ticks, with input that is new. Nothing in the game changes: only when each tick is played |
 | A picture is finished in a texture of the engine and then copied to the window | Colours do not depend on the format the window offers |
 | Pictures show the last tick, without smoothing between two | Smoothing would show the past |

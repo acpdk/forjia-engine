@@ -29,6 +29,8 @@ mod letters;
 mod levels;
 #[cfg(not(target_arch = "wasm32"))]
 mod listen;
+#[cfg(test)]
+mod manual;
 #[cfg(not(target_arch = "wasm32"))]
 mod measure;
 mod menu;

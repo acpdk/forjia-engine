@@ -27,8 +27,9 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | pollster | Wait for wgpu without an async runtime |
 
 Written here: the FNV-1a hash (3 lines), because the standard library's hasher may change between
-Rust versions. It finds differences; it is not for security. Also the limiter of the mix (20 lines),
-because Kira only has a compressor, which lets peaks through. And the cuts of what breaks
+Rust versions. It finds differences; it is not for security. Also the limiter of the mix,
+because Kira only has a compressor, which lets peaks through, the reader of loops that change their height,
+the echo of rooms and the side of a sound in headphones, so that they have the same bits on every system. And the cuts of what breaks
 (`forja-pieces`), so that they have the same bits on every system.
 
 ## Licences of what a game ships
