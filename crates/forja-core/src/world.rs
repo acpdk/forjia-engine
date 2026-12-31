@@ -225,6 +225,43 @@ pub struct Event {
     pub position: Option<Vec3>,
 }
 
+impl<S: Clone + Serialize> World<S> {
+    /// The same world, with only the events of the last tick.
+    pub(crate) fn fork(&self) -> Self {
+        Self {
+            tick: self.tick,
+            bodies: self.bodies.clone(),
+            state: self.state.clone(),
+            camera: self.camera.clone(),
+            background: self.background,
+            sun: self.sun.clone(),
+            sky: self.sky.clone(),
+            fog: self.fog.clone(),
+            wind: self.wind.clone(),
+            look: self.look.clone(),
+            texts: self.texts.clone(),
+            random: self.random.clone(),
+            physics: self.physics.clone(),
+            trails: self.trails.clone(),
+            ripples: self.ripples.clone(),
+            looks: self.looks.clone(),
+            maps: self.maps.clone(),
+            lands: self.lands.clone(),
+            copies: self.copies.clone(),
+            puppets: self.puppets.clone(),
+            events_total: self.events_total,
+            events_hash: self.events_hash,
+            menus: self.menus.clone(),
+            menu: self.menu.clone(),
+            level: self.level.clone(),
+            entering: self.entering.clone(),
+            smokes: self.smokes.clone(),
+            soft: self.soft.clone(),
+            events: self.new_events().cloned().collect(),
+        }
+    }
+}
+
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
         let mut world = Self::without_physics(scene, state);

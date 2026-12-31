@@ -12,7 +12,7 @@ use crate::{Body, HashError, Levels, MAX_TICKS_PER_SECOND, MenuControls, World};
 pub trait Game {
     /// The game's own state, such as the score. Every field takes part in the replay check and in
     /// saved games, so `#[serde(skip)]` and `#[serde(untagged)]` lose what no check can see.
-    type State: Serialize + DeserializeOwned;
+    type State: Clone + Serialize + DeserializeOwned;
     /// What a player can do or not do, usually an `enum`; `()` for none.
     type Action: Copy + Ord + 'static;
     /// What a player does with a strength, such as steering; `()` for none.
@@ -21,6 +21,9 @@ pub trait Game {
     const ACTIONS: &'static [(&'static str, Self::Action)];
     /// Every axis with its name in input logs and bindings.
     const AXES: &'static [(&'static str, Self::Axis)] = &[];
+    /// Most players in one game, up to [`MAX_PLAYERS`]. The rules read what each one does with
+    /// [`Input::player`], and nothing else changes for them when the players are far from each other.
+    const PLAYERS: usize = 1;
     /// Ticks in one second of game time, from 1 to [`MAX_TICKS_PER_SECOND`]. An input waits for
     /// the next tick, so a faster game answers sooner and costs more.
     const TICKS_PER_SECOND: u32 = 120;
@@ -83,13 +86,20 @@ pub fn controls_of<G: Game>() -> Controls {
     Controls {
         actions: G::ACTIONS.iter().map(|(name, _)| *name).collect(),
         axes: G::AXES.iter().map(|(name, _)| *name).collect(),
+        players: G::PLAYERS,
     }
 }
 
-/// What the player does during one tick.
+/// Most players that a game can have.
+pub const MAX_PLAYERS: usize = 64;
+
+/// What the player does during one tick. In a game with several, what the first one does, and
+/// [`Input::player`] has all of them.
 pub struct Input<G: Game + ?Sized> {
     held: BTreeSet<G::Action>,
     axes: BTreeMap<G::Axis, f32>,
+    /// Nothing in a game with one player.
+    players: Vec<Option<Input<G>>>,
 }
 
 impl<G: Game + ?Sized> Input<G> {
@@ -103,9 +113,31 @@ impl<G: Game + ?Sized> Input<G> {
         self.axes.get(&axis).copied().unwrap_or(0.0)
     }
 
-    /// Which actions of the menus are held.
+    /// What each player does, by number from 0; nothing in the place of one who is not in the game
+    /// now. All numbers are lower than [`Game::PLAYERS`].
+    pub fn of_players(frames: &[Option<InputFrame>]) -> Self {
+        assert!(frames.len() <= G::PLAYERS, "{} players of {}", frames.len(), G::PLAYERS);
+        let read = |frame: &Option<InputFrame>| frame.as_ref().map(Self::from);
+        let first = frames.first().and_then(Option::as_ref).cloned().unwrap_or_default();
+        Self { players: frames.iter().map(read).collect(), ..Self::from(&first) }
+    }
+
+    /// What the player `number` does, from 0. Nothing when nobody has that place now: a player far
+    /// away may leave and come back at any tick.
+    pub fn player(&self, number: usize) -> Option<&Self> {
+        if self.players.is_empty() {
+            return (number == 0).then_some(self);
+        }
+        self.players.get(number)?.as_ref()
+    }
+
+    /// Which actions of the menus are held, by any of the players.
     fn menu_actions(&self) -> [bool; 4] {
-        G::MENU_CONTROLS.map_or([false; 4], |menu| menu.all().map(|it| self.is_held(it)))
+        G::MENU_CONTROLS.map_or([false; 4], |menu| {
+            menu.all().map(|it| {
+                self.is_held(it) || self.players.iter().flatten().any(|one| one.is_held(it))
+            })
+        })
     }
 
     /// The same without the actions of the menus that are marked.
@@ -116,7 +148,8 @@ impl<G: Game + ?Sized> Input<G> {
         {
             held.remove(&action);
         }
-        Self { held, axes: self.axes.clone() }
+        let players = self.players.iter().map(|one| Some(one.as_ref()?.without(marked)));
+        Self { held, axes: self.axes.clone(), players: players.collect() }
     }
 }
 
@@ -124,7 +157,11 @@ impl<G: Game + ?Sized> From<&InputFrame> for Input<G> {
     fn from(frame: &InputFrame) -> Self {
         let held = G::ACTIONS.iter().filter(|(name, _)| frame.actions.contains(*name));
         let axes = G::AXES.iter().filter_map(|(name, axis)| Some((*axis, *frame.axes.get(*name)?)));
-        Self { held: held.map(|(_, action)| *action).collect(), axes: axes.collect() }
+        Self {
+            held: held.map(|(_, action)| *action).collect(),
+            axes: axes.collect(),
+            players: Vec::new(),
+        }
     }
 }
 
@@ -157,6 +194,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         let levels = levels.into();
         const {
             assert!(G::TICKS_PER_SECOND >= 1 && G::TICKS_PER_SECOND <= MAX_TICKS_PER_SECOND);
+            assert!(G::PLAYERS >= 1 && G::PLAYERS <= MAX_PLAYERS);
             assert!(G::PICTURES_PER_SECOND >= 1 && G::PICTURES_PER_SECOND <= G::TICKS_PER_SECOND);
         }
         Self { game, levels, world: World::new(levels.first, game.start(levels.first)) }
@@ -175,6 +213,13 @@ impl<'a, G: Game> Simulation<'a, G> {
     ) -> Result<Self, Vec<Diagnostic>> {
         let levels = levels.into();
         Ok(Self { game, levels, world: World::resume(save, &levels)? })
+    }
+
+    /// The same game again, which goes on exactly as this one with the same inputs. Of the events it
+    /// only has those of the last tick. It is much faster than [`World::save`], but only this
+    /// program can go on from it.
+    pub fn fork(&self) -> Self {
+        Self { game: self.game, levels: self.levels, world: self.world.fork() }
     }
 
     /// The current world.
@@ -264,6 +309,13 @@ impl<'a, G: Game> Simulation<'a, G> {
     }
 }
 
+/// What an input log says at `tick`. Every player that the game can have is in it.
+fn input_at<G: Game>(inputs: &InputLog, tick: u64) -> Input<G> {
+    let frames: Vec<_> =
+        (0..G::PLAYERS).map(|player| Some(inputs.of_player(player, tick))).collect();
+    Input::of_players(&frames)
+}
+
 /// A game being played from an input log.
 pub struct Replay<'a, G: Game> {
     simulation: Simulation<'a, G>,
@@ -286,7 +338,7 @@ impl<'a, G: Game> Replay<'a, G> {
             first_tick: simulation.world().ticks_played(),
             simulation,
             inputs,
-            input: Input::from(&inputs.at(0)),
+            input: input_at(inputs, 0),
             input_changes_at: inputs.next_change(0),
         }
     }
@@ -323,7 +375,7 @@ impl<'a, G: Game> Replay<'a, G> {
             return false;
         }
         if tick >= self.input_changes_at {
-            self.input = Input::from(&self.inputs.at(tick));
+            self.input = input_at(self.inputs, tick);
             self.input_changes_at = self.inputs.next_change(tick);
         }
         self.simulation.step(&self.input)
@@ -343,9 +395,10 @@ pub struct Divergence {
     pub tick: u64,
 }
 
-/// Plays the whole game, then plays it again, and compares world and status after every tick.
+/// Plays the whole game, then plays it again, and compares world and status after every tick. The
+/// second play goes on from a [fork](Simulation::fork) of itself now and then.
 ///
-/// It finds state that survives from one play to the next. It cannot find a value that stays the
+/// It finds state that survives from one play to the next, or that a copy of the game loses. It cannot find a value that stays the
 /// same while the program runs, such as one read from the computer.
 ///
 /// # Errors
@@ -368,17 +421,27 @@ pub fn first_difference<'a, G: Game + 'a, E: From<HashError>>(
 ) -> Result<Option<Divergence>, E> {
     let start_of_first = start()?;
     let first_tick = start_of_first.world().ticks_played();
-    let first = fingerprints(start_of_first)?;
-    let second = fingerprints(start()?)?;
+    let first = fingerprints(start_of_first, u64::MAX)?;
+    let second = fingerprints(start()?, TICKS_BETWEEN_FORKS)?;
     let same = first.iter().zip(&second).take_while(|(one, other)| one == other).count();
     let identical = same == first.len() && same == second.len();
     Ok((!identical).then_some(Divergence { tick: first_tick.saturating_add(same as u64) }))
 }
 
-/// The world's hash and the status before the first tick and after each one.
-fn fingerprints<G: Game>(mut replay: Replay<G>) -> Result<Vec<(u64, Status)>, HashError> {
+/// Not a divisor of a second, so that forks fall at every moment of what repeats.
+const TICKS_BETWEEN_FORKS: u64 = 37;
+
+/// The world's hash and the status before the first tick and after each one. The game is changed for
+/// a fork of itself every `forks` ticks.
+fn fingerprints<G: Game>(
+    mut replay: Replay<G>,
+    forks: u64,
+) -> Result<Vec<(u64, Status)>, HashError> {
     let mut found = vec![(replay.world().hash()?, replay.status())];
     while replay.step() {
+        if replay.world().ticks_played().is_multiple_of(forks) {
+            replay.simulation = replay.simulation.fork();
+        }
         found.push((replay.world().hash()?, replay.status()));
     }
     Ok(found)
@@ -562,6 +625,7 @@ mod tests {
         let span = |from, to, steer| InputSpan {
             from,
             to,
+            player: 0,
             actions: ["wait".to_string()].into(),
             axes: [("steer".to_string(), steer)].into(),
         };
@@ -574,6 +638,119 @@ mod tests {
             simulation.world().state,
             [(0, 0.5), (1, 0.5), (5, -1.0), (6, 0.0), (7, 0.0), (19, 1.0)]
         );
+    }
+
+    /// Counts what each player does.
+    struct Several;
+
+    impl Game for Several {
+        type State = BTreeMap<usize, (u32, f32)>;
+        type Action = ();
+        type Axis = ();
+        const ACTIONS: &'static [(&'static str, ())] = &[("jump", ())];
+        const AXES: &'static [(&'static str, ())] = &[("steer", ())];
+        const PLAYERS: usize = 3;
+        fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+            Vec::new()
+        }
+        fn start(&self, _: &Scene) -> Self::State {
+            BTreeMap::new()
+        }
+        fn step(&self, world: &mut World<Self::State>, input: &Input<Self>) {
+            for number in 0..Self::PLAYERS {
+                let Some(player) = input.player(number) else { continue };
+                let (jumps, steered) = world.state.entry(number).or_default();
+                *jumps = jumps.saturating_add(u32::from(player.is_held(())));
+                *steered += player.axis(());
+            }
+        }
+        fn status(&self, _: &World<Self::State>) -> Status {
+            Status::Playing
+        }
+    }
+
+    #[test]
+    fn each_player_does_what_the_input_log_says_of_them() {
+        let span = |player, from, to| InputSpan {
+            from,
+            to,
+            player,
+            actions: ["jump".to_string()].into(),
+            axes: [("steer".to_string(), player as f32)].into(),
+        };
+        let mut log = log(10);
+        log.spans = vec![span(0, 0, 4), span(1, 2, 5), span(2, 9, 10)];
+        assert_eq!(log.validate(&controls_of::<Several>()), []);
+        let scene = scene(1);
+        let mut replay = Replay::new(&Several, &scene, &log);
+        replay.run_until(u64::MAX);
+        let expected = [(0, (4, 0.0)), (1, (3, 3.0)), (2, (1, 2.0))];
+        assert_eq!(replay.world().state, expected.into());
+        assert_eq!(first_divergence(&Several, &scene, &log).unwrap(), None);
+        log.spans.push(span(3, 0, 1));
+        let found = log.validate(&controls_of::<Several>());
+        assert_eq!((found[0].code, found[0].path.as_str()), ("unknown_player", "spans[3].player"));
+    }
+
+    #[test]
+    fn a_player_who_is_not_in_the_game_does_nothing() {
+        let jump = InputFrame { actions: ["jump".to_string()].into(), axes: BTreeMap::new() };
+        let input = Input::<Several>::of_players(&[None, Some(jump.clone())]);
+        assert!(input.player(0).is_none() && input.player(2).is_none() && !input.is_held(()));
+        assert!(input.player(1).is_some_and(|it| it.is_held(())));
+        let alone = Input::<Several>::from(&jump);
+        assert!(alone.player(0).is_some_and(|it| it.is_held(())) && alone.player(1).is_none());
+    }
+
+    #[test]
+    fn a_fork_goes_on_alone_and_the_original_stays() {
+        let game = Leaky::with_rule(|_, world| {
+            world.state += world.random_u32() as f32;
+            world.emit("ticked", "clock");
+        });
+        let scene = scene(1);
+        let wait = Input::from(&InputFrame::default());
+        let mut original = Simulation::new(&game, &scene);
+        (0..5).for_each(|_| assert!(original.step(&wait)));
+        let mut fork = original.fork();
+        assert_eq!((fork.world().events().len(), fork.world().new_events().count()), (1, 1));
+        let before = original.world().hash().unwrap();
+        (0..5).for_each(|_| assert!(fork.step(&wait)));
+        assert_eq!(original.world().hash().unwrap(), before);
+        (0..5).for_each(|_| assert!(original.step(&wait)));
+        assert_eq!(original.world().hash().unwrap(), fork.world().hash().unwrap());
+    }
+
+    #[test]
+    fn finds_what_a_copy_of_the_state_loses() {
+        #[derive(Deserialize, Serialize)]
+        struct Forgetful(u32);
+        impl Clone for Forgetful {
+            fn clone(&self) -> Self {
+                Self(0)
+            }
+        }
+        struct Counter;
+        impl Game for Counter {
+            type State = Forgetful;
+            type Action = ();
+            type Axis = ();
+            const ACTIONS: &'static [(&'static str, ())] = &[];
+            fn check_scene(&self, _: &Scene) -> Vec<Diagnostic> {
+                Vec::new()
+            }
+            fn start(&self, _: &Scene) -> Forgetful {
+                Forgetful(0)
+            }
+            fn step(&self, world: &mut World<Forgetful>, _: &Input<Self>) {
+                world.state.0 = world.state.0.saturating_add(1);
+            }
+            fn status(&self, _: &World<Forgetful>) -> Status {
+                Status::Playing
+            }
+        }
+        let found = first_divergence(&Counter, &scene(1), &log(50)).unwrap();
+        assert_eq!(found, Some(Divergence { tick: TICKS_BETWEEN_FORKS }));
     }
 
     #[test]

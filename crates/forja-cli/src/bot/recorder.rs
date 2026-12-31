@@ -25,7 +25,7 @@ impl Recorder {
     fn close(&mut self, tick: u64) {
         let InputFrame { actions, axes } = std::mem::take(&mut self.held);
         if tick > self.since && !(actions.is_empty() && axes.is_empty()) {
-            self.spans.push(InputSpan { from: self.since, to: tick, actions, axes });
+            self.spans.push(InputSpan { from: self.since, to: tick, player: 0, actions, axes });
         }
         self.since = tick;
     }

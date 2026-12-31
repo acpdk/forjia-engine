@@ -282,6 +282,7 @@ fn schema<G: Game>(format: Format) -> Envelope {
         "schema": schema,
         "actions": controls.actions,
         "axes": controls.axes,
+        "players": controls.players,
         "ticks_per_second": G::TICKS_PER_SECOND,
     });
     Envelope::success("JSON Schema of the format", data)
@@ -397,7 +398,7 @@ fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
             format!("The two plays differ after {} ticks", divergence.tick),
             json!(divergence),
         )
-        .with_next("Look in `Game::step` for state kept outside `World` or a random source other than `World::random_u32`.")),
+        .with_next("Look in `Game::step` for state kept outside `World` or a random source other than `World::random_u32`, or in `Game::State` for a `Clone` that leaves something out.")),
     }
 }
 
