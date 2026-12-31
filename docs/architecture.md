@@ -21,9 +21,9 @@ play: devices ──► forja-platform + bindings.json ──► the same step �
 Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,
 `schema ← puppets ← core`, `puppets ← render`, `schema ← platform`,
 `schema ← audio ← station`, `core ← net`, `files ← assets ← render ← judge`, `files ← audio`, and `cli`
-joins them all but `station`, which is a program of its own, and `net`, which no command uses yet. `work`
-depends on nothing, and `assets` and `pieces` use it. The rules of a game only use `forja-core` and
-`forja-schema`; wgpu, SDL and Kira are linked by the commands.
+joins them all but `station`, which is a program of its own. `work` depends on nothing, and `assets` and
+`pieces` use it. The rules of a game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked
+by the commands.
 
 ## Decisions
 
