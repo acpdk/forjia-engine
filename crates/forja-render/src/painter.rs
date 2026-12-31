@@ -12,6 +12,7 @@ use crate::cloths::{self, Cloths};
 use crate::coats::{self, Coats};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
+use crate::device::{Device, Known};
 use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
@@ -78,7 +79,7 @@ const HIDDEN_SIDE: u32 = 60;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
-    pub(crate) device: wgpu::Device,
+    pub(crate) device: Device,
     pub(crate) queue: wgpu::Queue,
     views: Views,
     sky: SkyPainter,
@@ -265,6 +266,11 @@ impl Painter {
         let (device, queue) = adapter.request_device(&descriptor).await.map_err(gpu)?;
         #[cfg(target_arch = "wasm32")]
         crate::mistakes::keep(&device);
+        Self::with(Device::new(device, Known::default()), queue)
+    }
+
+    /// Prepares everything that `device` draws with.
+    fn with(device: Device, queue: wgpu::Queue) -> Result<Self, RenderError> {
         let watch = Watch::start(&device, wgpu::ErrorFilter::Validation);
         let views = Views::new(&device);
         let sky = SkyPainter::new(&device, &views);
@@ -337,6 +343,13 @@ impl Painter {
 
     /// Prepares what the next frames name, instead of what there was.
     pub(crate) fn load(&mut self, art: &Art) -> Result<(), RenderError> {
+        let known = Known::of(art);
+        if known != self.device.known {
+            // No game that needs only one kind of light waits for shaders that have both.
+            let device = Device::new(wgpu::Device::clone(&self.device), known);
+            let new = Self::with(device, self.queue.clone())?;
+            *self = Self { most_resolution: self.most_resolution, ..new };
+        }
         let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();

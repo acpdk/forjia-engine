@@ -8,7 +8,7 @@ use forja_render::{
     Art, Frame, Image, Item, PlacedLamp, PreparedKind, PreparedLight, PreparedSource, Renderer,
     pack_light,
 };
-use forja_schema::{Camera, Lamp, Look, Projection, Shape, Sun};
+use forja_schema::{Camera, Fog, Lamp, Look, Projection, Shape, Sun};
 use glam::{IVec3, Quat, Vec3, Vec4};
 
 const SIDE: u32 = 64;
@@ -74,7 +74,9 @@ fn even(_: usize, _: Vec3) -> [(PreparedKind, Vec4); 2] {
 fn renderer(light: PreparedLight) -> Renderer {
     let mut renderer = Renderer::new().unwrap();
     let prepared_light = [("a.light".to_string(), Arc::new(light))].into();
-    renderer.load(&Art { prepared_light, ..Art::default() }).unwrap();
+    // Its shaders have no other light from all sides.
+    let looks = frame(Some("a.light")).look.into_iter().collect();
+    renderer.load(&Art { prepared_light, looks, ..Art::default() }).unwrap();
     renderer
 }
 
@@ -94,12 +96,22 @@ fn sides(image: &Image) -> [u8; 3] {
 
 #[test]
 fn an_even_light_that_was_prepared_is_the_even_light() {
-    let renderer = renderer(light(&[], even));
+    let mut renderer = renderer(light(&[], even));
     let prepared = draw(&renderer, &frame(Some("a.light")));
     let plain = draw(&renderer, &frame(None));
     assert!(most(&prepared, &plain) <= 2, "{}", most(&prepared, &plain));
+    let in_fog = |light| {
+        let fog = Some(Fog { visibility: 10.0, color: None, height: None, lit: true });
+        draw(&renderer, &Frame { fog, ..frame(light) })
+    };
+    let (prepared, no_light) = (in_fog(Some("a.light")), in_fog(None));
+    assert!(most(&prepared, &no_light) <= 2, "{}", most(&prepared, &no_light));
+    assert!(most(&no_light, &plain) > 20);
     // One that was not loaded leaves the light that bounces as it is.
-    let other = draw(&renderer, &frame(Some("b.light")));
+    let name = "b.light";
+    let looks = frame(Some(name)).look.into_iter().collect();
+    renderer.load(&Art { looks, ..Art::default() }).unwrap();
+    let other = draw(&renderer, &frame(Some(name)));
     assert!(most(&other, &plain) <= 6, "{}", most(&other, &plain));
 }
 

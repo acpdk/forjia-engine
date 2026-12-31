@@ -20,6 +20,7 @@ mod contact;
 mod coverage;
 mod cull;
 mod detail;
+mod device;
 mod error;
 mod eye;
 mod fills;

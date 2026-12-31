@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::contact::create_shade;
+use crate::device::Device;
 use crate::finish::create_step;
 use crate::flat_shadows::{self, FlatMaps};
 use crate::frame::{eye_of, to_bytes, view_projection};
@@ -249,19 +250,19 @@ impl Stage {
     }
 
     /// Prepares a shader with what all of them share.
-    pub(crate) fn compile(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+    pub(crate) fn compile(device: &Device, label: &str, source: &str) -> wgpu::ShaderModule {
         Self::compile_whole(device, label, Self::source(source))
     }
 
     /// Prepares a shader that already has it.
     pub(crate) fn compile_whole(
-        device: &wgpu::Device,
+        device: &Device,
         label: &str,
         source: String,
     ) -> wgpu::ShaderModule {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl((source + &device.known.source()).into()),
         })
     }
 

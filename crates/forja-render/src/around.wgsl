@@ -15,7 +15,7 @@ const PROBE_SIGHT = 2.0;
 const PROBE_STEP = 0.35;
 
 // Whether the light is computed at all. Without it, the pipelines of `Stage` leave this code out, so
-// that no game waits for what it does not ask for.
+// that no game waits for what it does not ask for. `HAS_BOXES` does it for all those of a game.
 override KNOWS_AROUND: bool = true;
 
 // The lowest corner of each box and the side of its cells, which is 0 when there are none.
@@ -28,7 +28,7 @@ override KNOWS_AROUND: bool = true;
 
 // Whether this picture has it.
 fn has_around() -> bool {
-    return has_prepared() || (KNOWS_AROUND && levels[0].w > 0);
+    return has_prepared() || (HAS_BOXES && KNOWS_AROUND && levels[0].w > 0);
 }
 
 // The corner of a square of a probe, in pixels.

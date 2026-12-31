@@ -6,6 +6,7 @@ use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use crate::Frame;
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
 use crate::rounds::{Clock, Ramp, Round};
@@ -238,7 +239,7 @@ impl Program {
 }
 
 impl World {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let compile = |label, source: &str| Stage::compile(device, label, source);
         let fill = concat!(
             include_str!("world.wgsl"),

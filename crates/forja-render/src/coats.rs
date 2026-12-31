@@ -11,6 +11,7 @@ use crate::bends::Orders;
 use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::cloths::{self, Coated};
 use crate::coat_images::CoatImages;
+use crate::device::{Device, Known};
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::{eye_of, to_bytes};
 use crate::items::{self, create_pipeline};
@@ -292,7 +293,10 @@ impl MaterialArt {
         use wgpu::naga::front::wgsl;
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
-        let before = whole.len().saturating_sub(self.source.len());
+        // With what the shaders of any game have at their end.
+        let whole = &[whole, &Known::default().source()].concat();
+        let after = Known::default().source().len();
+        let before = whole.len().saturating_sub(after).saturating_sub(self.source.len());
         let first = whole.get(..before).unwrap_or_default().matches('\n').count();
         let mistake = |at: Option<wgpu::naga::SourceLocation>, message: String| {
             let line = at.and_then(|at| at.line_number.checked_sub(u32::try_from(first).ok()?));
@@ -355,7 +359,7 @@ impl Coats {
 
     pub(crate) fn load(
         &mut self,
-        device: &wgpu::Device,
+        device: &Device,
         art: &Art,
         images: &BTreeMap<String, CoatImages>,
     ) {
@@ -415,7 +419,7 @@ impl Coats {
     /// What draws a cloth with `material`, ready before the game starts when it `is_used`.
     fn load_cloth(
         &self,
-        device: &wgpu::Device,
+        device: &Device,
         material: &MaterialArt,
         (has_holes, is_used): (bool, bool),
     ) -> BTreeMap<Stage, LatePipeline> {

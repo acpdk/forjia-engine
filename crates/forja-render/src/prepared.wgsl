@@ -15,11 +15,12 @@ const NO_CUBE = 4096.0;
 // How far from the surface the light is read, in cells, so that it is that of its own side.
 const READ_ABOVE = 0.3;
 
-// Leaves this code out of the pipelines of pictures that cannot have it.
+// Leaves this code out of the pipelines of pictures that cannot have it. `HAS_PREPARED`, which `device.rs`
+// writes, does it for all those of a game that has no such light.
 override KNOWS_PREPARED: bool = true;
 
 fn has_prepared() -> bool {
-    return KNOWS_PREPARED && levels[LEVELS].w > 0;
+    return HAS_PREPARED && KNOWS_PREPARED && levels[LEVELS].w > 0;
 }
 
 // The same as in `summed.rs`.
