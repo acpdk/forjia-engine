@@ -312,7 +312,7 @@ impl Matter {
             (sum + speed, most.max(speed))
         });
         let is_still = most < FASTEST && sum < STILL * self.points.len() as f32;
-        self.still = if is_still { self.still + 1 } else { 0 };
+        self.still = if is_still { self.still.saturating_add(1) } else { 0 };
         self.turn(place, turnings);
     }
 }
