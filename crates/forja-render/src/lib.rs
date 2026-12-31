@@ -59,6 +59,7 @@ mod particles;
 mod past;
 #[cfg(not(target_arch = "wasm32"))]
 mod picture;
+mod prepared;
 mod puppets;
 mod pyramid;
 mod quality;
@@ -110,6 +111,10 @@ pub use frame::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;
+pub use prepared::{
+    MOST_LEVELS, PreparedKind, PreparedLight, PreparedSource, PreparedThing, pack_light,
+    unpack_light,
+};
 pub use quality::{LEAST_RESOLUTION, Quality};
 #[cfg(not(target_arch = "wasm32"))]
 pub use rehearsal::{SeenDistances, ShadowEnds};
