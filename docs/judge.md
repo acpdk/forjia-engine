@@ -53,6 +53,8 @@ A material of the game is followed on shapes, models and cloth. The judge reads 
 processor: `surface`, `light`, `corner`, its numbers and its images, with the exact pixels of the largest copy
 of each image. `dpdx`, `dpdy` and `fwidth` compare it with two places beside, much closer than the pixels of a
 screen, so an edge that `fwidth` makes smooth is sharp. A scene with many of them takes about twice the time.
+Corners go their whole way at every distance, and the surface turns with them: where the engine leaves that out
+because it is small, the difference counts.
 
 Cloth has the folds that the engine draws between its points, on the bone that carries it, and what broke has
 its pieces.

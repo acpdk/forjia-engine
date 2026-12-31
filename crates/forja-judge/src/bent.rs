@@ -39,6 +39,8 @@ pub(crate) struct Place {
     pub(crate) to_eye: Vec3,
     pub(crate) seconds: f32,
     pub(crate) apart: f32,
+    /// Metres per second, in the axes of the thing.
+    pub(crate) wind: Vec3,
 }
 
 impl<'a> Bent<'a> {
@@ -74,6 +76,7 @@ impl<'a> Bent<'a> {
                 to_eye,
                 seconds: self.seconds,
                 apart: rest.apart,
+                wind: turn.inverse() * self.bend.wind(),
             })
         };
         let side = if rest.normal.x.abs() > 0.7 { Vec3::Y } else { Vec3::X };

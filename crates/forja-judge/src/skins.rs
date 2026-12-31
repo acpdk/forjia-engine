@@ -16,8 +16,8 @@ use crate::surface::{Looks, look_up};
 /// fit in the memory of a usual computer.
 const MOST_BENT: usize = 5_000_000;
 /// The numbers of the `At` of `at.wgsl` before those of the material.
-const AT: [&str; 9] =
-    ["world", "own", "size", "normal", "uv", "to_eye", "seconds", "apart", "numbers"];
+const AT: [&str; 10] =
+    ["world", "own", "size", "normal", "uv", "to_eye", "seconds", "apart", "wind", "numbers"];
 /// The parts of the `Surface` of `surface.wgsl`, as [`Looks::numbers`] has them.
 const SURFACE: [&str; 14] = [
     "color",
@@ -38,7 +38,11 @@ const SURFACE: [&str; 14] = [
 
 /// The materials of the game that the judge can follow, by their names.
 #[derive(Default)]
-pub(crate) struct Skins<'a>(BTreeMap<String, Skin<'a>>);
+pub(crate) struct Skins<'a> {
+    all: BTreeMap<String, Skin<'a>>,
+    /// Of the scene, in metres per second.
+    wind: Vec3,
+}
 
 /// A material of the game, ready for the processor.
 pub(crate) struct Skin<'a> {
@@ -65,6 +69,7 @@ pub(crate) struct Worn {
     pub(crate) name: String,
     /// Those of the material, with the ones of the thing.
     numbers: Vec<f32>,
+    pub(crate) wind: Vec3,
 }
 
 /// The place that a material is asked about.
@@ -117,26 +122,28 @@ impl<'a> Skins<'a> {
             }
             Some((name.clone(), skin))
         });
-        Self(skins.collect())
+        let wind = frame.wind.as_ref();
+        let wind = wind.map(|it| Vec3::from(it.direction).normalize_or_zero() * it.speed);
+        Self { all: skins.collect(), wind: wind.unwrap_or_default() }
     }
 
     pub(crate) fn has(&self, coat: &Coat) -> bool {
-        self.0.contains_key(&coat.name)
+        self.all.contains_key(&coat.name)
     }
 
     pub(crate) fn worn(&self, coat: &Coat) -> Option<Worn> {
-        let skin = self.0.get(&coat.name)?;
+        let skin = self.all.get(&coat.name)?;
         // The first number is the one that keeps `Numbers` from being empty.
         let mut numbers = vec![0.0];
         for (name, usual) in &skin.art.numbers {
             let own = coat.numbers.get(name).filter(|it| it.parts().len() == usual.parts().len());
             numbers.extend(own.unwrap_or(usual).parts());
         }
-        Some(Worn { name: coat.name.clone(), numbers })
+        Some(Worn { name: coat.name.clone(), numbers, wind: self.wind })
     }
 
     pub(crate) fn skin(&self, worn: &Worn) -> &Skin<'a> {
-        &self.0[&worn.name]
+        &self.all[&worn.name]
     }
 
     /// How a thing moves its corners, if it does.
@@ -147,7 +154,7 @@ impl<'a> Skins<'a> {
     }
 
     pub(crate) fn sources(&self) -> impl Iterator<Item = (&String, &MaterialArt)> {
-        self.0.iter().map(|(name, skin)| (name, skin.art))
+        self.all.iter().map(|(name, skin)| (name, skin.art))
     }
 }
 
@@ -168,7 +175,7 @@ impl<'a> Skin<'a> {
             those.map(|it| &it.image).collect()
         };
         let corner = match art.corners {
-            Some(corners) => Some((formula("moved_to")?.ok_or("no `corner`")?, corners)),
+            Some(corners) => Some((formula("moved_corner")?.ok_or("no `corner`")?, corners)),
             None => None,
         };
         Ok(Self {
@@ -229,25 +236,32 @@ impl Bend<'_> {
         self.corners
     }
 
+    /// The one of the scene.
+    pub(crate) fn wind(&self) -> Vec3 {
+        self.worn.wind
+    }
+
     /// Where a corner goes, in the axes of the thing.
     pub(crate) fn moved(&self, place: &Place) -> Vec3 {
         let mut found = [0.0; 3];
         let images = |a, b, c, d| self.skin.image(a, b, c, d);
         self.formula.run(|_| vec![place.at(self.worn)], &images, &mut found);
-        found.into()
+        // Not further than the material says, as `moved_to` of `at.wgsl`.
+        place.own + (Vec3::from(found) - place.own).clamp_length_max(self.corners.reach)
     }
 }
 
 impl Place {
     /// The numbers of an `At`.
     fn at(&self, worn: &Worn) -> Vec<f32> {
-        let mut all = Vec::with_capacity(19 + worn.numbers.len());
+        let mut all = Vec::with_capacity(22 + worn.numbers.len());
         [self.world, self.own, self.size, self.normal]
             .iter()
             .for_each(|it| all.extend(it.to_array()));
         all.extend(self.uv.to_array());
         all.extend(self.to_eye.to_array());
         all.extend([self.seconds, self.apart]);
+        all.extend(self.wind.to_array());
         all.extend(&worn.numbers);
         all
     }
@@ -258,15 +272,17 @@ impl Spot {
     fn at(&self, pixel: usize, normal: Vec3, worn: &Worn) -> Vec<f32> {
         let step = if pixel == 0 { Vec3::ZERO } else { self.beside[pixel - 1] };
         let world = self.world + step;
+        let back = self.stand.turn.inverse();
         let place = Place {
             world,
-            own: self.stand.turn.inverse() * (world - self.stand.middle),
+            own: back * (world - self.stand.middle),
             size: self.stand.size,
             normal,
             uv: self.uv + Vec2::from(self.slopes.map(|it| it.dot(step))),
             to_eye: self.to_eye,
             seconds: self.seconds,
             apart: 0.0,
+            wind: back * worn.wind,
         };
         place.at(worn)
     }

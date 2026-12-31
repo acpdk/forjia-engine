@@ -17,7 +17,7 @@ use forja_judge::Judge;
 use forja_render::{
     Art, Frame, ImageArt, Item, MaterialArt, PlacedCoat, PlacedGroup, PlacedModel, Renderer,
 };
-use forja_schema::{Camera, Coat, MaterialCorners, MaterialNumber, Projection, Shape, Sun};
+use forja_schema::{Camera, Coat, MaterialCorners, MaterialNumber, Projection, Shape, Sun, Wind};
 use glam::{Quat, Vec3};
 
 fn material(source: &str) -> MaterialArt {
@@ -68,7 +68,8 @@ fn things(numbers: BTreeMap<String, MaterialNumber>) -> Frame {
         shadows: false,
         ..Sun::default()
     };
-    Frame { sun, coats, tick: 90, ..Frame::new(camera, [0.0; 3]) }
+    let wind = Some(Wind { direction: [1.0, 0.5, 2.0], speed: 6.0, gusts: 0.5 });
+    Frame { sun, coats, wind, tick: 90, ..Frame::new(camera, [0.0; 3]) }
 }
 
 fn art_of(material: MaterialArt) -> Art {
@@ -98,6 +99,7 @@ fn a_material_gives_the_same_colours_as_on_the_graphics_card() {
         ("where it looks", "color = at.normal * 0.4 + 0.5 + at.size * 0.01;", ""),
         ("the image", "color = vec3f(at.uv, 0.3);", ""),
         ("the eye", "color = vec3f(pow(max(dot(at.normal, at.to_eye), 0), 2.5), 0.1, 0.1);", ""),
+        ("the wind", "color = abs(at.wind) * 0.1 + 0.1;", ""),
         ("the time", "color = vec3f(0.5 + 0.4 * sin(at.seconds + at.own));", ""),
         (
             "a loop, a choice and a function that changes what it gets",
@@ -239,6 +241,7 @@ fn bending(corner: &str, (cells, reach, near_camera): (u32, f32, bool)) -> Mater
 #[test]
 fn a_material_moves_the_corners_as_in_the_engine() {
     let waves = "var to = at.own;
+        to.x += at.wind.x * 0.02;
         to.y += 0.25 * sin(at.world.x * 3 + at.seconds) * (at.uv.x + 0.5);
         return to;";
     let swells = "return at.own + at.normal * 0.2 * smooth_chance(at.own * 2 + at.apart);";
@@ -246,7 +249,8 @@ fn a_material_moves_the_corners_as_in_the_engine() {
     let cases = [
         ("waves", bending(waves, (12, 0.5, false))),
         ("waves with more corners near the camera", bending(waves, (24, 0.5, true))),
-        ("a swollen thing", bending(swells, (16, 0.3, false))),
+        // With less reach the engine leaves out how the surface of far copies turns, and the judge never does.
+        ("a swollen thing", bending(swells, (16, 0.5, false))),
         ("no further than it says", bending(far, (4, 0.3, false))),
     ];
     let capsules = |frame: &mut Frame| {
