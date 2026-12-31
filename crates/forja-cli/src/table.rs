@@ -17,7 +17,7 @@ pub(crate) enum Step {
     Played,
     /// Nothing can be played yet.
     #[cfg_attr(
-        any(not(feature = "online"), target_arch = "wasm32"),
+        not(feature = "online"),
         expect(dead_code, reason = "a game that is played here never waits")
     )]
     Waiting,
@@ -47,7 +47,7 @@ pub(crate) trait Table<'a, G: Game> {
         false
     }
     /// The answer, with its data apart.
-    fn finish(self, now: Duration) -> Result<(Envelope, Value), Envelope>;
+    async fn finish(self, now: Duration) -> Result<(Envelope, Value), Envelope>;
 }
 
 /// A game that is played only here.
@@ -88,7 +88,7 @@ impl<'a, G: Game> Table<'a, G> for Alone<'a, G> {
         }
     }
 
-    fn finish(self, _now: Duration) -> Result<(Envelope, Value), Envelope> {
+    async fn finish(self, _now: Duration) -> Result<(Envelope, Value), Envelope> {
         let (simulation, status) = (&self.simulation, self.simulation.status());
         let world = simulation.world();
         let data = describe(world, status, &simulation.forces(), &simulation.sound_loops(), &[])?;

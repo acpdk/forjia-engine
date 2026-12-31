@@ -54,11 +54,11 @@ pub(crate) struct PlayOptions {
     #[command(flatten)]
     from: SavedGame,
     /// Play in the game that `serve` serves at this address, such as `203.0.113.7:4433`
-    #[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+    #[cfg(feature = "online")]
     #[arg(long, conflicts_with = "from")]
     join: Option<String>,
     /// The fingerprint that `serve` wrote. Without it, this computer has to trust the certificate of the server
-    #[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+    #[cfg(feature = "online")]
     #[arg(long, requires = "join")]
     fingerprint: Option<String>,
     /// Stop after this many ticks
@@ -139,11 +139,11 @@ impl PlayOptions {
 /// Opens a window and plays until the game ends or the player closes it.
 pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
     let levels = Arc::new(LevelFiles::read(game, &options.scene)?);
-    #[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+    #[cfg(feature = "online")]
     if let Some(address) = options.join.clone() {
         let server = crate::online::ServerPlace::new(address, options.fingerprint.clone());
         let clock = Clock::start();
-        let away = crate::online::Away::enter(game, &levels, server, clock)?;
+        let away = crate::online::Away::enter(game, &levels, server, clock).await?;
         return show(&levels, away, (options, clock)).await;
     }
     let simulation = options.from.simulation(game, &levels)?;
@@ -230,7 +230,7 @@ async fn show<'a, G: Game>(
         (Err(_), Err(_)) => Default::default(),
         (Err(failure), Ok(_)) => return Err(failure),
     };
-    let (mut envelope, mut data) = table.finish(clock.now())?;
+    let (mut envelope, mut data) = table.finish(clock.now()).await?;
     let times = match times {
         Ok(times) => times,
         Err(error) => return Err(render_failure(error).with_data(data)),

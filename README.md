@@ -1584,7 +1584,8 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 - The game fills the page, so `--width` and `--height` do nothing, and it never closes by itself: Escape
   is one more key. `--fullscreen`, a captured mouse and, in most browsers, the sound start when the player
   first presses something.
-- It stops while its tab is hidden. Gamepads shake; no browser gives force feedback for wheels.
+- It stops while its tab is hidden, unless others [play in it](docs/network.md#connections). Gamepads shake; no
+  browser gives force feedback for wheels.
 - All the files of the folder of the game arrive before it starts, so leave out what it does not use.
 
 ## Where things are

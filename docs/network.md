@@ -52,8 +52,13 @@ rules say so, after `--ticks`, or when nobody has been in for 30 seconds. `join`
 log. A server on the internet needs its UDP port open.
 
 `forja-connect` opens them. `Door` is the one of the server, `Line` the one of each player, and both carry packets
-without waiting for one that was lost. They speak WebTransport, so the same door will serve computers, phones and
+without waiting for one that was lost. They speak WebTransport, so the same door serves computers and
 browsers, over one UDP port.
+
+A page joins with the same command line, which `package_web.py` puts in it or its address says:
+`?argument=play&argument=scene.json&…`. It needs Chrome, Firefox or Safari 26.4, and to come over HTTPS. The game may
+stand still for some tenths of a second while the browser compiles it, and then it catches up.
+`scripts/check_web.py` plays such a game.
 
 - Everything is encrypted. Who joins knows that the server is the right one by its fingerprint, 64 digits that go with
   the address, or because the system trusts it, as with a page.

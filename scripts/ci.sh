@@ -89,7 +89,7 @@ web)
     target=wasm32-unknown-unknown
     rustup target add "$target"
     cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files -p forja-station \
-        --target "$target" --locked -- -D warnings
+        -p forja-connect -p together --target "$target" --locked -- -D warnings
     # The driver that Chrome brings also reads the compressed textures of phones.
     # One test at a time: with several devices open at once it sometimes ends the program.
     chrome=${CHROME:-$(command -v google-chrome || command -v chromium)}

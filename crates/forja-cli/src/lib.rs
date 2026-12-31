@@ -43,7 +43,7 @@ mod models;
 mod motion;
 #[cfg(not(target_arch = "wasm32"))]
 mod network;
-#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+#[cfg(feature = "online")]
 mod online;
 mod pace;
 #[cfg(target_arch = "wasm32")]
@@ -62,6 +62,8 @@ mod resolution;
 mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
+#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+mod serve;
 mod sound;
 #[cfg(not(target_arch = "wasm32"))]
 mod sound_analysis;
