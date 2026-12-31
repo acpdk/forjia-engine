@@ -447,6 +447,7 @@ dependencies = [
  "forja-core",
  "forja-files",
  "forja-judge",
+ "forja-net",
  "forja-platform",
  "forja-render",
  "forja-schema",
@@ -496,6 +497,8 @@ dependencies = [
  "forja-core",
  "forja-schema",
  "postcard",
+ "rand_core",
+ "rand_pcg",
  "serde",
  "serde_json",
 ]
