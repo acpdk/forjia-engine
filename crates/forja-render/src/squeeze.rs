@@ -216,7 +216,7 @@ pub(crate) mod tests {
     /// A device that only reads `required_features`, or `None` if it cannot.
     fn open(required_features: wgpu::Features) -> Option<(Turn, wgpu::Device, wgpu::Queue)> {
         let turn = Turn::to_open();
-        let instance = wgpu::Instance::default();
+        let instance = crate::instance::open();
         let adapter = instance.request_adapter(&Default::default());
         let adapter = pollster::block_on(adapter).unwrap();
         if !adapter.features().contains(required_features) {
