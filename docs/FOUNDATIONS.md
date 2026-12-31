@@ -22,6 +22,7 @@ promised but incomplete is in [debt.md](debt.md) and `debt/`.
 | Saved games | A damaged file stops the program | Every field has its type and the size of the file its limit. What it asks for beyond the limits of a scene is not checked (E101) |
 | Models and their textures | The same, and reading files outside the folder of the scene | Limits are checked before the memory is used, links that leave the folder are refused, and a model cannot name another file |
 | Sound files | A damaged or huge file stops the program or fills the memory | Decoded before the game starts, with a limit on the size of the file and on the seconds of sound. The limit of seconds is checked after decoding (E17), and a file outside the folder is accepted (E36) |
+| Packets of a game played over a network | A damaged or invented one stops the program, or does what no player can | Each is read whole or refused, with limits on what it may ask for; the server decides when each tick is played. Nothing opens a connection yet, so who sends a packet is not checked here (E280) |
 | Dependencies | A malicious or withdrawn release | Exact versions with hashes in `Cargo.lock`, no release younger than 7 days, and few crates, each with its reason in [dependencies.md](dependencies.md) |
 | Pull requests from outside | Code that weakens its own checks | [CONTRIBUTING.md](../CONTRIBUTING.md) says which files only the project changes; a workflow that never runs the code of the pull request closes the rest |
 
