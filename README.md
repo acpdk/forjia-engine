@@ -195,6 +195,7 @@ The rules are a type with the trait `Game`, and `main` gives it to `forja_cli::r
 - `PLAYERS` is how many can play at once, 1 unless the game says otherwise and 64 at most.
   `input.player(number)` has what each one does, from 0, and nothing for one who is not in the game. In the input
   log a span has its `player`. `play` gives all the devices to player 0.
+  [docs/network.md](docs/network.md) says how one game is played from several places.
 - `after_physics` runs when everything has moved, in the same tick: report there what hit something.
 - `world.bodies` has the entities by their id, `world.ids_with_tag("coin")` finds some, and `world.camera` is
   the camera. The rules change, add and remove them, and the next picture shows it.
@@ -1447,6 +1448,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-work` | Shares work out among the cores of the processor |
 | `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
+| `crates/forja-net` | One game played from several places; it opens no connection yet |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
 | `crates/forja-judge` | The right light of a picture, computed slowly in the processor, to compare with |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |

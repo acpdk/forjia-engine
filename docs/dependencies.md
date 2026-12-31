@@ -12,7 +12,7 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | serde, serde_json, serde_path_to_error | Read and write JSON, with every number exact to the last bit (`float_roundtrip`); the place of a mistake |
 | schemars | JSON Schema of the formats, from the same types |
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
-| postcard | Compact bytes of the world for its hash, with the exact bits of each number |
+| postcard | Compact bytes of the world for its hash, with the exact bits of each number; the packets of a game played over a network |
 | clap | Command line |
 | sdl3, sdl3-sys | Window, keyboard, mouse, gamepads, wheels, joysticks and speakers; SDL 3 is built from source with CMake |
 | kira | Mixes the sounds; it also decodes FLAC, through symphonia. Its output to the sound card (cpal) is left out |
