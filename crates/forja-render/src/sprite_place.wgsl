@@ -10,9 +10,17 @@ struct Sheet {
     light: u32,
 }
 @group(1) @binding(0) var<uniform> sheet: Sheet;
-// For each tile of a map, 0 when it is empty, or 1 plus the place of its cell in `cells`.
+struct Legend {
+    cells: array<vec4u, 64>,
+    // What multiplies the colours along the edge of what was dug, and its width in points.
+    rim: vec4f,
+}
+// For each tile of a map, 0 when it is empty, or 1 plus the place of its cell in `cells`; and 0 when it
+// is whole, or 1 plus its place in `dug`.
 @group(2) @binding(0) var tiles: texture_2d<u32>;
-@group(2) @binding(1) var<uniform> cells: array<vec4u, 64>;
+@group(2) @binding(1) var<uniform> legend: Legend;
+// How deep the points of each dug tile are, with one more around, as in `tile_maps.rs`.
+@group(2) @binding(2) var dug: texture_2d<f32>;
 
 struct Corner {
     @builtin(position) @invariant clip: vec4f,
@@ -74,19 +82,60 @@ struct Spot {
     within: vec2f,
     // -1 in an empty tile.
     cell: i32,
+    // 1 plus its place in `dug`, or 0 when it is whole.
+    dug: u32,
 }
 
 fn spot_of(in: Corner) -> Spot {
     let at = in.tile + BETWEEN / vec2f(sheet.cell);
-    if !HAS_TILES { return Spot(vec2u(0), at, i32(in.cell)); }
+    if !HAS_TILES { return Spot(vec2u(0), at, i32(in.cell), 0); }
     let place = vec2u(clamp(at, vec2f(0), vec2f(textureDimensions(tiles) - 1)));
     var cell = i32(in.cell);
+    var slot = 0u;
     if in.cell < 0 {
-        let tile = textureLoad(tiles, place, 0).r;
-        if tile > 0 { cell = i32(cells[(tile - 1) / 4][(tile - 1) % 4]); }
+        let both = textureLoad(tiles, place, 0).rg;
+        slot = both.g;
+        let tile = both.r;
+        if tile > 0 { cell = i32(legend.cells[(tile - 1) / 4][(tile - 1) % 4]); }
     }
-    return Spot(place, at - vec2f(place), cell);
+    return Spot(place, at - vec2f(place), cell, slot);
 }
+
+const POINTS = 16.0;
+const AROUND = 18u;
+const ACROSS = 113u;
+
+// How many points a place is under the edge of what was dug, less than 0 where nothing is left; and
+// the way out, which is 0 far from the edge.
+fn depth_of(spot: Spot, within: vec2f) -> vec3f {
+    if !HAS_TILES || spot.dug == 0 { return vec3f(4, 0, 0); }
+    let corner = vec2u((spot.dug - 1) % ACROSS, (spot.dug - 1) / ACROSS) * AROUND;
+    let at = clamp(within, vec2f(0), vec2f(1)) * POINTS + 0.5;
+    let first = min(vec2u(at), vec2u(AROUND - 2));
+    let share = at - vec2f(first);
+    let a = textureLoad(dug, corner + first, 0).r;
+    let b = textureLoad(dug, corner + first + vec2u(1, 0), 0).r;
+    let c = textureLoad(dug, corner + first + vec2u(0, 1), 0).r;
+    let d = textureLoad(dug, corner + first + vec2u(1, 1), 0).r;
+    let depth = mix(mix(a, b, share.x), mix(c, d, share.x), share.y);
+    let slope = vec2f(mix(b - a, d - c, share.y), mix(c - a, d - b, share.x)) * 255.0 / 32.0;
+    return vec3f((depth * 255 - 127.5) / 32, -slope);
+}
+
+// What multiplies the colours under the edge of what was dug. `sharp` is how fast it changes.
+fn rim_of(depth: f32, sharp: f32) -> vec3f {
+    let width = legend.rim.w;
+    if !HAS_TILES || width == 0 { return vec3f(1); }
+    return mix(legend.rim.rgb, vec3f(1), saturate((depth - width) * sharp + 1));
+}
+
+// A relief that is round where the ground was dug, so that light finds the edge.
+fn rounded(bump: vec3f, depth: vec3f) -> vec3f {
+    if !HAS_TILES || depth.x >= ROUND { return bump; }
+    let way = depth.yz * (1 - depth.x / ROUND);
+    return normalize(vec3f(bump.xy + vec2f(way.x, -way.y), bump.z));
+}
+const ROUND = 2.5;
 
 // The light on an image that receives it, whose relief is `bump` if it has one. `contact` is how much
 // of the light from all sides reaches it.
