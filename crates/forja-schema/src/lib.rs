@@ -8,6 +8,7 @@ mod bindings;
 mod breaks;
 mod cloth;
 mod diagnostic;
+mod dug;
 mod effects;
 mod forces;
 mod hair;
@@ -15,6 +16,7 @@ mod input;
 mod lamp;
 mod lands;
 mod levels;
+mod loose;
 mod material;
 mod menu;
 mod movement;
@@ -48,6 +50,7 @@ pub use breaks::{
 };
 pub use cloth::{Cloth, Held};
 pub use diagnostic::{Diagnostic, MAX_DIAGNOSTICS, limit};
+pub use dug::{Dig, DugTile, GroundEdge, GroundLine, POINTS, SURFACE};
 pub use effects::{Effect, EffectImage, Emitter, MAX_PARTICLES, Matter};
 pub use forces::Forces;
 pub use hair::{HAIR_LOCKS, Hair, HairGuide, even_directions, roots_of};
@@ -58,6 +61,7 @@ pub use input::{
 pub use lamp::Lamp;
 pub use lands::{Copies, Heights, Land};
 pub use levels::MAX_LEVELS;
+pub use loose::MAX_LOOSE_TILES;
 pub use material::{Coat, ImageContent, Material, MaterialCorners, MaterialImage, MaterialNumber};
 pub use menu::{Menu, MenuEntry};
 pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation};
@@ -93,7 +97,7 @@ pub use sounds::{
 };
 pub use sprites::{
     Animation, MAX_ANIMATIONS, MAX_CELL_SIDE, MAX_COLORS, MAX_MAP_SIDE, MAX_MAPS, MAX_PICTURE_SIDE,
-    MAX_SHEETS, MAX_SMOOTH_CELLS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Sheet, Sprite, TileMap,
+    MAX_SHEETS, MAX_SMOOTH_CELLS, MAX_STEPS, MIN_PICTURE_SIDE, Pixels, Rim, Sheet, Sprite, TileMap,
 };
 pub use sun::Sun;
 pub use text::{Label, LabelPlace, Text, TextPlace};

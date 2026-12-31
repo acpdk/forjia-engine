@@ -10,6 +10,7 @@
 mod flat;
 mod full;
 mod in_order;
+mod pieces;
 mod solid;
 mod tiles;
 
