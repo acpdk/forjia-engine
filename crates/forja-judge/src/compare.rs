@@ -174,7 +174,7 @@ pub fn compare(reference: &Reference, fast: [&[Vec3]; 2], look: Seen<'_>, side: 
 }
 
 /// The levels of a screen, from 0 to 255, that show a light with a look, as `finish.wgsl` does but for the
-/// glow, which reads the pixels around.
+/// glow and for the detail of what is very bright, which read the pixels around.
 pub fn shown(light: Vec3, look: Seen<'_>) -> Vec3 {
     let light = look.map_or(light, |(look, eye)| {
         let is_natural = is_natural(look);

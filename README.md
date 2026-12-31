@@ -293,7 +293,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   shadows make rays in it, and it is dark in the night. Without `color` it is white, and it also covers
   the sky, so in the open it needs a `height`. A `visibility` of 50 to 100 is enough to see the rays.
 - `look` treats light as a camera does: `exposure` makes everything brighter or darker, `glow` spreads
-  light around bright things, and what is brighter than white keeps its shape and colour. The sun and
+  light around bright things, and what is brighter than white keeps its shape, its detail
+  and its colour. The sun and
   what gives light may then go above 1. Without `look`, colours are shown exactly as they are written,
   which is what pixel art usually wants.
 - `look` gets used to the colour of the light, as an eye does: white paper looks white in the evening sun
