@@ -336,6 +336,7 @@ impl Painter {
         self.forget_all();
         self.forget_last();
         let images = self.models.load_coat_images(&self.device, &self.queue, art);
+        self.items.get_ready(art);
         self.coats.load(&self.device, art, &images);
         let result = self.models.load(&self.device, &self.queue, &self.views, art, &images);
         self.sprites.load(&self.device, &self.queue, art);
@@ -922,7 +923,7 @@ impl Painter {
         let mut pass = begin_over(encoder, light, no_depth, load);
         pass.set_bind_group(0, view, &[]);
         if has_sky(frame, false) {
-            self.sky.draw(&mut pass, false);
+            self.sky.draw(&mut pass, Stage::Picture);
         }
         pass
     }
@@ -1048,10 +1049,10 @@ impl Painter {
             })
             .forget_lifetime();
         pass.set_bind_group(0, view, &[]);
-        if !is_begun && has_sky(frame, is_room) {
-            self.sky.draw(&mut pass, is_room);
-        }
         let stage = if is_room { Stage::Room } else { Stage::of_picture(frame) };
+        if !is_begun && has_sky(frame, is_room) {
+            self.sky.draw(&mut pass, stage);
+        }
         self.draw_solid(&mut pass, stage, things, sight);
         if let Some(chosen) = &chosen {
             chosen.cull.draw(&self.device, &mut pass, stage, &chosen.seen, false);

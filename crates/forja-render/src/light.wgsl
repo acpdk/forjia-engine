@@ -75,6 +75,8 @@ const RAISED_FROM_FAR = 1.0;
 override KNOWS_SOFT: bool = false;
 // Whether it matters where a surface looks. It does not for what only draws where things are.
 override SHOWS_NORMALS: bool = true;
+// Whether it draws samples whose depth `first_depth` already found, holes included.
+override IS_CLEAN: bool = false;
 
 // How wide the sun is seen, as a part of how far it is: 0.53 degrees.
 const SUN_WIDTH = 0.0093;

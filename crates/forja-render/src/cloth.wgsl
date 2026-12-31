@@ -15,3 +15,7 @@ fn vertex(in: Vertex, @location(4) color: vec3f) -> Corner {
 fn surface_of(in: Corner, is_front: bool) -> Surface {
     return plain_sheet(in.color, in.normal, is_front);
 }
+
+// For what has no holes.
+@fragment
+fn first_depth_whole() {}

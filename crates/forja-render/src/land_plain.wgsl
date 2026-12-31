@@ -15,9 +15,18 @@ fn surface_of(in: Corner, is_front: bool) -> Surface {
     return ground_of(in, is_front);
 }
 
+fn opacity_of(in: Corner) -> f32 {
+    return textureSample(base_texture, base_sampler, in.uv).a * material.base_color.a * in.color.a;
+}
+
 // Leaves out the holes of the surface.
 @fragment
 fn shadow(in: Corner) {
-    let base = textureSample(base_texture, base_sampler, in.uv).a * material.base_color.a * in.color.a;
-    if base < material.alpha_cutoff { discard; }
+    if opacity_of(in) < material.alpha_cutoff { discard; }
+}
+
+// The same for each sample.
+@fragment
+fn first_depth(in: Corner) -> @builtin(sample_mask) u32 {
+    return covered_by(opacity_of(in), material.alpha_cutoff);
 }

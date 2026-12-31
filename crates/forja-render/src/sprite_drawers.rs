@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use forja_schema::Blend;
 
+use crate::Art;
 use crate::bodies::Bodies;
 use crate::paints::{Mix, Painters};
 use crate::past::Moves;
@@ -89,15 +90,7 @@ impl AllDrawers {
                 }),
             })
         };
-        let all = [
-            Stage::Picture,
-            Stage::Around,
-            Stage::Flat,
-            Stage::Room,
-            Stage::Depth,
-            Stage::Shadows,
-            Stage::Moved,
-        ];
+        let all = Stage::OF_IMAGES;
         let thick = |label, source, sheet| {
             let program = Program::new(device, (label, source), layout_of(label, sheet), &BODY);
             // Its file says how it takes light.
@@ -140,12 +133,12 @@ impl Drawers {
     }
 
     /// Makes now what a game is going to need, and not in the middle of it.
-    pub(crate) fn get_ready(&self, blends: &[Blend]) {
+    pub(crate) fn get_ready(&self, art: &Art) {
         // One of a rare look comes later.
-        for stage in [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
+        for stage in Stage::of_images(art) {
             self.solid(stage).map(LazyCell::force);
         }
-        for blend in [Blend::Over].iter().chain(blends) {
+        for blend in [Blend::Over].iter().chain(&art.blends) {
             self.painters.get_ready(Mix::of(*blend));
         }
     }
@@ -259,8 +252,8 @@ fn create_pipeline(
             ],
         },
         primitive: wgpu::PrimitiveState { topology: corners.topology, ..Default::default() },
-        depth_stencil: stage.depth(blend.is_none()),
-        multisample: Default::default(),
+        depth_stencil: stage.own_depth(blend.is_none()),
+        multisample: stage.multisample(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(entry_point),

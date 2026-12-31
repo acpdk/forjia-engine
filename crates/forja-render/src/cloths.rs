@@ -156,22 +156,14 @@ impl Cloths {
                 include_str!("cloth.wgsl")
             ),
         );
-        let stages = [
-            Stage::Picture,
-            Stage::Around,
-            Stage::Flat,
-            Stage::Room,
-            Stage::Depth,
-            Stage::Shadows,
-            Stage::Moved,
-        ];
+        let stages = Stage::ALL.into_iter().filter(|it| *it != Stage::Shiny);
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
             LatePipeline::new(Box::new(move || {
                 create_pipeline(&device, &layout, &shader, stage, false)
             }))
         };
-        stages.map(|stage| (stage, late(stage))).into()
+        stages.map(|stage| (stage, late(stage))).collect()
     }
 }
 
@@ -209,11 +201,11 @@ pub(crate) fn create_pipeline(
         // Both sides are seen.
         primitive: Default::default(),
         depth_stencil: stage.depth(true),
-        multisample: Default::default(),
+        multisample: stage.multisample(),
         fragment: (has_holes || !matches!(stage, Stage::Depth | Stage::Shadows)).then_some(
             wgpu::FragmentState {
                 module: shader,
-                entry_point: Some(stage.entry_point()),
+                entry_point: Some(stage.entry_point_of(has_holes)),
                 compilation_options: stage.options(),
                 targets: &targets,
             },

@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use forja_assets::Texture;
 use forja_puppets::{Corner, Mesh, Skeleton, Stand};
-use forja_schema::{Blend, Part, Puppet, Sheet};
+use forja_schema::{Part, Puppet, Sheet};
 use glam::{Quat, UVec2, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -149,7 +149,7 @@ impl Puppets {
             self.pipelines.get_or_insert_with(|| Pipelines::new(device, views, sprites));
         let is_smooth = |it: &Loaded| sprites.sheet(&it.sheet).is_some_and(|it| it.sheet.smooth);
         for smooth in self.loaded.values().map(is_smooth).collect::<BTreeSet<_>>() {
-            pipelines.get_ready(smooth, &art.blends);
+            pipelines.get_ready(smooth, art);
         }
     }
 
@@ -424,15 +424,7 @@ impl Pipelines {
         let [pixels, smooth] = layouts;
         let pixels = Program::new(device, ("puppets", PIXELS), pixels, &CORNERS);
         let smooth = Program::new(device, ("smooth puppets", SMOOTH), smooth, &CORNERS);
-        let stages = [
-            Stage::Picture,
-            Stage::Around,
-            Stage::Flat,
-            Stage::Room,
-            Stage::Depth,
-            Stage::Shadows,
-            Stage::Moved,
-        ];
+        let stages = Stage::OF_IMAGES;
         Self {
             solid: stages.map(|stage| (stage, pixels.late((stage, false, None)))).into(),
             smooth_shadows: smooth.late((Stage::Shadows, false, None)),
@@ -443,16 +435,16 @@ impl Pipelines {
 
     /// Makes now what draws a level, and not with its first puppet, which may come in the middle of a
     /// game.
-    fn get_ready(&self, is_smooth: bool, blends: &[Blend]) {
+    fn get_ready(&self, is_smooth: bool, art: &Art) {
         let [pixels, smooth] = &self.painters;
         let painters = if is_smooth { smooth } else { pixels };
         painters.get_ready(Mix::Over);
-        blends.iter().for_each(|blend| painters.get_ready(Mix::of(*blend)));
+        art.blends.iter().for_each(|blend| painters.get_ready(Mix::of(*blend)));
         if is_smooth {
             LatePipeline::force(&self.smooth_shadows);
             return;
         }
-        for stage in [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
+        for stage in Stage::of_images(art) {
             self.solid.get(&stage).map(LatePipeline::force);
         }
     }

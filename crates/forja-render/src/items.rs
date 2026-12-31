@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use forja_schema::{MaterialCorners, Shape};
 use wgpu::util::DeviceExt;
 
@@ -7,7 +9,7 @@ use crate::frame::item_bytes;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Item, bends};
+use crate::{Art, Item, bends};
 
 /// Triangles of a shape that is as much work as a box.
 const TRIANGLES_OF_WORK: u32 = 1_000;
@@ -18,13 +20,7 @@ const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 
 /// Draws boxes, balls and capsules.
 pub(crate) struct Items {
-    picture: wgpu::RenderPipeline,
-    around: LatePipeline,
-    flat: LatePipeline,
-    room: LatePipeline,
-    depth: wgpu::RenderPipeline,
-    shadows: wgpu::RenderPipeline,
-    moved: wgpu::RenderPipeline,
+    pipelines: BTreeMap<Stage, LatePipeline>,
 }
 
 /// The items of one picture, ready to draw.
@@ -54,21 +50,21 @@ impl Items {
             bind_group_layouts: &[Some(&views.layout)],
             immediate_size: 0,
         });
-        let pipeline = |stage| create_pipeline(device, &layout, &shader, stage, false);
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
             LatePipeline::new(Box::new(move || {
                 create_pipeline(&device, &layout, &shader, stage, false)
             }))
         };
-        Self {
-            picture: pipeline(Stage::Picture),
-            around: late(Stage::Around),
-            flat: late(Stage::Flat),
-            room: late(Stage::Room),
-            depth: pipeline(Stage::Depth),
-            shadows: pipeline(Stage::Shadows),
-            moved: pipeline(Stage::Moved),
+        let stages = Stage::ALL.into_iter().filter(|it| *it != Stage::Shiny);
+        Self { pipelines: stages.map(|stage| (stage, late(stage))).collect() }
+    }
+
+    /// Makes now what draws the pictures of a game, and not with its first shape.
+    pub(crate) fn get_ready(&self, art: &Art) {
+        let stages = Stage::of_game(art).iter().chain(&[Stage::Depth, Stage::Shadows]);
+        for pipeline in stages.filter_map(|it| self.pipelines.get(it)) {
+            LatePipeline::force(pipeline);
         }
     }
 
@@ -90,16 +86,8 @@ impl Items {
         if prepared.is_empty(stage) {
             return;
         }
-        pass.set_pipeline(match stage {
-            Stage::Picture => &self.picture,
-            Stage::Around => &self.around,
-            Stage::Flat => &self.flat,
-            Stage::Room => &self.room,
-            Stage::Depth => &self.depth,
-            Stage::Shadows => &self.shadows,
-            Stage::Moved => &self.moved,
-            Stage::Shiny => return,
-        });
+        let Some(pipeline) = self.pipelines.get(&stage) else { return };
+        pass.set_pipeline(pipeline);
         prepared.draw(pass, stage, sight);
     }
 }
@@ -216,11 +204,11 @@ pub(crate) fn create_pipeline(
         },
         primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
         depth_stencil: stage.depth(true),
-        multisample: Default::default(),
+        multisample: stage.multisample(),
         fragment: (has_holes || !matches!(stage, Stage::Depth | Stage::Shadows)).then_some(
             wgpu::FragmentState {
                 module: shader,
-                entry_point: Some(stage.entry_point()),
+                entry_point: Some(stage.entry_point_of(has_holes)),
                 compilation_options: stage.options(),
                 targets: &targets,
             },

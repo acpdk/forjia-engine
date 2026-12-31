@@ -251,8 +251,18 @@ impl Cull {
 
     /// What is drawn with the clusters that the graphics card chose: all that the camera sees. The
     /// shadows and the rooms, which are kept while nothing moves, are not.
-    pub(crate) const STAGES: [Stage; 6] =
-        [Stage::Picture, Stage::Around, Stage::Flat, Stage::Depth, Stage::Moved, Stage::Shiny];
+    pub(crate) const STAGES: [Stage; 10] = [
+        Stage::Picture,
+        Stage::Around,
+        Stage::Flat,
+        Stage::First,
+        Stage::CleanPicture,
+        Stage::CleanAround,
+        Stage::CleanFlat,
+        Stage::Depth,
+        Stage::Moved,
+        Stage::Shiny,
+    ];
 
     /// Those of a material of the game with that `shader`.
     pub(crate) fn pipelines_of_coat(&self, device: &wgpu::Device, shader: &str) -> Pipelines {
@@ -609,7 +619,7 @@ fn create_pipeline(
             ..Default::default()
         },
         depth_stencil: stage.depth(true),
-        multisample: Default::default(),
+        multisample: stage.multisample(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),

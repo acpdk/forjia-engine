@@ -119,19 +119,19 @@ impl Lands {
     }
 
     /// What draws the ground with a material of the game.
-    /// Those of every picture are made now if it `is_used`.
+    /// Those of every picture are made now for the stages in `used`.
     pub(crate) fn pipelines_with(
         &self,
         device: &wgpu::Device,
         coat: &MaterialArt,
-        is_used: bool,
+        used: Option<&[Stage]>,
     ) -> Pipelines {
         let source = coat.shader_of_lands();
         let shader = Stage::compile_whole(device, "material of the game", source);
         let pipelines = pipelines_of(device, &self.layout_with_coats, &shader);
-        if is_used {
-            let common = [Stage::Picture, Stage::Depth, Stage::Shadows];
-            for pipeline in common.iter().filter_map(|it| pipelines.get(it)) {
+        if let Some(used) = used {
+            let common = used.iter().chain(&[Stage::Depth, Stage::Shadows]);
+            for pipeline in common.filter_map(|it| pipelines.get(it)) {
                 LatePipeline::force(pipeline);
             }
         }
@@ -373,7 +373,7 @@ fn create_pipeline(
         },
         primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
         depth_stencil: stage.depth(true),
-        multisample: Default::default(),
+        multisample: stage.multisample(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),

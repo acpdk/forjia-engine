@@ -66,9 +66,17 @@ fn found_later(roughness: f32) -> f32 {
     return mirrored_part(roughness);
 }
 
+// Which samples of the pixel have something, by how fast the opacity changes across it.
+fn covered_by(opacity: f32, cutoff: f32) -> u32 {
+    let change = max(length(vec2f(dpdx(opacity), dpdy(opacity))), 0.0001);
+    if cutoff <= 0 { return 15u; }
+    let count = u32(saturate((opacity - cutoff) / change + 0.5) * 4 + 0.5);
+    return array(0u, 1u, 9u, 11u, 15u)[count];
+}
+
 fn seen(in: Corner, is_front: bool) -> Seen {
     let surface = surface_of(in, is_front);
-    if surface.opacity < surface.cutoff { discard; }
+    if !IS_CLEAN && surface.opacity < surface.cutoff { discard; }
     let alpha = select(1.0, surface.opacity, surface.is_thin);
     if surface.is_unlit {
         return Seen(vec4f(through_fog(surface.color, in.world), alpha), vec4f(0, 0, 0, alpha));

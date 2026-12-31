@@ -237,13 +237,14 @@ impl Hairs {
             concat!(include_str!("moved.wgsl"), include_str!("hair.wgsl")),
         );
         // The shade of contact has too few pixels for something so thin.
-        let stages =
-            [Stage::Picture, Stage::Around, Stage::Flat, Stage::Room, Stage::Shadows, Stage::Moved];
+        let stages = Stage::ALL
+            .into_iter()
+            .filter(|it| !matches!(it, Stage::First | Stage::Depth | Stage::Shiny));
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
             LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
         };
-        stages.map(|stage| (stage, late(stage))).into()
+        stages.map(|stage| (stage, late(stage))).collect()
     }
 }
 
@@ -273,8 +274,8 @@ fn create_pipeline(
             topology: wgpu::PrimitiveTopology::TriangleStrip,
             ..Default::default()
         },
-        depth_stencil: stage.depth(true),
-        multisample: Default::default(),
+        depth_stencil: stage.own_depth(true),
+        multisample: stage.multisample(),
         fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),

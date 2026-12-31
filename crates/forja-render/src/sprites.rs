@@ -125,11 +125,11 @@ impl Sprites {
         let maps = art.maps.values().filter_map(|it| is_smooth(&it.sheet));
         let maps = maps.map(|is_smooth| Kind { is_smooth, has_tiles: true });
         for kind in sprites.chain(maps) {
-            self.drawers.of(kind).get_ready(&art.blends);
+            self.drawers.of(kind).get_ready(art);
         }
         for it in art.sheets.values().filter(|it| it.sheet.thick) {
             let drawers = self.drawers.thick(it.sheet.smooth);
-            for stage in [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
+            for stage in Stage::of_images(art) {
                 drawers.get(&stage).map(LazyCell::force);
             }
         }

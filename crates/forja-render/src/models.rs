@@ -253,7 +253,8 @@ impl Models {
         }
     }
 
-    fn prepare_pipelines(&self, device: &wgpu::Device) {
+    /// Makes now those of `stages`.
+    fn prepare_pipelines(&self, device: &wgpu::Device, stages: &[Stage]) {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
@@ -262,13 +263,16 @@ impl Models {
             include_str!("model.wgsl"),
             include_str!("plain.wgsl")
         );
-        self.pipelines.get_or_init(|| {
+        let pipelines = self.pipelines.get_or_init(|| {
             let shader = Stage::compile(device, "models", source);
-            // Only these are for every game.
             pipelines_of(device, &self.layout, &shader, |stage, _| {
-                !matches!(stage, Stage::Around | Stage::Flat | Stage::Room | Stage::Shiny)
+                matches!(stage, Stage::Depth | Stage::Shadows)
             })
         });
+        let now = pipelines.iter().filter(|((stage, _), _)| stages.contains(stage));
+        for (_, pipeline) in now {
+            LatePipeline::force(pipeline);
+        }
     }
 
     /// Prepares the materials of the game for the models that are already loaded.
@@ -279,6 +283,7 @@ impl Models {
         images: &BTreeMap<String, CoatImages>,
     ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
+        let common = Stage::of_game(art);
         let load = |(name, material): (&String, &MaterialArt)| {
             let models = art.coated_models.iter().filter(|(_, it)| it == name);
             let parts = models.filter_map(|(model, _)| self.loaded.get(model));
@@ -289,14 +294,17 @@ impl Models {
                 Stage::compile_whole(device, "material of the game", material.shader_of_models());
             let pipelines =
                 pipelines_of(device, &self.layout_with_coats, &shader, |stage, look| {
-                    let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
+                    let is_common =
+                        common.contains(&stage) || matches!(stage, Stage::Depth | Stage::Shadows);
                     looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
                 });
             let mut models = art.coated_models.iter().filter(|(_, it)| it == name);
             let is_on_land = models.any(|(model, _)| art.lands.contains_key(model));
             // Also for a ground that takes the material later.
-            let on_lands =
-                self.lands.get().map(|it| it.pipelines_with(device, material, is_on_land));
+            let on_lands = self
+                .lands
+                .get()
+                .map(|it| it.pipelines_with(device, material, is_on_land.then_some(common)));
             let (numbers, has_holes) = (material.numbers.clone(), material.has_holes());
             let (images, corners) = (images.get(name)?.clone(), material.corners);
             let (shader_of_chosen, of_chosen) = (material.shader_of_chosen(), OnceCell::new());
@@ -338,7 +346,7 @@ impl Models {
         images: &BTreeMap<String, CoatImages>,
     ) -> Result<(), RenderError> {
         if !art.models.is_empty() || art.breaks {
-            self.prepare_pipelines(device);
+            self.prepare_pipelines(device, Stage::of_game(art));
         }
         let mut shared = SharedViews::new();
         let mut fields = Fields::default();
@@ -402,7 +410,7 @@ impl Models {
         frame: &Frame,
     ) -> Vec<Broken<Loaded>> {
         if !frame.pieces.is_empty() {
-            self.prepare_pipelines(device);
+            self.prepare_pipelines(device, &[]);
         }
         self.shards.take(frame, |mesh| {
             let material = self.plain.get_or_init(|| self.materials.plain(device, queue));
@@ -1307,7 +1315,7 @@ fn create_pipeline(
             ..Default::default()
         },
         depth_stencil: stage.depth(!look.is_see_through),
-        multisample: Default::default(),
+        multisample: stage.multisample(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),
