@@ -33,6 +33,20 @@ pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scen
         })?;
         land.read = Some(std::sync::Arc::new(read));
     }
+    for (name, copies) in &mut scene.copies {
+        let refuse = |message: String| {
+            let at = format!("copies.{name}.file");
+            let fix = "Write a JSON list of `[x, y, z, turn, size]`.";
+            Envelope::bad_file(path, &[Diagnostic::new("bad_copies", at, message, fix)])
+        };
+        let text = read_text(&folder.join(&copies.file).display().to_string())?;
+        let read = serde_json::from_str(&text).map_err(|error| refuse(error.to_string()))?;
+        copies.read = Some(std::sync::Arc::new(read));
+    }
+    let wrong = scene.check_places();
+    if !wrong.is_empty() {
+        return Err(Envelope::bad_file(path, &wrong));
+    }
     let mut missing = game.check_scene(&scene);
     if !scene.menus.is_empty() && G::MENU_CONTROLS.is_none() {
         missing.push(Diagnostic::new(

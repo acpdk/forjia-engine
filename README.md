@@ -641,6 +641,20 @@ Its squares are small near the camera and large far away, so its size costs near
 of the game starts from those colours, and `at.normal.y` says how flat the ground is there. The ground
 cannot be turned. With `"physics": {"motion": "fixed"}` people walk on it and things rest on it, in 3D only.
 
+## Models in many places
+
+`copies` draws one model in thousands of places, such as the trees of a forest, and counts as one entity:
+
+```json
+"copies": {"forest": {"file": "forest.json"}},
+"entities": [{"id": "trees", "position": [0, 0, 0], "size": [6, 9, 6], "color": [1, 1, 1],
+  "model": "pine", "copies": "forest"}]
+```
+
+The file is a JSON list with `[x, y, z, turn, size]` for each copy: the middle of its bottom, in metres
+from the entity, the degrees that it is turned around y, and its size, where 1 is that of the entity.
+A scene shows 200,000 copies at most. They are only drawn: what a player touches needs its own entity.
+
 ## Water
 
 `water` fills the box of an entity up to its top: a puddle, a river, a lake or the sea. Its `color` is
