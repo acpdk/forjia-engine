@@ -550,7 +550,8 @@ fn soft_shadow(half_width: f32, row: i32, away: f32, stretch: f32, at: f32, arou
     let middle = i32(floor(at + 0.5));
     // Directions that an edge right at the lamp would take, for each unit of the first number.
     let wide = half_width * stretch * FLAT_SIDE / 2;
-    var hidden = 0.0;
+    // The share of the lamp that is hidden, and the directions through which some light comes.
+    var hidden = vec2f(0);
     // To the left and to the right at once.
     var places = vec2i(middle) + DIRECTIONS;
     for (var index = 0; index < SOFT_STEPS; index++) {
@@ -562,33 +563,40 @@ fn soft_shadow(half_width: f32, row: i32, away: f32, stretch: f32, at: f32, arou
         let sizes = vec2i(1) << vec2u(levels);
         places.x -= sizes.x;
         let starts = vec2f(places - DIRECTIONS) - at - 0.5;
-        if are_near.x { hidden += hidden_by(row, levels.x, places.x, starts.x, f32(sizes.x), wide, away, stretch); }
-        if are_near.y { hidden += hidden_by(row, levels.y, places.y, starts.y, f32(sizes.y), wide, away, stretch); }
+        if are_near.x { hidden += hidden_by(row, levels.x, places.x, starts.x, f32(sizes.x), vec2f(wide, around), away, stretch); }
+        if are_near.y { hidden += hidden_by(row, levels.y, places.y, starts.y, f32(sizes.y), vec2f(wide, around), away, stretch); }
         places.y += sizes.y;
-        if hidden >= 1 { return 0.0; }
+        if hidden.x >= 1 { return 0.0; }
     }
-    return 1 - hidden;
+    // Two things at other distances do not hide exactly what is between them, and a line of light would
+    // go through where they touch: where every direction is closed there is none.
+    return min(1 - hidden.x, saturate(hidden.y * 2 / around));
 }
 
 // The share of the lamp that the edges in a group of directions hide. It starts so many directions to the
 // left of the place.
-fn hidden_by(row: i32, level: i32, place: i32, start: f32, size: f32, wide: f32, away: f32, stretch: f32) -> f32 {
+fn hidden_by(row: i32, level: i32, place: i32, start: f32, size: f32, wide: vec2f, away: f32, stretch: f32) -> vec2f {
     let index = place % DIRECTIONS;
+    let seen = max(min(start + size, wide.y) - max(start, -wide.y), 0);
     if level == 0 {
         let edge = textureLoad(flat_shadows, vec2i(index, row), 0).xy;
-        return covered(edge, start, size, wide, away, stretch);
+        return vec2f(covered(edge, start, size, wide.x, away, stretch), seen * past_edge(edge, away, stretch));
     }
     // The groups of each size go after the ones of half of it.
     let column = DIRECTIONS - ((2 * DIRECTIONS) >> u32(level)) + (index >> u32(level));
     let near = textureLoad(flat_shadows, vec2i(column, row + 2), 0).xy;
-    if near.x == 0 { return 0.0; }
+    if near.x == 0 { return vec2f(0, seen); }
     let number = floor(near.y);
     let share = (near.y - number) * 2;
-    let hidden = covered(vec2f(near.x, number), start, size, wide, away, stretch) * share;
-    if share > 0.99 { return hidden; }
+    let edge = vec2f(near.x, number);
+    let hidden = covered(edge, start, size, wide.x, away, stretch) * share;
+    let closed = (1 - past_edge(edge, away, stretch)) * share;
+    if share > 0.99 { return vec2f(hidden, seen * (1 - closed)); }
     let far = textureLoad(flat_shadows, vec2i(column, row + 3), 0).xy;
-    let other = floor(far.y);
-    return hidden + covered(vec2f(far.x, other), start, size, wide, away, stretch) * (far.y - other) * 2;
+    let other = vec2f(far.x, floor(far.y));
+    let rest = (far.y - other.y) * 2;
+    return vec2f(hidden + covered(other, start, size, wide.x, away, stretch) * rest,
+        seen * (1 - closed - (1 - past_edge(other, away, stretch)) * rest));
 }
 
 // The same for an edge that takes all of them.
