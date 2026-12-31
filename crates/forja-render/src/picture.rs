@@ -536,20 +536,23 @@ mod tests {
             coat: None,
         });
         let models: Vec<_> = models.collect();
-        let mistake = |most: u64, target: [f32; 3]| {
+        let with = |fine_models: bool, most: u64, target: [f32; 3]| {
             let projection = Projection::Perspective { fov_degrees: 60.0 };
             let camera = Camera { position: [0.0; 3], target, projection };
             let matrix = crate::frame::view_projection(&camera, 1.0);
-            let frame = Frame { models: models.clone(), ..Frame::new(camera, [0.0; 3]) };
+            let quality = crate::Quality { fine_models, ..Default::default() };
+            let frame = Frame { models: models.clone(), quality, ..Frame::new(camera, [0.0; 3]) };
             renderer.painter.models.mistake_within(
                 most,
                 &frame,
                 &crate::sight::Sight::new(matrix, 1_000),
             )
         };
+        let mistake = |most, target| with(false, most, target);
         let ahead = [0.0, 0.0, -1.0];
         let whole = models.len() as u64 * 64 * 64 * 2;
         assert_eq!(mistake(whole, ahead).unwrap(), 0.5);
+        assert_eq!(with(true, whole, ahead).unwrap(), 0.125, "finer when asked");
         let (some, few) = (mistake(whole / 6, ahead).unwrap(), mistake(whole / 15, ahead).unwrap());
         assert!(0.5 < some && some < few, "{some} {few}");
         assert_eq!(mistake(whole / 15, [1.0, 0.0, -1.0]).unwrap(), few);

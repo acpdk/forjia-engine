@@ -31,6 +31,7 @@ use {
     crate::judge::{JudgeOptions, judge},
     crate::listen::listen,
     crate::measure::{measure, measure_play},
+    crate::motion::{MotionOptions, motion},
     crate::network::{NetworkOptions, network},
     crate::play::watch_devices,
     crate::pretend::measure_presses,
@@ -107,6 +108,10 @@ enum Command {
     /// wrong, how much and because of which light
     #[cfg(not(target_arch = "wasm32"))]
     Judge(JudgeOptions),
+    /// Draw some pictures that follow each other, and tell which things flicker, jump or leave a trail, how
+    /// much and where
+    #[cfg(not(target_arch = "wasm32"))]
+    Motion(MotionOptions),
     /// Play some logs without a window and find where the maps of the shadows of the sun should end, for
     /// `sun.shadow_ends` of the scene
     #[cfg(not(target_arch = "wasm32"))]
@@ -222,6 +227,8 @@ impl Cli {
             Command::Save(options) => save(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Judge(options) => judge(game, &options),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::Motion(options) => motion(game, &options),
             #[cfg(not(target_arch = "wasm32"))]
             Command::Rehearse(options) => rehearse(game, &options),
             #[cfg(not(target_arch = "wasm32"))]

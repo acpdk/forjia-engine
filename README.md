@@ -36,6 +36,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
 | `judge SCENE --inputs FILE --tick N [--reference FILE.ref] [--out FILE.png]` | [Which things have the wrong light](docs/judge.md) in the picture of that tick, how much and because of which light |
+| `motion SCENE --inputs FILE --tick N [--pictures N] [--aside M/S] [--ahead M/S] [--turn DEG/S] [--resolution SHARE] [--spread N] [--width W] [--height H] [--out FILE.png]` | [What flickers, jumps or leaves a trail](docs/motion.md) while the camera and the things move, on which entity, where and how much |
 | `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `network SCENE --inputs FILE [--players N] [--entity ID...] [--delay MS] [--jitter MS] [--loss PERCENT] [--seed N]` | How a game for several players is [seen by each one](docs/network.md) over an invented bad network, and what it costs |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
@@ -1385,7 +1386,7 @@ answer of the game. After the last `--` go the same commands as on a computer: `
 | `crates/forja-net` | One game played from several places; it opens no connection |
 | `crates/forja-connect` | Encrypted connections between the computers that play; the only crate that opens any |
 | `crates/forja-render` | Pictures, in a window or without one; the only crate that uses wgpu |
-| `crates/forja-judge` | The right light of a picture, computed slowly in the processor, to compare with |
+| `crates/forja-judge` | The right light of a picture, computed slowly in the processor, to compare with, and what fails when pictures follow each other |
 | `crates/forja-audio` | Decodes, places and mixes sound; the only crate that uses Kira |
 | `crates/forja-station` | The mix as a program of its own, for the thread of a browser that feeds the speakers |
 | `crates/forja-platform` | The window, the input devices and the speakers; the only crate that uses SDL, the page of a browser and `unsafe` |

@@ -24,6 +24,7 @@ mod file;
 mod fit;
 mod geometry;
 mod land;
+mod motion;
 mod paths;
 mod prepare;
 mod sight;
@@ -33,6 +34,7 @@ mod tree;
 mod zones;
 
 pub use compare::{Difference, Seen, Tile, compare, engine_light, shown};
+pub use motion::{Fault, FaultKind, Moment, Motion, motion};
 pub use paths::{Judge, Point, Reference};
 pub use sources::Source;
 pub use surface::environment;

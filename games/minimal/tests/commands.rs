@@ -126,6 +126,32 @@ fn capture_writes_a_picture_and_refuses_a_bad_size() {
 }
 
 #[test]
+fn motion_tells_what_fails_in_pictures_that_follow_each_other() {
+    let picture = std::env::temp_dir().join(format!("forja-motion-{}.png", std::process::id()));
+    let out = picture.to_str().unwrap();
+    let motion = |tick: &str, out: &str| {
+        let size = ["--width", "96", "--height", "64", "--pictures", "10"];
+        let command =
+            ["motion", SCENE, "--inputs", WIN, "--tick", tick, "--aside", "-1", "--out", out];
+        run(&[&command[..], &size].concat())
+    };
+    let (code, answer) = motion("60", out);
+    let data = &answer["data"];
+    assert_eq!((code, &data["pictures"], &data["ticks"]), (0, &json!(10), &json!([60, 78])));
+    for kind in ["flicker", "jump", "trail"] {
+        assert!(data["levels_off"][kind].is_number(), "{answer}");
+    }
+    for fault in data["faults"].as_array().unwrap() {
+        assert!(fault["levels"].as_f64() > Some(0.9) && fault["pixels"][3].is_u64(), "{fault}");
+    }
+    assert!(std::fs::read(&picture).unwrap().starts_with(b"\x89PNG"));
+    std::fs::remove_file(&picture).unwrap();
+    let (code, answer) = motion("9999", out);
+    assert_eq!(code, 2, "the inputs end before: {answer}");
+    assert_eq!(motion("60", "picture.txt").0, 2);
+}
+
+#[test]
 fn a_capture_of_an_event_shows_its_result() {
     let (_, answer) = run(&["run", SCENE, "--inputs", WIN]);
     let events = answer["data"]["events"].as_array().unwrap();
