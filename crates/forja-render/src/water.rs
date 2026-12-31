@@ -4,6 +4,7 @@ use forja_schema::Water;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
 use crate::ripples::{RippleMap, RippleMaps};
@@ -41,7 +42,7 @@ pub(crate) struct WaterPainter {
 type Wave = [f32; 4];
 
 impl WaterPainter {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let source = concat!(
             include_str!("picture_rays.wgsl"),
             include_str!("noise.wgsl"),
