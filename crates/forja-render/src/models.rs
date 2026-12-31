@@ -22,6 +22,7 @@ use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Eye, Places, Sight, mark_of};
+use crate::small_world::{Placed as Copied, Pose, SmallWorld, of_cloth, of_hair};
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{
@@ -40,6 +41,12 @@ const BYTES_PER_HOLD: u64 = 16;
 const BYTES_PER_BONE: usize = 48;
 /// Numbers that a shift takes in `place.wgsl`.
 const SHIFT_NUMBERS: usize = 5;
+
+/// The metres that the camera goes before the light copy of the scene looks again for the copies of models
+/// around it, how far these are, and how many there are at most.
+const COPIES_STEP: f32 = 8.0;
+const COPIES_REACH: f32 = 60.0;
+const MOST_COPIES: usize = 4_096;
 
 /// For what only its bones move.
 const STILL: Item = Item {
@@ -77,6 +84,10 @@ pub(crate) struct Models {
     /// What light needs to know of the models from afar, and the same in the graphics card.
     fields: Fields,
     field_buffer: OnceCell<wgpu::Buffer>,
+    /// The light copy of the scene for what reflects, when some look has `mirrors`.
+    small: SmallWorld,
+    /// Where the camera was when the copies around it were looked for.
+    copies_from: Cell<Vec3>,
 }
 
 /// A material of the game, as models use it.
@@ -228,6 +239,8 @@ impl Models {
             plain: OnceCell::new(),
             fields: Fields::default(),
             field_buffer: OnceCell::new(),
+            small: SmallWorld::default(),
+            copies_from: Cell::new(Vec3::INFINITY),
         }
     }
 
@@ -320,6 +333,8 @@ impl Models {
         let mut shared = SharedViews::new();
         let mut fields = Fields::default();
         let mut shapes = art.shapes();
+        let mut small = SmallWorld::default();
+        let has_mirrors = art.looks.iter().any(|look| look.mirrors);
         let mut load = |(name, model): (&String, &Model),
                         (patches, field): (Vec<Patches>, Option<Field>)| {
             let mut materials = self.materials.upload(device, queue, model, &mut shared);
@@ -329,6 +344,9 @@ impl Models {
                 let lands = self.lands.get_or_init(new);
                 Some(lands.load(device, heights, high - low, materials.pop()?))
             });
+            if has_mirrors {
+                small.add(name, model, &patches, art.lands.get(name).map(|it| &**it));
+            }
             let parts = model.meshes.iter().zip(patches).zip(materials);
             let bones = model.rig.as_ref().map(Rig::bones);
             let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
@@ -356,6 +374,10 @@ impl Models {
             .iter()
             .map(|(name, model)| Ok((name.clone(), load((name, model), shapes.take(name))?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
+        if has_mirrors {
+            small.finish(device, queue);
+        }
+        self.small = small;
         self.load_coats(device, art, images);
         self.fields = fields;
         self.field_buffer = OnceCell::new();
@@ -405,6 +427,57 @@ impl Models {
             let place = place_of(placed, loaded);
             Some(Thing::of_model(place, placed.item.color, loaded.bounds, loaded.field?))
         })
+    }
+
+    /// The light copy of what `frame` has, with its `shapes`, for `mirrors.wgsl`.
+    pub(crate) fn small_world(
+        &self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        frame: &Frame,
+        shapes: impl Iterator<Item = Item>,
+    ) -> wgpu::BindGroup {
+        let eye = Vec3::from(frame.camera.position);
+        let far = |placed: &PlacedModel| Vec3::from(placed.item.position).distance(eye);
+        let mut models: Vec<&PlacedModel> = frame.models.iter().collect();
+        models.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        let models = models.into_iter().filter_map(|placed| {
+            let loaded = self.loaded.get(&placed.model)?;
+            let pose = loaded
+                .rig
+                .as_ref()
+                .map(|rig| -> Pose<'_> { Box::new(move || rig.pose(&layers_of(placed, frame))) });
+            Some(Copied::Model(&placed.model, place_of(placed, loaded), placed.item.color, pose))
+        });
+        // They are looked for again only when the camera went some metres away.
+        let mut middle = self.copies_from.get();
+        if middle.distance(eye) >= COPIES_STEP {
+            middle = eye;
+            self.copies_from.set(eye);
+        }
+        let groups = frame
+            .groups
+            .iter()
+            .filter_map(|group| Some((group, self.groups.of(group, self.loaded(&group.model)?))));
+        let groups: Vec<_> = groups.collect();
+        let marks: Vec<u64> = groups.iter().map(|it| it.1.mark).collect();
+        let mark = mark_of((marks, middle.to_array().map(f32::to_bits)));
+        let copies = Box::new(move || {
+            let copies = groups.iter().flat_map(|(group, ready)| {
+                let color = group.model.item.color;
+                let near = ready.near(middle, COPIES_REACH);
+                near.into_iter().map(move |it| (&group.model.model[..], it, color))
+            });
+            copies.take(MOST_COPIES).collect()
+        });
+        let cloths = frame.cloths.iter().filter_map(|cloth| {
+            of_cloth(cloth, &self.carry(frame, cloth.on.as_ref())).map(Copied::Sheet)
+        });
+        let hairs = frame.hairs.iter().filter_map(|hair| {
+            of_hair(hair, &self.carry(frame, hair.on.as_ref())).map(Copied::Sheet)
+        });
+        let things = shapes.map(Copied::Shape).chain(models).chain(cloths).chain(hairs);
+        let lamps = u32::try_from(frame.lamps.len().min(128)).unwrap_or(0);
+        self.small.prepare(device, queue, things, (mark, copies), lamps)
     }
 
     /// The cells of all the models, for `things.wgsl`.
@@ -1138,6 +1211,10 @@ fn create_pipeline(
     let buffer = |array_stride, step_mode, attributes| {
         Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })
     };
+    let mut constants = stage.options().constants.to_vec();
+    if look.is_see_through {
+        constants.push(("IS_WAITING", 0.0));
+    }
     let targets = stage.targets(look.is_see_through.then_some(wgpu::BlendState::ALPHA_BLENDING));
     let mut buffers = vec![
         buffer(BYTES_PER_VERTEX, wgpu::VertexStepMode::Vertex, &vertex[..]),
@@ -1172,7 +1249,10 @@ fn create_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),
-            compilation_options: stage.options(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &constants,
+                ..Default::default()
+            },
             targets: &targets,
         }),
         multiview_mask: None,

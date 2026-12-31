@@ -25,7 +25,7 @@ pub(crate) struct Groups {
 
 /// The copies of a group, those of each square together.
 pub(crate) struct Ready {
-    mark: u64,
+    pub(crate) mark: u64,
     items: Vec<Item>,
     rows: Vec<u8>,
     things: Vec<(Ball, u64)>,
@@ -131,6 +131,15 @@ impl Ready {
             self.matrices.get(copies())?,
             self.items.get(copies())?,
         ))
+    }
+
+    /// The places of the copies that are near.
+    pub(crate) fn near(&self, eye: Vec3, reach: f32) -> Vec<Mat4> {
+        let near = |ball: &Ball| ball.middle.distance(eye) - ball.radius < reach;
+        let squares = self.squares.iter().filter(|it| near(&it.ball));
+        let copies = squares.flat_map(|it| it.copies.clone());
+        let copies = copies.filter(|it| self.things.get(*it).is_some_and(|it| near(&it.0)));
+        copies.filter_map(|it| self.matrices.get(it).copied()).collect()
     }
 
     /// The box around each square.

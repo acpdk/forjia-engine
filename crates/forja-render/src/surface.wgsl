@@ -41,13 +41,6 @@ struct Surface {
     is_unlit: bool,
 }
 
-// How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
-fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
-    let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
-    let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
-    return reflection * (-1.04 * a + r.z) + (1.04 * a + r.w) * grazed(reflection);
-}
-
 fn toward_eye(place: vec3f) -> vec3f {
     return normalize(view.eye.xyz - place * view.eye.w);
 }
@@ -67,6 +60,12 @@ fn roughness_of(surface: Surface) -> f32 {
     return clamp(surface.roughness, MIN_ROUGHNESS, 1.0);
 }
 
+// How much of what a surface reflects is added later, by `mirrors.wgsl`.
+fn found_later(roughness: f32) -> f32 {
+    if !IS_WAITING || view.mirrors.x == 0 { return 0.0; }
+    return mirrored_part(roughness);
+}
+
 fn seen(in: Corner, is_front: bool) -> Seen {
     let surface = surface_of(in, is_front);
     if surface.opacity < surface.cutoff { discard; }
@@ -84,15 +83,23 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let eye = toward_eye(in.world);
     let light = view.sun.xyz;
     let direct = matt + highlight(normal, eye, light, roughness, reflection);
-    var ambient = surface.color * view.ambient.rgb * open;
     let mirror = reflect(-eye, normal);
-    let near = reflected(in.world, mirror, roughness);
     let shine = mirrored_share(surface, max(dot(normal, eye), 0));
+    let later = found_later(roughness);
+    var near = vec4f(0);
+    if later < 1 { near = reflected(in.world, mirror, roughness); }
     let found = from_picture(in.clip, in.world, normal, mirror, roughness, shine);
+    var ambient = max(surface.color - shine * later, vec3f(0)) * view.ambient.rgb * open;
     if view.ambient.w > 0 || near.a + found.a > 0 || has_around() {
-        let around = arriving_twice(in.world, normal, mirror);
-        let far = mirrored_with(around.other, mirror, roughness);
-        let mirrored = mix(near.rgb + far * (1 - near.a), found.rgb, found.a);
+        var around = Arriving(vec4f(0), vec4f(0));
+        var mirrored = vec3f(0);
+        if later < 1 {
+            around = arriving_twice(in.world, normal, mirror);
+            let far = mirrored_with(around.other, mirror, roughness);
+            mirrored = mix(near.rgb + far * (1 - near.a), found.rgb, found.a) * (1 - later);
+        } else if any(matt > vec3f(0.004)) {
+            around.normal = arriving(in.world, normal);
+        }
         ambient = (matt * light_with(bounced(in.world, normal), around.normal, normal) + mirrored * shine) * open;
     }
     let is_thin = surface.is_thin || surface.transmission > 0;

@@ -265,6 +265,16 @@ impl Pose {
     }
 }
 
+/// What `bones`, from [`Rig::pose`], do to a corner.
+#[allow(clippy::arithmetic_side_effects, reason = "these are matrices of numbers with a point")]
+pub fn corner_move(vertex: &Vertex, bones: &[Mat4]) -> Mat4 {
+    let influences = vertex.bones.into_iter().zip(vertex.weights);
+    influences.filter(|(_, weight)| *weight > 0).fold(Mat4::ZERO, |sum, (bone, weight)| {
+        let bone = bones.get(usize::from(bone)).copied().unwrap_or_default();
+        sum + bone * (f32::from(weight) / f32::from(u16::MAX))
+    })
+}
+
 /// Where `bones`, from [`Rig::pose`], put a corner.
 pub(crate) fn place_corner(vertex: &Vertex, bones: &[Mat4]) -> Vec3 {
     let influences = vertex.bones.into_iter().zip(vertex.weights);

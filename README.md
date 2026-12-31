@@ -321,10 +321,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   it takes. When something changes, the light goes to the new one little by little, in about a third of
   a second at any rate of pictures, so that no picture waits for all of it.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
-  or a metal, reflect what the picture shows near them, where it is. The rougher they are, the more it
-  blurs, and a matt one shows nothing. What the picture does not show, such as what is behind the
-  camera or hidden, comes from the `room` or the sky, so a scene with both looks best. It costs the
-  most when a large part of the picture shines.
+  or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
+  they are, the more it blurs, and a matt one shows nothing. What the picture does not show is a little
+  simpler in them, so nothing needs to be prepared and no `room` is needed for it. Fire, smoke and particles are
+  not reflected. It costs the most when a large part of the picture shines.
 - `look` with `"focus": {"on": ["hero"]}` says what the player looks at, such as the two that talk. The sun
   and the lamps give it the shadows of real light: fine where two things touch, and softer the further
   they fall, as the real sun and a lamp of its size leave them. It is for talks and close views: what is
@@ -366,7 +366,7 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 - A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
   of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
-  and with `bounced_light` models send no light back.
+  with `bounced_light` models send no light back, and with `mirrors` they are not reflected.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
 ## Materials of the game

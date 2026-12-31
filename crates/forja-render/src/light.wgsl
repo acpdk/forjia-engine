@@ -34,6 +34,8 @@ struct View {
     air: vec4f,
     // The middle and the radius of the ball around what matters, or 0.
     matters: vec4f,
+    // 1 when `mirrors.wgsl` adds later what shiny surfaces reflect.
+    mirrors: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.
@@ -317,6 +319,21 @@ fn unfold(pixel: vec4f, side: f32) -> vec3f {
     let turned = (1 - abs(at.yx)) * select(vec2f(-1), vec2f(1), at >= vec2f(0));
     let flat = select(turned, at, height >= 0);
     return normalize(vec3f(flat.x, height, flat.y));
+}
+
+// How much of the light around a surface sends to the eye: the fit of Brian Karis for phones.
+fn reflected_share(to_eye: f32, roughness: f32, reflection: vec3f) -> vec3f {
+    let r = roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * to_eye)) * r.x + r.y;
+    return reflection * (-1.04 * a + r.z) + (1.04 * a + r.w) * grazed(reflection);
+}
+
+// How much of what a surface reflects `mirrors.wgsl` looks for, when it is there. A rough one reflects light
+// from so many sides that a ray says nothing: from the first number on it counts less, and nothing at the
+// second.
+const TOO_ROUGH = vec2f(0.4, 0.6);
+fn mirrored_part(roughness: f32) -> f32 {
+    return 1 - smoothstep(TOO_ROUGH.x, TOO_ROUGH.y, roughness);
 }
 
 // What a surface at `place` reflects from a direction, and how much of it the rooms know.

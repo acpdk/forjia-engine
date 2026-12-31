@@ -87,6 +87,8 @@ pub(crate) struct Eye<'a> {
     pub(crate) last: Mat4,
     /// The ball around what matters, whose shadows are as soft as real ones.
     pub(crate) matters: Option<(Vec3, f32)>,
+    /// Whether `mirrors.wgsl` adds later what shiny surfaces reflect.
+    pub(crate) has_mirrors: bool,
     /// The lamps when they are many, and how many pictures are joined before.
     pub(crate) many: Option<(&'a KeptLamps, u32)>,
     pub(crate) flat: &'a FlatMaps,
@@ -530,7 +532,7 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat }: Eye<'_>,
+        Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat, has_mirrors }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms, world): Lit<'_>,
@@ -546,7 +548,9 @@ impl Views {
         let shift = [right / size.0 as f32, down / size.1 as f32];
         let matters = matters.map_or(Vec4::ZERO, |(middle, radius)| middle.extend(radius));
         let of_eye = (shift, last, size, matters);
-        let numbers = view_bytes(matrix, camera, extras, of_eye, (frame, of_sun));
+        let mut numbers = view_bytes(matrix, camera, extras, of_eye, (frame, of_sun));
+        numbers.truncate(numbers.len().saturating_sub(16));
+        numbers.extend(to_bytes(&[f32::from(u8::from(has_mirrors)), 0.0, 0.0, 0.0]));
         let eye = Vec3::from(camera.position);
         let found = tiles_of(frame, (many.map(|(kept, _)| kept), flat), Some(matrix), eye, size);
         let many = many.map(|(kept, picture)| {
@@ -850,6 +854,8 @@ fn view_bytes(
     let reach = fog.as_ref().map_or(1.0, |fog| (fog.visibility * CELLS_REACH).min(FAR_METRES));
     numbers.extend([if is_lit { lit } else { 0.0 }, reach, width as f32, height as f32]);
     numbers.extend(matters.to_array());
+    // `prepare` says it for the picture.
+    numbers.extend([0.0; 4]);
     to_bytes(&numbers)
 }
 
