@@ -724,14 +724,6 @@ impl Painter {
         self.end_stage(encoder, "finish");
     }
 
-    /// The light that was computed before the game is played, if the scene has it.
-    fn light_prepared(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) -> Option<&Around> {
-        let look = frame.look.as_ref().filter(|look| look.bounced_light)?;
-        let light = self.prepared.get(look.prepared_light.as_ref()?)?;
-        let adder = self.adder.get_or_init(|| Adder::new(&self.device));
-        Some(light.light(&self.device, encoder, adder, frame))
-    }
-
     /// The light that arrives from all sides around the camera, if the scene asks for it.
     fn light_world(
         &self,
