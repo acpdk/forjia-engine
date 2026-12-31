@@ -7,6 +7,7 @@
 //!   waits for anybody.
 //! - A [`Client`] shows what its own player does at once. It guesses that the others go on as they were,
 //!   and when the server says otherwise it plays the last ticks again before the next picture.
+//! - The [`rehearsal`] plays a whole game over an invented bad network, the same way every time.
 //!
 //! Nothing here reads a clock or opens a connection: who calls says what time it is and carries the
 //! packets, which may be lost, repeated or arrive in another order.
@@ -16,10 +17,13 @@
 mod client;
 mod clock;
 mod held;
+mod link;
 mod messages;
+pub mod rehearsal;
 mod server;
 
 pub use client::{Client, Settled};
+pub use link::{Link, Weather};
 pub use messages::{BadPacket, MAX_PACKET_BYTES};
 pub use server::Server;
 
