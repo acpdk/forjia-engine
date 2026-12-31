@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::scene::check_name;
-use crate::{Diagnostic, Scene};
+use crate::{Diagnostic, Scene, Space};
 
 /// Ground made of heights, such as a valley or a mountain.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -34,6 +34,31 @@ impl Heights {
     /// How many rows there are.
     pub fn rows(&self) -> usize {
         self.values.len().checked_div(self.columns).unwrap_or_default()
+    }
+
+    /// The height and the slopes along x and z at a place, all as shares of the box of the ground
+    /// from its middle. Nothing outside of it.
+    pub fn under(&self, x: f32, z: f32) -> Option<[f32; 3]> {
+        let count = [self.columns, self.rows()].map(|it| it.saturating_sub(1));
+        let [across, down] = [(x + 0.5) * count[0] as f32, (z + 0.5) * count[1] as f32];
+        let is_inside = |at: f32, count: usize| at >= 0.0 && at < count as f32;
+        if !is_inside(across, count[0]) || !is_inside(down, count[1]) {
+            return None;
+        }
+        let (column, row) = (across as usize, down as usize);
+        let (more, less) = (across.fract(), down.fract());
+        let of = |right: usize, below: usize| {
+            self.at(row.saturating_add(below), column.saturating_add(right))
+        };
+        // Each square is cut from its top right to its bottom left.
+        let (corner, east, south) = if more + less <= 1.0 {
+            (of(0, 0), of(1, 0) - of(0, 0), of(0, 1) - of(0, 0))
+        } else {
+            let (east, south) = (of(1, 1) - of(0, 1), of(1, 1) - of(1, 0));
+            (of(1, 1) - east - south, east, south)
+        };
+        let height = corner + east * more + south * less;
+        Some([height, east * count[0] as f32, south * count[1] as f32])
     }
 
     /// The height at a row and a column, from -0.5 to 0.5; the nearest one when there is none.
@@ -90,12 +115,14 @@ impl Scene {
                     "Remove `corners` from the material, or change the heights.",
                 ));
             }
-            if entity.physics.is_some() {
+            if self.physics.as_ref().is_some_and(|it| it.space == Space::Flat)
+                && entity.physics.is_some()
+            {
                 found.push(Diagnostic::new(
-                    "land_with_physics",
+                    "land_in_the_plane",
                     format!("{path}.physics"),
-                    "a ground of heights is only drawn yet, and nothing would touch it",
-                    "Remove `physics`, and add shapes with it where something has to be stopped.",
+                    "in 2d nothing can walk on a ground of heights",
+                    "Use `\"space\": \"3d\"`, or a tile `map`.",
                 ));
             }
         }
@@ -125,7 +152,7 @@ mod tests {
     #[test]
     fn says_what_is_wrong_with_each_ground() {
         let scene = scene(json!({
-            "physics": {"space": "3d"},
+            "physics": {"space": "2d"},
             "lands": {"hill": {"heights": "hill.png"}},
             "materials": {"m": {"file": "m.wgsl", "corners": {"reach": 0.1}}},
             "entities": [
@@ -142,7 +169,7 @@ mod tests {
             ("unknown_land", "entities[1].land"),
             ("turned_land", "entities[2].rotation"),
             ("land_that_bends", "entities[3].material"),
-            ("land_with_physics", "entities[4].physics"),
+            ("land_in_the_plane", "entities[4].physics"),
         ];
         for wrong in expected {
             assert!(found.contains(&wrong), "{wrong:?} is not in {found:?}");

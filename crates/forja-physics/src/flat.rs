@@ -14,7 +14,7 @@ mod surroundings;
 mod walker;
 
 use forja_pieces::Cell;
-use forja_schema::Shape;
+use forja_schema::{Heights, Shape};
 use glam::{Quat, Vec3};
 use rapier::{AngVector, ColliderBuilder, Rotation, Vector};
 use rapier2d::{parry, prelude as rapier};
@@ -59,6 +59,15 @@ fn spun(spin: AngVector) -> Vec3 {
 /// The way along two walls at once: in 2D there is none.
 fn crease(_: Vec3, _: Vec3) -> Vec3 {
     Vec3::ZERO
+}
+
+/// Without depth there is no ground of heights, only its box.
+fn land_collider(_: &Heights, size: Vec3) -> ColliderBuilder {
+    collider(Shape::Box, size)
+}
+
+fn face_of(_: &dyn parry::shape::Shape, _: u32) -> Option<parry::shape::Segment> {
+    None
 }
 
 fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {

@@ -10,7 +10,7 @@ use super::rapier::{
     ColliderHandle, ContactManifold, Pose, QueryFilter, QueryFilterFlags, QueryPipeline, Real,
     Rotation, Shape, Vector,
 };
-use super::{moved, vector};
+use super::{face_of, moved, vector};
 
 /// The gap that a character leaves to everything, in metres, so that rounding never puts it inside.
 pub(crate) const SKIN: Real = 0.005;
@@ -149,6 +149,8 @@ impl<'a> Surroundings<'a> {
             Some((place, shape)) => (between.inverse().inv_mul(place), &**shape),
             None => (*between, other),
         };
+        let face = face_of(other, contact.subshape2);
+        let other = face.as_ref().map_or(other, |it| it as &dyn Shape);
         let way = moved(Vec3::ZERO, contact.local_n1);
         let own = self.shape.as_support_map()?.local_support_point(contact.local_n1);
         let theirs = other.as_support_map()?.support_point(&between, vector(-way));
