@@ -761,6 +761,33 @@ the one it has where it is deep.
   water does.
   Reflections look clean when the level has a `look`; without it they have some grain.
 
+## Liquids and sand in 2D
+
+`substances` describes what flows or piles up, and `pool` is the box of an entity in which they move. It
+needs `"physics": {"space": "2d"}`.
+
+```json
+"substances": {
+  "water": {"density": 1000, "color": [0.02, 0.16, 0.22], "clarity": 2.2, "shine": 0.9, "foam": 0.8},
+  "sand": {"density": 1600, "friction": 0.65, "color": [0.62, 0.42, 0.19], "grain": 0.7},
+  "lava": {"density": 2600, "viscosity": 900, "cohesion": 15, "color": [1, 0.17, 0.015], "light": 2.2,
+           "turns_into": {"water": "rock"}},
+  "rock": {"density": 2500, "friction": 1.2, "cohesion": 9000, "color": [0.03, 0.03, 0.03], "grain": 0.9}
+}
+```
+
+```json
+{"id": "pool", "position": [8, 4.5, 0], "size": [16, 9, 1], "color": [1, 1, 1],
+ "pool": {"cell": 0.1, "fill": [{"substance": "water", "position": [3, 2], "size": [4, 2]}]}}
+```
+
+- There is no kind of substance in the engine: the numbers make each one. `friction` is how steep it
+  piles up, `cohesion` how much it holds without a slope, and `viscosity` how thick it is.
+- `clarity` is how many metres of it things are seen through, `grain` how much its grains differ,
+  `shine` how much its edge shines, `foam` how white it gets where it is fast, and `light` how much it
+  gives. What gives light gets a dark crust in patches.
+- Nothing moves or draws them yet: `check` only says what is wrong in them.
+
 ## Cloth and hair
 
 Flags, curtains, capes and fur are described with a few numbers, and need no model or texture:
