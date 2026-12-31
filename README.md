@@ -28,7 +28,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 
 | Command | What it answers |
 |---|---|
-| `schema scene\|input\|bindings\|sounds\|promises` | JSON Schema of the format, the actions and axes of the game and its ticks per second |
+| `schema scene\|input\|bindings\|sounds\|promises` | JSON Schema of the format, the actions and axes of the game, its most players and its ticks per second |
 | `check SCENE [--inputs FILE] [--bindings FILE] [--sounds FILE]` | The mistakes of the first file that has any, each with its place and how to fix it; without any, the size, triangles, textures and animations of each model, and a warning for each image whose pixels do not fit |
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--physics] [--entity ID]` | How the game ended, its events and state, whether it [kept its promises](#promises-of-a-game) in every tick and [what is wrong in its physics](#faults-of-the-physics) |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
@@ -185,13 +185,16 @@ A level is a JSON file. This one is whole, and [the example](games/minimal/scene
 The rules are a type with the trait `Game`, and `main` gives it to `forja_cli::run`. Start from
 [games/starter](games/starter/src/lib.rs); [games/minimal](games/minimal/src/lib.rs) is a whole small game.
 
-- `State` is what the rules remember between ticks. Everything that changes goes there or in `World`: what is
+- `State` is what the rules remember between ticks, with `Clone`, `Serialize` and `Deserialize`. Everything that changes goes there or in `World`: what is
   kept elsewhere is neither saved nor repeated, and `verify` finds it.
 - `Action` and `Axis` are what a player does, and `ACTIONS` and `AXES` name them for input logs and bindings.
 - `check_scene` says what the rules need and the scene lacks, `start` gives the first `State`, and `status`
   whether the game goes on.
 - `step` runs in each tick, before the physics. `input.is_held(action)` is true or false, and
   `input.axis(axis)` goes from -1 to 1, from 0 to 1 for a pedal, or in counts for a mouse.
+- `PLAYERS` is how many can play at once, 1 unless the game says otherwise and 64 at most.
+  `input.player(number)` has what each one does, from 0, and nothing for one who is not in the game. In the input
+  log a span has its `player`. `play` gives all the devices to player 0.
 - `after_physics` runs when everything has moved, in the same tick: report there what hit something.
 - `world.bodies` has the entities by their id, `world.ids_with_tag("coin")` finds some, and `world.camera` is
   the camera. The rules change, add and remove them, and the next picture shows it.
@@ -1157,7 +1160,7 @@ cargo run -p minimal -- run games/minimal/scenes/arena.json --from middle.json -
 - It is JSON on one line. An agent may read it, or change it to try a situation without playing until
   there: `world.state` is the state of the game and `world.bodies` its entities.
   Some numbers take 64 bits, which JavaScript would change: edit it with something else, such as Python.
-- The state of a game has to be readable too: `#[derive(Deserialize, Serialize)]`. A saved game is read back
+- The state of a game has to be readable too: `#[derive(Clone, Deserialize, Serialize)]`. A saved game is read back
   before it is written, and refused when something would be lost.
 - With physics, what rests or slides may end a hair away from where it would have without stopping.
 - A change of the state in the rules makes older saved games unreadable, unless the new field has a
