@@ -23,9 +23,8 @@ jobs:
         # Windows takes long and GitHub lends few Macs, so both run once a change is on main.
         system: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || '["windows-2025", "macos-15", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.system }}
-    # Some computers of GitHub with Windows take twice as long as others, and 18 minutes more to
-    # compile when there is no cache, so 60 minutes were not enough.
-    timeout-minutes: 90
+    # Some computers of GitHub with Windows take twice as long as others, up to 45 minutes.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
