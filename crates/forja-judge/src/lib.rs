@@ -16,6 +16,7 @@
     reason = "nothing here changes a game, so the last bit may differ between systems"
 )]
 
+mod air;
 mod chance;
 mod compare;
 mod cubes;
