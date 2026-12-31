@@ -63,7 +63,7 @@ pub struct SmokeCloud {
 }
 
 /// All the smoke of the world.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Smokes {
     clouds: BTreeMap<String, Cloud>,
