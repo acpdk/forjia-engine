@@ -32,7 +32,7 @@ const EARTH: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct World<S> {
-    tick: u64,
+    pub(crate) tick: u64,
     /// Every entity by id, always visited in the same order.
     #[serde(deserialize_with = "unique_names")]
     pub bodies: BTreeMap<String, Body>,

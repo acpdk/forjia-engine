@@ -94,10 +94,16 @@ impl Sprites {
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
         };
-        let tiles = create_layout(device, "tiles", &[places, numbers]);
+        let depths = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let tiles = create_layout(device, "tiles", &[places, numbers, depths]);
         let drawers = AllDrawers::new(device, &views.layout, &layouts, &tiles);
-        let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
-        let one_tile = bind_tiles(device, &tiles, &tile, &[]);
+        let tile = upload(device, queue, wgpu::TextureFormat::Rg16Uint, (1, 1), &[0; 4]);
+        let whole = upload(device, queue, wgpu::TextureFormat::R8Unorm, (1, 1), &[255]);
+        let one_tile = bind_tiles(device, &tiles, (&tile, &whole), (&[], [0.0; 4]));
         Self { drawers, layouts, tiles, sheets: BTreeMap::new(), maps: BTreeMap::new(), one_tile }
     }
 
@@ -256,7 +262,7 @@ impl Sprites {
         &'a self,
         device: &wgpu::Device,
         (frame, index): (&'a Frame, usize),
-        Tiles { view, version }: Tiles,
+        Tiles { view, dug, rim, version }: Tiles,
         grid: Option<&Grid>,
     ) -> Option<Placed<'a>> {
         let PlacedMap { map: name, item, paint, blocks_light, .. } = frame.maps.get(index)?;
@@ -266,7 +272,7 @@ impl Sprites {
         let animations = sheet.sheet.animations.values();
         let cells: Vec<u32> = animations.map(|it| sheet.number_of(cell(it))).collect();
         let mark = mark_of((name, &cells, version));
-        let tiles = Some(bind_tiles(device, &self.tiles, &view, &cells));
+        let tiles = Some(bind_tiles(device, &self.tiles, (&view, &dug), (&cells, rim)));
         // The light goes a tile into the ground.
         let [width, height, _] = item.size;
         let (columns, rows) = (view.texture().width(), view.texture().height());
@@ -457,13 +463,16 @@ impl Place {
 fn bind_tiles(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    tiles: &wgpu::TextureView,
-    cells: &[u32],
+    (tiles, dug): (&wgpu::TextureView, &wgpu::TextureView),
+    (cells, rim): (&[u32], [f32; 4]),
 ) -> wgpu::BindGroup {
     let cells = cells.iter().copied().chain(std::iter::repeat(0)).take(CELLS);
     let cells = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("cells"),
-        contents: &cells.flat_map(u32::to_le_bytes).collect::<Vec<_>>(),
+        contents: &cells
+            .chain(rim.map(f32::to_bits))
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>(),
         usage: wgpu::BufferUsages::UNIFORM,
     });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -475,6 +484,7 @@ fn bind_tiles(
                 resource: wgpu::BindingResource::TextureView(tiles),
             },
             wgpu::BindGroupEntry { binding: 1, resource: cells.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(dug) },
         ],
     })
 }
