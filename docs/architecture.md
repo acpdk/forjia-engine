@@ -90,6 +90,7 @@ commands.
 | In a browser the engine runs without SDL, on `wasm32-unknown-unknown` and the one thread of the page, except for the mix | SDL needs Emscripten, whose graphics in wgpu are WebGL, without the compute shaders that the engine uses; threads need headers that many web servers do not let a page set |
 | `play` is one `async` function for every system | A computer waits inside it and a page gives its thread back, and the game loop is written once |
 | A page brings every file before the game starts | The rest of the engine reads files as on a disk, and nothing arrives late during the game |
+| Connections speak WebTransport, in a crate that nobody needs | It is the only way that programs and browsers share to send packets without waiting for the lost ones, and it is encrypted. It brings about 100 crates, which a game for one player never compiles |
 | wgpu stays in one crate | It had three major versions with breaking changes in 2026 |
 | Libraries are optimized also in development | Physics or decoding code would be too slow otherwise; they are compiled once |
 

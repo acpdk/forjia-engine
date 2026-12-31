@@ -20,6 +20,26 @@ exceptions = [
     { crate = "yoke-derive", allow = ["Unicode-3.0"] },
     { crate = "zerofrom", allow = ["Unicode-3.0"] },
     { crate = "zerofrom-derive", allow = ["Unicode-3.0"] },
+    # What forja-connect brings: encryption, and the names of computers in any alphabet.
+    { crate = "ring", allow = ["ISC"] },
+    { crate = "rustls-webpki", allow = ["ISC"] },
+    { crate = "untrusted", allow = ["ISC"] },
+    { crate = "subtle", allow = ["BSD-3-Clause"] },
+    { crate = "octets", allow = ["BSD-2-Clause"] },
+    { crate = "icu_collections", allow = ["Unicode-3.0"] },
+    { crate = "icu_locale_core", allow = ["Unicode-3.0"] },
+    { crate = "icu_normalizer", allow = ["Unicode-3.0"] },
+    { crate = "icu_normalizer_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_properties", allow = ["Unicode-3.0"] },
+    { crate = "icu_properties_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_provider", allow = ["Unicode-3.0"] },
+    { crate = "litemap", allow = ["Unicode-3.0"] },
+    { crate = "potential_utf", allow = ["Unicode-3.0"] },
+    { crate = "tinystr", allow = ["Unicode-3.0"] },
+    { crate = "writeable", allow = ["Unicode-3.0"] },
+    { crate = "zerotrie", allow = ["Unicode-3.0"] },
+    { crate = "zerovec", allow = ["Unicode-3.0"] },
+    { crate = "zerovec-derive", allow = ["Unicode-3.0"] },
     # Kira's decoder and one of its queues. The licence covers their own files
     # only: a game that ships them says where their source code is.
     { crate = "symphonia", allow = ["MPL-2.0"] },
@@ -43,6 +63,11 @@ skip = [
     { crate = "miniz_oxide@0.8.9", reason = "png needs 0.8, flate2 0.9" },
     { crate = "hashbrown@0.16.1", reason = "gpu-allocator and spade need 0.16, the rest 0.17" },
     { crate = "glam@0.33.12", reason = "nalgebra, inside Rapier, needs 0.33, Kira and the engine 0.34" },
+    { crate = "windows-sys@0.52.0", reason = "ring needs 0.52" },
+    { crate = "windows-sys@0.61.2", reason = "tokio and others need 0.61, the rest 0.101" },
+    { crate = "getrandom@0.2.17", reason = "ring needs 0.2, the rest 0.4" },
+    { crate = "rustc-hash@1.1.0", reason = "naga needs 1, quinn 2" },
+    { crate = "synstructure@0.13.2", reason = "macros only, while compiling: the readers of certificates still use syn 2" },
 ]
 
 [sources]
