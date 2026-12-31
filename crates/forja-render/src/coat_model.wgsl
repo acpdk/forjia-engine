@@ -15,8 +15,3 @@ fn surface_of(in: Corner, is_front: bool) -> Surface {
     }
     return coated(plain, in.world, in.uv, in.kind.y);
 }
-
-// Turns `v` by the unit quaternion `q`.
-fn turn(q: vec4f, v: vec3f) -> vec3f {
-    return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
-}

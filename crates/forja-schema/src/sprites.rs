@@ -402,12 +402,13 @@ impl Scene {
                 entity.sprite.is_some(),
                 entity.puppet.is_some(),
                 entity.map.is_some(),
+                entity.land.is_some(),
             ];
             if looks.iter().filter(|is_there| **is_there).count() > 1 {
                 found.push(Diagnostic::new(
                     "several_looks",
                     &path,
-                    "it has more than one of `model`, `sprite`, `puppet` and `map`",
+                    "it has more than one of `model`, `sprite`, `puppet`, `map` and `land`",
                     "Keep one, or use one entity for each.",
                 ));
             }

@@ -39,13 +39,27 @@ impl Models {
             Box::new(move |it| pixels_of_lamp(lamp, side, it))
         });
         let lamps: Vec<_> = lamps.collect();
+        let groups = frame.groups.iter().filter_map(|it| Some((it, self.loaded(&it.model)?)));
+        let groups: Vec<_> = groups
+            .flat_map(|(group, loaded)| {
+                let seen = self.groups.of(group, loaded).seen_from(self.eye.get());
+                seen.into_iter().map(move |it| (loaded, it.count(), it.pixels))
+            })
+            .collect();
         let of_eye = |pixels: &dyn Fn(Ball) -> Option<f32>, mistake: f32| {
             let triangles = models.iter().filter_map(|(loaded, seen)| {
                 Some(loaded.triangles_with(mistake / (pixels(seen.ball)? * seen.scale)))
             });
             triangles.fold(0, u64::saturating_add)
         };
-        let of_camera = |mistake: f32| of_eye(&camera, mistake);
+        let of_camera = |mistake: f32| {
+            // Lamps do not count them yet.
+            let of_groups = groups.iter().fold(0_u64, |sum, (loaded, copies, pixels)| {
+                let each = loaded.triangles_with(mistake / pixels);
+                sum.saturating_add(each.saturating_mul(*copies))
+            });
+            of_eye(&camera, mistake).saturating_add(of_groups)
+        };
         let count = |mistake: f32| {
             let of_lamps =
                 lamps.iter().map(|it| of_eye(it, mistake).saturating_mul(FACES as u64)).collect();

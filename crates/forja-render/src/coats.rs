@@ -86,7 +86,21 @@ const BEFORE_OF_MODELS: &str = concat!(
     include_str!("surface.wgsl"),
     include_str!("model.wgsl"),
     include_str!("at.wgsl"),
+    include_str!("turn.wgsl"),
     include_str!("coat_model.wgsl")
+);
+/// The same for the ground.
+const BEFORE_OF_LANDS: &str = concat!(
+    include_str!("moved.wgsl"),
+    include_str!("noise.wgsl"),
+    include_str!("place.wgsl"),
+    include_str!("sheen.wgsl"),
+    include_str!("surface.wgsl"),
+    include_str!("model.wgsl"),
+    include_str!("land.wgsl"),
+    include_str!("at.wgsl"),
+    include_str!("turn.wgsl"),
+    include_str!("land_coat.wgsl")
 );
 /// The same for cloth.
 const BEFORE_OF_CLOTHS: &str = concat!(
@@ -189,6 +203,11 @@ impl MaterialArt {
     /// The same for models.
     pub(crate) fn shader_of_models(&self) -> String {
         self.after(BEFORE_OF_MODELS, (2, BINDING_OF_MODELS))
+    }
+
+    /// The same for the ground, where the heights are in place of the bones.
+    pub(crate) fn shader_of_lands(&self) -> String {
+        self.after(BEFORE_OF_LANDS, (2, BINDING_OF_MODELS))
     }
 
     /// The same when the graphics card chooses what to draw of them.
