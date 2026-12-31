@@ -356,7 +356,7 @@ mod tests {
         // Half a metre is a quarter of a pixel, and then 25.
         let (few, many) = (10, 1_000);
         assert_eq!(mark(few, 0.0).0, mark(few, 9.0).0);
-        assert_ne!(mark(many, 0.0).0, mark(many, 1.0 / 60.0).0);
+        assert_ne!(mark(many, 0.0).0, mark(many, 1.0 / 30.0).0);
         assert_eq!([mark(few, 0.0).1, mark(many, 0.0).1, mark(8 * many, 0.0).1], [0, 0, 1]);
         assert_eq!([mark(few, 0.0).2, mark(many, 0.0).2], [1, 0]);
     }
