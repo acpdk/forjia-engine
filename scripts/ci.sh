@@ -51,7 +51,7 @@ cross)
     for target in aarch64-linux-android aarch64-apple-ios aarch64-pc-windows-msvc x86_64-apple-darwin; do
         rustup target add "$target"
         # The encryption of forja-connect is C, and needs the tools of each system: `native` compiles it.
-        cargo check --workspace --exclude forja-connect --target "$target" --locked
+        cargo check --workspace --exclude forja-connect --exclude together --target "$target" --locked
     done
     ;;
 android)

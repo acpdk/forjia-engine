@@ -43,6 +43,8 @@ mod models;
 mod motion;
 #[cfg(not(target_arch = "wasm32"))]
 mod network;
+#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+mod online;
 mod pace;
 #[cfg(target_arch = "wasm32")]
 mod page_capture;

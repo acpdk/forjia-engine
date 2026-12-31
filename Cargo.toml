@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "games/*", "examples/hair", "examples/smoke"]
+members = ["crates/*", "games/*", "examples/hair", "examples/smoke", "examples/together"]
 resolver = "3"
 
 [workspace.package]
@@ -19,6 +19,7 @@ forja-work = { path = "crates/forja-work" }
 forja-pieces = { path = "crates/forja-pieces" }
 forja-physics = { path = "crates/forja-physics" }
 forja-net = { path = "crates/forja-net" }
+forja-connect = { path = "crates/forja-connect" }
 forja-puppets = { path = "crates/forja-puppets" }
 forja-platform = { path = "crates/forja-platform" }
 forja-render = { path = "crates/forja-render" }

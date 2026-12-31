@@ -31,6 +31,17 @@ player.
 
 ## Connections
 
+A game has the commands `serve` and `join` when its `Cargo.toml` asks for them, with
+`forja-cli = { …, features = ["online"] }`, as [the example](../examples/together) does:
+
+    cargo run -p together -- serve examples/together/scene.json --players 2
+    cargo run -p together -- join 127.0.0.1:4433 examples/together/scene.json --fingerprint HEX \
+        --inputs examples/together/inputs.json
+
+`serve` writes at once a line with its `address` and its `fingerprint`, begins when the players are in and ends when the
+rules say so, after `--ticks`, or when nobody has been in for 30 seconds. `join` ends with the game or with its input
+log. A server on the internet needs its UDP port open.
+
 `forja-connect` opens them. `Door` is the one of the server, `Line` the one of each player, and both carry packets
 without waiting for one that was lost. They speak WebTransport, so the same door will serve computers, phones and
 browsers, over one UDP port.

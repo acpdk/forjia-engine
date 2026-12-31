@@ -42,6 +42,9 @@ use {
     std::panic::{AssertUnwindSafe, catch_unwind},
 };
 
+#[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+use crate::online::{JoinOptions, ServeOptions, join, serve};
+
 #[derive(Parser)]
 #[command(about = "Play and check this game. Every answer is one JSON object.")]
 pub(crate) struct Cli {
@@ -123,6 +126,13 @@ enum Command {
     /// Play a log for several players over an invented bad network, and tell how each one saw the game
     #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Network(NetworkOptions),
+    /// Play the game that counts for players on other computers. It writes its address and its fingerprint in a
+    /// first line, and how the game ended in the last
+    #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+    Serve(ServeOptions),
+    /// Play an input log at its real pace as one more player of a game that `serve` serves, without a window
+    #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+    Join(JoinOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     #[cfg(not(feature = "for_players"))]
     Save(SaveOptions),
@@ -244,6 +254,13 @@ impl Cli {
             Command::Rehearse(options) => rehearse(game, &options),
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Network(options) => network(game, &options),
+            #[cfg(all(
+                feature = "online",
+                not(any(target_arch = "wasm32", feature = "for_players"))
+            ))]
+            Command::Serve(options) => serve(game, &options),
+            #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+            Command::Join(options) => join(game, &options),
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);

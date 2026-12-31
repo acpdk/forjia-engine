@@ -13,6 +13,8 @@ workspace = true
 [features]
 # The program that players get: it only does `play`, and `check` to try the package.
 for_players = []
+# `serve` and `join`, for a game played from several places. They bring the encryption of `forja-connect`.
+online = ["dep:forja-connect"]
 
 [dependencies]
 clap.workspace = true
@@ -30,6 +32,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+forja-connect = { workspace = true, optional = true }
 forja-judge.workspace = true
 forja-net.workspace = true
 glam.workspace = true
