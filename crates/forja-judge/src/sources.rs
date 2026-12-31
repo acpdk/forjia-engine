@@ -78,16 +78,27 @@ impl Judge<'_> {
         for turn in 0..u64::from(paths) {
             let mut chance = Chance::new(seed, turn);
             let ray = (place + normal * nudge(place), chance.around(normal));
-            let end = self.follow_each(ray, sources, zones, &mut chance, &mut found);
-            if let (Some((zone, share)), Some(zones)) = (end, zones) {
-                zones.add_to(&mut found, zone, share);
-            }
+            self.add_light(ray, (sources, zones), &mut chance, &mut found);
         }
         found.iter_mut().for_each(|it| *it /= paths as f32);
         found
     }
 
-    /// Adds to `found` the light of each source that arrives along a ray, against `toward`. The path ends
+    /// Adds to `found` the light of each source that arrives along a ray, against `toward`.
+    pub(crate) fn add_light(
+        &self,
+        ray: (Vec3, Vec3),
+        (sources, zones): (&[Source], Option<&Zones>),
+        chance: &mut Chance,
+        found: &mut [Vec3],
+    ) {
+        let end = self.follow_each(ray, sources, zones, chance, found);
+        if let (Some((zone, share)), Some(zones)) = (end, zones) {
+            zones.add_to(found, zone, share);
+        }
+    }
+
+    /// The same, but the path ends
     /// at the first of the `zones`: this says which one, and the share of what arrives there that goes on.
     pub(crate) fn follow_each(
         &self,

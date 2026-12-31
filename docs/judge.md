@@ -30,6 +30,11 @@ to the same light, so a colour may change without following any light again. `Zo
 all the surfaces of a level, so that a path ends at the first thing that it meets: there is far less noise
 where light only gets in through a door.
 
+`Judge::prepare` computes the light from all sides of a whole level from the cameras of some plays, as a
+`PreparedLight` that goes to a file. It looks from those cameras at what they may see, follows light from
+there, and puts cubes of places in the air, finer where one cube is more than 3.5 percent wrong, up to
+2,500. Then it fits the light of the places to all that it followed, so what is behind a wall counts little.
+
 ## What is right here
 
 Light travels as in the real world, with as many bounces as it has. The sun, the lamps, the sky and

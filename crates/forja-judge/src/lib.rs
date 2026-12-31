@@ -18,10 +18,14 @@
 
 mod chance;
 mod compare;
+mod cubes;
 mod file;
+mod fit;
 mod geometry;
 mod land;
 mod paths;
+mod prepare;
+mod sight;
 mod sources;
 mod surface;
 mod tree;
