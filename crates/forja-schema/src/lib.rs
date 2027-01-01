@@ -24,6 +24,7 @@ mod music_track;
 mod paint;
 mod parse;
 mod physics;
+mod pools;
 mod promises;
 mod puppets;
 mod scene;
@@ -76,6 +77,7 @@ pub use physics::{
     MAX_OVERLAPS, MAX_SLOPE, MAX_SOLID_SIZE, MAX_STEP, MIN_DENSITY, MIN_SOLID_SIZE, Motion,
     ScenePhysics, Space,
 };
+pub use pools::{Fill, MAX_POOL_CELLS, MAX_SUBSTANCES, Pool, Substance};
 pub use promises::{Changes, MAX_PROMISES, Promise, Promises};
 pub use puppets::{
     Actor, MAX_PART_BONES, MAX_PARTS, MAX_POSES, MAX_PUPPET_BONES, MAX_PUPPETS, Part, Pose, Puppet,
