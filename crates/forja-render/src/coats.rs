@@ -11,7 +11,7 @@ use crate::bends::Orders;
 use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::cloths::{self, Coated};
 use crate::coat_images::CoatImages;
-use crate::device::Device;
+use crate::device::{Device, Known};
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::{eye_of, to_bytes};
 use crate::items::{self, create_pipeline};
@@ -193,8 +193,13 @@ const NO_ITEM: Item = Item {
 };
 
 impl MaterialArt {
-    /// What the graphics card runs for shapes, with the file of the game at the end.
+    /// What the graphics card runs for shapes, for who reads it without one.
     pub fn shader(&self) -> String {
+        [self.shader_of_shapes(), Known::default().source()].concat()
+    }
+
+    /// The same with the file of the game at the end.
+    fn shader_of_shapes(&self) -> String {
         let through = if self.sees_behind { THROUGH } else { "" };
         let grid = if self.reads_grid { include_str!("grid.wgsl") } else { "" };
         let filled = if self.fills { fills::SHADER } else { "" };
@@ -284,7 +289,7 @@ impl MaterialArt {
                 return Err(MaterialMistake { line: Some(line), message: message.to_string() });
             }
         }
-        self.check_in(&self.shader())?;
+        self.check_in(&self.shader_of_shapes())?;
         if self.goes_on_models() {
             self.check_in(&self.shader_of_models())?;
             self.check_in(&self.shader_of_chosen())?;
@@ -297,8 +302,6 @@ impl MaterialArt {
     fn check_in(&self, whole: &str) -> Result<(), MaterialMistake> {
         use wgpu::naga::front::wgsl;
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
-
-        use crate::device::Known;
 
         // With what the shaders of any game have at their end.
         let whole = &[whole, &Known::default().source()].concat();
@@ -372,7 +375,8 @@ impl Coats {
     ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |name: &String, material: &MaterialArt, images: &CoatImages| {
-            let shader = Stage::compile_whole(device, "material of the game", material.shader());
+            let shader =
+                Stage::compile_whole(device, "material of the game", material.shader_of_shapes());
             let filling = material.fills.then(|| self.fills.prepare(device, &shader));
             let has_holes = material.has_holes();
             let sees_behind = material.sees_behind;
