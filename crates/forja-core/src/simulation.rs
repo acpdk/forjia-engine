@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::{
-    Camera, Controls, Diagnostic, Forces, InputFrame, InputLog, Look, MusicTrack, Scene, SoundLoop,
-    Text,
+    Camera, Controls, Diagnostic, Forces, InputFrame, InputLog, InputReader, Look, MusicTrack,
+    Scene, SoundLoop, Text,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -380,17 +380,18 @@ impl<'a, G: Game> Simulation<'a, G> {
     }
 }
 
-/// What an input log says at `tick`. Every player that the game can have is in it.
-fn input_at<G: Game>(inputs: &InputLog, tick: u64) -> Input<G> {
-    let frames: Vec<_> =
-        (0..G::PLAYERS).map(|player| Some(inputs.of_player(player, tick))).collect();
+/// What an input log says now.
+fn input_of<G: Game>(inputs: &InputReader<'_>) -> Input<G> {
+    let frames: Vec<_> = (0..G::PLAYERS).map(|player| inputs.of_player(player)).collect();
     Input::of_players(&frames)
 }
 
 /// A game being played from an input log.
 pub struct Replay<'a, G: Game> {
     simulation: Simulation<'a, G>,
-    inputs: &'a InputLog,
+    inputs: InputReader<'a>,
+    /// Ticks of the inputs.
+    ticks: u64,
     /// The tick of the world at tick 0 of the inputs.
     first_tick: u64,
     input: Input<G>,
@@ -405,12 +406,14 @@ impl<'a, G: Game> Replay<'a, G> {
 
     /// Goes on with `simulation`; tick 0 of `inputs` is its next tick.
     pub fn of(simulation: Simulation<'a, G>, inputs: &'a InputLog) -> Self {
+        let mut reader = InputReader::new(inputs);
         Self {
+            input_changes_at: reader.go_to(0),
+            input: input_of(&reader),
+            inputs: reader,
+            ticks: inputs.ticks,
             first_tick: simulation.world().ticks_played(),
             simulation,
-            inputs,
-            input: input_at(inputs, 0),
-            input_changes_at: inputs.next_change(0),
         }
     }
 
@@ -451,12 +454,12 @@ impl<'a, G: Game> Replay<'a, G> {
     /// Plays one tick. Returns false, and changes nothing, once the game or the log has ended.
     pub fn step(&mut self) -> bool {
         let tick = self.world().ticks_played().saturating_sub(self.first_tick);
-        if tick >= self.inputs.ticks {
+        if tick >= self.ticks {
             return false;
         }
         if tick >= self.input_changes_at {
-            self.input = input_at(self.inputs, tick);
-            self.input_changes_at = self.inputs.next_change(tick);
+            self.input_changes_at = self.inputs.go_to(tick);
+            self.input = input_of(&self.inputs);
         }
         self.simulation.step(&self.input)
     }
@@ -606,7 +609,7 @@ mod tests {
     }
 
     fn log(ticks: u64) -> InputLog {
-        InputLog { format: 1, ticks, spans: Vec::new() }
+        InputLog { format: 1, ticks, players: None, spans: Vec::new() }
     }
 
     fn divergence(game: &Leaky) -> Option<u64> {
@@ -771,6 +774,20 @@ mod tests {
         log.spans.push(span(3, 0, 1));
         let found = log.validate(&controls_of::<Several>());
         assert_eq!((found[0].code, found[0].path.as_str()), ("unknown_player", "spans[3].player"));
+    }
+
+    #[test]
+    fn who_played_alone_is_alone_when_it_is_repeated() {
+        let scene = scene(1);
+        let mut alone = Simulation::new(&Several, &scene);
+        (0..3).for_each(|_| assert!(alone.step(&Input::from(&InputFrame::default()))));
+        for (players, there) in [(Some(1), 1), (None, 3)] {
+            let log = InputLog { players, ..log(3) };
+            let mut replay = Replay::new(&Several, &scene, &log);
+            replay.run_until(u64::MAX);
+            assert_eq!(replay.world().state.len(), there, "{players:?}");
+            assert_eq!(replay.world().state == alone.world().state, there == 1);
+        }
     }
 
     #[test]
