@@ -3,7 +3,6 @@ use std::cell::OnceCell;
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
-use crate::device::Device;
 use crate::fills::{self, crosses};
 use crate::frame::{PlacedHole, PlacedSmoke, eye_of, to_bytes};
 use crate::painter::LIGHT;
@@ -88,7 +87,7 @@ impl SmokePainter {
     /// Computes the light in all the smoke. `view` has the shadows.
     pub(crate) fn light(
         &self,
-        device: &Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         (views, view): (&Views, &wgpu::BindGroup),
@@ -192,7 +191,7 @@ fn numbers_of(smoke: &PlacedSmoke, holes: &[PlacedHole], seconds: f32) -> Vec<f3
 }
 
 impl Tools {
-    fn new(device: &Device, queue: &wgpu::Queue, views: &Views) -> Self {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
         let common = include_str!("smoke.wgsl");
         let compile =
             |label, source: &str| Stage::compile(device, label, &[common, source].concat());

@@ -1,4 +1,4 @@
-//! What rooms reflect, drawn whole or in the parts whose turn it is, and the light prepared for them.
+//! What rooms reflect, drawn whole or in the parts whose turn it is.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -6,35 +6,17 @@ use super::{Painter, Things, begin_again};
 use crate::reflections;
 use crate::sight::Sight;
 use crate::spread::RoomPart;
-use crate::summed::Adder;
 use crate::view::{RoomView, Stage};
-use crate::world::Around;
 use crate::{Frame, Item};
 
 impl Painter {
-    /// The light that was computed before the game is played, if the scene has it.
-    pub(super) fn light_prepared(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &Frame,
-    ) -> Option<&Around> {
-        let look = frame.look.as_ref().filter(|look| look.bounced_light)?;
-        // The light of a flat level bounces across x and y instead.
-        if Stage::bounces_flat(frame) {
-            return None;
-        }
-        let light = self.prepared.get(look.prepared_light.as_ref()?)?;
-        let adder = self.adder.get_or_init(|| Adder::new(&self.device));
-        Some(light.light(&self.device, encoder, adder, frame))
-    }
-
     /// Draws what is seen from the middle of each room that changed, shared out between `spread` pictures.
     pub(super) fn draw_rooms(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
         things: &Things<'_>,
-        (rooms, spread, prepared): (&[Item], u32, Option<&Around>),
+        (rooms, spread): (&[Item], u32),
         view_of: impl Fn(&Item) -> RoomView,
     ) {
         if rooms.is_empty() {
@@ -45,7 +27,7 @@ impl Painter {
         for (index, part) in self.reflections().turns.next(&marks.collect::<Vec<_>>(), spread) {
             let Some(room) = rooms.get(index) else { continue };
             let index = u32::try_from(index).unwrap_or(0);
-            self.draw_room(encoder, frame, things, (index, room, view_of(room)), (&part, prepared));
+            self.draw_room(encoder, frame, things, (index, room, view_of(room)), &part);
             self.has_shared.set(true);
             self.end_stage(encoder, "rooms");
         }
@@ -76,12 +58,12 @@ impl Painter {
         frame: &Frame,
         things: &Things<'_>,
         (index, item, room): (u32, &Item, RoomView),
-        (part, prepared): (&RoomPart, Option<&Around>),
+        part: &RoomPart,
     ) {
         let reflections = self.reflections();
         let (matrices, sun_map) = (room.faces, room.sun_map);
         let bounces = reflections.first_bounces(&self.device);
-        let of_room = (item, &bounces, prepared);
+        let of_room = (item, &bounces);
         let (faces, relight, shadows) =
             self.views.prepare_room(&self.device, &self.queue, frame, of_room, room);
         if !part.sides.is_empty() {

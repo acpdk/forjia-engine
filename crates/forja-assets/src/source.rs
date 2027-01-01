@@ -85,10 +85,7 @@ pub(crate) fn refuse_uri(uri: &str) -> AssetError {
 }
 
 /// Reads a file inside `folder`, so that a scene from elsewhere cannot name any other.
-///
-/// # Errors
-/// When it cannot be read, is too large or is outside the folder.
-pub fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
+pub(crate) fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
     let shown: String = file.chars().take(MAX_SHOWN).collect();
     let is_inside = Path::new(file).components().all(|part| matches!(part, Component::Normal(_)));
     if file.is_empty() || !is_inside || file.contains(['\\', ':']) {
