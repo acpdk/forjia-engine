@@ -144,3 +144,18 @@ fn measure() {
         times[1_000], times[1_980], times[1_999]
     );
 }
+
+#[test]
+fn an_identity_that_was_written_is_the_same_one() {
+    let first = Identity::new(&["localhost"]).unwrap();
+    let again = Identity::from_text(&first.to_text()).unwrap();
+    assert_eq!(first.fingerprint(), again.fingerprint());
+    let mut door = Door::open((Ipv4Addr::LOCALHOST, 0).into(), &again, 1).unwrap();
+    let line = Line::between_servers(&door.address().to_string(), Some(&first.fingerprint()));
+    let mut line = line.unwrap();
+    assert_eq!(settled(&mut line), State::Open);
+    assert!(matches!(door.wait(PATIENCE), Some(Event::Came(_))));
+    for damaged in ["", "00:", "zz:00", "00:00"] {
+        assert!(Identity::from_text(damaged).is_err(), "{damaged}");
+    }
+}
