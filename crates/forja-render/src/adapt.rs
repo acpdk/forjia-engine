@@ -5,6 +5,7 @@ use wgpu::util::DeviceExt;
 use crate::Frame;
 use crate::finish::{create_pipeline, create_step, fill};
 use crate::frame::to_bytes;
+use crate::picture_device::PictureDevice;
 
 /// One number with 32 bits, because in 16 the small steps of many pictures per second are lost.
 const NUMBER: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -60,7 +61,7 @@ impl Adapt {
     /// has at once the one that it asks for.
     pub(crate) fn follow(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
         light: &wgpu::TextureView,
@@ -83,7 +84,7 @@ impl Adapt {
             contents: &to_bytes(&numbers),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let cells = create_step(device, NUMBER, (CELLS, CELLS));
+        let cells = device.take_step(NUMBER, (CELLS, CELLS));
         let source = [
             (0, wgpu::BindingResource::TextureView(light)),
             (1, wgpu::BindingResource::Sampler(&self.sampler)),

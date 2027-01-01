@@ -3,7 +3,7 @@ use crate::view::{Stage, Views};
 
 /// For each place: the light from all sides that reaches it, from 0 to 1, its distance to the camera,
 /// and the share of the sun that something close hides.
-const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The same before neighbours are joined: the distance is below 0 where something hides the sun.
 const ROUGH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 

@@ -6,6 +6,7 @@ use wgpu::util::DeviceExt;
 
 use crate::frame::to_bytes;
 use crate::painter::{COLOR, LIGHT};
+use crate::picture_device::PictureDevice;
 
 /// Most times that the light is halved to spread it.
 const MAX_STEPS: u32 = 6;
@@ -160,7 +161,7 @@ impl Finish {
     /// already.
     pub(crate) fn apply(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (look, exposure, eye): (Option<&Look>, Option<&wgpu::Texture>, Mat3),
         (light, size, picture): (&wgpu::TextureView, (u32, u32), &wgpu::Texture),
@@ -211,21 +212,21 @@ impl Finish {
         let small_steps = || self.small.get_or_init(|| Small::new(device));
         if is_steady {
             let steps = small_steps();
-            let soft = create_step(device, LIGHT, full);
+            let soft = device.take_step(LIGHT, full);
             fill(device, encoder, &steps.finish, &entries, (&soft, 0.0));
             let source = [(0, wgpu::BindingResource::TextureView(&soft))];
             return fill(device, encoder, &steps.sharpen_light, &source, (&target, 0.0));
         }
         if size != full {
             let steps = small_steps();
-            let mut small = create_step(device, LIGHT, size);
+            let mut small = device.take_step(LIGHT, size);
             fill(device, encoder, &steps.finish, &entries, (&small, 0.0));
             if is_smooth {
-                let smooth = create_step(device, LIGHT, size);
+                let smooth = device.take_step(LIGHT, size);
                 fill(device, encoder, &steps.edges, &self.source(&small), (&smooth, 0.0));
                 small = smooth;
             }
-            let large = create_step(device, LIGHT, full);
+            let large = device.take_step(LIGHT, full);
             for (pipeline, source, target) in
                 [(&steps.enlarge, &small, &large), (&steps.sharpen, &large, &target)]
             {
@@ -237,7 +238,7 @@ impl Finish {
         if !is_smooth {
             return fill(device, encoder, &self.finish, &entries, (&target, 0.0));
         }
-        let stepped = create_step(device, COLOR, size);
+        let stepped = device.take_step(COLOR, size);
         fill(device, encoder, &self.finish, &entries, (&stepped, 0.0));
         fill(device, encoder, &self.edges, &self.source(&stepped), (&target, 0.0));
     }
@@ -246,7 +247,7 @@ impl Finish {
     /// too small.
     fn find_zones(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         entries: &[(u32, wgpu::BindingResource<'_>)],
         (width, height): (u32, u32),
@@ -256,20 +257,20 @@ impl Finish {
         if width.min(height) < 4 * SMALLEST_SIDE {
             return None;
         }
-        let first = create_step(device, LIGHT, (width, height));
+        let first = device.take_step(LIGHT, (width, height));
         fill(device, encoder, &self.zones.find, entries, (&first, 0.0));
         let mut sizes = vec![(width, height)];
         let mut steps = vec![first];
         while width.min(height) >= 2 * SMALLEST_SIDE {
             (width, height) = (width / 2, height / 2);
-            let half = create_step(device, LIGHT, (width, height));
+            let half = device.take_step(LIGHT, (width, height));
             fill(device, encoder, &self.zones.halve, &self.source(steps.last()?), (&half, 0.0));
             steps.push(half);
             sizes.push((width, height));
         }
         let mut joined: Option<wgpu::TextureView> = None;
         for index in (0..steps.len().saturating_sub(1)).rev() {
-            let next = create_step(device, LIGHT, *sizes.get(index)?);
+            let next = device.take_step(LIGHT, *sizes.get(index)?);
             let mut entries = self.source(steps.get(index)?).to_vec();
             entries
                 .push((2, wgpu::BindingResource::TextureView(steps.get(index.saturating_add(1))?)));
@@ -289,7 +290,7 @@ impl Finish {
     /// The light around everything, at half the size. Nothing when the picture is too small.
     fn spread(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         light: &wgpu::TextureView,
         (mut width, mut height): (u32, u32),
@@ -300,7 +301,7 @@ impl Finish {
                 break;
             }
             (width, height) = (width / 2, height / 2);
-            let half = create_step(device, LIGHT, (width, height));
+            let half = device.take_step(LIGHT, (width, height));
             let pipeline = if steps.is_empty() { &self.first } else { &self.shrink };
             let source = self.source(steps.last().unwrap_or(light));
             fill(device, encoder, pipeline, &source, (&half, 0.0));

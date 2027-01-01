@@ -2,10 +2,12 @@
 //! computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_render::{Art, Frame, Image, Item, PlacedEffect, PlacedHair, Quality, Renderer};
+use forja_render::{
+    Art, Frame, Image, Item, PlacedEffect, PlacedHair, PlacedWater, Quality, Renderer,
+};
 use forja_schema::{
-    Camera, Emitter, HAIR_LOCKS, Hair, Look, Pixels, Projection, Shape, Sun, even_directions,
-    parse_scene,
+    Camera, Emitter, HAIR_LOCKS, Hair, Look, Pixels, Projection, Shape, Sun, Water,
+    even_directions, parse_scene,
 };
 use glam::{Quat, Vec3};
 
@@ -103,6 +105,35 @@ fn a_clean_picture_has_nothing_of_those_before() {
             let next = renderer.render_next(&busy(quality, step), SIDE, SIDE).unwrap();
             assert!(next == alone(&renderer, &busy(quality, step)), "{resolution} {step}");
         }
+    }
+}
+
+/// Everything that needs textures of its own to be drawn, seen from a place that goes aside.
+fn full(quality: Quality, step: u16) -> Frame {
+    let projection = Projection::Perspective { fov_degrees: 50.0 };
+    let position = [f32::from(step) * 0.4 - 1.5, 2.0, 5.0];
+    let camera = Camera { position, target: [0.0; 3], projection };
+    let water =
+        Water { waves: 0.3, clarity: 2.0, foam: 0.2, direction: [1.0, 0.0], flow: [0.0; 2] };
+    let basin = Item { position: [0.0, -1.0, 0.0], ..item(30, 0.0, [6.0, 1.0, 6.0]) };
+    let look = Look { glow: 0.5, mirrors: true, bounced_light: true, ..Look::default() };
+    let busy = busy(quality, step);
+    let waters = vec![PlacedWater { water, item: basin }];
+    let sun = Sun { color: [3.0; 3], ..Sun::default() };
+    Frame { camera, waters, sun, look: Some(look), ..busy }
+}
+
+#[test]
+fn a_picture_shows_nothing_of_the_textures_that_it_uses_again() {
+    let used = renderer();
+    for (step, quality) in
+        [CLEAN, PLAIN, Quality { resolution: 0.7, ..CLEAN }].into_iter().enumerate()
+    {
+        let step = u16::try_from(step).unwrap();
+        alone(&used, &full(quality, step + 5));
+        alone(&used, &full(quality, step + 9));
+        let image = alone(&used, &full(quality, step));
+        assert!(image == alone(&renderer(), &full(quality, step)), "{quality:?}");
     }
 }
 

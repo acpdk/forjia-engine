@@ -16,6 +16,7 @@ use crate::frame::{item_bytes, to_bytes};
 use crate::images::{Image, Images};
 use crate::layers::{Layers, layers};
 use crate::order::Turn;
+use crate::picture_device::PictureDevice;
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
 use crate::view::{LatePipeline, Stage, Views};
@@ -319,7 +320,7 @@ impl Particles {
     /// Draws the large ones apart, if they cover much of a picture of `size`. `depth` has everything else.
     pub(crate) fn draw_coarse(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (view, stage): (&wgpu::BindGroup, Stage),
         prepared: &Prepared,

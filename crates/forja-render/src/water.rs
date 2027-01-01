@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
+use crate::picture_device::PictureDevice;
 use crate::ripples::{RippleMap, RippleMaps};
 use crate::view::{Stage, Views};
 use crate::{Frame, Item, PlacedWater};
@@ -158,7 +159,7 @@ impl WaterPainter {
     /// picture.
     pub(crate) fn draw(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (view, matrix, eye): (&wgpu::BindGroup, Mat4, Vec3),
         frame: &Frame,
@@ -181,9 +182,9 @@ impl WaterPainter {
         // What is behind is seen through what is in front.
         waters.sort_by(|a, b| b.away.total_cmp(&a.away));
         // Neither the picture nor its depth can be read while they are drawn.
-        let before = create_like(device, light);
-        let depth_before = create_like(device, depth);
-        let with_water = create_like(device, depth);
+        let before = device.take_like(light);
+        let depth_before = device.take_like(depth);
+        let with_water = device.take_like(depth);
         copy(encoder, depth, &with_water);
         for water in &waters {
             let entries = [
@@ -373,26 +374,6 @@ pub(crate) fn uniform(device: &wgpu::Device, numbers: &[f32]) -> wgpu::Buffer {
         contents: &to_bytes(numbers),
         usage: wgpu::BufferUsages::UNIFORM,
     })
-}
-
-/// A texture that another one can be copied to.
-pub(crate) fn create_like(device: &wgpu::Device, other: &wgpu::TextureView) -> wgpu::TextureView {
-    let other = other.texture();
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("water"),
-        size: other.size(),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: other.dimension(),
-        format: other.format(),
-        usage: wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    texture.create_view(&Default::default())
 }
 
 pub(crate) fn copy(

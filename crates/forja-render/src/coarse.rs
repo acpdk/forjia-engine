@@ -1,6 +1,7 @@
 use crate::device::Device;
 use crate::finish::create_step;
 use crate::painter::{DEPTH, LIGHT};
+use crate::picture_device::PictureDevice;
 use crate::view::{Stage, Views};
 
 /// Draws with a quarter of the pixels what is large and soft, and puts it on the picture.
@@ -105,12 +106,12 @@ impl Coarse {
     /// A quarter of the pixels of `depth`, of a picture of `size`, whose camera is in `view`.
     pub(crate) fn shrink(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::BindGroup,
         (depth, size): (&wgpu::TextureView, (u32, u32)),
     ) -> wgpu::TextureView {
-        let small = create_step(device, DEPTH, half_of(size));
+        let small = device.take_step(DEPTH, half_of(size));
         let [no_depth, no_light] = &self.nothing;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("coarse depth"),
@@ -136,12 +137,12 @@ impl Coarse {
     /// [`Coarse::join`] needs to put it on the one with `depth`.
     pub(crate) fn draw(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (depth, small, size): (&wgpu::TextureView, &wgpu::TextureView, (u32, u32)),
         draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) -> wgpu::BindGroup {
-        let light = create_step(device, LIGHT, half_of(size));
+        let light = device.take_step(LIGHT, half_of(size));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("coarse"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

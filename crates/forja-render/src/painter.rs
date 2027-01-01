@@ -17,13 +17,13 @@ use crate::adapt::Adapt;
 use crate::clean::{Clean, More, Samples};
 use crate::cloths::{self, Cloths};
 use crate::coats::{self, Coats};
-use crate::contact::{Contact, create_shade};
+use crate::contact::{Contact, SHADE};
 use crate::cull::{self, Cull, Target};
 use crate::device::{Device, Known};
 use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
-use crate::finish::{self, Finish, create_step};
+use crate::finish::{self, Finish};
 use crate::flat_bounces::FlatBounces;
 use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
@@ -41,6 +41,7 @@ use crate::order::{Order, Part};
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
+use crate::picture_device::PictureDevice;
 use crate::pools::PoolPainter;
 use crate::puppets::{self, Puppets};
 use crate::reflections::{self, Reflections};
@@ -87,7 +88,7 @@ const HIDDEN_SIDE: u32 = 60;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
-    pub(crate) device: Device,
+    pub(crate) device: PictureDevice,
     pub(crate) queue: wgpu::Queue,
     views: Views,
     sky: SkyPainter,
@@ -304,7 +305,7 @@ impl Painter {
         let steady = Steady::new(&device);
         watch.end()?;
         Ok(Self {
-            device,
+            device: PictureDevice::new(device),
             queue,
             views,
             sky,
@@ -557,12 +558,6 @@ impl Painter {
             finish::share_of(picture.width(), resolution),
             finish::share_of(picture.height(), resolution),
         );
-        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        let light = self.create_texture(LIGHT, usage, &[], width, height);
-        if let Some(wanted) = self.wanted_light.borrow_mut().as_mut() {
-            *wanted = Some(light.clone());
-        }
-        let light = light.create_view(&Default::default());
         let mut camera = frame.camera.clone();
         let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
         let is_clean = self.small_size.is_none() && frame.quality.clean;
@@ -570,6 +565,13 @@ impl Painter {
         if !is_steady || is_alone {
             self.steady.forget();
         }
+        self.device.begin(is_steady);
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        let light = self.device.take(LIGHT, usage, (width, height));
+        if let Some(wanted) = self.wanted_light.borrow_mut().as_mut() {
+            *wanted = Some(light.clone());
+        }
+        let light = light.create_view(&Default::default());
         let past = self.steady.take_past();
         let past = past.as_ref();
         // What was not loaded is drawn as a shape, to make the mistake visible.
@@ -791,7 +793,7 @@ impl Painter {
         let camera = eye.camera.position.into();
         let (width, height) = eye_size;
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        let depth = self.create_texture(DEPTH, usage, &[], width, height);
+        let depth = self.device.take(DEPTH, usage, (width, height));
         let has_contact =
             self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
         let half = wgpu::Extent3d {
@@ -799,7 +801,7 @@ impl Painter {
             height: height.div_ceil(2),
             depth_or_array_layers: 1,
         };
-        let contact = has_contact.then(|| create_shade(&self.device, half));
+        let contact = has_contact.then(|| self.device.take_step(SHADE, (half.width, half.height)));
         let textures = (contact.as_ref(), rooms, world);
         let views = {
             let maps = maps.map(|maps| maps.map(|(map, _)| map));
@@ -834,7 +836,7 @@ impl Painter {
         let mut depth = depth.create_view(&Default::default());
         let has_mirrors = things.small.is_some();
         // A picture cannot be read while it is drawn.
-        let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
+        let first = has_mirrors.then(|| self.device.take_step(LIGHT, eye_size));
         let targets = (first.as_ref().unwrap_or(light), None, &depth);
         let lit = (&views.picture, &sight);
         let from = cull::Eye {
@@ -1001,7 +1003,7 @@ impl Painter {
         (width, height): (u32, u32),
     ) -> wgpu::TextureView {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
-        let depth = self.create_texture(DEPTH, usage, &[], width, height);
+        let depth = self.device.take(DEPTH, usage, (width, height));
         let depth = depth.create_view(&Default::default());
         drop(begin_maps(encoder, &depth, wgpu::LoadOp::Clear(1.0)));
         depth
@@ -1033,7 +1035,7 @@ impl Painter {
         depth: &wgpu::TextureView,
         size: (u32, u32),
     ) -> wgpu::TextureView {
-        let target = create_step(&self.device, MOVES, size);
+        let target = self.device.take_step(MOVES, size);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("moves"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1196,7 +1198,7 @@ impl Painter {
         (size, target): (wgpu::Extent3d, &wgpu::TextureView),
     ) {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
-        let depth = self.create_texture(DEPTH, usage, &[], size.width, size.height);
+        let depth = self.device.take(DEPTH, usage, (size.width, size.height));
         let depth_view = depth.create_view(&Default::default());
         let eye = cull::Eye {
             target: Target::Contact,
@@ -1388,26 +1390,15 @@ impl Painter {
     /// A place to draw, that a window can show and a file can hold.
     pub(crate) fn create_picture(&self, width: u32, height: u32) -> wgpu::Texture {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        self.create_texture(COLOR, usage, &PICTURE_VIEWS, width, height)
-    }
-
-    fn create_texture(
-        &self,
-        format: wgpu::TextureFormat,
-        extra_usage: wgpu::TextureUsages,
-        view_formats: &[wgpu::TextureFormat],
-        width: u32,
-        height: u32,
-    ) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | extra_usage,
-            view_formats,
+            format: COLOR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+            view_formats: &PICTURE_VIEWS,
             texture_binding_view_dimension: None,
         })
     }

@@ -63,6 +63,7 @@ mod particles;
 mod past;
 #[cfg(not(target_arch = "wasm32"))]
 mod picture;
+mod picture_device;
 mod pools;
 mod prepared;
 mod puppets;
