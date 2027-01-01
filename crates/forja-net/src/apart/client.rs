@@ -145,6 +145,14 @@ impl<'a, G: Game> ApartClient<'a, G> {
         self.lines.keys().copied()
     }
 
+    /// The line to `server` is a new one, and it tells everything again.
+    pub(crate) fn reconnected(&mut self, server: usize) {
+        if let Some(line) = self.lines.get_mut(&server) {
+            *line = Line::default();
+            self.heard.forget_all(server);
+        }
+    }
+
     /// Takes a packet of the only server.
     ///
     /// # Errors

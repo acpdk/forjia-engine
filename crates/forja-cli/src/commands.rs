@@ -47,7 +47,10 @@ use {
 #[cfg(all(feature = "online", not(feature = "for_players")))]
 use crate::online::{JoinOptions, join};
 #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
-use crate::serve::{ServeOptions, serve};
+use {
+    crate::serve::{ServeOptions, serve},
+    crate::world_file::{WorldOptions, world},
+};
 
 #[derive(Parser)]
 #[command(about = "Play and check this game. Every answer is one JSON object.")]
@@ -137,6 +140,9 @@ enum Command {
     /// first line, and how the game ended in the last
     #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
     Serve(ServeOptions),
+    /// Write the file that several servers of one world share, in a game that says how far its players see
+    #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+    World(WorldOptions),
     /// Play an input log at its real pace as one more player of a game that `serve` serves, without a window
     #[cfg(all(feature = "online", not(feature = "for_players")))]
     Join(JoinOptions),
@@ -271,6 +277,11 @@ impl Cli {
                 not(any(target_arch = "wasm32", feature = "for_players"))
             ))]
             Command::Serve(options) => serve(game, &options),
+            #[cfg(all(
+                feature = "online",
+                not(any(target_arch = "wasm32", feature = "for_players"))
+            ))]
+            Command::World(options) => world::<G>(&options),
             #[cfg(all(feature = "online", not(feature = "for_players")))]
             Command::Join(options) => join(game, &options).await,
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]

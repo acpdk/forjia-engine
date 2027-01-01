@@ -1,8 +1,9 @@
 use crate::copy::{Got, Part};
+use crate::several::{Between, ServerCard};
 use serde::{Deserialize, Serialize};
 
 /// Changes when the packets do, so that two engines that do not understand each other say so.
-pub(crate) const FORMAT: u16 = 3;
+pub(crate) const FORMAT: u16 = 4;
 
 /// What tells a player from any other, chosen at random by their computer. Whoever has it takes their place.
 pub type Key = [u8; 16];
@@ -15,10 +16,16 @@ pub(crate) enum FromGuest {
         format: u16,
         game: u64,
         key: Key,
+        /// The place that another server of the same world gave.
+        player: Option<u16>,
+        /// How many of the servers of the world it knows, from the first on.
+        knows: u16,
     },
     Game(Vec<u8>),
     /// What arrived of the copy of a game that had begun.
     Got(Got),
+    /// It is no guest but another server of the same world.
+    Between(Between),
 }
 
 /// Everything that a host says to a guest.
@@ -28,7 +35,12 @@ pub(crate) enum FromHost {
     Welcome {
         player: u16,
         copies: bool,
+        /// How many servers share the world, and which one this is.
+        servers: u16,
+        own: u16,
     },
+    /// Where one of them is.
+    Server(u16, ServerCard),
     Part(Part),
     No(Refusal),
     Game(Vec<u8>),
