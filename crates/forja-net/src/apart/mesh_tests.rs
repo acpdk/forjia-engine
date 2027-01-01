@@ -45,6 +45,8 @@ struct Mesh<'a, G: Game> {
     scene: &'a Scene,
     sites: Vec<Vec3>,
     servers: Vec<ApartServer<'a, G>>,
+    /// Those that stopped.
+    stopped: BTreeSet<usize>,
     between: BTreeMap<(usize, usize), Link>,
     players: BTreeMap<usize, Player<'a, G>>,
     /// Those who only send, and say what arrived.
@@ -88,6 +90,7 @@ impl<'a, G: Game> Mesh<'a, G> {
             scene,
             servers: servers.collect(),
             sites: sites.clone(),
+            stopped: BTreeSet::new(),
             between: pairs.map(link).collect(),
             players: BTreeMap::new(),
             mute: BTreeMap::new(),
@@ -121,14 +124,18 @@ impl<'a, G: Game> Mesh<'a, G> {
             for (player, it) in &mut self.players {
                 for (server, [up, _]) in &mut it.lines {
                     while let Some(packet) = up.arrived(now) {
-                        self.servers[*server].receive(*player, &packet, now).unwrap();
+                        if !self.stopped.contains(server) {
+                            self.servers[*server].receive(*player, &packet, now).unwrap();
+                        }
                     }
                 }
             }
             for (player, lines) in &mut self.mute {
                 for (server, (_, [up, _])) in lines {
                     while let Some(packet) = up.arrived(now) {
-                        self.servers[*server].receive(*player, &packet, now).unwrap();
+                        if !self.stopped.contains(server) {
+                            self.servers[*server].receive(*player, &packet, now).unwrap();
+                        }
                     }
                 }
             }
@@ -139,8 +146,13 @@ impl<'a, G: Game> Mesh<'a, G> {
             }
             if self.servers[0].next_at() <= now {
                 for (own, server) in self.servers.iter_mut().enumerate() {
+                    if self.stopped.contains(&own) {
+                        continue;
+                    }
                     let mut at = vec![Instant::now()];
-                    server.play(now);
+                    while server.next_at() <= now {
+                        server.play(now);
+                    }
                     at.push(Instant::now());
                     for (to, packets) in server.packets_for_servers() {
                         let link = self.between.get_mut(&(own, to)).unwrap();
@@ -171,6 +183,7 @@ impl<'a, G: Game> Mesh<'a, G> {
                 }
                 while it.client.next_at().is_some_and(|at| at <= now) {
                     it.client.settle();
+                    it.client.look_for_server(now);
                     let wanted: BTreeSet<usize> = it.client.servers().collect();
                     for server in &wanted {
                         it.lines.entry(*server).or_insert_with(|| {
@@ -230,7 +243,8 @@ impl<'a, G: Game> Mesh<'a, G> {
     /// Follows each thing from server to server.
     fn trace(&mut self) {
         let mut owners: BTreeMap<&String, Vec<usize>> = BTreeMap::new();
-        for (own, server) in self.servers.iter().enumerate() {
+        let there = self.servers.iter().enumerate().filter(|(it, _)| !self.stopped.contains(it));
+        for (own, server) in there {
             for id in server.game().world().bodies.keys().filter(|id| server.decides(id)) {
                 owners.entry(id).or_default().push(own);
             }
@@ -444,6 +458,60 @@ fn a_crowd_in_one_zone_is_shared_out_and_nobody_notices() {
     assert!(own[1] < 0.05 && own[2] < 1.0, "own {own:?}");
     assert!(others[1] < 0.3 && others[0] < 0.01, "others {others:?}");
     mesh.play(150);
+    mesh.assert_same();
+}
+
+#[test]
+fn when_a_server_stops_the_others_go_on_with_all_that_it_had() {
+    let scene = scene(32, 120.0);
+    let mut mesh = Mesh::new(&Crowd::<32>, &scene, 120.0, 420, near());
+    (0..32).for_each(|player| mesh.come(player));
+    mesh.play(200);
+    let had = |it: &(&String, &Trace)| it.1.owner == 1 && it.1.never == 0;
+    let had: Vec<_> =
+        mesh.traces.iter().filter(had).map(|(id, trace)| (id.clone(), trace.place)).collect();
+    assert!(had.iter().filter(|(id, _)| id.starts_with("player")).count() > 3);
+    mesh.stopped.insert(1);
+    mesh.play(40);
+    // The rules take the posts away.
+    for (id, place) in had.iter().filter(|(id, _)| !id.starts_with("post")) {
+        let trace = &mesh.traces[id];
+        assert_eq!(trace.never, 0, "nobody has {id}");
+        let most = if id.starts_with("player") { 10.0 } else { 1.0 };
+        assert!(
+            trace.place.distance(*place) < most,
+            "{id} is at {} and was at {place}",
+            trace.place
+        );
+    }
+    mesh.play(40);
+    mesh.errors = Default::default();
+    mesh.unseen = 0;
+    mesh.play(260);
+    let [own, others] = mesh.errors.each_ref().map(|errors| shares(errors));
+    assert!(own[1] < 0.05 && others[1] < 0.3, "own {own:?}, others {others:?}");
+    assert_eq!(mesh.unseen, 0, "near and not seen");
+    mesh.play(60);
+    mesh.assert_same();
+}
+
+/// It was only very busy, and then goes on where it was.
+#[test]
+fn a_server_that_was_taken_for_gone_comes_back_and_nothing_is_twice() {
+    let scene = scene(32, 120.0);
+    let mut mesh = Mesh::new(&Crowd::<32>, &scene, 120.0, 420, near());
+    (0..32).for_each(|player| mesh.come(player));
+    mesh.play(200);
+    mesh.stopped.insert(1);
+    mesh.play(60);
+    mesh.stopped.clear();
+    mesh.play(60);
+    mesh.longest = [0; 2];
+    mesh.play(180);
+    mesh.report();
+    assert!(mesh.longest[0] <= 8 && mesh.longest[1] == 0, "{:?} ticks", mesh.longest);
+    assert!(mesh.players_of()[1] > 0, "{:?}", mesh.players_of());
+    mesh.play(60);
     mesh.assert_same();
 }
 
