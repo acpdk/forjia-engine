@@ -26,6 +26,7 @@ mod eye;
 mod fills;
 mod finish;
 mod flames;
+mod flat_bounces;
 mod flat_shadows;
 mod frame;
 mod grid;

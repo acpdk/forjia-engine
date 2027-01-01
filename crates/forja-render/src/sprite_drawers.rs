@@ -84,15 +84,18 @@ impl AllDrawers {
                     .iter()
                     .map(|stage| (*stage, program.late((*stage, has_tiles, None))))
                     .collect(),
-                painters: Painters::new(|stage, blend| {
-                    program.late((stage, has_tiles, Some(blend)))
-                }),
+                painters: {
+                    let late = |stage, blend| program.late((stage, has_tiles, Some(blend)));
+                    Painters::new(late).with_bounces(late)
+                },
             })
         };
         let all = [
             Stage::Picture,
             Stage::Around,
             Stage::Flat,
+            Stage::Blockers,
+            Stage::Backs,
             Stage::Room,
             Stage::Depth,
             Stage::Shadows,
