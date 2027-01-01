@@ -160,3 +160,28 @@ fn mirrored_with(around: vec4f, toward: vec3f, roughness: f32) -> vec3f {
     let seen = min(dot(around.rgb, bright) / max(dot(open, bright), 0.0001), 1);
     return mix(sky, mix(sky * seen, around.rgb, roughness), around.a);
 }
+
+// How much more a surface takes from the side that it looks at.
+const FLAT_FACING = 1.3;
+
+// The same in a flat level, as `flat_bounces.wgsl` writes it in `probes`: a quarter of the texture for what
+// arrives from each quarter of a turn. `levels` has the corner of the map at the top left, the metres between
+// two probes and -1, or -2 before the first bounce, and then how many probes there are.
+fn flat_around(place: vec3f, normal: vec3f) -> vec3f {
+    if levels[0].w < -1.5 { return vec3f(0); }
+    let count = levels[1].xy;
+    let away = (place.xy - levels[0].xy) * vec2f(1, -1) / levels[0].z;
+    let at = clamp(away + 0.25, vec2f(0.5), count - 0.5);
+    var sum = vec3f(0);
+    var whole = 0.0;
+    for (var side = 0; side < 4; side++) {
+        let corner = vec2f(f32(side & 1), f32(side >> 1));
+        let light = textureSampleLevel(probes, reflection_sampler, (at + corner * count) / (count * 2), 0).rgb;
+        // The middle of each quarter of a turn, counter-clockwise from the right.
+        let toward = vec2f(select(1.0, -1.0, side == 1 || side == 2), select(1.0, -1.0, side >= 2)) * 0.7071;
+        let weight = max(1 + FLAT_FACING * dot(toward, normal.xy), 0);
+        sum += light * weight;
+        whole += weight;
+    }
+    return sum / whole;
+}

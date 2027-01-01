@@ -2,6 +2,10 @@
 // Whether it is a map. A sprite has one tile, which does not have to be looked for.
 override HAS_TILES: bool = true;
 
+// For the light that bounces in a flat level: 1 when only what stops the light is drawn, and 2 when only what
+// receives it and stops none is.
+override ONLY: u32 = 0;
+
 struct Sheet {
     cell: vec2u,
     columns: u32,
@@ -69,6 +73,15 @@ fn corner_at(corner: vec2f, lift: vec3f, place: Place) -> Corner {
     out.front = normalize(cross(place.across, place.up));
     out.paint = place.paint;
     out.blocks = place.blocks;
+    if ONLY != 0 {
+        // The light of a lamp does not go through it to the other side.
+        let sides = vec2f(length(place.across), length(place.up));
+        out.blocks.y = min(out.blocks.y, min(sides.x, sides.y) / 2);
+        // As `casts_shadow` in `paints.rs`. The others are left out of the picture.
+        let is_there = place.paint.x >= 0.5 && place.paint.y == 0;
+        let is_one = select(place.blocks.x == 0 && sheet.light != 0, place.blocks.x != 0, ONLY == 1);
+        if !is_there || !is_one { out.clip = vec4f(2, 2, 2, 1); }
+    }
     return out;
 }
 

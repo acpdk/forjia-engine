@@ -191,6 +191,15 @@ pub struct PlacedLamp {
     pub item: Item,
 }
 
+impl PlacedLamp {
+    /// How wide its box is seen, in metres, as a mean of its sides.
+    #[must_use]
+    pub fn width(&self) -> f32 {
+        let [x, y, z] = self.item.size.map(|side| side.abs().min(self.lamp.reach));
+        ((x * y + y * z + z * x) / 3.0).sqrt()
+    }
+}
+
 /// Letters on the box of an item or above it.
 #[derive(Clone, Debug)]
 pub struct PlacedLabel {
@@ -471,7 +480,7 @@ fn box_around(points: &[[f32; 3]], is_carried: bool) -> Item {
 }
 
 /// Where the camera is, then 1; or the direction towards it, then 0, when it has no place.
-pub(crate) fn eye_of(camera: &Camera) -> [f32; 4] {
+pub fn eye_of(camera: &Camera) -> [f32; 4] {
     let position = Vec3::from(camera.position);
     match camera.projection {
         Projection::Perspective { .. } => position.extend(1.0),

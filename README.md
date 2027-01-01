@@ -321,6 +321,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   light one metre away, and at `reach` metres nothing is left. Up to 128 light one picture, the
   nearest to the camera. Rules change `body.lamp`, to make a fire shake. Without `model`, `sprite` or
   `map`, the entity itself is not drawn.
+- The box of the entity is the size of its lamp: what shines shows a highlight as wide as it, and no place
+  gets more light than there is on the lamp itself. So write the real size: 0.06 for a bulb, that of the sign
+  for a sign. One that is almost a point leaves a bright dot on wet or polished things, which comes and goes
+  while the camera moves.
 - `"shadows": true` in a `lamp` makes things stop its light, except what is inside the box of its
   entity, such as the glass of a lantern. Half of the light behind a see-through surface goes
   through it, so the glass around a lamp shines with its own colour. Each lamp with shadows draws
@@ -1056,9 +1060,25 @@ resolution.
 - `check` warns when nothing blocks the light, no lamp asks for it or no sheet receives it.
 - Rules change `body.blocks_light`, for a door that opens, and `body.lamp`.
 - `shadows` is another thing: it is for 3D levels, and costs more. Shapes and models receive these shadows but cast
-  none. Water, smoke, fog and reflections do not receive them, and a `look` with `bounced_light` has none.
+  none. Water, smoke, fog and reflections do not receive them.
 - A game without `flat_shadows` spends nothing on them. The first picture with one prepares them, so put it in the scene
   from the start and not in a rule later.
+
+### Light that bounces in a flat level
+
+`"look": {"bounced_light": true}` in a level with something that has `blocks_light` makes the light bounce
+across x and y: a torch gives the colour of a red wall to what is near it, and goes around corners and through
+cracks. It works in pixel art and in high resolution, and needs no other option.
+
+- The light from all sides, that of the `sun`'s `ambient` or of the `sky`, only enters through openings. A
+  closed cave without lamps is black, so give it a lamp or something that shines.
+- An entity with `blocks_light` whose sheet has no `lit`, `relief` or `volume` gives light of its own colours: lava, a
+  crystal, a lit window. It needs no `lamp`, and casts no sharp shadows.
+- Light goes a little into the ground and the walls, so that their edges are seen.
+- Only sprites and maps with `blocks_light` stop it or send it back with their colour. A lit background gives some
+  of its light to what is near. Puppets, shapes and models receive it but do not change it.
+- What is smaller than about a hundredth of the height of the picture is not seen by it.
+- It is computed whole for every picture, so it costs the same whether something changes or not.
 
 ## Drawn characters with bones
 

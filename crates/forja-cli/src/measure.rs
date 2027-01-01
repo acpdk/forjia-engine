@@ -62,6 +62,7 @@ const PARTS: [Part; 21] = [
     ("effects", |frame| frame.effects.clear()),
     ("smoke", |frame| frame.smokes.clear()),
     ("water", |frame| frame.waters.clear()),
+    ("pools", |frame| frame.pools.clear()),
     ("models", |frame| frame.models.clear()),
     ("pieces", |frame| frame.pieces.clear()),
     ("cloth", |frame| frame.cloths.clear()),

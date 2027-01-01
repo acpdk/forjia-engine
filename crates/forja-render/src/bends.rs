@@ -1,3 +1,5 @@
+//! How a material of the game that moves corners divides a shape into squares.
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -33,13 +35,13 @@ pub(crate) fn declare(corners: Option<&MaterialCorners>) -> String {
 }
 
 /// Bands, always odd because the middle one is the straight side of a capsule, and slices.
-fn rounds(cells: u32) -> (u32, u32) {
+pub fn rounds(cells: u32) -> (u32, u32) {
     ((cells | 1).max(BANDS), cells.saturating_mul(2).max(SLICES))
 }
 
 /// Squares along each side of a box as large as `item`, which are about as wide as high, and metres
 /// to the places beside each corner.
-pub(crate) fn cells_of(corners: Option<&MaterialCorners>, item: &Item) -> [f32; 4] {
+pub fn cells_of(corners: Option<&MaterialCorners>, item: &Item) -> [f32; 4] {
     let cells = corners.map_or(1, |it| it.cells).max(1) as f32;
     let longest = item.size.into_iter().fold(0.001, f32::max);
     let [x, y, z] = item.size.map(|side| (side / longest * cells).ceil().clamp(1.0, cells));
@@ -49,7 +51,7 @@ pub(crate) fn cells_of(corners: Option<&MaterialCorners>, item: &Item) -> [f32; 
 /// Where the corners of `item` are closest along each side, from -1 to 1; metres between those that are
 /// evenly apart; how much faster they get apart along each side; and nothing. `eye` is as in `view.wgsl`.
 #[allow(clippy::disallowed_methods, reason = "only the picture depends on it")]
-pub(crate) fn near_of(corners: Option<&MaterialCorners>, item: &Item, eye: [f32; 4]) -> [f32; 8] {
+pub fn near_of(corners: Option<&MaterialCorners>, item: &Item, eye: [f32; 4]) -> [f32; 8] {
     let longest = item.size.into_iter().fold(0.001, f32::max);
     let apart = longest / corners.map_or(1, |it| it.cells).max(1) as f32;
     let even = [0.0, 0.0, 0.0, apart, 0.0, 0.0, 0.0, 0.0];

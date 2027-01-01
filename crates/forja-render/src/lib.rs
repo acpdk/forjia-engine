@@ -8,7 +8,7 @@ mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
 mod ball_for_tests;
-mod bends;
+pub mod bends;
 mod bodies;
 mod broken;
 mod budget;
@@ -26,6 +26,7 @@ mod eye;
 mod fills;
 mod finish;
 mod flames;
+mod flat_bounces;
 mod flat_shadows;
 mod frame;
 mod grid;
@@ -102,7 +103,13 @@ mod water;
 mod window;
 mod world;
 
+/// Reads the materials of the game, for who follows their light without a graphics card.
+#[cfg(not(target_arch = "wasm32"))]
+pub use wgpu::naga;
+
 pub use art::{Art, Shapes, SheetArt};
+pub use broken::triangles_of_piece;
+pub use cloths::{ClothCorner, triangles_of_cloth};
 pub use coats::{ImageArt, MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use eye::used_to_light_of;
@@ -110,7 +117,7 @@ pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
     PlacedEffect, PlacedGrid, PlacedGroup, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp,
     PlacedMap, PlacedModel, PlacedPiece, PlacedPool, PlacedPuppet, PlacedRipple, PlacedSmoke,
-    PlacedSprite, PlacedWater,
+    PlacedSprite, PlacedWater, eye_of,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;

@@ -1,4 +1,5 @@
 mod around;
+mod flat;
 mod passes;
 mod rooms;
 
@@ -19,6 +20,7 @@ use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
 use crate::finish::{self, Finish, create_step};
+use crate::flat_bounces::FlatBounces;
 use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
@@ -100,6 +102,8 @@ pub(crate) struct Painter {
     pub(crate) cull: OnceCell<Cull>,
     sprites: Sprites,
     flat_shadows: FlatShadows,
+    /// Made when a scene first asks for them.
+    flat_bounces: OnceCell<FlatBounces>,
     puppets: Puppets,
     particles: Particles,
     smoke: SmokePainter,
@@ -302,6 +306,7 @@ impl Painter {
             cull: OnceCell::new(),
             sprites,
             flat_shadows: FlatShadows::default(),
+            flat_bounces: OnceCell::new(),
             puppets,
             particles,
             smoke: SmokePainter::default(),
@@ -650,7 +655,9 @@ impl Painter {
             };
             self.sun_turns.next(&maps, spread, is_kept)
         });
-        let world = self.light_world(encoder, (frame, is_alone, spread), &shapes);
+        let world = self.light_world(encoder, (frame, is_alone, spread), &shapes).or_else(|| {
+            self.light_flat(encoder, frame, (&camera, (width, height)), &things, &flat)
+        });
         if world.is_some() {
             self.end_stage(encoder, "bounced light");
         }

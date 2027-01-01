@@ -29,7 +29,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: tiles that rules change during the game and platforms crossed from below.
 - Done: ground of tiles that the rules dig and fill at any point, which collides, is seen and stops the light, and whose loose
   pieces fall.
-- Done: shadows of sprites and tiles in a flat level, with sharp or soft edges.
+- Done: shadows of sprites and tiles in a flat level, with sharp or soft edges, and light that bounces in it.
 - Done: drawings with thickness, for levels with depth.
 - Done: drawn characters that move and bend with bones.
 - Done: a sun chosen by the scene, with shadows.
