@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use glam::{Quat, Vec3};
 
-use crate::{Body, HashError, Levels, MAX_TICKS_PER_SECOND, MenuControls, World};
+use crate::{Body, HashError, Levels, MAX_TICKS_PER_SECOND, MenuControls, SaveError, World};
 
 /// The rules of one game.
 pub trait Game {
@@ -233,6 +233,18 @@ impl<'a, G: Game> Simulation<'a, G> {
     ) -> Result<Self, Vec<Diagnostic>> {
         let levels = levels.into();
         Ok(Self { game, levels, world: World::resume(save, &levels)? })
+    }
+
+    /// The same game as if it had been saved now and [resumed](Self::resume), and what was saved. Everybody
+    /// who plays it and does this at the same tick goes on in the same way, to the last bit, as does who
+    /// resumes that save.
+    ///
+    /// # Errors
+    /// When the game cannot be [saved](World::save).
+    pub fn renewed(&self) -> Result<(Self, String), SaveError> {
+        let save = self.world.save()?;
+        let world = World::resume(&save, &self.levels).map_err(|found| SaveError::of(&found))?;
+        Ok((Self { game: self.game, levels: self.levels, world }, save))
     }
 
     /// The same game again, which goes on exactly as this one with the same inputs. Of the events it

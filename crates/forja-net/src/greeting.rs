@@ -1,3 +1,4 @@
+use crate::copy::{Got, Part};
 use serde::{Deserialize, Serialize};
 
 /// Changes when the packets do, so that two engines that do not understand each other say so.
@@ -16,14 +17,19 @@ pub(crate) enum FromGuest {
         key: Key,
     },
     Game(Vec<u8>),
+    /// What arrived of the copy of a game that had begun.
+    Got(Got),
 }
 
 /// Everything that a host says to a guest.
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 pub(crate) enum FromHost {
+    /// With `copies`, the game comes as it is now, in parts.
     Welcome {
         player: u8,
+        copies: bool,
     },
+    Part(Part),
     No(Refusal),
     Game(Vec<u8>),
     /// No tick is played after so many.
@@ -41,7 +47,7 @@ pub enum Refusal {
     AnotherGame,
     /// Every place is taken.
     Full,
-    /// The game began so long ago that the server no longer remembers how.
+    /// The game has begun and it cannot be copied, or it is over.
     TooLate,
 }
 
@@ -51,7 +57,7 @@ impl std::fmt::Display for Refusal {
             Self::AnotherEngine => "the server has another version of the engine",
             Self::AnotherGame => "the server has other rules or another scene",
             Self::Full => "every place is taken",
-            Self::TooLate => "the game began too long ago to enter",
+            Self::TooLate => "the game has begun and nobody can enter it now",
         })
     }
 }

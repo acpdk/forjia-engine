@@ -64,8 +64,13 @@ stand still for some tenths of a second while the browser compiles it, and then 
   the address, or because the system trusts it, as with a page.
 - A door takes as many as it is told, 16 from one address, and drops what somebody sends faster than a game reads.
 - A `Host` gives each one who comes a place, and the game begins when all that it waits for are in. Who plays another
-  version of the game is told so. Who loses the connection has 30 seconds to come back to the same place, which only the
-  secret number of their computer opens.
+  version of the game is told so. Who loses the connection comes back to the same place, which only the secret number
+  of their computer opens.
+- Who comes when the game has begun, or was away for over 30 seconds, gets a copy of it as it is, compressed: 1 KB with
+  12 balls and 7 KB with 600. The physics keep things that no copy has, so at that tick everybody saves the game and
+  goes on from it, which makes all of them equal again. That tick takes 0.4 ms longer with 12 balls and 6 ms with 600,
+  at most once every 5 seconds. A game whose [`World::save`](../crates/forja-core/src/save.rs) fails cannot be entered
+  once it has begun.
 - In one computer, a packet goes and comes back in about 0.1 ms, so what is felt is the network and not the engine.
 
 ## What it does not do well
