@@ -64,6 +64,7 @@ by the commands.
 | Each game is its own program that calls `forja_cli::run` | The commands know the game's actions and state without plugins |
 | ForjIA copies `games/starter` to start a project, and the project asks for this repository at one commit | CI compiles the starter with the engine, so both always fit; a game changes of engine only when somebody asks |
 | One model format, GLB, with its textures inside | One file cannot lose its parts. Khronos defines it, and Blender and the generators of 3D models export it |
+| What takes seconds to find out of a model, its parts with less detail and its cells for light, is kept in the folder of the user for such files, at most 1 GB, under a number made from all that it comes from, the code included | A level loads the second time without that work, and nobody has to prepare, name or delete a file: one that no longer fits is never found |
 | A model is scaled evenly to fit in the `size` of its entity | The size that the rules use is the one that is seen, whatever unit the model was made in |
 | The rules say which animation plays and since which tick; the pose is computed only to draw it | The state stays small and exact, any tick can be captured, and `run` plays without the models |
 | A model that moves takes the height of its entity, not what fits in its box | The box is also what collides, and a person with the arms held out is much wider |
