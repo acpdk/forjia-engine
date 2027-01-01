@@ -8,10 +8,11 @@ use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 use wtransport::endpoint::IncomingSession;
 use wtransport::endpoint::endpoint_side::Server;
-use wtransport::tls::Sha256DigestFmt;
+use wtransport::tls::{Certificate, CertificateChain, PrivateKey, Sha256DigestFmt};
 use wtransport::{Connection, Endpoint, ServerConfig, VarInt};
 
-use crate::settings::{Waiting, runtime, transport};
+use crate::fingerprint::bytes;
+use crate::settings::{WAITING_TO_LEAVE, Waiting, runtime, transport};
 use crate::{MAX_PACKET_BYTES, Problem};
 
 /// Who does not finish coming in after this long is left outside.
@@ -49,6 +50,39 @@ impl Identity {
             .map(Self)
             .map_err(|error| Problem::new("a name of the server is not valid", error))
     }
+
+    /// What [`Identity::to_text`] wrote.
+    ///
+    /// # Errors
+    ///
+    /// When it is not that.
+    pub fn from_text(text: &str) -> Result<Self, Problem> {
+        let read = || {
+            let (certificate, key) = text.split_once(':')?;
+            let certificate = Certificate::from_der(bytes(certificate)?).ok()?;
+            let key = PrivateKey::from_der_pkcs8(bytes(key)?);
+            Some(Self(wtransport::Identity::new(CertificateChain::single(certificate), key)))
+        };
+        read().ok_or_else(|| Problem::new("the identity of a server is not valid", "it is damaged"))
+    }
+
+    /// To be the same after starting again, or in another computer. Whoever has it can pass for this server.
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        let certificate = self.0.certificate_chain().as_slice().first();
+        let digits =
+            |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let certificate = certificate.map(|it| digits(it.der())).unwrap_or_default();
+        format!("{certificate}:{}", digits(self.0.private_key().secret_der()))
+    }
+
+    /// What tells it from any other: 64 digits, from 0 to f.
+    #[must_use]
+    pub fn fingerprint(&self) -> String {
+        let certificate = self.0.certificate_chain().as_slice().first();
+        let digits = certificate.map(|it| it.hash().fmt(Sha256DigestFmt::DottedHex));
+        digits.unwrap_or_default().replace(':', "")
+    }
 }
 
 /// Everybody who is in, and who is coming in.
@@ -77,12 +111,10 @@ impl Door {
     ///
     /// When the address is taken or is not of this computer.
     pub fn open(address: SocketAddr, identity: &Identity, places: usize) -> Result<Self, Problem> {
-        let fingerprint = identity.0.certificate_chain().as_slice().first();
-        let fingerprint =
-            fingerprint.map(|certificate| certificate.hash().fmt(Sha256DigestFmt::DottedHex));
+        let fingerprint = identity.fingerprint();
         let config = ServerConfig::builder()
             .with_bind_address(address)
-            .with_custom_transport(identity.0.clone_identity(), transport())
+            .with_custom_transport(identity.0.clone_identity(), transport(WAITING_TO_LEAVE))
             .build();
         let runtime = runtime()?;
         let entered = runtime.enter();
@@ -105,7 +137,6 @@ impl Door {
                 tokio::spawn(attend(incoming, visitor, Arc::clone(&everybody), tell.clone()));
             }
         });
-        let fingerprint = fingerprint.unwrap_or_default().replace(':', "");
         Ok(Self { inside, news, endpoint, welcome, address, fingerprint, runtime: Some(runtime) })
     }
 

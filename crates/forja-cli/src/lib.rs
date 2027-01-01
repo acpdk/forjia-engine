@@ -79,6 +79,8 @@ mod speaking;
 mod table;
 mod times;
 mod value_at;
+#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+mod world_file;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};

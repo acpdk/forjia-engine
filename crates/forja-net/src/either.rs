@@ -193,26 +193,12 @@ impl<'a, G: Game> AnyClient<'a, G> {
         }
     }
 
-    pub(crate) fn receive(&mut self, packet: &[u8], now: Duration) -> Result<(), BadPacket> {
-        match self {
-            Self::Whole(client) => client.receive(packet, now),
-            Self::Apart(client) => client.receive(packet, now),
-        }
-    }
-
     /// Plays the tick that is due with what the player holds, after [`AnyClient::settle`]. Returns false, and
     /// plays nothing, while nothing is heard of the server.
     pub fn play(&mut self, frame: &InputFrame) -> bool {
         match self {
             Self::Whole(client) => client.play(frame),
             Self::Apart(client) => client.play(frame),
-        }
-    }
-
-    pub(crate) fn packet(&self) -> Vec<u8> {
-        match self {
-            Self::Whole(client) => client.packet(),
-            Self::Apart(client) => client.packet(),
         }
     }
 
