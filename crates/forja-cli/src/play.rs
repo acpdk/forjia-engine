@@ -11,7 +11,7 @@ use std::{thread, time::Instant};
 
 use clap::Args;
 use forja_audio::Volumes;
-use forja_core::{Game, MAX_TICKS_PER_SECOND, Simulation};
+use forja_core::{Game, MAX_TICKS_PER_SECOND, Simulation, Status};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
 use forja_render::{Art, WindowRenderer};
 use forja_schema::{Forces, InputFrame, Look};
@@ -219,6 +219,7 @@ async fn show<'a, G: Game>(
             size: (options.width, options.height),
             fullscreen: options.fullscreen,
             capture_mouse: controls.uses_mouse_motion(),
+            hide_mouse: controls.hides_mouse(),
             close_on_escape: !controls.uses_escape(),
         })
         .map_err(platform_failure)?;
@@ -347,7 +348,9 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
             screen.note_hidden();
         }
         was_hidden = is_hidden && !T::WAITS_FOR_THE_PLAYER;
-        if platform.is_closing() || orders.is_closing() || screen.has_failed() || table.is_over() {
+        let has_left = table.look(Simulation::status) == Status::Left;
+        let is_closing = platform.is_closing() || orders.is_closing() || has_left;
+        if is_closing || screen.has_failed() || table.is_over() {
             break;
         }
         table.prepare(clock.now())?;

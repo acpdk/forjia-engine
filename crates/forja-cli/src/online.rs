@@ -300,7 +300,7 @@ impl<'a, G: Game> Table<'a, G> for Away<'a, G> {
         match self.look(Simulation::status) {
             Status::Playing if has_played => Step::Played,
             Status::Playing => Step::Waiting,
-            Status::Won | Status::Lost => Step::Ended,
+            Status::Won | Status::Lost | Status::Left => Step::Ended,
         }
     }
 

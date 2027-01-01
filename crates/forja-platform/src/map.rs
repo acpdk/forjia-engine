@@ -14,6 +14,7 @@ pub struct ControlMap {
     actions: Vec<(String, Vec<Hold>)>,
     axes: Vec<(String, Vec<AxisSource>)>,
     touch: TouchPad,
+    hides_mouse: bool,
 }
 
 /// What holds an action.
@@ -63,7 +64,8 @@ impl ControlMap {
         if !found.is_empty() {
             return Err(found);
         }
-        let map = Self { actions, axes, touch: TouchPad::default() };
+        let hides_mouse = bindings.hides_mouse;
+        let map = Self { actions, axes, touch: TouchPad::default(), hides_mouse };
         let uses_pointer = map.controls().any(Control::is_pointer);
         Ok(Self { touch: TouchPad::new(&bindings.touch, uses_pointer), ..map })
     }
@@ -76,6 +78,11 @@ impl ControlMap {
     /// Whether the game follows the movement of the mouse, so that the window should capture it.
     pub fn uses_mouse_motion(&self) -> bool {
         self.controls().any(Control::is_mouse_motion)
+    }
+
+    /// Whether the game draws its own pointer, so that the window should hide that of the system.
+    pub fn hides_mouse(&self) -> bool {
+        self.hides_mouse
     }
 
     /// Whether the game uses the Escape key, which otherwise closes the window.

@@ -78,6 +78,9 @@ impl Platform {
         if let Some(document) = document {
             document.set_title(&options.title);
         }
+        if options.hide_mouse {
+            canvas.style().set_property("cursor", "none").map_err(failure)?;
+        }
         listen(&self.window, &canvas, &self.inbox);
         let wishes = &mut self.inbox.borrow_mut().wishes;
         wishes.capture_mouse = options.capture_mouse;

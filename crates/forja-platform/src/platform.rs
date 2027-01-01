@@ -47,6 +47,7 @@ pub struct Platform {
     /// When SDL knew of the oldest press that nobody asked for yet, by its own clock.
     pressed_at: Option<u64>,
     captures_mouse: bool,
+    hides_mouse: bool,
     /// Whether clicks point at something instead of playing.
     can_point: bool,
     /// Where the last of those clicks was, in shares of the window.
@@ -97,6 +98,7 @@ impl Platform {
             is_closing: false,
             pressed_at: None,
             captures_mouse: false,
+            hides_mouse: false,
             can_point: false,
             pointed_at: None,
         };
@@ -131,6 +133,8 @@ impl Platform {
         let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
         self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
         self.captures_mouse = options.capture_mouse;
+        self.sdl.mouse().show_cursor(!options.hide_mouse);
+        self.hides_mouse = options.hide_mouse;
         self.close_on_escape = options.close_on_escape;
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
@@ -249,6 +253,7 @@ impl Platform {
         self.pointed_at = None;
         sdl3::hint::set("SDL_MOUSE_FOCUS_CLICKTHROUGH", if can_point { "1" } else { "0" });
         self.sdl.mouse().set_relative_mouse_mode(window, self.captures_mouse && !can_point);
+        self.sdl.mouse().show_cursor(can_point || !self.hides_mouse);
     }
 
     /// Where the player pointed at since the last call, in shares of the width and height of the window.

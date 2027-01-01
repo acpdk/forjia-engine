@@ -229,6 +229,7 @@ enum Ending {
     Playing,
     Won,
     Lost,
+    Left,
 }
 
 impl Cli {
@@ -331,6 +332,7 @@ impl From<Ending> for Status {
             Ending::Playing => Self::Playing,
             Ending::Won => Self::Won,
             Ending::Lost => Self::Lost,
+            Ending::Left => Self::Left,
         }
     }
 }

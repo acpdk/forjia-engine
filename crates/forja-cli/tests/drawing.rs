@@ -17,6 +17,7 @@ fn drawing_goes_on_after_the_window_is_given_again() {
         size: SIZE,
         fullscreen: false,
         capture_mouse: false,
+        hide_mouse: false,
         close_on_escape: false,
     };
     let window = platform.open_window(&options).unwrap();

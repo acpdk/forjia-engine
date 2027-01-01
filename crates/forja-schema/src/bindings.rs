@@ -54,6 +54,10 @@ pub struct Bindings {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub touch: BTreeMap<String, TouchArea>,
+    /// Hides the pointer of the system over the window, for a game that draws its own at `pointer:x` and
+    /// `pointer:y`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hides_mouse: bool,
 }
 
 /// One way to move an axis.

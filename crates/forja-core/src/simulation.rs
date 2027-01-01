@@ -207,6 +207,8 @@ pub enum Status {
     Won,
     /// The player failed.
     Lost,
+    /// The player chose to leave, so the window closes at once.
+    Left,
 }
 
 /// The event of each change of level. Its entity is the name of the new one.

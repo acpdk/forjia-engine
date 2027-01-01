@@ -27,6 +27,8 @@ pub struct WindowOptions {
     pub fullscreen: bool,
     /// Hide the pointer and report how far the mouse travels instead of where it is.
     pub capture_mouse: bool,
+    /// Hide the pointer and still report where it is, for a game that draws its own.
+    pub hide_mouse: bool,
     /// Close the window with the Escape key.
     pub close_on_escape: bool,
 }
