@@ -1,3 +1,4 @@
+use crate::device::Device;
 use crate::painter::DEPTH;
 use crate::view::{Stage, Views};
 
@@ -8,7 +9,7 @@ pub(crate) struct SkyPainter {
 }
 
 impl SkyPainter {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "sky", include_str!("sky.wgsl"));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sky"),
