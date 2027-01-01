@@ -429,6 +429,9 @@ impl Painter {
     /// The next picture has nothing of those before.
     fn forget_last(&self) {
         self.steady.forget();
+        if let Some(mirrors) = self.mirrors.get() {
+            mirrors.forget();
+        }
         self.eye.forget();
         self.adapt.forget();
     }
@@ -677,7 +680,7 @@ impl Painter {
         } else {
             FlatMaps::default()
         };
-        let prepared = self.light_prepared(encoder, frame);
+        let prepared = self.light_prepared(encoder, frame, is_alone || self.small_size.is_some());
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         // A picture alone cannot wait, and in pixel art every pixel is exact.
         let spread = if is_alone || self.small_size.is_some() { 1 } else { frame.quality.spread };
@@ -729,6 +732,7 @@ impl Painter {
                 many,
                 flat,
                 has_mirrors,
+                follows: is_steady && !is_alone,
             };
             let (depth, moves) = self.draw_seen(
                 encoder,
@@ -878,7 +882,8 @@ impl Painter {
                 let view = (&views.picture, views.matrix);
                 let sources = (first, &depth, &surfaces);
                 let small = (small, eye_size, frame.has_flat());
-                mirrors.draw(&self.device, encoder, view, sources, small, light);
+                let follows = eye.follows.then_some(eye.camera);
+                mirrors.draw(&self.device, encoder, view, sources, small, (light, follows));
                 self.end_stage(encoder, "mirrors");
             }
             if has_water {

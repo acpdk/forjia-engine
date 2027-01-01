@@ -391,17 +391,19 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   the level a few times going everywhere that can be reached, and give the logs to `prepare-light`. It
   takes from one to ten minutes and writes that file, of 10 to 50 MB, beside the scene. The sun, the
   sky and the lamps may change their colour in the game, and the sun may move between the directions that
-  it had in the plays. What moved in the plays, cloth and what broke are not in it: each receives this
-  light, but does not stop it or send its own. A lamp that moves lights only what it reaches. Run it again when something still
-  changes; `check` says when it is old.
+  it had in the plays. What moved in the plays is not in it, but the 128 things nearest to the camera that
+  were not there, or are elsewhere now, take away from what is near them the light that they stop, and send
+  it their own. They count as a box or, models too, as a ball as long and wide as they are. Cloth, sprites
+  and what broke only receive this light. Where something was before it left, its shade stays. A lamp that
+  moves lights only what it reaches. Run it again when something still changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
   they are, the more it blurs, and a matt one shows nothing. What the picture does not show is a little
   simpler in them, so nothing needs to be prepared and no `room` is needed for it. Sprites, puppets and maps
   are reflected only where the picture shows them, and fire, smoke, particles and water are not. It costs the most when a large part of the picture shines.
 - `look` with `"rain": {"wet": 1, "falling": 0.6}` wets every model under the open sky, with nothing to
-  prepare: stone, wood and cloth darken, a film of water shines, puddles stay on flat ground and the drops
-  leave rings in it. Under a roof it is dry, up to about 50 metres from the camera; a wall gets half. `wet`
+  prepare: stone, wood and cloth darken, a film of water shines, puddles stay where flat ground is lower, as at the foot
+  of a kerb, and the drops leave rings in it. Under a roof it is dry, up to about 50 metres from the camera; a wall gets half. `wet`
   stays when the rain stops: take it down little by little with `world.look`. Use it with `mirrors`, and give
   lamps their real size. It turns on `contact_shade`. The drops in the air are an `emitter` of the
   game, and the sky and the sun are those that the game writes. Plain shapes without a material stay dry.

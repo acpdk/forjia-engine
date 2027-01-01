@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod adapt;
+mod arrived;
 mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
@@ -74,6 +75,7 @@ mod rehearsal;
 mod ripples;
 mod rounds;
 mod screen;
+mod settle;
 mod shade;
 mod shadows;
 mod sight;
