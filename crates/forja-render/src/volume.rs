@@ -1,3 +1,4 @@
+use crate::device::Device;
 use crate::painter::LIGHT;
 use crate::view::{Stage, Views};
 
@@ -12,7 +13,7 @@ pub(crate) struct Volume {
 }
 
 impl Volume {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("volume"),
             entries: &[wgpu::BindGroupLayoutEntry {

@@ -438,6 +438,13 @@ fn metres_away(depth: f32) -> f32 {
     return NEAR * FAR / (FAR - depth * (FAR - NEAR));
 }
 
+// How much the shade of what is close counts, because prepared light knows the large one already.
+const SHADE_LEFT = 0.25;
+
+fn shade_left(open: f32) -> f32 {
+    return select(open, mix(1.0, open, SHADE_LEFT), has_prepared());
+}
+
 // How much of the sun gets past what is close to the pixel that is being drawn, once `contact_at` has
 // looked at it.
 var<private> past_near: f32 = 1.0;
@@ -460,7 +467,8 @@ fn contact_at(pixel: vec4f) -> f32 {
         hidden += shade.b * weight;
     }
     past_near = 1 - hidden / max(sum.g, 0.0001);
-    return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+    let open = select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+    return shade_left(open);
 }
 
 // The light that arrives from all sides at places spread through each room, as in `bounce.wgsl`.
@@ -482,6 +490,8 @@ fn bounced_along(room: i32, at: vec3f, axis: u32) -> vec3f {
 // of all that arrives there the rooms know.
 fn bounced(place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
+    // It knows also what is in the rooms.
+    if has_prepared() { return sum; }
     for (var index = 0; index < room_count(); index++) {
         let at = in_room(index, vec4f(place, 1));
         let share = share_of_room(at) * (1 - sum.a);
