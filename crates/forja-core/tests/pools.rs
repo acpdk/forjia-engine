@@ -2,7 +2,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::unwrap_used)]
 
 use forja_core::{Game, Input, Replay, Simulation, Status, Vec3, World, first_divergence};
-use forja_schema::{Diagnostic, InputLog, Scene, parse_scene};
+use forja_schema::{Diagnostic, Dig, InputLog, Scene, parse_scene};
 use serde_json::{Value, json};
 
 const SECOND: u64 = 120;
@@ -168,4 +168,72 @@ fn a_pool_repeats_and_is_saved_to_the_last_bit() {
     let read = Simulation::resume(&game, &scene, &save).unwrap();
     assert_eq!(read.world().hash().unwrap(), replay.world().hash().unwrap());
     assert_eq!(read.world().save().unwrap(), save);
+}
+
+#[test]
+fn water_goes_into_what_is_dug_and_out_of_a_hole_thinner_than_a_tile() {
+    const PIT: Dig = Dig::Ball { middle: [2.25, 0.55], radius: 0.3 };
+    const HOLE: Dig = Dig::Line { from: [6.25, 0.7], to: [6.25, -0.2], radius: 0.2 };
+    let in_pit = |world: &World<()>| {
+        world.substances_at("pool", Vec3::new(2.25, 0.38, 0.0), 0.12).get("water").copied()
+    };
+    let scene = tank(&[], &water(2.0));
+    play(&scene, 1, |_| {}, |world| assert_eq!(in_pit(world), None));
+    let pit: Rule = |world| {
+        if world.tick() == SECOND {
+            world.dig("ground", &PIT);
+        }
+    };
+    play(&scene, 4, pit, |world| {
+        assert!(in_pit(world) > Some(0.03), "the pit has {:?}", in_pit(world));
+        assert!(all_of(world, "water") > 12.5, "{} are left", all_of(world, "water"));
+    });
+    let hole: Rule = |world| {
+        if world.tick() == SECOND {
+            world.dig("ground", &HOLE);
+        }
+    };
+    play(&scene, 8, hole, |world| {
+        let left = all_of(world, "water");
+        assert!(left < 9.0, "{left} square metres did not fall through the hole");
+    });
+}
+
+#[test]
+fn pieces_of_the_ground_that_fall_float_or_sink_by_their_density() {
+    fn drop_with(world: &mut World<()>, density: f32) {
+        const LUMP: Dig = Dig::Line { from: [3.0, 4.0], to: [4.5, 4.3], radius: 0.4 };
+        if world.tick() == 0 {
+            world.fill("ground", &LUMP, '#');
+            for piece in world.drop_loose("ground", &LUMP) {
+                let piece = world.bodies.get_mut(&piece).unwrap();
+                piece.physics.as_mut().unwrap().density = density;
+                piece.tags.insert("lump".to_string());
+            }
+        }
+    }
+    let height = |world: &World<()>| {
+        let mut lumps = world.bodies.values().filter(|it| it.tags.contains("lump"));
+        let lump = lumps.next().unwrap();
+        assert!(lumps.next().is_none());
+        lump.position.y
+    };
+    let scene = tank(&[], &water(2.5));
+    play(
+        &scene,
+        6,
+        |world| drop_with(world, 300.0),
+        |world| {
+            assert!(height(world) > 2.3, "the light one is at {} m", height(world));
+            assert!(all_of(world, "water") > 16.0, "{} are left", all_of(world, "water"));
+        },
+    );
+    play(
+        &scene,
+        6,
+        |world| drop_with(world, 3000.0),
+        |world| {
+            assert!(height(world) < 1.2, "the heavy one is at {} m", height(world));
+        },
+    );
 }
