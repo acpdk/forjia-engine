@@ -94,11 +94,14 @@ fn through_soft(metres: f32, softness: vec3f) -> vec3f {
     return 0.5 * exp(-max(metres, 0) * 1000 / max(softness, vec3f(0.01)));
 }
 
-// The shine of a surface and that of the oil over it.
-fn shine_of(surface: Surface, eye: vec3f, light: vec3f, roughness: f32, reflection: vec3f) -> vec3f {
-    let own = highlight(surface.normal, eye, light, roughness, reflection);
+// The shine of a surface and that of the oil over it, for a light of a width.
+fn shine_of(
+    surface: Surface, eye: vec3f, light: vec3f, roughness: f32, width: f32, reflection: vec3f,
+) -> vec3f {
+    let own = wide_highlight(surface.normal, eye, light, roughness, width, reflection);
     if surface.oil <= 0 { return own; }
-    return mix(own, highlight(surface.normal, eye, light, max(roughness * 0.5, MIN_ROUGHNESS), reflection), surface.oil);
+    let of_oil = max(roughness * 0.5, MIN_ROUGHNESS);
+    return mix(own, wide_highlight(surface.normal, eye, light, of_oil, width, reflection), surface.oil);
 }
 
 // Contact shade on something bright: light that bounces in a fold keeps more of its colour (Jimenez and
@@ -187,7 +190,7 @@ fn sent_of(in: Corner, surface: Surface) -> Sent {
     // The colour of its light from below.
     let matt = surface.color * (1 - saturate(surface.metallic));
     let is_soft = MAY_BE_SOFT && surface.softness.r > 0;
-    let open = min(surface.open, contact_at(in.clip));
+    let open = min(shade_left(surface.open), contact_at(in.clip));
     let eye = toward_eye(in.world);
     let light = view.sun.xyz;
     var under = vec3f(0);
@@ -225,7 +228,7 @@ fn sent_of(in: Corner, surface: Surface) -> Sent {
     let fuzz = surface.sheen * pow(1 - clamp(dot(normal, eye), 0, 1), 4);
     if is_fuzzy { ambient += light_around(in.world, normal) * fuzz * open; }
     if surface.transmission > 0 { ambient += light_around(in.world, -normal) * through * 0.5 * open; }
-    var of_sun = shine_of(surface, eye, light, roughness, reflection);
+    var of_sun = shine_of(surface, eye, light, roughness, 0, reflection);
     if is_fuzzy { of_sun += surface.sheen * sheen(normal, eye, light); }
     let sun = sun_on(in.world, normal);
     var lit = ambient + of_sun * sun;
@@ -238,7 +241,7 @@ fn sent_of(in: Corner, surface: Surface) -> Sent {
     if are_many() { lit += many_lamps_on(of_lamps, in.world); } else { left = lamps_near(in.clip); }
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let ray = lamp_at(index, in.world, normal);
-        var sent = shine_of(surface, eye, ray.toward, roughness, reflection);
+        var sent = shine_of(surface, eye, ray.toward, roughness, ray.width, reflection);
         if is_fuzzy { sent += surface.sheen * sheen(normal, eye, ray.toward); }
         lit += sent * ray.light;
         under += ray.light;
@@ -284,14 +287,14 @@ fn apart_of(in: Corner, surface: Surface) -> Apart {
 @fragment
 fn light_apart(in: Corner, @builtin(front_facing) is_front: bool) -> Apart {
     var apart = Apart(vec4f(0), vec4f(0), vec4f(0));
-    if is_drawn() { apart = apart_of(in, surface_of(in, is_front)); }
+    if always() { apart = apart_of(in, surface_of(in, is_front)); }
     return apart;
 }
 
 @fragment
 fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
     var light = vec4f(0);
-    if is_drawn() { light = seen(in, is_front).light; }
+    if always() { light = seen(in, is_front).light; }
     return light;
 }
 
@@ -310,7 +313,7 @@ fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     let facing = max(dot(surface.normal, toward_eye(in.world)), 0);
     let roughness = roughness_of(surface);
     // Without the contact shade: a ray over the whole scene already finds what is close.
-    let share = mirrored_share(surface, facing) * surface.open;
+    let share = mirrored_share(surface, facing) * shade_left(surface.open);
     return Seen(vec4f(surface.normal, roughness), vec4f(share * fog_before(in.world).a, 1));
 }
 

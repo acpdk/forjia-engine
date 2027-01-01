@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::PlacedCloth;
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
@@ -71,7 +72,7 @@ impl Cloths {
     /// material of one with its place among those drawn.
     pub(crate) fn prepare<'a>(
         &self,
-        device: &wgpu::Device,
+        device: &Device,
         cloths: &[PlacedCloth],
         past: Option<&Past>,
         carry: impl Fn(&PlacedCloth) -> Mat4,
@@ -144,7 +145,7 @@ impl Cloths {
         }
     }
 
-    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, LatePipeline> {
+    fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {
         let shader = Stage::compile(
             device,
             "cloths",
@@ -215,6 +216,26 @@ pub(crate) fn create_pipeline(
     })
 }
 
+/// A corner of the triangles of a cloth.
+#[derive(Clone, Copy, Debug)]
+pub struct ClothCorner {
+    /// Its place, in metres.
+    pub place: Vec3,
+    /// Where the cloth looks, on the side of its front.
+    pub normal: Vec3,
+    /// Metres along the cloth, to the right and down.
+    pub along: [f32; 2],
+}
+
+/// The triangles that are drawn of a cloth, once `carry` moves its points. None if it has too few.
+pub fn triangles_of_cloth(cloth: &PlacedCloth, carry: &Mat4) -> Vec<[ClothCorner; 3]> {
+    let Some(grid) = Grid::smooth(cloth, carry) else { return Vec::new() };
+    let mut corners = Vec::with_capacity(grid.points.len());
+    grid.each_corner(|corner, _| corners.push(corner));
+    let mut order = grid.triangles().filter_map(|index| corners.get(index).copied());
+    std::iter::from_fn(|| Some([order.next()?, order.next()?, order.next()?])).collect()
+}
+
 /// The corners of what is drawn of a cloth, in rows.
 struct Grid {
     points: Vec<Vec3>,
@@ -241,6 +262,19 @@ impl Grid {
 
     /// Place, normal, place in the last picture and metres along the cloth of each corner.
     fn vertices(&self, last: &[Vec3]) -> Vec<u8> {
+        let mut numbers = Vec::with_capacity(self.points.len().saturating_mul(NUMBERS_PER_VERTEX));
+        self.each_corner(|corner, index| {
+            let last = last.get(index).copied().unwrap_or(corner.place);
+            for place in [corner.place, corner.normal, last] {
+                numbers.extend(place.to_array());
+            }
+            numbers.extend(corner.along);
+        });
+        to_bytes(&numbers)
+    }
+
+    /// Gives every corner and its number, row by row.
+    fn each_corner(&self, mut found: impl FnMut(ClothCorner, usize)) {
         let rows: Vec<&[Vec3]> = self.points.chunks_exact(self.row).collect();
         let beside = |index: usize, count: usize| {
             [index.saturating_sub(1), index.saturating_add(1).min(count.saturating_sub(1))]
@@ -259,28 +293,22 @@ impl Grid {
         };
         let far_across = along(rows.first().map(|row| row.to_vec()).unwrap_or_default());
         let far_down = along(rows.iter().filter_map(|row| row.first()).copied().collect());
-        let mut numbers = Vec::with_capacity(self.points.len().saturating_mul(NUMBERS_PER_VERTEX));
-        let mut lasts = last.iter();
+        let mut index = 0_usize;
         for (row, down) in far_down.iter().enumerate() {
             let [above, below] = beside(row, rows.len()).map(|it| rows.get(it).copied());
             let (Some(above), Some(below), Some(own)) = (above, below, rows.get(row)) else {
                 break;
             };
-            for (column, ((point, across), last)) in
-                own.iter().zip(&far_across).zip(&mut lasts).enumerate()
-            {
+            for (column, (point, across)) in own.iter().zip(&far_across).enumerate() {
                 let [left, right] = beside(column, self.row).map(|it| own.get(it).copied());
                 let [over, under] = [above, below].map(|it| it.get(column).copied());
                 let (Some(left), Some(right)) = (left, right) else { break };
                 let (Some(over), Some(under)) = (over, under) else { break };
                 let normal = (under - over).cross(right - left).normalize_or(Vec3::Z);
-                for place in [*point, normal, *last] {
-                    numbers.extend(place.to_array());
-                }
-                numbers.extend([*across, *down]);
+                found(ClothCorner { place: *point, normal, along: [*across, *down] }, index);
+                index = index.saturating_add(1);
             }
         }
-        to_bytes(&numbers)
     }
 
     fn triangles(&self) -> impl Iterator<Item = usize> + use<> {

@@ -7,6 +7,7 @@ use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::Frame;
+use crate::device::Device;
 use crate::frame::{PlacedLabel, to_bytes};
 use crate::grid::Grid;
 use crate::letters::{Letters, OUTLINE, Square};
@@ -51,7 +52,7 @@ struct Sheet {
 }
 
 impl Labels {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let source = concat!(include_str!("letters.wgsl"), include_str!("label.wgsl"));
         let shader = Stage::compile(device, "labels", source);
         let pictures = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

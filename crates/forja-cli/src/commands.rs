@@ -34,13 +34,20 @@ use {
     crate::motion::{MotionOptions, motion},
     crate::network::{NetworkOptions, network},
     crate::play::watch_devices,
+    crate::prepare_light::{PrepareLightOptions, outdated, prepare_light},
     crate::pretend::measure_presses,
     crate::rehearse::{RehearseOptions, rehearse},
     crate::report::{describe_effects, frame_of, render_failure},
     crate::save::save,
+    forja_core::{Levels, Simulation},
     forja_render::Renderer,
     std::panic::{AssertUnwindSafe, catch_unwind},
 };
+
+#[cfg(all(feature = "online", not(feature = "for_players")))]
+use crate::online::{JoinOptions, join};
+#[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+use crate::serve::{ServeOptions, serve};
 
 #[derive(Parser)]
 #[command(about = "Play and check this game. Every answer is one JSON object.")]
@@ -104,6 +111,9 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 540)]
         height: u32,
+        /// What this player sees, in a game for several: 0 is the first
+        #[arg(long)]
+        player: Option<usize>,
         /// Also draw the touch buttons and sticks of this file, as a phone does
         #[arg(long)]
         bindings: Option<String>,
@@ -123,6 +133,17 @@ enum Command {
     /// Play a log for several players over an invented bad network, and tell how each one saw the game
     #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Network(NetworkOptions),
+    /// Play the game that counts for players on other computers. It writes its address and its fingerprint in a
+    /// first line, and how the game ended in the last
+    #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+    Serve(ServeOptions),
+    /// Play an input log at its real pace as one more player of a game that `serve` serves, without a window
+    #[cfg(all(feature = "online", not(feature = "for_players")))]
+    Join(JoinOptions),
+    /// Play some logs without a window and compute the light that arrives from all sides at what does not
+    /// move, for the file that the scene names in `look.prepared_light`. It takes some minutes
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+    PrepareLight(PrepareLightOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     #[cfg(not(feature = "for_players"))]
     Save(SaveOptions),
@@ -227,8 +248,9 @@ impl Cli {
             #[cfg(not(feature = "for_players"))]
             Command::Verify { files } => verify(game, &files),
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
-            Command::Capture { files, tick, out, width, height, bindings } => {
-                capture(game, &files, tick, &out, (width, height), bindings.as_deref())
+            Command::Capture { files, tick, out, width, height, player, bindings } => {
+                let who = (player, bindings.as_deref());
+                capture(game, &files, tick, &out, (width, height), who)
             }
             #[cfg(all(target_arch = "wasm32", not(feature = "for_players")))]
             Command::Capture { files, tick, bindings, .. } => {
@@ -244,6 +266,15 @@ impl Cli {
             Command::Rehearse(options) => rehearse(game, &options),
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Network(options) => network(game, &options),
+            #[cfg(all(
+                feature = "online",
+                not(any(target_arch = "wasm32", feature = "for_players"))
+            ))]
+            Command::Serve(options) => serve(game, &options),
+            #[cfg(all(feature = "online", not(feature = "for_players")))]
+            Command::Join(options) => join(game, &options).await,
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+            Command::PrepareLight(options) => prepare_light(game, &options),
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
@@ -339,8 +370,9 @@ fn check<G: Game>(
         Ok::<_, Envelope>(art)
     };
     let art = load(None)?;
+    let mut old = Vec::from_iter(old_light(game, &levels, None, &art));
     for level in levels.names() {
-        load(Some(level))?;
+        old.extend(old_light(game, &levels, Some(level), &load(Some(level))?));
     }
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;
@@ -353,7 +385,25 @@ fn check<G: Game>(
         let warnings = uneven_images(scene).into_iter().chain(lost_shadows(scene));
         warnings.map(move |warning| format!("{file}: {warning}"))
     });
+    let warnings = warnings.chain(old);
     Ok(warnings.fold(envelope, Envelope::with_warning))
+}
+
+/// Whether the light that was computed for a level is no longer its own.
+#[cfg(not(target_arch = "wasm32"))]
+fn old_light<G: Game>(
+    game: &G,
+    levels: &LevelFiles,
+    level: Option<&str>,
+    art: &Art,
+) -> Option<String> {
+    let level = Levels { first: levels.scene(level), ..levels.levels() };
+    outdated(art, &frame_of::<G>(Simulation::new(game, level).world()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn old_light<G: Game>(_: &G, _: &LevelFiles, _: Option<&str>, _: &Art) -> Option<String> {
+    None
 }
 
 fn play<G: Game>(
@@ -433,17 +483,25 @@ fn capture<G: Game>(
     tick: u64,
     out: &std::path::Path,
     (width, height): (u32, u32),
-    bindings: Option<&str>,
+    (player, bindings): (Option<usize>, Option<&str>),
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "png")?;
     let (levels, inputs) = files.read(game)?;
-    let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
+    if player.is_some_and(|player| player >= G::PLAYERS) {
+        let summary = format!("--player must be less than {}", G::PLAYERS);
+        return Err(Envelope::bad_input(summary, Value::Null)
+            .with_next("`Game::PLAYERS` says how many players the game can have."));
+    }
+    let mut replay = files.from.replay_until(game, &levels, &inputs, tick)?;
     let art = levels.load_art(replay.world().level(), replay.world().look.as_ref())?;
     let marks = marks_of::<G>(bindings, &art, (width, height))?;
     let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let frame = frame_of::<G>(replay.world());
+    let frame = match player {
+        Some(player) => replay.as_seen_by(player, |seen| frame_of::<G>(seen.world())),
+        None => frame_of::<G>(replay.world()),
+    };
     let image = renderer.render_with(&frame, &marks, width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let shown = renderer.count_particles(&frame, width, height);
@@ -837,7 +895,7 @@ pub(crate) mod tests {
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         let on_card = &of["milliseconds_on_card"];
         assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 21, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 22, "{answer}");
     }
 
     #[test]

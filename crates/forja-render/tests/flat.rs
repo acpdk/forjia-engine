@@ -6,7 +6,8 @@ use forja_render::{
     Art, Frame, Image, Item, PlacedLamp, PlacedMap, PlacedSprite, Renderer, SheetArt,
 };
 use forja_schema::{
-    Animation, Camera, Lamp, Paint, Pixels, Projection, Shape, Sheet, Sprite, Sun, TileMap,
+    Animation, Camera, Dig, Lamp, Paint, Pixels, Projection, Shape, Sheet, Sprite, Sun,
+    TileChanges, TileMap,
 };
 
 /// Pixels of a side of the picture, which shows 8 metres.
@@ -33,27 +34,34 @@ fn sheet(lit: bool, is_opaque: impl Fn(usize) -> bool) -> SheetArt {
     }
 }
 
-fn renderer(pixels: Option<Pixels>) -> Renderer {
-    let map = TileMap {
+fn steps() -> TileMap {
+    TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "full".to_string(),
         legend: [("#".to_string(), "still".to_string())].into(),
         rows: vec!["#.".to_string(), "##".to_string()],
-    };
+    }
+}
+
+fn renderer(pixels: Option<Pixels>) -> Renderer {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art(pixels)).unwrap();
+    renderer
+}
+
+fn art(pixels: Option<Pixels>) -> Art {
     let sheets = [
         ("full", sheet(true, |_| true)),
         ("left", sheet(true, |x| x < 4)),
         ("plain", sheet(false, |_| true)),
     ];
-    let art = Art {
+    Art {
         sheets: sheets.map(|(name, it)| (name.to_string(), it)).into(),
-        maps: [("steps".to_string(), map)].into(),
+        maps: [("steps".to_string(), steps())].into(),
         pixels,
         ..Art::default()
-    };
-    let mut renderer = Renderer::new().unwrap();
-    renderer.load(&art).unwrap();
-    renderer
+    }
 }
 
 fn item(position: [f32; 3], side: f32) -> Item {
@@ -157,6 +165,26 @@ fn the_tiles_of_a_map_stop_the_light_and_its_holes_do_not() {
     // A lamp in the ground lights out of it.
     frame.lamps[0].item.position = [-0.5, -0.5, 0.0];
     assert_eq!(are_lit(&frame, &[[-3.0, -0.5], [0.0, -3.0]]), [true, true]);
+}
+
+#[test]
+fn the_light_goes_through_what_was_dug_and_no_further() {
+    let mut frame = frame(Vec::new());
+    let mut changes = TileChanges::default();
+    let map = steps();
+    // A tunnel through the two tiles below, 0.4 metres high.
+    let tunnel = Dig::Line { from: [-1.0, 1.5], to: [3.0, 1.5], radius: 0.2 };
+    changes.dig(("steps", &map), [1.0, 1.0], &tunnel);
+    frame.maps = vec![PlacedMap {
+        changes,
+        map: "steps".to_string(),
+        item: item([0.0; 3], 2.0),
+        paint: Paint::default(),
+        blocks_light: true,
+    }];
+    frame.lamps[0].item.position = [3.0, -0.5, 0.0];
+    let places = [[0.0, -0.5], [-3.0, -0.5], [-3.0, -0.65], [-3.0, 0.1], [-3.0, -1.1]];
+    assert_eq!(are_lit(&frame, &places), [true, true, true, false, false]);
 }
 
 #[test]
@@ -288,4 +316,30 @@ fn a_drawing_with_thickness_and_volume_keeps_its_relief() {
     let image = renderer.render(&frame, SIDE, SIDE).unwrap();
     let [left, right] = [-1.0, 1.0].map(|x| green(&image, [x, 0.0]));
     assert!(left < right.saturating_sub(15), "{left} {right}");
+}
+
+#[test]
+fn a_piece_that_was_cut_off_stops_the_light_where_it_is() {
+    let mut frame = frame(Vec::new());
+    let map = TileMap { rows: ["...", ".#.", "...", "###"].map(str::to_string).into(), ..steps() };
+    let mut changes = TileChanges::default();
+    let hole = Dig::Ball { middle: [1.5, 1.0], radius: 0.2 };
+    changes.dig(("steps", &map), [1.0, 1.0], &hole);
+    let pieces = changes.take_loose(("steps", &map), [1.0, 1.0], &hole);
+    let mut art = art(None);
+    art.maps.insert("steps".to_string(), map);
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    // It fell on the right, one metre wide around x = 1.
+    frame.maps = vec![PlacedMap {
+        changes: pieces[0].clone(),
+        map: "steps".to_string(),
+        item: item([1.0, 0.0, 0.0], 1.0),
+        paint: Paint::default(),
+        blocks_light: true,
+    }];
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    let light = |at| green(&image, at);
+    assert_eq!([light([3.5, 0.0]), light([3.0, -0.5])], [0, 0], "behind it");
+    assert!(light([3.5, 2.5]) > 60 && light([0.0, 0.0]) > 60, "beside it and before it");
 }

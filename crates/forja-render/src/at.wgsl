@@ -196,7 +196,7 @@ fn shadow(in: Corner) {
 @fragment
 fn first_depth(in: Corner) -> @builtin(sample_mask) u32 {
     var covered = 0u;
-    if is_drawn() {
+    if always() {
         let found = surface_of(in, true);
         covered = covered_by(found.opacity, found.cutoff);
     }

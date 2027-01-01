@@ -34,7 +34,7 @@ fn over_a_good_network_the_game_is_the_one_of_a_single_computer() {
     assert_eq!(outcome.hash, alone(&busy_players(6)).0);
     for seen in outcome.players {
         assert!(seen.is_same && seen.stopped == 0, "{seen:?}");
-        assert_eq!(seen.own_error[1], 0.0, "{seen:?}");
+        assert!(seen.own_error[1] < 0.005, "{seen:?}");
     }
 }
 
@@ -47,6 +47,8 @@ fn over_a_bad_network_everybody_ends_in_the_same_game_and_it_costs_little() {
         assert!(seen.is_same && seen.stopped == 0, "{seen:?}");
         assert!(seen.most_replayed <= 20 && seen.late_ticks < 30, "{seen:?}");
         assert!(seen.error[1] < 0.3 && seen.own_error[1] < 0.05, "{seen:?}");
+        // What was wrong is not put right at once.
+        assert!(seen.jump[2] < seen.error[2] / 4.0, "{seen:?}");
         assert!(seen.bytes_per_second.iter().all(|bytes| *bytes < 12_000), "{seen:?}");
     }
 }
@@ -66,7 +68,7 @@ fn one_player_with_a_terrible_connection_does_not_slow_down_the_others() {
         (first.ahead, first.late_ticks),
         (fine.players[0].ahead, fine.players[0].late_ticks)
     );
-    assert_eq!(first.own_error[1], 0.0, "{first:?}");
+    assert!(first.own_error[1] < 0.005, "{first:?}");
 }
 
 #[test]

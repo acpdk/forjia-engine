@@ -129,7 +129,7 @@ pub struct Sprite {
 }
 
 /// A rectangle of tiles, written as text.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TileMap {
     /// Name of the sheet, from `sheets`.
@@ -145,6 +145,21 @@ pub struct TileMap {
     /// stand on their top and cross them from below and from the sides.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub platforms: String,
+    /// How the ground looks along the edge of what was dug out of it, such as burnt or loose earth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rim: Option<Rim>,
+}
+
+/// The edge of what was dug.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Rim {
+    /// What multiplies the colours of the tiles there: red, green and blue, up to 4.
+    #[schemars(inner(range(min = 0, max = 4)))]
+    pub color: [f32; 3],
+    /// How far it goes into the ground, as a share of a tile, up to a quarter.
+    #[schemars(range(min = 0, max = 0.25))]
+    pub width: f32,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
@@ -363,6 +378,20 @@ impl TileMap {
                 "Write only characters of `legend`, one after another, such as `=`.",
             ));
         }
+        if let Some(rim) = &self.rim {
+            let mut check = |name: &str, value: f32, high: f32| {
+                if !(0.0..=high).contains(&value) {
+                    found.push(Diagnostic::new(
+                        "out_of_range",
+                        format!("{path}.rim.{name}"),
+                        format!("{value} is outside 0 to {high}"),
+                        "Use a value inside the limits.",
+                    ));
+                }
+            };
+            rim.color.iter().for_each(|it| check("color", *it, 4.0));
+            check("width", rim.width, 0.25);
+        }
         check_sheet(path, sheets, &self.sheet, found);
         self.check_rows(path, found);
     }
@@ -536,6 +565,7 @@ mod tests {
             legend: [("ñ".to_string(), "wall".to_string())].into(),
             rows: vec![".ñ".to_string(), "ñ ".to_string()],
             platforms: String::new(),
+            rim: None,
         };
         assert_eq!(map.size(), (2, 2));
         assert_eq!(map.tiles().collect::<Vec<_>>(), [(1, 0, "wall"), (0, 1, "wall")]);

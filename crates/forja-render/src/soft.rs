@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 
 use crate::clean::create_samples;
+use crate::device::Device;
 use crate::finish::create_step;
 use crate::painter::{DEPTH, LIGHT};
 use crate::reflections::SHARE;
@@ -81,7 +82,7 @@ struct Step {
 }
 
 impl Soft {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "soft", include_str!("soft.wgsl"));
         let step = |name, bindings, targets: &[_], count| {
             Step::new(device, views, &shader, (name, bindings, targets, count))

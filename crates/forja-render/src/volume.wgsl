@@ -30,6 +30,12 @@ fn lamp_in_air(lamp: Lamp, place: vec3f, camera: vec3f, width: f32) -> vec3f {
 
 // The light from all sides at a place in the fog.
 fn around_in_air(place: vec3f) -> vec3f {
+    if has_prepared() {
+        // The same as from above and from below, with one search.
+        let all = prepared_on(prepared_at(place, vec3f(0)), vec3f(0));
+        let up = vec3f(0, 1, 0);
+        return (light_with(bounced(place, up), all, up) + light_with(bounced(place, -up), all, -up)) / 2;
+    }
     return (light_around(place, vec3f(0, 1, 0)) + light_around(place, vec3f(0, -1, 0))) / 2;
 }
 

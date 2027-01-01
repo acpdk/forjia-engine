@@ -6,6 +6,7 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::PlacedHair;
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
@@ -141,7 +142,7 @@ impl Hairs {
     /// it is drawn.
     pub(crate) fn prepare(
         &self,
-        device: &wgpu::Device,
+        device: &Device,
         hairs: &[PlacedHair],
         past: Option<&Past>,
         sight: &Sight,
@@ -264,7 +265,7 @@ impl Hairs {
         }
     }
 
-    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, LatePipeline> {
+    fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {
         let shader = Stage::compile(
             device,
             "hairs",

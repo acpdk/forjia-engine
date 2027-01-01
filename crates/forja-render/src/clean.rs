@@ -3,8 +3,9 @@
 
 use std::cell::{OnceCell, RefCell};
 
-use crate::finish::{create_pipeline, create_step, fill};
+use crate::finish::{create_pipeline, fill};
 use crate::painter::{DEPTH, LIGHT, begin_maps};
+use crate::picture_device::PictureDevice;
 use crate::view::SAMPLES;
 
 /// Makes one picture of the samples of another.
@@ -15,11 +16,7 @@ pub(crate) struct Clean {
     /// Where the samples go. To make something so large again for each picture takes longer than to draw
     /// in it.
     samples: RefCell<Option<Samples>>,
-    /// The last picture made of them.
-    whole: RefCell<Option<Sized>>,
 }
-
-type Sized = ((u32, u32), wgpu::TextureView);
 
 struct Pipelines {
     begin: wgpu::RenderPipeline,
@@ -107,15 +104,12 @@ impl Clean {
     /// The final picture, of `size`.
     pub(crate) fn finish(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (samples, more): (&Samples, Option<More<'_>>),
         size: (u32, u32),
     ) -> wgpu::TextureView {
-        let mut kept = self.whole.borrow_mut();
-        let whole = kept.take().filter(|it| it.0 == size);
-        let (_, whole) =
-            kept.insert(whole.unwrap_or_else(|| (size, create_step(device, LIGHT, size))));
+        let whole = device.take_step(LIGHT, size);
         let pipelines = self.pipelines(device);
         let mut views = vec![&samples.light];
         let pipeline = if let Some(More { light, depths: [before, after] }) = more {
@@ -127,8 +121,8 @@ impl Clean {
             &pipelines.enlarged
         };
         let views = views.into_iter().map(wgpu::BindingResource::TextureView);
-        fill(device, encoder, pipeline, &(0..).zip(views).collect::<Vec<_>>(), (whole, 0.0));
-        whole.clone()
+        fill(device, encoder, pipeline, &(0..).zip(views).collect::<Vec<_>>(), (&whole, 0.0));
+        whole
     }
 
     fn pipelines(&self, device: &wgpu::Device) -> &Pipelines {

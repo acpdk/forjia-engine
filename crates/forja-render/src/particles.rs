@@ -10,11 +10,13 @@ use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::coarse::Coarse;
+use crate::device::Device;
 use crate::flames;
 use crate::frame::{item_bytes, to_bytes};
 use crate::images::{Image, Images};
 use crate::layers::{Layers, layers};
 use crate::order::Turn;
+use crate::picture_device::PictureDevice;
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
 use crate::view::{LatePipeline, Stage, Views};
@@ -110,7 +112,7 @@ struct Particle {
 }
 
 impl Particles {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let depths = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particles"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -137,7 +139,7 @@ impl Particles {
 
     pub(crate) fn load(
         &mut self,
-        device: &wgpu::Device,
+        device: &Device,
         queue: &wgpu::Queue,
         (art, views): (&Art, &Views),
     ) {
@@ -318,7 +320,7 @@ impl Particles {
     /// Draws the large ones apart, if they cover much of a picture of `size`. `depth` has everything else.
     pub(crate) fn draw_coarse(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (view, stage): (&wgpu::BindGroup, Stage),
         prepared: &Prepared,
@@ -773,7 +775,7 @@ impl Random {
 }
 
 fn create_pipeline(
-    device: &wgpu::Device,
+    device: &Device,
     layouts: &[wgpu::BindGroupLayout; 3],
     stage: Stage,
 ) -> wgpu::RenderPipeline {
