@@ -21,3 +21,5 @@
 | A person in a window plays with others, and what they press is seen as soon as in a game of one | `a_person_in_a_window_plays_with_somebody_far_away` |
 | After a cut, the clock of a player does not run because of what the cut held back | `it_hurries_for_a_slow_connection_and_not_for_one_that_was_broken` |
 | A client whose game is not the one of the server says so within a second | `a_client_with_another_game_finds_it_out` |
+| In a game for hundreds, each player has what is near as it is, and nothing of what is far | `each_player_has_what_is_near_as_it_is_and_nothing_of_what_is_far`, `players_come_and_go_while_the_game_goes_on`, `what_a_player_cannot_say_is_refused`, `players_far_apart_play_in_one_server_and_come_when_they_want` |
+| Who comes to a full game gets the place of who has been away for long, and of nobody else | `who_has_been_away_for_long_leaves_their_place_to_who_comes` |

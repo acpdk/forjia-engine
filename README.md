@@ -808,6 +808,8 @@ needs `"physics": {"space": "2d"}`.
 - The solid tiles of maps and every entity with `physics` that is not a sensor stop it, also after the
   rules change a tile. It pushes the entities with `"motion": "dynamic"`: those with less `density`
   float and the others sink.
+- It goes into what `World::dig` takes out, to the sixteenth of a tile, and a wall as thick as two cells
+  holds it. The pieces of `World::drop_loose` push it and float or sink by their `density`.
 - `World::pour(id, substance, at, radius, speed)` pours into the free room of a ball; called in every
   tick it is a spring. `World::scoop` takes out what is in a ball, and `World::substances_at` tells how
   much of each there is, to know whether somebody swims or how full a tank is. All give square metres.

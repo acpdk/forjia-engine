@@ -5,8 +5,10 @@ use forja_core::{Game, HashError, Levels, Simulation, Status};
 
 use crate::greeting::{FORMAT, FromGuest, FromHost, Key, Refusal};
 use crate::messages::{read, write};
-use crate::{BadPacket, Server};
+use crate::{AnyServer, BadPacket};
 
+/// After so long away, the place of a player is for who comes when there is no other.
+const LONGEST_AWAY: Duration = Duration::from_secs(30);
 /// Who comes and does not say who they are for this long is put out.
 const LONGEST_SILENCE_AT_THE_DOOR: Duration = Duration::from_secs(5);
 
@@ -18,9 +20,11 @@ pub struct Host<'a, G: Game, V> {
     levels: Levels<'a>,
     fingerprint: u64,
     waits_for: usize,
-    server: Option<Server<'a, G>>,
+    server: Option<AnyServer<'a, G>>,
     /// Whose each place is, also while they are away.
     places: Vec<Option<Place<V>>>,
+    /// The places of those who are connected now.
+    visitors: BTreeMap<V, usize>,
     /// Who came and has no place, and when they came.
     strangers: BTreeMap<V, Duration>,
     answers: Vec<(V, FromHost)>,
@@ -31,6 +35,7 @@ struct Place<V> {
     key: Key,
     /// Nothing while their connection is broken.
     visitor: Option<V>,
+    left_at: Duration,
 }
 
 impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
@@ -51,6 +56,7 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
             waits_for: players.clamp(1, G::PLAYERS),
             server: None,
             places: (0..G::PLAYERS).map(|_| None).collect(),
+            visitors: BTreeMap::new(),
             strangers: BTreeMap::new(),
             answers: Vec::new(),
             is_over: false,
@@ -58,7 +64,7 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
     }
 
     /// The game; nothing until it begins.
-    pub fn server(&self) -> Option<&Server<'a, G>> {
+    pub fn server(&self) -> Option<&AnyServer<'a, G>> {
         self.server.as_ref()
     }
 
@@ -74,13 +80,13 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
     }
 
     /// Their connection broke. A place in a game that began waits for them.
-    pub fn went(&mut self, visitor: V) {
+    pub fn went(&mut self, visitor: V, now: Duration) {
         self.strangers.remove(&visitor);
         self.answers.retain(|(to, _)| *to != visitor);
-        let Some(player) = self.player_of(visitor) else { return };
+        let Some(player) = self.visitors.remove(&visitor) else { return };
         if let Some(place) = self.places.get_mut(player) {
             match (&self.server, place) {
-                (Some(_), Some(place)) => place.visitor = None,
+                (Some(_), Some(place)) => (place.visitor, place.left_at) = (None, now),
                 (_, place) => *place = None,
             }
         }
@@ -106,14 +112,19 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
             }
             FromGuest::Got(got) => {
                 let player = self.player_of(visitor).ok_or(BadPacket)?;
-                self.server.as_mut().ok_or(BadPacket)?.note_got(player, got);
+                let Some(AnyServer::Whole(server)) = &mut self.server else {
+                    return Err(BadPacket);
+                };
+                server.note_got(player, got);
                 Ok(())
             }
             FromGuest::Hello { format, game, key } => {
                 let answer = match self.place_for(visitor, (format, game, key), now) {
                     Ok(player) => {
-                        let server = self.server.as_ref();
-                        let copies = server.is_some_and(|server| server.copies_for(player.into()));
+                        let copies = match &self.server {
+                            Some(AnyServer::Whole(server)) => server.copies_for(player.into()),
+                            _ => false,
+                        };
                         FromHost::Welcome { player, copies }
                     }
                     Err(refusal) => FromHost::No(refusal),
@@ -127,10 +138,7 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
     }
 
     fn player_of(&self, visitor: V) -> Option<usize> {
-        let is_theirs = |place: &Option<Place<V>>| {
-            place.as_ref().is_some_and(|place| place.visitor == Some(visitor))
-        };
-        self.places.iter().position(is_theirs)
+        self.visitors.get(&visitor).copied()
     }
 
     fn place_for(
@@ -138,42 +146,60 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
         visitor: V,
         (format, game, key): (u16, u64, Key),
         now: Duration,
-    ) -> Result<u8, Refusal> {
+    ) -> Result<u16, Refusal> {
         if format != FORMAT {
             return Err(Refusal::AnotherEngine);
         }
         if game != self.fingerprint {
             return Err(Refusal::AnotherGame);
         }
-        let number = |player: usize| u8::try_from(player).map_err(|_| Refusal::Full);
+        let number = |player: usize| u16::try_from(player).map_err(|_| Refusal::Full);
         if let Some(player) = self.player_of(visitor) {
             return number(player);
         }
         let had = |place: &Option<Place<V>>| place.as_ref().is_some_and(|place| place.key == key);
-        let player = self.places.iter().position(had);
+        let before = self.places.iter().position(had);
         let free = || self.places.iter().position(Option::is_none);
-        let player = player.or_else(free).ok_or(Refusal::Full)?;
-        if let Some(server) = self.server.as_mut().filter(|server| !server.remembers(player)) {
+        let player = before.or_else(free).or_else(|| self.longest_away(now));
+        let player = player.ok_or(Refusal::Full)?;
+        let goes_on = |server: &&mut AnyServer<'_, G>| before.is_some() && server.remembers(player);
+        if let Some(server) = self.server.as_mut().filter(|server| !goes_on(server)) {
             if self.is_over {
                 return Err(Refusal::TooLate);
             }
-            server.enter(player);
+            server.enter(player, now);
         }
         if let Some(place) = self.places.get_mut(player) {
-            *place = Some(Place { key, visitor: Some(visitor) });
+            // Another connection of the same player may not be known to be broken yet.
+            if let Some(old) = place.as_ref().and_then(|place| place.visitor) {
+                self.visitors.remove(&old);
+            }
+            *place = Some(Place { key, visitor: Some(visitor), left_at: now });
         }
+        self.visitors.insert(visitor, player);
         self.strangers.remove(&visitor);
         if self.server.is_none() && self.present().count() >= self.waits_for {
-            let mut server = Server::new(self.game, self.levels, now);
+            let mut server = AnyServer::new(self.game, self.levels, now);
             self.present().for_each(|player| server.join(player, now));
             self.server = Some(server);
         }
         number(player)
     }
 
+    /// The place of who has been away for the longest time, if it is too long.
+    fn longest_away(&self, now: Duration) -> Option<usize> {
+        let places = self.places.iter().enumerate();
+        let away = places.filter_map(|(player, place)| {
+            let place = place.as_ref().filter(|place| place.visitor.is_none())?;
+            Some((place.left_at, player))
+        });
+        let (left_at, player) = away.min()?;
+        (now.saturating_sub(left_at) > LONGEST_AWAY).then_some(player)
+    }
+
     /// When the next tick is due; nothing before the game begins nor after its end.
     pub fn next_at(&self) -> Option<Duration> {
-        self.server.as_ref().filter(|_| !self.is_over).map(Server::next_at)
+        self.server.as_ref().filter(|_| !self.is_over).map(AnyServer::next_at)
     }
 
     /// Plays the tick that is due. The game is over when the rules say so.
@@ -200,7 +226,7 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
 
     /// Whether the game is over and everybody who is connected knows how it ended.
     pub fn everybody_knows(&self) -> bool {
-        let knows = |server: &Server<'_, G>| self.present().all(|player| server.has_all(player));
+        let knows = |server: &AnyServer<'_, G>| self.present().all(|player| server.has_all(player));
         self.is_over && self.server.as_ref().is_none_or(knows)
     }
 
@@ -209,6 +235,19 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
         let mut packets: Vec<_> =
             self.answers.drain(..).map(|(to, answer)| (to, write(&answer))).collect();
         let Some(server) = &mut self.server else { return packets };
+        let server = match server {
+            AnyServer::Whole(server) => server,
+            AnyServer::Apart(server) => {
+                let over = self.is_over.then(|| write(&FromHost::Over { ticks: server.ticks() }));
+                for (player, told) in server.packets(now) {
+                    let place = self.places.get(player).and_then(Option::as_ref);
+                    let Some(visitor) = place.and_then(|place| place.visitor) else { continue };
+                    let told = told.into_iter().map(|packet| write(&FromHost::Game(packet)));
+                    packets.extend(told.chain(over.clone()).map(|packet| (visitor, packet)));
+                }
+                return packets;
+            }
+        };
         for (player, place) in self.places.iter().enumerate() {
             let Some(visitor) = place.as_ref().and_then(|place| place.visitor) else { continue };
             match server.parts_for(player, now) {

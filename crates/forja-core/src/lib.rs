@@ -14,6 +14,7 @@ mod pools;
 mod puppets;
 mod ripples;
 mod save;
+mod share;
 mod simulation;
 mod smoke;
 mod soft;
@@ -31,9 +32,10 @@ pub use pools::{PoolPoint, PoolView};
 pub use puppets::BonePlace;
 pub use ripples::Ripple;
 pub use save::SaveError;
+pub use share::Surroundings;
 pub use simulation::{
-    Divergence, Game, Input, LEVEL_ENTERED, MAX_PLAYERS, Replay, Simulation, Status, View,
-    controls_of, first_difference, first_divergence,
+    Divergence, Game, Input, LEVEL_ENTERED, MAX_PLAYERS, MAX_PLAYERS_APART, Replay, Simulation,
+    Status, View, controls_of, first_difference, first_divergence,
 };
 pub use smoke::{MAX_SMOKE_HOLES, SmokeCloud, SmokeHole};
 pub use soft::{SoftReport, SoftThing};

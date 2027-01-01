@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use common::{INPUTS, SCENE, answer, serve, start_with};
 
+const PROGRAM: &str = env!("CARGO_BIN_EXE_together");
+
 const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/bindings.json");
 
 fn xdotool(arguments: &[&str]) {

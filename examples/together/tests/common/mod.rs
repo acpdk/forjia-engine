@@ -6,6 +6,8 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::Value;
 
+use super::PROGRAM;
+
 pub const SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scene.json");
 pub const INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/inputs.json");
 
@@ -25,7 +27,7 @@ fn start(arguments: &[&str]) -> Program {
 }
 
 pub fn start_with(arguments: &[&str], variables: &[(&str, &str)]) -> Program {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_together"));
+    let mut command = Command::new(PROGRAM);
     command.args(arguments).envs(variables.iter().copied()).stdout(Stdio::piped());
     Program(command.spawn().unwrap())
 }
