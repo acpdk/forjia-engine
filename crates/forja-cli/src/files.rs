@@ -139,6 +139,18 @@ pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), Envelope> {
     replace(path, |partial| fs::write(partial, text))
 }
 
+/// Writes text that nobody else in this computer may read, where that can be said.
+#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+pub(crate) fn write_secret(path: &Path, text: &str) -> Result<(), Envelope> {
+    replace(path, |partial| {
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(partial)?.write_all(text.as_bytes())
+    })
+}
+
 /// Writes stereo sound without losing anything: 32-bit samples, left and right in turns.
 pub(crate) fn write_wav(path: &Path, samples: &[f32]) -> Result<(), Envelope> {
     replace(path, |partial| {

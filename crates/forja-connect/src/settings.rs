@@ -11,18 +11,21 @@ use crate::{MAX_PACKET_BYTES, Problem};
 const LONGEST_SILENCE_MS: u32 = 10_000;
 /// Packets that may wait to be sent when the network takes no more. After these, the oldest is thrown away: what
 /// it says is in the next one.
-const WAITING_TO_LEAVE: usize = 4;
+pub const WAITING_TO_LEAVE: usize = 4;
+/// The same between two servers, which say more at once.
+pub const WAITING_BETWEEN_SERVERS: usize = 32;
 /// Packets of one computer that may wait to be read. A game reads them many times a second, so more than
 /// these come from somebody who only wants to be a nuisance.
 const WAITING_TO_BE_READ: usize = 256;
 
-/// How both sides use the connection: little memory for each, and nothing that keeps a packet waiting.
-pub fn transport() -> TransportConfig {
+/// How both sides use the connection: little memory for each, and nothing that keeps a packet waiting. No more than
+/// `waiting` packets wait to be sent.
+pub fn transport(waiting: usize) -> TransportConfig {
     let mut transport = TransportConfig::default();
     transport
         .max_idle_timeout(Some(IdleTimeout::from(VarInt::from_u32(LONGEST_SILENCE_MS))))
         .keep_alive_interval(Some(Duration::from_secs(2)))
-        .datagram_send_buffer_size(MAX_PACKET_BYTES.saturating_mul(WAITING_TO_LEAVE))
+        .datagram_send_buffer_size(MAX_PACKET_BYTES.saturating_mul(waiting))
         .datagram_receive_buffer_size(Some(64 * 1024))
         // The game uses no streams, but WebTransport opens a few to agree on the connection.
         .max_concurrent_bidi_streams(VarInt::from_u32(4))

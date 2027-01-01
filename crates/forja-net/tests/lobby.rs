@@ -48,7 +48,7 @@ impl<'a> Room<'a> {
                         client.play(&self.log.of_player(client.player(), client.ticks()));
                     }
                 }
-                if let Some(packet) = guest.packet(self.now)
+                if let Some((_, packet)) = guest.packets(self.now).pop()
                     && self.arrives()
                 {
                     self.host.receive(visitor, &packet, self.now).unwrap();
@@ -61,7 +61,7 @@ impl<'a> Room<'a> {
                 if self.arrives()
                     && let Some(guest) = self.guests.get_mut(&visitor)
                 {
-                    guest.receive(&packet, self.now).unwrap();
+                    guest.receive(0, &packet, self.now).unwrap();
                 }
             }
         }
@@ -118,7 +118,7 @@ fn who_loses_the_connection_gets_the_same_place_back_and_nobody_else_does() {
     room.wait(SECOND);
     assert_eq!(room.guests.get_mut(&2).unwrap().client().unwrap().player(), 2);
 
-    guest.reconnected();
+    guest.reconnected(0);
     room.come(3, guest);
     room.wait(SECOND);
     assert_eq!(room.host.present().collect::<Vec<_>>(), [0, 1, 2]);
@@ -180,7 +180,7 @@ fn who_comes_late_or_was_away_for_long_enters_the_game_as_it_is() {
     room.wait(32 * SECOND);
     room.come(2, guest(2));
     room.wait(SECOND / 4);
-    away.reconnected();
+    away.reconnected(0);
     room.come(3, away);
     room.wait(2 * SECOND);
     // Another copy, when everybody has one before.
@@ -205,7 +205,7 @@ fn who_says_nothing_or_nonsense_is_not_let_in() {
     let scene = scene(0);
     let mut host = Host::new(&Shove, &scene, 1).unwrap();
     let mut guest = Guest::new(&Shove, &scene, [0; 16]).unwrap();
-    let hello = guest.packet(Duration::ZERO).unwrap();
+    let hello = guest.packets(Duration::ZERO).pop().unwrap().1;
     host.came(1, Duration::ZERO);
     for length in 0..hello.len() {
         assert!(host.receive(1, &hello[..length], Duration::ZERO).is_err());
@@ -219,6 +219,6 @@ fn who_says_nothing_or_nonsense_is_not_let_in() {
     other[1] ^= 2;
     host.receive(1, &other, Duration::ZERO).unwrap();
     let (_, no) = host.packets(Duration::ZERO).remove(0);
-    guest.receive(&no, Duration::ZERO).unwrap();
+    guest.receive(0, &no, Duration::ZERO).unwrap();
     assert_eq!(guest.refusal(), Some(Refusal::AnotherEngine));
 }

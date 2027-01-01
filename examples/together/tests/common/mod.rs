@@ -34,11 +34,16 @@ pub fn start_with(arguments: &[&str], variables: &[(&str, &str)]) -> Program {
 
 pub fn serve(arguments: &[&str]) -> (Program, impl Read, Value) {
     let mut server = start(&[&["serve", SCENE, "--address", "127.0.0.1:0"], arguments].concat());
+    let (output, open) = first_line(&mut server);
+    (server, output, open)
+}
+
+/// What a server says when it is open, and what it will say.
+pub fn first_line(server: &mut Program) -> (impl Read + use<>, Value) {
     let mut output = BufReader::new(server.0.stdout.take().unwrap());
     let mut open = String::new();
     output.read_line(&mut open).unwrap();
-    let open = serde_json::from_str(&open).unwrap();
-    (server, output, open)
+    (output, serde_json::from_str(&open).unwrap())
 }
 
 pub fn join(server: &Value, scene: &str, player: &str) -> Program {

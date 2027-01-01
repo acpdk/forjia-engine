@@ -30,6 +30,7 @@ mod link;
 mod messages;
 pub mod rehearsal;
 mod server;
+mod several;
 
 pub use apart::{ApartClient, ApartServer};
 pub use client::{Client, Settled};
@@ -40,6 +41,7 @@ pub use host::Host;
 pub use link::{Link, Weather};
 pub use messages::{BadPacket, MAX_PACKET_BYTES};
 pub use server::Server;
+pub use several::{ServerCard, Shared};
 
 use std::time::Duration;
 
