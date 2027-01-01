@@ -41,6 +41,20 @@ impl Zones {
         Self { grown: vec![0.0; sites.len()], apart, sites, own }
     }
 
+    /// Shares out the places of a zone whose server is gone among the others.
+    pub(super) fn end(&mut self, zone: usize) {
+        self.grow(zone, f32::NEG_INFINITY);
+    }
+
+    pub(super) fn is_gone(&self, zone: usize) -> bool {
+        self.grown(zone) == f32::NEG_INFINITY
+    }
+
+    /// The server to which a `place` of this one goes if this one ends.
+    pub(super) fn heir(&self, place: Vec3) -> Option<usize> {
+        self.nearest(place, |zone| zone != self.own)
+    }
+
     pub(super) fn count(&self) -> usize {
         self.sites.len()
     }
@@ -71,7 +85,8 @@ impl Zones {
     /// Whatever the places of the players are, there is a growth for each zone that shares them out evenly, and this
     /// goes towards it.
     pub(super) fn balance(&mut self, players: &[f32], seconds: f32) {
-        let even = players.iter().sum::<f32>() / players.len().max(1) as f32;
+        let there = (0..self.count()).filter(|zone| !self.is_gone(*zone)).count();
+        let even = players.iter().sum::<f32>() / there.max(1) as f32;
         let own = players.get(self.own).copied().unwrap_or_default();
         let grown = self.grown(self.own);
         let speed = if even < FEW {
@@ -92,15 +107,23 @@ impl Zones {
 
     /// The server to which `place` belongs.
     pub(super) fn home(&self, place: Vec3) -> usize {
+        self.nearest(place, |_| true).unwrap_or_default()
+    }
+
+    fn nearest(&self, place: Vec3, is_one: impl Fn(usize) -> bool) -> Option<usize> {
         let far = |zone: &usize| self.square(*zone, place);
-        let nearest = (0..self.count()).min_by(|one, other| far(one).total_cmp(&far(other)));
-        nearest.unwrap_or_default()
+        let zones = (0..self.count()).filter(|zone| is_one(*zone) && !self.is_gone(*zone));
+        zones.min_by(|one, other| far(one).total_cmp(&far(other)))
     }
 
     /// How far `place` is from a zone, or a little less; nothing when it is inside.
     pub(super) fn far(&self, zone: usize, place: Vec3) -> f32 {
+        if self.is_gone(zone) {
+            return f32::INFINITY;
+        }
         let (site, own) = (self.site(zone), self.square(zone, place));
-        let others = self.sites.iter().enumerate().filter(|(_, other)| **other != site);
+        let others = self.sites.iter().enumerate();
+        let others = others.filter(|(it, other)| **other != site && !self.is_gone(*it));
         // To the plane between both zones, which neither crosses.
         let past = others
             .map(|(it, other)| (own - self.square(it, place)) / (2.0 * site.distance(*other)));
