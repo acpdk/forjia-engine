@@ -794,49 +794,6 @@ fn next_lamp(left: ptr<function, vec4u>) -> u32 {
     return 128;
 }
 
-// Light of the lamps on something flat that looks at all of them. `normal` is its front.
-fn even_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
-    var left = lamps_near(pixel);
-    var sum = vec3f(0);
-    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
-        let lamp = lamps[index];
-        let away = place - lamp.place;
-        let share = lamp_share(lamp, length(away), 0.1);
-        if share <= 0 { continue; }
-        sum += lamp.color.rgb * share * lamp_shadow(lamp, away, normal);
-    }
-    return sum;
-}
-
-// Furthest to one side that a light comes from for a drawing with volume, for each metre before it.
-const MOST_ASIDE = 1.4;
-
-// How much of a light arrives, next to what the flat front receives: 1 where `normal` looks to the
-// front, more where it turns to the light, whatever the depth at which the light is.
-fn facing_beside(normal: vec3f, front: vec3f, toward: vec3f) -> f32 {
-    let before = dot(toward, front);
-    let aside = toward - front * before;
-    let far = length(aside);
-    let side = aside / max(max(before, 0.0), far / MOST_ASIDE + 0.0001);
-    return max(dot(normal, front) + dot(normal, side), 0.0);
-}
-
-// The same as `even_lamps_on`, on a drawing with volume whose relief is `normal`.
-fn raised_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f, front: vec3f) -> vec3f {
-    var left = lamps_near(pixel);
-    var sum = vec3f(0);
-    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
-        let lamp = lamps[index];
-        let away = place - lamp.place;
-        let share = lamp_share(lamp, length(away), 0.1);
-        if share <= 0 { continue; }
-        let facing = facing_beside(normal, front, -away);
-        if facing <= 0 { continue; }
-        sum += lamp.color.rgb * share * facing * lamp_shadow(lamp, away, front);
-    }
-    return sum;
-}
-
 fn lamps_near(pixel: vec4f) -> vec4u {
     if view.sky_top.w == 0 { return vec4u(0); }
     return textureLoad(lamp_tiles, vec2u(pixel.xy) / LAMP_TILE, 0);
