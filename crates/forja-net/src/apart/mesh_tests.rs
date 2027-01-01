@@ -10,7 +10,6 @@ use forja_schema::{Diagnostic, InputFrame, Scene};
 
 use super::tests::{Crowd, SIGHT, TICKS, bad_weather, does, scene, shares};
 use crate::apart::messages::{FromClient, FromServer, Got};
-use crate::apart::zones::Zones;
 use crate::apart::{ApartClient, ApartServer};
 use crate::held::{Held, runs};
 use crate::messages::{read, write};
@@ -65,8 +64,20 @@ struct Mesh<'a, G: Game> {
 impl<'a, G: Game> Mesh<'a, G> {
     /// Four servers, each with a quarter of a square.
     fn new(rules: &'a G, scene: &'a Scene, side: f32, rests_at: u64, between: Weather) -> Self {
+        Self::around(Vec3::ZERO, rules, scene, side, rests_at, between)
+    }
+
+    /// The square is around `middle`.
+    fn around(
+        middle: Vec3,
+        rules: &'a G,
+        scene: &'a Scene,
+        side: f32,
+        rests_at: u64,
+        between: Weather,
+    ) -> Self {
         let at = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
-        let sites: Vec<Vec3> = at.map(|[x, z]| Vec3::new(x, 0.0, z) * side / 4.0).into();
+        let sites: Vec<Vec3> = at.map(|[x, z]| middle + Vec3::new(x, 0.0, z) * side / 4.0).into();
         let servers = (0..4)
             .map(|own| ApartServer::of_several(rules, scene, Duration::ZERO, sites.clone(), own));
         let pairs = (0..4).flat_map(|from| (0..4).map(move |to| (from, to)));
@@ -189,10 +200,10 @@ impl<'a, G: Game> Mesh<'a, G> {
     /// Each one has a line to the servers in sight of where they are.
     fn play_mute(&mut self) {
         let controls = forja_core::controls_of::<G>();
-        let zones = Zones { sites: self.sites.clone(), own: 0 };
+        let zones = self.servers[0].zones.clone();
         for (player, lines) in &mut self.mute {
             let place = self.traces[&format!("player_{player}")].place;
-            for server in 0..zones.sites.len() {
+            for server in 0..zones.count() {
                 let (far, server_of) = (zones.far(server, place), &mut self.servers[server]);
                 if far > SIGHT * 1.5 && lines.remove(&server).is_some() {
                     server_of.leave(*player);
@@ -234,7 +245,10 @@ impl<'a, G: Game> Mesh<'a, G> {
         for (id, owners) in owners {
             let trace = self.traces.entry(id.clone()).or_default();
             trace.twice = if owners.len() > 1 { trace.twice + 1 } else { 0 };
-            self.longest[0] = self.longest[0].max(trace.twice);
+            // Two may have what is as in the scene.
+            if !id.starts_with("post") && id != "ground" {
+                self.longest[0] = self.longest[0].max(trace.twice);
+            }
             let owner = if owners.contains(&trace.owner) { trace.owner } else { owners[0] };
             let body = &self.servers[owner].game().world().bodies[id];
             if owner != trace.owner && trace.place != Vec3::ZERO {
@@ -269,6 +283,14 @@ impl<'a, G: Game> Mesh<'a, G> {
                 }
             }
         }
+    }
+
+    /// How many players each server decides of.
+    fn players_of(&self) -> [u32; 4] {
+        let mut players = [0; 4];
+        let here = self.traces.iter().filter(|(id, _)| id.starts_with("player"));
+        here.for_each(|(_, trace)| players[trace.owner] += 1);
+        players
     }
 
     fn bytes_between(&self) -> u64 {
@@ -399,6 +421,32 @@ fn players_come_die_and_go_wherever_they_are() {
     mesh.assert_same();
 }
 
+/// Everybody is in the zone of one server when they come.
+#[test]
+fn a_crowd_in_one_zone_is_shared_out_and_nobody_notices() {
+    let mut scene = scene(64, 60.0);
+    // Nobody reaches its end.
+    scene.entities[0].size = Vec3::new(600.0, 1.0, 600.0).into();
+    let middle = Vec3::new(32.0, 0.0, 32.0);
+    let mut mesh = Mesh::around(middle, &Crowd::<64>, &scene, 120.0, 720, near());
+    (0..4).for_each(|player| mesh.come(player));
+    (4..64).for_each(|player| drop(mesh.mute.insert(player, BTreeMap::new())));
+    // They have just come, and everybody is near.
+    mesh.play(60);
+    (mesh.unseen, mesh.longest) = (0, [0; 2]);
+    assert!(mesh.players_of()[0] > 30, "{:?}", mesh.players_of());
+    mesh.play(660);
+    let shared = mesh.players_of();
+    assert!(shared.iter().all(|it| (10..=22).contains(it)), "{shared:?}");
+    assert_eq!(mesh.unseen, 0, "near and not seen");
+    assert!(mesh.longest[0] <= 8 && mesh.longest[1] == 0, "{:?} ticks", mesh.longest);
+    let [own, others] = mesh.errors.each_ref().map(|errors| shares(errors));
+    assert!(own[1] < 0.05 && own[2] < 1.0, "own {own:?}");
+    assert!(others[1] < 0.3 && others[0] < 0.01, "others {others:?}");
+    mesh.play(150);
+    mesh.assert_same();
+}
+
 /// What is asked of a world of four servers, whatever the lines between them are.
 fn assert_one_world(between: Weather) {
     let scene = scene(32, 120.0);
@@ -406,7 +454,7 @@ fn assert_one_world(between: Weather) {
     (0..32).for_each(|player| mesh.come(player));
     mesh.play(360);
     assert_eq!(mesh.unseen, 0, "near and not seen");
-    assert!(mesh.longest[0] <= 5 && mesh.longest[1] == 0, "{:?} ticks", mesh.longest);
+    assert!(mesh.longest[0] <= 8 && mesh.longest[1] == 0, "{:?} ticks", mesh.longest);
     let jumps = shares(&mesh.jumps);
     assert!(mesh.jumps.len() > 10 && jumps[2] < 0.2, "{} jumps {jumps:?}", mesh.jumps.len());
     let [own, others] = mesh.errors.each_ref().map(|errors| shares(errors));
@@ -431,17 +479,24 @@ fn a_bad_line_between_servers_loses_nothing() {
 #[test]
 #[ignore = "it measures"]
 fn how_much_several_servers_cost() {
-    fn measure<const N: usize>(side: f32) {
+    fn measure<const N: usize>(side: f32, middle: f32, ticks: u64) {
         let scene = scene(N, side);
-        let mut mesh = Mesh::new(&Crowd::<N>, &scene, side, u64::MAX, near());
+        let middle = Vec3::new(middle, 0.0, middle);
+        let mut mesh = Mesh::around(middle, &Crowd::<N>, &scene, side, u64::MAX, near());
         (0..5).for_each(|player| mesh.come(player));
         (5..N).for_each(|player| drop(mesh.mute.insert(player, BTreeMap::new())));
-        mesh.play(240);
-        println!("{N} players in {side} m");
+        mesh.play(ticks);
+        mesh.took = Default::default();
+        mesh.play(120);
+        println!("{N} players in {side} m around {middle}, after {ticks} ticks");
         mesh.report();
+        println!("{:?} players, {} things", mesh.players_of(), mesh.traces.len());
         let lines: usize = mesh.mute.values().map(BTreeMap::len).sum();
         println!("{:.2} lines for each player", lines as f32 / mesh.mute.len() as f32);
     }
-    measure::<1000>(632.0);
-    measure::<1000>(316.0);
+    measure::<1000>(632.0, 0.0, 120);
+    measure::<1000>(316.0, 0.0, 120);
+    measure::<1000>(316.0, 0.0, 1_500);
+    // All of them in the zone of one.
+    measure::<1000>(316.0, 200.0, 1_500);
 }

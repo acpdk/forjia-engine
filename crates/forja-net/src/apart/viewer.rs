@@ -26,6 +26,8 @@ pub(super) struct Viewer {
     others: BTreeMap<u16, (Option<Held>, u32)>,
     /// The players of whom it was told that they are in the zone of this server, or no more, and in which packet.
     lives: BTreeMap<u16, (bool, u32)>,
+    /// How much it was told that each zone has grown, and in which packet.
+    grown: BTreeMap<u16, (f32, u32)>,
     /// The last tick of which it has heard.
     pub(super) has: u64,
     /// Number of the last packet.
@@ -36,6 +38,8 @@ pub(super) struct Viewer {
     budget: usize,
     /// What it knows that is of it now.
     pub(super) given: BTreeSet<Number>,
+    /// What it was told that is of it, as far as is known.
+    pub(super) promised: BTreeSet<Number>,
 }
 
 /// What one client has of one thing.
@@ -72,6 +76,7 @@ enum Sent {
     Does(u16),
     Lives(u16),
     At,
+    Grown(u16),
 }
 
 /// What may be told to the clients after a tick.
@@ -86,6 +91,8 @@ pub(super) struct Now<'a> {
     pub(super) done: Option<&'a Tick>,
     pub(super) surroundings: (u32, &'a [u8]),
     pub(super) zones: &'a Zones,
+    /// What was promised to some server. No other one gets it.
+    pub(super) promised: &'a BTreeSet<Number>,
     /// Players in the zone of this server, in order.
     pub(super) living: &'a [u16],
     /// Players who have a line to this server, where they are, and in the zone of which other one.
@@ -120,6 +127,12 @@ impl Now<'_> {
         }
         if let Some((_, at)) = player {
             news.extend(at.map(|server| (1.0, News::At(server))));
+            for (number, zone) in (0..u16::MAX).zip(0..self.zones.count()) {
+                let told = viewer.grown.get(&number).map_or(0.0, |(told, _)| *told);
+                if self.zones.is_wrong(zone, told) {
+                    news.push((1.0, News::Grown(number, self.zones.grown(zone))));
+                }
+            }
             let (version, bytes) = self.surroundings;
             let known = viewer.known.entry(SURROUNDINGS).or_default();
             known.tell_parts(version, bytes, |place, part| {
@@ -151,7 +164,7 @@ impl Now<'_> {
                 news.push((urgency, News::Moves(number, record.motion)));
             }
             if let View::Zone(zone) = view
-                && known.yours.is_none()
+                && !self.promised.contains(&number)
                 && !self.zones.holds(record.place())
                 && self.zones.home(record.place()) == zone
             {
@@ -171,7 +184,7 @@ impl Now<'_> {
         news.sort_by(|(one, _), (other, _)| other.total_cmp(one));
         let origin = match view {
             View::Point(place) => place,
-            View::Zone(zone) => self.zones.sites.get(zone).copied().unwrap_or_default(),
+            View::Zone(zone) => self.zones.site(zone),
         };
         let head =
             Head { number: 0, tick: self.tick, arrival, origin: Motion::at(origin).origin() };
@@ -318,16 +331,31 @@ impl Viewer {
             Sent::Yours(number) => {
                 let Some(known) = self.known.get_mut(&number) else { return };
                 known.yours = known.yours.filter(|_| arrived).map(|(version, _)| (version, None));
+                if !arrived {
+                    self.promised.remove(&number);
+                }
                 self.give(number);
                 self.settle(packet, arrived, Sent::Moves(number));
             }
-            Sent::Gone(number) if arrived => drop(self.known.remove(&number)),
+            Sent::Gone(number) if arrived => {
+                self.known.remove(&number);
+                self.promised.remove(&number);
+            }
             Sent::Gone(number) => {
                 if let Some(known) = self.known.get_mut(&number) {
                     known.goes = Some(0);
                 }
             }
             Sent::At => {}
+            Sent::Grown(zone) => {
+                if let Some((_, told_in)) = self.grown.get(&zone)
+                    && *told_in == packet
+                    && !arrived
+                {
+                    // As far from anything as it can be, so it is told again.
+                    self.grown.insert(zone, (f32::INFINITY, 0));
+                }
+            }
             Sent::Lives(player) => {
                 if let Some((lives, told_in)) = self.lives.get_mut(&player)
                     && *told_in == packet
@@ -424,6 +452,7 @@ impl Viewer {
                 let known = self.known.entry(*number).or_default();
                 known.motion = Some((motion.back_from(origin), tick, packet));
                 known.yours = Some((*version, Some(packet)));
+                self.promised.insert(*number);
                 Sent::Yours(*number)
             }
             News::Gone(number, _) => {
@@ -431,6 +460,10 @@ impl Viewer {
                 Sent::Gone(*number)
             }
             News::At(_) => Sent::At,
+            News::Grown(zone, grown) => {
+                self.grown.insert(*zone, (*grown, packet));
+                Sent::Grown(*zone)
+            }
             News::Lives(player, lives) => {
                 self.lives.insert(*player, (*lives, packet));
                 Sent::Lives(*player)

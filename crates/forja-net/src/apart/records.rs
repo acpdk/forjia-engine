@@ -84,11 +84,13 @@ impl Records {
         self.handed.contains(&number)
     }
 
-    /// Notes how every entity of this server is now. Of those not seen before, `is_ours` says which are.
+    /// Notes how every entity of this server is now. Of those not seen before, `is_ours` says which are. And
+    /// `keeps` says whether what is as in the scene, where it is, still is.
     pub(super) fn look(
         &mut self,
         bodies: &BTreeMap<String, Body>,
         is_ours: impl Fn(&str, &Body) -> bool,
+        keeps: impl Fn(Vec3) -> bool,
     ) {
         let going = std::mem::take(&mut self.going);
         self.handed.clear();
@@ -103,6 +105,13 @@ impl Records {
             });
             self.number_places();
         }
+        // What is as in the scene needs no word to go from one server to another. For a moment both have it, so that
+        // whoever sees it change tells it.
+        let count = self.of.len();
+        self.of.retain(|it| !it.is_scenery || it.is_gone || keeps(it.body.position));
+        if self.of.len() != count {
+            self.number_places();
+        }
         let mut there: usize = 0;
         for (id, body) in bodies {
             let known = self.places.get(id).and_then(|place| self.of.get_mut(*place));
@@ -110,22 +119,7 @@ impl Records {
                 Some(record) => record.look(body),
                 None if !is_ours(id, body) => continue,
                 None => {
-                    self.last = self.last.saturating_add(1);
-                    let was_scenery = self.start.get(id).is_some_and(is_scenery);
-                    let is_scenery = was_scenery && self.start.get(id) == Some(body);
-                    self.places.insert(id.clone(), self.of.len());
-                    self.of.push(Record {
-                        number: self.last,
-                        id: id.clone(),
-                        body: body.clone(),
-                        is_gone: false,
-                        is_scenery,
-                        was_scenery,
-                        version: 1,
-                        motion: Motion::of(body),
-                        has_moved: true,
-                        bytes: OnceLock::new(),
-                    });
+                    self.add(id, body);
                 }
             }
             there = there.saturating_add(1);
@@ -145,6 +139,34 @@ impl Records {
                 (place, record.body.position, record.body.size.length() / 2.0)
             }),
         );
+    }
+
+    /// Takes from another server something of the scene that is no more.
+    pub(super) fn take_gone(&mut self, id: &str) {
+        let start = self.start.clone();
+        if let Some(body) = start.get(id).filter(|body| is_scenery(body) && !self.has(id)) {
+            self.add(id, body);
+            self.of.last_mut().into_iter().for_each(Record::end);
+        }
+    }
+
+    fn add(&mut self, id: &str, body: &Body) {
+        self.last = self.last.saturating_add(1);
+        let was_scenery = self.start.get(id).is_some_and(is_scenery);
+        let is_scenery = was_scenery && self.start.get(id) == Some(body);
+        self.places.insert(id.to_string(), self.of.len());
+        self.of.push(Record {
+            number: self.last,
+            id: id.to_string(),
+            body: body.clone(),
+            is_gone: false,
+            is_scenery,
+            was_scenery,
+            version: 1,
+            motion: Motion::of(body),
+            has_moved: true,
+            bytes: OnceLock::new(),
+        });
     }
 
     fn number_places(&mut self) {

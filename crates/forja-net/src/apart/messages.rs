@@ -44,6 +44,15 @@ pub(super) struct FromClient {
     pub(super) is_home: bool,
 }
 
+/// What a server says to another before the same as to a client.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub(super) struct Share {
+    /// How much its zone has grown.
+    pub(super) grown: f32,
+    /// How many players are in it.
+    pub(super) players: u16,
+}
+
 /// What the server says to each client some times each second.
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 pub(super) struct FromServer {
@@ -60,6 +69,7 @@ impl FromServer {
                 usize::from(*player) < players && held.is_none_or(|held| held.is_possible(controls))
             }
             News::Lives(player, _) => usize::from(*player) < players,
+            News::Grown(_, grown) => grown.is_finite(),
             _ => true,
         })
     }
@@ -103,6 +113,8 @@ pub(super) enum News {
     Lives(u16, bool),
     /// Only to who is not in this zone: the server in whose zone they are.
     At(u16),
+    /// Only to the clients: how much the zone of a server has grown.
+    Grown(u16, f32),
 }
 
 /// The number of what is [of no place](forja_core::World::surroundings).
