@@ -152,6 +152,9 @@ impl Summed {
     ) -> &Around {
         let mut colors = self.colors.borrow_mut();
         let suns = share_of_suns(self.sources.iter().map(|it| it.kind), frame);
+        let is_sun = |it: &Source| matches!(it.kind, PreparedKind::Sun(_));
+        let shares = self.sources.iter().zip(&suns);
+        let sunny: Vec<f32> = shares.filter(|it| is_sun(it.0)).map(|it| *it.1).collect();
         let mut steps = Vec::new();
         let mut bits = 0_u64;
         for (index, (source, old)) in self.sources.iter().zip(colors.iter_mut()).enumerate() {
@@ -163,7 +166,7 @@ impl Summed {
             bits |= 1 << (index % 64);
             let mut step = to_bytes(&change.to_array());
             step.extend(source.count.to_le_bytes());
-            let is_sun = u32::from(matches!(source.kind, PreparedKind::Sun(_)));
+            let is_sun = u32::from(is_sun(source));
             step.extend([is_sun, 0, 0, 0].map(u32::to_le_bytes).as_flattened());
             steps.push((source, create(device, &step, wgpu::BufferUsages::UNIFORM)));
         }
@@ -181,7 +184,7 @@ impl Summed {
             Adder::run(device, &mut pass, &adder.add, &resources, source.count.div_ceil(64));
         }
         let mut changed =
-            self.arrivals.change(device, &mut pass, adder, &self.sums, (frame, is_alone));
+            self.arrivals.change(device, &mut pass, adder, &self.sums, &sunny, (frame, is_alone));
         let lit = (0_u32..).zip(&self.lit_by).filter(|(_, it)| **it & bits > 0);
         changed.extend(lit.map(|it| it.0));
         changed.sort_unstable();

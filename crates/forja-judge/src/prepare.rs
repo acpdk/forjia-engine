@@ -10,7 +10,7 @@ use glam::{Vec3, Vec4};
 
 use crate::cubes::Cubes;
 use crate::fit::{Fit, Sample, counts, part_off};
-use crate::paths::Judge;
+use crate::paths::{Judge, nudge};
 use crate::sight::{Lit, Seen, Sight};
 use crate::{Source, Zones};
 
@@ -81,10 +81,23 @@ impl Judge<'_> {
                 .collect(),
             places: cubes.places.len() as u32,
             below: (0..cubes.places.len()).map(|it| self.far_below(cubes.place(it))).collect(),
+            sunny: self.sunny(&cubes, suns),
             sources: self.kept(&sources, &colors, light),
             things: Self::things(self.frame),
             cubes: cubes.cubes,
         }
+    }
+
+    /// Whether the sun arrives at each place, with a bit for each of its directions.
+    fn sunny(&self, cubes: &Cubes, suns: &[[f32; 3]]) -> Vec<u32> {
+        let suns: Vec<Vec3> = suns.iter().map(|it| Vec3::from(*it).normalize_or(Vec3::Y)).collect();
+        let places: Vec<Vec3> = (0..cubes.places.len()).map(|it| cubes.place(it)).collect();
+        in_parallel(&places, |place| {
+            let is_lit =
+                |sun: Vec3| !self.is_near(*place + sun * nudge(*place), sun, f32::INFINITY);
+            let bits = (0..32).zip(&suns).map(|(index, sun)| u32::from(is_lit(*sun)) << index);
+            bits.sum()
+        })
     }
 
     /// Metres from a place down to what is under it. What is inside of a thing, as the ground, is on it.

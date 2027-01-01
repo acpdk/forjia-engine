@@ -63,11 +63,11 @@ fn light(
     let places = u32::try_from(cubes.len() * 125).unwrap();
     let [first, second] = levels;
     let levels = vec![first, second];
-    let below = vec![10.0; places as usize];
+    let (below, sunny) = (vec![10.0; places as usize], vec![!0; places as usize]);
     // The box that `frame` has.
     let (rotation, size) = (Quat::IDENTITY.to_array(), [2.0; 3]);
     let things = vec![PreparedThing { id: 1, position: [0.0; 3], rotation, size }];
-    PreparedLight { coarsest: 1.0, levels, cubes, places, below, sources, things }
+    PreparedLight { coarsest: 1.0, levels, cubes, places, below, sunny, sources, things }
 }
 
 /// The light from all sides, the same everywhere, and nothing of the lamp.
@@ -249,4 +249,19 @@ fn what_arrives_sends_its_colour_to_what_is_beside_it() {
     let image = draw(&renderer(light), &frame);
     let pixel = pixel_at(&image, [1.4, 0.0]);
     assert!(pixel[0] > pixel[1] + 3, "{pixel:?}");
+}
+
+#[test]
+fn what_arrives_where_the_sun_does_not_sends_nothing_of_it() {
+    let red = Item { color: [0.9, 0.0, 0.0], ..box_at([0.0, 1.0, 0.0]) };
+    let seen = |sunny: u32| {
+        let (mut light, mut frame) = floor(&[red]);
+        light.sunny.fill(sunny);
+        // All of it comes from the sun, and nothing of it is on the floor beside the box.
+        light.sources.iter_mut().for_each(|it| it.light.fill([0; 4]));
+        frame.sun =
+            Sun { direction: [1.0, 0.0, 0.0], color: [3.0; 3], ambient: [0.0; 3], ..frame.sun };
+        pixel_at(&draw(&renderer(light), &frame), [1.4, 0.0])[0]
+    };
+    assert!(seen(1) > seen(0) + 20 && seen(0) < 3, "{} {}", seen(1), seen(0));
 }

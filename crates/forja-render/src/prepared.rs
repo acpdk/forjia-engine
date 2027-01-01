@@ -20,6 +20,8 @@ pub struct PreparedLight {
     pub places: u32,
     /// Metres from each place down to what is under it.
     pub below: Vec<f32>,
+    /// Whether the sun arrives at each place: a bit for each of its directions, in the order of `sources`.
+    pub sunny: Vec<u32>,
     /// The light of each source.
     pub sources: Vec<PreparedSource>,
     /// The things that were there: their identifier, position, rotation and size.
@@ -122,6 +124,8 @@ impl PreparedLight {
         self.cubes.iter().flatten().for_each(|it| out.number(*it));
         out.count(self.below.len());
         out.floats(&self.below);
+        out.count(self.sunny.len());
+        self.sunny.iter().for_each(|it| out.number(*it));
         out.count(self.things.len());
         for thing in &self.things {
             out.0.extend(thing.id.to_le_bytes());
@@ -173,6 +177,7 @@ impl PreparedLight {
             Some(cube)
         })?;
         let below = file.list(Reader::float)?;
+        let sunny = file.list(Reader::number)?;
         let things = file.list(|it| {
             let id = it.long()?;
             let (position, rotation, size) = (it.floats()?, it.floats()?, it.floats()?);
@@ -196,7 +201,7 @@ impl PreparedLight {
             }
             Some(PreparedSource { kind, places, light })
         })?;
-        let light = Self { coarsest, levels, cubes, places, below, sources, things };
+        let light = Self { coarsest, levels, cubes, places, below, sunny, sources, things };
         (file.0.is_empty() && light.is_whole()).then_some(light)
     }
 
@@ -213,6 +218,7 @@ impl PreparedLight {
             && self.levels.iter().map(Vec::len).sum::<usize>() == count
             && self.places as usize <= count.saturating_mul(125)
             && self.below.len() == self.places as usize
+            && self.sunny.len() == self.places as usize
             && self.sources.iter().all(|it| it.places.len() <= self.places as usize)
             && cubes.all(|it| it < count)
             && places.all(|it| *it < self.places)
@@ -286,6 +292,7 @@ mod tests {
             cubes: vec![std::array::from_fn(|it| it as u32 % 3)],
             places: 3,
             below: vec![0.5; 3],
+            sunny: vec![0, 1, 2],
             sources: vec![
                 PreparedSource {
                     kind: PreparedKind::Sun([0.0, 1.0, 0.0]),

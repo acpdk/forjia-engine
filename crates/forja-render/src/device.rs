@@ -81,6 +81,7 @@ mod tests {
             cubes: Vec::new(),
             places: 0,
             below: Vec::new(),
+            sunny: Vec::new(),
             sources: Vec::new(),
             things: Vec::new(),
         };

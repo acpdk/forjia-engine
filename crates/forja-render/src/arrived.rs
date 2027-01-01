@@ -34,6 +34,8 @@ pub(crate) struct Arrivals {
     /// Where things were.
     known: BTreeMap<u64, PreparedThing>,
     places: Vec<Vec3>,
+    /// For each place, a bit for each direction of the sun that arrives there.
+    sunny: Vec<u32>,
     cubes: Vec<Cube>,
     /// The cubes that have each place.
     cubes_of: Vec<Vec<u32>>,
@@ -104,6 +106,7 @@ impl Arrivals {
             changes: create(device, &vec![0; count.max(1) * 48], storage),
             state: RefCell::new(State { changed: vec![false; count], ..State::default() }),
             places,
+            sunny: light.sunny.clone(),
             cubes,
             cubes_of,
         }
@@ -131,6 +134,7 @@ impl Arrivals {
         pass: &mut wgpu::ComputePass<'_>,
         adder: &Adder,
         sums: &wgpu::Buffer,
+        suns: &[f32],
         (frame, is_alone): (&Frame, bool),
     ) -> Vec<u32> {
         let state = &mut *self.state.borrow_mut();
@@ -163,7 +167,7 @@ impl Arrivals {
         numbers.extend(to_bytes(&frame.sun.color));
         numbers.extend((now.len() as u32).to_le_bytes());
         let numbers = create(device, &numbers, wgpu::BufferUsages::UNIFORM);
-        let mut all: Vec<u8> = state.things.iter().flat_map(|it| self.bytes_of(it)).collect();
+        let mut all: Vec<u8> = state.things.iter().flat_map(|it| self.bytes_of(it, suns)).collect();
         all.resize(all.len().max(BYTES), 0);
         let [all, now_] =
             [&all, &words(&now)].map(|it| create(device, it, wgpu::BufferUsages::STORAGE));
@@ -241,19 +245,27 @@ impl Arrivals {
         cube.places.get(index as usize).copied().unwrap_or(NOWHERE)
     }
 
+    /// How much of the sun arrives at a place, when each of its directions counts this.
+    fn sun_at(&self, place: u32, suns: &[f32]) -> f32 {
+        // What is out of the light is under the sky.
+        let Some(bits) = self.sunny.get(place as usize) else { return 1.0 };
+        (0..).zip(suns).filter(|(index, _)| bits >> index & 1 == 1).map(|it| it.1).sum()
+    }
+
     /// One of them as the shader reads it.
-    fn bytes_of(&self, thing: &Arrived) -> Vec<u8> {
+    fn bytes_of(&self, thing: &Arrived, suns: &[f32]) -> Vec<u8> {
         let Arrived { middle, turn, half, is_round, color } = *thing;
         let to_own = turn.conjugate();
         let round = f32::from(u8::from(is_round));
         let numbers =
             [middle.extend(half.length()), to_own.into(), half.extend(round), color.extend(0.0)];
         let mut bytes = to_bytes(&numbers.map(|it| it.to_array()).concat());
-        for (axis, half) in AXES.into_iter().zip(half.to_array()) {
-            for way in [half, -half] {
-                bytes.extend(self.nearest(middle + turn * axis * way).to_le_bytes());
-            }
-        }
+        let axes = AXES.into_iter().zip(half.to_array());
+        let sides = axes.flat_map(|(axis, half)| [half, -half].map(|way| turn * axis * way));
+        let near: Vec<u32> = sides.map(|it| self.nearest(middle + it)).collect();
+        bytes.extend(words(&near));
+        bytes.resize(BYTES - 32, 0);
+        bytes.extend(to_bytes(&near.iter().map(|it| self.sun_at(*it, suns)).collect::<Vec<_>>()));
         bytes.resize(BYTES, 0);
         bytes
     }
@@ -264,7 +276,7 @@ fn sun_of(frame: &Frame) -> Vec3 {
 }
 
 /// Of each thing in the shader.
-const BYTES: usize = 96;
+const BYTES: usize = 128;
 
 impl Arrived {
     fn new(item: &Item, is_box: bool, color: f32) -> Self {

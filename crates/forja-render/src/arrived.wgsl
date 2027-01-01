@@ -22,6 +22,8 @@ struct Arrived {
     color: vec4f,
     // The place that is nearest to each of its sides, or `NOWHERE`.
     near: array<vec4u, 2>,
+    // How much of the sun arrives at each of its sides.
+    sunny: array<vec4f, 2>,
 }
 
 const RAYS = 64u;
@@ -123,7 +125,7 @@ fn sent(thing: Arrived, side: u32) -> vec3f {
     let own = vec3f(select(0.0, way, axis == 0), select(0.0, way, axis == 1), select(0.0, way, axis == 2));
     let normal = turn(vec4f(-thing.turned.xyz, thing.turned.w), own);
     let place = thing.near[side / 4][side % 4];
-    var light = now.sun_color * max(dot(normal, now.sun), 0);
+    var light = now.sun_color * max(dot(normal, now.sun), 0) * thing.sunny[side / 4][side % 4];
     if place != NOWHERE { light += light_from(place * 6, normal, 1); }
     return thing.color.rgb * light;
 }
