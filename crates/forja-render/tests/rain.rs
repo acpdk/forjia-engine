@@ -58,7 +58,8 @@ fn scene(rain: Option<Rain>, seconds: f32) -> Frame {
 fn light(frame: &Frame) -> Vec<f32> {
     let mut renderer = Renderer::new().unwrap();
     let models = [("floor".to_string(), floor())].into();
-    renderer.load(&Art { models, ..Art::default() }).unwrap();
+    let looks = frame.look.iter().cloned().collect();
+    renderer.load(&Art { models, looks, ..Art::default() }).unwrap();
     renderer.light(frame, SIDE, SIDE).unwrap().into_iter().map(|it| it[1]).collect()
 }
 

@@ -128,8 +128,9 @@ impl Now<'_> {
         if let Some((_, at)) = player {
             news.extend(at.map(|server| (1.0, News::At(server))));
             for (number, zone) in (0..u16::MAX).zip(0..self.zones.count()) {
-                let told = viewer.grown.get(&number).map_or(0.0, |(told, _)| *told);
-                if self.zones.is_wrong(zone, told) {
+                let told = viewer.grown.get(&number).map(|(told, _)| *told);
+                let is_one = self.zones.count() == 1;
+                if !is_one && told.is_none_or(|told| self.zones.is_wrong(zone, told)) {
                     news.push((1.0, News::Grown(number, self.zones.grown(zone))));
                 }
             }
@@ -139,12 +140,12 @@ impl Now<'_> {
                 news.push((1.0, part_of(SURROUNDINGS, version, place, bytes, part)));
             });
         }
-        for (record, far) in self.near(view) {
+        for (record, far, is_heir) in self.near(view) {
             let number = record.number;
             let known = match viewer.known.entry(number) {
                 Entry::Occupied(known) => known.into_mut(),
                 // Who has scenery from before must know it at once.
-                Entry::Vacant(known) if far <= self.sight || record.was_scenery => {
+                Entry::Vacant(known) if far <= self.sight || record.was_scenery || is_heir => {
                     known.insert(Known::default())
                 }
                 Entry::Vacant(_) => continue,
@@ -191,15 +192,20 @@ impl Now<'_> {
         viewer.pack(news.into_iter().map(|(_, news)| news), head)
     }
 
-    /// What may be told to who looks from `view`, and how far it is.
-    fn near(&self, view: View) -> Box<dyn Iterator<Item = (&Record, f32)> + '_> {
+    /// What may be told to who looks from `view`, how far it is, and whether it is of that server if this one ends.
+    fn near(&self, view: View) -> Box<dyn Iterator<Item = (&Record, f32, bool)> + '_> {
         match view {
-            View::Point(place) => Box::new(self.records.near(place)),
+            View::Point(place) => {
+                Box::new(self.records.near(place).map(|(record, far)| (record, far, false)))
+            }
             View::Zone(zone) => {
                 let far =
                     move |it: &Record| (self.zones.far(zone, it.place()) - it.reach()).max(0.0);
-                let all = self.records.all().map(move |record| (record, far(record)));
-                Box::new(all.filter(|(_, far)| *far <= self.sight * LEAVES_AT))
+                // All that it would need to go on without this one.
+                let is_heir = move |it: &Record| self.zones.heir(it.place()) == Some(zone);
+                let all = self.records.all();
+                let all = all.map(move |record| (record, far(record), is_heir(record)));
+                Box::new(all.filter(|(_, far, is_heir)| *is_heir || *far <= self.sight * LEAVES_AT))
             }
         }
     }
@@ -304,6 +310,18 @@ impl Viewer {
                 self.settle(number, arrived, sent);
             }
         }
+    }
+
+    /// Who was told of things no longer has any.
+    pub(super) fn begin_again(&mut self) {
+        let flying = self.flying.drain(..).map(|(number, tick, _)| (number, tick, Vec::new()));
+        *self = Self {
+            has: self.has,
+            number: self.number,
+            flying: flying.collect(),
+            budget: self.budget,
+            ..Self::default()
+        };
     }
 
     fn settle(&mut self, packet: u32, arrived: bool, sent: Sent) {

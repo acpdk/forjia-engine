@@ -103,7 +103,7 @@ pub(crate) fn with_warnings<S: Serialize>(envelope: Envelope, world: &World<S>) 
     let late = world.late_effects().iter().fold(envelope, |envelope, (effect, tick)| {
         envelope.with_warning(format!(
             "the rules turned on `{effect}` of `look` in tick {tick}, which may stop the picture for \
-             a moment, or leave models out of the light: add a look with it to `other_looks` of the scene"
+             a moment, leave models out of the light, or leave all dry: add a look with it to `other_looks` of the scene"
         ))
     });
     let late = world.late_things().iter().fold(late, |envelope, (thing, tick)| {

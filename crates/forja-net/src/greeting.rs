@@ -3,7 +3,7 @@ use crate::several::{Between, ServerCard};
 use serde::{Deserialize, Serialize};
 
 /// Changes when the packets do, so that two engines that do not understand each other say so.
-pub(crate) const FORMAT: u16 = 5;
+pub(crate) const FORMAT: u16 = 6;
 
 /// What tells a player from any other, chosen at random by their computer. Whoever has it takes their place.
 pub type Key = [u8; 16];

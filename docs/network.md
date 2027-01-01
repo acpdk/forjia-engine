@@ -122,8 +122,8 @@ The last one is more than that machine can do.
 
 ### One world in several servers
 
-Each server has a site, and each place of the world begins belonging to the nearest one. `world` writes the file that all of them
-need, with the address and the site of each, and every server starts with it, in its own computer or in the same one:
+Each server has a site, and each place of the world begins belonging to the nearest one. `world` writes the file that all
+of them need, with the address and the site of each, and every server starts with it, in its own computer or in the same one:
 
     cargo run -p crowd -- world --server 203.0.113.7:4433=-75,0,0 --server 203.0.113.8:4433=75,0,0 --out world.json
     cargo run -p crowd -- serve examples/crowd/scene.json --world world.json --server 0
@@ -143,6 +143,11 @@ and it is good for 14 days.
   only its own borders, at most 4 m each second, and says where they are after each tick, so nothing has to be agreed
   between all of them. A zone may end far from its site. What counts is the number of players, as if all the computers
   were equal, and with fewer than 8 players for each server the zones are as in the file.
+- Each thing is also told to the server that would have it if its own stopped, wherever it is in the zone. When nobody
+  has heard a server for 1 s, each of the others goes on with its part, as it was last told. Its players stand still or
+  go on as they were for about 2 s, while their clients find the next server.
+- If that server was only busy, or the network was cut in two, both sides go on. When they hear each other again, only
+  one keeps what both have: the one with the lower number.
 - A client has a line to each server whose zone is in sight, and says to all of them what its player does. Crossing a
   border opens no connection, and nothing goes through another server.
 - Nobody has to know where a player is to let them in: any server tells them which one to go to. Each server gives an
@@ -157,14 +162,16 @@ Measured as above with `how_much_several`, 4 servers, and 1 to 2 ms with 0.5% of
 
 | Players | Side of the field | The tick of each | Packets for clients | Packets for servers | To the other servers |
 |---|---|---|---|---|---|
-| 1,000 | 632 m | 2.9 ms | 2.7 ms | 1.3 ms | 51 KB/s |
-| 1,000 | 316 m | 4.5 ms | 7.6 ms | 1.7 ms | 125 KB/s |
+| 1,000 | 632 m | 4.1 ms | 3.4 ms | 1.8 ms | 120 KB/s |
+| 1,000 | 316 m | 5.7 ms | 9.5 ms | 2.3 ms | 200 KB/s |
 
-One server alone takes 20 ms and 39 ms in all for the same, measured in the same run. Nobody was lost or was in two places for
-more than a third of a second, and what went from one server to another was at most 3 cm from where it was going.
+One server alone takes 20 ms and 39 ms in all for the same. Nobody was lost. What two servers made at once at a border, in
+the rush of the first second, was in both for 1.1 s at most. What went from one server to another was at most 28 cm
+from where it was going, and 99 of every 100 things less than 2 cm.
 
-With the 1,000 players of the 316 m field all in the zone of one server, each of the four takes 29 ms in all 50 s later,
-and 24 ms if the zones fit from the beginning. Both have by then more things than the table, because the shots stay.
+Before each thing had a copy, with the 1,000 players of the 316 m field all in the zone of one server, each of the four
+took 29 ms in all 50 s later, and 24 ms if the zones fit from the beginning. Both had by then more things than the
+table, because the shots stay.
 
 ## Trying it
 

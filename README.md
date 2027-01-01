@@ -486,7 +486,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 - A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
   of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
-  with `bounced_light` models send no light back, and with `mirrors` they are not reflected.
+  with `bounced_light` models send no light back, with `mirrors` they are not reflected, and with `rain`
+  nothing gets wet. A game without `rain` in any of them does not wait for its shaders.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 - The same goes for things. `play` prepares while a level loads everything that its files name and what its
   entities have. What only the rules make appear goes in `"may_show": ["water", "lamps"]`: `water`, `pools`,
