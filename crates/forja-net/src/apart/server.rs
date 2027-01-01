@@ -11,7 +11,7 @@ use crate::apart::messages::{FromClient, FromServer, Got, News, Number, Share};
 use crate::apart::records::{Cells, Records, only_changes, pack};
 use crate::apart::viewer::{Now, Room, Viewer};
 use crate::apart::zones::{HOLDS, View, Zones};
-use crate::apart::{BELIEVED, LEAVES_AT, is_scenery};
+use crate::apart::{BELIEVED, GONE, LEAVES_AT, SILENCE_OF_A_SERVER, is_scenery};
 use crate::held::{Held, Tick};
 use crate::inputs::{Inputs, Next};
 use crate::messages::{BadPacket, MAX_PACKET_BYTES, read, write};
@@ -60,11 +60,15 @@ pub struct ApartServer<'a, G: Game> {
     /// What was promised to some server.
     promised: BTreeSet<Number>,
     others: Vec<Other>,
+    /// Those that say nothing.
+    silent: Vec<u16>,
     heard: Heard,
     /// What other servers gave to this one in this tick.
     taken: BTreeSet<String>,
     /// Whether the rules are putting a player in the game, maybe in the zone of another server.
     is_placing: bool,
+    /// When it played last.
+    played_at: Duration,
 }
 
 /// What the server knows of one player.
@@ -101,6 +105,14 @@ struct Other {
     living: BTreeSet<u16>,
     /// How many it says that they are.
     players: u16,
+    /// When it was heard last, and the last tick that it had played.
+    heard_at: Duration,
+    tick: u64,
+    /// The servers that it does not hear.
+    silent: Vec<u16>,
+    /// How many times this server took it for gone, and it this one.
+    forgotten: u32,
+    forgot: u32,
 }
 
 impl<'a, G: Game> ApartServer<'a, G> {
@@ -132,6 +144,11 @@ impl<'a, G: Game> ApartServer<'a, G> {
             does: (0..G::PLAYERS).map(|_| None).collect(),
             living: BTreeSet::new(),
             players: 0,
+            heard_at: now,
+            tick: 0,
+            silent: Vec::new(),
+            forgotten: 0,
+            forgot: 0,
         };
         let mut server = Self {
             controls: controls_of::<G>(),
@@ -147,12 +164,14 @@ impl<'a, G: Game> ApartServer<'a, G> {
             told_at: None,
             looked_at: None,
             others: sites.iter().map(|_| other()).collect(),
+            silent: Vec::new(),
             heard: Heard::new(sites.len(), scene.clone()),
             scene,
             zones: Zones::new(sites, own),
             promised: BTreeSet::new(),
             taken: BTreeSet::new(),
             is_placing: false,
+            played_at: now,
             game,
         };
         server.look();
@@ -295,6 +314,11 @@ impl<'a, G: Game> ApartServer<'a, G> {
         if other.got.take(told.head.number) {
             other.unread.push(told);
             other.players = share.players;
+            other.silent = share.silent;
+            if share.forgot != other.forgot {
+                other.forgot = share.forgot;
+                other.viewer.begin_again();
+            }
             self.zones.grow(from, share.grown);
         }
         Ok(())
@@ -304,8 +328,15 @@ impl<'a, G: Game> ApartServer<'a, G> {
     pub fn play(&mut self, now: Duration) {
         let tick = self.next.tick;
         let is_one_of_several = self.others.len() > 1;
+        // What was said while this server could not listen has not been heard yet.
+        let was_away = now.saturating_sub(self.played_at) > GONE.div_f32(2.0);
+        self.played_at = now;
         if is_one_of_several {
-            self.hear();
+            if was_away {
+                self.others.iter_mut().for_each(|other| other.heard_at = now);
+            }
+            self.hear(now);
+            self.look_for_gone(now);
             self.balance();
             self.look_for_players();
         }
@@ -352,6 +383,67 @@ impl<'a, G: Game> ApartServer<'a, G> {
         self.next.due = self.next.due.saturating_add(length);
     }
 
+    /// Takes its part of the zone of a server that neither this one nor those that it hears have heard for a while. If
+    /// it was not gone, it is heard again, and of what two have only one keeps it.
+    fn look_for_gone(&mut self, now: Duration) {
+        let own = self.zones.own;
+        let is_silent = |other: &Other| now.saturating_sub(other.heard_at) > GONE;
+        let silent = (0..self.others.len()).filter(|it| *it != own);
+        let silent: Vec<usize> =
+            silent.filter(|it| self.others.get(*it).is_some_and(is_silent)).collect();
+        for zone in &silent {
+            let knows = |(it, other): (usize, &Other)| {
+                let number = u16::try_from(*zone).unwrap_or(u16::MAX);
+                it == own || is_silent(other) || other.silent.contains(&number)
+            };
+            if !self.zones.is_gone(*zone) && self.others.iter().enumerate().all(knows) {
+                self.take_over(*zone);
+            }
+        }
+        self.silent = silent.into_iter().filter_map(|it| u16::try_from(it).ok()).collect();
+    }
+
+    fn take_over(&mut self, zone: usize) {
+        self.zones.end(zone);
+        let Some(other) = self.others.get_mut(zone) else { return };
+        other.living.clear();
+        other.players = 0;
+        other.does.iter_mut().for_each(|does| *does = None);
+        other.forgotten = other.forgotten.saturating_add(1);
+        let left = self.heard.inherit(zone, (other.tick, G::TICK_SECONDS));
+        let (zones, tick) = (&self.zones, self.next.tick);
+        let is_own = |body: &Body| zones.holds(body.position);
+        let taken = &mut self.taken;
+        self.game.correct(tick, |world| {
+            for (id, body) in left {
+                match body {
+                    Some(body) if is_own(&body) => {
+                        // What was near went on here, with the rules.
+                        world.bodies.entry(id.clone()).or_insert(body);
+                        taken.insert(id);
+                    }
+                    Some(_) => {}
+                    None => drop(world.bodies.remove(&id)),
+                }
+            }
+        });
+        // Also what the rules took from there since that server was heard.
+        let bodies = &self.game.world().bodies;
+        let gone = self.scene.iter().filter(|(id, body)| {
+            is_scenery(body) && zones.holds(body.position) && !bodies.contains_key(*id)
+        });
+        let gone = gone.filter(|(id, _)| !self.heard.has(id));
+        gone.for_each(|(id, _)| self.records.take_gone(id));
+        // Their clients need a moment to find this server.
+        let patience = tick
+            .saturating_add(ticks_in(SILENCE_OF_A_SERVER.saturating_mul(2), G::TICKS_PER_SECOND));
+        for (player, seat) in self.seats.iter_mut().enumerate() {
+            if self.game.rules().place_of(self.game.world(), player).is_some() {
+                seat.known_at = seat.known_at.max(patience);
+            }
+        }
+    }
+
     /// Moves the borders of its zone so that no server has many more players than the others.
     fn balance(&mut self) {
         let mut players: Vec<f32> = self.others.iter().map(|it| f32::from(it.players)).collect();
@@ -361,12 +453,13 @@ impl<'a, G: Game> ApartServer<'a, G> {
     }
 
     /// Takes what the other servers said of what is theirs.
-    fn hear(&mut self) {
+    fn hear(&mut self, now: Duration) {
         let tick = self.next.tick;
         let mut given = Vec::new();
         for (from, other) in self.others.iter_mut().enumerate() {
             self.records.hand(&std::mem::take(&mut other.viewer.given));
             for told in std::mem::take(&mut other.unread) {
+                (other.heard_at, other.tick) = (now, other.tick.max(told.head.tick));
                 let late = (tick as f32 - told.head.tick as f32) * G::TICK_SECONDS;
                 for news in told.news {
                     match news {
@@ -405,6 +498,7 @@ impl<'a, G: Game> ApartServer<'a, G> {
         }
         let (records, heard, taken) = (&self.records, &mut self.heard, &self.taken);
         let (zones, rate) = (&self.zones, G::TICKS_PER_SECOND);
+        let sight = G::SIGHT.unwrap_or(f32::INFINITY);
         let mut gone = Vec::new();
         self.game.correct(tick, |world| {
             for (id, body) in given.into_iter().filter(|(id, _)| !records.has(id)) {
@@ -418,7 +512,7 @@ impl<'a, G: Game> ApartServer<'a, G> {
             }
             let mine = |id: &str| records.has(id) || taken.contains(id);
             let far = |body: &Body| zones.far(zones.own, body.position);
-            heard.put(world, (tick, rate), mine, far);
+            heard.put(world, (tick, rate), mine, (far, sight * LEAVES_AT));
         });
         gone.iter().for_each(|id| self.records.take_gone(id));
     }
@@ -527,13 +621,19 @@ impl<'a, G: Game> ApartServer<'a, G> {
         let mut others = std::mem::take(&mut self.others);
         let now = self.now();
         let players = u16::try_from(self.living.len()).unwrap_or(u16::MAX);
-        let share = write(&Share { grown: self.zones.grown(self.zones.own), players });
+        let share = Share {
+            grown: self.zones.grown(self.zones.own),
+            players,
+            silent: self.silent.clone(),
+            forgot: 0,
+        };
         let to = others.iter_mut().enumerate().filter(|(to, _)| *to != self.zones.own);
         let to: Vec<Mutex<(usize, &mut Other)>> = to.map(Mutex::new).collect();
         let told = in_parallel(&to, |to| {
             let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
             let (zone, other) = &mut *to;
             let got = write(&other.got);
+            let share = write(&Share { forgot: other.forgotten, ..share.clone() });
             let told = now.tell(&mut other.viewer, View::Zone(*zone), None, None, FOR_SERVER);
             (*zone, told.into_iter().map(|packet| [&*got, &*share, &*packet].concat()).collect())
         });
