@@ -120,6 +120,45 @@ cores, at 30 ticks per second, which leaves 33 ms for each. There are two boxes 
 
 The last one is more than that machine can do.
 
+### One world in several servers
+
+Each server has a site, and each place of the world belongs to the nearest one. `world` writes the file that all of them
+need, with the address and the site of each, and every server starts with it, in its own computer or in the same one:
+
+    cargo run -p crowd -- world --server 203.0.113.7:4433=-75,0,0 --server 203.0.113.8:4433=75,0,0 --out world.json
+    cargo run -p crowd -- serve examples/crowd/scene.json --world world.json --server 0
+    cargo run -p crowd -- serve examples/crowd/scene.json --world world.json --server 1
+
+The game begins when all of them are there, and goes on until they are stopped or for `--ticks`. Players join as always,
+with the address and the fingerprint of any of them. The file has the keys of the servers, so it must not leave them,
+and it is good for 14 days.
+
+- What a thing is counts in one server only. The others have what is within sight of their zone, told by its server
+  after each tick with the same packets that a client gets, straight from one to another.
+- All of them play the same rules at the same time, so a push or a shot across a border is worked out on both sides, and
+  each server keeps the result for what is its own.
+- What goes more than 1 m out of a zone is given to the other server, which goes on from there. Until the other one has
+  all of it, the first still decides.
+- A client has a line to each server whose zone is in sight, and says to all of them what its player does. Crossing a
+  border opens no connection, and nothing goes through another server.
+- Nobody has to know where a player is to let them in: any server tells them which one to go to. Each server gives an
+  equal part of the places, and all of them know whose each place is.
+- The servers play each tick at the same moment. The first one in the file has the clock.
+- Each server opens a line to each of the others, which proves who it is by its fingerprint, and who opens it by a
+  secret of the file.
+- The game's own state is of each server, and a client takes that of its zone. What must be one for the whole world goes
+  in the `values` of an entity.
+
+Measured as above with `how_much_several`, 4 servers, and 1 to 2 ms with 0.5% of packets lost between them:
+
+| Players | Side of the field | The tick of each | Packets for clients | Packets for servers | To the other servers |
+|---|---|---|---|---|---|
+| 1,000 | 632 m | 2.9 ms | 2.7 ms | 1.3 ms | 51 KB/s |
+| 1,000 | 316 m | 4.5 ms | 7.6 ms | 1.7 ms | 125 KB/s |
+
+One server alone takes 20 ms and 39 ms in all for the same, measured in the same run. Nobody was lost or was in two places for
+more than a third of a second, and what went from one server to another was at most 3 cm from where it was going.
+
 ## Trying it
 
 `network SCENE --inputs FILE` plays an input log, whose spans say of which `player` they are, with a server and a

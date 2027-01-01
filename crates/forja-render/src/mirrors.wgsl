@@ -277,7 +277,7 @@ fn with_flat(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
 // What a rough surface reflects: it joins what its neighbours found, because they sent their rays to other
 // sides, and each one counts as much as this surface would have sent a ray there. It is the way of Tomasz
 // Stachowiak, "Stochastic Screen-Space Reflections", but over the whole scene.
-fn joined(at: vec2i, own: vec4f, surface: vec4f) -> vec3f {
+fn joined(at: vec2i, own: vec4f, surface: vec4f) -> vec4f {
     let size = vec2f(textureDimensions(depths));
     let place = place_of(at);
     let away = metres_away(textureLoad(depths, at, 0));
@@ -293,6 +293,8 @@ fn joined(at: vec2i, own: vec4f, surface: vec4f) -> vec3f {
     let narrow = over / max(length(over), 0.0001);
     let closed = 1 - max(dot(eye, surface.xyz), 0.05);
     var sum = vec4f(0);
+    // What is near moves more in the picture, so it counts more.
+    var nearness = 0.0;
     for (var index = 0; index <= NEIGHBOURS; index++) {
         let angle = f32(index) * 2.3999632 + turn;
         let step = sqrt(f32(index) / f32(NEIGHBOURS)) * radius;
@@ -309,10 +311,28 @@ fn joined(at: vec2i, own: vec4f, surface: vec4f) -> vec3f {
         let wanted = many_look(max(dot(normalize(seen + eye), surface.xyz), 0), surface.w);
         let off = abs(dot(start - place, surface.xyz));
         let near = max(1 - off / (0.02 + away * 0.02 + step * away * 0.004), 0);
-        sum += vec4f(found.rgb, 1) * min(wanted / max(way.a, 0.0001), 4) * near;
+        let share = min(wanted / max(way.a, 0.0001), 4) * near;
+        sum += vec4f(found.rgb, 1) * share;
+        nearness += share / max(found.a, 0.01);
     }
-    if sum.a <= 0.00001 { return own.rgb; }
-    return sum.rgb / sum.a;
+    if sum.a <= 0.00001 { return own; }
+    return vec4f(sum.rgb / sum.a, sum.a / nearness);
+}
+
+// What each pixel reflects, as much as it is looked for, and how far it is, or -1.
+fn reflected_at(at: vec2i) -> vec4f {
+    let surface = textureLoad(surfaces, at, 0);
+    let counts = counts_at(at, surface.w);
+    if counts == 0 { return vec4f(0, 0, 0, -1); }
+    var found = textureLoad(from_rays, at, 0);
+    if surface.w > SHARP { found = joined(at, found, surface); }
+    return vec4f(found.rgb * counts, found.a);
+}
+
+// Only that, for `settle.wgsl`.
+@fragment
+fn apart(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    return reflected_at(vec2i(pixel.xy));
 }
 
 // The light of the picture with what shines. `surface.wgsl` left its place empty.
@@ -320,11 +340,7 @@ fn joined(at: vec2i, own: vec4f, surface: vec4f) -> vec3f {
 fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let at = vec2i(pixel.xy);
     let own = textureLoad(picture, at, 0);
-    let surface = textureLoad(surfaces, at, 0);
-    let counts = counts_at(at, surface.w);
-    if counts == 0 { return own; }
-    let found = textureLoad(from_rays, at, 0);
-    var light = found.rgb;
-    if surface.w > SHARP { light = joined(at, found, surface); }
-    return vec4f(own.rgb + light * textureLoad(shares, at, 0).rgb * counts, own.a);
+    let found = reflected_at(at);
+    if found.a < 0 { return own; }
+    return vec4f(own.rgb + found.rgb * textureLoad(shares, at, 0).rgb, own.a);
 }

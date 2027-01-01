@@ -13,12 +13,12 @@ use crate::held::{Held, runs};
 use crate::messages::{read, write};
 use crate::{BadPacket, Link, Weather};
 
-const TICKS: u32 = 30;
-const SIGHT: f32 = 40.0;
+pub(super) const TICKS: u32 = 30;
+pub(super) const SIGHT: f32 = 40.0;
 
 /// `N` players who walk among boxes that they push. Shooting costs them health, leaves a box there, and removes the
 /// post with their number. The state counts the shots.
-struct Crowd<const N: usize>;
+pub(super) struct Crowd<const N: usize>;
 
 impl<const N: usize> Game for Crowd<N> {
     type State = u32;
@@ -77,7 +77,7 @@ impl Dice {
     }
 }
 
-fn scene(players: usize, side: f32) -> Scene {
+pub(super) fn scene(players: usize, side: f32) -> Scene {
     let mut dice = Dice(5);
     let mut entities =
         vec![json!({"id": "ground", "position": [0, -0.5, 0], "size": [side * 2.0, 1, side * 2.0],
@@ -109,7 +109,7 @@ fn scene(players: usize, side: f32) -> Scene {
 }
 
 /// What `player` does in `tick`: they turn about twice each second and shoot now and then, until they rest.
-fn does(player: usize, tick: u64, rests_at: u64) -> InputFrame {
+pub(super) fn does(player: usize, tick: u64, rests_at: u64) -> InputFrame {
     if tick >= rests_at {
         return InputFrame::default();
     }
@@ -121,7 +121,7 @@ fn does(player: usize, tick: u64, rests_at: u64) -> InputFrame {
     InputFrame { actions: shoots.then(|| "shoot".to_string()).into_iter().collect(), axes }
 }
 
-fn bad_weather() -> Weather {
+pub(super) fn bad_weather() -> Weather {
     let (delay, jitter) = (Duration::from_millis(40), Duration::from_millis(20));
     Weather { delay, jitter, loss: 0.02, cut: None }
 }
@@ -232,7 +232,12 @@ impl<'a, const N: usize> Field<'a, N> {
                             holds.map(|frame| Held::of(&frame, &controls)).collect();
                         up.send(
                             now,
-                            write(&FromClient { got: *got, first, holds: runs(holds.iter()) }),
+                            write(&FromClient {
+                                got: *got,
+                                first,
+                                holds: runs(holds.iter()),
+                                is_home: false,
+                            }),
                         );
                     }
                 }
@@ -299,12 +304,12 @@ impl<'a, const N: usize> Field<'a, N> {
     }
 }
 
-fn places(world: &World<u32>) -> BTreeMap<String, Vec3> {
+pub(super) fn places(world: &World<u32>) -> BTreeMap<String, Vec3> {
     world.bodies.iter().map(|(id, body)| (id.clone(), body.position)).collect()
 }
 
 /// What 50, 95 and 100 of every 100 do not pass.
-fn shares<T: Copy + PartialOrd + Default>(all: &[T]) -> [T; 3] {
+pub(super) fn shares<T: Copy + PartialOrd + Default>(all: &[T]) -> [T; 3] {
     let mut all = all.to_vec();
     all.sort_by(|one, other| one.partial_cmp(other).unwrap());
     let last = all.len().saturating_sub(1);
@@ -356,7 +361,7 @@ fn what_a_player_cannot_say_is_refused() {
         let actions = actions.iter().map(ToString::to_string).collect();
         let frame = InputFrame { actions, axes: BTreeMap::new() };
         let held = Held::of(&frame, &forja_core::controls_of::<Crowd<2>>());
-        write(&FromClient { got, first: 0, holds: vec![(1, held)] })
+        write(&FromClient { got, first: 0, holds: vec![(1, held)], is_home: false })
     };
     assert_eq!(server.receive(0, &says(0, &["shoot"]), Duration::ZERO), Err(BadPacket), "not in");
     server.join(0, Duration::ZERO);

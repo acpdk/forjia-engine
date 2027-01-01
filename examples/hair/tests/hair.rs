@@ -9,7 +9,7 @@ const SCENE: &str = include_str!("../scene.json");
 
 fn after_a_second(scene: &Scene, look: impl FnOnce(&World<()>)) {
     let ticks = u64::from(Example::TICKS_PER_SECOND);
-    let inputs = InputLog { format: 1, ticks, spans: Vec::new() };
+    let inputs = InputLog { format: 1, ticks, players: None, spans: Vec::new() };
     let mut replay = Replay::new(&Example, scene, &inputs);
     replay.run_until(ticks);
     look(replay.world());

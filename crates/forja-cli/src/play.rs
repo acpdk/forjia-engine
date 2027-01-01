@@ -1,6 +1,9 @@
 //! A person plays: the only commands that read the clock and the devices.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+use std::path::Path;
+#[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,13 +20,15 @@ use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ahead::Ahead;
 use crate::envelope::Envelope;
-use crate::files::read_bindings;
+use crate::files::{check_output_path, read_bindings};
 use crate::levels::LevelFiles;
+use crate::orders::Orders;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pace::Rate;
 use crate::quality::QualityMode;
+use crate::recorder::Recorder;
 use crate::report::{frame_of, render_failure};
-use crate::save::SavedGame;
+use crate::save::{SavedGame, refuse_to_replace};
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
 use crate::table::{Alone, Step, Table};
@@ -36,6 +41,8 @@ const SECONDS_AFTER_THE_END: u32 = 2;
 const WAKE_UP_ERROR: Duration = Duration::from_millis(2);
 /// A hidden game looks this often whether it is visible again, if no event wakes it up before.
 const HIDDEN_WAIT: Duration = Duration::from_millis(250);
+/// The same for a game that another program directs, which asks for orders this often meanwhile.
+const ORDERS_WAIT: Duration = Duration::from_millis(10);
 /// SDL waits whole milliseconds and does not wait at all for less.
 #[cfg(not(target_arch = "wasm32"))]
 const SHORTEST_WAIT: Duration = Duration::from_millis(1);
@@ -56,11 +63,24 @@ pub(crate) struct PlayOptions {
     /// Play in the game that `serve` serves at this address, such as `203.0.113.7:4433`
     #[cfg(feature = "online")]
     #[arg(long, conflicts_with = "from")]
+    #[cfg_attr(
+        not(any(target_arch = "wasm32", feature = "for_players")),
+        arg(conflicts_with_all = ["save_inputs", "orders"])
+    )]
     join: Option<String>,
     /// The fingerprint that `serve` wrote. Without it, this computer has to trust the certificate of the server
     #[cfg(feature = "online")]
     #[arg(long, requires = "join")]
     fingerprint: Option<String>,
+    /// Save what the player did as an input log, for `run`, `capture` and tests; replaced when it exists
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+    #[arg(long)]
+    save_inputs: Option<PathBuf>,
+    /// Let the program that started this one pause it, play it tick by tick and close it, with a JSON
+    /// object in each line of the standard input
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+    #[arg(long)]
+    orders: bool,
     /// Stop after this many ticks
     #[arg(long)]
     ticks: Option<u64>,
@@ -129,6 +149,22 @@ impl PlayOptions {
         }
     }
 
+    /// Where to save what the player does.
+    fn saved_inputs(&self) -> Option<&Path> {
+        #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+        return self.save_inputs.as_deref();
+        #[cfg(any(target_arch = "wasm32", feature = "for_players"))]
+        None
+    }
+
+    fn listen_to_orders(&self) -> Orders {
+        #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+        if self.orders {
+            return Orders::listen();
+        }
+        Orders::default()
+    }
+
     fn volumes(&self) -> Volumes {
         let [music, effects] =
             [self.music_volume, self.effects_volume].map(|percent| f32::from(percent) / 100.0);
@@ -157,6 +193,11 @@ async fn show<'a, G: Game>(
     mut table: impl Table<'a, G>,
     (options, clock): (&PlayOptions, Clock),
 ) -> Result<Envelope, Envelope> {
+    if let Some(path) = options.saved_inputs() {
+        check_output_path(path, "json")?;
+        refuse_to_replace([&options.bindings].into_iter().chain(&options.sounds), levels, path)?;
+    }
+    let mut recorder = options.saved_inputs().map(|_| Recorder::default());
     let art = table.look(|seen| {
         let world = seen.world();
         art_of(levels, None, (world.level(), world.look.as_ref()))
@@ -218,6 +259,7 @@ async fn show<'a, G: Game>(
         &mut table,
         (&mut platform, &controls, &screen, &mut sound),
         &mut show_level,
+        &mut recorder,
         (options, clock, levels),
     )
     .await;
@@ -228,9 +270,23 @@ async fn show<'a, G: Game>(
         (Ok(ended), _) => ended,
         // Why the pictures stopped says more.
         (Err(_), Err(_)) => Default::default(),
-        (Err(failure), Ok(_)) => return Err(failure),
+        (Err(failure), Ok(_)) => {
+            // Such as a level that cannot be drawn. What led to it is worth keeping.
+            let mut data = failure.data().clone();
+            if let (Some(recorder), Some(path)) = (recorder, options.saved_inputs()) {
+                if data.is_null() {
+                    data = json!({});
+                }
+                recorder.save::<G>(path, levels, &mut data)?;
+            }
+            return Err(failure.with_data(data));
+        }
     };
     let (mut envelope, mut data) = table.finish(clock.now()).await?;
+    let unsaved = match (recorder, options.saved_inputs()) {
+        (Some(recorder), Some(path)) => recorder.save::<G>(path, levels, &mut data)?,
+        _ => None,
+    };
     let times = match times {
         Ok(times) => times,
         Err(error) => return Err(render_failure(error).with_data(data)),
@@ -249,7 +305,7 @@ async fn show<'a, G: Game>(
             G::TICKS_PER_SECOND
         ));
     }
-    Ok(sound.warnings().into_iter().fold(envelope, Envelope::with_warning))
+    Ok(unsaved.into_iter().chain(sound.warnings()).fold(envelope, Envelope::with_warning))
 }
 
 /// Plays until the end. Returns how many times the game was hidden, which pauses it, and what each
@@ -258,12 +314,15 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
     table: &mut T,
     (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
     show_level: &mut ShowLevel<'_>,
+    recorder: &mut Option<Recorder>,
     (options, clock, levels): (&PlayOptions, Clock, &LevelFiles),
 ) -> Result<(u64, Spread), Envelope> {
     let (mut pauses, mut rules) = (0_u64, Spread::default());
     let (first, mut level) =
         table.look(|it| (it.world().ticks_played(), it.world().level().map(str::to_string)));
     let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(first);
+    let mut orders = options.listen_to_orders();
+    orders.tell(table.look(place_of));
     table.begin(clock.now());
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
     let mut was_hidden = false;
@@ -271,19 +330,22 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
         let scene = levels.scene(level.as_deref());
         platform.place_picture(scene.share_of_window(platform.window_pixels()));
         wait_for_tick(platform, screen, || table.left(clock.now())).await;
-        let is_hidden = platform.is_hidden();
-        if is_hidden && !was_hidden {
+        orders.obey(|| table.look(place_of));
+        let is_hidden = platform.is_hidden() && !orders.is_stepping();
+        if is_hidden && !was_hidden && !orders.is_paused() {
             pauses = pauses.saturating_add(1);
         }
-        if is_hidden && T::WAITS_FOR_THE_PLAYER {
-            pause(platform, sound).await;
+        let is_held = orders.is_paused() && !orders.is_stepping();
+        if is_held || (is_hidden && T::WAITS_FOR_THE_PLAYER) {
+            pause((platform, screen, sound), table, &mut orders, options, clock).await;
             screen.note_hidden();
+            table.begin(clock.now());
         } else if is_hidden != was_hidden {
             sound.set_paused(is_hidden);
             screen.note_hidden();
         }
         was_hidden = is_hidden && !T::WAITS_FOR_THE_PLAYER;
-        if platform.is_closing() || screen.has_failed() || table.is_over() {
+        if platform.is_closing() || orders.is_closing() || screen.has_failed() || table.is_over() {
             break;
         }
         table.prepare(clock.now())?;
@@ -296,6 +358,9 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
         }
         let step = table.step(&holds, input_at);
         rules.note(clock.now().saturating_sub(input_at));
+        if let Some(recorder) = recorder.as_mut().filter(|_| step == Step::Played) {
+            recorder.note(&holds);
+        }
         if step == Step::Ended {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
         }
@@ -308,7 +373,8 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
             level = now;
         }
         table.look(|seen| {
-            if step == Step::Played {
+            // The speakers are stopped while it is played tick by tick.
+            if step == Step::Played && !orders.is_stepping() {
                 sound.play_events(seen.world());
             }
             sound.set_music(&seen.music());
@@ -328,6 +394,7 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
         #[cfg(target_arch = "wasm32")]
         let begun = None;
         table.shown(clock.now(), begun);
+        orders.played(|| table.look(place_of));
     }
     Ok((pauses, rules))
 }
@@ -369,16 +436,47 @@ fn picture_of<G: Game>(
     })
 }
 
-/// Waits until the player can see the game again. What they did meanwhile does not count.
-async fn pause(platform: &mut Platform, sound: &LiveSound) {
+/// Where the game is, for who directs it.
+fn place_of<G: Game>(simulation: &Simulation<'_, G>) -> Value {
+    let world = simulation.world();
+    json!({
+        "tick": world.ticks_played(),
+        "status": simulation.status(),
+        "level": world.level(),
+    })
+}
+
+/// Waits until the player can see the game again and who directs it lets it go on, or asks for a tick.
+/// What the player did meanwhile does not count.
+async fn pause<'a, G: Game, T: Table<'a, G>>(
+    (platform, screen, sound): (&mut Platform, &Screen, &LiveSound),
+    table: &mut T,
+    orders: &mut Orders,
+    options: &PlayOptions,
+    clock: Clock,
+) {
     platform.feel(&Forces::default());
     sound.set_paused(true);
-    while platform.is_hidden() && !platform.is_closing() {
-        platform.wait(HIDDEN_WAIT).await;
+    let wait = if orders.are_given() { ORDERS_WAIT } else { HIDDEN_WAIT };
+    let mut size = platform.window_pixels();
+    while (platform.is_hidden() || orders.is_paused())
+        && !orders.is_stepping()
+        && !(platform.is_closing() || orders.is_closing() || screen.has_failed())
+    {
+        platform.wait(wait).await;
+        orders.obey(|| table.look(place_of));
+        // Nothing else draws the window again with its new size.
+        if size != platform.window_pixels() && !platform.is_hidden() {
+            size = platform.window_pixels();
+            let now = (options, clock.now(), None);
+            if let Some(picture) = table.look(|seen| picture_of(platform, seen, now)) {
+                screen.show(picture);
+            }
+        }
     }
     platform.controls().begin_tick();
     platform.take_press();
-    sound.set_paused(false);
+    sound.set_paused(orders.is_paused());
 }
 
 /// Sleeps until the tick is due and reads the devices last, so the tick sees the newest input.

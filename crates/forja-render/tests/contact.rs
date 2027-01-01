@@ -132,3 +132,35 @@ fn the_fine_shadow_of_the_sun_has_no_pattern_of_pixels() {
         assert!(high - low <= 12, "column {x}: {low} {high}");
     }
 }
+
+#[test]
+fn the_shade_of_thin_twigs_does_not_flicker_when_the_camera_moves() {
+    let twigs = (0..40).map(|at| {
+        let place = at as f32;
+        cube([(place * 0.37) % 4.0 - 2.0, 0.1, (place * 0.61) % 3.0 - 1.0], [0.01, 0.2, 0.01])
+    });
+    let floor = cube([0.0, -0.5, 0.0], [20.0, 1.0, 20.0]);
+    let mut frame = corner(true);
+    frame.items = [floor].into_iter().chain(twigs).collect();
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&Art::default()).unwrap();
+    let pictures: Vec<_> = (0..8)
+        .map(|_| {
+            // A pixel of the picture to the right each time.
+            frame.camera.position[0] += 4.0 / SIDE as f32;
+            frame.camera.target[0] += 4.0 / SIDE as f32;
+            renderer.render(&frame, SIDE, SIDE).unwrap()
+        })
+        .collect();
+    let mut changes = Vec::new();
+    for two in pictures.windows(2) {
+        for y in 0..SIDE {
+            let (before, now) = (bytes(&two[0], y), bytes(&two[1], y));
+            changes.extend(before[1..].iter().zip(&now).map(|(a, b)| a.abs_diff(*b)));
+        }
+    }
+    changes.sort_unstable();
+    // The one in a hundred that changes most.
+    let most = changes[changes.len() * 99 / 100];
+    assert!(most <= 9, "{most}");
+}

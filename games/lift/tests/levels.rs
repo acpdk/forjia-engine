@@ -25,7 +25,7 @@ fn holding(ticks: u64, actions: &[&str], x: f32) -> InputLog {
     let actions = actions.iter().map(ToString::to_string).collect();
     let span =
         InputSpan { from: 0, to: ticks, player: 0, actions, axes: [("x".to_string(), x)].into() };
-    InputLog { format: 1, ticks, spans: vec![span] }
+    InputLog { format: 1, ticks, players: None, spans: vec![span] }
 }
 
 #[test]

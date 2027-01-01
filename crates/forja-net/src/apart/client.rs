@@ -1,16 +1,15 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
-use forja_core::{Body, Game, Levels, Simulation, Surroundings, Vec3, World, controls_of};
+use forja_core::{Body, Game, Levels, Simulation, Surroundings, Vec3, controls_of};
 use forja_schema::{Controls, InputFrame};
-use miniz_oxide::inflate::decompress_to_vec_with_limit;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-use serde_json::Value;
 
-use crate::apart::messages::{FromClient, FromServer, Got, News, Number, SURROUNDINGS, Told};
+use crate::apart::heard::{Heard, unpack, whole_of, with_changes};
+use crate::apart::messages::{FromClient, FromServer, Got, News, SURROUNDINGS};
 use crate::apart::motion::Motion;
-use crate::apart::{LEAVES_AT, allowed_error, distance, is_scenery};
+use crate::apart::zones::Zones;
+use crate::apart::{LEAVES_AT, distance, is_scenery};
 use crate::clock::Clock;
 use crate::easing::Easing;
 use crate::held::{Held, Tick, runs};
@@ -18,16 +17,10 @@ use crate::messages::{BadPacket, MAX_PACKET_BYTES, read, write};
 use crate::server::input_of;
 use crate::{LONGEST_GUESS, ticks_in};
 
-/// What the rules put in the game and the server does not know is taken away after this long.
-const STRANGE: Duration = Duration::from_millis(500);
 /// After a longer silence the game goes on from what the server says, without playing what was missed.
 const LONGEST_GAP: Duration = Duration::from_secs(1);
 /// Times each second that the scenery around the player is looked for.
 const LOOKS: u32 = 4;
-/// What the server says that is still is put back when it is this many times farther away than it may be.
-const LOST: f32 = 3.0;
-/// More than what any entity or state of a game for many should take.
-const MOST_BYTES: usize = 4 * 1024 * 1024;
 
 /// What is near one player of a game for many, a little ahead of the server, so that what this player does shows at
 /// once and still arrives in time.
@@ -43,40 +36,51 @@ pub struct ApartClient<'a, G: Game> {
     guesses: VecDeque<Held>,
     /// What each player near this one does.
     others: Tick,
-    things: BTreeMap<Number, Thing>,
-    numbers: BTreeMap<String, Number>,
+    heard: Heard,
     /// As in the scene.
-    start: (BTreeMap<String, Body>, Surroundings<G::State>),
+    scene: Arc<BTreeMap<String, Body>>,
+    start: Surroundings<G::State>,
     surroundings: Surroundings<G::State>,
-    /// What only the rules of this computer put there, and since when.
-    strange: BTreeMap<String, u64>,
+    /// From which server those are, and their version there.
+    surrounded_by: Option<(usize, u32)>,
+    zones: Zones,
+    lines: BTreeMap<usize, Line>,
     looked_at: Option<u64>,
-    unread: Vec<FromServer>,
-    got: Got,
+    unread: Vec<(usize, FromServer)>,
     clock: Option<Clock>,
     easing: Easing,
 }
 
-/// What is known of one thing.
+/// The line to one of the servers.
 #[derive(Default)]
-struct Thing {
+struct Line {
+    got: Got,
+    /// What no place has, as this server has it, and the parts of a later one.
+    surroundings: Option<(u32, String)>,
     version: u32,
     parts: Vec<Option<Vec<u8>>>,
-    id: Option<String>,
-    /// Nothing when the rules removed it from the scene.
-    body: Option<Body>,
-    /// The last that was told.
-    motion: Option<Motion>,
-    /// Whether that was told after the last that was played.
-    is_new: bool,
+    /// What it says that the players do.
+    does: BTreeMap<u16, Held>,
 }
 
 impl<'a, G: Game> ApartClient<'a, G> {
     /// Joins as `player`, with the same rules and levels as the server.
     pub fn new(game: &'a G, levels: impl Into<Levels<'a>>, player: usize) -> Self {
+        Self::of_several(game, levels, player, vec![Vec3::ZERO], 0)
+    }
+
+    /// Joins as `player` in the server `first` of those that share a world.
+    pub fn of_several(
+        game: &'a G,
+        levels: impl Into<Levels<'a>>,
+        player: usize,
+        sites: Vec<Vec3>,
+        first: usize,
+    ) -> Self {
         let levels = levels.into();
         let sure = Simulation::empty(game, levels);
-        let start = levels.first.entities.iter().map(|it| (it.id.clone(), Body::from(it)));
+        let scene = levels.first.entities.iter().map(|it| (it.id.clone(), Body::from(it)));
+        let scene: Arc<BTreeMap<_, _>> = Arc::new(scene.collect());
         let surroundings = sure.world().surroundings();
         Self {
             player,
@@ -86,14 +90,15 @@ impl<'a, G: Game> ApartClient<'a, G> {
             sure_ticks: 0,
             guesses: VecDeque::new(),
             others: (0..G::PLAYERS).map(|_| None).collect(),
-            things: BTreeMap::new(),
-            numbers: BTreeMap::new(),
-            start: (start.collect(), surroundings.clone()),
+            heard: Heard::new(sites.len(), scene.clone()),
+            scene,
+            start: surroundings.clone(),
             surroundings,
-            strange: BTreeMap::new(),
+            surrounded_by: None,
+            zones: Zones { sites, own: first },
+            lines: [(first, Line::default())].into(),
             looked_at: None,
             unread: Vec::new(),
-            got: Got::default(),
             clock: None,
             easing: Easing::default(),
         }
@@ -135,32 +140,52 @@ impl<'a, G: Game> ApartClient<'a, G> {
         Some(self.clock.as_ref()?.next_at())
     }
 
-    /// Takes a packet of the server.
+    /// The servers to which this client needs a line: that of the player, and those whose zones are in sight.
+    pub fn servers(&self) -> impl Iterator<Item = usize> {
+        self.lines.keys().copied()
+    }
+
+    /// The line to `server` is a new one, and it tells everything again.
+    pub(crate) fn reconnected(&mut self, server: usize) {
+        if let Some(line) = self.lines.get_mut(&server) {
+            *line = Line::default();
+            self.heard.forget_all(server);
+        }
+    }
+
+    /// Takes a packet of the only server.
     ///
     /// # Errors
     /// When it is not a packet of this game. It then changes nothing.
     pub fn receive(&mut self, packet: &[u8], now: Duration) -> Result<(), BadPacket> {
+        self.receive_from(0, packet, now)
+    }
+
+    /// Takes a packet of the server `from`.
+    ///
+    /// # Errors
+    /// When it is not a packet of this game. It then changes nothing.
+    pub fn receive_from(
+        &mut self,
+        from: usize,
+        packet: &[u8],
+        now: Duration,
+    ) -> Result<(), BadPacket> {
         let told: FromServer = read(packet)?;
-        let is_possible = told.news.iter().all(|news| match news {
-            News::Does(player, held) => {
-                let held = held.as_ref();
-                usize::from(*player) < G::PLAYERS
-                    && held.is_none_or(|held| held.is_possible(&self.controls))
-            }
-            _ => true,
-        });
-        if !is_possible {
+        if !told.is_possible(G::PLAYERS, &self.controls) {
             return Err(BadPacket);
         }
-        // What comes after a later one is as if it were lost: the server says it again.
-        if !self.got.take(told.head.number) {
+        // Of a server that no longer is in sight nothing counts. And what comes after a later one is as if it were
+        // lost: the server says it again.
+        let Some(line) = self.lines.get_mut(&from) else { return Ok(()) };
+        if !line.got.take(told.head.number) {
             return Ok(());
         }
         let clock = self.clock.get_or_insert_with(|| Clock::new(G::TICKS_PER_SECOND, now));
         if let Some(arrival) = told.head.arrival {
             clock.note_arrival(now, arrival);
         }
-        self.unread.push(told);
+        self.unread.push((from, told));
         Ok(())
     }
 
@@ -183,10 +208,17 @@ impl<'a, G: Game> ApartClient<'a, G> {
         true
     }
 
-    /// What to send to the server now: once after each tick.
+    /// What to send to the only server now: once after each tick.
     pub fn packet(&self) -> Vec<u8> {
+        self.packet_for(0)
+    }
+
+    /// What to send now to one of [`ApartClient::servers`]: once after each tick.
+    pub fn packet_for(&self, server: usize) -> Vec<u8> {
         let holds = runs(self.guesses.iter());
-        let mut message = FromClient { got: self.got, first: self.sure_ticks, holds };
+        let got = self.lines.get(&server).map(|line| line.got).unwrap_or_default();
+        let is_home = server == self.zones.own;
+        let mut message = FromClient { got, first: self.sure_ticks, holds, is_home };
         loop {
             let packet = write(&message);
             if packet.len() <= MAX_PACKET_BYTES || message.holds.len() <= 1 {
@@ -203,12 +235,18 @@ impl<'a, G: Game> ApartClient<'a, G> {
         if self.unread.is_empty() {
             return 0;
         }
-        for told in std::mem::take(&mut self.unread) {
-            self.advance(told.head.tick);
-            for news in told.news {
-                self.take(news, told.head.origin);
+        let mut unread = std::mem::take(&mut self.unread);
+        // In the order of each server.
+        unread.sort_by_key(|(_, told)| told.head.tick);
+        for told in unread.chunk_by(|(_, one), (_, other)| one.head.tick == other.head.tick) {
+            for (from, told) in told {
+                self.advance(told.head.tick);
+                let late = self.sure_ticks.saturating_sub(told.head.tick) as f32 * G::TICK_SECONDS;
+                for news in &told.news {
+                    self.take(*from, news.clone(), told.head.origin, late);
+                }
             }
-            self.correct(Motion::from(told.head.origin).place());
+            self.correct(told.first().map(|(_, told)| Motion::from(told.head.origin).place()));
         }
         let before = std::mem::replace(&mut self.seen, self.sure.fork());
         for own in &self.guesses {
@@ -238,68 +276,56 @@ impl<'a, G: Game> ApartClient<'a, G> {
         self.sure_ticks = tick;
     }
 
-    fn take(&mut self, news: News, origin: [i32; 3]) {
+    fn take(&mut self, from: usize, news: News, origin: [i32; 3], seconds: f32) {
+        let Some(line) = self.lines.get_mut(&from) else { return };
         match news {
-            News::Moves(number, motion) => {
-                let thing = self.things.entry(number).or_default();
-                thing.motion = Some(motion.back_from(origin));
-                thing.is_new = true;
-            }
-            News::Is { number, version, place, of, bytes } => {
-                let thing = self.things.entry(number).or_default();
-                let Some(whole) = thing.part((version, place, of), bytes) else { return };
-                if number == SURROUNDINGS {
-                    let text: Option<String> = unpack(&whole);
-                    let read = text.and_then(|text| with_changes(&self.start.1, &text));
-                    self.surroundings = read.unwrap_or_else(|| self.surroundings.clone());
-                } else if let Some(Told { id, changes }) = unpack(&whole) {
-                    let base = self.start.0.get(&id).cloned().unwrap_or_default();
-                    thing.body = changes.and_then(|changes| with_changes(&base, &changes));
-                    thing.is_new = true;
-                    self.numbers.insert(id.clone(), number);
-                    thing.id = Some(id);
+            News::Is { number: SURROUNDINGS, version, place, of, bytes } => {
+                let (last, parts) = (&mut line.version, &mut line.parts);
+                let whole = whole_of(last, parts, (version, place, of), bytes);
+                if let Some(text) = whole.and_then(|whole| unpack(&whole)) {
+                    line.surroundings = Some((version, text));
                 }
             }
-            News::Gone(number) => {
-                let Some(id) = self.things.remove(&number).and_then(|thing| thing.id) else {
-                    return;
-                };
-                if self.numbers.get(&id) == Some(&number) {
-                    self.numbers.remove(&id);
-                    self.sure.correct(self.sure_ticks, |world| drop(world.bodies.remove(&id)));
-                }
+            News::Does(player, Some(held)) => drop(line.does.insert(player, held)),
+            News::Does(player, None) => drop(line.does.remove(&player)),
+            News::At(server) if usize::from(server) < self.zones.sites.len() => {
+                let server = usize::from(server);
+                self.lines.entry(server).or_default();
+                self.zones.own = server;
             }
-            News::Does(player, held) => {
-                if let Some(place) = self.others.get_mut(usize::from(player)) {
-                    *place = held;
-                }
-            }
+            news => drop(self.heard.take(from, news, origin, seconds)),
         }
     }
 
-    /// Makes `sure` as the server said that it is.
-    fn correct(&mut self, place: Vec3) {
+    /// Makes `sure` as the servers said that it is, seen from the place of the player or from `origin`.
+    fn correct(&mut self, origin: Option<Vec3>) {
         let tick = self.sure_ticks;
         let looks_for_scenery = self.looked_at.is_none_or(|at| {
             tick.saturating_sub(at) >= u64::from(G::TICKS_PER_SECOND.div_ceil(LOOKS))
         });
-        let (things, numbers, strange) = (&mut self.things, &self.numbers, &mut self.strange);
-        let (scenery, surroundings) = (&self.start.0, self.surroundings.clone());
+        let own = self.sure.rules().place_of(self.sure.world(), self.player);
+        let place = own.or(origin).unwrap_or_default();
+        self.see(own);
+        for (player, does) in
+            self.others.iter_mut().enumerate().filter(|(it, _)| *it != self.player)
+        {
+            let player = u16::try_from(player).unwrap_or(u16::MAX);
+            *does = self.lines.values().find_map(|line| line.does.get(&player).cloned());
+        }
+        let home = self.lines.get(&self.zones.own).and_then(|line| line.surroundings.as_ref());
+        if let Some((version, text)) = home
+            && self.surrounded_by != Some((self.zones.own, *version))
+        {
+            self.surrounded_by = Some((self.zones.own, *version));
+            if let Some(read) = with_changes(&self.start, text) {
+                self.surroundings = read;
+            }
+        }
+        let (heard, surroundings) = (&mut self.heard, self.surroundings.clone());
         self.sure.correct(tick, |world| {
             world.surround(surroundings);
-            for thing in things.values_mut() {
-                thing.put(world, place);
-            }
-            let is_strange =
-                |id: &String| !numbers.contains_key(id) && !scenery.get(id).is_some_and(is_scenery);
-            strange.retain(|id, _| world.bodies.contains_key(id) && is_strange(id));
-            for id in world.bodies.keys().filter(|id| is_strange(id)) {
-                strange.entry(id.clone()).or_insert(tick);
-            }
-            let longest = ticks_in(STRANGE, G::TICKS_PER_SECOND);
-            world.bodies.retain(|id, _| {
-                strange.get(id).is_none_or(|since| tick.saturating_sub(*since) < longest)
-            });
+            let far = |body: &Body| distance(body, place);
+            heard.put(world, (tick, G::TICKS_PER_SECOND), |_| false, far);
         });
         if looks_for_scenery {
             self.looked_at = Some(tick);
@@ -307,13 +333,28 @@ impl<'a, G: Game> ApartClient<'a, G> {
         }
     }
 
+    /// Notes which servers are in sight of who is at `place`. Who is nowhere goes on with the same ones.
+    fn see(&mut self, place: Option<Vec3>) {
+        let Some(place) = place else { return };
+        self.zones.own = self.zones.home(place);
+        let sight = G::SIGHT.unwrap_or(f32::INFINITY);
+        for zone in 0..self.zones.sites.len() {
+            let far = self.zones.far(zone, place);
+            // Before anything there is in sight, so that it is known in time.
+            if far <= sight * LEAVES_AT {
+                self.lines.entry(zone).or_default();
+            } else if far > sight * LEAVES_AT * LEAVES_AT && self.lines.remove(&zone).is_some() {
+                self.heard.forget_all(zone);
+            }
+        }
+    }
+
     /// Takes from the scene what stands around `place` and the server has nothing to say of.
     fn look(&mut self, place: Vec3) {
         let sight = G::SIGHT.unwrap_or(f32::INFINITY);
-        let (numbers, scenery) = (&self.numbers, &self.start.0);
+        let (heard, scenery) = (&self.heard, &self.scene);
         self.sure.correct(self.sure_ticks, |world| {
-            let scenery =
-                scenery.iter().filter(|(id, body)| is_scenery(body) && !numbers.contains_key(*id));
+            let scenery = scenery.iter().filter(|(id, body)| is_scenery(body) && !heard.has(id));
             for (id, body) in scenery {
                 let far = distance(body, place);
                 if far > sight * LEAVES_AT {
@@ -324,76 +365,4 @@ impl<'a, G: Game> ApartClient<'a, G> {
             }
         });
     }
-}
-
-impl Thing {
-    /// Takes one part, and gives the whole when none is missing.
-    fn part(&mut self, (version, place, of): (u32, u16, u16), bytes: Vec<u8>) -> Option<Vec<u8>> {
-        if version > self.version {
-            self.version = version;
-            self.parts = vec![None; of.into()];
-        }
-        if version == self.version
-            && let Some(part) = self.parts.get_mut(usize::from(place))
-        {
-            *part = Some(bytes);
-        }
-        let whole: Option<Vec<Vec<u8>>> = self.parts.iter().cloned().collect();
-        let whole = whole.filter(|_| version == self.version && !self.parts.is_empty())?;
-        self.parts.clear();
-        Some(whole.concat())
-    }
-
-    /// Puts it in `world` as it was told, and where it was told if that is new. The player is at `place`.
-    fn put<S>(&mut self, world: &mut World<S>, place: Vec3) {
-        let Some(id) = &self.id else { return };
-        let Some(body) = &self.body else {
-            world.bodies.remove(id);
-            return;
-        };
-        let is_new = std::mem::take(&mut self.is_new);
-        let there = world.bodies.get_mut(id);
-        // The rules here may have removed it, but the server did not.
-        let Some(motion) = self.motion else { return };
-        let mut body = body.clone();
-        match there {
-            Some(there) => {
-                // The server would have said that it moved.
-                let is_lost = || {
-                    let error = there.position.distance(motion.place());
-                    motion.is_still() && error > allowed_error(distance(there, place)) * LOST
-                };
-                if is_new || is_lost() {
-                    motion.put(there);
-                }
-                body.position = there.position;
-                body.rotation = there.rotation;
-                body.velocity = there.velocity;
-                body.spin = there.spin;
-                *there = body;
-            }
-            None => {
-                motion.put(&mut body);
-                world.bodies.insert(id.clone(), body);
-            }
-        }
-    }
-}
-
-fn unpack<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
-    read(&decompress_to_vec_with_limit(bytes, MOST_BYTES).ok()?).ok()
-}
-
-/// `base` with the fields that `changes`, which is JSON, says.
-fn with_changes<T: Serialize + DeserializeOwned>(base: &T, changes: &str) -> Option<T> {
-    let Ok(Value::Object(changes)) = serde_json::from_str(changes) else { return None };
-    let mut whole = serde_json::to_value(base).ok()?;
-    let fields = whole.as_object_mut()?;
-    for (name, value) in changes {
-        match value {
-            Value::Null => drop(fields.remove(&name)),
-            value => drop(fields.insert(name, value)),
-        }
-    }
-    serde_json::from_value(whole).ok()
 }

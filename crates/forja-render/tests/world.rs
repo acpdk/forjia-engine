@@ -328,3 +328,31 @@ fn metal_reflects_an_even_sky_in_the_open_and_not_inside_a_closed_house() {
         assert!(alone > 100.0 && inside < 40.0, "{roughness}: {inside} {alone}");
     }
 }
+
+#[test]
+fn the_light_goes_evenly_along_a_model_that_crosses_many_probes() {
+    for metallic in [0.0, 1.0] {
+        let material = Material { metallic, ..Material::default() };
+        let renderer = cube_of(material, vec![Look { bounced_light: true, ..Look::default() }]);
+        // A side of 3.6 metres, in the shade of a house whose walls have other colours.
+        let mut frame = frame(Vec3::new(0.0, 2.0, 3.9), Vec3::new(0.0, 2.0, 0.0), house(0.5));
+        frame.items[1].color = [0.9, 0.1, 0.1];
+        frame.items[2].color = [0.1, 0.9, 0.1];
+        frame.sky = Some(EVEN);
+        // Behind the side, so that it only gets what bounces.
+        let lamp = Lamp { color: [30.0; 3], reach: 3.0, ..Lamp::default() };
+        let item = thing(Vec3::new(-3.0, 2.0, 0.7), Vec3::splat(0.05), [1.0; 3]);
+        frame.lamps = vec![PlacedLamp { lamp, item }];
+        let block = thing(Vec3::new(0.0, 2.0, -1.0), Vec3::splat(3.6), [1.0; 3]);
+        frame.models = vec![placed(block)];
+        let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+        for channel in 0..2 {
+            let row: Vec<_> = (6..58_u8)
+                .map(|x| color(&image, f32::from(x) / SIDE as f32, 0.4)[channel])
+                .collect();
+            let most = row.windows(2).map(|it| (it[0] - it[1]).abs()).fold(0.0, f32::max);
+            let whole = row[0] - row[row.len() - 1];
+            assert!(whole > 30.0 && most <= whole / 15.0, "{metallic} {channel}: {most} {whole}");
+        }
+    }
+}

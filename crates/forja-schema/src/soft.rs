@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(codes(&many), [("too_much_cloth", "entities".to_string())]);
         many["entities"] = json!(wigs(MAX_SOFT));
         let scene = parse_scene(&many.to_string()).unwrap();
-        let log = |ticks| InputLog { format: 1, ticks, spans: Vec::new() };
+        let log = |ticks| InputLog { format: 1, ticks, players: None, spans: Vec::new() };
         assert!(log(6_000).check_work(&scene).is_none());
         assert_eq!(log(7_000).check_work(&scene).unwrap().code, "too_much_work");
     }

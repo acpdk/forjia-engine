@@ -41,11 +41,12 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `motion SCENE --inputs FILE --tick N [--pictures N] [--aside M/S] [--ahead M/S] [--turn DEG/S] [--resolution SHARE] [--spread N] [--width W] [--height H] [--out FILE.png]` | [What flickers, jumps or leaves a trail](docs/motion.md) while the camera and the things move, on which entity, where and how much |
 | `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `network SCENE --inputs FILE [--players N] [--entity ID...] [--delay MS] [--jitter MS] [--loss PERCENT] [--seed N]` | How a game for several players is [seen by each one](docs/network.md) over an invented bad network, and what it costs |
-| `serve SCENE [--address IP:PORT] [--players N] [--ticks N]` | With the feature `online` of `forja-cli`: plays the game that counts for [players on other computers](docs/network.md#connections). A first line says its address and fingerprint, and the last how the game ended |
+| `serve SCENE [--address IP:PORT] [--players N] [--ticks N] [--world FILE --server N]` | With the feature `online` of `forja-cli`: plays the game that counts for [players on other computers](docs/network.md#connections). A first line says its address and fingerprint, and the last how the game ended. With `--world` it is one of several that share a world |
+| `world --server ADDRESS=X,Y,Z … --out FILE` | With the same feature: writes the file for `serve --world`, with where each server is and the place that its zone is around |
 | `join ADDRESS SCENE --fingerprint HEX --inputs FILE [--player N]` | With the same feature: plays the log at its real pace as one more player of a game that `serve` serves, and tells how it was |
 | `prepare-light SCENE --inputs FILE...` | [The light that bounces](#light-and-shadows), computed before the game from what some plays saw |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key. With `online`, `--join ADDRESS --fingerprint HEX` plays in the game of a [server](docs/network.md#connections) |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--save-inputs FILE.json] [--orders] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. [Another program](#what-a-person-played) can keep what they did and direct the play. Escape closes it unless the bindings use that key. With `online`, `--join ADDRESS --fingerprint HEX` plays in the game of a [server](docs/network.md#connections) |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -139,6 +140,35 @@ Neither has the time that the device needs to tell the computer, nor the one tha
 - `milliseconds_without`: the whole picture without one thing, by the clock of the computer. It tells what is
   inside of `things`, such as hair, and what an option adds to parts that have another name.
 
+## What a person played
+
+`play SCENE --bindings FILE --save-inputs FILE.json` writes what the person did as an input log when the game
+closes, and says it in `data.inputs` and how many ticks it holds in `data.saved_ticks`, also when the game closes
+because a level cannot be drawn. Played with `run`, from the same `--from` if there was one, it gives the same
+`hash`: a fault that a person found can be repeated, looked at with `capture` and made a test. An input log has
+limits, so of a very long play only the first part is saved, with a warning that says how much
+([debt](docs/debt.md)).
+
+With `--orders`, the program that started `play` directs it, as an editor does. It writes one JSON object per line
+in the standard input, and reads one per line of the standard output:
+
+```text
+game     {"tick": 0, "status": "playing", "level": null, "paused": false}
+program  {"order": "pause"}
+game     {"tick": 812, "status": "playing", "level": null, "paused": true}
+program  {"order": "step", "ticks": 1}
+game     {"tick": 813, "status": "playing", "level": null, "paused": true}
+program  {"order": "resume"}
+program  {"order": "close"}
+```
+
+- The first line comes when the game begins. Then there is one after each order, which for `step` is after the
+  last of its `ticks`, or `{"error": "..."}` if the order is not understood. The last line is the answer of `play`.
+- `step` pauses a game that was not. Its ticks use what the player holds then, and no sound is heard.
+- What the player does while it is paused does not count. The game stays in its window.
+- The end of the standard input closes the game as `close` does, so it never outlives the program that directs it.
+- Neither option goes with `--join`, nor is in a game [for players](#what-players-can-see) or in a browser.
+
 ## The bot
 
 `bot` lets a program play as a person would: it holds controls, reads what the game says and never
@@ -221,7 +251,9 @@ What a player does is an input log. Ticks count from 0, and `to` is the first on
   {"from": 240, "to": 480, "actions": ["up"], "axes": {"x": 0.5}}]}
 ```
 
-- Limits: 1,000,000 ticks, fewer with many entities, and 1,000 spans.
+- Limits: 1,000,000 ticks, fewer with many entities, and 100,000 spans, fewer if many are held at once.
+- In a game with several, `players` says how many places are taken, from the first one; without it, all. A log of
+  who played alone has 1, so the rules see nobody in the other places.
 
 ## Models and textures
 
@@ -390,14 +422,22 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   the level a few times going everywhere that can be reached, and give the logs to `prepare-light`. It
   takes from one to ten minutes and writes that file, of 10 to 50 MB, beside the scene. The sun, the
   sky and the lamps may change their colour in the game, and the sun may move between the directions that
-  it had in the plays. What moved in the plays, cloth and what broke are not in it: each receives this
-  light, but does not stop it or send its own. A lamp that moves lights only what it reaches. Run it again when something still
-  changes; `check` says when it is old.
+  it had in the plays. What moved in the plays is not in it, but the 128 things nearest to the camera that
+  were not there, or are elsewhere now, take away from what is near them the light that they stop, and send
+  it their own. They count as a box or, models too, as a ball as long and wide as they are. Cloth, sprites
+  and what broke only receive this light. Where something was before it left, its shade stays. A lamp that
+  moves lights only what it reaches. Run it again when something still changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
   they are, the more it blurs, and a matt one shows nothing. What the picture does not show is a little
   simpler in them, so nothing needs to be prepared and no `room` is needed for it. Sprites, puppets and maps
   are reflected only where the picture shows them, and fire, smoke, particles and water are not. It costs the most when a large part of the picture shines.
+- `look` with `"rain": {"wet": 1, "falling": 0.6}` wets every model under the open sky, with nothing to
+  prepare: stone, wood and cloth darken, a film of water shines, puddles stay where flat ground is lower, as at the foot
+  of a kerb, and the drops leave rings in it. Under a roof it is dry, up to about 50 metres from the camera; a wall gets half. `wet`
+  stays when the rain stops: take it down little by little with `world.look`. Use it with `mirrors`, and give
+  lamps their real size. It turns on `contact_shade`. The drops in the air are an `emitter` of the
+  game, and the sky and the sun are those that the game writes. Plain shapes without a material stay dry.
 - `look` with `"focus": {"on": ["hero"]}` says what the player looks at, such as the two that talk. The sun
   and the lamps give it the shadows of real light: fine where two things touch, and softer the further
   they fall, as the real sun and a lamp of its size leave them. It is for talks and close views: what is
@@ -802,6 +842,8 @@ needs `"physics": {"space": "2d"}`.
 - The solid tiles of maps and every entity with `physics` that is not a sensor stop it, also after the
   rules change a tile. It pushes the entities with `"motion": "dynamic"`: those with less `density`
   float and the others sink.
+- It goes into what `World::dig` takes out, to the sixteenth of a tile, and a wall as thick as two cells
+  holds it. The pieces of `World::drop_loose` push it and float or sink by their `density`.
 - `World::pour(id, substance, at, radius, speed)` pours into the free room of a ball; called in every
   tick it is a spring. `World::scoop` takes out what is in a ball, and `World::substances_at` tells how
   much of each there is, to know whether somebody swims or how full a tank is. All give square metres.

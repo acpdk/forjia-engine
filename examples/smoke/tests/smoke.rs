@@ -11,7 +11,7 @@ fn after(seconds: u32, look: impl Fn(&World<()>)) {
     let scene = parse_scene(SCENE).unwrap();
     assert_eq!(Example.check_scene(&scene), []);
     let ticks = u64::from(seconds.saturating_mul(Example::TICKS_PER_SECOND));
-    let inputs = InputLog { format: 1, ticks, spans: Vec::new() };
+    let inputs = InputLog { format: 1, ticks, players: None, spans: Vec::new() };
     let mut replay = Replay::new(&Example, &scene, &inputs);
     replay.run_until(ticks);
     look(replay.world());
