@@ -7,7 +7,7 @@ use forja_schema::Controls;
 use forja_work::in_parallel;
 
 use crate::apart::heard::{Heard, Heeded};
-use crate::apart::messages::{FromClient, FromServer, Got, News};
+use crate::apart::messages::{FromClient, FromServer, Got, News, Number, Share};
 use crate::apart::records::{Cells, Records, only_changes, pack};
 use crate::apart::viewer::{Now, Room, Viewer};
 use crate::apart::zones::{HOLDS, View, Zones};
@@ -56,7 +56,9 @@ pub struct ApartServer<'a, G: Game> {
     told_at: Option<u64>,
     /// The tick after which the game was looked at last.
     looked_at: Option<u64>,
-    zones: Zones,
+    pub(super) zones: Zones,
+    /// What was promised to some server.
+    promised: BTreeSet<Number>,
     others: Vec<Other>,
     heard: Heard,
     /// What other servers gave to this one in this tick.
@@ -97,6 +99,8 @@ struct Other {
     does: Tick,
     /// The players in its zone.
     living: BTreeSet<u16>,
+    /// How many it says that they are.
+    players: u16,
 }
 
 impl<'a, G: Game> ApartServer<'a, G> {
@@ -127,6 +131,7 @@ impl<'a, G: Game> ApartServer<'a, G> {
             unread: Vec::new(),
             does: (0..G::PLAYERS).map(|_| None).collect(),
             living: BTreeSet::new(),
+            players: 0,
         };
         let mut server = Self {
             controls: controls_of::<G>(),
@@ -144,7 +149,8 @@ impl<'a, G: Game> ApartServer<'a, G> {
             others: sites.iter().map(|_| other()).collect(),
             heard: Heard::new(sites.len(), scene.clone()),
             scene,
-            zones: Zones { sites, own },
+            zones: Zones::new(sites, own),
+            promised: BTreeSet::new(),
             taken: BTreeSet::new(),
             is_placing: false,
             game,
@@ -276,15 +282,20 @@ impl<'a, G: Game> ApartServer<'a, G> {
     /// # Errors
     /// When it is not a packet of this game. It then changes nothing.
     pub fn receive_from(&mut self, from: usize, packet: &[u8]) -> Result<(), BadPacket> {
-        let (got, told): (Got, FromServer) = read(packet)?;
+        let (got, share, told): (Got, Share, FromServer) = read(packet)?;
         let other = self.others.get_mut(from).filter(|_| from != self.zones.own);
         let other = other.ok_or(BadPacket)?;
-        if got.last > other.viewer.number || !told.is_possible(G::PLAYERS, &self.controls) {
+        if got.last > other.viewer.number
+            || !share.grown.is_finite()
+            || !told.is_possible(G::PLAYERS, &self.controls)
+        {
             return Err(BadPacket);
         }
         other.viewer.note(got);
         if other.got.take(told.head.number) {
             other.unread.push(told);
+            other.players = share.players;
+            self.zones.grow(from, share.grown);
         }
         Ok(())
     }
@@ -295,6 +306,7 @@ impl<'a, G: Game> ApartServer<'a, G> {
         let is_one_of_several = self.others.len() > 1;
         if is_one_of_several {
             self.hear();
+            self.balance();
             self.look_for_players();
         }
         let others = &self.others;
@@ -340,6 +352,14 @@ impl<'a, G: Game> ApartServer<'a, G> {
         self.next.due = self.next.due.saturating_add(length);
     }
 
+    /// Moves the borders of its zone so that no server has many more players than the others.
+    fn balance(&mut self) {
+        let mut players: Vec<f32> = self.others.iter().map(|it| f32::from(it.players)).collect();
+        let own = players.get_mut(self.zones.own);
+        own.into_iter().for_each(|it| *it = self.living.len() as f32);
+        self.zones.balance(&players, G::TICK_SECONDS);
+    }
+
     /// Takes what the other servers said of what is theirs.
     fn hear(&mut self) {
         let tick = self.next.tick;
@@ -364,8 +384,14 @@ impl<'a, G: Game> ApartServer<'a, G> {
                         // Two of them had it, for instance because their rules made it at once at the border.
                         Heeded::Has(id) => {
                             let own = self.records.get(&id).filter(|_| self.records.has(&id));
-                            let Some(number) = own.map(|own| own.number) else { continue };
-                            if from < self.zones.own || other.viewer.may_take(number) {
+                            let Some((number, is_scenery)) =
+                                own.map(|own| (own.number, own.is_scenery))
+                            else {
+                                continue;
+                            };
+                            // What is as in the scene gives way to what changed.
+                            if is_scenery || from < self.zones.own || other.viewer.may_take(number)
+                            {
                                 self.records.let_go(id);
                             }
                         }
@@ -379,17 +405,22 @@ impl<'a, G: Game> ApartServer<'a, G> {
         }
         let (records, heard, taken) = (&self.records, &mut self.heard, &self.taken);
         let (zones, rate) = (&self.zones, G::TICKS_PER_SECOND);
+        let mut gone = Vec::new();
         self.game.correct(tick, |world| {
             for (id, body) in given.into_iter().filter(|(id, _)| !records.has(id)) {
                 match body {
                     Some(body) => drop(world.bodies.insert(id, *body)),
-                    None => drop(world.bodies.remove(&id)),
+                    None => {
+                        world.bodies.remove(&id);
+                        gone.push(id);
+                    }
                 }
             }
             let mine = |id: &str| records.has(id) || taken.contains(id);
             let far = |body: &Body| zones.far(zones.own, body.position);
             heard.put(world, (tick, rate), mine, far);
         });
+        gone.iter().for_each(|id| self.records.take_gone(id));
     }
 
     /// Whether the clients are told something now: also again, when there are no more ticks.
@@ -433,7 +464,7 @@ impl<'a, G: Game> ApartServer<'a, G> {
         }
         let (zones, heard, scene, taken) = (&self.zones, &self.heard, &self.scene, &self.taken);
         let is_placing = self.is_placing;
-        self.records.look(&self.game.world().bodies, |id, body| {
+        let is_ours = |id: &str, body: &Body| {
             if taken.contains(id) {
                 return true;
             }
@@ -444,7 +475,8 @@ impl<'a, G: Game> ApartServer<'a, G> {
                 // Near the border it is better that two have it for a moment than that nobody has.
                 None => is_placing || zones.holds(body.position),
             }
-        });
+        };
+        self.records.look(&self.game.world().bodies, is_ours, |place| zones.holds(place));
         self.taken.clear();
         self.look_for_players();
         let is_told = |seat: &Seat| {
@@ -480,6 +512,7 @@ impl<'a, G: Game> ApartServer<'a, G> {
             done: self.past.back(),
             surroundings: (*version, surroundings),
             zones: &self.zones,
+            promised: &self.promised,
             living: &self.living,
             here: &self.here,
         }
@@ -488,8 +521,13 @@ impl<'a, G: Game> ApartServer<'a, G> {
     /// What to send now to each of the other servers of this world: once after each tick.
     pub fn packets_for_servers(&mut self) -> Vec<(usize, Vec<Vec<u8>>)> {
         self.look();
+        self.promised.clear();
+        let promised = self.others.iter().flat_map(|other| &other.viewer.promised);
+        self.promised.extend(promised);
         let mut others = std::mem::take(&mut self.others);
         let now = self.now();
+        let players = u16::try_from(self.living.len()).unwrap_or(u16::MAX);
+        let share = write(&Share { grown: self.zones.grown(self.zones.own), players });
         let to = others.iter_mut().enumerate().filter(|(to, _)| *to != self.zones.own);
         let to: Vec<Mutex<(usize, &mut Other)>> = to.map(Mutex::new).collect();
         let told = in_parallel(&to, |to| {
@@ -497,7 +535,7 @@ impl<'a, G: Game> ApartServer<'a, G> {
             let (zone, other) = &mut *to;
             let got = write(&other.got);
             let told = now.tell(&mut other.viewer, View::Zone(*zone), None, None, FOR_SERVER);
-            (*zone, told.into_iter().map(|packet| [&*got, &*packet].concat()).collect())
+            (*zone, told.into_iter().map(|packet| [&*got, &*share, &*packet].concat()).collect())
         });
         drop(to);
         self.others = others;

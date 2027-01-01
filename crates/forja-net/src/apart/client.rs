@@ -95,7 +95,7 @@ impl<'a, G: Game> ApartClient<'a, G> {
             start: surroundings.clone(),
             surroundings,
             surrounded_by: None,
-            zones: Zones { sites, own: first },
+            zones: Zones::new(sites, first),
             lines: [(first, Line::default())].into(),
             looked_at: None,
             unread: Vec::new(),
@@ -288,11 +288,12 @@ impl<'a, G: Game> ApartClient<'a, G> {
             }
             News::Does(player, Some(held)) => drop(line.does.insert(player, held)),
             News::Does(player, None) => drop(line.does.remove(&player)),
-            News::At(server) if usize::from(server) < self.zones.sites.len() => {
+            News::At(server) if usize::from(server) < self.zones.count() => {
                 let server = usize::from(server);
                 self.lines.entry(server).or_default();
                 self.zones.own = server;
             }
+            News::Grown(zone, grown) => self.zones.grow(zone.into(), grown),
             news => drop(self.heard.take(from, news, origin, seconds)),
         }
     }
@@ -338,7 +339,7 @@ impl<'a, G: Game> ApartClient<'a, G> {
         let Some(place) = place else { return };
         self.zones.own = self.zones.home(place);
         let sight = G::SIGHT.unwrap_or(f32::INFINITY);
-        for zone in 0..self.zones.sites.len() {
+        for zone in 0..self.zones.count() {
             let far = self.zones.far(zone, place);
             // Before anything there is in sight, so that it is known in time.
             if far <= sight * LEAVES_AT {

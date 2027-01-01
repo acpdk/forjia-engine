@@ -135,7 +135,7 @@ impl Heard {
                 }
                 Heeded::Nothing
             }
-            News::Does(..) | News::Lives(..) | News::At(_) => Heeded::Nothing,
+            News::Does(..) | News::Lives(..) | News::At(_) | News::Grown(..) => Heeded::Nothing,
         }
     }
 
