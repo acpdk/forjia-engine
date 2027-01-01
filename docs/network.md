@@ -38,6 +38,9 @@ browsers, over one UDP port.
 - Everything is encrypted. Who joins knows that the server is the right one by its fingerprint, 64 digits that go with
   the address, or because the system trusts it, as with a page.
 - A door takes as many as it is told, 16 from one address, and drops what somebody sends faster than a game reads.
+- A `Host` gives each one who comes a place, and the game begins when all that it waits for are in. Who plays another
+  version of the game is told so. Who loses the connection has 30 seconds to come back to the same place, which only the
+  secret number of their computer opens.
 - In one computer, a packet goes and comes back in about 0.1 ms, so what is felt is the network and not the engine.
 
 ## What it does not do well

@@ -322,6 +322,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   light one metre away, and at `reach` metres nothing is left. Up to 128 light one picture, the
   nearest to the camera. Rules change `body.lamp`, to make a fire shake. Without `model`, `sprite` or
   `map`, the entity itself is not drawn.
+- The box of the entity is the size of its lamp: what shines shows a highlight as wide as it, and no place
+  gets more light than there is on the lamp itself. So write the real size: 0.06 for a bulb, that of the sign
+  for a sign. One that is almost a point leaves a bright dot on wet or polished things, which comes and goes
+  while the camera moves.
 - `"shadows": true` in a `lamp` makes things stop its light, except what is inside the box of its
   entity, such as the glass of a lantern. Half of the light behind a see-through surface goes
   through it, so the glass around a lamp shines with its own colour. Each lamp with shadows draws

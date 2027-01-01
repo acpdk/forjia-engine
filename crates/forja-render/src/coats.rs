@@ -193,8 +193,8 @@ const NO_ITEM: Item = Item {
 };
 
 impl MaterialArt {
-    /// What the graphics card runs for shapes.
-    fn shader(&self) -> String {
+    /// What the graphics card runs for shapes, with the file of the game at the end.
+    pub fn shader(&self) -> String {
         let through = if self.sees_behind { THROUGH } else { "" };
         let grid = if self.reads_grid { include_str!("grid.wgsl") } else { "" };
         let filled = if self.fills { fills::SHADER } else { "" };
@@ -226,8 +226,8 @@ impl MaterialArt {
         !self.sees_behind && !self.reads_grid && !self.fills
     }
 
-    /// Whether its shadow may change without the thing.
-    pub(crate) fn has_holes(&self) -> bool {
+    /// Whether its surface may have holes, so that its shadow may change without the thing.
+    pub fn has_holes(&self) -> bool {
         ["opacity", "cutoff"].iter().any(|it| self.source.contains(it))
     }
 
