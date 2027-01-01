@@ -19,6 +19,10 @@ impl Painter {
         frame: &Frame,
     ) -> Option<&Around> {
         let look = frame.look.as_ref().filter(|look| look.bounced_light)?;
+        // The light of a flat level bounces across x and y instead.
+        if Stage::bounces_flat(frame) {
+            return None;
+        }
         let light = self.prepared.get(look.prepared_light.as_ref()?)?;
         let adder = self.adder.get_or_init(|| Adder::new(&self.device));
         Some(light.light(&self.device, encoder, adder, frame))

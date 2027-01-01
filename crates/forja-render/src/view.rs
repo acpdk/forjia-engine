@@ -33,6 +33,10 @@ pub(crate) enum Stage {
     Around,
     /// The picture with the shadows that few scenes ask for: lamps with `flat_shadows`, or a `focus`.
     Flat,
+    /// What stops the light of a flat level, for the light that bounces off it.
+    Blockers,
+    /// What receives the light of a flat level and does not stop it.
+    Backs,
     Room,
     Depth,
     Shadows,
@@ -272,7 +276,7 @@ impl Stage {
     /// function with that name.
     pub(crate) fn entry_point(self) -> &'static str {
         match self {
-            Self::Picture | Self::Around | Self::Flat => "fragment",
+            Self::Picture | Self::Around | Self::Flat | Self::Blockers | Self::Backs => "fragment",
             Self::Room => "fragment_in_room",
             Self::Depth | Self::Shadows => "shadow",
             Self::Moved => "moved",
@@ -296,6 +300,18 @@ impl Stage {
                 ("KNOWS_FLAT", 1.0),
                 ("KNOWS_SOFT", 1.0),
             ],
+            Self::Blockers => &[
+                ("KNOWS_AROUND", 0.0),
+                ("KNOWS_PREPARED", 0.0),
+                ("KNOWS_FLAT", 1.0),
+                ("ONLY", 1.0),
+            ],
+            Self::Backs => &[
+                ("KNOWS_AROUND", 0.0),
+                ("KNOWS_PREPARED", 0.0),
+                ("KNOWS_FLAT", 1.0),
+                ("ONLY", 2.0),
+            ],
             // What a mirror shows has it too.
             Self::Room => &[("KNOWS_AROUND", 0.0)],
             Self::Depth | Self::Shadows | Self::Moved => {
@@ -306,12 +322,20 @@ impl Stage {
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
     }
 
+    /// Whether the light of `frame` bounces across x and y, as in a flat level.
+    pub(crate) fn bounces_flat(frame: &Frame) -> bool {
+        frame.look.as_ref().is_some_and(|look| look.bounced_light)
+            && (frame.sprites.iter().any(|it| it.blocks_light)
+                || frame.maps.iter().any(|it| it.blocks_light))
+    }
+
     /// The one that draws `frame`.
     pub(crate) fn of_picture(frame: &Frame) -> Self {
         let has_around = frame.look.as_ref().is_some_and(|look| look.bounced_light);
         let has_focus = frame.look.as_ref().is_some_and(|look| look.focus.is_some())
             || !frame.focused.is_empty();
         match has_focus || frame.lamps.iter().any(|it| it.lamp.flat_shadows) {
+            _ if Self::bounces_flat(frame) => Self::Flat,
             _ if has_around => Self::Around,
             true => Self::Flat,
             false => Self::Picture,
@@ -325,7 +349,9 @@ impl Stage {
         let write_mask = wgpu::ColorWrites::ALL;
         let target = |format| Some(wgpu::ColorTargetState { format, blend, write_mask });
         match self {
-            Self::Picture | Self::Around | Self::Flat => vec![target(LIGHT)],
+            Self::Picture | Self::Around | Self::Flat | Self::Blockers | Self::Backs => {
+                vec![target(LIGHT)]
+            }
             Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
             Self::Moved => vec![Some(MOVES.into())],
@@ -634,6 +660,28 @@ impl Views {
         worlds.map(|world| {
             self.bind(device, &numbers, &Textures { world, ..self.nothing() }, &lights)
         })
+    }
+
+    /// What `camera` sees of a flat level, with the light that bounced before.
+    pub(crate) fn bind_flat(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        (camera, size): (&Camera, (u32, u32)),
+        (flat, world): (&FlatMaps, &Around),
+    ) -> wgpu::BindGroup {
+        let matrix = view_projection(camera, size.0 as f32 / size.1 as f32);
+        let mut seen = Frame::new(camera.clone(), frame.background);
+        seen.sun = frame.sun.clone();
+        seen.sky.clone_from(&frame.sky);
+        seen.lamps.clone_from(&frame.lamps);
+        seen.lamps.iter_mut().for_each(|it| it.lamp.shadows = false);
+        let numbers = view_bytes(matrix, camera, ([false; 3], 0.0, 1.0), STILL, (&seen, &[]));
+        let lamps = tiles_of(&seen, (None, flat), Some(matrix), camera.position.into(), size);
+        let lights = Lights::new(device, queue, &lamps, &[]);
+        let flat = flat.view.as_ref().unwrap_or(&self.no_flat);
+        self.bind(device, &numbers, &Textures { flat, world, ..self.nothing() }, &lights)
     }
 
     /// The view of each map of lamps that are drawn before the rest.

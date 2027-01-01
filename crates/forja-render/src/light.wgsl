@@ -509,6 +509,7 @@ fn bounced(place: vec3f, normal: vec3f) -> vec4f {
 // Light from all sides on a surface at `place` that looks at `normal`: that of its room, that of the
 // things around the camera, and that of the sky.
 fn light_around(place: vec3f, normal: vec3f) -> vec3f {
+    if KNOWS_FLAT && levels[0].w < 0 { return flat_around(place, normal); }
     let near = bounced(place, normal);
     if near.a >= 1 { return near.rgb; }
     let around = arriving(place, normal);

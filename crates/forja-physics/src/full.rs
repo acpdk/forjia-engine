@@ -95,6 +95,14 @@ fn weighed(hull: ColliderBuilder, cell: &Cell, middle: Vec3, density: f32) -> Co
     hull.mass_properties(MassProperties::new(Vector::ZERO, mass, vector(turns)))
 }
 
+/// A convex piece of ground, as deep as its map.
+fn slab(corners: &[glam::Vec2], depth: f32) -> rapier::SharedShape {
+    let ends = [-depth / 2.0, depth / 2.0];
+    let points: Vec<_> =
+        ends.iter().flat_map(|z| corners.iter().map(|it| vector(it.extend(*z)))).collect();
+    rapier::SharedShape::convex_hull(&points).unwrap_or_else(|| rapier::SharedShape::ball(1e-3))
+}
+
 #[cfg(test)]
 mod tests {
     use forja_pieces::Cut;

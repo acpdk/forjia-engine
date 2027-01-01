@@ -770,6 +770,33 @@ the one it has where it is deep.
   water does.
   Reflections look clean when the level has a `look`; without it they have some grain.
 
+## Liquids and sand in 2D
+
+`substances` describes what flows or piles up, and `pool` is the box of an entity in which they move. It
+needs `"physics": {"space": "2d"}`.
+
+```json
+"substances": {
+  "water": {"density": 1000, "color": [0.02, 0.16, 0.22], "clarity": 2.2, "shine": 0.9, "foam": 0.8},
+  "sand": {"density": 1600, "friction": 0.65, "color": [0.62, 0.42, 0.19], "grain": 0.7},
+  "lava": {"density": 2600, "viscosity": 900, "cohesion": 15, "color": [1, 0.17, 0.015], "light": 2.2,
+           "turns_into": {"water": "rock"}},
+  "rock": {"density": 2500, "friction": 1.2, "cohesion": 9000, "color": [0.03, 0.03, 0.03], "grain": 0.9}
+}
+```
+
+```json
+{"id": "pool", "position": [8, 4.5, 0], "size": [16, 9, 1], "color": [1, 1, 1],
+ "pool": {"cell": 0.1, "fill": [{"substance": "water", "position": [3, 2], "size": [4, 2]}]}}
+```
+
+- There is no kind of substance in the engine: the numbers make each one. `friction` is how steep it
+  piles up, `cohesion` how much it holds without a slope, and `viscosity` how thick it is.
+- `clarity` is how many metres of it things are seen through, `grain` how much its grains differ,
+  `shine` how much its edge shines, `foam` how white it gets where it is fast, and `light` how much it
+  gives. What gives light gets a dark crust in patches.
+- Nothing moves or draws them yet: `check` only says what is wrong in them.
+
 ## Cloth and hair
 
 Flags, curtains, capes and fur are described with a few numbers, and need no model or texture:
@@ -911,6 +938,36 @@ if let Some((column, row)) = world.tile_at("level", front) {
 - A drawing cut at the edge of its cell goes on in the next tile, so it has no outline there.
 - It cannot be together with `relief`. It is made when the level loads: about 40 ms for a drawing of 680 x 472
   pixels in one core of a server, and each drawing takes one core.
+### Ground that breaks at any point
+
+```rust
+use forja_schema::Dig;
+
+// The hero gets what the explosion took: the square metres of each tile of the `legend`.
+let taken = world.dig("level", &Dig::Ball { middle: [3.0, -1.5], radius: 1.2 });
+let stone = taken.get(&'#').copied().unwrap_or_default();
+// A bridge, only where there was nothing.
+world.fill("level", &Dig::Line { from: [4.0, 0.0], to: [9.0, 0.5], radius: 0.2 }, '#');
+```
+
+- `world.drop_loose("level", &hole)`, right after `dig` with the same hole, makes an entity of each piece that it
+  left in the air, and returns their names. A piece falls, turns, collides and stops the light as it was, has the
+  tag `loose`, and may be dug and dropped again. Other ground holds a piece, and so do the left, the right and
+  the bottom of the map. One of more than 256 tiles stays, and what is as small as dust disappears.
+- `Dig::Ball` is an explosion, `Dig::Line` a tunnel or the cut of a beam, and `Dig::Shape` the inside of any
+  closed line. All are in metres of a level seen from the front, also when the map moves or turns.
+- Each tile that is only partly there keeps how deep 16 x 16 points of it are. `World::is_solid_at` says whether
+  a point is ground, and `World::tile` still says which one. `fill` never changes the character of a tile
+  that has some ground.
+- A thin platform goes whole, when the hole reaches the middle of its top.
+- Saved games keep it. `run` shows how much of each tile is left in `dug` of `changed_tiles`, as
+  `[row, column, share]`.
+- What collides, what is seen and the light that it stops follow the edge of the hole in the same tick. In pixel
+  art each pixel is there or not; a drawing with `"smooth": true` has a smooth edge. The light finds a round edge.
+- `"rim": {"color": [0.4, 0.3, 0.25], "width": 0.12}` in the map multiplies the colours along the edge of what
+  was dug, such as burnt earth. The width is a share of a tile, up to 0.25.
+- Up to 12,769 tiles of an entity may be partly there; the ones after them are drawn whole
+  ([debt E370](docs/debt/E370.md)).
 
 ## Drawings in high resolution
 
@@ -999,9 +1056,25 @@ resolution.
 - `check` warns when nothing blocks the light, no lamp asks for it or no sheet receives it.
 - Rules change `body.blocks_light`, for a door that opens, and `body.lamp`.
 - `shadows` is another thing: it is for 3D levels, and costs more. Shapes and models receive these shadows but cast
-  none. Water, smoke, fog and reflections do not receive them, and a `look` with `bounced_light` has none.
+  none. Water, smoke, fog and reflections do not receive them.
 - A game without `flat_shadows` spends nothing on them. The first picture with one prepares them, so put it in the scene
   from the start and not in a rule later.
+
+### Light that bounces in a flat level
+
+`"look": {"bounced_light": true}` in a level with something that has `blocks_light` makes the light bounce
+across x and y: a torch gives the colour of a red wall to what is near it, and goes around corners and through
+cracks. It works in pixel art and in high resolution, and needs no other option.
+
+- The light from all sides, that of the `sun`'s `ambient` or of the `sky`, only enters through openings. A
+  closed cave without lamps is black, so give it a lamp or something that shines.
+- An entity with `blocks_light` whose sheet has no `lit`, `relief` or `volume` gives light of its own colours: lava, a
+  crystal, a lit window. It needs no `lamp`, and casts no sharp shadows.
+- Light goes a little into the ground and the walls, so that their edges are seen.
+- Only sprites and maps with `blocks_light` stop it or send it back with their colour. A lit background gives some
+  of its light to what is near. Puppets, shapes and models receive it but do not change it.
+- What is smaller than about a hundredth of the height of the picture is not seen by it.
+- It is computed whole for every picture, so it costs the same whether something changes or not.
 
 ## Drawn characters with bones
 
