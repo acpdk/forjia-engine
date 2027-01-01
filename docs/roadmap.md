@@ -50,7 +50,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: corrections that are not seen as jumps.
 - Done: entering a game that has begun, and coming back after long away.
 - Done: hundreds of players in one server, where each only has what is near.
-- Several servers for one world, each with its zone, which hand over who goes from one to another.
+- Done: rehearsals of several servers for one world, each with its zone, which hand over who goes from one to another.
+- Those servers as programs, each in its computer, and the connections between them.
 - Zones that change with how many players each one has.
 
 ## 0.3: an engine of ForjIA
