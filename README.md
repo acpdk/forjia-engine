@@ -100,8 +100,8 @@ and the `longest`. A game that feels smooth has them all near the middle one:
   ticks per second all but a few are 2; other numbers make what moves shake.
 - `pictures.resolution`: the share of the width and height that was drawn before enlarging it: the `least`
   of the play, the `last` and how many `changes` there were. `play` lowers it, down to 0.5 at the lowest
-  rate of the quality mode, when pictures take too long, and raises it when there is time. Null in pixel art and with
-  `smooth_edges` off, which keep their pixels.
+  rate of the quality mode, when the last pictures say that the next one will be late, and raises it as soon as a third
+  of a second leaves time for more. Null in pixel art and with `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
 - `pictures.presses`: [how long a press takes](#how-long-a-press-takes) until it is seen.

@@ -25,7 +25,6 @@ struct Kept {
     normals: wgpu::TextureView,
     /// From the scene to it.
     matrix: Mat4,
-    size: (u32, u32),
 }
 
 /// The picture, its depth, its shiny surfaces and what they reflect.
@@ -51,7 +50,8 @@ impl Settle {
         (light, depth, surfaces, reflected): Fresh<'_>,
         target: &wgpu::TextureView,
     ) {
-        let last = self.last.take().filter(|last| last.size == size);
+        // It may have another size: play changes the resolution.
+        let last = self.last.take();
         let before = last.as_ref().map_or(matrix, |last| last.matrix);
         // In 64 bits, because far things are only told apart by the last digits.
         let back = |matrix: Mat4| matrix.as_dmat4().inverse().as_mat4();
@@ -118,7 +118,7 @@ impl Settle {
         pass.draw(0..3, 0..1);
         drop(pass);
         let (depth, normals) = (depth.clone(), surfaces.normals.clone());
-        self.last.replace(Some(Kept { light: kept, depth, normals, matrix, size }));
+        self.last.replace(Some(Kept { light: kept, depth, normals, matrix }));
     }
 }
 
