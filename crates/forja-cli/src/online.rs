@@ -6,7 +6,7 @@ use std::time::Duration;
 use clap::Args;
 use forja_connect::{Line, Problem, State, pause, secret};
 use forja_core::{Game, Simulation, Status};
-use forja_net::{Client, Guest};
+use forja_net::{AnyClient, Guest};
 use forja_schema::InputFrame;
 use serde_json::{Value, json};
 
@@ -119,7 +119,7 @@ impl<'a, G: Game> Away<'a, G> {
     }
 
     /// Nothing until the server gives a place.
-    pub(crate) fn client(&mut self) -> Option<&mut Client<'a, G>> {
+    pub(crate) fn client(&mut self) -> Option<&mut AnyClient<'a, G>> {
         self.guest.client()
     }
 
@@ -201,7 +201,8 @@ impl<'a, G: Game> Away<'a, G> {
         let data = json!({
             "player": client.player(),
             "ticks": client.sure_ticks(),
-            "hash": format!("{:016x}", client.sure().hash()?),
+            "hash": client.hash()?.map(|hash| format!("{hash:016x}")),
+            "things": client.sure().bodies.len(),
             "corrections": self.corrections,
             "replayed_ticks": self.replayed,
             "most_replayed_at_once": self.most_replayed,

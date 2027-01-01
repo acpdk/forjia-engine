@@ -13,6 +13,18 @@ pub(crate) struct Held {
 /// What every player does in one tick; nothing for who is not in the game.
 pub(crate) type Tick = Vec<Option<Held>>;
 
+/// The same holds, each once with for how many ticks.
+pub(crate) fn runs<'a>(holds: impl Iterator<Item = &'a Held>) -> Vec<(u16, Held)> {
+    let mut runs: Vec<(u16, Held)> = Vec::new();
+    for held in holds {
+        match runs.last_mut() {
+            Some((count, last)) if last == held => *count = count.saturating_add(1),
+            _ => runs.push((1, held.clone())),
+        }
+    }
+    runs
+}
+
 impl Held {
     /// What does not come back equal from [`Held::frame`] was never something that a player can do.
     pub(crate) fn of(frame: &InputFrame, controls: &Controls) -> Self {
@@ -40,6 +52,11 @@ impl Held {
             actions: actions.map(|(_, name)| (*name).to_string()).collect(),
             axes: axes.collect(),
         }
+    }
+
+    /// What nobody can do.
+    pub(crate) fn unknown() -> Self {
+        Self { actions: vec![0], axes: Vec::new() }
     }
 
     /// Whether a player of a game with these controls can do it.

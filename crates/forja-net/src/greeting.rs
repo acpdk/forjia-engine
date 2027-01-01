@@ -2,7 +2,7 @@ use crate::copy::{Got, Part};
 use serde::{Deserialize, Serialize};
 
 /// Changes when the packets do, so that two engines that do not understand each other say so.
-pub(crate) const FORMAT: u16 = 1;
+pub(crate) const FORMAT: u16 = 2;
 
 /// What tells a player from any other, chosen at random by their computer. Whoever has it takes their place.
 pub type Key = [u8; 16];
@@ -26,7 +26,7 @@ pub(crate) enum FromGuest {
 pub(crate) enum FromHost {
     /// With `copies`, the game comes as it is now, in parts.
     Welcome {
-        player: u8,
+        player: u16,
         copies: bool,
     },
     Part(Part),
