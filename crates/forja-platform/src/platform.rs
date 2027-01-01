@@ -39,13 +39,18 @@ pub struct Platform {
     /// Whether the player seems to use a touch screen.
     has_touch: bool,
     window: Option<&'static Window>,
+    /// The share of the window that the picture covers.
+    picture: [f32; 2],
     close_on_escape: bool,
+    captures_mouse: bool,
     is_closing: bool,
     has_focus: bool,
     /// When SDL knew of the oldest press that nobody asked for yet, by its own clock.
     pressed_at: Option<u64>,
 }
 
+/// SDL counts the buttons of the mouse from 1.
+const LEFT_BUTTON: u8 = 1;
 /// Frames that the speakers ask for each time unless somebody chooses: 2.7 ms.
 const BUFFER_FRAMES: u32 = 128;
 /// SDL's name for the screen system of each platform.
@@ -85,7 +90,9 @@ impl Platform {
             touch: TouchPad::default(),
             has_touch: cfg!(any(target_os = "android", target_os = "ios")),
             window: None,
+            picture: [1.0; 2],
             close_on_escape: false,
+            captures_mouse: false,
             is_closing: false,
             pressed_at: None,
         };
@@ -119,6 +126,7 @@ impl Platform {
         }
         let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
         self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
+        self.captures_mouse = options.capture_mouse;
         self.close_on_escape = options.close_on_escape;
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
@@ -154,6 +162,12 @@ impl Platform {
         self.touch = touch;
     }
 
+    /// Says which share of the width and height of the window the picture covers, in its middle, so that
+    /// the pointer has a place in it. All of it until then.
+    pub fn place_picture(&mut self, share: [f32; 2]) {
+        self.picture = share;
+    }
+
     /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time, or 128,
     /// if the system allows it.
     ///
@@ -183,7 +197,7 @@ impl Platform {
     pub fn touch_marks(&self) -> Vec<TouchMark> {
         match self.window {
             Some(window) if self.has_touch => {
-                self.touch.marks(touch_screen(window), window.pixel_density(), &self.controls)
+                self.touch.marks(self.screen(window), window.pixel_density(), &self.controls)
             }
             _ => Vec::new(),
         }
@@ -292,7 +306,7 @@ impl Platform {
     }
 
     fn handle_finger(&mut self, event: &Event) {
-        let screen = self.window.map_or(Screen::WHOLE, touch_screen);
+        let screen = self.window.map_or(Screen::WHOLE, |window| self.screen(window));
         match *event {
             Event::FingerDown { touch_id, finger_id, x, y, .. } => {
                 self.has_touch = true;
@@ -312,7 +326,8 @@ impl Platform {
     fn handle_mouse_or_joystick(&mut self, event: &Event) {
         let [mouse_x, mouse_y, scroll] = Control::mouse_axes();
         match *event {
-            Event::MouseMotion { xrel, yrel, .. } => {
+            Event::MouseMotion { x, y, xrel, yrel, .. } => {
+                self.point_at([x, y]);
                 self.controls.push(mouse_x, xrel);
                 self.controls.push(mouse_y, yrel);
             }
@@ -322,7 +337,10 @@ impl Platform {
                 let notches = integer_y as f32;
                 self.controls.push(scroll, if is_flipped { -notches } else { notches });
             }
-            Event::MouseButtonDown { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, true),
+            Event::MouseButtonDown { mouse_btn, x, y, .. } => {
+                self.point_at([x, y]);
+                self.press_mouse(mouse_btn as u8, true);
+            }
             Event::MouseButtonUp { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, false),
             Event::JoyAxisMotion { which, axis_idx, value, .. } => {
                 if let Some(device) = self.numbered_device(which) {
@@ -370,6 +388,29 @@ impl Platform {
         if let Some(control) = Control::mouse_button(number) {
             self.controls.press(KEYBOARD_AND_MOUSE, control, is_down);
         }
+        if number == LEFT_BUTTON {
+            self.controls.press(KEYBOARD_AND_MOUSE, Control::pointer_down(), is_down);
+        }
+    }
+
+    /// The mouse is at a place of the window, unless the game captured it.
+    fn point_at(&mut self, [x, y]: [f32; 2]) {
+        let Some(window) = self.window.filter(|_| !self.captures_mouse) else { return };
+        let screen = self.screen(window);
+        let [width, height] = screen.size.map(|side| side.max(1.0));
+        self.controls.point_at(screen.in_picture([x / width, y / height]));
+    }
+
+    /// The whole window when the system does not say which part is free.
+    fn screen(&self, window: &Window) -> Screen {
+        let (width, height) = window.size();
+        let safe = window.safe_area().unwrap_or_else(|_| Rect::new(0, 0, width, height));
+        Screen {
+            size: [width as f32, height as f32],
+            safe_from: [safe.x() as f32, safe.y() as f32],
+            safe_size: [safe.width() as f32, safe.height() as f32],
+            picture: self.picture,
+        }
     }
 }
 
@@ -382,17 +423,6 @@ fn is_press(event: &Event) -> bool {
         | Event::MouseButtonDown { .. }
         | Event::FingerDown { .. } => true,
         _ => false,
-    }
-}
-
-/// The whole window when the system does not say which part is free.
-fn touch_screen(window: &'static Window) -> Screen {
-    let (width, height) = window.size();
-    let safe = window.safe_area().unwrap_or_else(|_| Rect::new(0, 0, width, height));
-    Screen {
-        size: [width as f32, height as f32],
-        safe_from: [safe.x() as f32, safe.y() as f32],
-        safe_size: [safe.width() as f32, safe.height() as f32],
     }
 }
 

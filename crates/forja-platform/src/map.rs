@@ -60,8 +60,12 @@ impl ControlMap {
         });
         let axes = axes.collect();
         limit(&mut found);
-        let touch = TouchPad::new(&bindings.touch);
-        if found.is_empty() { Ok(Self { actions, axes, touch }) } else { Err(found) }
+        if !found.is_empty() {
+            return Err(found);
+        }
+        let map = Self { actions, axes, touch: TouchPad::default() };
+        let uses_pointer = map.controls().any(Control::is_pointer);
+        Ok(Self { touch: TouchPad::new(&bindings.touch, uses_pointer), ..map })
     }
 
     /// The buttons and sticks for a touch screen.

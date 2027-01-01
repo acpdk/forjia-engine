@@ -16,6 +16,10 @@ pub struct TouchPad {
     areas: Vec<(TouchArea, Vec<Control>)>,
     /// The area each finger landed in, by its place in `areas`.
     fingers: BTreeMap<FingerId, usize>,
+    /// Whether the game reads the pointer, which a finger outside every area moves.
+    has_pointer: bool,
+    /// The finger that moves it now.
+    pointing: Option<FingerId>,
 }
 
 /// The window and its part free of notches and rounded corners, in the same unit.
@@ -24,19 +28,22 @@ pub(crate) struct Screen {
     pub(crate) size: [f32; 2],
     pub(crate) safe_from: [f32; 2],
     pub(crate) safe_size: [f32; 2],
+    /// The share of it that the picture covers, in its middle.
+    pub(crate) picture: [f32; 2],
 }
 
 impl TouchPad {
-    pub(crate) fn new(areas: &BTreeMap<String, TouchArea>) -> Self {
+    pub(crate) fn new(areas: &BTreeMap<String, TouchArea>, has_pointer: bool) -> Self {
         let areas = areas.iter().map(|(name, area)| {
             let controls = area.kind.controls(name).iter().map(|it| Control::touch(it)).collect();
             (area.clone(), controls)
         });
-        Self { areas: areas.collect(), fingers: BTreeMap::new() }
+        Self { areas: areas.collect(), has_pointer, ..Self::default() }
     }
 
+    /// Whether a finger does nothing here.
     pub(crate) fn is_empty(&self) -> bool {
-        self.areas.is_empty()
+        self.areas.is_empty() && !self.has_pointer
     }
 
     /// A finger lands at `at`, in shares of the window.
@@ -62,7 +69,14 @@ impl TouchPad {
                 *distance <= 1.0 && !(is_taken && area.kind == TouchKind::Stick)
             })
             .min_by(|a, b| a.3.total_cmp(&b.3));
-        let Some((index, area, controls, _)) = nearest else { return };
+        let Some((index, area, controls, _)) = nearest else {
+            if self.has_pointer && self.pointing.is_none() {
+                self.pointing = Some(finger);
+                state.point_at(screen.in_picture(at));
+                state.press(TOUCH, Control::pointer_down(), true);
+            }
+            return;
+        };
         self.fingers.insert(finger, index);
         match area.kind {
             TouchKind::Button => {
@@ -82,6 +96,9 @@ impl TouchPad {
         screen: Screen,
         state: &mut ControlState,
     ) {
+        if self.pointing == Some(finger) {
+            state.point_at(screen.in_picture(at));
+        }
         let Some((area, controls)) = self.fingers.get(&finger).and_then(|it| self.areas.get(*it))
         else {
             return;
@@ -98,6 +115,10 @@ impl TouchPad {
 
     /// A finger leaves the screen.
     pub(crate) fn lift(&mut self, finger: FingerId, state: &mut ControlState) {
+        if self.pointing == Some(finger) {
+            self.pointing = None;
+            state.press(TOUCH, Control::pointer_down(), false);
+        }
         let Some(index) = self.fingers.remove(&finger) else { return };
         if self.fingers.values().any(|it| *it == index) {
             return;
@@ -135,13 +156,14 @@ impl TouchPad {
     /// How every area looks on a picture without notches, when nobody touches it.
     pub fn marks_at_rest(&self, width: u32, height: u32) -> Vec<TouchMark> {
         let size = [width as f32, height as f32];
-        let screen = Screen { size, safe_from: [0.0; 2], safe_size: size };
+        let screen = Screen { size, safe_from: [0.0; 2], safe_size: size, picture: [1.0; 2] };
         self.marks(screen, 1.0, &ControlState::default())
     }
 
     /// Forgets every finger, so that nothing stays held.
     pub(crate) fn lift_all(&mut self, state: &mut ControlState) {
         self.fingers.clear();
+        self.pointing = None;
         state.remove_device(TOUCH);
     }
 }
@@ -150,7 +172,14 @@ impl Screen {
     /// A square without notches.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) const WHOLE: Self =
-        Self { size: [1.0; 2], safe_from: [0.0; 2], safe_size: [1.0; 2] };
+        Self { size: [1.0; 2], safe_from: [0.0; 2], safe_size: [1.0; 2], picture: [1.0; 2] };
+
+    /// A place in shares of the window, as one of the picture: from -1 to 1 to the right and down.
+    pub(crate) fn in_picture(self, at: [f32; 2]) -> [f32; 2] {
+        let [across, down] = self.picture;
+        let ([x, y], from_middle) = (at, |share: f32, size: f32| (share * 2.0 - 1.0) / size);
+        [from_middle(x, across), from_middle(y, down)]
+    }
 
     /// Areas are measured in shares of it.
     fn shorter_side(self) -> f32 {

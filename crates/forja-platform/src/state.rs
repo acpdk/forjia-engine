@@ -6,6 +6,8 @@ use crate::Control;
 
 /// The keyboard and the mouse. SDL never gives this number to another device.
 pub(crate) const KEYBOARD_AND_MOUSE: u32 = 0;
+/// The place of the pointer. It is of no device, so that it stays when one leaves.
+const POINTER: u32 = u32::MAX - 1;
 
 /// Where every control of every device is now, and what happened since the last tick.
 #[derive(Clone, Debug, Default)]
@@ -62,6 +64,13 @@ impl ControlState {
         let travelled = self.values(&control).next().unwrap_or(0.0);
         let total = (travelled + distance).clamp(-MAX_AXIS, MAX_AXIS);
         self.place(KEYBOARD_AND_MOUSE, control, total);
+    }
+
+    /// Puts the pointer at a place of the picture, from -1 to 1 to the right and down. It may be beyond.
+    pub(crate) fn point_at(&mut self, place: [f32; 2]) {
+        for (control, value) in Control::pointer_axes().into_iter().zip(place) {
+            self.place(POINTER, control, value.clamp(-MAX_AXIS, MAX_AXIS));
+        }
     }
 
     /// Forgets a device that is gone, so that nothing stays held.

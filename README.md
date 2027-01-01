@@ -1155,6 +1155,11 @@ SDL knows most wheels by their maker and model. When yours appears as `joystick`
 the bindings, or set `SDL_JOYSTICK_WHEEL_DEVICES=0xVVVV/0xPPPP` with its USB numbers. No wheel or other
 real device has been tried yet; the tests use simulated ones.
 
+`pointer:x`, `pointer:y` and `pointer:down` say where the mouse is in the picture and whether its left button is
+held, for aiming and for menus of the game: from -1 to 1 to the right and down, whatever the window and its
+black bars. A finger that lands outside every area of `touch` does the same. Inputs keep them as any
+other axis, so a log plays again. `mouse:x` and `mouse:y` capture the mouse, and then it has no place.
+
 `touch` in the bindings puts round buttons and sticks on a touch screen, measured from its corners.
 `play` draws them as light circles, and no real touch screen has been tried. A `label` says what each
 one does, with a font of the scene: `"label": {"text": "\ue5cd", "font": "icons"}` puts an icon in the

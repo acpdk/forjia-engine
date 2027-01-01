@@ -9,7 +9,7 @@ use crate::touch::check_touch;
 use crate::unique::unique_names;
 use crate::{Diagnostic, MAX_AXIS, TouchArea};
 
-const DEVICES: [&str; 6] = ["key", "mouse", "gamepad", "wheel", "joystick", "touch"];
+const DEVICES: [&str; 7] = ["key", "mouse", "pointer", "gamepad", "wheel", "joystick", "touch"];
 /// Most controls in one file; each is looked up in every tick.
 pub const MAX_CONTROLS: usize = 1_000;
 
@@ -21,6 +21,10 @@ const MAX_DEADZONE: f32 = 0.95;
 /// - `key:` and the name of the key on a US keyboard, such as `key:w`, `key:space`, `key:left`.
 ///   It means the place of the key, so WASD keeps its shape on every keyboard.
 /// - `mouse:` and `left`, `right`, `middle`, `x1`, `x2`; as an axis `x`, `y` or `scroll`.
+/// - `pointer:x` and `pointer:y`, two axes that say where the mouse is in the picture, or the last finger
+///   on it: from -1 to 1 to the right and down, 0 in the middle, and more over the black bars. They stay
+///   when nothing moves. `pointer:down` is the left button of the mouse, or a finger on the screen outside
+///   every area of `touch`. With `mouse:x` or `mouse:y` the mouse is captured and has no place.
 /// - `gamepad:` and `a`, `b`, `x`, `y`, `dpup`, `dpdown`, `dpleft`, `dpright`, `leftshoulder`,
 ///   `rightshoulder`, `leftstick`, `rightstick`, `start`, `back`; as an axis `leftx`, `lefty`,
 ///   `rightx`, `righty`, `lefttrigger`, `righttrigger`. The same on every brand; `a` is the lowest.

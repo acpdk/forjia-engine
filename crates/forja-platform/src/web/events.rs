@@ -35,6 +35,8 @@ pub(crate) enum Said {
         is_down: bool,
     },
     MouseMoved([f32; 2]),
+    /// Where the mouse is, in shares of the canvas.
+    PointerAt([f32; 2]),
     /// Notches away from the player, whole or not.
     Scrolled(f32),
     /// `at` is in shares of the canvas.
@@ -88,6 +90,7 @@ pub(crate) fn listen(window: &web_sys::Window, canvas: &HtmlCanvasElement, inbox
     on::<MouseEvent>(canvas, "mousedown", inbox, canvas, |event, inbox, canvas| {
         grant(inbox, canvas);
         note_press(event, inbox);
+        push_place(event, inbox, canvas);
         push_button(event, inbox, true);
     });
     // Over the whole window, so that a button let go outside the canvas is not left held.
@@ -95,7 +98,8 @@ pub(crate) fn listen(window: &web_sys::Window, canvas: &HtmlCanvasElement, inbox
         grant(inbox, canvas);
         push_button(event, inbox, false);
     });
-    on::<MouseEvent>(window, "mousemove", inbox, canvas, |event, inbox, _| {
+    on::<MouseEvent>(window, "mousemove", inbox, canvas, |event, inbox, canvas| {
+        push_place(event, inbox, canvas);
         let travel = [event.movement_x(), event.movement_y()].map(|it| it as f32);
         inbox.borrow_mut().said.push(Said::MouseMoved(travel));
     });
@@ -187,6 +191,22 @@ fn belongs_to_the_browser(event: &KeyboardEvent) -> bool {
     event.ctrl_key() || event.meta_key() || ["F5", "F11", "F12"].contains(&event.code().as_str())
 }
 
+/// A captured mouse has no place.
+fn push_place(event: &MouseEvent, inbox: &Shared, canvas: &HtmlCanvasElement) {
+    let document = web_sys::window().and_then(|it| it.document());
+    if document.is_some_and(|it| it.pointer_lock_element().is_some()) {
+        return;
+    }
+    let at = share_of(canvas, [event.client_x(), event.client_y()]);
+    inbox.borrow_mut().said.push(Said::PointerAt(at));
+}
+
+/// The canvas starts at the corner of the page.
+fn share_of(canvas: &HtmlCanvasElement, [x, y]: [i32; 2]) -> [f32; 2] {
+    let side = |it: i32| it.max(1) as f32;
+    [x as f32 / side(canvas.client_width()), y as f32 / side(canvas.client_height())]
+}
+
 fn push_button(event: &MouseEvent, inbox: &Shared, is_down: bool) {
     // A browser counts from 0 in the same order: left, middle, right, back and forward.
     let number = u8::try_from(event.button()).ok().and_then(|it| it.checked_add(1));
@@ -196,11 +216,9 @@ fn push_button(event: &MouseEvent, inbox: &Shared, is_down: bool) {
 }
 
 fn push_fingers(event: &TouchEvent, inbox: &Shared, canvas: &HtmlCanvasElement, moment: Moment) {
-    let size = [canvas.client_width(), canvas.client_height()].map(|it| it.max(1) as f32);
     let touches = event.changed_touches();
     for touch in (0..touches.length()).filter_map(|index| touches.get(index)) {
-        // The canvas starts at the corner of the page.
-        let at = [touch.client_x() as f32 / size[0], touch.client_y() as f32 / size[1]];
+        let at = share_of(canvas, [touch.client_x(), touch.client_y()]);
         let id = u64::from(touch.identifier().cast_unsigned());
         inbox.borrow_mut().said.push(Said::Finger { id, at, moment });
     }

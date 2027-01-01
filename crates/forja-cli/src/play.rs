@@ -218,7 +218,7 @@ async fn show<'a, G: Game>(
         &mut table,
         (&mut platform, &controls, &screen, &mut sound),
         &mut show_level,
-        (options, clock),
+        (options, clock, levels),
     )
     .await;
     platform.feel(&Forces::default());
@@ -258,7 +258,7 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
     table: &mut T,
     (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
     show_level: &mut ShowLevel<'_>,
-    (options, clock): (&PlayOptions, Clock),
+    (options, clock, levels): (&PlayOptions, Clock, &LevelFiles),
 ) -> Result<(u64, Spread), Envelope> {
     let (mut pauses, mut rules) = (0_u64, Spread::default());
     let (first, mut level) =
@@ -268,6 +268,8 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
     let mut was_hidden = false;
     while table.look(|it| it.world().ticks_played()) < ticks && ticks_after_the_end > 0 {
+        let scene = levels.scene(level.as_deref());
+        platform.place_picture(scene.share_of_window(platform.window_pixels()));
         wait_for_tick(platform, screen, || table.left(clock.now())).await;
         let is_hidden = platform.is_hidden();
         if is_hidden && !was_hidden {
