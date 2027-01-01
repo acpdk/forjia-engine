@@ -98,7 +98,8 @@ impl LevelFiles {
         self.scenes().map(|(_, scene)| InputLog::most_ticks(scene)).min().unwrap_or_default()
     }
 
-    fn path_of(&self, level: Option<&str>) -> String {
+    /// The file of a level, or of the first scene.
+    pub(crate) fn path_of(&self, level: Option<&str>) -> String {
         match level {
             None => self.path.clone(),
             Some(level) => {
