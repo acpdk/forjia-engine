@@ -147,6 +147,7 @@ pub(crate) struct Painter {
     shapes: Option<Screen>,
     /// Those that the next picture prepares.
     looks: RefCell<Vec<Look>>,
+    first_time: RefCell<Option<crate::first_time::FirstTime>>,
     /// Whether some may have fewer pixels.
     enlarges: Cell<bool>,
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
@@ -351,6 +352,7 @@ impl Painter {
             small_size: None,
             shapes: None,
             looks: RefCell::default(),
+            first_time: RefCell::default(),
             enlarges: Cell::new(false),
             most_resolution: 1.0,
             palette: None,
@@ -388,6 +390,7 @@ impl Painter {
             self.labels.get_ready();
         }
         self.looks.replace(art.looks.clone());
+        self.first_time.replace(Some(crate::first_time::FirstTime::of(art)));
         self.enlarges.set(art.enlarges && art.pixels.is_none());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         self.shapes.clone_from(&art.screen);
@@ -528,6 +531,12 @@ impl Painter {
             let quality = Quality { resolution: LEAST_RESOLUTION, ..frame.quality };
             later.push(Frame { quality, ..frame.clone() });
         }
+        if std::env::var_os("FORJA_WARM").is_some()
+            && let Some(first) = self.first_time.take()
+        {
+            self.draw_first_time(encoder, &first, std::iter::once(frame).chain(&later));
+            self.letters.prepare(&self.device, &self.queue, frame);
+        }
         if later.is_empty() {
             return;
         }
@@ -535,6 +544,54 @@ impl Painter {
         for frame in later {
             self.draw_things(encoder, &frame, &hidden, true);
         }
+        self.forget_last();
+    }
+
+    /// Makes with every core the pipelines that the next pictures would make one by one.
+    fn get_ready_for(&self, first: &crate::first_time::FirstTime, frames: &[&Frame]) {
+        let mut stages = vec![Stage::Depth, Stage::Shadows];
+        for frame in frames {
+            let all = first.frame(frame, 0.0);
+            stages.push(Stage::of_picture(&all));
+            stages.extend((!all.rooms.is_empty()).then_some(Stage::Room));
+            stages.extend(self.has_mirrors(&all).then_some(Stage::Shiny));
+            stages.extend(Quality::of(&all).steady.then_some(Stage::Moved));
+        }
+        let (cloth, coated) = first.has_cloth();
+        let mut late = self.models.late(&self.device, &stages);
+        late.extend(self.items.late(&stages));
+        late.extend(self.coats.late(&stages, coated));
+        if cloth {
+            late.extend(self.cloths.late(&self.device, &stages));
+        }
+        if first.has_hair() {
+            late.extend(self.hairs.late(&self.device, &stages));
+        }
+        view::get_ready(late);
+    }
+
+    /// Draws one of each thing that may come later, in two pictures, because the second one knows what moved.
+    fn draw_first_time<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        first: &crate::first_time::FirstTime,
+        frames: impl Iterator<Item = &'a Frame>,
+    ) {
+        let frames: Vec<_> = frames.collect();
+        self.get_ready_for(first, &frames);
+        let side = HIDDEN_SIDE * 2;
+        let hidden = self.create_picture(side, side);
+        for frame in frames {
+            for step in [0.0, 1.0] {
+                let all = first.frame(frame, step);
+                let quality = all.quality.with(Quality::of(&all));
+                let all = Frame { quality, ..all };
+                self.letters.prepare(&self.device, &self.queue, &all);
+                self.draw_things(encoder, &all, &hidden, false);
+            }
+        }
+        // Nothing of them may stay in what is kept.
+        self.forget_all();
         self.forget_last();
     }
 

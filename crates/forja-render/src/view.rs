@@ -1,4 +1,6 @@
-use std::cell::{LazyCell, OnceCell};
+#[cfg(target_arch = "wasm32")]
+use std::cell::LazyCell;
+use std::cell::OnceCell;
 use std::hash::{DefaultHasher, Hash};
 
 use forja_schema::{Camera, FAR_METRES, Projection};
@@ -49,11 +51,22 @@ pub(crate) enum Stage {
 /// A pipeline made when it is first used, because a game without rooms should not wait for theirs.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type LatePipeline =
-    LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
+    std::sync::LazyLock<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
 /// Nothing of a browser may go to another thread.
 #[cfg(target_arch = "wasm32")]
 pub(crate) type LatePipeline =
     LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline>>;
+
+/// Makes them now with every core, and not when they are first used.
+pub(crate) fn get_ready<'a>(pipelines: impl IntoIterator<Item = &'a LatePipeline>) {
+    let all: Vec<_> = pipelines.into_iter().collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("FORJA_ONE").is_none() {
+        forja_assets::in_parallel(&all, |it| drop(LatePipeline::force(it)));
+        return;
+    }
+    all.into_iter().for_each(|it| drop(LatePipeline::force(it)));
+}
 
 /// The first group of bindings of every shader that draws things: the camera, the sun and the
 /// shadows.

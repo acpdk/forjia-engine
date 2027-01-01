@@ -19,13 +19,13 @@ const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 
 /// Draws boxes, balls and capsules.
 pub(crate) struct Items {
-    picture: wgpu::RenderPipeline,
+    picture: LatePipeline,
     around: LatePipeline,
     flat: LatePipeline,
     room: LatePipeline,
-    depth: wgpu::RenderPipeline,
-    shadows: wgpu::RenderPipeline,
-    moved: wgpu::RenderPipeline,
+    depth: LatePipeline,
+    shadows: LatePipeline,
+    moved: LatePipeline,
 }
 
 /// The items of one picture, ready to draw.
@@ -55,22 +55,28 @@ impl Items {
             bind_group_layouts: &[Some(&views.layout)],
             immediate_size: 0,
         });
-        let pipeline = |stage| create_pipeline(device, &layout, &shader, stage, false);
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
             LatePipeline::new(Box::new(move || {
                 create_pipeline(&device, &layout, &shader, stage, false)
             }))
         };
-        Self {
-            picture: pipeline(Stage::Picture),
+        let new = Self {
+            picture: late(Stage::Picture),
             around: late(Stage::Around),
             flat: late(Stage::Flat),
             room: late(Stage::Room),
-            depth: pipeline(Stage::Depth),
-            shadows: pipeline(Stage::Shadows),
-            moved: pipeline(Stage::Moved),
-        }
+            depth: late(Stage::Depth),
+            shadows: late(Stage::Shadows),
+            moved: late(Stage::Moved),
+        };
+        crate::view::get_ready([&new.picture, &new.depth, &new.shadows, &new.moved]);
+        new
+    }
+
+    pub(crate) fn late(&self, stages: &[Stage]) -> Vec<&LatePipeline> {
+        let all = [(Stage::Around, &self.around), (Stage::Flat, &self.flat), (Stage::Room, &self.room)];
+        all.into_iter().filter(|(it, _)| stages.contains(it)).map(|(_, it)| it).collect()
     }
 
     pub(crate) fn prepare(device: &wgpu::Device, items: &[Item], past: Option<&Past>) -> Prepared {

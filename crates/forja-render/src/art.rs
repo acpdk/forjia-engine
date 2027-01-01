@@ -47,6 +47,8 @@ pub struct Art {
     pub prepared_light: BTreeMap<String, Arc<PreparedLight>>,
     /// Whether some of its frames may be drawn with fewer pixels, which the first one prepares too.
     pub enlarges: bool,
+    /// What the level may show that no name here says.
+    pub shows: crate::Shows,
     /// What [`Art::prepare`] did, to draw sooner. Nothing leaves that work to whoever draws.
     pub shapes: Shapes,
 }

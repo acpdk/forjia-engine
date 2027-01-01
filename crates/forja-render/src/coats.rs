@@ -391,11 +391,10 @@ impl Coats {
                 let is_common = stage == Stage::Picture
                     || (!sees_behind && matches!(stage, Stage::Depth | Stage::Shadows));
                 let is_common = is_common || (stage == Stage::Around && bounces);
-                if is_common && !material.fills {
-                    LatePipeline::force(&pipeline);
-                }
-                (stage, pipeline)
+                (is_common && !material.fills, stage, pipeline)
             });
+            crate::view::get_ready(pipelines.iter().filter(|it| it.0).map(|it| &it.2));
+            let pipelines = pipelines.map(|(_, stage, pipeline)| (stage, pipeline));
             let film = sees_behind.then(|| {
                 let (device, layout) = (device.clone(), layout.clone());
                 LatePipeline::new(Box::new(move || create_film(&device, &layout, &shader)))
@@ -457,6 +456,13 @@ impl Coats {
             (stage, pipeline)
         });
         pipelines.into()
+    }
+
+    /// What draws shapes and cloths with the materials of the game in `stages`.
+    pub(crate) fn late(&self, stages: &[Stage], has_cloth: bool) -> Vec<&LatePipeline> {
+        let shapes = self.loaded.values().filter(|it| it.filling.is_none()).map(|it| &it.pipelines);
+        let cloths = self.loaded.values().filter_map(|it| it.cloth.as_ref()).filter(|_| has_cloth);
+        shapes.chain(cloths).flatten().filter(|(it, _)| stages.contains(it)).map(|(_, it)| it).collect()
     }
 
     /// Refuses a picture that would keep the graphics card busy for too long.

@@ -254,6 +254,21 @@ impl Models {
         }
     }
 
+    /// What draws the loaded models in `stages`.
+    pub(crate) fn late(&self, device: &Device, stages: &[Stage]) -> Vec<&LatePipeline> {
+        if self.loaded.is_empty() {
+            return Vec::new();
+        }
+        self.prepare_pipelines(device);
+        let parts = self.loaded.values().flat_map(|it| &it.parts);
+        let looks: BTreeSet<Look> = parts.map(|it| it.look).collect();
+        let sets = self.pipelines.get().into_iter().chain(self.coats.values().map(|it| &it.pipelines));
+        sets.flatten()
+            .filter(|((stage, look), _)| stages.contains(stage) && looks.contains(look))
+            .map(|(_, it)| it)
+            .collect()
+    }
+
     fn prepare_pipelines(&self, device: &Device) {
         let source = concat!(
             include_str!("moved.wgsl"),
@@ -1246,12 +1261,11 @@ fn pipelines_of(
             let pipeline = LatePipeline::new(Box::new(move || {
                 create_pipeline(&device, &layout, &shader, (stage, look))
             }));
-            if is_common(stage, look) {
-                LatePipeline::force(&pipeline);
-            }
             pipelines.insert((stage, look), pipeline);
         }
     }
+    let common = pipelines.iter().filter(|((stage, look), _)| is_common(*stage, *look));
+    crate::view::get_ready(common.map(|(_, it)| it));
     pipelines
 }
 

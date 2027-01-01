@@ -68,10 +68,29 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             screen: scene.screen.clone(),
             looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
             prepared_light,
+            shows: shows(scene),
             shapes: Shapes::default(),
         })
     } else {
         Err(Envelope::bad_file(path, &found))
+    }
+}
+
+/// What the entities of a scene are, besides what its files say.
+fn shows(scene: &Scene) -> forja_render::Shows {
+    let any = |is: fn(&Entity) -> bool| scene.entities.iter().any(is);
+    let lamp = |is: fn(&forja_schema::Lamp) -> bool| {
+        scene.entities.iter().filter_map(|it| it.lamp.as_ref()).any(is)
+    };
+    forja_render::Shows {
+        water: scene.entities.iter().find_map(|it| it.water.clone()),
+        smoke: any(|it| it.smoke.is_some()),
+        cloth: any(|it| it.cloth.is_some() && it.material.is_none()),
+        hair: scene.entities.iter().find_map(|it| it.hair.clone()),
+        lamps: lamp(|it| !it.shadows && !it.flat_shadows),
+        lamp_shadows: lamp(|it| it.shadows),
+        flat_shadows: lamp(|it| it.flat_shadows),
+        rooms: any(|it| it.room),
     }
 }
 
