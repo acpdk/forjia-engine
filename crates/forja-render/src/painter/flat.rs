@@ -14,7 +14,7 @@ impl Painter {
     pub(super) fn light_flat(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        frame: &Frame,
+        (frame, is_alone): (&Frame, bool),
         (camera, size): (&Camera, (u32, u32)),
         things: &Things<'_>,
         flat: &FlatMaps,
@@ -23,6 +23,11 @@ impl Painter {
             return None;
         }
         let bounces = self.flat_bounces.get_or_init(|| FlatBounces::new(&self.device));
+        // It has no pixels of its own, so it is shared out in pixel art too.
+        let spread = if is_alone { 1 } else { frame.quality.spread };
+        if is_alone {
+            bounces.forget();
+        }
         let region = Region::new(camera, size);
         let draw = |region: &Region, stage, light: &Around, encoder: &mut wgpu::CommandEncoder| {
             let (camera, size) = (region.camera(), region.cells);
@@ -38,7 +43,16 @@ impl Painter {
             drop(pass);
             map
         };
-        Some(bounces.bounce(&self.device, encoder, (frame, &region), &draw))
+        let mark = self.sprites.mark_flat((frame, &things.sprites), &region);
+        let (light, has_work) = bounces.follow(
+            &self.device,
+            encoder,
+            (frame, camera, size),
+            (region, mark, spread),
+            &draw,
+        );
+        self.has_shared.set(self.has_shared.get() || has_work);
+        Some(light)
     }
 }
 

@@ -72,7 +72,8 @@ for the computer and the screen while the game goes on. No mode turns an effect 
 
 Before it gives up pixels, `play` shares out between 2 or 4 pictures what costs the same with fewer of them: the
 shadows of the sun that are far away, what rooms reflect and the light of `bounced_light`. They then follow what
-moves a moment later, which is hard to see, and end the same when it stops. Pixel art goes without it.
+moves a moment later, which is hard to see, and end the same when it stops. In pixel art only the light that
+[bounces in a flat level](#light-that-bounces-in-a-flat-level) is.
 
 A game for competitions can ask for more with `Game::PICTURES_PER_SECOND`, and a player with `--fps N`. A slower
 screen shows as many as it can. The rate of pictures never changes the game. It cannot be higher than
@@ -1087,7 +1088,8 @@ cracks. It works in pixel art and in high resolution, and needs no other option.
 - Only sprites and maps with `blocks_light` stop it or send it back with their colour. A lit background gives some
   of its light to what is near. Puppets, shapes and models receive it but do not change it.
 - What is smaller than about a hundredth of the height of the picture is not seen by it.
-- It is computed whole for every picture, so it costs the same whether something changes or not.
+- Nothing is computed while nothing changes. When something does, the light goes to the new one in about an
+  eighth of a second.
 
 ## Drawn characters with bones
 
