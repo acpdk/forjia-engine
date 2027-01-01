@@ -877,6 +877,7 @@ mod tests {
                 label: None,
                 lamp: None,
                 water: None,
+                pool: None,
                 room: false,
                 smoke: None,
                 cloth: None,

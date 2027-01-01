@@ -6,8 +6,11 @@ use forja_schema::{Entity, Scene};
 pub(crate) fn lost_shadows(scene: &Scene) -> Option<String> {
     let lamp = scene.entities.iter().find(|it| it.lamp.as_ref().is_some_and(|it| it.flat_shadows));
     let blocker = scene.entities.iter().find(|it| it.blocks_light);
+    let bounces = scene.look.as_ref().is_some_and(|it| it.bounced_light);
     match (lamp, blocker) {
         (None, None) => None,
+        // What stops the light also makes it bounce, with lamps or without them.
+        (None, Some(_)) if bounces => None,
         (Some(lamp), None) => Some(format!(
             "`{}`: its lamp has `flat_shadows`, but nothing stops its light; `\"blocks_light\": true` in \
              the entities of the walls and the characters solves it",
@@ -18,13 +21,6 @@ pub(crate) fn lost_shadows(scene: &Scene) -> Option<String> {
              `\"flat_shadows\": true` in a `lamp` solves it",
             blocker.id
         )),
-        (Some(lamp), Some(_)) if scene.look.as_ref().is_some_and(|it| it.bounced_light) => {
-            Some(format!(
-                "`{}`: `bounced_light` in the `look` takes away the shadows of its `flat_shadows`; use \
-                 only one of them",
-                lamp.id
-            ))
-        }
         (Some(lamp), Some(_)) => {
             let is_seen = scene.entities.iter().any(|it| receives_light(scene, it));
             (!is_seen).then(|| {
@@ -94,8 +90,11 @@ mod tests {
             it["sheets"]["rock"]["volume"] = json!(1);
         });
         assert_eq!(swollen, None);
-        let bounces = warning(|it| it["look"] = json!({"bounced_light": true}));
-        assert!(bounces.unwrap().contains("`bounced_light` in the `look` takes away"));
+        let bounces = warning(|it| {
+            it["look"] = json!({"bounced_light": true});
+            it["entities"][0]["lamp"]["flat_shadows"] = json!(false);
+        });
+        assert_eq!(bounces, None);
         let on_a_shape = warning(|it| {
             it["sheets"]["rock"]["lit"] = json!(false);
             it["entities"].as_array_mut().unwrap().push(

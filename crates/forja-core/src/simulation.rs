@@ -520,6 +520,7 @@ mod tests {
             physics: None,
             levels: Default::default(),
             menus: Default::default(),
+            substances: BTreeMap::new(),
             entities: Vec::new(),
         }
     }

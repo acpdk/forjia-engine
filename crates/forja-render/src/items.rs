@@ -98,7 +98,7 @@ impl Items {
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
             Stage::Moved => &self.moved,
-            Stage::Shiny => return,
+            Stage::Shiny | Stage::Blockers | Stage::Backs => return,
         });
         prepared.draw(pass, stage, sight);
     }
