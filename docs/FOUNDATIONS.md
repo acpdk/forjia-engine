@@ -50,6 +50,8 @@ There has been no external security audit. Reports go through [SECURITY.md](../S
 | Every test in a final build | `ci-full`, every night | What only the slow link of a final build changes in the engine |
 | `scripts/check_published.py` | `ci-full`, every night | The program that players get tells no folder of the computer that built it, has no command that only serves to make a game, and still says the file of a panic |
 | Tests on Windows, macOS and Linux ARM64, `cargo check` for phones and other processors, the example played on an emulated Android and a simulated iPhone, and the examples in Chrome | `ci-platforms` | The same game on every system |
+| `scripts/compare_work.py` | `ci-work`, on pull requests that touch `crates/` or the scenes | A change that makes the pictures of the scenes of `scripts/pictures/` more work, by instructions and not by time: to prepare a game, its first picture, the middle one and the worst one. A cost that is known is told with a line `Costs-more: REASON` in a commit |
+| `scripts/slow_tests.py` | `slow-tests`, after each `ci-platforms` on `main` | Tests that take over 2.5 times as long on Windows as in the runs before, and a run of Windows that was cut |
 
 On a pull request `ci-platforms` leaves out Windows, macOS and the simulated iPhone, which run on `main` after each merge.
 Compiled libraries are cached: only runs outside pull requests save them.
