@@ -81,7 +81,7 @@ pub(crate) fn prepare_light<G: Game>(
     let art = levels.load_art(None, None)?;
     let moved = plays.moved.clone();
     let (cameras, suns) = (plays.cameras.clone(), plays.suns());
-    let Some(frame) = plays.still() else {
+    let Some(frame) = plays.still(&art) else {
         let summary = "the plays are empty, so the camera saw nothing";
         return Err(Envelope::check_failed(summary, Value::Null));
     };
@@ -98,7 +98,7 @@ pub(crate) fn prepare_light<G: Game>(
         "suns": suns.len(),
         "lamps": light.sources.iter().filter(|it| is_lamp(&it.kind)).count(),
         "left_out_because_they_move": moved,
-        "left_out": Judge::leaves_out(&frame),
+        "left_out": Judge::leaves_out(&frame, &art),
     });
     let summary = format!("The light of {} still things is ready", light.things.len());
     Ok(Envelope::success(summary, data)
@@ -128,6 +128,9 @@ impl Plays {
         let groups = frame.groups.iter().map(|it| &it.model);
         let animated = frame.models.iter().chain(groups).filter(|it| it.animation.is_some());
         self.moved.extend(animated.map(|it| it.item.id));
+        // Nor has cloth, which the wind moves, or what broke.
+        self.moved.extend(frame.cloths.iter().map(|it| it.item.id));
+        self.moved.extend(frame.pieces.iter().map(|it| it.item.id));
         let things = Judge::things(&frame);
         let Some(first) = &self.first else {
             self.first = Some(frame);
@@ -152,10 +155,13 @@ impl Plays {
     }
 
     /// The first picture with only what never moves, and each lamp as bright as it was.
-    fn still(self) -> Option<Frame> {
-        let mut frame = Judge::seen_part(&self.first?);
+    fn still(self, art: &Art) -> Option<Frame> {
+        let mut frame = Judge::seen_part(&self.first?, art);
         let is_still = |id: u64| !self.moved.contains(&id);
         frame.items.retain(|it| is_still(it.id));
+        frame.coats.retain(|it| is_still(it.item.id));
+        frame.cloths.clear();
+        frame.pieces.clear();
         frame.models.retain(|it| is_still(it.item.id));
         frame.groups.retain(|it| is_still(it.model.item.id));
         frame.lamps = self.lamps.into_values().filter(|it| is_still(it.item.id)).collect();
@@ -240,6 +246,7 @@ mod tests {
                     thing("floor", [0.0, -0.5, 0.0], [6.0, 1.0, 6.0]),
                     thing("wall", [0.0, 1.0, wall], [4.0, 2.0, 0.2]),
                     thing("lift", [1.0, 0.5, 0.0], [0.5, 0.5, 0.5]),
+                    {"id": "flag", "position": [0, 1.5, 0], "size": [1, 1, 0.01], "color": [1, 0, 0], "cloth": {"held": "left"}},
                 ],
             });
             std::fs::write(path("scene.json"), scene.to_string()).unwrap();
@@ -264,7 +271,7 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
 
         assert!(missing.to_string().contains("Run `prepare-light`"), "{missing}");
-        assert_eq!(made["data"]["left_out_because_they_move"], json!(["lift"]), "{made}");
+        assert_eq!(made["data"]["left_out_because_they_move"], json!(["lift", "flag"]), "{made}");
         assert!(made["data"]["cubes"].as_u64() > Some(0), "{made}");
         assert_eq!((&fresh["ok"], &fresh["warnings"]), (&json!(true), &json!([])));
         assert!(old["warnings"].to_string().contains("1 things of `a.light`"), "{old}");

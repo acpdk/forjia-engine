@@ -387,8 +387,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   the level a few times going everywhere that can be reached, and give the logs to `prepare-light`. It
   takes from one to ten minutes and writes that file, of 10 to 50 MB, beside the scene. The sun, the
   sky and the lamps may change their colour in the game, and the sun may move between the directions that
-  it had in the plays. What moved in the plays is not in it: it receives this light, but does not stop it
-  or send its own. A lamp that moves lights only what it reaches. Run it again when something still
+  it had in the plays. What moved in the plays, cloth and what broke are not in it: each receives this
+  light, but does not stop it or send its own. A lamp that moves lights only what it reaches. Run it again when something still
   changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
