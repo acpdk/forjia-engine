@@ -162,6 +162,7 @@ impl<'a> Judge<'a> {
         let all = [
             ("films", frame.look.as_ref().is_some_and(|it| !it.films.is_empty())),
             ("water", !frame.waters.is_empty()),
+            ("pools", !frame.pools.is_empty()),
             ("particles", !frame.effects.is_empty()),
             ("smoke", !frame.smokes.is_empty()),
             ("sprites", !frame.sprites.is_empty()),
@@ -200,6 +201,7 @@ impl<'a> Judge<'a> {
             models: frame.models.iter().map(uncoated).collect(),
             groups: frame.groups.iter().map(plain_group).collect(),
             waters: Vec::new(),
+            pools: Vec::new(),
             effects: Vec::new(),
             smokes: Vec::new(),
             smoke_holes: Vec::new(),

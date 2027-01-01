@@ -64,7 +64,7 @@ Its shine is not seen from behind.
 
 What it does not know is debt E200:
 
-- Not seen, and left out of both pictures: water, particles, smoke, sprites, puppets, maps, hair, labels
+- Not seen, and left out of both pictures: water, pools, particles, smoke, sprites, puppets, maps, hair, labels
   and texts. The answer lists them in `left_out`.
 - A material of the game with `sees_behind` or `fills`, or that reads its grid, `light_from` or `view`, is not
   followed. Nor is one with `corners` on models in many places with more than 5 million triangles in all.
