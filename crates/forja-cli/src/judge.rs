@@ -64,8 +64,8 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
     let world = replay.world();
     let art = levels.load_art(world.level(), world.look.as_ref())?;
     let whole = frame_of::<G>(world);
-    let left_out = Judge::leaves_out(&whole);
-    let mut frame = Judge::seen_part(&whole);
+    let left_out = Judge::leaves_out(&whole, &art);
+    let mut frame = Judge::seen_part(&whole, &art);
     if let Some(look) = frame.look.as_mut().filter(|_| art.pixels.is_some()) {
         look.colors.get_or_insert(Colors::Vivid);
     }
