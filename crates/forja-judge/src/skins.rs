@@ -16,10 +16,26 @@ use crate::surface::{Looks, look_up};
 /// fit in the memory of a usual computer.
 const MOST_BENT: usize = 5_000_000;
 /// The numbers of the `At` of `at.wgsl` before those of the material.
-const AT: [&str; 10] =
-    ["world", "own", "size", "normal", "uv", "to_eye", "seconds", "apart", "wind", "numbers"];
+const AT: [&str; 14] = [
+    "world",
+    "own",
+    "size",
+    "normal",
+    "uv",
+    "to_eye",
+    "seconds",
+    "apart",
+    "wind",
+    "rest",
+    "pressed_along",
+    "pressed_at_rest",
+    "pressed",
+    "numbers",
+];
+/// The numbers of those from `rest` to `pressed`, which are 0 here: a material that reads them is refused.
+const OF_MODELS: [f32; 10] = [0.0; 10];
 /// The parts of the `Surface` of `surface.wgsl`, as [`Looks::numbers`] has them.
-const SURFACE: [&str; 14] = [
+const SURFACE: [&str; 16] = [
     "color",
     "opacity",
     "cutoff",
@@ -33,6 +49,8 @@ const SURFACE: [&str; 14] = [
     "is_thin",
     "sheen",
     "transmission",
+    "softness",
+    "oil",
     "is_unlit",
 ];
 
@@ -163,6 +181,9 @@ impl<'a> Skin<'a> {
         if art.sees_behind || art.fills {
             return Err("more than a surface".to_string());
         }
+        if art.knows_pictures() {
+            return Err("what only a picture knows".to_string());
+        }
         let module = wgsl::parse_str(&art.shader()).map_err(|it| it.to_string())?;
         for (name, parts) in [("At", &AT[..]), ("Surface", &SURFACE[..])] {
             check_parts(&module, name, parts)?;
@@ -254,7 +275,7 @@ impl Bend<'_> {
 impl Place {
     /// The numbers of an `At`.
     fn at(&self, worn: &Worn) -> Vec<f32> {
-        let mut all = Vec::with_capacity(22 + worn.numbers.len());
+        let mut all = Vec::with_capacity(32 + worn.numbers.len());
         [self.world, self.own, self.size, self.normal]
             .iter()
             .for_each(|it| all.extend(it.to_array()));
@@ -262,6 +283,7 @@ impl Place {
         all.extend(self.to_eye.to_array());
         all.extend([self.seconds, self.apart]);
         all.extend(self.wind.to_array());
+        all.extend(OF_MODELS);
         all.extend(&worn.numbers);
         all
     }

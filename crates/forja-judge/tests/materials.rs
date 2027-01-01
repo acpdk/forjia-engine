@@ -338,6 +338,8 @@ fn what_the_judge_cannot_follow_is_said_and_seen_without_it() {
         MaterialArt { sees_behind: true, ..material(plain) },
         MaterialArt { fills: true, ..material(plain) },
         material(around),
+        painted("out.softness = vec3f(2);", ""),
+        painted("out.oil = at.pressed;", ""),
     ];
     for it in refused {
         let art = art_of(it);

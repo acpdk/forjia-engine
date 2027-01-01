@@ -237,6 +237,12 @@ impl MaterialArt {
         self.source.contains("softness") && !self.sees_behind && !self.fills
     }
 
+    /// Whether it uses what only the engine draws: the light that goes inside, the oil over it, and how a
+    /// model is at rest and where its expression presses it.
+    pub fn knows_pictures(&self) -> bool {
+        [".softness", ".oil", ".rest", ".pressed"].iter().any(|it| self.source.contains(it))
+    }
+
     /// Whether its surface may have holes, so that its shadow may change without the thing.
     pub fn has_holes(&self) -> bool {
         ["opacity", "cutoff"].iter().any(|it| self.source.contains(it))
