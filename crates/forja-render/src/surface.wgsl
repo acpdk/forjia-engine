@@ -87,7 +87,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let reflection = reflection_of(surface);
     // The colour of its light from below.
     let matt = surface.color * (1 - saturate(surface.metallic));
-    let open = min(surface.open, contact_at(in.clip));
+    let open = min(shade_left(surface.open), contact_at(in.clip));
     let eye = toward_eye(in.world);
     let light = view.sun.xyz;
     let direct = matt + highlight(normal, eye, light, roughness, reflection);
@@ -127,7 +127,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     if are_many() { lit += many_lamps_on(of_lamps, in.world); } else { left = lamps_near(in.clip); }
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let ray = lamp_at(index, in.world, normal);
-        var sent = matt + highlight(normal, eye, ray.toward, roughness, reflection);
+        var sent = matt + wide_highlight(normal, eye, ray.toward, roughness, ray.width, reflection);
         if is_fuzzy { sent += surface.sheen * sheen(normal, eye, ray.toward); }
         lit += sent * ray.light;
         if is_thin { lit += through * lamp_at(index, in.world, -normal).light; }
@@ -139,7 +139,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
 @fragment
 fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
     var light = vec4f(0);
-    if is_drawn() { light = seen(in, is_front).light; }
+    if always() { light = seen(in, is_front).light; }
     return light;
 }
 
@@ -158,7 +158,7 @@ fn shiny(in: Corner, @builtin(front_facing) is_front: bool) -> Seen {
     let facing = max(dot(surface.normal, toward_eye(in.world)), 0);
     let roughness = roughness_of(surface);
     // Without the contact shade: a ray over the whole scene already finds what is close.
-    let share = mirrored_share(surface, facing) * surface.open;
+    let share = mirrored_share(surface, facing) * shade_left(surface.open);
     return Seen(vec4f(surface.normal, roughness), vec4f(share * fog_before(in.world).a, 1));
 }
 

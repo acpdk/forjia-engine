@@ -1,0 +1,287 @@
+{
+  "format": 2,
+  "seed": 1,
+  "background": [
+    0.6,
+    0.7,
+    0.8
+  ],
+  "camera": {
+    "position": [
+      0,
+      11,
+      10
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "projection": {
+      "kind": "perspective",
+      "fov_degrees": 50
+    }
+  },
+  "physics": {
+    "space": "3d",
+    "gravity": [
+      0,
+      -9.81,
+      0
+    ]
+  },
+  "entities": [
+    {
+      "id": "table",
+      "tags": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "size": [
+        16,
+        1,
+        10
+      ],
+      "color": [
+        0.35,
+        0.4,
+        0.45
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "player_0",
+      "tags": [],
+      "position": [
+        -3,
+        0.5,
+        3
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        0.9,
+        0.3,
+        0.2
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "player_1",
+      "tags": [],
+      "position": [
+        -1,
+        0.5,
+        3
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        0.2,
+        0.5,
+        0.9
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "player_2",
+      "tags": [],
+      "position": [
+        1,
+        0.5,
+        3
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        0.3,
+        0.7,
+        0.3
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "player_3",
+      "tags": [],
+      "position": [
+        3,
+        0.5,
+        3
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        0.9,
+        0.75,
+        0.2
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "ball_0",
+      "tags": [],
+      "position": [
+        -2,
+        0.4,
+        -1.0
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "ball_1",
+      "tags": [],
+      "position": [
+        0,
+        0.4,
+        -1.0
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "ball_2",
+      "tags": [],
+      "position": [
+        2,
+        0.4,
+        -1.0
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "ball_3",
+      "tags": [],
+      "position": [
+        -2,
+        0.4,
+        -2.5
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "ball_4",
+      "tags": [],
+      "position": [
+        0,
+        0.4,
+        -2.5
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    },
+    {
+      "id": "ball_5",
+      "tags": [],
+      "position": [
+        2,
+        0.4,
+        -2.5
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "physics": {
+        "motion": "dynamic"
+      },
+      "shape": "ball"
+    }
+  ]
+}

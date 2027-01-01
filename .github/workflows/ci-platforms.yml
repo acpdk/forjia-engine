@@ -23,8 +23,9 @@ jobs:
         # Windows takes long and GitHub lends few Macs, so both run once a change is on main.
         system: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || '["windows-2025", "macos-15", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.system }}
-    # Some computers of GitHub with Windows take twice as long as others, up to 45 minutes.
-    timeout-minutes: 60
+    # Some computers of GitHub with Windows take twice as long as others, and 18 minutes more to
+    # compile when there is no cache, so 60 minutes were not enough.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -35,6 +36,9 @@ jobs:
       - name: Packages for SDL and a software graphics driver
         if: runner.os == 'Linux'
         run: sudo sh scripts/install-linux-packages.sh
+      - name: A newer software graphics driver for the tests that the one of Windows does not pass
+        if: runner.os == 'Windows'
+        run: python3 scripts/windows_driver.py
       # Pull requests read what main compiled and save nothing, so none can change what others run.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

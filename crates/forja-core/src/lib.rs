@@ -10,6 +10,7 @@ mod grid;
 mod levels;
 mod looks;
 mod menu;
+mod pools;
 mod puppets;
 mod ripples;
 mod save;
@@ -26,12 +27,13 @@ pub use glam::{EulerRot, Quat, Vec3};
 pub use grid::{Grid, MAX_GRID_CELLS};
 pub use levels::Levels;
 pub use menu::{MenuChoice, MenuControls};
+pub use pools::{PoolPoint, PoolView};
 pub use puppets::BonePlace;
 pub use ripples::Ripple;
 pub use save::SaveError;
 pub use simulation::{
-    Divergence, Game, Input, LEVEL_ENTERED, MAX_PLAYERS, Replay, Simulation, Status, controls_of,
-    first_difference, first_divergence,
+    Divergence, Game, Input, LEVEL_ENTERED, MAX_PLAYERS, Replay, Simulation, Status, View,
+    controls_of, first_difference, first_divergence,
 };
 pub use smoke::{MAX_SMOKE_HOLES, SmokeCloud, SmokeHole};
 pub use soft::{SoftReport, SoftThing};

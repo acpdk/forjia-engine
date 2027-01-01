@@ -33,7 +33,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--physics] [--entity ID]` | How the game ended, its events and state, whether it [kept its promises](#promises-of-a-game) in every tick and [what is wrong in its physics](#faults-of-the-physics) |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
-| `capture SCENE --inputs FILE --tick N --out FILE.png [--bindings FILE] [--width W] [--height H]` | What the camera sees at a tick, with the [touch controls](#controls) of the bindings if they are given |
+| `capture SCENE --inputs FILE --tick N --out FILE.png [--bindings FILE] [--player N] [--width W] [--height H]` | What the camera sees at a tick, or what one player of several does, with the [touch controls](#controls) of the bindings if they are given |
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
@@ -41,8 +41,11 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `motion SCENE --inputs FILE --tick N [--pictures N] [--aside M/S] [--ahead M/S] [--turn DEG/S] [--resolution SHARE] [--spread N] [--width W] [--height H] [--out FILE.png]` | [What flickers, jumps or leaves a trail](docs/motion.md) while the camera and the things move, on which entity, where and how much |
 | `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `network SCENE --inputs FILE [--players N] [--entity ID...] [--delay MS] [--jitter MS] [--loss PERCENT] [--seed N]` | How a game for several players is [seen by each one](docs/network.md) over an invented bad network, and what it costs |
+| `serve SCENE [--address IP:PORT] [--players N] [--ticks N]` | With the feature `online` of `forja-cli`: plays the game that counts for [players on other computers](docs/network.md#connections). A first line says its address and fingerprint, and the last how the game ended |
+| `join ADDRESS SCENE --fingerprint HEX --inputs FILE [--player N]` | With the same feature: plays the log at its real pace as one more player of a game that `serve` serves, and tells how it was |
+| `prepare-light SCENE --inputs FILE...` | [The light that bounces](#light-and-shadows), computed before the game from what some plays saw |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key. With `online`, `--join ADDRESS --fingerprint HEX` plays in the game of a [server](docs/network.md#connections) |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -71,7 +74,8 @@ for the computer and the screen while the game goes on. No mode turns an effect 
 
 Before it gives up pixels, `play` shares out between 2 or 4 pictures what costs the same with fewer of them: the
 shadows of the sun that are far away, what rooms reflect and the light of `bounced_light`. They then follow what
-moves a moment later, which is hard to see, and end the same when it stops. Pixel art goes without it.
+moves a moment later, which is hard to see, and end the same when it stops. In pixel art only the light that
+[bounces in a flat level](#light-that-bounces-in-a-flat-level) is.
 
 A game for competitions can ask for more with `Game::PICTURES_PER_SECOND`, and a player with `--fps N`. A slower
 screen shows as many as it can. The rate of pictures never changes the game. It cannot be higher than
@@ -321,6 +325,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   light one metre away, and at `reach` metres nothing is left. Up to 128 light one picture, the
   nearest to the camera. Rules change `body.lamp`, to make a fire shake. Without `model`, `sprite` or
   `map`, the entity itself is not drawn.
+- The box of the entity is the size of its lamp: what shines shows a highlight as wide as it, and no place
+  gets more light than there is on the lamp itself. So write the real size: 0.06 for a bulb, that of the sign
+  for a sign. One that is almost a point leaves a bright dot on wet or polished things, which comes and goes
+  while the camera moves.
 - `"shadows": true` in a `lamp` makes things stop its light, except what is inside the box of its
   entity, such as the glass of a lantern. Half of the light behind a see-through surface goes
   through it, so the glass around a lamp shines with its own colour. Each lamp with shadows draws
@@ -377,6 +385,14 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   computers with a capable graphics card, and has not been measured on one yet: `measure` says what
   it takes. When something changes, the light goes to the new one little by little, in about a third of
   a second at any rate of pictures, so that no picture waits for all of it.
+- `"prepared_light": "level.light"` beside `bounced_light` computes that light before the game is played,
+  for a level that is finished: it is closer to the real one, and each picture takes less. Write it, play
+  the level a few times going everywhere that can be reached, and give the logs to `prepare-light`. It
+  takes from one to ten minutes and writes that file, of 10 to 50 MB, beside the scene. The sun, the
+  sky and the lamps may change their colour in the game, and the sun may move between the directions that
+  it had in the plays. What moved in the plays, cloth and what broke are not in it: each receives this
+  light, but does not stop it or send its own. A lamp that moves lights only what it reaches. Run it again when something still
+  changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
   they are, the more it blurs, and a matt one shows nothing. What the picture does not show is a little
@@ -761,6 +777,42 @@ the one it has where it is deep.
   water does.
   Reflections look clean when the level has a `look`; without it they have some grain.
 
+## Liquids and sand in 2D
+
+`substances` describes what flows or piles up, and `pool` is the box of an entity in which they move. It
+needs `"physics": {"space": "2d"}`.
+
+```json
+"substances": {
+  "water": {"density": 1000, "color": [0.02, 0.16, 0.22], "clarity": 2.2, "shine": 0.9, "foam": 0.8},
+  "sand": {"density": 1600, "friction": 0.65, "color": [0.62, 0.42, 0.19], "grain": 0.7},
+  "lava": {"density": 2600, "viscosity": 900, "cohesion": 15, "color": [1, 0.17, 0.015], "light": 2.2,
+           "turns_into": {"water": "rock"}},
+  "rock": {"density": 2500, "friction": 1.2, "cohesion": 9000, "color": [0.03, 0.03, 0.03], "grain": 0.9}
+}
+```
+
+```json
+{"id": "pool", "position": [8, 4.5, 0], "size": [16, 9, 1], "color": [1, 1, 1],
+ "pool": {"cell": 0.1, "fill": [{"substance": "water", "position": [3, 2], "size": [4, 2]}]}}
+```
+
+- There is no kind of substance in the engine: the numbers make each one. `friction` is how steep it
+  piles up, `cohesion` how much it holds without a slope, and `viscosity` how thick it is.
+- The solid tiles of maps and every entity with `physics` that is not a sensor stop it, also after the
+  rules change a tile. It pushes the entities with `"motion": "dynamic"`: those with less `density`
+  float and the others sink.
+- `World::pour(id, substance, at, radius, speed)` pours into the free room of a ball; called in every
+  tick it is a spring. `World::scoop` takes out what is in a ball, and `World::substances_at` tells how
+  much of each there is, to know whether somebody swims or how full a tank is. All give square metres.
+- What leaves the box is gone. Characters are walls for it: it does not push them.
+- It moves 60 times per second, whatever the ticks are. What rests costs nothing.
+- `clarity` is how many metres of it things are seen through, `grain` how much its grains differ,
+  `shine` how much its edge shines, `foam` how white it gets where it is fast, and `light` how much it
+  gives. What gives light gets a dark crust in patches.
+- The time it takes grows with how much there is: 15,000 points, which are 37 square metres with `cell`
+  0.1, take about 2.5 ms each time while they move. Twice the `cell` is a quarter of the points.
+
 ## Cloth and hair
 
 Flags, curtains, capes and fur are described with a few numbers, and need no model or texture:
@@ -902,6 +954,36 @@ if let Some((column, row)) = world.tile_at("level", front) {
 - A drawing cut at the edge of its cell goes on in the next tile, so it has no outline there.
 - It cannot be together with `relief`. It is made when the level loads: about 40 ms for a drawing of 680 x 472
   pixels in one core of a server, and each drawing takes one core.
+### Ground that breaks at any point
+
+```rust
+use forja_schema::Dig;
+
+// The hero gets what the explosion took: the square metres of each tile of the `legend`.
+let taken = world.dig("level", &Dig::Ball { middle: [3.0, -1.5], radius: 1.2 });
+let stone = taken.get(&'#').copied().unwrap_or_default();
+// A bridge, only where there was nothing.
+world.fill("level", &Dig::Line { from: [4.0, 0.0], to: [9.0, 0.5], radius: 0.2 }, '#');
+```
+
+- `world.drop_loose("level", &hole)`, right after `dig` with the same hole, makes an entity of each piece that it
+  left in the air, and returns their names. A piece falls, turns, collides and stops the light as it was, has the
+  tag `loose`, and may be dug and dropped again. Other ground holds a piece, and so do the left, the right and
+  the bottom of the map. One of more than 256 tiles stays, and what is as small as dust disappears.
+- `Dig::Ball` is an explosion, `Dig::Line` a tunnel or the cut of a beam, and `Dig::Shape` the inside of any
+  closed line. All are in metres of a level seen from the front, also when the map moves or turns.
+- Each tile that is only partly there keeps how deep 16 x 16 points of it are. `World::is_solid_at` says whether
+  a point is ground, and `World::tile` still says which one. `fill` never changes the character of a tile
+  that has some ground.
+- A thin platform goes whole, when the hole reaches the middle of its top.
+- Saved games keep it. `run` shows how much of each tile is left in `dug` of `changed_tiles`, as
+  `[row, column, share]`.
+- What collides, what is seen and the light that it stops follow the edge of the hole in the same tick. In pixel
+  art each pixel is there or not; a drawing with `"smooth": true` has a smooth edge. The light finds a round edge.
+- `"rim": {"color": [0.4, 0.3, 0.25], "width": 0.12}` in the map multiplies the colours along the edge of what
+  was dug, such as burnt earth. The width is a share of a tile, up to 0.25.
+- Up to 12,769 tiles of an entity may be partly there; the ones after them are drawn whole
+  ([debt E370](docs/debt/E370.md)).
 
 ## Drawings in high resolution
 
@@ -990,9 +1072,26 @@ resolution.
 - `check` warns when nothing blocks the light, no lamp asks for it or no sheet receives it.
 - Rules change `body.blocks_light`, for a door that opens, and `body.lamp`.
 - `shadows` is another thing: it is for 3D levels, and costs more. Shapes and models receive these shadows but cast
-  none. Water, smoke, fog and reflections do not receive them, and a `look` with `bounced_light` has none.
+  none. Water, smoke, fog and reflections do not receive them.
 - A game without `flat_shadows` spends nothing on them. The first picture with one prepares them, so put it in the scene
   from the start and not in a rule later.
+
+### Light that bounces in a flat level
+
+`"look": {"bounced_light": true}` in a level with something that has `blocks_light` makes the light bounce
+across x and y: a torch gives the colour of a red wall to what is near it, and goes around corners and through
+cracks. It works in pixel art and in high resolution, and needs no other option.
+
+- The light from all sides, that of the `sun`'s `ambient` or of the `sky`, only enters through openings. A
+  closed cave without lamps is black, so give it a lamp or something that shines.
+- An entity with `blocks_light` whose sheet has no `lit`, `relief` or `volume` gives light of its own colours: lava, a
+  crystal, a lit window. It needs no `lamp`, and casts no sharp shadows.
+- Light goes a little into the ground and the walls, so that their edges are seen.
+- Only sprites and maps with `blocks_light` stop it or send it back with their colour. A lit background gives some
+  of its light to what is near. Puppets, shapes and models receive it but do not change it.
+- What is smaller than about a hundredth of the height of the picture is not seen by it.
+- Nothing is computed while nothing changes. When something does, the light goes to the new one in about an
+  eighth of a second.
 
 ## Drawn characters with bones
 
@@ -1505,7 +1604,8 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 - The game fills the page, so `--width` and `--height` do nothing, and it never closes by itself: Escape
   is one more key. `--fullscreen`, a captured mouse and, in most browsers, the sound start when the player
   first presses something.
-- It stops while its tab is hidden. Gamepads shake; no browser gives force feedback for wheels.
+- It stops while its tab is hidden, unless others [play in it](docs/network.md#connections). Gamepads shake; no
+  browser gives force feedback for wheels.
 - All the files of the folder of the game arrive before it starts, so leave out what it does not use.
 
 ## Where things are
@@ -1517,7 +1617,7 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 | `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
-| `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D; no scene uses it yet |
+| `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D |
 | `crates/forja-work` | Shares work out among the cores of the processor |
 | `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |

@@ -102,6 +102,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         world.ripples = ripples.resume(world.tick());
         world.looks.start(scene, world.look.as_ref());
         world.soft.resume(gravity_of(scene));
+        world.pools.resume(scene);
         world.maps = Arc::new(scene.maps.clone());
         world.lands = Arc::new(scene.lands.clone());
         world.copies = Arc::new(scene.copies.clone());
@@ -113,6 +114,12 @@ impl<S: Serialize + DeserializeOwned> World<S> {
             Physics::resume(settings, maps.clone(), solids, began_touching, touching)
         });
         Ok(world)
+    }
+}
+
+impl SaveError {
+    pub(crate) fn of(found: &[Diagnostic]) -> Self {
+        Self(first_of(found))
     }
 }
 

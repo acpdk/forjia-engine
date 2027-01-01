@@ -15,6 +15,7 @@ fast)
     cargo test --workspace --locked
     xvfb-run -a cargo test -p forja-cli --test drawing --locked -- --ignored
     xvfb-run -a cargo test -p minimal --test window --locked -- --ignored
+    xvfb-run -a cargo test -p together --test window --locked -- --ignored
     ;;
 full)
     # Everything without the slow link of a final build, and then every game as players get it.
@@ -51,7 +52,7 @@ cross)
     for target in aarch64-linux-android aarch64-apple-ios aarch64-pc-windows-msvc x86_64-apple-darwin; do
         rustup target add "$target"
         # The encryption of forja-connect is C, and needs the tools of each system: `native` compiles it.
-        cargo check --workspace --exclude forja-connect --target "$target" --locked
+        cargo check --workspace --exclude forja-connect --exclude together --target "$target" --locked
     done
     ;;
 android)
@@ -88,7 +89,7 @@ web)
     target=wasm32-unknown-unknown
     rustup target add "$target"
     cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files -p forja-station \
-        --target "$target" --locked -- -D warnings
+        -p forja-connect -p together --target "$target" --locked -- -D warnings
     # The driver that Chrome brings also reads the compressed textures of phones.
     # One test at a time: with several devices open at once it sometimes ends the program.
     chrome=${CHROME:-$(command -v google-chrome || command -v chromium)}

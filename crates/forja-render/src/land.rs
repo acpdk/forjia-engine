@@ -10,6 +10,7 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::coat_images::CoatImages;
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::sight::{Ball, Eye, Sight};
 use crate::view::{LatePipeline, Stage, Views};
@@ -61,11 +62,7 @@ pub(crate) struct Nodes {
 }
 
 impl Lands {
-    pub(crate) fn new(
-        device: &wgpu::Device,
-        views: &Views,
-        materials: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views, materials: &wgpu::BindGroupLayout) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -122,7 +119,7 @@ impl Lands {
     /// Those of every picture are made now for the stages in `used`.
     pub(crate) fn pipelines_with(
         &self,
-        device: &wgpu::Device,
+        device: &Device,
         coat: &MaterialArt,
         used: Option<&[Stage]>,
     ) -> Pipelines {

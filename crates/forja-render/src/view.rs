@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::contact::create_shade;
+use crate::device::Device;
 use crate::finish::create_step;
 use crate::flat_shadows::{self, FlatMaps};
 use crate::frame::{eye_of, to_bytes, view_projection};
@@ -18,8 +19,9 @@ use crate::reflections::SHARE;
 use crate::shadows::{MAPS, SIDE, ShadowMap};
 use crate::slots::KeptLamps;
 use crate::steady::moved;
+use crate::summed::ALL_LEVELS;
 use crate::volume::create_cells;
-use crate::world::{Around, LEVELS};
+use crate::world::Around;
 use crate::{Art, Frame, Item, PlacedLamp, reflections};
 
 /// Samples of each pixel in a clean picture: every graphics card can do this many.
@@ -34,6 +36,10 @@ pub(crate) enum Stage {
     Around,
     /// The picture with the shadows that few scenes ask for: lamps with `flat_shadows`, or a `focus`.
     Flat,
+    /// What stops the light of a flat level, for the light that bounces off it.
+    Blockers,
+    /// What receives the light of a flat level and does not stop it.
+    Backs,
     Room,
     /// How far each sample of a picture of several samples is, before anything is lit.
     First,
@@ -249,10 +255,12 @@ impl Stage {
     ];
 
     /// Those of images, which find how far they are while they are lit.
-    pub(crate) const OF_IMAGES: [Self; 10] = [
+    pub(crate) const OF_IMAGES: [Self; 12] = [
         Self::Picture,
         Self::Around,
         Self::Flat,
+        Self::Blockers,
+        Self::Backs,
         Self::Room,
         Self::CleanPicture,
         Self::CleanAround,
@@ -269,25 +277,28 @@ impl Stage {
 
     /// The same with others in place of [`Self::SHARE`] and [`Self::ALONE`].
     pub(crate) fn source_with(share: &str, alone: &str, source: &str) -> String {
-        let shared =
-            [include_str!("light.wgsl"), include_str!("around.wgsl"), include_str!("many.wgsl")];
-        [&shared.concat(), share, alone, source].concat()
+        let shared = [
+            include_str!("light.wgsl"),
+            include_str!("around.wgsl"),
+            include_str!("prepared.wgsl"),
+        ];
+        [&shared.concat(), include_str!("many.wgsl"), share, alone, source].concat()
     }
 
     /// Prepares a shader with what all of them share.
-    pub(crate) fn compile(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+    pub(crate) fn compile(device: &Device, label: &str, source: &str) -> wgpu::ShaderModule {
         Self::compile_whole(device, label, Self::source(source))
     }
 
     /// Prepares a shader that already has it.
     pub(crate) fn compile_whole(
-        device: &wgpu::Device,
+        device: &Device,
         label: &str,
         source: String,
     ) -> wgpu::ShaderModule {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl((source + &device.known.source()).into()),
         })
     }
 
@@ -349,21 +360,50 @@ impl Stage {
     pub(crate) fn options(self) -> wgpu::PipelineCompilationOptions<'static> {
         let constants: &[_] = match self {
             Self::Around => &[("KNOWS_SOFT", 1.0)],
-            Self::Flat => &[("KNOWS_AROUND", 0.0), ("KNOWS_FLAT", 1.0), ("KNOWS_SOFT", 1.0)],
-            Self::CleanPicture => &[("KNOWS_AROUND", 0.0), ("IS_CLEAN", 1.0)],
+            Self::Flat => &[
+                ("KNOWS_AROUND", 0.0),
+                ("KNOWS_PREPARED", 0.0),
+                ("KNOWS_FLAT", 1.0),
+                ("KNOWS_SOFT", 1.0),
+            ],
+            Self::Blockers => &[
+                ("KNOWS_AROUND", 0.0),
+                ("KNOWS_PREPARED", 0.0),
+                ("KNOWS_FLAT", 1.0),
+                ("ONLY", 1.0),
+            ],
+            Self::Backs => &[
+                ("KNOWS_AROUND", 0.0),
+                ("KNOWS_PREPARED", 0.0),
+                ("KNOWS_FLAT", 1.0),
+                ("ONLY", 2.0),
+            ],
+            // What a mirror shows has it too.
+            Self::Room => &[("KNOWS_AROUND", 0.0)],
+            Self::CleanPicture => {
+                &[("KNOWS_AROUND", 0.0), ("KNOWS_PREPARED", 0.0), ("IS_CLEAN", 1.0)]
+            }
             Self::CleanAround => &[("KNOWS_SOFT", 1.0), ("IS_CLEAN", 1.0)],
             Self::CleanFlat => &[
                 ("KNOWS_AROUND", 0.0),
+                ("KNOWS_PREPARED", 0.0),
                 ("KNOWS_FLAT", 1.0),
                 ("KNOWS_SOFT", 1.0),
                 ("IS_CLEAN", 1.0),
             ],
             Self::First | Self::Depth | Self::Shadows | Self::Moved => {
-                &[("KNOWS_AROUND", 0.0), ("SHOWS_NORMALS", 0.0)]
+                &[("KNOWS_AROUND", 0.0), ("KNOWS_PREPARED", 0.0), ("SHOWS_NORMALS", 0.0)]
             }
-            _ => &[("KNOWS_AROUND", 0.0)],
+            _ => &[("KNOWS_AROUND", 0.0), ("KNOWS_PREPARED", 0.0)],
         };
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
+    }
+
+    /// Whether the light of `frame` bounces across x and y, as in a flat level.
+    pub(crate) fn bounces_flat(frame: &Frame) -> bool {
+        frame.look.as_ref().is_some_and(|look| look.bounced_light)
+            && (frame.sprites.iter().any(|it| it.blocks_light)
+                || frame.maps.iter().any(|it| it.blocks_light))
     }
 
     /// The one that draws `frame`.
@@ -372,6 +412,7 @@ impl Stage {
         let has_focus = frame.look.as_ref().is_some_and(|look| look.focus.is_some())
             || !frame.focused.is_empty();
         match has_focus || frame.lamps.iter().any(|it| it.lamp.flat_shadows) {
+            _ if Self::bounces_flat(frame) => Self::Flat,
             _ if has_around => Self::Around,
             true => Self::Flat,
             false => Self::Picture,
@@ -685,14 +726,17 @@ impl Views {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &Frame,
-        (room, bounces): (&Item, &wgpu::TextureView),
+        (room, bounces, world): (&Item, &wgpu::TextureView, Option<&Around>),
         RoomView { numbers, lamps, sun_map, flat, .. }: RoomView,
     ) -> (Vec<wgpu::BindGroup>, wgpu::BindGroup, ShadowViews) {
         let lights = Lights::new(device, queue, &lamps, &[*room]);
-        let textures = self.shadows_of(device, sun_map.is_some(), &lamps, &flat);
+        let world = world.unwrap_or(&self.no_world);
+        let of_sun = sun_map.is_some();
+        let textures = Textures { world, ..self.shadows_of(device, of_sun, &lamps, &flat) };
         let faces = numbers.iter().map(|it| self.bind(device, it, &textures, &lights)).collect();
         let [any, ..] = &numbers;
-        let relight = self.bind(device, any, &Textures { bounces, ..self.nothing() }, &lights);
+        let relight =
+            self.bind(device, any, &Textures { bounces, world, ..self.nothing() }, &lights);
         let maps = sun_map.as_slice();
         let from = (&frame.camera, frame);
         (faces, relight, self.prepare_shadows(device, from, maps, (lamps, &lights)))
@@ -710,6 +754,28 @@ impl Views {
         worlds.map(|world| {
             self.bind(device, &numbers, &Textures { world, ..self.nothing() }, &lights)
         })
+    }
+
+    /// What `camera` sees of a flat level, with the light that bounced before.
+    pub(crate) fn bind_flat(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        (camera, size): (&Camera, (u32, u32)),
+        (flat, world): (&FlatMaps, &Around),
+    ) -> wgpu::BindGroup {
+        let matrix = view_projection(camera, size.0 as f32 / size.1 as f32);
+        let mut seen = Frame::new(camera.clone(), frame.background);
+        seen.sun = frame.sun.clone();
+        seen.sky.clone_from(&frame.sky);
+        seen.lamps.clone_from(&frame.lamps);
+        seen.lamps.iter_mut().for_each(|it| it.lamp.shadows = false);
+        let numbers = view_bytes(matrix, camera, ([false; 3], 0.0, 1.0), STILL, (&seen, &[]));
+        let lamps = tiles_of(&seen, (None, flat), Some(matrix), camera.position.into(), size);
+        let lights = Lights::new(device, queue, &lamps, &[]);
+        let flat = flat.view.as_ref().unwrap_or(&self.no_flat);
+        self.bind(device, &numbers, &Textures { flat, world, ..self.nothing() }, &lights)
     }
 
     /// The view of each map of lamps that are drawn before the rest.
@@ -957,7 +1023,7 @@ fn no_world(device: &wgpu::Device) -> Around {
     let levels = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("levels"),
         // They are zeros.
-        size: 16_u64.saturating_mul(LEVELS as u64),
+        size: 16_u64.saturating_mul(ALL_LEVELS as u64),
         usage: wgpu::BufferUsages::UNIFORM,
         mapped_at_creation: false,
     });

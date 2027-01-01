@@ -15,18 +15,20 @@ const PROBE_SIGHT = 2.0;
 const PROBE_STEP = 0.35;
 
 // Whether the light is computed at all. Without it, the pipelines of `Stage` leave this code out, so
-// that no game waits for what it does not ask for.
+// that no game waits for what it does not ask for. `HAS_BOXES` does it for all those of a game.
 override KNOWS_AROUND: bool = true;
 
 // The lowest corner of each box and the side of its cells, which is 0 when there are none.
-@group(0) @binding(12) var<uniform> levels: array<vec4f, LEVELS>;
+// Those of `prepared.wgsl` come after them.
+@group(0) @binding(12) var<uniform> levels: array<vec4f, LEVELS + PREPARED_LEVELS>;
 // Two squares for each probe: the light on a surface that looks at each side, with where the
 // probe moved in the last number, or -1 when it has no place out of things; and how far things are, with its square.
+// Or the cubes of `prepared.wgsl`.
 @group(0) @binding(13) var probes: texture_2d<f32>;
 
 // Whether this picture has it.
 fn has_around() -> bool {
-    return KNOWS_AROUND && levels[0].w > 0;
+    return has_prepared() || (HAS_BOXES && KNOWS_AROUND && levels[0].w > 0);
 }
 
 // The corner of a square of a probe, in pixels.
@@ -118,6 +120,7 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other:
 // The light from all sides on a surface at `place` that looks at `normal`, and how much of it is
 // known, from the finest box that has it.
 fn arriving(place: vec3f, normal: vec3f) -> vec4f {
+    if has_prepared() { return prepared_on(prepared_at(place, normal), normal); }
     return arriving_from(0, place, normal);
 }
 
@@ -135,6 +138,10 @@ fn arriving_from(first: i32, place: vec3f, normal: vec3f) -> vec4f {
 fn arriving_twice(place: vec3f, normal: vec3f, other: vec3f) -> Arriving {
     var sum = Arriving(vec4f(0), vec4f(0));
     if !has_around() { return sum; }
+    if has_prepared() {
+        let light = prepared_at(place, normal);
+        return Arriving(prepared_on(light, normal), prepared_on(light, other));
+    }
     for (var level = 0; level < LEVELS && sum.normal.a < 0.999; level++) {
         let more = arriving_in(level, place, normal, other, true);
         let left = 1 - sum.normal.a;
@@ -159,4 +166,29 @@ fn mirrored_with(around: vec4f, toward: vec3f, roughness: f32) -> vec3f {
     let bright = vec3f(0.2126, 0.7152, 0.0722);
     let seen = min(dot(around.rgb, bright) / max(dot(open, bright), 0.0001), 1);
     return mix(sky, mix(sky * seen, around.rgb, roughness), around.a);
+}
+
+// How much more a surface takes from the side that it looks at.
+const FLAT_FACING = 1.3;
+
+// The same in a flat level, as `flat_bounces.wgsl` writes it in `probes`: a quarter of the texture for what
+// arrives from each quarter of a turn. `levels` has the corner of the map at the top left, the metres between
+// two probes and -1, or -2 before the first bounce, and then how many probes there are.
+fn flat_around(place: vec3f, normal: vec3f) -> vec3f {
+    if levels[0].w < -1.5 { return vec3f(0); }
+    let count = levels[1].xy;
+    let away = (place.xy - levels[0].xy) * vec2f(1, -1) / levels[0].z;
+    let at = clamp(away + 0.25, vec2f(0.5), count - 0.5);
+    var sum = vec3f(0);
+    var whole = 0.0;
+    for (var side = 0; side < 4; side++) {
+        let corner = vec2f(f32(side & 1), f32(side >> 1));
+        let light = textureSampleLevel(probes, reflection_sampler, (at + corner * count) / (count * 2), 0).rgb;
+        // The middle of each quarter of a turn, counter-clockwise from the right.
+        let toward = vec2f(select(1.0, -1.0, side == 1 || side == 2), select(1.0, -1.0, side >= 2)) * 0.7071;
+        let weight = max(1 + FLAT_FACING * dot(toward, normal.xy), 0);
+        sum += light * weight;
+        whole += weight;
+    }
+    return sum / whole;
 }

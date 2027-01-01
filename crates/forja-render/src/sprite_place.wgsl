@@ -2,6 +2,10 @@
 // Whether it is a map. A sprite has one tile, which does not have to be looked for.
 override HAS_TILES: bool = true;
 
+// For the light that bounces in a flat level: 1 when only what stops the light is drawn, and 2 when only what
+// receives it and stops none is.
+override ONLY: u32 = 0;
+
 struct Sheet {
     cell: vec2u,
     columns: u32,
@@ -10,9 +14,17 @@ struct Sheet {
     light: u32,
 }
 @group(1) @binding(0) var<uniform> sheet: Sheet;
-// For each tile of a map, 0 when it is empty, or 1 plus the place of its cell in `cells`.
+struct Legend {
+    cells: array<vec4u, 64>,
+    // What multiplies the colours along the edge of what was dug, and its width in points.
+    rim: vec4f,
+}
+// For each tile of a map, 0 when it is empty, or 1 plus the place of its cell in `cells`; and 0 when it
+// is whole, or 1 plus its place in `dug`.
 @group(2) @binding(0) var tiles: texture_2d<u32>;
-@group(2) @binding(1) var<uniform> cells: array<vec4u, 64>;
+@group(2) @binding(1) var<uniform> legend: Legend;
+// How deep the points of each dug tile are, with one more around, as in `tile_maps.rs`.
+@group(2) @binding(2) var dug: texture_2d<f32>;
 
 struct Corner {
     @builtin(position) @invariant clip: vec4f,
@@ -61,6 +73,15 @@ fn corner_at(corner: vec2f, lift: vec3f, place: Place) -> Corner {
     out.front = normalize(cross(place.across, place.up));
     out.paint = place.paint;
     out.blocks = place.blocks;
+    if ONLY != 0 {
+        // The light of a lamp does not go through it to the other side.
+        let sides = vec2f(length(place.across), length(place.up));
+        out.blocks.y = min(out.blocks.y, min(sides.x, sides.y) / 2);
+        // As `casts_shadow` in `paints.rs`. The others are left out of the picture.
+        let is_there = place.paint.x >= 0.5 && place.paint.y == 0;
+        let is_one = select(place.blocks.x == 0 && sheet.light != 0, place.blocks.x != 0, ONLY == 1);
+        if !is_there || !is_one { out.clip = vec4f(2, 2, 2, 1); }
+    }
     return out;
 }
 
@@ -74,38 +95,112 @@ struct Spot {
     within: vec2f,
     // -1 in an empty tile.
     cell: i32,
+    // 1 plus its place in `dug`, or 0 when it is whole.
+    dug: u32,
 }
 
 fn spot_of(in: Corner) -> Spot {
     let at = in.tile + BETWEEN / vec2f(sheet.cell);
-    if !HAS_TILES { return Spot(vec2u(0), at, i32(in.cell)); }
+    if !HAS_TILES { return Spot(vec2u(0), at, i32(in.cell), 0); }
     let place = vec2u(clamp(at, vec2f(0), vec2f(textureDimensions(tiles) - 1)));
     var cell = i32(in.cell);
+    var slot = 0u;
     if in.cell < 0 {
-        let tile = textureLoad(tiles, place, 0).r;
-        if tile > 0 { cell = i32(cells[(tile - 1) / 4][(tile - 1) % 4]); }
+        let both = textureLoad(tiles, place, 0).rg;
+        slot = both.g;
+        let tile = both.r;
+        if tile > 0 { cell = i32(legend.cells[(tile - 1) / 4][(tile - 1) % 4]); }
     }
-    return Spot(place, at - vec2f(place), cell);
+    return Spot(place, at - vec2f(place), cell, slot);
+}
+
+const POINTS = 16.0;
+const AROUND = 18u;
+const ACROSS = 113u;
+
+// How many points a place is under the edge of what was dug, less than 0 where nothing is left; and
+// the way out, which is 0 far from the edge.
+fn depth_of(spot: Spot, within: vec2f) -> vec3f {
+    if !HAS_TILES || spot.dug == 0 { return vec3f(4, 0, 0); }
+    let corner = vec2u((spot.dug - 1) % ACROSS, (spot.dug - 1) / ACROSS) * AROUND;
+    let at = clamp(within, vec2f(0), vec2f(1)) * POINTS + 0.5;
+    let first = min(vec2u(at), vec2u(AROUND - 2));
+    let share = at - vec2f(first);
+    let a = textureLoad(dug, corner + first, 0).r;
+    let b = textureLoad(dug, corner + first + vec2u(1, 0), 0).r;
+    let c = textureLoad(dug, corner + first + vec2u(0, 1), 0).r;
+    let d = textureLoad(dug, corner + first + vec2u(1, 1), 0).r;
+    let depth = mix(mix(a, b, share.x), mix(c, d, share.x), share.y);
+    let slope = vec2f(mix(b - a, d - c, share.y), mix(c - a, d - b, share.x)) * 255.0 / 32.0;
+    return vec3f((depth * 255 - 127.5) / 32, -slope);
+}
+
+// What multiplies the colours under the edge of what was dug. `sharp` is how fast it changes.
+fn rim_of(depth: f32, sharp: f32) -> vec3f {
+    let width = legend.rim.w;
+    if !HAS_TILES || width == 0 { return vec3f(1); }
+    return mix(legend.rim.rgb, vec3f(1), saturate((depth - width) * sharp + 1));
+}
+
+// A relief that is round where the ground was dug, so that light finds the edge.
+fn rounded(bump: vec3f, depth: vec3f) -> vec3f {
+    if !HAS_TILES || depth.x >= ROUND { return bump; }
+    let way = depth.yz * (1 - depth.x / ROUND);
+    return normalize(vec3f(bump.xy + vec2f(way.x, -way.y), bump.z));
+}
+const ROUND = 2.5;
+
+// Furthest to one side that a light comes from for a drawing with volume, for each metre before it.
+const MOST_ASIDE = 1.4;
+
+// How much of a light arrives, next to what the flat front receives: 1 where `normal` looks to the
+// front, more where it turns to the light, whatever the depth at which the light is.
+fn facing_beside(normal: vec3f, front: vec3f, toward: vec3f) -> f32 {
+    let before = dot(toward, front);
+    let aside = toward - front * before;
+    let far = length(aside);
+    let side = aside / max(max(before, 0.0), far / MOST_ASIDE + 0.0001);
+    return max(dot(normal, front) + dot(normal, side), 0.0);
+}
+
+// The same for each way in which a sheet receives light, as `light` of `Sheet` says.
+fn facing_in(way: u32, normal: vec3f, front: vec3f, toward: vec3f) -> f32 {
+    if way == 2 { return 1.0; }
+    if way == 3 { return facing_beside(normal, front, toward); }
+    return dot(normal, toward);
 }
 
 // The light on an image that receives it, whose relief is `bump` if it has one. `contact` is how much
 // of the light from all sides reaches it.
+//
+// Each light and its shadow are read in one place for the three ways. The shader compiler of Windows copies
+// them to each place that reads them, and when they were four, a flat level was black.
 fn light_on(in: Corner, bump: vec3f, is_front: bool, contact: f32) -> vec3f {
     let front = select(-in.front, in.front, is_front);
     own_blocker = in.blocks;
-    if sheet.light == 2 {
-        return light_around(in.world, front) * contact
-            + view.sun_color.rgb * sun_at(in.world, front, 1)
-            + even_lamps_on(in.clip, in.world, front);
+    let way = sheet.light;
+    let relief = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
+    let normal = select(relief, front, way == 2);
+    // What the surface is for the maps of the shadows.
+    let flat = select(front, relief, way == 1);
+    var sum = light_around(in.world, normal) * contact;
+    let facing = facing_in(way, normal, front, view.sun.xyz);
+    if facing > 0 {
+        sum += view.sun_color.rgb * facing * sun_at(in.world, flat, 1) * select(1.0, past_near, way == 1);
     }
-    let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
-    if sheet.light == 3 {
-        return light_around(in.world, normal) * contact
-            + view.sun_color.rgb * sun_at(in.world, front, 1) * facing_beside(normal, front, view.sun.xyz)
-            + raised_lamps_on(in.clip, in.world, normal, front);
+    if way == 1 && are_many() { return sum + many_lamps_on(matt_side(normal), in.world); }
+    var left = lamps_near(in.clip);
+    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
+        let lamp = lamps[index];
+        let away = lamp.place - in.world;
+        let distance = length(away);
+        let share = lamp_share(lamp, distance, 0.1);
+        if share <= 0 { continue; }
+        let facing = facing_in(way, normal, front, select(away, away / max(distance, 0.0001), way == 1));
+        if facing <= 0 { continue; }
+        sum += lamp.color.rgb * share * facing * lamp_shadow(lamp, -away, flat);
     }
-    return light_around(in.world, normal) * contact + sun_on(in.world, normal)
-        + lamps_on(in.clip, in.world, normal);
+    return sum;
 }
 
 // As `Mix` in `paints.rs`.

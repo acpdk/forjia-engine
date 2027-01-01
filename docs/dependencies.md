@@ -6,12 +6,13 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | Crate | Used for |
 |---|---|
 | wgpu | Graphics on Vulkan, Metal, DirectX 12 and WebGPU |
-| wasm-bindgen, wasm-bindgen-futures, js-sys, web-sys | Only in a browser: its page, its devices and its sound. wgpu already brings them |
+| wasm-bindgen, wasm-bindgen-futures, js-sys, web-sys | Only in a browser: its page, its devices, its sound and its connections. wgpu already brings them |
 | glam | Vectors and matrices, in scalar mode and with sines from the `libm` crate, so results do not depend on the processor or the system |
 | rapier2d, rapier3d | Collisions and movement, with `enhanced-determinism` and without threads |
 | serde, serde_json, serde_path_to_error | Read and write JSON, with every number exact to the last bit (`float_roundtrip`); the place of a mistake |
 | schemars | JSON Schema of the formats, from the same types |
 | rand_pcg, rand_core | Random numbers with a published, stable sequence |
+| miniz_oxide | Makes smaller the copy of a game for who enters it late; `png` already brings it |
 | postcard | Compact bytes of the world for its hash, with the exact bits of each number; the packets of a game played over a network |
 | wtransport, tokio | Only in `forja-connect`: WebTransport, which is QUIC as browsers speak it, with the encryption of rustls and ring. They bring about 100 crates, so only a game that is played over a network should have them |
 | clap | Command line |

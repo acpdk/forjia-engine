@@ -264,7 +264,7 @@ fn seen(in: Corner) -> Seen {
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4f {
     var light = vec4f(0);
-    if is_drawn() { light = seen(in).light; }
+    if always() { light = seen(in).light; }
     return light;
 }
 

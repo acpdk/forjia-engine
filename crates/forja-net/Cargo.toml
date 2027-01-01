@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 forja-core = { workspace = true }
 forja-schema = { workspace = true }
+miniz_oxide = { workspace = true }
 postcard = { workspace = true }
 rand_core = { workspace = true }
 rand_pcg = { workspace = true }

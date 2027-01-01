@@ -1,10 +1,11 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
 
 use forja_core::{Game, HashError, Levels, Simulation, World, controls_of};
 use forja_schema::{Controls, InputFrame};
 
 use crate::clock::Clock;
+use crate::easing::Easing;
 use crate::held::{Held, Tick};
 use crate::messages::{BadPacket, FromClient, FromServer, MAX_PACKET_BYTES, read, write};
 use crate::server::{input_of, nobody};
@@ -31,7 +32,10 @@ pub struct Client<'a, G: Game> {
     unplayed: usize,
     /// What everybody did in the last tick that the server said.
     last: Tick,
+    /// After how many ticks the game is renewed, of those not played yet.
+    renewed: BTreeSet<u64>,
     clock: Option<Clock>,
+    easing: Easing,
     /// The fingerprints of `sure` and of the server at the same tick, when they are known.
     own_check: Option<(u64, u64)>,
     check: Option<(u64, u64)>,
@@ -50,18 +54,28 @@ pub struct Settled {
 impl<'a, G: Game> Client<'a, G> {
     /// Starts the game of `player`, who has the same rules and levels as the server.
     pub fn new(game: &'a G, levels: impl Into<Levels<'a>>, player: usize) -> Self {
-        let levels = levels.into();
+        Self::from(Simulation::new(game, levels), (0, nobody::<G>()), player)
+    }
+
+    /// Goes on from `sure`, the game after `sure_ticks` ticks, in whose last one everybody did `last`.
+    pub(crate) fn from(
+        sure: Simulation<'a, G>,
+        (sure_ticks, last): (u64, Tick),
+        player: usize,
+    ) -> Self {
         Self {
             player,
             controls: controls_of::<G>(),
-            sure: Simulation::new(game, levels),
-            sure_ticks: 0,
-            seen: Simulation::new(game, levels),
+            seen: sure.fork(),
+            sure,
+            sure_ticks,
             guesses: VecDeque::new(),
-            told: VecDeque::new(),
+            told: [last.clone()].into(),
             unplayed: 0,
-            last: nobody::<G>(),
+            last,
+            renewed: BTreeSet::new(),
             clock: None,
+            easing: Easing::default(),
             own_check: None,
             check: None,
             differs_since: None,
@@ -73,9 +87,15 @@ impl<'a, G: Game> Client<'a, G> {
         self.player
     }
 
-    /// The game to show.
+    /// The game as the rules have it now; [`Client::as_seen`] is the one to show.
     pub fn game(&self) -> &Simulation<'a, G> {
         &self.seen
+    }
+
+    /// Shows the game to `show` as this player sees it. What was guessed wrong goes to its place little by little.
+    pub fn as_seen<R>(&mut self, show: impl FnOnce(&Simulation<'a, G>) -> R) -> R {
+        let mut places = self.easing.places(&self.seen.world().bodies);
+        self.seen.as_seen_with(self.player, &mut places, show)
     }
 
     /// The last that the server said: nothing in it will change.
@@ -130,6 +150,7 @@ impl<'a, G: Game> Client<'a, G> {
             self.told.push_back(tick);
             self.unplayed = self.unplayed.saturating_add(1);
         }
+        self.renewed.extend(told.renewed.iter().filter(|tick| **tick > self.sure_ticks));
         let kept = ticks_in(KEPT, G::TICKS_PER_SECOND) as usize;
         let old = self.told.len().saturating_sub(self.unplayed.max(kept));
         self.told.drain(..old);
@@ -164,6 +185,7 @@ impl<'a, G: Game> Client<'a, G> {
         clock.played(tick);
         let guess = self.guess(Held::of(frame, &self.controls));
         self.seen.step(&input_of(&guess, &self.controls));
+        self.easing.pass(&self.seen.world().bodies, G::TICK_SECONDS);
         self.guesses.push_back(guess);
         true
     }
@@ -215,10 +237,18 @@ impl<'a, G: Game> Client<'a, G> {
                 settled.own_was_late |= guess.get(self.player) != tick.get(self.player);
             }
             self.last = tick;
+            if self.renewed.remove(&self.sure_ticks) {
+                is_right = false;
+                match self.sure.renewed() {
+                    Ok((sure, _)) => self.sure = sure,
+                    // The server could.
+                    Err(_) => self.differs_since = self.differs_since.or(Some(self.sure_ticks)),
+                }
+            }
             self.compare()?;
         }
         if !is_right {
-            self.seen = self.sure.fork();
+            let before = std::mem::replace(&mut self.seen, self.sure.fork());
             let guesses = std::mem::take(&mut self.guesses);
             settled.replayed = guesses.len();
             for own in guesses.into_iter().map(|mut guess| guess.get_mut(self.player)?.take()) {
@@ -226,6 +256,7 @@ impl<'a, G: Game> Client<'a, G> {
                 self.seen.step(&input_of(&guess, &self.controls));
                 self.guesses.push_back(guess);
             }
+            self.easing.correct(&before.world().bodies, &self.seen.world().bodies);
         }
         Ok(settled)
     }

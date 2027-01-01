@@ -1,7 +1,8 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_render::{Frame, Image, Item, PlacedLamp, Renderer};
+use forja_assets::{Material, Mesh, Model, Vertex};
+use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, Renderer};
 use forja_schema::{Camera, Lamp, Projection, Shape, Sun};
 
 const SIDE: u32 = 200;
@@ -72,6 +73,68 @@ fn lamps_add_up_without_showing_the_tiles_of_the_picture() {
     // No jump between two pixels, wherever a tile ends.
     let row: Vec<u8> = (0..SIDE).map(|x| together.rgba[((100 * SIDE + x) * 4) as usize]).collect();
     assert!(row.windows(2).all(|it| it[0].abs_diff(it[1]) < 24), "{row:?}");
+}
+
+#[test]
+fn beside_a_large_lamp_there_is_no_more_light_than_on_it() {
+    // The wall is 0.2 metres away from the centre of each one.
+    let light = |size: f32| {
+        let mut placed = lamp([0.0, 0.0, 0.2], [0.1; 3], 50.0);
+        placed.item.size = [size; 3];
+        let light = Renderer::new().unwrap().light(&wall(vec![placed]), SIDE, SIDE).unwrap();
+        light[(SIDE * SIDE / 2 + SIDE / 2) as usize][0]
+    };
+    // 0.1 / 0.2², and 0.1 / 1² on a lamp of two metres.
+    assert!((light(0.02) - 2.5).abs() < 0.15, "{}", light(0.02));
+    assert!((light(2.0) - 0.1).abs() < 0.005, "{}", light(2.0));
+}
+
+/// A polished wall of 10 metres as a model.
+fn polished() -> Model {
+    let corner = |x: f32, y: f32| Vertex {
+        position: [x, y, 0.0].into(),
+        normal: [0.0, 0.0, 1.0].into(),
+        uv: [0.0; 2],
+        color: [u16::MAX; 4],
+        bones: [0; 4],
+        weights: [u16::MAX, 0, 0, 0],
+    };
+    let vertices = vec![corner(-5.0, -5.0), corner(5.0, -5.0), corner(5.0, 5.0), corner(-5.0, 5.0)];
+    let material = Material { metallic: 1.0, roughness: 0.1, ..Material::default() };
+    let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
+    let bounds = [[-5.0, -5.0, 0.0].into(), [5.0, 5.0, 0.0].into()];
+    Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() }
+}
+
+#[test]
+fn the_highlight_of_a_lamp_is_as_wide_as_the_lamp() {
+    let mut renderer = Renderer::new().unwrap();
+    let models = [("polished".to_string(), polished())].into();
+    renderer.load(&Art { models, ..Art::default() }).unwrap();
+    // The brightest pixel, and how many have at least half of its light.
+    let shine = |size: f32, others: usize| {
+        let mut placed = lamp([0.013, 0.027, 2.0], [1.0; 3], 50.0);
+        placed.item.size = [size; 3];
+        let mut frame = wall(vec![placed]);
+        frame.items.clear();
+        frame.models = vec![PlacedModel {
+            model: "polished".to_string(),
+            animation: None,
+            expression: [].into(),
+            coat: None,
+            item: thing([0.0; 3], [10.0; 3]),
+        }];
+        // Beyond some lamps, each pixel looks at them in another way.
+        frame.lamps.extend(vec![lamp([0.0, 0.0, 60.0], [0.0; 3], 1.0); others]);
+        let light = renderer.light(&frame, SIDE, SIDE).unwrap();
+        let most = light.iter().map(|it| it[0]).fold(0.0, f32::max);
+        (most, light.iter().filter(|it| it[0] > most / 2.0).count())
+    };
+    for others in [0, 100] {
+        let (small, large) = (shine(0.02, others), shine(1.0, others));
+        assert!(large.0 < small.0 / 20.0, "{others}: {small:?} {large:?}");
+        assert!(large.1 > small.1 * 10, "{others}: {small:?} {large:?}");
+    }
 }
 
 #[test]

@@ -8,6 +8,7 @@ use forja_schema::Blend;
 
 use crate::Art;
 use crate::bodies::Bodies;
+use crate::device::Device;
 use crate::paints::{Mix, Painters};
 use crate::past::Moves;
 use crate::sprite_sheets::SheetLayouts;
@@ -65,7 +66,7 @@ pub(crate) struct AllDrawers {
 
 impl AllDrawers {
     pub(crate) fn new(
-        device: &wgpu::Device,
+        device: &Device,
         view: &wgpu::BindGroupLayout,
         sheets: &SheetLayouts,
         tiles: &wgpu::BindGroupLayout,
@@ -85,9 +86,10 @@ impl AllDrawers {
                     .iter()
                     .map(|stage| (*stage, program.late((*stage, has_tiles, None))))
                     .collect(),
-                painters: Painters::new(|stage, blend| {
-                    program.late((stage, has_tiles, Some(blend)))
-                }),
+                painters: {
+                    let late = |stage, blend| program.late((stage, has_tiles, Some(blend)));
+                    Painters::new(late).with_bounces(late)
+                },
             })
         };
         let all = Stage::OF_IMAGES;
@@ -184,7 +186,7 @@ pub(crate) type Look = (Stage, bool, Option<wgpu::BlendState>);
 
 /// A shader, compiled when something first needs it, and what it binds.
 pub(crate) struct Program {
-    device: wgpu::Device,
+    device: Device,
     label: &'static str,
     source: &'static str,
     /// How it takes light, as in [`Stage::SHARE`].
@@ -196,7 +198,7 @@ pub(crate) struct Program {
 
 impl Program {
     pub(crate) fn new(
-        device: &wgpu::Device,
+        device: &Device,
         (label, source): (&'static str, &'static str),
         layout: wgpu::PipelineLayout,
         corners: &'static Corners,

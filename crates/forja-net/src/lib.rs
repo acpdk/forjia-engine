@@ -7,6 +7,7 @@
 //!   waits for anybody.
 //! - A [`Client`] shows what its own player does at once. It guesses that the others go on as they were,
 //!   and when the server says otherwise it plays the last ticks again before the next picture.
+//! - A [`Host`] gives the places of a game to those who come, and a [`Guest`] asks for one.
 //! - The [`rehearsal`] plays a whole game over an invented bad network, the same way every time.
 //!
 //! Nothing here reads a clock or opens a connection: who calls says what time it is and carries the
@@ -16,13 +17,21 @@
 
 mod client;
 mod clock;
+mod copy;
+mod easing;
+mod greeting;
+mod guest;
 mod held;
+mod host;
 mod link;
 mod messages;
 pub mod rehearsal;
 mod server;
 
 pub use client::{Client, Settled};
+pub use greeting::{Key, Refusal};
+pub use guest::Guest;
+pub use host::Host;
 pub use link::{Link, Weather};
 pub use messages::{BadPacket, MAX_PACKET_BYTES};
 pub use server::Server;
