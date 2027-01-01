@@ -84,6 +84,7 @@ mod tests {
             sunny: Vec::new(),
             sources: Vec::new(),
             things: Vec::new(),
+            poses: Vec::new(),
         };
         let known = |looks: &[Look], has_light: bool| {
             let light = has_light.then(|| ("a.light".to_string(), Arc::new(light.clone())));

@@ -52,7 +52,12 @@ fn light(
             let place = (IVec3::from(cube) * 4 + inside).as_vec3() / (1 << level) as f32;
             for (index, (kind, light)) in light_of(level, place).into_iter().enumerate() {
                 if sources.len() <= index {
-                    sources.push(PreparedSource { kind, places: Vec::new(), light: Vec::new() });
+                    sources.push(PreparedSource {
+                        kind,
+                        pose: 0,
+                        places: Vec::new(),
+                        light: Vec::new(),
+                    });
                 }
                 sources[index].places.push(number);
                 sources[index].light.push(pack_light(&[light; 3]));
@@ -67,7 +72,17 @@ fn light(
     // The box that `frame` has.
     let (rotation, size) = (Quat::IDENTITY.to_array(), [2.0; 3]);
     let things = vec![PreparedThing { id: 1, position: [0.0; 3], rotation, size }];
-    PreparedLight { coarsest: 1.0, levels, cubes, places, below, sunny, sources, things }
+    PreparedLight {
+        coarsest: 1.0,
+        levels,
+        cubes,
+        places,
+        below,
+        sunny,
+        sources,
+        things,
+        poses: Vec::new(),
+    }
 }
 
 /// The light from all sides, the same everywhere, and nothing of the lamp.
@@ -249,6 +264,33 @@ fn what_arrives_sends_its_colour_to_what_is_beside_it() {
     let image = draw(&renderer(light), &frame);
     let pixel = pixel_at(&image, [1.4, 0.0]);
     assert!(pixel[0] > pixel[1] + 3, "{pixel:?}");
+}
+
+#[test]
+fn what_opens_gives_its_part_of_the_light_as_it_moves() {
+    let (shut, _) = floor(&[]);
+    let door = |x: f32| box_at([x, 5.0, 0.0]);
+    let place = |x: f32| {
+        let Item { id, position, rotation, size, .. } = door(x);
+        PreparedThing { id, position, rotation, size }
+    };
+    let mut light = PreparedLight { poses: vec![place(44.0)], ..shut };
+    light.things.push(place(40.0));
+    let count = light.places;
+    light.sources.push(PreparedSource {
+        kind: PreparedKind::SkyTop,
+        pose: 1,
+        places: (0..count).collect(),
+        light: vec![pack_light(&[Vec4::new(0.0, 0.3, 0.0, 0.3); 3]); count as usize],
+    });
+    let played = renderer(light.clone());
+    let seen = |x: f32| pixel_at(&draw(&played, &floor(&[door(x)]).1), [1.4, 0.0])[1];
+    let [before, half, open, beyond, after] = [40.0, 42.0, 44.0, 50.0, 40.0].map(seen);
+    assert!(before + 10 < half && half + 10 < open, "{before} {half} {open}");
+    assert!(beyond <= open && beyond > half, "{beyond}");
+    assert_eq!(before, after);
+    // A level without it has the light of when it was shut.
+    assert_eq!(pixel_at(&draw(&renderer(light), &floor(&[]).1), [1.4, 0.0])[1], before);
 }
 
 #[test]
