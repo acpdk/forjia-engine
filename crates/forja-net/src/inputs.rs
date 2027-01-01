@@ -12,7 +12,7 @@ pub(crate) struct Inputs {
     /// The tick after the last that arrived.
     arrived: u64,
     /// Whether anything did.
-    has_begun: bool,
+    pub(crate) has_begun: bool,
     last: Held,
     /// Actions that arrived too late and still have to count.
     owed: Held,

@@ -1,8 +1,7 @@
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 use forja_core::{Body, Vec3};
-use forja_schema::Scene;
 use miniz_oxide::deflate::compress_to_vec;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -43,25 +42,73 @@ pub(super) struct Records {
     /// Where each is in `of`.
     places: BTreeMap<String, usize>,
     /// As in the scene.
-    start: BTreeMap<String, Body>,
+    start: Arc<BTreeMap<String, Body>>,
     last: Number,
     /// Where those that may be told are in `of`.
     cells: Cells<usize>,
+    /// The numbers of those that went to another server since the last time.
+    handed: BTreeSet<Number>,
+    /// Those that go to another server now.
+    going: BTreeSet<String>,
 }
 
 impl Records {
-    pub(super) fn new(scene: &Scene, sight: f32) -> Self {
-        let start = scene.entities.iter().map(|entity| (entity.id.clone(), Body::from(entity)));
+    pub(super) fn new(start: Arc<BTreeMap<String, Body>>, sight: f32) -> Self {
         let cells = Cells::new(sight * LEAVES_AT);
-        Self { start: start.collect(), last: SURROUNDINGS, cells, ..Self::default() }
+        Self { start, last: SURROUNDINGS, cells, ..Self::default() }
     }
 
-    /// Notes how every entity is now.
-    pub(super) fn look(&mut self, bodies: &BTreeMap<String, Body>) {
+    /// Whether it is of this server.
+    pub(super) fn has(&self, id: &str) -> bool {
+        self.places.contains_key(id) && !self.going.contains(id)
+    }
+
+    /// What it was the last time.
+    pub(super) fn get(&self, id: &str) -> Option<&Record> {
+        self.of.get(*self.places.get(id)?)
+    }
+
+    /// Lets another server have what has one of `numbers`.
+    pub(super) fn hand(&mut self, numbers: &BTreeSet<Number>) {
+        let given = self.of.iter().filter(|record| numbers.contains(&record.number));
+        self.going.extend(given.map(|record| record.id.clone()));
+    }
+
+    /// Lets another server have this.
+    pub(super) fn let_go(&mut self, id: String) {
+        self.going.insert(id);
+    }
+
+    /// Whether what had this number went to another server since the last time.
+    pub(super) fn was_handed(&self, number: Number) -> bool {
+        self.handed.contains(&number)
+    }
+
+    /// Notes how every entity of this server is now. Of those not seen before, `is_ours` says which are.
+    pub(super) fn look(
+        &mut self,
+        bodies: &BTreeMap<String, Body>,
+        is_ours: impl Fn(&str, &Body) -> bool,
+    ) {
+        let going = std::mem::take(&mut self.going);
+        self.handed.clear();
+        if !going.is_empty() {
+            let handed = &mut self.handed;
+            self.of.retain(|record| {
+                let goes = going.contains(&record.id);
+                if goes {
+                    handed.insert(record.number);
+                }
+                !goes
+            });
+            self.number_places();
+        }
+        let mut there: usize = 0;
         for (id, body) in bodies {
             let known = self.places.get(id).and_then(|place| self.of.get_mut(*place));
             match known {
                 Some(record) => record.look(body),
+                None if !is_ours(id, body) => continue,
                 None => {
                     self.last = self.last.saturating_add(1);
                     let was_scenery = self.start.get(id).is_some_and(is_scenery);
@@ -81,16 +128,16 @@ impl Records {
                     });
                 }
             }
+            there = there.saturating_add(1);
         }
-        if self.of.iter().filter(|record| !record.is_gone).count() > bodies.len() {
+        if self.of.iter().filter(|record| !record.is_gone).count() > there {
             self.of.retain_mut(|record| {
                 if !record.is_gone && !bodies.contains_key(&record.id) {
                     record.end();
                 }
                 !record.is_gone || record.was_scenery
             });
-            let places = self.of.iter().enumerate();
-            self.places = places.map(|(place, record)| (record.id.clone(), place)).collect();
+            self.number_places();
         }
         let places = self.of.iter().enumerate().filter(|(_, record)| !record.is_scenery);
         self.cells.fill(
@@ -98,6 +145,16 @@ impl Records {
                 (place, record.body.position, record.body.size.length() / 2.0)
             }),
         );
+    }
+
+    fn number_places(&mut self) {
+        let places = self.of.iter().enumerate();
+        self.places = places.map(|(place, record)| (record.id.clone(), place)).collect();
+    }
+
+    /// All that somebody may have to be told.
+    pub(super) fn all(&self) -> impl Iterator<Item = &Record> {
+        self.of.iter().filter(|record| !record.is_scenery)
     }
 
     /// What who is at `place` may have, and how far it is.
@@ -118,6 +175,15 @@ impl Records {
 }
 
 impl Record {
+    pub(super) fn place(&self) -> Vec3 {
+        self.body.position
+    }
+
+    /// How far it reaches from there.
+    pub(super) fn reach(&self) -> f32 {
+        self.body.size.length() / 2.0
+    }
+
     fn look(&mut self, body: &Body) {
         let motion = Motion::of(body);
         self.has_moved = motion != self.motion;

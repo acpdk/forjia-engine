@@ -23,3 +23,5 @@
 | A client whose game is not the one of the server says so within a second | `a_client_with_another_game_finds_it_out` |
 | In a game for hundreds, each player has what is near as it is, and nothing of what is far | `each_player_has_what_is_near_as_it_is_and_nothing_of_what_is_far`, `players_come_and_go_while_the_game_goes_on`, `what_a_player_cannot_say_is_refused`, `players_far_apart_play_in_one_server_and_come_when_they_want` |
 | Who comes to a full game gets the place of who has been away for long, and of nobody else | `who_has_been_away_for_long_leaves_their_place_to_who_comes` |
+| A world shared by several servers is one for who plays: nothing is lost, doubled or jumps when it goes from one to another (exception: E289) | `a_world_of_several_servers_is_one_for_who_plays`, `a_bad_line_between_servers_loses_nothing`, `a_place_belongs_to_the_nearest_site_and_is_never_nearer_to_a_zone_than_it_is_told` |
+| In such a world players come through any server, die, appear in another zone and leave, and each is in one place | `players_come_die_and_go_wherever_they_are` |
