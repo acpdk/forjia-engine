@@ -170,6 +170,15 @@ pub struct PlacedLamp {
     pub item: Item,
 }
 
+impl PlacedLamp {
+    /// How wide its box is seen, in metres, as a mean of its sides.
+    #[must_use]
+    pub fn width(&self) -> f32 {
+        let [x, y, z] = self.item.size.map(|side| side.abs().min(self.lamp.reach));
+        ((x * y + y * z + z * x) / 3.0).sqrt()
+    }
+}
+
 /// Letters on the box of an item or above it.
 #[derive(Clone, Debug)]
 pub struct PlacedLabel {

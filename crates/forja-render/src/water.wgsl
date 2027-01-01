@@ -300,7 +300,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
         var lamps_left = lamps_near(in.clip);
         for (var index = next_lamp(&lamps_left); index < 128; index = next_lamp(&lamps_left)) {
             let ray = lamp_at(index, in.world, normal);
-            added += (matt + highlight(normal, eye, ray.toward, dull, vec3f(REFLECTION))) * ray.light;
+            added += (matt + wide_highlight(normal, eye, ray.toward, dull, ray.width, vec3f(REFLECTION))) * ray.light;
         }
     }
     // The fog before the ground is already in its light.

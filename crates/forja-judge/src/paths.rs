@@ -458,7 +458,8 @@ impl<'a> Judge<'a> {
     /// The share of the light of a lamp that a surface sends to `eye`.
     pub(crate) fn lamp_light(&self, hit: &Hit, eye: Vec3, placed: &PlacedLamp) -> Vec3 {
         let Some((toward, distance, light)) = reaches(placed, hit.place) else { return Vec3::ZERO };
-        let sent = hit.surface.sends(toward, eye) * light;
+        let sent =
+            hit.surface.sends_wide(toward, eye, placed.width() / 2.0 / distance.max(0.1)) * light;
         if sent.max_element() <= 0.0 || !placed.lamp.shadows {
             return sent;
         }
@@ -592,7 +593,7 @@ fn reaches(placed: &PlacedLamp, place: Vec3) -> Option<(Vec3, f32, f32)> {
     let away = Vec3::from(placed.item.position) - place;
     let distance = away.length();
     let end = 1.0 - (distance / placed.lamp.reach).powi(4);
-    let light = end * end / (distance * distance).max(0.01);
+    let light = end * end / distance.max(0.1).max(placed.width() / 2.0).powi(2);
     (distance < placed.lamp.reach).then(|| (away / distance.max(1e-4), distance, light))
 }
 

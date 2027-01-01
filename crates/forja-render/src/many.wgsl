@@ -102,7 +102,8 @@ fn sent_by(surface: LitSide, lamp: Lamp, place: vec3f, clear: f32) -> vec3f {
     if facing <= 0 && !LIGHTS_BEHIND { return behind; }
     var share = surface.matt;
     if surface.roughness > 0 {
-        share += highlight(surface.normal, surface.eye, toward, surface.roughness, surface.reflection);
+        let width = seen_width(lamp, distance);
+        share += wide_highlight(surface.normal, surface.eye, toward, surface.roughness, width, surface.reflection);
     }
     let front = share * light * lit_share(facing, clear);
     return front + select(vec3f(0), behind, LIGHTS_BEHIND);
