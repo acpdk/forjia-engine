@@ -34,6 +34,7 @@ half = "2.7"
 hound = "3.5"
 js-sys = "0.3"
 kira = { version = "0.12.6", default-features = false, features = ["flac"] }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 png = "0.18"
 pollster = "1"
 postcard = { version = "1", default-features = false, features = ["use-std"] }

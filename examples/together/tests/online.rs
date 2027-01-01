@@ -21,6 +21,20 @@ fn a_game_is_served_and_everybody_who_joins_plays_the_same() {
 }
 
 #[test]
+fn who_comes_when_the_game_has_begun_plays_it_as_it_is() {
+    let (_program, output, server) = serve(&["--players", "1", "--ticks", "480"]);
+    let first = join(&server, SCENE, "0");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let players = [first, join(&server, SCENE, "1")];
+    let seen = players.map(|mut player| answer(player.0.stdout.take().unwrap()));
+    let served = answer(output);
+    for player in &seen {
+        assert_eq!(player["data"]["hash"], served["data"]["hash"], "{player}");
+        assert_eq!(player["data"]["ticks"], 480);
+    }
+}
+
+#[test]
 fn who_has_another_scene_is_told_so_and_who_finds_no_server_too() {
     let (_program, _output, mut server) = serve(&["--ticks", "1"]);
     let scene = std::fs::read_to_string(SCENE).unwrap().replacen("\"seed\": 1", "\"seed\": 2", 1);
