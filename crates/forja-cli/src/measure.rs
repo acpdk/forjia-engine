@@ -18,15 +18,20 @@ const WARM_UP: u32 = 5;
 /// A thing that a scene may do without, its name, and how to leave it out.
 type Part = (&'static str, fn(&mut Frame));
 
-const PARTS: [Part; 18] = [
+const PARTS: [Part; 22] = [
     ("sun shadows", |frame| frame.sun.shadows = false),
     ("lamp shadows", |frame| frame.lamps.iter_mut().for_each(|it| it.lamp.shadows = false)),
+    ("flat shadows", |frame| {
+        frame.lamps.iter_mut().for_each(|it| it.lamp.flat_shadows = false);
+    }),
     ("lamps", |frame| frame.lamps.clear()),
-    ("many lamps", |frame| {
+    ("auto exposure", |frame| {
         if let Some(look) = &mut frame.look {
-            look.many_lamps = false;
+            look.auto_exposure = None;
         }
     }),
+    ("many lamps", |frame| frame.quality.many_lamps = false),
+    ("steady", |frame| frame.quality.steady = false),
     ("rooms", |frame| frame.rooms.clear()),
     ("contact shade", |frame| {
         if let Some(look) = &mut frame.look {
@@ -38,14 +43,15 @@ const PARTS: [Part; 18] = [
             look.bounced_light = false;
         }
     }),
-    ("skip hidden", |frame| {
-        if let Some(look) = &mut frame.look {
-            look.skip_hidden = false;
-        }
-    }),
     ("mirrors", |frame| {
         if let Some(look) = &mut frame.look {
             look.mirrors = false;
+        }
+    }),
+    ("focus", |frame| {
+        frame.focused.clear();
+        if let Some(look) = &mut frame.look {
+            look.focus = None;
         }
     }),
     ("look", |frame| frame.look = None),
@@ -56,6 +62,7 @@ const PARTS: [Part; 18] = [
     ("effects", |frame| frame.effects.clear()),
     ("smoke", |frame| frame.smokes.clear()),
     ("water", |frame| frame.waters.clear()),
+    ("pools", |frame| frame.pools.clear()),
     ("models", |frame| frame.models.clear()),
     ("pieces", |frame| frame.pieces.clear()),
     ("cloth", |frame| frame.cloths.clear()),
@@ -158,6 +165,9 @@ pub(crate) fn measure<G: Game>(
         leave_out(&mut less);
         without.insert(name.to_owned(), milliseconds(time(&less)?.0));
     }
+    let mut skips = frame.clone();
+    skips.quality.skip_hidden = true;
+    let skips_hidden = milliseconds(time(&skips)?.0);
     let data = json!({
         "adapter": renderer.adapter_name(), "tick": replay.world().ticks_played(),
         "width": size.0, "height": size.1, "pictures": pictures,
@@ -168,6 +178,7 @@ pub(crate) fn measure<G: Game>(
         "milliseconds_on_card": moved,
         "milliseconds_on_card_nothing_moved": kept,
         "milliseconds_without": without,
+        "milliseconds_skipping_hidden": skips_hidden,
     });
     let summary = format!("A picture takes {:.2} ms", middle.as_secs_f64() * 1000.0);
     Ok(Envelope::success(summary, data))

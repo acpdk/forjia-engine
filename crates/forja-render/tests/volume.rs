@@ -23,7 +23,7 @@ fn frame(projection: Projection, sun: Sun, items: Vec<Item>) -> Frame {
 }
 
 fn sun(direction: [f32; 3], color: f32, ambient: [f32; 3]) -> Sun {
-    Sun { direction, color: [color; 3], ambient, shadows: true }
+    Sun { direction, color: [color; 3], ambient, shadows: true, ..Sun::default() }
 }
 
 fn draw(frame: &Frame) -> Image {
@@ -88,7 +88,7 @@ fn fog_shines_around_the_sun_and_covers_the_sky() {
 #[test]
 fn a_lamp_shines_in_the_fog_around_it_but_not_behind_a_wall() {
     let mut frame = frame(DEEP, sun([0.0, 1.0, 0.0], 0.0, BLACK), Vec::new());
-    let lamp = Lamp { color: [9.0; 3], reach: 12.0, shadows: true };
+    let lamp = Lamp { color: [9.0; 3], reach: 12.0, shadows: true, ..Lamp::default() };
     frame.lamps = vec![PlacedLamp { lamp, item: cuboid([0.0; 3], [0.1; 3]) }];
     let row = |frame: &Frame| {
         let image = draw(frame);
@@ -107,7 +107,8 @@ fn a_lit_fog_is_smooth_and_always_the_same() {
     let roof = cuboid([-20.0, 6.0, 0.0], [40.0, 0.2, 200.0]);
     let mut frame = frame(DEEP, sun([0.5, 1.0, 0.0], 3.0, BLACK), vec![roof]);
     for steady in [false, true] {
-        frame.look = Some(Look { steady, ..Look::default() });
+        frame.look = Some(Look::default());
+        frame.quality.steady = steady;
         let image = draw(&frame);
         assert!(draw(&frame) == image);
         let row: Vec<_> = (5..90).map(|x| green(&image, x as f32 / 96.0, 0.5)).collect();

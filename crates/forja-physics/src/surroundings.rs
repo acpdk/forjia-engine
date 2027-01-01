@@ -3,13 +3,14 @@
 
 use glam::Vec3;
 
+use super::engine::AllTiles;
 use super::parry::bounding_volume::BoundingVolume;
 use super::parry::query::{DefaultQueryDispatcher, PersistentQueryDispatcher};
 use super::rapier::{
     ColliderHandle, ContactManifold, Pose, QueryFilter, QueryFilterFlags, QueryPipeline, Real,
     Rotation, Shape, Vector,
 };
-use super::{moved, vector};
+use super::{face_of, moved, vector};
 
 /// The gap that a character leaves to everything, in metres, so that rounding never puts it inside.
 pub(crate) const SKIN: Real = 0.005;
@@ -34,6 +35,7 @@ pub(crate) struct Surface {
 #[derive(Clone, Copy)]
 pub(crate) struct Surroundings<'a> {
     pub(crate) query: QueryPipeline<'a>,
+    pub(crate) tiles: &'a AllTiles,
     pub(crate) shape: &'a dyn Shape,
     pub(crate) rotation: Rotation,
 }
@@ -110,7 +112,10 @@ impl<'a> Surroundings<'a> {
             for manifold in &manifolds {
                 let normal = -moved(Vec3::ZERO, place.transform_vector(manifold.local_n1));
                 let nearest = self.nearest(manifold, &between, other.shape());
-                let nearest = nearest.filter(|(distance, _)| *distance <= reach);
+                let nearest = nearest.filter(|(distance, _)| {
+                    *distance <= reach
+                        && self.tiles.stops(*collider, &self.query, (normal, *distance))
+                });
                 found.extend(nearest.map(|(distance, point)| Surface {
                     collider: *collider,
                     normal,
@@ -144,6 +149,8 @@ impl<'a> Surroundings<'a> {
             Some((place, shape)) => (between.inverse().inv_mul(place), &**shape),
             None => (*between, other),
         };
+        let face = face_of(other, contact.subshape2);
+        let other = face.as_ref().map_or(other, |it| it as &dyn Shape);
         let way = moved(Vec3::ZERO, contact.local_n1);
         let own = self.shape.as_support_map()?.local_support_point(contact.local_n1);
         let theirs = other.as_support_map()?.support_point(&between, vector(-way));

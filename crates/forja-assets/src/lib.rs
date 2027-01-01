@@ -13,6 +13,7 @@ mod error;
 mod field;
 mod font;
 mod geometry;
+mod land;
 mod layers;
 mod material;
 mod model;
@@ -22,15 +23,20 @@ mod shapes;
 mod source;
 mod texture;
 mod tree;
+mod volume;
+mod widen;
 
 pub use error::AssetError;
 pub use field::{Field, FieldCell};
 pub use font::{Font, LETTER_SIDE, Letter, LetterPicture};
 pub use forja_work::{in_parallel, in_the_background};
+pub use land::load_heights;
 pub use model::{
-    Alpha, Content, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh, Model, Texture,
-    TextureUse, Vertex, Wrap,
+    Alpha, Content, HeldTextures, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh,
+    Model, SharedTextures, Texture, TextureUse, Vertex, Wrap,
 };
 pub use patches::{Patch, Patches, Step};
-pub use rig::{Layer, MAX_BONES, Rig};
+pub use rig::{Layer, MAX_BONES, Rig, corner_move};
 pub use shapes::Shift;
+pub use source::{read as read_file, read_text};
+pub use volume::volume_of;

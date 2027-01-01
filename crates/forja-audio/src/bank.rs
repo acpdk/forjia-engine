@@ -3,25 +3,34 @@ use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
 use forja_schema::{Diagnostic, Fade, RoomEcho, SOUND_FIX, SOUND_RATE, Sounds};
+use kira::Decibels;
 use kira::sound::static_sound::StaticSoundData;
+
+use crate::music::Recorded;
+use crate::path_filter::PathModel;
 
 /// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
 pub const MAX_SOUND_SECONDS: usize = 1_200;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Every sound of a game in memory, ready to play.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SoundBank {
     pub(crate) cues: BTreeMap<String, Cue>,
     pub(crate) loops: BTreeMap<String, LoopCue>,
-    pub(crate) music: Option<StaticSoundData>,
+    pub(crate) music: BTreeMap<String, Recorded>,
     /// Each file once, and the list that says what it is for.
     pub(crate) recordings: BTreeMap<String, StaticSoundData>,
     pub(crate) list: Option<Sounds>,
     pub(crate) echoes: BTreeMap<String, RoomEcho>,
+    pub(crate) path_model: PathModel,
+    /// Whether the effects only make the music give way.
+    pub(crate) is_only_music: bool,
+    pub(crate) music_ducking_db: f32,
 }
 
 /// What is heard when an event happens.
+#[derive(Clone)]
 pub(crate) struct Cue {
     pub variants: Vec<StaticSoundData>,
     pub volume_db: f32,
@@ -29,12 +38,14 @@ pub(crate) struct Cue {
 }
 
 /// A sound that lasts, with its recordings by rising `at`.
+#[derive(Clone)]
 pub(crate) struct LoopCue {
     pub layers: Vec<LoopLayer>,
     pub volume_db: f32,
     pub fade: Option<Fade>,
 }
 
+#[derive(Clone)]
 pub(crate) struct LoopLayer {
     pub data: StaticSoundData,
     pub at: f32,
@@ -79,12 +90,24 @@ impl SoundBank {
             (name.clone(), LoopCue { layers, volume_db: cue.volume_db, fade: cue.fade })
         });
         let loops = loops.collect();
-        let music = sounds.music.as_ref().and_then(|music| {
-            let data = load("music.file", &music.file)?;
-            Some(data.volume(music.volume_db).loop_region(..))
+        let music = sounds.all_music().filter_map(|(name, place, music)| {
+            let data = load(&format!("{place}.file"), &music.file)?;
+            Some((name.to_string(), (data.frames, Decibels(music.volume_db).as_amplitude())))
         });
+        let music = music.collect();
         let echoes = sounds.echoes.clone();
-        Self { cues, loops, music, echoes, ..Self::default() }
+        Self {
+            cues,
+            loops,
+            music,
+            echoes,
+            path_model: PathModel {
+                occlusion: sounds.occlusion,
+                air_absorption: sounds.air_absorption,
+            },
+            music_ducking_db: sounds.music_ducking_db,
+            ..Self::default()
+        }
     }
 }
 

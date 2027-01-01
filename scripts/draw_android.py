@@ -37,7 +37,7 @@ def adb(*command):
 def main():
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    program = package_android.build("starter", "x86_64-linux-android", is_library=False)
+    program = package_android.build("starter", "x86_64-linux-android", is_library=False, for_players=False)
     with tempfile.TemporaryDirectory() as folder:
         check_pictures.write_scenes(Path(folder))
         adb("shell", f"rm -rf {THERE}")

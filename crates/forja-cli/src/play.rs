@@ -8,10 +8,10 @@ use std::{thread, time::Instant};
 
 use clap::Args;
 use forja_audio::Volumes;
-use forja_core::{Game, Input, MAX_TICKS_PER_SECOND, Simulation};
+use forja_core::{Game, MAX_TICKS_PER_SECOND, Simulation};
 use forja_platform::{ControlMap, Platform, PlatformError, WindowOptions};
 use forja_render::{Art, WindowRenderer};
-use forja_schema::{Forces, Look};
+use forja_schema::{Forces, InputFrame, Look};
 use serde_json::{Value, json};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,15 +19,14 @@ use crate::ahead::Ahead;
 use crate::envelope::Envelope;
 use crate::files::read_bindings;
 use crate::levels::LevelFiles;
-use crate::pace::Pace;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pace::Rate;
-use crate::report::{describe, frame_of, render_failure, status_name, with_warnings};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::resolution::ready_to_enlarge;
+use crate::quality::QualityMode;
+use crate::report::{frame_of, render_failure};
 use crate::save::SavedGame;
 use crate::screen::{Picture, Screen};
 use crate::sound::LiveSound;
+use crate::table::{Alone, Step, Table};
 use crate::times::{Clock, Press, Spread};
 
 /// How long the last picture stays after the game ends.
@@ -54,6 +53,14 @@ pub(crate) struct PlayOptions {
     bindings: String,
     #[command(flatten)]
     from: SavedGame,
+    /// Play in the game that `serve` serves at this address, such as `203.0.113.7:4433`
+    #[cfg(feature = "online")]
+    #[arg(long, conflicts_with = "from")]
+    join: Option<String>,
+    /// The fingerprint that `serve` wrote. Without it, this computer has to trust the certificate of the server
+    #[cfg(feature = "online")]
+    #[arg(long, requires = "join")]
+    fingerprint: Option<String>,
     /// Stop after this many ticks
     #[arg(long)]
     ticks: Option<u64>,
@@ -63,13 +70,13 @@ pub(crate) struct PlayOptions {
     /// Never cut a picture, which is what happens without it too
     #[arg(long, hide = true)]
     vsync: bool,
+    /// What to prefer. The game decides the rest while it is played, for this computer and this screen
+    #[arg(long, value_enum, default_value_t)]
+    quality_mode: QualityMode,
     /// Pictures to show in a second instead of those that the game asks for, up to its ticks. A slower
     /// screen shows fewer
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_TICKS_PER_SECOND)))]
     fps: Option<u32>,
-    /// Always draw every pixel, also when the computer cannot show enough pictures per second with them
-    #[arg(long)]
-    keep_resolution: bool,
     #[arg(long)]
     fullscreen: bool,
     /// Most force of the wheel, and rumble of a gamepad, in percent; start low with a strong wheel
@@ -91,6 +98,9 @@ pub(crate) struct PlayOptions {
     /// Volume of every other sound in percent
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(..=100))]
     effects_volume: u8,
+    /// Each sound comes from its side as around a head; only for headphones
+    #[arg(long)]
+    headphones: bool,
     #[arg(long, default_value_t = 1280, value_parser = clap::value_parser!(u32).range(1..=16384))]
     width: u32,
     #[arg(long, default_value_t = 720, value_parser = clap::value_parser!(u32).range(1..=16384))]
@@ -111,7 +121,12 @@ impl PlayOptions {
     #[cfg(not(target_arch = "wasm32"))]
     fn rate<G: Game>(&self, platform: &Platform) -> Rate {
         let wanted = self.fps.unwrap_or(G::PICTURES_PER_SECOND).min(G::TICKS_PER_SECOND);
-        Rate { wanted, screen: platform.screen_rate(), tears: self.tear }
+        let asked = Rate { wanted, screen: platform.screen_rate(), tears: self.tear };
+        if self.fps.is_none() && self.quality_mode == QualityMode::Performance {
+            asked.fastest(G::TICKS_PER_SECOND)
+        } else {
+            asked
+        }
     }
 
     fn volumes(&self) -> Volumes {
@@ -124,16 +139,34 @@ impl PlayOptions {
 /// Opens a window and plays until the game ends or the player closes it.
 pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Envelope, Envelope> {
     let levels = Arc::new(LevelFiles::read(game, &options.scene)?);
-    let mut simulation = options.from.simulation(game, &levels)?;
-    let art = {
-        let world = simulation.world();
-        art_of(&levels, None, (world.level(), world.look.as_ref()), options)?
-    };
+    #[cfg(feature = "online")]
+    if let Some(address) = options.join.clone() {
+        let server = crate::online::ServerPlace::new(address, options.fingerprint.clone());
+        let clock = Clock::start();
+        let away = crate::online::Away::enter(game, &levels, server, clock).await?;
+        return show(&levels, away, (options, clock)).await;
+    }
+    let simulation = options.from.simulation(game, &levels)?;
+    let clock = Clock::start();
+    show(&levels, Alone::new(simulation), (options, clock)).await
+}
+
+/// Opens a window for the game of `table`.
+async fn show<'a, G: Game>(
+    levels: &'a Arc<LevelFiles>,
+    mut table: impl Table<'a, G>,
+    (options, clock): (&PlayOptions, Clock),
+) -> Result<Envelope, Envelope> {
+    let art = table.look(|seen| {
+        let world = seen.world();
+        art_of(levels, None, (world.level(), world.look.as_ref()))
+    })?;
     let controls = read_bindings::<G>(&options.bindings, &art.fonts)?;
     let mut platform = Platform::new().map_err(platform_failure)?;
     let mut sound = match &options.sounds {
         Some(sounds) => {
-            LiveSound::open(&platform, sounds, options.volumes(), options.sound_buffer)?
+            let volumes = options.volumes();
+            LiveSound::open(&platform, sounds, volumes, options.headphones, options.sound_buffer)?
         }
         None => LiveSound::silent(),
     };
@@ -151,26 +184,27 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     let mut renderer = renderer.map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
-    let clock = Clock::start();
-    let screen = Screen::start(renderer, Some(window), clock, options.keep_resolution);
+    let screen = Screen::start(renderer, Some(window), clock, options.quality_mode);
     #[cfg(target_arch = "wasm32")]
-    if let Some(picture) = picture_of(&platform, &simulation, (options, clock.now(), None)) {
+    if let Some(picture) =
+        table.look(|seen| picture_of(&platform, seen, (options, clock.now(), None)))
+    {
         screen.warm_up(&picture).await;
     }
     platform.show_window().map_err(platform_failure)?;
     #[cfg(not(target_arch = "wasm32"))]
     let ahead = {
-        let levels = Arc::clone(&levels);
+        let levels = Arc::clone(levels);
         Ahead::start(move |level| levels.prepare_art(level).ok())
     };
     #[cfg(not(target_arch = "wasm32"))]
-    ahead.prepare(&levels.scene(simulation.world().level()).levels);
+    table.look(|seen| ahead.prepare(&levels.scene(seen.world().level()).levels));
     let mut show_level = |level: Option<&str>, look: Option<&Look>| {
         #[cfg(not(target_arch = "wasm32"))]
         let ready = level.and_then(|level| ahead.take(level));
         #[cfg(target_arch = "wasm32")]
         let ready = None;
-        let art = art_of(&levels, ready, (level, look), options)?;
+        let art = art_of(levels, ready, (level, look))?;
         read_bindings::<G>(&options.bindings, &art.fonts)?;
         #[cfg(not(target_arch = "wasm32"))]
         screen.load(art);
@@ -181,7 +215,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
         Ok(())
     };
     let ended = run(
-        &mut simulation,
+        &mut table,
         (&mut platform, &controls, &screen, &mut sound),
         &mut show_level,
         (options, clock),
@@ -190,14 +224,17 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
     platform.feel(&Forces::default());
     let times = screen.finish();
 
-    let status = simulation.status();
-    let mut data =
-        describe(simulation.world(), status, &simulation.forces(), &simulation.sound_loops(), &[])?;
+    let (pauses, rules) = match (ended, &times) {
+        (Ok(ended), _) => ended,
+        // Why the pictures stopped says more.
+        (Err(_), Err(_)) => Default::default(),
+        (Err(failure), Ok(_)) => return Err(failure),
+    };
+    let (mut envelope, mut data) = table.finish(clock.now()).await?;
     let times = match times {
         Ok(times) => times,
         Err(error) => return Err(render_failure(error).with_data(data)),
     };
-    let (pauses, rules) = ended?;
     if let Value::Object(fields) = &mut data {
         fields.insert("frames_shown".to_string(), json!(times.shown()));
         fields.insert("pictures".to_string(), times.describe());
@@ -205,9 +242,7 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
         fields.insert("pauses".to_string(), json!(pauses));
         fields.insert("sound".to_string(), sound.describe());
     }
-    let ticks = simulation.world().ticks_played();
-    let summary = format!("{} after {ticks} ticks", status_name(status));
-    let mut envelope = with_warnings(Envelope::success(summary, data), simulation.world());
+    envelope = envelope.with_data(data);
     if options.fps.is_some_and(|fps| fps > G::TICKS_PER_SECOND) {
         envelope = envelope.with_warning(format!(
             "`--fps` was {0}, because the game has {0} ticks per second and more pictures would show the same",
@@ -219,65 +254,87 @@ pub(crate) async fn live<G: Game>(game: &G, options: &PlayOptions) -> Result<Env
 
 /// Plays until the end. Returns how many times the game was hidden, which pauses it, and what each
 /// tick took.
-async fn run<G: Game>(
-    simulation: &mut Simulation<'_, G>,
+async fn run<'a, G: Game, T: Table<'a, G>>(
+    table: &mut T,
     (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
     show_level: &mut ShowLevel<'_>,
     (options, clock): (&PlayOptions, Clock),
 ) -> Result<(u64, Spread), Envelope> {
     let (mut pauses, mut rules) = (0_u64, Spread::default());
-    let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(simulation.world().ticks_played());
-    let mut pace = Pace::new(G::TICKS_PER_SECOND, clock.now());
+    let (first, mut level) =
+        table.look(|it| (it.world().ticks_played(), it.world().level().map(str::to_string)));
+    let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(first);
+    table.begin(clock.now());
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
-    while simulation.world().ticks_played() < ticks && ticks_after_the_end > 0 {
-        wait_for_tick(platform, screen, || pace.left(clock.now())).await;
-        if platform.is_hidden() {
+    let mut was_hidden = false;
+    while table.look(|it| it.world().ticks_played()) < ticks && ticks_after_the_end > 0 {
+        wait_for_tick(platform, screen, || table.left(clock.now())).await;
+        let is_hidden = platform.is_hidden();
+        if is_hidden && !was_hidden {
             pauses = pauses.saturating_add(1);
+        }
+        if is_hidden && T::WAITS_FOR_THE_PLAYER {
             pause(platform, sound).await;
             screen.note_hidden();
+        } else if is_hidden != was_hidden {
+            sound.set_paused(is_hidden);
+            screen.note_hidden();
         }
-        if platform.is_closing() || screen.has_failed() {
+        was_hidden = is_hidden && !T::WAITS_FOR_THE_PLAYER;
+        if platform.is_closing() || screen.has_failed() || table.is_over() {
             break;
         }
+        table.prepare(clock.now())?;
         let input_at = clock.now();
         let press = platform.take_press();
         let press = press.map(|ago| Press { at: input_at.saturating_sub(ago), read_at: input_at });
-        let input = Input::from(&controls.read(platform.controls()));
-        let level = simulation.world().level().map(str::to_string);
-        let goes_on = simulation.step(&input);
+        let mut holds = controls.read(platform.controls());
+        if was_hidden {
+            holds = InputFrame::default();
+        }
+        let step = table.step(&holds, input_at);
         rules.note(clock.now().saturating_sub(input_at));
-        if goes_on {
-            let now = simulation.world().level();
-            if now != level.as_deref() {
-                show_level(now, simulation.world().look.as_ref())?;
-            }
-            sound.play_events(simulation.world());
-        } else {
+        if step == Step::Ended {
             ticks_after_the_end = ticks_after_the_end.saturating_sub(1);
         }
-        sound.set_loops(&simulation.sound_loops(), simulation.world(), G::TICK_SECONDS);
-        platform.feel(&options.limit(simulation.forces()));
-        if let Some(picture) = picture_of(platform, simulation, (options, input_at, press)) {
-            screen.show(picture);
+        let new_level = table.look(|seen| {
+            let now = seen.world().level();
+            (now != level.as_deref()).then(|| (now.map(str::to_string), seen.world().look.clone()))
+        });
+        if let Some((now, look)) = new_level {
+            show_level(now.as_deref(), look.as_ref())?;
+            level = now;
         }
-        pace.played(clock.now());
+        table.look(|seen| {
+            if step == Step::Played {
+                sound.play_events(seen.world());
+            }
+            sound.set_music(&seen.music());
+            sound.set_loops(&seen.sound_loops(), seen.world(), G::TICK_SECONDS);
+            if T::WAITS_FOR_THE_PLAYER {
+                platform.feel(&options.limit(seen.forces()));
+            }
+            let picture = picture_of(platform, seen, (options, input_at, press));
+            if let Some(picture) = picture.filter(|_| !was_hidden) {
+                screen.show(picture);
+            }
+        });
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(begun) = screen.last_begun()
-            && options.rate::<G>(platform).fits_ticks(G::TICKS_PER_SECOND)
-        {
-            pace.follow(begun);
-        }
+        let begun = screen
+            .last_begun()
+            .filter(|_| options.rate::<G>(platform).fits_ticks(G::TICKS_PER_SECOND));
+        #[cfg(target_arch = "wasm32")]
+        let begun = None;
+        table.shown(clock.now(), begun);
     }
     Ok((pauses, rules))
 }
 
 /// What `level` draws with, which `ready` has if it was loaded before.
-#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a page has no such option"))]
 fn art_of(
     levels: &LevelFiles,
     ready: Option<Art>,
     (level, look): (Option<&str>, Option<&Look>),
-    options: &PlayOptions,
 ) -> Result<Art, Envelope> {
     let art = match ready {
         Some(mut art) => {
@@ -286,9 +343,8 @@ fn art_of(
         }
         None => levels.load_art(level, look)?,
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let art = if options.keep_resolution { art } else { ready_to_enlarge(art) };
-    Ok(art)
+    // A browser never enlarges.
+    Ok(Art { enlarges: cfg!(not(target_arch = "wasm32")), ..art })
 }
 
 /// The game as it is now. A phone has no place to draw since a moment before it says that the game is

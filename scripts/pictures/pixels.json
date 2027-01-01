@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "seed": 1,
   "background": [0.05, 0.08, 0.2],
   "camera": {"position": [0, 0, 10], "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 9}},
@@ -27,6 +27,23 @@
                "#..gg......gg..#", "#.####....####.#", "#gggggggggggggg#", "################"]
     }
   },
+  "puppets": {
+    "vine": {
+      "sheet": "tiles",
+      "height": 48,
+      "bones": {"low": {"at": [0, 0]}, "middle": {"at": [0, 16], "of": "low"}, "high": {"at": [0, 32], "of": "middle"}},
+      "parts": [
+        {"name": "stem", "drawing": "grass", "at": [0, 24], "scale": [0.5, 3], "bones": ["low", "middle", "high"]},
+        {"name": "flower", "drawing": "wall", "at": [0, 48], "scale": [0.6, 0.6], "bones": ["high"]}
+      ],
+      "animations": {
+        "swing": {"ticks": 120, "poses": [
+          {"tick": 0, "turn": {"low": 0, "middle": 20, "high": 20}},
+          {"tick": 60, "turn": {"low": -30, "middle": -40, "high": -50}}
+        ]}
+      }
+    }
+  },
   "effects": {
     "sparks": {"count": 40, "life": 1.5, "spread": 40, "speed": [2, 4], "gravity": [0, -5, 0],
                "size": [0.15, 0.08], "color": [[1, 0.8, 0.2], [1, 0.3, 0.1]]}
@@ -40,6 +57,8 @@
      "sprite": {"sheet": "tiles", "animation": "walk"}},
     {"id": "enemy", "position": [3.7, -2.03, 1], "size": [1, 1, 0.1], "color": [1, 0.5, 0.5],
      "sprite": {"sheet": "flat", "animation": "stand", "flipped": true}},
+    {"id": "vine", "position": [-5.5, 0.1, 0.5], "size": [1, 3, 0.1], "color": [1, 1, 1],
+     "puppet": {"name": "vine"}, "animation": {"name": "swing"}},
     {"id": "fountain", "position": [0, 1.2, 1], "size": [0.2, 0.2, 0.2], "color": [1, 1, 1],
      "emitter": {"effect": "sparks"}}
   ]

@@ -119,6 +119,7 @@ impl Threads {
         let steps = (rules.seconds / rules.step).ceil().clamp(1.0, MAX_STEPS);
         let seconds = rules.seconds / steps;
         let kept = 1.0 - (LOST * seconds).min(1.0);
+        let pulls = pulls_of(rules, seconds, self.points.len());
         let mut before = self.points.clone();
         for step in 1..=steps as u32 {
             let (from, to) = &rules.way;
@@ -130,8 +131,8 @@ impl Threads {
                 *point += *speed * seconds;
             }
             self.hold(rules.holds, &place);
-            for thread in rules.threads {
-                self.pull(thread, rules.holds, seconds);
+            for pull in &pulls {
+                self.pull(pull);
             }
             shape(&mut self.points, &place, seconds);
             for (point, before) in self.points.iter_mut().zip(&before) {
@@ -147,39 +148,88 @@ impl Threads {
     /// Puts what is held in its place, and what is too far from it, nearer.
     fn hold(&mut self, holds: &[Hold], place: &Place) {
         for (index, hold) in holds.iter().enumerate() {
-            let found = match *hold {
-                Hold::At(at) => Some(place.point(at)),
-                Hold::Near { point, length } => {
-                    let from = self.points.get(point).copied();
-                    from.zip(self.points.get(index).copied())
-                        .map(|(from, at)| from + (at - from).clamp_length_max(length * SLACK))
-                }
+            let (from, longest) = match *hold {
+                Hold::At(at) => (Some(place.point(at)), 0.0),
+                Hold::Near { point, length } => (self.points.get(point).copied(), length * SLACK),
             };
-            if let Some((point, found)) = self.points.get_mut(index).zip(found) {
-                *point = found;
-            }
+            let (Some(from), Some(point)) = (from, self.points.get_mut(index)) else { continue };
+            *point = match hold {
+                Hold::At(_) => from,
+                Hold::Near { .. } => from + (*point - from).clamp_length_max(longest),
+            };
         }
     }
 
-    fn pull(&mut self, thread: &Thread, holds: &[Hold], seconds: f32) {
-        let Thread { from, to, length, strength } = *thread;
-        let weight = |index: usize| match holds.get(index) {
-            Some(Hold::At(_)) => 0.0,
-            _ => 1.0,
-        };
-        let (light, heavy) = (weight(from), weight(to));
-        let softness = (strength * seconds * seconds).recip();
-        let Ok([a, b]) = self.points.get_disjoint_mut([from, to]) else { return };
+    fn pull(&mut self, pull: &Pull) {
+        let Ok([a, b]) = self.points.get_disjoint_mut([pull.from, pull.to]) else { return };
         let way = *b - *a;
         let now = way.length();
-        let shared = light + heavy + softness;
-        if now <= f32::MIN_POSITIVE || light + heavy == 0.0 {
+        if now <= f32::MIN_POSITIVE {
             return;
         }
-        let step = way * ((now - length) / (now * shared));
-        *a += step * light;
-        *b -= step * heavy;
+        let step = way * ((now - pull.length) / (now * pull.shared));
+        *a += step * pull.light;
+        *b -= step * pull.heavy;
     }
+}
+
+/// What a thread does in every step of a tick.
+#[derive(Clone, Default)]
+struct Pull {
+    from: usize,
+    to: usize,
+    length: f32,
+    /// How much each end gives way: nothing if it is held.
+    light: f32,
+    heavy: f32,
+    /// Both, and how soft the thread is.
+    shared: f32,
+}
+
+/// The threads in an order that gives the same bits as their own, but where those that follow each other
+/// rarely share a point, so that the processor corrects several at once instead of waiting for
+/// each. Each thread goes after all those before it that share a point with it.
+fn pulls_of(rules: &Rules<'_>, seconds: f32, count: usize) -> Vec<Pull> {
+    let weight = |index: usize| match rules.holds.get(index) {
+        Some(Hold::At(_)) => 0.0,
+        _ => 1.0,
+    };
+    let mut turns = vec![0_u32; count];
+    let turn_and_pull = |thread: &Thread| {
+        let Thread { from, to, length, strength } = *thread;
+        let (light, heavy) = (weight(from), weight(to));
+        if light + heavy == 0.0 {
+            return None;
+        }
+        let softness = (strength * seconds * seconds).recip();
+        let [a, b] = turns.get_disjoint_mut([from, to]).ok()?;
+        let turn = (*a).max(*b).saturating_add(1);
+        (*a, *b) = (turn, turn);
+        Some((turn, Pull { from, to, length, light, heavy, shared: light + heavy + softness }))
+    };
+    let pulls: Vec<(u32, Pull)> = rules.threads.iter().filter_map(turn_and_pull).collect();
+    // How many go before those of each turn, to put each one in its place at once.
+    let last = turns.iter().copied().max().unwrap_or_default() as usize;
+    let mut starts = vec![0_usize; last.saturating_add(2)];
+    for (turn, _) in &pulls {
+        if let Some(count) = starts.get_mut((*turn as usize).saturating_add(1)) {
+            *count = count.saturating_add(1);
+        }
+    }
+    let mut before = 0_usize;
+    for start in &mut starts {
+        before = before.saturating_add(*start);
+        *start = before;
+    }
+    let mut sorted = vec![Pull::default(); pulls.len()];
+    for (turn, pull) in pulls {
+        let Some(place) = starts.get_mut(turn as usize) else { continue };
+        if let Some(free) = sorted.get_mut(*place) {
+            *free = pull;
+        }
+        *place = place.saturating_add(1);
+    }
+    sorted
 }
 
 /// The largest share by which one of the threads that should not stretch is longer than it should.
@@ -189,4 +239,51 @@ pub(super) fn stretch(threads: &[Thread], points: &[Vec3]) -> f32 {
         Some(way.length() / it.length - 1.0)
     });
     longer.fold(0.0, f32::max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn threads_in_turns_give_the_same_bits_as_one_after_another() {
+        const COLUMNS: usize = 7;
+        let points: Vec<Vec3> = (0..COLUMNS * COLUMNS)
+            .map(|at| Vec3::new((at % COLUMNS) as f32, (at / COLUMNS) as f32, (at * at % 5) as f32))
+            .collect();
+        let to = |from: usize, away: usize, strength| {
+            let to = from + away;
+            (to < points.len()).then_some(Thread { from, to, length: 0.9, strength })
+        };
+        let of = |from| [to(from, 1, f32::INFINITY), to(from, COLUMNS, 900.0)];
+        let threads: Vec<Thread> = (0..points.len()).flat_map(of).flatten().collect();
+        let mut holds = vec![Hold::Near { point: 0, length: 90.0 }; points.len()];
+        holds[..2].fill(Hold::At(Vec3::ZERO));
+        let place = Place { position: Vec3::ZERO, rotation: Quat::IDENTITY };
+        let solids = Solids::none();
+        let rules = |threads| Rules {
+            threads,
+            holds: &holds,
+            pushes: &[],
+            way: (place, place),
+            seconds: 0.01,
+            step: 0.01,
+            solids: &solids,
+        };
+        let mut in_turns = Threads::at_rest(points.clone());
+        for pull in pulls_of(&rules(&threads), 0.01, points.len()) {
+            in_turns.pull(&pull);
+        }
+        let mut in_order = Threads::at_rest(points.clone());
+        for thread in threads.chunks(1) {
+            for pull in pulls_of(&rules(thread), 0.01, points.len()) {
+                in_order.pull(&pull);
+            }
+        }
+        assert_ne!(in_turns.points, points);
+        let bits = |it: &Threads| -> Vec<[u32; 3]> {
+            it.points.iter().map(|at| at.to_array().map(f32::to_bits)).collect()
+        };
+        assert_eq!(bits(&in_turns), bits(&in_order));
+    }
 }

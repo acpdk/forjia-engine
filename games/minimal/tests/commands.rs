@@ -116,11 +116,39 @@ fn capture_writes_a_picture_and_refuses_a_bad_size() {
     };
     let (code, answer) = capture("320");
     assert_eq!((code, &answer["data"]["tick"]), (0, &Value::from(343)));
+    let light = &answer["data"]["light"];
+    assert!(light["white"].as_f64() < Some(0.5) && light["bright"][1].as_f64() > Some(0.0));
     assert_eq!(answer["warnings"].as_array().unwrap().len(), 1);
     assert!(std::fs::read(&picture).unwrap().starts_with(b"\x89PNG"));
     std::fs::remove_file(&picture).unwrap();
     assert_eq!(capture("0").0, 2);
     assert!(!picture.exists());
+}
+
+#[test]
+fn motion_tells_what_fails_in_pictures_that_follow_each_other() {
+    let picture = std::env::temp_dir().join(format!("forja-motion-{}.png", std::process::id()));
+    let out = picture.to_str().unwrap();
+    let motion = |tick: &str, out: &str| {
+        let size = ["--width", "96", "--height", "64", "--pictures", "10"];
+        let command =
+            ["motion", SCENE, "--inputs", WIN, "--tick", tick, "--aside", "-1", "--out", out];
+        run(&[&command[..], &size].concat())
+    };
+    let (code, answer) = motion("60", out);
+    let data = &answer["data"];
+    assert_eq!((code, &data["pictures"], &data["ticks"]), (0, &json!(10), &json!([60, 78])));
+    for kind in ["flicker", "jump", "trail"] {
+        assert!(data["levels_off"][kind].is_number(), "{answer}");
+    }
+    for fault in data["faults"].as_array().unwrap() {
+        assert!(fault["levels"].as_f64() > Some(0.9) && fault["pixels"][3].is_u64(), "{fault}");
+    }
+    assert!(std::fs::read(&picture).unwrap().starts_with(b"\x89PNG"));
+    std::fs::remove_file(&picture).unwrap();
+    let (code, answer) = motion("9999", out);
+    assert_eq!(code, 2, "the inputs end before: {answer}");
+    assert_eq!(motion("60", "picture.txt").0, 2);
 }
 
 #[test]
@@ -203,6 +231,7 @@ fn check_describes_each_model_and_says_which_file_is_wrong() {
     let coin = &answer["data"]["models"]["coin"];
     assert_eq!((code, &coin["triangles"]), (0, &Value::from(124)));
     assert_eq!((&coin["textures"], &coin["largest_texture_side"]), (&1.into(), &64.into()));
+    assert_eq!(coin["colors"].as_array().map(Vec::len), Some(1));
 
     let folder = std::env::temp_dir().join(format!("forja-models-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

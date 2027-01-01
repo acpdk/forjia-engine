@@ -3,12 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use forja_schema::{Camera, Projection, SOUND_RATE, SoundLoop, parse_sounds};
+use forja_schema::{Camera, MusicTrack, Projection, SOUND_RATE, SoundLoop, parse_sounds};
 use kira::Frame;
 use kira::sound::static_sound::StaticSoundData;
 use serde::{Deserialize, Serialize};
 
 use crate::loops::PlacedLoop;
+use crate::music::count;
+use crate::path_filter::PathModel;
+use crate::place::SoundSource;
 use crate::{Mixer, RoomBox, SoundBank, Voices, Volumes};
 
 const BYTES_PER_FRAME: usize = 8;
@@ -20,12 +23,18 @@ pub type Orders = Box<dyn Iterator<Item = Vec<u8>>>;
 #[derive(Deserialize, Serialize)]
 enum Order<'a> {
     /// A file, with its frames as they are in memory: left and right, 32 bits each.
-    Recording { file: &'a str, frames: &'a [u8] },
+    Recording {
+        file: &'a str,
+        frames: &'a [u8],
+    },
     /// The list of sounds in JSON, when all its files have arrived.
-    Start { list: &'a str, volumes: Volumes },
+    Start {
+        list: &'a str,
+        volumes: Volumes,
+    },
     Play {
         kind: &'a str,
-        position: Option<[f32; 3]>,
+        source: Option<SoundSource>,
         #[serde(with = "PlainCamera")]
         camera: Camera,
     },
@@ -36,12 +45,14 @@ enum Order<'a> {
         camera: Camera,
         seconds: f32,
     },
+    Headphones,
     Rooms {
         #[serde(borrow)]
         rooms: Vec<RoomBox<'a>>,
         #[serde(with = "PlainCamera")]
         camera: Camera,
     },
+    Music(#[serde(borrow)] Vec<MusicTrack<'a>>),
 }
 
 /// [`Camera`] is written for JSON, in a way that needs the names of its fields to be read.
@@ -75,6 +86,9 @@ struct Report {
 pub struct FarMixer {
     orders: Vec<u8>,
     has_loops: bool,
+    music_heard: BTreeMap<String, u64>,
+    last_music: Vec<u8>,
+    path_model: PathModel,
     played: BTreeMap<String, u64>,
     report: Report,
 }
@@ -82,10 +96,13 @@ pub struct FarMixer {
 impl FarMixer {
     /// The game's side of the mix, and what the station needs to begin.
     pub fn new(bank: SoundBank, volumes: Volumes) -> (Self, Orders) {
-        let SoundBank { cues, loops, music, recordings, list, echoes } = bank;
+        let SoundBank { cues, loops, music, recordings, list, echoes, path_model, .. } = bank;
         let mixer = Self {
             orders: Vec::new(),
             has_loops: !loops.is_empty(),
+            music_heard: music.keys().map(|name| (name.clone(), 0)).collect(),
+            last_music: Vec::new(),
+            path_model,
             played: cues.keys().map(|kind| (kind.clone(), 0)).collect(),
             report: Report {
                 loops_heard: loops.keys().map(|name| (name.clone(), 0)).collect(),
@@ -107,10 +124,10 @@ impl FarMixer {
     }
 
     /// As [`Mixer::play`].
-    pub fn play(&mut self, kind: &str, position: Option<[f32; 3]>, camera: &Camera) {
+    pub fn play(&mut self, kind: &str, source: Option<SoundSource>, camera: &Camera) {
         if let Some(times) = self.played.get_mut(kind) {
             *times = times.saturating_add(1);
-            self.orders.extend(written(&Order::Play { kind, position, camera: camera.clone() }));
+            self.orders.extend(written(&Order::Play { kind, source, camera: camera.clone() }));
         }
     }
 
@@ -118,14 +135,24 @@ impl FarMixer {
     pub fn set_loops(
         &mut self,
         loops: &[SoundLoop],
-        position_of: impl Fn(&str) -> Option<[f32; 3]>,
+        source_of: impl Fn(&str) -> Option<SoundSource>,
         camera: &Camera,
         seconds: f32,
     ) {
         if self.has_loops {
-            let loops = PlacedLoop::all(loops, position_of);
+            let loops = PlacedLoop::all(loops, source_of);
             self.orders.extend(written(&Order::Loops { loops, camera: camera.clone(), seconds }));
         }
+    }
+
+    /// As [`Mixer::has_occlusion`].
+    pub fn has_occlusion(&self) -> bool {
+        self.path_model.occlusion
+    }
+
+    /// As [`Mixer::use_headphones`].
+    pub fn use_headphones(&mut self) {
+        self.orders.extend(written(&Order::Headphones));
     }
 
     /// As [`Mixer::hear_rooms`].
@@ -138,6 +165,16 @@ impl FarMixer {
         if !echoes.is_empty() {
             let rooms = rooms.into_iter().filter(|room| echoes.contains_key(room.name)).collect();
             self.orders.extend(written(&Order::Rooms { rooms, camera: camera.clone() }));
+        }
+    }
+
+    /// As [`Mixer::set_music`]. The station is only told of what changes.
+    pub fn set_music(&mut self, tracks: &[MusicTrack<'_>]) {
+        count(&mut self.music_heard, tracks);
+        let order = written(&Order::Music(tracks.to_vec()));
+        if !self.music_heard.is_empty() && order != self.last_music {
+            self.orders.extend(&order);
+            self.last_music = order;
         }
     }
 
@@ -156,6 +193,11 @@ impl FarMixer {
     /// As [`Mixer::played`], also for what the station was not told.
     pub fn played(&self) -> &BTreeMap<String, u64> {
         &self.played
+    }
+
+    /// As [`Mixer::music_heard`], also for what the station was not told.
+    pub fn music_heard(&self) -> &BTreeMap<String, u64> {
+        &self.music_heard
     }
 
     /// As [`Mixer::loops_heard`], until the last report.
@@ -212,13 +254,15 @@ impl Station {
                     self.playing = Some(Mixer::new(bank, volumes));
                 }
             }
-            (Order::Play { kind, position, camera }, Some((mixer, _))) => {
-                mixer.play(kind, position, &camera);
+            (Order::Play { kind, source, camera }, Some((mixer, _))) => {
+                mixer.play(kind, source, &camera);
             }
             (Order::Loops { loops, camera, seconds }, Some((mixer, _))) => {
                 mixer.loops.set(&loops, &camera, seconds);
             }
+            (Order::Headphones, Some((mixer, _))) => mixer.use_headphones(),
             (Order::Rooms { rooms, camera }, Some((mixer, _))) => mixer.hear_rooms(rooms, &camera),
+            (Order::Music(tracks), Some((mixer, _))) => mixer.set_music(&tracks),
             (_, None) => {}
         }
     }

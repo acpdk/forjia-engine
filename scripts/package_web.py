@@ -4,7 +4,7 @@
         -- play scenes/arena.json --bindings bindings.json
 
 The first argument is the folder of the game, in this workspace or in a project of its own. It goes in
-the package without its code. What follows `--` is the command line of the game, with each file as an
+the package without its code or, without --debug, what only serves to make it (`published.py`). What follows `--` is the command line of the game, with each file as an
 argument of its own: `--sounds FILE`, not `--sounds=FILE`. FOLDER is replaced if this script made it.
 
 It needs `rustup target add wasm32-unknown-unknown`, and `wasm-bindgen` of the version in Cargo.lock:
@@ -20,9 +20,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import published
+
 ENGINE = Path(__file__).resolve().parent.parent
 TARGET = "wasm32-unknown-unknown"
-CODE = shutil.ignore_patterns("src", "tests", "target", "Cargo.*", "*.md", ".*")
 # As much as the main thread of a program has on Linux; a browser would give 1 MB.
 STACK_BYTES = 8 * 1024 * 1024
 # What tells a package of this script from a folder with something else.
@@ -58,14 +59,14 @@ def check_tool(version):
                  f"    cargo install wasm-bindgen-cli --locked --version {version}")
 
 
-def build(name, folder, debug, kind="bin", target=None):
+def build(name, folder, debug, options=(), kind="bin", target=None):
     """The program of a package, whose Cargo project is in `folder`."""
     flags = f"CARGO_TARGET_{TARGET.replace('-', '_').upper()}_RUSTFLAGS"
     # wasm-bindgen reads what `strip` would take away, and takes away the names itself.
     environment = os.environ | {flags: f"-Clink-arg=-zstack-size={STACK_BYTES}",
                                 "CARGO_PROFILE_RELEASE_STRIP": "false"}
     command = ["cargo", "build", "-p", name, "--target", TARGET, "--locked"]
-    command += ["--target-dir", target] if target else []
+    command += [*options, *(["--target-dir", target] if target else [])]
     command += ["--message-format=json-render-diagnostics"] + ([] if debug else ["--release"])
     lines = output(*command, cwd=folder, env=environment).splitlines()
     artifacts = [it for it in map(json.loads, lines) if it["reason"] == "compiler-artifact"]
@@ -87,7 +88,9 @@ def package(options, name, engine, program, station):
             sys.exit(f"{out} has something else; choose a new folder")
         shutil.rmtree(out)
     files = out / "files"
-    shutil.copytree(options.game, files, ignore=CODE)
+    shutil.copytree(options.game, files, ignore=published.left_out(options.arguments, not options.debug))
+    if not options.debug:
+        published.quiet_files(files)
     (files / "arguments.txt").write_text("".join(f"{it}\n" for it in options.arguments))
     listed = sorted(it.relative_to(files).as_posix() for it in files.rglob("*") if it.is_file())
     (out / "files.json").write_text(json.dumps(listed))
@@ -103,14 +106,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("game", type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--debug", action="store_true", help="build sooner a slower and larger game")
+    parser.add_argument("--debug", action="store_true", help="build sooner a slower and larger game, with every command")
     parser.add_argument("arguments", nargs="+", help="command line of the game")
     options = parser.parse_args()
     name, versions, engine, target = find_package(options.game)
     check_tool(versions["wasm-bindgen"])
-    program = build(name, options.game, options.debug)
+    for_players, without_paths = (
+        [] if options.debug else published.cargo_options(options.game, engine, whole) for whole in (True, False))
+    program = build(name, options.game, options.debug, for_players)
     # The game and the thread of its speakers only understand each other with the same engine.
-    station = build("forja-station", engine, options.debug, "cdylib", target)
+    station = build("forja-station", engine, options.debug, without_paths, "cdylib", target)
+    for file in [] if options.debug else [program, station]:
+        published.warn_of_folders(file, options.game, engine)
     package(options, name, engine, program, station)
     print(options.out)
 

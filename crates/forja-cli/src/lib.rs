@@ -3,20 +3,29 @@
 //! A game is a Rust program whose `main` calls [`run`] with its rules. Every command prints one
 //! JSON object with the fields `ok`, `summary`, `data`, `warnings` and `next`, and exits with 0
 //! (ok), 1 (the check failed), 2 (bad input) or 3 (a graphics driver or a screen is missing).
+//!
+//! With the feature `for_players` there are only `check` and `play`.
 
 #![forbid(unsafe_code)]
+// The linker leaves out what the commands that are missing used.
+#![cfg_attr(feature = "for_players", allow(dead_code, unused_imports))]
 
 #[cfg(not(target_arch = "wasm32"))]
 mod ahead;
 mod art;
 #[cfg(not(target_arch = "wasm32"))]
 mod bot;
+mod colors;
 mod commands;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/common/mod.rs"]
 mod common;
 mod envelope;
+mod faults;
 mod files;
+mod flat;
+#[cfg(not(target_arch = "wasm32"))]
+mod judge;
 mod launch;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
@@ -24,27 +33,47 @@ mod letters;
 mod levels;
 #[cfg(not(target_arch = "wasm32"))]
 mod listen;
+#[cfg(test)]
+mod manual;
 #[cfg(not(target_arch = "wasm32"))]
 mod measure;
 mod menu;
 mod models;
+#[cfg(not(target_arch = "wasm32"))]
+mod motion;
+#[cfg(not(target_arch = "wasm32"))]
+mod network;
+#[cfg(feature = "online")]
+mod online;
 mod pace;
 #[cfg(target_arch = "wasm32")]
 mod page_capture;
 mod play;
 #[cfg(not(target_arch = "wasm32"))]
+mod prepare_light;
+#[cfg(not(target_arch = "wasm32"))]
 mod pretend;
 mod promises;
-mod report;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser chooses its rate"))]
+mod quality;
 #[cfg(not(target_arch = "wasm32"))]
+mod rehearse;
+mod report;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser never enlarges"))]
 mod resolution;
 mod save;
 #[cfg_attr(target_arch = "wasm32", path = "page_screen.rs")]
 mod screen;
+#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+mod serve;
 mod sound;
+#[cfg(not(target_arch = "wasm32"))]
+mod sound_analysis;
 #[cfg_attr(target_arch = "wasm32", path = "page_speaking.rs")]
 mod speaking;
+mod table;
 mod times;
+mod value_at;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};

@@ -62,6 +62,7 @@ fn sheet(material: Material, degrees: f32) -> [u8; 3] {
     frame.models = vec![PlacedModel {
         model: "sheet".to_string(),
         item,
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
     }];

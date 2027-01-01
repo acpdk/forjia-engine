@@ -23,7 +23,9 @@ jobs:
         # Windows takes long and GitHub lends few Macs, so both run once a change is on main.
         system: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || '["windows-2025", "macos-15", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 45
+    # Some computers of GitHub with Windows take twice as long as others, and 18 minutes more to
+    # compile when there is no cache, so 60 minutes were not enough.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -34,6 +36,9 @@ jobs:
       - name: Packages for SDL and a software graphics driver
         if: runner.os == 'Linux'
         run: sudo sh scripts/install-linux-packages.sh
+      - name: A newer software graphics driver for the tests that the one of Windows does not pass
+        if: runner.os == 'Windows'
+        run: python3 scripts/windows_driver.py
       # Pull requests read what main compiled and save nothing, so none can change what others run.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -137,7 +142,7 @@ jobs:
     # As for the other Macs.
     if: github.event_name != 'pull_request'
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,10 +153,16 @@ jobs:
           shared-key: ios
       - name: Same as `sh scripts/ci.sh ios`
         run: sh scripts/ci.sh ios
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: iphone
+          path: target/pictures/iphone
+          if-no-files-found: error
+          retention-days: 7
   pictures:
     name: ci-platforms (same pictures)
     # Without a Mac the others are still compared.
-    needs: [native, web, android]
+    needs: [native, web, android, ios]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

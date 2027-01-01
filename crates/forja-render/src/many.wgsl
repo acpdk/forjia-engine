@@ -91,26 +91,29 @@ fn matt_side(normal: vec3f) -> LitSide {
     return LitSide(normal, normal, vec3f(1), vec3f(0), vec3f(0), 0);
 }
 
-// Light of a lamp that a surface sends to the camera if nothing is between them.
-fn sent_by(surface: LitSide, lamp: Lamp, place: vec3f) -> vec3f {
+// Light of a lamp that a surface sends to the camera if `clear` of it is not in the shadow.
+fn sent_by(surface: LitSide, lamp: Lamp, place: vec3f, clear: f32) -> vec3f {
     let away = lamp.place - place;
     let distance = length(away);
     let toward = away / max(distance, 0.0001);
     let light = lamp.color.rgb * lamp_share(lamp, distance, 0.1);
     let facing = dot(surface.normal, toward);
-    if facing <= 0 { return surface.through * light * faced(-facing); }
+    let behind = surface.through * light * lit_share(-facing, clear);
+    if facing <= 0 && !LIGHTS_BEHIND { return behind; }
     var share = surface.matt;
     if surface.roughness > 0 {
-        share += highlight(surface.normal, surface.eye, toward, surface.roughness, surface.reflection);
+        let width = seen_width(lamp, distance);
+        share += wide_highlight(surface.normal, surface.eye, toward, surface.roughness, width, surface.reflection);
     }
-    return share * light * faced(facing);
+    let front = share * light * lit_share(facing, clear);
+    return front + select(vec3f(0), behind, LIGHTS_BEHIND);
 }
 
 // The share of a lamp that no thing stops before it reaches a surface, on the side that it lights.
 fn arrives(surface: LitSide, lamp: Lamp, place: vec3f) -> f32 {
     let away = lamp.place - place;
     let side = select(-surface.normal, surface.normal, dot(surface.normal, away) > 0);
-    return unshaded(lamp_shadow(lamp, -away, side));
+    return lamp_shadow(lamp, -away, side);
 }
 
 // Light of all the lamps that a surface in a pixel sends to the camera.
@@ -125,7 +128,7 @@ fn many_lamps_on(surface: LitSide, place: vec3f, pixel: vec4f) -> vec3f {
     var found = 0.0;
     for (var index = 0u; index < looked; index++) {
         let lamp = many_lamps[lamp_of_cell(cell, index, chances.x)];
-        let light = sent_by(surface, lamp, place) * select(1.0, others, index >= ALWAYS);
+        let light = sent_by(surface, lamp, place, 1) * select(1.0, others, index >= ALWAYS);
         // Without shadows there is nothing more to look at.
         let has_shadows = lamp.color.w > 0;
         sum += select(light, vec3f(0), has_shadows);
@@ -150,8 +153,8 @@ fn many_lamps_on(surface: LitSide, place: vec3f, pixel: vec4f) -> vec3f {
             counts = marks / part;
         }
         let lamp = many_lamps[lamp_of_cell(cell, index, chances.x)];
-        let light = sent_by(surface, lamp, place) * select(1.0, others, index >= ALWAYS);
-        sum += light * counts * arrives(surface, lamp, place);
+        let light = sent_by(surface, lamp, place, arrives(surface, lamp, place));
+        sum += light * counts * select(1.0, others, index >= ALWAYS);
     }
     return sum;
 }

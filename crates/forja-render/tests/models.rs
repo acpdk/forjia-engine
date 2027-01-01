@@ -4,11 +4,14 @@
 mod ball;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ball::ball;
 use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
-use forja_render::{Art, Frame, Image, Item, PlacedLamp, PlacedModel, RenderError, Renderer};
-use forja_schema::{Camera, Lamp, Projection, Shape, Sun};
+use forja_render::{
+    Art, Frame, Image, Item, PlacedLamp, PlacedModel, Quality, RenderError, Renderer,
+};
+use forja_schema::{Camera, Lamp, Look, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 100;
@@ -28,7 +31,13 @@ fn sheet(material: Material, textures: Vec<Texture>) -> Model {
     let vertices = vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)];
     let mesh = Mesh { vertices, indices: vec![0, 1, 2, 0, 2, 3], material, shifts: Vec::new() };
     let bounds = [Vec3::new(50.0, 0.0, 0.0), Vec3::new(52.0, 2.0, 0.0)];
-    Model { meshes: vec![mesh], textures, rig: None, bounds, ignored: Vec::new() }
+    Model {
+        meshes: vec![mesh],
+        textures: textures.into_iter().map(Arc::new).collect(),
+        rig: None,
+        bounds,
+        ignored: Vec::new(),
+    }
 }
 
 fn unlit(color: [f32; 4]) -> Material {
@@ -49,6 +58,7 @@ fn first_texture() -> Option<TextureUse> {
 fn placed() -> PlacedModel {
     PlacedModel {
         model: "sheet".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item: cube([0.0; 3], 2.0, [1.0; 3]),
@@ -89,6 +99,34 @@ fn a_texture_is_not_turned_and_keeps_its_exact_colours() {
         assert_eq!(pixel(&image, x, y), expected[..3], "{x} {y}");
     }
     assert_eq!(pixel(&image, 20, 50), BLUE);
+}
+
+#[test]
+fn models_that_share_a_texture_keep_each_its_own_look() {
+    // Large enough for the graphics card to compress it where it is not pixel art.
+    let colours: Vec<_> = (0..512 * 512).map(|it| [(it % 251) as u8, 90, 20, 255]).collect();
+    let image = Arc::new(texture(512, &colours));
+    let with = |is_pixelated, wrap_u| {
+        let used = first_texture().map(|it| TextureUse { is_pixelated, wrap_u, ..it });
+        let model = sheet(Material { base_texture: used, ..unlit([1.0; 4]) }, Vec::new());
+        Model { textures: vec![Arc::clone(&image)], ..model }
+    };
+    let names = ["exact", "smooth", "again"];
+    let models = [with(true, Wrap::Clamp), with(false, Wrap::Repeat), with(true, Wrap::Clamp)];
+    let draw_from = |models: &[(&str, &Model)], name: &str| {
+        let mut renderer = Renderer::new().unwrap();
+        let all = models.iter().map(|(name, it)| (name.to_string(), (*it).clone())).collect();
+        renderer.load(&Art { models: all, ..Art::default() }).unwrap();
+        let projection = Projection::Orthographic { height: 4.0 };
+        let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
+        let placed = PlacedModel { model: name.into(), ..placed() };
+        let frame = Frame { models: vec![placed], ..Frame::new(camera, [0.0, 0.0, 1.0]) };
+        renderer.render(&frame, SIDE, SIDE).unwrap().rgba
+    };
+    let together: Vec<_> = names.into_iter().zip(&models).collect();
+    for (name, model) in &together {
+        assert!(draw_from(&together, name) == draw_from(&[(name, model)], name), "{name}");
+    }
 }
 
 #[test]
@@ -175,8 +213,9 @@ fn light_goes_through_a_see_through_surface_and_no_other() {
     let mut center = |alpha, lamp_z: Option<f32>, sun_z: f32, sun: f32| {
         load(&mut renderer, sheet(Material { alpha, ..Material::default() }, Vec::new()));
         let direction = [0.0, 0.0, sun_z];
-        let sun = Sun { direction, color: [sun; 3], ambient: [0.0; 3], shadows: false };
-        let lamp = Lamp { color: [0.5, 0.0, 0.0], reach: 10.0, shadows: false };
+        let sun =
+            Sun { direction, color: [sun; 3], ambient: [0.0; 3], shadows: false, ..Sun::default() };
+        let lamp = Lamp { color: [0.5, 0.0, 0.0], reach: 10.0, ..Lamp::default() };
         let at = |z| PlacedLamp { lamp: lamp.clone(), item: cube([0.0, 0.0, z], 0.1, [1.0; 3]) };
         let (lamps, models) = (lamp_z.map(at).into_iter().collect(), vec![placed()]);
         let frame = Frame { sun, lamps, models, ..Frame::new(camera.clone(), [0.0; 3]) };
@@ -202,6 +241,25 @@ fn a_rough_model_has_the_light_of_a_box() {
     let boxed = pixel(&draw(&empty, Vec::new(), vec![white]), 50, 50);
     let model = pixel(&draw(&empty, vec![placed()], Vec::new()), 50, 50);
     assert!(boxed[0].abs_diff(model[0]) < 8, "{boxed:?} {model:?}");
+}
+
+#[test]
+fn the_highlight_of_a_lamp_in_the_direction_of_the_camera_is_a_number() {
+    // Rounded, the cosine between two directions that are almost the same may be more than 1.
+    let mut renderer = Renderer::new().unwrap();
+    load(&mut renderer, sheet(Material { roughness: 0.5, ..Material::default() }, Vec::new()));
+    let projection = Projection::Perspective { fov_degrees: 60.0 };
+    let camera = Camera { position: [0.3, 0.4, 1.5], target: [0.0; 3], projection };
+    let lamp = Lamp { color: [1.0; 3], reach: 9.0, ..Lamp::default() };
+    let lamps = vec![PlacedLamp { lamp, item: cube([0.3001, 0.4, 1.5], 0.1, [1.0; 3]) }];
+    let frame = Frame { models: vec![placed()], lamps, ..Frame::new(camera, [0.0; 3]) };
+    for many_lamps in [false, true] {
+        let quality = Quality { steady: many_lamps, many_lamps, ..Quality::default() };
+        let look = Some(Look::default());
+        let light = renderer.light(&Frame { look, quality, ..frame.clone() }, SIDE, SIDE).unwrap();
+        let wrong = light.iter().flatten().filter(|part| !part.is_finite()).count();
+        assert_eq!(wrong, 0, "many lamps: {many_lamps}");
+    }
 }
 
 /// The colour in the centre of a lit sheet of half grey, turned by `rotation`.
@@ -301,9 +359,9 @@ fn a_surface_that_gives_light_does_not_need_any() {
 }
 
 /// The colour of a texture `side` pixels wide seen from so far that it is one or two pixels.
-fn far(side: u32, alpha: Alpha, at: impl Fn(u32, u32) -> [u8; 4]) -> [u8; 3] {
+fn far(side: u32, at: impl Fn(u32, u32) -> [u8; 4]) -> [u8; 3] {
     let pixels: Vec<_> = (0..side * side).map(|it| at(it % side, it / side)).collect();
-    let material = Material { base_texture: first_texture(), alpha, ..unlit([1.0; 4]) };
+    let material = Material { base_texture: first_texture(), ..unlit([1.0; 4]) };
     let mut place = placed();
     place.item.size = [0.12; 3];
     let model = sheet(material, vec![texture(side, &pixels)]);
@@ -315,32 +373,81 @@ fn a_far_texture_shows_the_average_of_its_colours() {
     let stripes = |x: u32, _| if x.is_multiple_of(2) { [0, 0, 0, 255] } else { [255; 4] };
     // Half the light is 188 in sRGB.
     for side in [64, 63, 127, 255] {
-        let [r, ..] = far(side, Alpha::Opaque, stripes);
+        let [r, ..] = far(side, stripes);
         assert!((178..198).contains(&r), "{side}: {r}");
     }
 }
 
 #[test]
 fn hidden_colours_do_not_darken_the_edges() {
-    let leaves = |x: u32, _| if x.is_multiple_of(2) { [0; 4] } else { [255; 4] };
-    assert_eq!(far(64, Alpha::Mask(0.4), leaves), [255; 3]);
+    for (leaf, side) in [(1, 64), (3, 63), (20, 128)] {
+        let is_leaf = |it: u32| it / leaf % 2 == 1;
+        let pixels: Vec<_> =
+            (0..side * side).map(|it| if is_leaf(it % side) { [255; 4] } else { [0; 4] }).collect();
+        for size in [0.3, 0.8, 2.0] {
+            let (base_texture, alpha) = (first_texture(), Alpha::Mask(0.4));
+            let material = Material { base_texture, alpha, ..unlit([1.0; 4]) };
+            let mut place = placed();
+            place.item.size = [size; 3];
+            let image =
+                draw(&sheet(material, vec![texture(side, &pixels)]), vec![place], Vec::new());
+            let colors: Vec<_> = image.rgba.as_chunks::<4>().0.iter().map(|it| it[0]).collect();
+            assert!(colors.contains(&255), "{leaf} {size}");
+            // Either all of a leaf or nothing of it.
+            assert!(colors.iter().all(|it| [0, 255].contains(it)), "{leaf} {size}: {colors:?}");
+        }
+    }
+}
+
+#[test]
+fn small_leaves_of_a_texture_are_still_there_from_far() {
+    // Thin leaves, each of its own width and slope, that cover a quarter of the texture.
+    let is_leaf = |x: u32, y: u32| {
+        let leaf = (x / 16 + y / 64 * 16) * 7 % 11;
+        let middle = 4.0 + leaf as f32 * 0.7;
+        let from_middle = (x % 16) as f32 + 0.5 - middle;
+        from_middle.abs() < 1.0 + leaf as f32 * 0.2 && (4..60).contains(&(y % 64))
+    };
+    let pixels: Vec<_> = (0..256 * 256).map(|it| (it % 256, it / 256)).collect();
+    let share = pixels.iter().filter(|(x, y)| is_leaf(*x, *y)).count() as f32 / 65_536.0;
+    let pixels: Vec<_> =
+        pixels.iter().map(|(x, y)| if is_leaf(*x, *y) { [255; 4] } else { [0; 4] }).collect();
+    let covered = |size: f32| {
+        // Four of them, each in another place inside its pixels, as when pictures are joined.
+        let places = [[-1.0, -0.99], [1.02, -1.01], [-1.01, 1.02], [1.01, 1.0]].map(|[x, y]| {
+            let mut place = placed();
+            place.item.size = [size; 3];
+            place.item.position = [x, y, 0.0];
+            place
+        });
+        let (base_texture, alpha) = (first_texture(), Alpha::Mask(0.5));
+        let material = Material { base_texture, alpha, ..unlit([1.0; 4]) };
+        let leaves = sheet(material, vec![texture(256, &pixels)]);
+        let image = draw(&leaves, places.to_vec(), Vec::new());
+        let light: u32 = image.rgba.as_chunks::<4>().0.iter().map(|it| u32::from(it[0])).sum();
+        let side = SIDE as f32 * size / 4.0;
+        light as f32 / (255.0 * side * side * 4.0)
+    };
+    for size in [1.9, 1.0, 0.7, 0.5] {
+        let covered = covered(size);
+        assert!((0.85..1.15).contains(&(covered / share)), "{size}: {covered} of {share}");
+    }
 }
 
 #[test]
 fn a_model_with_many_triangles_looks_the_same_however_large_it_is_seen() {
     let whole = ball(160);
-    // One corner more than it needs keeps each part apart, so that nothing can be joined.
+    // So few in each mesh that they stay as they are.
     let mut apart = whole.clone();
-    let mesh = &mut apart.meshes[0];
-    let corners = mesh.indices.iter().map(|index| mesh.vertices[*index as usize]);
-    mesh.vertices = corners.collect();
-    mesh.indices = (0..mesh.vertices.len() as u32).collect();
-    for (index, triangle) in mesh.vertices.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-        // Too little to be seen, and enough for no other one to be in the same place.
-        let away = 1.0 + index as f32 * 1e-7;
-        triangle.iter_mut().for_each(|corner| corner.position *= away);
-    }
-    assert!(apart.patches()[0].steps.is_empty() && whole.patches()[0].steps.len() > 4);
+    let mesh = &whole.meshes[0];
+    let meshes = mesh.indices.chunks(200 * 3).map(|indices| Mesh {
+        vertices: indices.iter().map(|index| mesh.vertices[*index as usize]).collect(),
+        indices: (0..indices.len() as u32).collect(),
+        ..Mesh { vertices: Vec::new(), ..mesh.clone() }
+    });
+    apart.meshes = meshes.collect();
+    assert!(apart.patches().iter().all(|it| it.steps.is_empty()));
+    assert!(whole.patches()[0].steps.len() > 4);
     for size in [2.0, 0.5, 0.2] {
         let mut place = placed();
         place.item.size = [size; 3];
@@ -354,6 +461,69 @@ fn a_model_with_many_triangles_looks_the_same_however_large_it_is_seen() {
             assert!(is_edge || a.abs_diff(*b) <= 6, "{size} {x} {y}: {a} {b}");
         }
     }
+}
+
+#[test]
+fn thin_leaves_are_as_bright_together_from_far() {
+    let material = || Material { double_sided: true, ..unlit([1.0; 4]) };
+    let mut whole = sheet(material(), Vec::new());
+    let corner = whole.meshes[0].vertices[0];
+    let leaves = (0..6_000_u32).flat_map(|leaf| {
+        // Numbers from 0 to 1 without order.
+        let chance = |salt: u32| {
+            let mixed = (leaf * 4 + salt + 1).wrapping_mul(2_654_435_769);
+            (mixed ^ (mixed >> 15)).wrapping_mul(2_246_822_519) as f32 / u32::MAX as f32
+        };
+        let turn = Quat::from_rotation_z(chance(0) * std::f32::consts::TAU);
+        let (place, half) =
+            (Vec3::new(chance(1) - 0.5, chance(2) - 0.5, 0.0), 0.002 + chance(3) * 0.001);
+        let shape = [Vec3::X * -half, Vec3::X * half, Vec3::Y * 0.05];
+        shape.map(|it| Vertex { position: place + turn * it, ..corner })
+    });
+    whole.meshes[0].vertices = leaves.collect();
+    whole.meshes[0].indices = (0..18_000).collect();
+    whole.bounds = [Vec3::new(-0.55, -0.55, 0.0), Vec3::new(0.55, 0.55, 0.0)];
+    // So few in each mesh that they stay as they are.
+    let mut apart = whole.clone();
+    apart.meshes = whole.meshes[0]
+        .vertices
+        .chunks(300)
+        .map(|vertices| Mesh {
+            vertices: vertices.to_vec(),
+            indices: (0..vertices.len() as u32).collect(),
+            material: material(),
+            shifts: Vec::new(),
+        })
+        .collect();
+    assert!(apart.patches().iter().all(|it| it.steps.is_empty()));
+    for size in [2.0, 1.0] {
+        let mut place = placed();
+        place.item.size = [size; 3];
+        let [whole, apart] = [&whole, &apart].map(|model| {
+            let image = draw(model, vec![place.clone()], Vec::new());
+            // About linear.
+            let light = image.rgba.chunks(4).map(|it| u64::from(it[0]) * u64::from(it[0]));
+            light.sum::<u64>() as f64
+        });
+        assert!((0.85..1.15).contains(&(whole / apart)), "{size}: {whole} {apart}");
+    }
+}
+
+#[test]
+fn a_crowd_counts_only_the_triangles_that_it_needs() {
+    // Together they have 51 million, and none is larger than a few pixels.
+    let ball = ball(160);
+    let count = 1_000;
+    assert!(ball.triangles() * count > 50_000_000);
+    let models = (0..count as u16).map(|index| {
+        let (x, y) = (f32::from(index % 50), f32::from(index / 50));
+        let mut place = placed();
+        place.item.position = [(x - 24.5) * 0.08, (y - 9.5) * 0.08, 0.0];
+        place.item.size = [0.08; 3];
+        place
+    });
+    let image = draw(&ball, models.collect(), Vec::new());
+    assert_ne!(pixel(&image, 50, 50), pixel(&image, 50, 2));
 }
 
 #[test]

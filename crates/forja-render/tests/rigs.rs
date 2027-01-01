@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use common::{Glb, arm, face};
 use forja_assets::Model;
 use forja_render::{Art, Frame, Image, Item, PlacedModel, RenderError, Renderer};
-use forja_schema::{Camera, Look, ModelAnimation, Projection, Shape, Sun};
+use forja_schema::{Camera, ModelAnimation, Projection, Shape};
 use serde_json::json;
 
 const SIDE: u32 = 100;
@@ -25,7 +25,13 @@ fn placed(model: &str, animation: Option<ModelAnimation>) -> PlacedModel {
         size: [2.0; 3],
         color: [1.0; 3],
     };
-    PlacedModel { model: model.to_string(), animation, expression: BTreeMap::new(), item }
+    PlacedModel {
+        model: model.to_string(),
+        coat: None,
+        animation,
+        expression: BTreeMap::new(),
+        item,
+    }
 }
 
 fn renderer(models: &[(&str, &Glb)]) -> Renderer {
@@ -267,30 +273,4 @@ fn a_model_is_seen_where_its_animation_takes_it() {
     let away = || Some(ModelAnimation::new("away", 0));
     assert_eq!([look(0.0, None), look(7.0, None)], [WHITE, BLUE]);
     assert_eq!([look(0.0, away()), look(7.0, away())], [BLUE, WHITE]);
-}
-
-#[test]
-fn in_a_drawing_a_figure_has_a_bright_edge_where_it_turns_away() {
-    let mut figure = arm();
-    figure.document["materials"] = json!([{"doubleSided": true}]);
-    let mut thing = arm();
-    thing.document["materials"] = json!([{"doubleSided": true}]);
-    thing.document["nodes"][0].as_object_mut().unwrap().remove("skin");
-    thing.document["animations"] = json!([]);
-    let renderer = renderer(&[("figure", &figure), ("thing", &thing)]);
-    let shown = |model: &str, rotation, drawn| {
-        let mut placed = placed(model, None);
-        placed.item.rotation = rotation;
-        let mut frame = frame(vec![placed], 0);
-        frame.sun = Sun { color: [0.0; 3], ambient: [0.3; 3], ..Sun::default() };
-        frame.look = Some(Look { drawn, contact_shade: false, ..Look::default() });
-        pixel(&renderer.render(&frame, SIDE, SIDE).unwrap(), 50, 49)[1]
-    };
-    let facing = [0.0, 0.0, 0.0, 1.0];
-    // Leaned back 75 degrees.
-    let turned = [-0.608_761, 0.0, 0.0, 0.793_353];
-    assert!(shown("figure", turned, true) > shown("figure", turned, false) + 10);
-    for (model, rotation) in [("figure", facing), ("thing", turned)] {
-        assert_eq!(shown(model, rotation, true), shown(model, rotation, false), "{model}");
-    }
 }

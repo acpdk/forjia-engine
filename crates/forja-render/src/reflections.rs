@@ -1,5 +1,4 @@
-use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::cell::OnceCell;
 
 use forja_schema::{FAR_METRES, NEAR_METRES};
 use glam::camera::rh::{proj::directx, view};
@@ -7,8 +6,10 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::Item;
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::painter::{DEPTH, LIGHT};
+use crate::spread::RoomTurns;
 use crate::view::{Stage, Views};
 
 /// How much of the light around it each thing sends back.
@@ -21,6 +22,8 @@ pub(crate) const SIDE: u32 = 256;
 /// Sizes of the square, for a mirror and for each roughness, as in `reflections.wgsl`.
 const LEVELS: u32 = 6;
 pub(crate) const FACES: u32 = 6;
+/// The same as [`MAX_ROOMS`]. Bounces have one more layer, for the light of a room that bounced once.
+const ROOMS: u32 = MAX_ROOMS as u32;
 /// Places along each side of a room where the light from all sides is known, as in `light.wgsl`.
 const CELLS: u32 = 8;
 /// Patches along a side of what is seen to each direction, as in `bounce.wgsl`.
@@ -84,8 +87,8 @@ pub(crate) struct Reflections {
     smoothing: wgpu::Sampler,
     /// Made when a scene first has them.
     textures: OnceCell<Textures>,
-    /// What each room shows, by its place in the texture.
-    marks: RefCell<BTreeMap<u32, u64>>,
+    /// What each room has, by its place in the texture.
+    pub(crate) turns: RoomTurns,
 }
 
 struct Relight {
@@ -109,7 +112,7 @@ struct Textures {
 }
 
 impl Relight {
-    fn new(device: &wgpu::Device, views: &Views) -> Self {
+    fn new(device: &Device, views: &Views) -> Self {
         let source = concat!(include_str!("seen.wgsl"), include_str!("relight.wgsl"));
         let shader = Stage::compile(device, "relight", source);
         let color = wgpu::TextureSampleType::Float { filterable: false };
@@ -162,7 +165,7 @@ impl Relight {
 }
 
 impl Reflections {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "reflections", include_str!("reflections.wgsl"));
         let bounce = Stage::compile(
             device,
@@ -200,29 +203,28 @@ impl Reflections {
             relight: Relight::new(device, views),
             smoothing: create_sampler(device),
             textures: OnceCell::new(),
-            marks: RefCell::default(),
+            turns: RoomTurns::default(),
         }
     }
 
     pub(crate) fn forget(&self) {
-        self.marks.borrow_mut().clear();
-    }
-
-    /// Whether the texture does not have what a room shows yet. Then the caller must draw it.
-    pub(crate) fn has_changed(&self, room: u32, mark: u64) -> bool {
-        self.marks.borrow_mut().insert(room, mark) != Some(mark)
+        self.turns.forget();
     }
 
     fn textures(&self, device: &wgpu::Device) -> &Textures {
         self.textures.get_or_init(|| {
-            let layers = u32::try_from(MAX_ROOMS).unwrap_or(1);
+            let layers = ROOMS;
             Textures {
                 kept: create_layers(device, LIGHT, (SIDE, layers, LEVELS)),
                 sides: create_layers(device, LIGHT, (SIDE, FACES, 1)),
                 shares: create_layers(device, SHARE, (SIDE, FACES, 1)),
                 relit: create_layers(device, LIGHT, (SIDE, FACES, 1)),
                 depths: create_layers(device, DEPTH, (SIDE, FACES, 1)),
-                bounces: create_texture(device, LIGHT, (CELLS * CELLS, CELLS * FACES, layers, 1)),
+                bounces: create_texture(
+                    device,
+                    LIGHT,
+                    (CELLS * CELLS, CELLS * FACES, layers.saturating_add(1), 1),
+                ),
                 patches: std::array::from_fn(|_| {
                     create_texture(device, LIGHT, (PATCHES * FACES, PATCHES, 1, 1))
                         .create_view(&Default::default())
@@ -236,11 +238,11 @@ impl Reflections {
         view_of_all(&self.textures(device).kept)
     }
 
-    /// Those of one room alone.
-    pub(crate) fn bounces_of(&self, device: &wgpu::Device, room: u32) -> wgpu::TextureView {
+    /// The light that bounced once in the room that is drawn now.
+    pub(crate) fn first_bounces(&self, device: &wgpu::Device) -> wgpu::TextureView {
         self.textures(device).bounces.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
-            base_array_layer: room,
+            base_array_layer: ROOMS,
             array_layer_count: Some(1),
             ..Default::default()
         })
@@ -260,7 +262,8 @@ impl Reflections {
         (index, room, is_relit): (u32, &Item, bool),
     ) {
         let Textures { sides, relit, depths, bounces, patches, .. } = self.textures(device);
-        let sides = if is_relit { relit } else { sides };
+        // Nobody sees the light that bounced only once.
+        let (sides, layer) = if is_relit { (relit, index) } else { (sides, ROOMS) };
         let turn = Mat3::from_quat(Quat::from_array(room.rotation));
         let axes = [turn.x_axis, turn.y_axis, turn.z_axis].into_iter().zip(room.size);
         let numbers: Vec<f32> =
@@ -271,7 +274,7 @@ impl Reflections {
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let sources = [view_of_all(sides), view_of_all(depths)];
-        let target = view_of_one(bounces, index, 0);
+        let target = view_of_one(bounces, layer, 0);
         let view = wgpu::BindingResource::TextureView;
         let [light, places, normals] = patches;
         let steps = [

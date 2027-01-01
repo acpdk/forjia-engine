@@ -1,5 +1,8 @@
 //! 3D: every direction.
 
+#[path = "calm.rs"]
+#[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
+mod calm;
 #[path = "engine.rs"]
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod engine;
@@ -11,7 +14,7 @@ mod surroundings;
 mod walker;
 
 use forja_pieces::Cell;
-use forja_schema::Shape;
+use forja_schema::{Heights, Shape};
 use glam::{Quat, Vec3};
 use rapier::{AngVector, ColliderBuilder, MassProperties, Rotation, Vector};
 use rapier3d::{parry, prelude as rapier};
@@ -56,6 +59,24 @@ fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {
     }
 }
 
+/// The ground, which only has a top.
+fn land_collider(land: &Heights, size: Vec3) -> ColliderBuilder {
+    let (rows, columns) = (land.rows(), land.columns);
+    // Rapier wants one column after another.
+    let heights = (0..columns).flat_map(|column| (0..rows).map(move |row| land.at(row, column)));
+    let heights = parry::utils::Array2::new(rows, columns, heights.collect());
+    ColliderBuilder::heightfield_with_flags(
+        heights,
+        vector(size),
+        parry::shape::HeightFieldFlags::FIX_INTERNAL_EDGES,
+    )
+}
+
+/// One of the triangles of the ground.
+fn face_of(land: &dyn parry::shape::Shape, number: u32) -> Option<parry::shape::Triangle> {
+    land.as_heightfield()?.triangle_at_id(number)
+}
+
 /// The shape of a piece. Rapier could find it from the corners alone, but with sines of the system,
 /// which are different on Windows and macOS.
 fn hull(cell: &Cell, place: impl Fn(&[Vec3]) -> Vec<Vector>) -> Option<ColliderBuilder> {
@@ -72,6 +93,14 @@ fn weighed(hull: ColliderBuilder, cell: &Cell, middle: Vec3, density: f32) -> Co
     let spread = cell.spread(middle) * mass;
     let turns = Vec3::splat(spread.element_sum()) - spread;
     hull.mass_properties(MassProperties::new(Vector::ZERO, mass, vector(turns)))
+}
+
+/// A convex piece of ground, as deep as its map.
+fn slab(corners: &[glam::Vec2], depth: f32) -> rapier::SharedShape {
+    let ends = [-depth / 2.0, depth / 2.0];
+    let points: Vec<_> =
+        ends.iter().flat_map(|z| corners.iter().map(|it| vector(it.extend(*z)))).collect();
+    rapier::SharedShape::convex_hull(&points).unwrap_or_else(|| rapier::SharedShape::ball(1e-3))
 }
 
 #[cfg(test)]

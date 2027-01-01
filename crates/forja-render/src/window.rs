@@ -109,6 +109,11 @@ impl WindowRenderer {
         self.painter.most_resolution = most;
     }
 
+    /// Whether the last picture had work that [`Quality::spread`](crate::Quality::spread) shares out.
+    pub fn had_shared_work(&self) -> bool {
+        self.painter.has_shared.get()
+    }
+
     /// Waits until the window has a place for another picture, which without tearing is when the screen
     /// takes the one before. A frame that is chosen after this is newer than one chosen before it.
     ///
@@ -186,7 +191,7 @@ impl WindowRenderer {
         if width == 0 || height == 0 {
             return Ok(false);
         }
-        self.painter.check_work(frame)?;
+        self.painter.check_work(frame, (width, height))?;
         if self.surface.is_none() || (self.config.width, self.config.height) != (width, height) {
             (self.config.width, self.config.height) = (width, height);
             if let Err(error) = self.prepare_surface() {

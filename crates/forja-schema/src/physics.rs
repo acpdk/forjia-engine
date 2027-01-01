@@ -90,6 +90,10 @@ pub struct EntityPhysics {
     /// Only for `dynamic`, and it does not notice what comes towards it fast. Costs more.
     #[serde(default)]
     pub fast: bool,
+    /// Falls through the `platforms` of maps instead of standing on them. For a character that drops
+    /// down, the rules turn it on until the platform is above its feet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drops: bool,
     /// What it climbs, only with `"motion": "character"`. Without it, the usual steps and slopes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<Character>,
@@ -145,6 +149,7 @@ impl EntityPhysics {
             bounce: 0.0,
             turns: true,
             fast: false,
+            drops: false,
             character: None,
         }
     }

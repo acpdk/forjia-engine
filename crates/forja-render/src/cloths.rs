@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::PlacedCloth;
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
@@ -14,7 +15,24 @@ use crate::view::{LatePipeline, Stage, Views};
 /// Squares drawn along each side of a square of the cloth, so that its folds are round.
 const FINER: usize = 3;
 const BYTES_PER_VERTEX: u64 = 44;
-const BYTES_PER_CLOTH: u64 = 24;
+const NUMBERS_PER_VERTEX: usize = 11;
+const BYTES_PER_CLOTH: u64 = 12;
+
+/// What draws a cloth with a material, and what the material reads.
+pub(crate) struct Coated<'a> {
+    pub(crate) pipelines: &'a BTreeMap<Stage, LatePipeline>,
+    pub(crate) coats: wgpu::BindGroup,
+    /// Changes with whatever may change its shadow.
+    pub(crate) mark: u64,
+}
+
+/// One cloth, ready to draw.
+struct Ready<'a> {
+    triangles: Range<u32>,
+    /// Whether it moved since the last picture.
+    has_moved: bool,
+    coated: Option<Coated<'a>>,
+}
 
 /// Draws cloth.
 pub(crate) struct Cloths {
@@ -25,19 +43,18 @@ pub(crate) struct Cloths {
 
 /// The cloth of one picture, ready to draw.
 #[derive(Default)]
-pub(crate) struct Prepared {
+pub(crate) struct Prepared<'a> {
     /// Its corners, their triangles and what each cloth is made of.
     buffers: Option<[wgpu::Buffer; 3]>,
     pub(crate) things: Places,
-    /// The triangles of each cloth, and whether it moved since the last picture.
-    cloths: Vec<(Range<u32>, bool)>,
+    cloths: Vec<Ready<'a>>,
     /// The corners of each one, to know in the next picture how they moved.
     pub(crate) points: Vec<(u64, Vec<Vec3>)>,
 }
 
-impl Prepared {
+impl Prepared<'_> {
     pub(crate) fn have_moved(&self) -> bool {
-        self.cloths.iter().any(|(_, has_moved)| *has_moved)
+        self.cloths.iter().any(|it| it.has_moved)
     }
 }
 
@@ -51,14 +68,16 @@ impl Cloths {
         Self { layout, pipelines: OnceCell::new() }
     }
 
-    /// `carry` says what takes each cloth from its points to where it is drawn.
-    pub(crate) fn prepare(
+    /// `carry` says what takes each cloth from its points to where it is drawn, and `coat` gives the
+    /// material of one with its place among those drawn.
+    pub(crate) fn prepare<'a>(
         &self,
-        device: &wgpu::Device,
+        device: &Device,
         cloths: &[PlacedCloth],
         past: Option<&Past>,
         carry: impl Fn(&PlacedCloth) -> Mat4,
-    ) -> Prepared {
+        coat: impl Fn(&PlacedCloth, u32) -> Option<Coated<'a>>,
+    ) -> Prepared<'a> {
         let mut prepared = Prepared::default();
         let (mut vertices, mut indices, mut corners) = (Vec::new(), Vec::new(), 0_usize);
         for cloth in cloths {
@@ -70,15 +89,14 @@ impl Cloths {
             let first = corners;
             corners = corners.saturating_add(grid.points.len());
             indices.extend(grid.triangles().map(|corner| corner.saturating_add(first)));
-            let material = &cloth.cloth;
-            let [r, g, b] = cloth.item.color;
-            let numbers = [r, g, b, material.shine, material.fuzz, material.thinness];
             let bits: Vec<[u32; 3]> =
                 grid.points.iter().map(|it| it.to_array().map(f32::to_bits)).collect();
-            prepared.things.push(&to_bytes(&numbers), Ball::of(&grid.points), mark_of(bits));
+            let coated = coat(cloth, prepared.things.count());
+            let mark = mark_of((bits, coated.as_ref().map(|it| it.mark)));
+            prepared.things.push(&to_bytes(&cloth.item.color), Ball::of(&grid.points), mark);
             let [start, end] =
                 [start, indices.len()].map(|index| u32::try_from(index).unwrap_or(u32::MAX));
-            prepared.cloths.push((start..end, has_moved));
+            prepared.cloths.push(Ready { triangles: start..end, has_moved, coated });
             prepared.points.push((cloth.item.id, grid.points));
         }
         if prepared.cloths.is_empty() {
@@ -86,7 +104,7 @@ impl Cloths {
         }
         self.pipelines.get_or_init(|| self.create_pipelines(device));
         let index = |index: usize| u32::try_from(index).unwrap_or(u32::MAX).to_le_bytes();
-        let indices: Vec<u8> = indices.into_iter().flat_map(index).collect();
+        let indices = indices.into_iter().map(index).collect::<Vec<_>>().into_flattened();
         let (vertex, triangle) = (wgpu::BufferUsages::VERTEX, wgpu::BufferUsages::INDEX);
         let contents =
             [(&vertices, vertex), (&indices, triangle), (&prepared.things.bytes, vertex)];
@@ -102,35 +120,47 @@ impl Cloths {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         stage: Stage,
-        prepared: &Prepared,
+        prepared: &Prepared<'_>,
         sight: &Sight,
     ) {
-        let pipeline = self.pipelines.get().and_then(|it| it.get(&stage));
-        let Some((pipeline, buffers)) = pipeline.zip(prepared.buffers.as_ref()) else { return };
-        let [vertices, indices, cloths] = buffers;
-        pass.set_pipeline(pipeline);
+        let plain = self.pipelines.get().and_then(|it| it.get(&stage));
+        let Some([vertices, indices, cloths]) = &prepared.buffers else { return };
         pass.set_vertex_buffer(0, vertices.slice(..));
         pass.set_vertex_buffer(1, cloths.slice(..));
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         for place in prepared.things.seen(0..prepared.things.count(), sight).into_iter().flatten() {
-            let Some((triangles, has_moved)) = prepared.cloths.get(place as usize) else {
+            let Some(Ready { triangles, has_moved, coated }) = prepared.cloths.get(place as usize)
+            else {
                 continue;
             };
-            if stage != Stage::Moved || *has_moved {
-                pass.draw_indexed(triangles.clone(), 0, place..place.saturating_add(1));
+            let pipeline = coated.as_ref().map_or(plain, |it| it.pipelines.get(&stage));
+            let Some(pipeline) = pipeline.filter(|_| stage != Stage::Moved || *has_moved) else {
+                continue;
+            };
+            pass.set_pipeline(pipeline);
+            if let Some(coated) = coated {
+                pass.set_bind_group(1, &coated.coats, &[]);
             }
+            pass.draw_indexed(triangles.clone(), 0, place..place.saturating_add(1));
         }
     }
 
-    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, LatePipeline> {
+    fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {
         let shader = Stage::compile(
             device,
             "cloths",
-            concat!(include_str!("moved.wgsl"), include_str!("cloth.wgsl")),
+            concat!(
+                include_str!("moved.wgsl"),
+                include_str!("sheen.wgsl"),
+                include_str!("surface.wgsl"),
+                include_str!("sheet.wgsl"),
+                include_str!("cloth.wgsl")
+            ),
         );
         let stages = [
             Stage::Picture,
             Stage::Around,
+            Stage::Flat,
             Stage::Room,
             Stage::Depth,
             Stage::Shadows,
@@ -138,17 +168,21 @@ impl Cloths {
         ];
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+            LatePipeline::new(Box::new(move || {
+                create_pipeline(&device, &layout, &shader, stage, false)
+            }))
         };
         stages.map(|stage| (stage, late(stage))).into()
     }
 }
 
-fn create_pipeline(
+/// With `has_holes` its shadow needs the shader for each pixel.
+pub(crate) fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     stage: Stage,
+    has_holes: bool,
 ) -> wgpu::RenderPipeline {
     let targets = stage.targets(None);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -169,7 +203,7 @@ fn create_pipeline(
                 Some(wgpu::VertexBufferLayout {
                     array_stride: BYTES_PER_CLOTH,
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x2],
+                    attributes: &wgpu::vertex_attr_array![4 => Float32x3],
                 }),
             ],
         },
@@ -177,15 +211,37 @@ fn create_pipeline(
         primitive: Default::default(),
         depth_stencil: stage.depth(true),
         multisample: Default::default(),
-        fragment: (stage.is_lit() || stage == Stage::Moved).then_some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(stage.entry_point()),
-            compilation_options: stage.options(),
-            targets: &targets,
-        }),
+        fragment: (has_holes || !matches!(stage, Stage::Depth | Stage::Shadows)).then_some(
+            wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(stage.entry_point()),
+                compilation_options: stage.options(),
+                targets: &targets,
+            },
+        ),
         multiview_mask: None,
         cache: None,
     })
+}
+
+/// A corner of the triangles of a cloth.
+#[derive(Clone, Copy, Debug)]
+pub struct ClothCorner {
+    /// Its place, in metres.
+    pub place: Vec3,
+    /// Where the cloth looks, on the side of its front.
+    pub normal: Vec3,
+    /// Metres along the cloth, to the right and down.
+    pub along: [f32; 2],
+}
+
+/// The triangles that are drawn of a cloth, once `carry` moves its points. None if it has too few.
+pub fn triangles_of_cloth(cloth: &PlacedCloth, carry: &Mat4) -> Vec<[ClothCorner; 3]> {
+    let Some(grid) = Grid::smooth(cloth, carry) else { return Vec::new() };
+    let mut corners = Vec::with_capacity(grid.points.len());
+    grid.each_corner(|corner, _| corners.push(corner));
+    let mut order = grid.triangles().filter_map(|index| corners.get(index).copied());
+    std::iter::from_fn(|| Some([order.next()?, order.next()?, order.next()?])).collect()
 }
 
 /// The corners of what is drawn of a cloth, in rows.
@@ -202,22 +258,32 @@ impl Grid {
         }
         let points: Vec<Vec3> =
             cloth.points.iter().map(|it| carry.transform_point3(Vec3::from(*it))).collect();
-        let rows = points.chunks_exact(cloth.row).map(curve);
-        let rows: Vec<Vec<Vec3>> = rows.collect();
-        let row = rows.first()?.len();
-        let columns = (0..row).map(|column| {
-            curve(&rows.iter().filter_map(|row| row.get(column)).copied().collect::<Vec<_>>())
-        });
-        let columns: Vec<Vec<Vec3>> = columns.collect();
-        let count = columns.first()?.len();
-        let across = |index| columns.iter().filter_map(move |column| column.get(index)).copied();
-        Some(Self { points: (0..count).flat_map(across).collect(), row })
+        let mut fine = Vec::new();
+        for row in points.chunks_exact(cloth.row) {
+            curve(row, 1, &mut fine);
+        }
+        let row = finer(cloth.row);
+        let mut points = Vec::new();
+        curve(&fine, row, &mut points);
+        Some(Self { points, row })
     }
 
     /// Place, normal, place in the last picture and metres along the cloth of each corner.
     fn vertices(&self, last: &[Vec3]) -> Vec<u8> {
+        let mut numbers = Vec::with_capacity(self.points.len().saturating_mul(NUMBERS_PER_VERTEX));
+        self.each_corner(|corner, index| {
+            let last = last.get(index).copied().unwrap_or(corner.place);
+            for place in [corner.place, corner.normal, last] {
+                numbers.extend(place.to_array());
+            }
+            numbers.extend(corner.along);
+        });
+        to_bytes(&numbers)
+    }
+
+    /// Gives every corner and its number, row by row.
+    fn each_corner(&self, mut found: impl FnMut(ClothCorner, usize)) {
         let rows: Vec<&[Vec3]> = self.points.chunks_exact(self.row).collect();
-        let at = |row: usize, column: usize| rows.get(row)?.get(column).copied();
         let beside = |index: usize, count: usize| {
             [index.saturating_sub(1), index.saturating_add(1).min(count.saturating_sub(1))]
         };
@@ -235,19 +301,22 @@ impl Grid {
         };
         let far_across = along(rows.first().map(|row| row.to_vec()).unwrap_or_default());
         let far_down = along(rows.iter().filter_map(|row| row.first()).copied().collect());
-        let places = far_down.iter().enumerate().flat_map(|(row, down)| {
-            far_across.iter().enumerate().map(move |(column, across)| (row, column, *across, *down))
-        });
-        let vertex = |((row, column, across, down), last): ((usize, usize, f32, f32), &Vec3)| {
-            let ([left, right], [above, below]) =
-                (beside(column, self.row), beside(row, rows.len()));
-            let side = at(row, right)? - at(row, left)?;
-            let fall = at(below, column)? - at(above, column)?;
-            let normal = fall.cross(side).normalize_or(Vec3::Z);
-            let [place, normal, last] = [at(row, column)?, normal, *last].map(|it| it.to_array());
-            Some(to_bytes(&[&place[..], &normal, &last, &[across, down]].concat()))
-        };
-        places.zip(last).filter_map(vertex).flatten().collect()
+        let mut index = 0_usize;
+        for (row, down) in far_down.iter().enumerate() {
+            let [above, below] = beside(row, rows.len()).map(|it| rows.get(it).copied());
+            let (Some(above), Some(below), Some(own)) = (above, below, rows.get(row)) else {
+                break;
+            };
+            for (column, (point, across)) in own.iter().zip(&far_across).enumerate() {
+                let [left, right] = beside(column, self.row).map(|it| own.get(it).copied());
+                let [over, under] = [above, below].map(|it| it.get(column).copied());
+                let (Some(left), Some(right)) = (left, right) else { break };
+                let (Some(over), Some(under)) = (over, under) else { break };
+                let normal = (under - over).cross(right - left).normalize_or(Vec3::Z);
+                found(ClothCorner { place: *point, normal, along: [*across, *down] }, index);
+                index = index.saturating_add(1);
+            }
+        }
     }
 
     fn triangles(&self) -> impl Iterator<Item = usize> + use<> {
@@ -266,25 +335,35 @@ impl Grid {
     }
 }
 
-/// A curve through all of `points`, with [`FINER`] steps between each two.
-fn curve(points: &[Vec3]) -> Vec<Vec3> {
-    let at = |index: usize| points.get(index).or(points.last()).copied().unwrap_or_default();
-    let between = |index: usize| {
-        let (from, to) = (at(index), at(index.saturating_add(1)));
-        // Beyond the ends the curve goes on straight.
-        let before = index.checked_sub(1).map_or(from * 2.0 - to, at);
-        let next = index.saturating_add(2);
-        let after = if next < points.len() { at(next) } else { to * 2.0 - from };
-        (0..FINER).map(move |step| {
+/// How many points a curve through `count` has.
+fn finer(count: usize) -> usize {
+    count.saturating_sub(1).saturating_mul(FINER).saturating_add(1)
+}
+
+/// Adds to `found` curves through all of `points`, with [`FINER`] steps between each two. Those that follow
+/// each other in one curve are `apart` places away, so that there are as many curves side by side.
+fn curve(points: &[Vec3], apart: usize, found: &mut Vec<Vec3>) {
+    let rows: Vec<&[Vec3]> = points.chunks_exact(apart).collect();
+    found.reserve(finer(rows.len()).saturating_mul(apart));
+    for (index, pair) in rows.windows(2).enumerate() {
+        let [from, to] = pair else { continue };
+        let before = index.checked_sub(1).and_then(|it| rows.get(it));
+        let after = rows.get(index.saturating_add(2));
+        for step in 0..FINER {
             let part = step as f32 / FINER as f32;
-            let (one, two) = ((to - before) / 2.0, (after - from) / 2.0);
-            let bend = from * 2.0 - to * 2.0 + one + two;
-            let lean = (to - from) * 3.0 - one * 2.0 - two;
-            ((bend * part + lean) * part + one) * part + from
-        })
-    };
-    let last = points.len().saturating_sub(1);
-    (0..last).flat_map(between).chain(points.last().copied()).collect()
+            found.extend(from.iter().zip(*to).enumerate().map(|(at, (&from, &to))| {
+                // Beyond the ends the curve goes on straight.
+                let beside = |row: Option<&&[Vec3]>| row.and_then(|row| row.get(at)).copied();
+                let before = beside(before).unwrap_or(from * 2.0 - to);
+                let after = beside(after).unwrap_or(to * 2.0 - from);
+                let (one, two) = ((to - before) / 2.0, (after - from) / 2.0);
+                let bend = from * 2.0 - to * 2.0 + one + two;
+                let lean = (to - from) * 3.0 - one * 2.0 - two;
+                ((bend * part + lean) * part + one) * part + from
+            }));
+        }
+    }
+    found.extend(rows.last().into_iter().copied().flatten());
 }
 
 #[cfg(test)]
@@ -295,14 +374,30 @@ mod tests {
     fn a_curve_goes_through_its_points_without_corners() {
         let points = [[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [3.0, 0.0]];
         let points = points.map(|[x, y]| Vec3::new(x, y, 0.0));
-        let found = curve(&points);
+        let mut found = Vec::new();
+        curve(&points, 1, &mut found);
         assert_eq!(found.len(), 3 * FINER + 1);
         for (index, point) in points.iter().enumerate() {
             assert!(found[index * FINER].distance(*point) < 1e-6);
         }
-        let straight = curve(&[Vec3::ZERO, Vec3::X, Vec3::X * 2.0]);
+        let mut straight = Vec::new();
+        curve(&[Vec3::ZERO, Vec3::X, Vec3::X * 2.0], 1, &mut straight);
         for (index, point) in straight.iter().enumerate() {
             assert!(point.distance(Vec3::X * index as f32 / FINER as f32) < 1e-6, "{point}");
         }
+    }
+
+    #[test]
+    fn each_corner_has_its_place_normal_last_place_and_metres() {
+        let points = (0..6).map(|at| [(at % 3) as f32, (at / 3) as f32, 0.0].into()).collect();
+        let grid = Grid { points, row: 3 };
+        let last: Vec<Vec3> = grid.points.iter().map(|it| *it - Vec3::Z).collect();
+        let expected = grid.points.iter().flat_map(|it| {
+            // The rows go up here and not down, so the normal looks away from the camera.
+            [it.x, it.y, 0.0, 0.0, 0.0, -1.0, it.x, it.y, -1.0, it.x, it.y]
+        });
+        let expected: Vec<f32> = expected.collect();
+        assert_eq!(expected.len(), 6 * NUMBERS_PER_VERTEX);
+        assert_eq!(grid.vertices(&last), to_bytes(&expected));
     }
 }

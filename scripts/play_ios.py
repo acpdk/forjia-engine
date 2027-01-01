@@ -36,6 +36,8 @@ LIGHT = 150
 SAFE_HEIGHT = 2
 LAST_COIN = [5, 0, 0]
 SECONDS_TO_PLAY = 900
+# Seconds that Xcode looks for the phone. On a slow Mac its usual 30 are not enough.
+FINDS_PHONE = 300
 
 
 # A simulated iPhone that has just started answers slowly.
@@ -49,6 +51,11 @@ def run(*command, limit=600, **options):
 
 def simctl(*command, **options):
     return run("xcrun", "simctl", *command, **options)
+
+
+def home_of(phone):
+    """A folder of the Mac that the programs of the phone write in."""
+    return Path(simctl("getenv", phone, "SIMULATOR_SHARED_RESOURCES_DIRECTORY", text=True).strip(), "tmp")
 
 
 def numbers(version):
@@ -163,7 +170,7 @@ class Fingers:
         self.step = None
         self.lines = []
         command = ["xcodebuild", "test-without-building", "-xctestrun", settings, "-destination",
-                   f"id={phone}"]
+                   f"id={phone}", "-destination-timeout", FINDS_PHONE]
         self.process = subprocess.Popen([str(it) for it in command], stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, text=True)
         threading.Thread(target=self._listen, daemon=True).start()
@@ -201,7 +208,7 @@ def play(phone, package, folder):
     """What went wrong, or nothing."""
     # What the game writes goes to a file of the phone: `simctl launch --console` ends with nothing
     # written when the game does.
-    home = Path(simctl("getenv", phone, "SIMULATOR_SHARED_RESOURCES_DIRECTORY", text=True).strip(), "tmp")
+    home = home_of(phone)
     answer, errors = home / "answer.json", home / "errors.txt"
     for old in (answer, errors):
         old.unlink(missing_ok=True)

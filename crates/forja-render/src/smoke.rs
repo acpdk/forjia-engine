@@ -3,6 +3,8 @@ use std::cell::OnceCell;
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
+use crate::device::Device;
+use crate::fills::{self, crosses};
 use crate::frame::{PlacedHole, PlacedSmoke, eye_of, to_bytes};
 use crate::painter::LIGHT;
 use crate::view::{Stage, Views};
@@ -86,7 +88,7 @@ impl SmokePainter {
     /// Computes the light in all the smoke. `view` has the shadows.
     pub(crate) fn light(
         &self,
-        device: &wgpu::Device,
+        device: &Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         (views, view): (&Views, &wgpu::BindGroup),
@@ -167,11 +169,8 @@ pub(crate) fn may_hide(frame: &Frame, point: Vec3) -> bool {
     let way = if is_place > 0.0 { eye - point } else { eye * forja_schema::FAR_METRES };
     seen_in(frame).any(|smoke| {
         let (low, high) = smoke.ends();
-        let (one, other) = ((low - point) / way, (high - point) / way);
-        let start = one.min(other).max_element().max(0.0);
-        let end = one.max(other).min_element().min(1.0);
-        start <= end
-    })
+        crosses(point - (low + high) / 2.0, way, (high - low) / 2.0)
+    }) || fills::may_hide(frame, point)
 }
 
 /// The shader's `Smoke`.
@@ -193,7 +192,7 @@ fn numbers_of(smoke: &PlacedSmoke, holes: &[PlacedHole], seconds: f32) -> Vec<f3
 }
 
 impl Tools {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
+    fn new(device: &Device, queue: &wgpu::Queue, views: &Views) -> Self {
         let common = include_str!("smoke.wgsl");
         let compile =
             |label, source: &str| Stage::compile(device, label, &[common, source].concat());

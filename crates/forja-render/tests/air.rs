@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 
 use forja_assets::{Material, Mesh, Model, Texture, Vertex};
 use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
-use forja_schema::{Animation, Camera, Fog, Look, Pixels, Projection, Shape, Sheet, Sprite, Sun};
+use forja_schema::{
+    Animation, Camera, Colors, Fog, Look, Pixels, Projection, Shape, Sheet, Sprite, Sun,
+};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 64;
@@ -135,6 +137,10 @@ fn fog_covers_models_and_sprites_too() {
     let sheet = Sheet {
         image: "a.png".to_string(),
         relief: None,
+        smooth: false,
+        thick: false,
+        volume: 0.0,
+        lit: false,
         cell: [1, 1],
         animations: [("still".to_string(), animation)].into(),
     };
@@ -149,6 +155,7 @@ fn fog_covers_models_and_sprites_too() {
 
     frame.models = vec![PlacedModel {
         model: "a".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item,
@@ -156,7 +163,8 @@ fn fog_covers_models_and_sprites_too() {
     let middle = SIDE / 2;
     assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "model");
     frame.models.clear();
-    frame.sprites = vec![PlacedSprite { sprite, item }];
+    frame.sprites =
+        vec![PlacedSprite { sprite, item, paint: Default::default(), blocks_light: false }];
     assert_near(pixel(&draw_with(&art, &frame, SIDE), middle, middle), faded(0.05), "sprite");
 }
 
@@ -276,31 +284,151 @@ fn a_look_shows_smooth_changes_of_colour_without_bands() {
     frame.look = Some(Look { smooth_edges: false, contact_shade: false, ..Look::default() });
     let step = largest_step(&frame);
     assert!(step < 0.5, "{step}");
-    frame.look.as_mut().unwrap().resolution = 0.5;
+    frame.quality.resolution = 0.5;
     let step = largest_step(&frame);
     assert!(step < 0.6, "enlarged: {step}");
+}
+
+/// What is seen of a surface that has `light`, with a look that `change` changes.
+fn shown(light: [f32; 3], change: impl Fn(&mut Look)) -> [u8; 3] {
+    let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 9.0)], light);
+    change(frame.look.insert(Look { contact_shade: false, ..Look::default() }));
+    center(&frame)
 }
 
 #[test]
 fn a_look_changes_the_colour_of_the_picture() {
     let light = [0.4, 0.2, 0.1];
-    let shown = |change: fn(&mut Look)| {
-        let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 9.0)], light);
-        let look = frame.look.insert(Look { contact_shade: false, ..Look::default() });
-        change(look);
-        center(&frame)
-    };
-    // The tone curve takes away 0.04 of what is not very dark.
-    let as_written = shown(|_| ());
-    assert_near(as_written, light.map(|it| it - 0.04), "as it is");
-    assert_near(shown(|look| look.tint = [0.5, 1.0, 1.0]), [0.16, 0.16, 0.06], "tint");
-    let [red, green, blue] = shown(|look| look.saturation = 0.0);
-    assert!(red == green && green == blue, "black and white: {red} {green} {blue}");
-    let strong = shown(|look| look.saturation = 1.5);
-    assert!(strong[0] > as_written[0] && strong[2] < as_written[2], "{strong:?}");
+    for (colors, taken) in [(Colors::Natural, 0.0), (Colors::Vivid, 0.04)] {
+        let shown = |change: fn(&mut Look)| {
+            shown(light, |look| {
+                look.colors = Some(colors);
+                change(look);
+            })
+        };
+        // The tone curve of vivid colours takes away 0.04 of what is not very dark.
+        let as_written = shown(|_| ());
+        assert_near(as_written, light.map(|it| it - taken), "as it is");
+        let tinted = [0.2, 0.2, 0.1].map(|it| it - taken);
+        assert_near(shown(|look| look.tint = [0.5, 1.0, 1.0]), tinted, "tint");
+        let [red, green, blue] = shown(|look| look.saturation = 0.0);
+        assert!(red == green && green == blue, "black and white: {red} {green} {blue}");
+        let strong = shown(|look| look.saturation = 1.5);
+        assert!(strong[0] > as_written[0] && strong[2] < as_written[2], "{strong:?}");
+    }
     // What is lighter than a middle grey gets lighter, and what is darker, darker.
-    let apart = shown(|look| look.contrast = 1.5);
+    let contrast = |colors, light, contrast| {
+        shown(light, |look| (look.colors, look.contrast) = (Some(colors), contrast))
+    };
+    let vivid = |amount| contrast(Colors::Vivid, light, amount);
+    let (as_written, apart, together) = (vivid(1.0), vivid(1.5), vivid(0.5));
     assert!(apart[0] > as_written[0] && apart[2] < as_written[2], "{apart:?}");
-    let together = shown(|look| look.contrast = 0.5);
     assert!(together[0] < as_written[0] && together[2] > as_written[2], "{together:?}");
+    // Natural colours keep how much there is of each one.
+    let dark = [0.12, 0.06, 0.03];
+    let grown: f32 = (0.2126 * 0.12 + 0.7152 * 0.06 + 0.0722 * 0.03) / 0.18;
+    assert_near(contrast(Colors::Natural, dark, 1.5), dark.map(|it| it * grown.sqrt()), "natural");
+}
+
+/// The 24 colours of the chart that photographers use, as its maker publishes them for a screen: a dark
+/// and a light skin, a sky, leaves and others of the real world, the pure ones, and six greys.
+const CHART: [[u8; 3]; 24] = [
+    [115, 82, 68],
+    [194, 150, 130],
+    [98, 122, 157],
+    [87, 108, 67],
+    [133, 128, 177],
+    [103, 189, 170],
+    [214, 126, 44],
+    [80, 91, 166],
+    [193, 90, 99],
+    [94, 60, 108],
+    [157, 188, 64],
+    [224, 163, 46],
+    [56, 61, 150],
+    [70, 148, 73],
+    [175, 54, 60],
+    [231, 199, 31],
+    [187, 86, 149],
+    [8, 133, 161],
+    [243, 243, 242],
+    [200, 200, 200],
+    [160, 160, 160],
+    [122, 122, 121],
+    [85, 85, 85],
+    [52, 52, 52],
+];
+
+/// The lightness of a colour, and how green or red and how blue or yellow it is, in Oklab.
+fn seen_as([red, green, blue]: [f32; 3]) -> Vec3 {
+    let long = (0.412_221_46 * red + 0.536_332_55 * green + 0.051_445_995 * blue).cbrt();
+    let middle = (0.211_903_5 * red + 0.680_699_5 * green + 0.107_396_96 * blue).cbrt();
+    let short = (0.088_302_46 * red + 0.281_718_85 * green + 0.629_978_7 * blue).cbrt();
+    Vec3::new(
+        0.210_454_26 * long + 0.793_617_8 * middle - 0.004_072_047 * short,
+        1.977_998_5 * long - 2.428_592_2 * middle + 0.450_593_7 * short,
+        0.025_904_037 * long + 0.782_771_77 * middle - 0.808_675_77 * short,
+    )
+}
+
+/// The mean difference between the chart in a `light` and how it is seen, in hundredths of the way from
+/// black to white. An eye tells two colours from about 2.
+fn chart_is_off(light: f32, colors: Colors) -> f32 {
+    let off = CHART.map(|patch| {
+        let light = patch.map(|byte| to_light(byte) * light);
+        let seen = shown(light, |look| look.colors = Some(colors)).map(to_light);
+        seen_as(seen).distance(seen_as(light)) * 100.0
+    });
+    off.iter().sum::<f32>() / 24.0
+}
+
+#[test]
+fn natural_colours_are_the_ones_of_a_chart_in_the_light_and_in_the_shadow() {
+    for light in [1.0, 0.5, 0.2] {
+        let natural = chart_is_off(light, Colors::Natural);
+        let vivid = chart_is_off(light, Colors::Vivid);
+        println!("light {light}: natural {natural}, vivid {vivid}");
+        assert!(natural < 1.0 && natural < vivid / 3.0, "{light}: {natural} and {vivid}");
+    }
+}
+
+#[test]
+fn strong_natural_light_gets_white_little_by_little_and_the_sky_stays_blue() {
+    let natural = |color: [f32; 3], strength: f32| {
+        shown(color.map(|it| it * strength), |look| look.colors = Some(Colors::Natural))
+    };
+    for color in [[1.0, 0.24, 0.012], [0.35, 0.6, 1.0], [1.0, 0.68, 0.5], [1.0; 3]] {
+        let steps = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 32.0].map(|it| natural(color, it));
+        let light =
+            |[red, green, blue]: [u8; 3]| [red, green, blue].map(u32::from).iter().sum::<u32>();
+        assert!(steps.windows(2).all(|it| light(it[0]) < light(it[1])), "{color:?}: {steps:?}");
+        assert!(steps[6].iter().all(|it| *it > 200), "{color:?} is not white: {steps:?}");
+    }
+    // Fire is orange and then yellow, not pink: it always has more green than blue.
+    for strength in [1.0, 2.0, 4.0] {
+        let [red, green, blue] = natural([1.0, 0.24, 0.012], strength);
+        assert!(red > green && green > blue + 60, "fire: {red} {green} {blue}");
+    }
+    let [red, green, blue] = natural([0.35, 0.6, 1.0], 1.5);
+    assert!(blue > green + 15 && green > red + 25, "sky: {red} {green} {blue}");
+}
+
+#[test]
+fn pixel_art_has_vivid_colours_and_the_rest_natural_ones() {
+    let light = [0.5, 0.2, 0.06];
+    let art = Art {
+        pixels: Some(Pixels { width: SIDE, height: SIDE, palette: Vec::new() }),
+        ..Art::default()
+    };
+    let draw = |art: &Art, colors: Option<Colors>| {
+        let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 9.0)], light);
+        frame.look = Some(Look { colors, contact_shade: false, ..Look::default() });
+        pixel(&draw_with(art, &frame, SIDE), SIDE / 2, SIDE / 2)
+    };
+    let (natural, vivid) = (Some(Colors::Natural), Some(Colors::Vivid));
+    let plain = Art::default();
+    for (art, usual, other) in [(&plain, natural, vivid), (&art, vivid, natural)] {
+        assert_eq!(draw(art, None), draw(art, usual));
+        assert_ne!(draw(art, None), draw(art, other));
+    }
 }

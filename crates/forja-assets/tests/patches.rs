@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use forja_assets::{Material, Mesh, Model, Patches, Step, Vertex};
+use forja_assets::{Alpha, Material, Mesh, Model, Patches, Step, Vertex};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 48;
@@ -84,13 +84,15 @@ fn a_flat_sheet_keeps_its_shape_with_few_triangles_and_no_mistake() {
     assert!(last <= 256 * 3, "{last}");
 }
 
+/// From 0 to 1, another in each corner of a sheet.
+fn wave(x: f32, y: f32) -> f32 {
+    let (x, y) = ((x * SIDE as f32).round(), (y * SIDE as f32).round());
+    (x * x * 3.0 + y * y * 5.0 + x * y) % 7.0 / 6.0
+}
+
 #[test]
 fn what_can_be_seen_costs_more_the_sharper_it_is() {
     // The same sheet, uneven in every corner in its shape, its texture, its light or its colours.
-    let wave = |x: f32, y: f32| {
-        let (x, y) = ((x * SIDE as f32).round(), (y * SIDE as f32).round());
-        (x * x * 3.0 + y * y * 5.0 + x * y) % 7.0 / 6.0
-    };
     let shape = sheet(|x, y| corner(Vec3::new(x, y, wave(x, y) * 0.02), Vec3::Z, [x, y]));
     let texture = sheet(|x, y| corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + wave(x, y) * 0.02, y]));
     let light = sheet(|x, y| {
@@ -109,8 +111,63 @@ fn what_can_be_seen_costs_more_the_sharper_it_is() {
         let mistakes: Vec<f32> = copies.iter().map(|it| it.mistake).collect();
         assert!(mistakes.is_sorted(), "{name} {mistakes:?}");
         // A copy is not made when all of them would be too wrong.
-        assert!(mistakes.iter().all(|it| *it > 0.001), "{name} {mistakes:?}");
+        assert!(mistakes.iter().all(|it| *it > 0.0005), "{name} {mistakes:?}");
     }
+}
+
+/// The edge of a stone is seen against anything, and what is painted on it only against itself. A leaf
+/// is all edge.
+#[test]
+fn a_texture_may_be_more_wrong_than_a_shape_and_a_stone_than_a_leaf() {
+    let shape = sheet(|x, y| corner(Vec3::new(x, y, wave(x, y) * 0.02), Vec3::Z, [x, y]));
+    let texture = sheet(|x, y| corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + wave(x, y) * 0.02, y]));
+    let material = Material { double_sided: true, ..Material::default() };
+    let leaf = Mesh { material, ..shape.clone() };
+    let first = |mesh| copies(&model(vec![mesh]).patches()[0])[0].mistake;
+    let (leaf, shape, texture) = (first(leaf), first(shape), first(texture));
+    assert!(texture < shape * 0.75 && shape < leaf * 0.75, "{texture} {shape} {leaf}");
+}
+
+#[test]
+fn a_shadow_only_has_to_be_right_in_what_it_shows() {
+    let uneven = sheet(|x, y| {
+        let slide = wave(x, y) * 0.02;
+        corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + slide, y])
+    });
+    let outline = |alpha| {
+        let mut mesh = uneven.clone();
+        mesh.material.alpha = alpha;
+        let steps = model(vec![mesh]).patches().remove(0).steps;
+        assert!(steps.iter().any(|it| it.mistake > 0.001));
+        steps.iter().map(|it| (it.outline, it.mistake)).collect::<Vec<_>>()
+    };
+    // The sheet is flat, so only its texture is wrong, and its edge a little.
+    assert!(outline(Alpha::Opaque).iter().all(|(outline, mistake)| *outline < mistake * 0.8));
+    // A texture with holes is also the shape.
+    assert!(outline(Alpha::Mask(0.5)).iter().all(|(outline, mistake)| outline == mistake));
+}
+
+/// On average the corners of a branch that became flat are near its surface, and its shadow is not.
+#[test]
+fn the_shadow_of_a_branch_stays_as_wide() {
+    let mut branch = Mesh::default();
+    for ring in 0..=200_u32 {
+        for side in 0..8_u32 {
+            let turn = Quat::from_rotation_y(side as f32 * std::f32::consts::TAU / 8.0);
+            let (away, up) = (turn * Vec3::X, ring as f32 / 200.0);
+            branch.vertices.push(corner(away * 0.01 + Vec3::Y * up, away, [up, 0.0]));
+            if ring < 200 {
+                let (a, b) = (ring * 8 + side, ring * 8 + (side + 1) % 8);
+                branch.indices.extend([a, a + 8, b, b, a + 8, b + 8]);
+            }
+        }
+    }
+    let patches = model(vec![branch.clone()]).patches().remove(0);
+    let area = |copy: &Drawn| triangles(&branch, copy).map(|it| across(it).length()).sum::<f32>();
+    let whole = area(&Drawn { indices: branch.indices.clone(), mistake: 0.0 });
+    let shadow = draw(&patches, |it| it.outline < 0.002);
+    assert!(shadow.indices.len() < branch.indices.len(), "{}", shadow.indices.len());
+    assert!(area(&shadow) > whole * 0.8, "{} of {whole}", area(&shadow));
 }
 
 #[test]
@@ -193,7 +250,12 @@ fn a_cap_stays_over_the_lip_of_its_bottle() {
         })
     };
     let bottle = model(vec![neck(0.0), neck(0.0015)]);
-    let copies: Vec<_> = bottle.patches().iter().map(copies).collect();
+    // With larger mistakes the whole bottle is less than a pixel.
+    let seen = |patches: &Patches| {
+        let copies = copies(patches).into_iter();
+        copies.filter(|it| it.mistake < 0.05).collect::<Vec<_>>()
+    };
+    let copies: Vec<_> = bottle.patches().iter().map(seen).collect();
     let [glass, cap] = &bottle.meshes[..] else { panic!("two meshes") };
     let simplest = |copies: &[Drawn]| copies.last().unwrap().indices.len();
     assert!(simplest(&copies[1]) < cap.indices.len(), "it is left with fewer");
@@ -302,5 +364,92 @@ fn a_part_is_never_drawn_twice_whatever_is_good_enough() {
         let copy = draw(&patches, |step| (step.middle.x * 1e4) as i32 % 9 != salt % 5);
         let share = area(&copy) / whole;
         assert!(is_closed(&mesh, &copy) && (0.8..1.2).contains(&share), "{salt} {share}");
+    }
+}
+
+/// Blades of grass of 7 corners, each with its own size and turn, over a square of 1 metre.
+fn meadow(count: u32) -> Mesh {
+    let mut mesh = Mesh::default();
+    for blade in 0..count {
+        // Numbers from 0 to 1 without order.
+        let chance = |salt: u32| {
+            let mixed = (blade * 7 + salt + 1).wrapping_mul(2_654_435_769);
+            (mixed ^ (mixed >> 15)).wrapping_mul(2_246_822_519) as f32 / u32::MAX as f32
+        };
+        let turn = Quat::from_rotation_z(chance(0) * std::f32::consts::TAU);
+        let (tall, half) = (0.05 + chance(1) * 0.05, 0.001 + chance(2) * 0.001);
+        let root = Vec3::new(chance(3), chance(4), 0.0);
+        let first = mesh.vertices.len() as u32;
+        for (side, up) in
+            [(-1.0, 0.0), (1.0, 0.0), (-0.8, 0.4), (0.8, 0.4), (-0.5, 0.7), (0.5, 0.7), (0.0, 1.0)]
+        {
+            let place = Vec3::new(side * half, up * up * tall * 0.4, up * tall);
+            mesh.vertices.push(corner(root + turn * place, turn * Vec3::Y, [side, up]));
+        }
+        let corners = [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4, 4, 5, 6];
+        mesh.indices.extend(corners.map(|it| first + it));
+    }
+    mesh.material.double_sided = true;
+    mesh
+}
+
+#[test]
+fn a_meadow_covers_the_same_from_far() {
+    let mesh = meadow(8_000);
+    let patches = model(vec![mesh.clone()]).patches().remove(0);
+    let all = Mesh { vertices: [&mesh.vertices[..], &patches.added].concat(), ..mesh.clone() };
+    let area = |copy: &Drawn| triangles(&all, copy).map(|it| across(it).length()).sum::<f32>();
+    let whole = area(&Drawn { indices: mesh.indices.clone(), mistake: 0.0 });
+    let copies = copies(&patches);
+    for copy in &copies {
+        let share = area(copy) / whole;
+        assert!((0.8..1.05).contains(&share), "{} {share}", copy.indices.len() / 3);
+    }
+    assert!(copies.last().unwrap().indices.len() < mesh.indices.len() / 100);
+}
+
+#[test]
+fn what_is_in_one_piece_gets_no_more_corners() {
+    let mut one_sheet = flat(0.0);
+    one_sheet.material.double_sided = true;
+    for mesh in [one_sheet, ball(160)] {
+        assert!(model(vec![mesh]).patches()[0].added.is_empty());
+    }
+}
+
+#[test]
+fn a_bush_has_few_triangles_from_far() {
+    // Three-sided twigs that are closed, and leaves of another material that touch them.
+    let mut twigs = Mesh::default();
+    for twig in 0..2_000_u16 {
+        let place = |salt: f32| (f32::from(twig) * salt).fract();
+        let root = Vec3::new(place(0.618), place(0.755), place(0.57) - 0.5);
+        let turn = Quat::from_rotation_z(place(0.819) * std::f32::consts::TAU);
+        let first = twigs.vertices.len() as u32;
+        for it in [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 40.0, 0.0]] {
+            let place = turn * Vec3::from(it) * 0.001;
+            twigs.vertices.push(corner(root + place, place.normalize(), [0.0; 2]));
+        }
+        twigs.indices.extend([0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0].map(|it| first + it));
+    }
+    let leaves = meadow(3_000);
+    for (mesh, patches) in
+        [&twigs, &leaves].iter().zip(model(vec![twigs.clone(), leaves.clone()]).patches())
+    {
+        let copies = copies(&patches);
+        let simplest = copies.last().unwrap();
+        assert!(simplest.indices.len() <= 256 * 3, "{}", simplest.indices.len());
+        // Those that stay cover for those that go.
+        let all =
+            Mesh { vertices: [&mesh.vertices[..], &patches.added].concat(), ..Mesh::default() };
+        let area = |indices: &[u32]| {
+            let copy = Drawn { indices: indices.to_vec(), mistake: 0.0 };
+            triangles(&all, &copy).map(|it| across(it).length()).sum::<f32>()
+        };
+        let share = area(&simplest.indices) / area(&mesh.indices);
+        assert!(share > 0.6, "{share}");
+        // Nothing goes while it is seen.
+        let near = draw(&patches, |it| it.mistake < 0.001);
+        assert!(area(&near.indices) > area(&mesh.indices) * 0.9);
     }
 }

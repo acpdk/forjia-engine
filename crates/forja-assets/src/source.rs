@@ -9,6 +9,8 @@ use crate::AssetError;
 
 /// Largest model file.
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
+/// Largest text file.
+const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// Longest part of a path that is repeated in a message.
 const MAX_SHOWN: usize = 200;
 const GLB_MAGIC: &[u8] = b"glTF";
@@ -83,7 +85,10 @@ pub(crate) fn refuse_uri(uri: &str) -> AssetError {
 }
 
 /// Reads a file inside `folder`, so that a scene from elsewhere cannot name any other.
-pub(crate) fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
+///
+/// # Errors
+/// When it cannot be read, is too large or is outside the folder.
+pub fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
     let shown: String = file.chars().take(MAX_SHOWN).collect();
     let is_inside = Path::new(file).components().all(|part| matches!(part, Component::Normal(_)));
     if file.is_empty() || !is_inside || file.contains(['\\', ':']) {
@@ -110,6 +115,20 @@ pub(crate) fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
         ),
         _ => fail(error.to_string()),
     })
+}
+
+/// Reads a text file inside `folder`, such as a material.
+///
+/// # Errors
+/// When it cannot be read, is too large or is not text.
+pub fn read_text(folder: &Path, file: &str) -> Result<String, AssetError> {
+    let bytes = read(folder, file)?;
+    if bytes.len() > MAX_TEXT_BYTES {
+        let message = format!("the file takes more than {MAX_TEXT_BYTES} bytes");
+        return Err(AssetError::new(message, "Split it, or remove what is not used."));
+    }
+    let fail = |_| AssetError::new("the file is not text", "Write it as UTF-8 text.");
+    String::from_utf8(bytes).map_err(fail)
 }
 
 /// Finds the mistakes that make the validation or the reader of the `gltf` crate panic or take

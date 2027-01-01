@@ -27,7 +27,7 @@ use crate::Body;
 const JUMP: f32 = 100.0;
 
 /// All the cloth and hair of the world.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SoftThings {
     /// Left out of the hash: it comes from the scene and never changes.
@@ -60,7 +60,7 @@ enum Pattern {
 pub struct SoftThing<'a> {
     /// Where its points are, in metres. Those of a cloth go row by row from the upper left corner,
     /// and those of hair lock by lock from the root to the end. The locks grow where
-    /// [`Cover::roots`](forja_schema::Cover::roots) says for [`HAIR_LOCKS`](forja_schema::HAIR_LOCKS).
+    /// [`Hair::roots`](forja_schema::Hair::roots) says.
     pub points: &'a [Vec3],
     /// Points in each row of the cloth, or in each lock of hair.
     pub row: usize,

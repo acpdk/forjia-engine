@@ -1,8 +1,10 @@
 // Rays over the depth of the picture, until something is in front of them. A shader that uses this
-// has `to_scene`, `depths`, `light` and `smoothing`.
+// has `to_scene`, `depths`, `picture` and `smoothing`.
 
-// Places looked at along a ray, and how many times the last step is halved.
-const STEPS = 48;
+// Places looked at along a ray as long as the picture is high, the fewest along a shorter one, and
+// how many times the last step is halved.
+const STEPS = 48.0;
+const FEWEST = 12.0;
 const HALVES = 5;
 // Metres that a ray goes.
 const LENGTH = 60.0;
@@ -33,12 +35,20 @@ fn grain(at: vec2f) -> f32 {
     return fract(52.9829189 * fract(dot(moved, vec2f(0.06711056, 0.00583715))));
 }
 
-// How far along the ray from `start` to `end`, in the picture, something is; less than 0 when nothing.
-fn hit(start: vec3f, end: vec3f, first: f32) -> f32 {
+// How much what hides a ray counts for what the ray finds behind it, which is not in the picture.
+const HIDDEN = 0.6;
+
+// How far along the ray from `start` to `end`, in the picture, something is, and how far it first goes
+// behind something else; less than 0 when nothing.
+fn hit(start: vec3f, end: vec3f, first: f32) -> vec2f {
     var last = 0.0;
-    for (var step = 0; step < STEPS; step++) {
+    var hidden = -1.0;
+    let size = vec2f(textureDimensions(depths));
+    let long = length((end.xy - start.xy) * size) / (2 * size.y);
+    let steps = ceil(clamp(long * STEPS, FEWEST, STEPS));
+    for (var step = 0.0; step < steps; step += 1) {
         // More steps near the surface.
-        let part = (f32(step) + first) / f32(STEPS);
+        let part = (step + first) / steps;
         let along = part * sqrt(part);
         let at = mix(start, end, along);
         let depth = depth_at(at.xy);
@@ -59,27 +69,34 @@ fn hit(start: vec3f, end: vec3f, first: f32) -> f32 {
             let below = abs(metres_away(depth_at(place.xy - pixel)) - front);
             let halved = metres_away(place.z) - metres_away(mix(start, end, out).z);
             let margin = NEAR_SURFACE + front * 0.002 + min(above, below) + abs(halved);
-            if metres_away(place.z) - front < margin { return inside; }
+            if metres_away(place.z) - front < margin { return vec2f(inside, hidden); }
+            if hidden < 0 { hidden = inside; }
         }
         last = along;
     }
-    return -1.0;
+    return vec2f(-1, hidden);
 }
 
 // The light of the picture around a place of it, as far as `radius` to each side and up.
 fn blurred(at: vec2f, radius: vec2f, turn: f32) -> vec3f {
-    let size = vec2f(textureDimensions(light));
-    if radius.y < 0.75 { return textureSampleLevel(light, smoothing, at, 0).rgb; }
+    let size = vec2f(textureDimensions(picture));
+    if radius.y < 0.75 { return textureSampleLevel(picture, smoothing, at, 0).rgb; }
     var sum = vec4f(0);
     for (var index = 0; index < BLURS; index++) {
         let angle = (f32(index) * 0.381966 + turn) * 6.2831853;
         let away = sqrt((f32(index) + 0.5) / f32(BLURS)) * radius;
-        let color = textureSampleLevel(light, smoothing, at + vec2f(cos(angle), sin(angle)) * away / size, 0).rgb;
+        let color = textureSampleLevel(picture, smoothing, at + vec2f(cos(angle), sin(angle)) * away / size, 0).rgb;
         // One very bright pixel would leave its shape in the blur.
         let weight = 1 / (1 + max(color.r, max(color.g, color.b)));
         sum += vec4f(color, 1) * weight;
     }
     return sum.rgb / sum.a;
+}
+
+// How much what the picture shows counts for a surface that reflects that share of the light. So little is
+// not looked for: water seen from above looks the same with the sky alone.
+fn counts_in_picture(share: f32) -> f32 {
+    return smoothstep(0.022, 0.035, share);
 }
 
 // What a ray from a surface finds in the picture, and how much it counts. `normal` is where the
@@ -106,12 +123,26 @@ fn found_in_picture(pixel: vec4f, place: vec3f, away: f32, normal: vec3f, ray: v
     last = first + way * clamp(min(edges.x, edges.y), 0, 1);
 
     let turn = grain(pixel.xy);
-    let along = hit(first, last, turn);
-    if along < 0 { return vec4f(0); }
-    let found = mix(first, last, along);
+    let ends_at = hit(first, last, turn);
+    var along = ends_at.x;
+    var found = vec3f(0);
+    var counts = 1.0;
+    if along < 0 {
+        // Nothing stops it, so it goes on to the sky.
+        if goes.w > 0 { found = vec3f(goes.xy / goes.w, 1); }
+        let is_seen = goes.w > 0 && all(abs(found.xy) < vec2f(1)) && depth_at(found.xy) >= 1;
+        if !is_seen {
+            if ends_at.y < 0 { return vec4f(0); }
+            along = ends_at.y;
+            counts = HIDDEN;
+        }
+    }
+    var zoom = 1.0;
+    if along >= 0 {
+        found = mix(first, last, along);
+        zoom = distance(scene_at(found), place) / select(1.0, metres_away(found.z), view.eye.w > 0);
+    }
     let uv = uv_of(found.xy);
-    let distance = distance(scene_at(found), place);
-    let zoom = distance / select(1.0, metres_away(found.z), view.eye.w > 0);
     let height = zoom_of_picture() * size.y / 2;
     let radius = min(roughness * roughness * zoom * height, WIDEST * size.y);
     let seen = blurred(uv, vec2f(wide, 1) * radius, turn);
@@ -121,7 +152,7 @@ fn found_in_picture(pixel: vec4f, place: vec3f, away: f32, normal: vec3f, ray: v
     let edge = min(uv, 1 - uv);
     let inside = smoothstep(0.0, 0.08, edge.x) * smoothstep(0.0, 0.08, edge.y);
     let behind = 1 - smoothstep(0.3, 0.7, dot(ray, toward_eye));
-    return vec4f(seen, inside * behind);
+    return vec4f(seen, inside * behind * counts);
 }
 
 // How much larger than a metre a metre is seen from one away, for half the height of the picture.

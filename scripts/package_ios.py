@@ -1,10 +1,10 @@
 """Builds a game into an application for iPhone and iPad.
 
     python3 scripts/package_ios.py GAME --id com.example.game --out Game.app \\
-        [--target aarch64-apple-ios] -- play scenes/arena.json --bindings bindings.json
+        [--target aarch64-apple-ios] [--every-command] -- play scenes/arena.json --bindings bindings.json
 
-GAME is a program of the workspace in `games/GAME`, whose folder goes in the package without its
-code. What follows `--` is its command line, with paths that start in that folder. It runs on a Mac
+GAME is a program of the workspace in `games/GAME`, whose folder goes in the package without what
+only serves to make it (`published.py`). What follows `--` is its command line, with paths that start in that folder. It runs on a Mac
 with Xcode, CMake and `rustup target add` for the target. The signature names nobody: it is enough for
 a simulated iPhone, and a real one needs that of an Apple account.
 """
@@ -15,7 +15,6 @@ import plistlib
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from phones import ROOT, built_program, copy_game, run, source_of
@@ -31,7 +30,7 @@ PROBE_ALLOWED = "!is_virtual && !tier1_mac"
 IPHONE, IPAD = 1, 2
 
 
-def build_program(game, target):
+def build_program(game, target, for_players):
     name = target.replace("-", "_")
     environment = os.environ | {
         "FORJA_IOS_SDK": SDKS[target],
@@ -42,21 +41,25 @@ def build_program(game, target):
     resources = run("xcrun", "clang", "--print-resource-dir", stdout=subprocess.PIPE, text=True).stdout
     library = Path(resources.strip(), "lib/darwin", CLANG_LIBRARIES[target])
     if SDKS[target] == "iphoneos":
-        return built_program(game, target, [library], environment)
-    with tempfile.TemporaryDirectory() as folder:
-        return built_program(game, target, [library], environment, for_simulator(Path(folder)))
+        return built_program(game, target, [library], environment, for_players=for_players)
+    return built_program(game, target, [library], environment, for_simulator(), for_players)
 
 
-def for_simulator(folder):
+def for_simulator():
     """wgpu 31.0.1 asks a simulated iPhone for something that ends the program (E93), so there it is
     built from a copy that does not, with its own list of versions."""
-    graphics = folder / "wgpu-hal"
-    shutil.copytree(source_of("wgpu-hal"), graphics)
-    adapter = graphics / "src/metal/adapter.rs"
-    code = adapter.read_text()
+    source = source_of("wgpu-hal")
+    folder = ROOT / "target/for-simulator"
+    graphics = folder / source.name
+    # Always whole, because the cache of CI brings `target` back without some files. Every file keeps its
+    # date, so Cargo does not compile the copy again for the next game.
+    shutil.copytree(source, graphics, dirs_exist_ok=True)
+    adapter = "src/metal/adapter.rs"
+    code = (source / adapter).read_text()
     if code.count(PROBE_ALLOWED) != 1:
         sys.exit("wgpu-hal changed: if it no longer needs `for_simulator`, remove it, and E93")
-    adapter.write_text(code.replace(PROBE_ALLOWED, PROBE_ALLOWED + ' && !cfg!(target_abi = "sim")'))
+    (graphics / adapter).write_text(code.replace(PROBE_ALLOWED, PROBE_ALLOWED + ' && !cfg!(target_abi = "sim")'))
+    shutil.copystat(source / adapter, graphics / adapter)
     shutil.copy(ROOT / "Cargo.lock", folder)
     settings = {"patch.crates-io.wgpu-hal.path": graphics, "resolver.lockfile-path": folder / "Cargo.lock"}
     return [part for name, value in settings.items() for part in ("--config", f'{name}="{value}"')]
@@ -104,11 +107,13 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="a folder; what was in it is lost")
     parser.add_argument("--target", choices=SDKS, default="aarch64-apple-ios")
     parser.add_argument("--version", default="1")
+    parser.add_argument("--every-command", action="store_true",
+                        help="keep the commands that only serve to make a game, such as `capture`")
     parser.add_argument("arguments", nargs="+", help="command line of the game")
     options = parser.parse_args()
     if options.out.suffix != ".app":
         parser.error("--out must end in .app")
-    package(options, build_program(options.game, options.target))
+    package(options, build_program(options.game, options.target, not options.every_command))
     print(options.out)
 
 

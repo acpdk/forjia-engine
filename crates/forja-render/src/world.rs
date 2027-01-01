@@ -6,9 +6,11 @@ use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use crate::Frame;
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
 use crate::rounds::{Clock, Ramp, Round};
+use crate::summed::ALL_LEVELS;
 use crate::things::Thing;
 use crate::view::{Stage, Views, WorldView};
 
@@ -237,7 +239,7 @@ impl Program {
 }
 
 impl World {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let compile = |label, source: &str| Stage::compile(device, label, source);
         let fill = concat!(
             include_str!("world.wgsl"),
@@ -284,25 +286,31 @@ impl World {
         }
     }
 
+    /// Whether some light is not computed yet.
+    pub(crate) fn is_working(&self) -> bool {
+        self.state.borrow().work.is_some()
+    }
+
     pub(crate) fn forget(&self) {
         self.state.take();
     }
 
     /// Computes the light of a picture, or what is due in it of the one that changed. With `is_alone`
-    /// it has nothing of those before. `fields` has the cells of the models.
+    /// it has nothing of those before, and `spread` is that of the quality. `fields` has the cells of the models.
     pub(crate) fn light(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         encoder: &mut wgpu::CommandEncoder,
         views: &Views,
-        (frame, is_alone): (&Frame, bool),
+        (frame, is_alone, spread): (&Frame, bool, u32),
         (mut things, fields): (Vec<Thing>, &wgpu::Buffer),
     ) -> Around {
         things.retain(Thing::is_real);
         things.truncate(MAX_THINGS);
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
-        let seconds = state.clock.since(frame.tick, frame.tick_seconds);
+        // With its work shared out among more pictures, the light arrives as many times later.
+        let seconds = state.clock.since(frame.tick, frame.tick_seconds) / spread.max(1) as f32;
         let levels = levels_around(frame);
         // The largest box moves the least.
         let view = WorldView::new(frame, levels.last().map_or(Vec3::ZERO, Level::middle));
@@ -379,8 +387,9 @@ impl World {
         (things, fields): (&[Thing], &wgpu::Buffer),
         (changes, target): (&[Change; LEVELS], usize),
     ) -> Work {
-        let numbers: Vec<f32> =
+        let mut numbers: Vec<f32> =
             levels.iter().flat_map(|it| it.corner.extend(it.cell).to_array()).collect();
+        numbers.resize(ALL_LEVELS.saturating_mul(4), 0.0);
         let buffer = |label, contents: &[u8], usage| {
             let label = Some(label);
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage })

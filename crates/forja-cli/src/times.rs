@@ -80,6 +80,8 @@ pub(crate) struct PictureTimes {
     shown: u64,
     /// The least share of the width and height that was drawn, the last one, and how often it changed.
     resolution: Option<(f32, f32, u64)>,
+    /// How many pictures came while each number of them in a second was wanted.
+    wanted: BTreeMap<u32, u64>,
 }
 
 /// A picture that has just been given to the screen. Times are those of the clock of the play.
@@ -91,6 +93,8 @@ pub(crate) struct Shown {
     pub(crate) presses: Vec<Press>,
     /// The longest time that should pass between it and the one before.
     pub(crate) apart: Duration,
+    /// Pictures in a second that were wanted. A browser does not choose them.
+    pub(crate) wanted: Option<u32>,
     /// When its drawing began and ended. A browser does not say when it ended.
     pub(crate) drawn: Option<(Duration, Duration)>,
     /// The share of the width and height of the window that was drawn, if it may change.
@@ -203,6 +207,10 @@ impl PictureTimes {
             let changes = changes.saturating_add(u64::from(share != last));
             self.resolution = Some((least.min(share), share, changes));
         }
+        if let Some(wanted) = picture.wanted {
+            let count = self.wanted.entry(wanted).or_default();
+            *count = count.saturating_add(1);
+        }
         let Some((last, tick)) = self.last.replace((picture.at, picture.tick)) else { return };
         let ticks = self.ticks_between.entry(picture.tick.saturating_sub(tick)).or_default();
         *ticks = ticks.saturating_add(1);
@@ -245,6 +253,7 @@ impl PictureTimes {
         let worst = self.worst.iter();
         json!({
             "per_second": (rate * 100.0).round() / 100.0,
+            "wanted_per_second": self.wanted,
             "between_ms": self.between.describe(),
             "change_ms": self.change.describe(),
             "uneven": self.uneven,
@@ -287,6 +296,7 @@ mod tests {
             presses: Vec::new(),
             apart: 16 * MS,
             drawn,
+            wanted: Some(if tick < 150 { 60 } else { 30 }),
             resolution: Some(if tick < 150 { 1.0 } else { 0.8 }),
             given_at: at,
             at,
@@ -318,6 +328,7 @@ mod tests {
         assert_eq!((&told["change_ms"], &told["uneven"]), (&change, &json!(4)), "to each and back");
         let resolution = json!({"least": 0.8, "last": 0.8, "changes": 1});
         assert_eq!(told["resolution"], resolution);
+        assert_eq!(told["wanted_per_second"], json!({"60": 150, "30": 50}));
         assert_eq!(told["draw_ms"]["longest"], 2.0);
         assert_eq!(told["input_to_picture_ms"]["longest"], 5.0);
         assert_eq!(told["per_second"], 51.13, "{told}");
@@ -336,6 +347,7 @@ mod tests {
                     presses: Vec::new(),
                     apart: apart * MS,
                     drawn: None,
+                    wanted: None,
                     resolution: None,
                     given_at: at,
                     at,
@@ -359,6 +371,7 @@ mod tests {
             presses: [100, 104].map(|at| Press { at: at * MS, read_at: 108 * MS }).to_vec(),
             apart: 16 * MS,
             drawn: Some((110 * MS, 113 * MS)),
+            wanted: None,
             resolution: None,
             given_at: 114 * MS,
             at: 120 * MS,

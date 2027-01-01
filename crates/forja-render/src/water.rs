@@ -4,10 +4,12 @@ use forja_schema::Water;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
+use crate::ripples::{RippleMap, RippleMaps};
 use crate::view::{Stage, Views};
-use crate::{Frame, PlacedWater};
+use crate::{Frame, Item, PlacedWater};
 
 /// Cells along each side of the surface.
 const CELLS: u16 = 128;
@@ -30,6 +32,7 @@ pub(crate) struct WaterPainter {
     sides: wgpu::RenderPipeline,
     sources: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    ripples: RippleMaps,
     corners: wgpu::Buffer,
     order: wgpu::Buffer,
 }
@@ -39,10 +42,12 @@ pub(crate) struct WaterPainter {
 type Wave = [f32; 4];
 
 impl WaterPainter {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let source = concat!(
             include_str!("picture_rays.wgsl"),
             include_str!("noise.wgsl"),
+            include_str!("behind.wgsl"),
+            include_str!("stirred.wgsl"),
             include_str!("water.wgsl")
         );
         let shader = Stage::compile(device, "water", source);
@@ -62,6 +67,7 @@ impl WaterPainter {
             texture(wgpu::TextureSampleType::Float { filterable: true }),
             wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             numbers,
+            texture(wgpu::TextureSampleType::Float { filterable: true }),
         ];
         let entries: Vec<_> = (0..)
             .zip(entries)
@@ -132,6 +138,7 @@ impl WaterPainter {
                 Stage::Picture.depth(false),
             ),
             sources,
+            ripples: RippleMaps::new(device),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("water"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -161,8 +168,16 @@ impl WaterPainter {
         let to_scene = matrix.as_dmat4().inverse().as_mat4().to_cols_array();
         let to_scene = uniform(device, &to_scene);
         let seconds = frame.tick as f64 * f64::from(frame.tick_seconds);
-        let mut waters: Vec<_> =
-            frame.waters.iter().map(|it| Prepared::new(device, it, seconds, eye)).collect();
+        let mut waters: Vec<_> = frame
+            .waters
+            .iter()
+            .map(|water| {
+                let place = Place::from(&water.item);
+                let on_it = (place.from_scene, place.half, eye);
+                let ripples = self.ripples.draw(device, encoder, &frame.ripples, on_it);
+                Prepared::new(device, (water, place, ripples), seconds, eye)
+            })
+            .collect();
         // What is behind is seen through what is in front.
         waters.sort_by(|a, b| b.away.total_cmp(&a.away));
         // Neither the picture nor its depth can be read while they are drawn.
@@ -177,6 +192,7 @@ impl WaterPainter {
                 wgpu::BindingResource::TextureView(&before),
                 wgpu::BindingResource::Sampler(&self.sampler),
                 water.numbers.as_entire_binding(),
+                wgpu::BindingResource::TextureView(&water.ripples.view),
             ];
             let entries: Vec<_> = (0..)
                 .zip(entries)
@@ -213,8 +229,26 @@ impl WaterPainter {
     }
 }
 
+/// The box of some water.
+struct Place {
+    half: Vec3,
+    /// From its box, whose sides are at -1 and 1.
+    to_scene: Mat4,
+    from_scene: Mat4,
+}
+
+impl From<&Item> for Place {
+    fn from(item: &Item) -> Self {
+        let half = Vec3::from(item.size).max(Vec3::splat(0.001)) / 2.0;
+        let turn = Quat::from_array(item.rotation);
+        let to_scene = Mat4::from_scale_rotation_translation(half, turn, item.position.into());
+        Self { half, to_scene, from_scene: to_scene.inverse() }
+    }
+}
+
 /// The water of an entity, ready to draw.
 struct Prepared {
+    ripples: RippleMap,
     numbers: wgpu::Buffer,
     /// How far from the camera it is.
     away: f32,
@@ -231,12 +265,14 @@ enum Eye {
 }
 
 impl Prepared {
-    fn new(device: &wgpu::Device, placed: &PlacedWater, seconds: f64, eye: Vec3) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        (placed, place, ripples): (&PlacedWater, Place, RippleMap),
+        seconds: f64,
+        eye: Vec3,
+    ) -> Self {
         let PlacedWater { water, item } = placed;
-        let half = Vec3::from(item.size).max(Vec3::splat(0.001)) / 2.0;
-        let turn = Quat::from_array(item.rotation);
-        let to_scene = Mat4::from_scale_rotation_translation(half, turn, item.position.into());
-        let from_scene = to_scene.inverse();
+        let Place { half, to_scene, from_scene } = place;
         let waves = waves_of(water, seconds);
         let within = from_scene.transform_point3(eye);
         let top = to_scene.transform_point3(within.with_y(1.0)).y + height_at(&waves, eye);
@@ -259,9 +295,10 @@ impl Prepared {
             .chain(color.to_array())
             .chain([near.x, near.z, reach, water.waves])
             .chain([x, z, (seconds % 3600.0) as f32, 0.0])
+            .chain(ripples.place)
             .chain(waves.into_iter().flatten())
             .collect();
-        Self { numbers: uniform(device, &numbers), away, eye }
+        Self { numbers: uniform(device, &numbers), away, eye, ripples }
     }
 }
 
@@ -330,7 +367,7 @@ fn grid() -> (Vec<f32>, Vec<u16>) {
     (corners.collect(), order.collect())
 }
 
-fn uniform(device: &wgpu::Device, numbers: &[f32]) -> wgpu::Buffer {
+pub(crate) fn uniform(device: &wgpu::Device, numbers: &[f32]) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("water"),
         contents: &to_bytes(numbers),
@@ -339,7 +376,7 @@ fn uniform(device: &wgpu::Device, numbers: &[f32]) -> wgpu::Buffer {
 }
 
 /// A texture that another one can be copied to.
-fn create_like(device: &wgpu::Device, other: &wgpu::TextureView) -> wgpu::TextureView {
+pub(crate) fn create_like(device: &wgpu::Device, other: &wgpu::TextureView) -> wgpu::TextureView {
     let other = other.texture();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("water"),
@@ -358,7 +395,11 @@ fn create_like(device: &wgpu::Device, other: &wgpu::TextureView) -> wgpu::Textur
     texture.create_view(&Default::default())
 }
 
-fn copy(encoder: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, to: &wgpu::TextureView) {
+pub(crate) fn copy(
+    encoder: &mut wgpu::CommandEncoder,
+    from: &wgpu::TextureView,
+    to: &wgpu::TextureView,
+) {
     let size = from.texture().size();
     encoder.copy_texture_to_texture(
         from.texture().as_image_copy(),
@@ -367,7 +408,7 @@ fn copy(encoder: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, to: &wgpu:
     );
 }
 
-fn begin<'a>(
+pub(crate) fn begin<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     light: &wgpu::TextureView,
     depth: Option<&wgpu::TextureView>,

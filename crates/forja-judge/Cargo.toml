@@ -1,0 +1,20 @@
+[package]
+name = "forja-judge"
+description = "Computes slowly the right light of a frame, to tell where the fast picture is wrong"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forja-assets.workspace = true
+forja-render.workspace = true
+forja-schema.workspace = true
+glam.workspace = true
+
+[dev-dependencies]
+forja-pieces.workspace = true

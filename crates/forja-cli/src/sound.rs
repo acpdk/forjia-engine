@@ -1,9 +1,11 @@
 //! Sound while a person plays.
 
-use forja_audio::{MAX_LOOP_VOICES, RoomBox, Volumes};
-use forja_core::{LEVEL_ENTERED, Vec3, World};
+use std::collections::BTreeMap;
+
+use forja_audio::{MAX_LOOP_VOICES, RoomBox, SoundSource, Volumes, ear_of};
+use forja_core::{LEVEL_ENTERED, Ray, Vec3, World};
 use forja_platform::Platform;
-use forja_schema::SoundLoop;
+use forja_schema::{MusicTrack, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -27,6 +29,7 @@ impl LiveSound {
         platform: &Platform,
         sounds: &str,
         volumes: Volumes,
+        for_headphones: bool,
         buffer_frames: Option<u32>,
     ) -> Result<Self, Envelope> {
         let bank = read_sounds(sounds)?;
@@ -34,7 +37,12 @@ impl LiveSound {
             .speakers(buffer_frames)
             .and_then(|speakers| Speaking::start(speakers, bank, volumes));
         Ok(match started {
-            Ok(speaking) => Self::Playing(Box::new(speaking)),
+            Ok(mut speaking) => {
+                if for_headphones {
+                    speaking.mixer.use_headphones();
+                }
+                Self::Playing(Box::new(speaking))
+            }
             Err(error) => Self::Silent { reason: Some(error.to_string()) },
         })
     }
@@ -43,6 +51,13 @@ impl LiveSound {
     pub(crate) fn play_events<S: Serialize>(&mut self, world: &World<S>) {
         if let Self::Playing(speaking) = self {
             play_new_events(&mut speaking.mixer, world);
+        }
+    }
+
+    /// Makes `tracks` the music that plays.
+    pub(crate) fn set_music(&mut self, tracks: &[MusicTrack<'_>]) {
+        if let Self::Playing(speaking) = self {
+            speaking.mixer.set_music(tracks);
         }
     }
 
@@ -104,7 +119,8 @@ pub(crate) fn play_new_events<S: Serialize>(mixer: &mut Mixer, world: &World<S>)
     let entered = world.new_events().position(|event| event.kind == LEVEL_ENTERED).unwrap_or(0);
     for (index, event) in world.new_events().enumerate() {
         let position = event.position.filter(|_| index >= entered);
-        mixer.play(event.kind, position.map(Into::into), &world.camera);
+        let source = position.map(|at| source(mixer, world, &event.entity, at));
+        mixer.play(event.kind, source, &world.camera);
     }
 }
 
@@ -115,8 +131,12 @@ pub(crate) fn set_loops<S: Serialize>(
     world: &World<S>,
     tick_seconds: f32,
 ) {
-    let position_of = |id: &str| world.bodies.get(id).map(|body| body.position.into());
-    mixer.set_loops(loops, position_of, &world.camera, tick_seconds);
+    let sources = loops.iter().filter_map(|each| {
+        let body = world.bodies.get(&each.entity)?;
+        Some((each.entity.as_str(), source(mixer, world, &each.entity, body.position)))
+    });
+    let sources: BTreeMap<&str, SoundSource> = sources.collect();
+    mixer.set_loops(loops, |id| sources.get(id).copied(), &world.camera, tick_seconds);
     let rooms = world.bodies.iter().filter(|(_, body)| body.room).map(|(name, body)| RoomBox {
         name,
         position: body.position.into(),
@@ -126,11 +146,46 @@ pub(crate) fn set_loops<S: Serialize>(
     mixer.hear_rooms(rooms, &world.camera);
 }
 
+/// Where something sounds, and how much of the way to the player is covered if the game hears that.
+fn source<S: Serialize>(
+    mixer: &Mixer,
+    world: &World<S>,
+    entity: &str,
+    position: Vec3,
+) -> SoundSource {
+    let occlusion = if mixer.has_occlusion() { occlusion_of(world, entity, position) } else { 0.0 };
+    SoundSource { position: position.into(), occlusion }
+}
+
+/// The share of the looks from the player to `position` that something solid stops: one at it, and one at
+/// each side and above, so that a sound gets clear little by little behind a corner.
+fn occlusion_of<S: Serialize>(world: &World<S>, entity: &str, position: Vec3) -> f32 {
+    /// How far beside it the other looks go, in metres.
+    const BESIDE: f32 = 0.7;
+    let ear = Vec3::from(ear_of(&world.camera));
+    let way = position - ear;
+    let side = way.cross(Vec3::Y).normalize_or_zero() * BESIDE;
+    let is_covered = |to: Vec3| {
+        let look = |ignored: &str| {
+            let ray = Ray { from: ear, direction: to - ear, length: ear.distance(to) };
+            world.cast_ray(&ray, ignored)
+        };
+        // The player hears from inside its own body.
+        let hit =
+            look("").and_then(|hit| if hit.distance > 0.0 { Some(hit) } else { look(&hit.entity) });
+        hit.is_some_and(|hit| hit.entity != entity)
+    };
+    let looks = [(position, 0.4), (position + side, 0.2), (position - side, 0.2)];
+    let looks = looks.into_iter().chain([(position + Vec3::Y * BESIDE, 0.2)]);
+    looks.filter(|(to, _)| is_covered(*to)).map(|(_, share)| share).sum()
+}
+
 pub(crate) fn describe_mix(mixer: &Mixer) -> Value {
     json!({
         "played": mixer.played(),
         "loops_heard_ticks": mixer.loops_heard(),
         "echoes_heard_ticks": mixer.echoes_heard(),
+        "music_heard_ticks": mixer.music_heard(),
         "dropped": mixer.dropped(),
         "limited_db": mixer.limited_db(),
     })

@@ -1,7 +1,11 @@
+use crate::device::Device;
 use crate::view::{Stage, Views};
 
-/// Light that reaches each place, from 0 to 1, and its distance to the camera.
-const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+/// For each place: the light from all sides that reaches it, from 0 to 1, its distance to the camera,
+/// and the share of the sun that something close hides.
+const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// The same before neighbours are joined: the distance is below 0 where something hides the sun.
+const ROUGH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 /// Darkens the corners and what is under things, from the depth of the picture.
 pub(crate) struct Contact {
@@ -10,9 +14,9 @@ pub(crate) struct Contact {
 }
 
 impl Contact {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "contact", include_str!("contact.wgsl"));
-        let pipeline = |entry_point, sample_type| {
+        let pipeline = |entry_point, sample_type, format: wgpu::TextureFormat| {
             let source = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("contact"),
                 entries: &[wgpu::BindGroupLayoutEntry {
@@ -47,15 +51,19 @@ impl Contact {
                     module: &shader,
                     entry_point: Some(entry_point),
                     compilation_options: Default::default(),
-                    targets: &[Some(SHADE.into())],
+                    targets: &[Some(format.into())],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
         Self {
-            measure: pipeline("measure", wgpu::TextureSampleType::Depth),
-            smooth: pipeline("smooth_out", wgpu::TextureSampleType::Float { filterable: false }),
+            measure: pipeline("measure", wgpu::TextureSampleType::Depth, ROUGH),
+            smooth: pipeline(
+                "smooth_out",
+                wgpu::TextureSampleType::Float { filterable: false },
+                SHADE,
+            ),
         }
     }
 
@@ -69,7 +77,7 @@ impl Contact {
         target: &wgpu::TextureView,
     ) {
         let depths = depth.create_view(&Default::default());
-        let rough = create_shade(device, depth.size());
+        let rough = create(device, depth.size(), ROUGH);
         for (pipeline, source, target) in
             [(&self.measure, &depths, &rough), (&self.smooth, &rough, target)]
         {
@@ -103,13 +111,21 @@ impl Contact {
 }
 
 pub(crate) fn create_shade(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::TextureView {
+    create(device, size, SHADE)
+}
+
+fn create(
+    device: &wgpu::Device,
+    size: wgpu::Extent3d,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("contact"),
         size,
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: SHADE,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,

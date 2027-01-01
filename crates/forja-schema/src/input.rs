@@ -23,12 +23,21 @@ pub const SOFT_WORK: u64 = 1_000;
 pub const MAX_AXIS: f32 = 10_000.0;
 
 /// Names a game gives to what a player can do.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Controls {
     /// What is held or not, such as `jump`.
     pub actions: Vec<&'static str>,
     /// What has a strength, such as `steer`.
     pub axes: Vec<&'static str>,
+    /// How many players the game can have.
+    pub players: usize,
+}
+
+/// A game with one player and no controls.
+impl Default for Controls {
+    fn default() -> Self {
+        Self { actions: Vec::new(), axes: Vec::new(), players: 1 }
+    }
 }
 
 /// What a player does during one tick, by the names of [`Controls`].
@@ -63,6 +72,9 @@ pub struct InputSpan {
     pub from: u64,
     /// First tick they are no longer held.
     pub to: u64,
+    /// Which player holds them in a game with several, from 0.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub player: usize,
     /// Names of the actions, from the game's own list.
     #[serde(default)]
     pub actions: BTreeSet<String>,
@@ -76,11 +88,15 @@ pub struct InputSpan {
     pub axes: BTreeMap<String, f32>,
 }
 
+fn is_first(player: &usize) -> bool {
+    *player == 0
+}
+
 impl InputLog {
     /// Every rule this log breaks, given the controls the game understands.
     pub fn validate(&self, controls: &Controls) -> Vec<Diagnostic> {
         let mut found = Vec::new();
-        check_format(self.format, &mut found);
+        check_format(self.format, crate::FORMAT_VERSION, &mut found);
         if self.ticks > MAX_TICKS {
             found.push(Diagnostic::new(
                 "too_many_ticks",
@@ -134,10 +150,17 @@ impl InputLog {
         edges.filter(|edge| *edge > tick).min().unwrap_or(u64::MAX)
     }
 
-    /// What is held at `tick`.
+    /// What the first player holds at `tick`.
     pub fn at(&self, tick: u64) -> InputFrame {
+        self.of_player(0, tick)
+    }
+
+    /// What `player` holds at `tick`.
+    pub fn of_player(&self, player: usize, tick: u64) -> InputFrame {
         let mut frame = InputFrame::default();
-        for span in self.spans.iter().filter(|span| (span.from..span.to).contains(&tick)) {
+        let is_now =
+            |span: &&InputSpan| span.player == player && (span.from..span.to).contains(&tick);
+        for span in self.spans.iter().filter(is_now) {
             frame.actions.extend(span.actions.iter().cloned());
             frame.axes.extend(span.axes.iter().map(|(name, value)| (name.clone(), *value)));
         }
@@ -153,6 +176,14 @@ impl InputSpan {
                 path,
                 format!("{}..{} is empty or ends after tick {ticks}", self.from, self.to),
                 "Make `from` smaller than `to`, and `to` at most `ticks`.",
+            ));
+        }
+        if self.player >= controls.players {
+            found.push(Diagnostic::new(
+                "unknown_player",
+                format!("{path}.player"),
+                format!("there is no player {}: the game has {}", self.player, controls.players),
+                "Count from 0. `Game::PLAYERS` says how many the game can have.",
             ));
         }
         check_names("action", path, self.actions.iter(), &controls.actions, found);

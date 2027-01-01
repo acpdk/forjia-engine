@@ -7,7 +7,7 @@ use forja_render::{Art, Frame, RenderError, WindowRenderer};
 use forja_schema::TouchMark;
 
 use crate::pace::{PicturePace, Rate};
-use crate::resolution::Resolution;
+use crate::quality::{QualityMode, Regulator};
 use crate::times::{Clock, PictureTimes, Press, Shown};
 
 /// Draws on its own thread, so that a slow graphics card never delays the input or the rules.
@@ -23,6 +23,8 @@ pub(crate) trait Easel: Send + 'static {
     /// The share of the width and height at which `frame` asks to be drawn, if it may change.
     fn resolution(&self, frame: &Frame) -> Option<f32>;
     fn limit_resolution(&mut self, most: f32);
+    /// Whether the last picture had work that can be shared out.
+    fn had_shared_work(&self) -> bool;
     /// Draws `picture` and waits for it. False if it cannot be shown now.
     fn draw(&mut self, picture: &Picture) -> Result<bool, RenderError>;
     /// Gives the last picture to the screen.
@@ -46,6 +48,10 @@ impl Easel for WindowRenderer {
 
     fn limit_resolution(&mut self, most: f32) {
         self.limit_resolution(most);
+    }
+
+    fn had_shared_work(&self) -> bool {
+        self.had_shared_work()
     }
 
     fn draw(&mut self, picture: &Picture) -> Result<bool, RenderError> {
@@ -100,28 +106,29 @@ struct Slot {
 }
 
 impl Screen {
-    /// `easel` draws in `window`, if there is one, always every pixel if it `keeps_resolution`.
+    /// `easel` draws in `window`, if there is one, as `mode` says.
     pub(crate) fn start(
         mut easel: impl Easel,
         mut window: Option<SurfaceHandle>,
         clock: Clock,
-        keeps_resolution: bool,
+        mode: QualityMode,
     ) -> Self {
         let next = Arc::new(Next::default());
         let source = Arc::clone(&next);
         let thread = thread::spawn(move || {
             let (mut times, mut pace) = (PictureTimes::default(), PicturePace::default());
-            let mut resolution = Resolution::default();
+            let mut regulator = Regulator::new(mode);
             loop {
                 let asked = clock.now();
-                let Some((art, picture, was_hidden)) = source.take(asked) else { break };
-                pace.begun(clock.now(), picture.rate);
+                let Some((art, mut picture, was_hidden)) = source.take(asked) else { break };
+                let rate = regulator.rate(picture.rate);
+                pace.begun(clock.now(), rate);
                 if was_hidden {
                     times.stopped();
                 }
                 if let Some(art) = art {
                     easel.load(&art)?;
-                    resolution.start_level();
+                    regulator.start_level();
                 }
                 if picture.window != window {
                     window.clone_from(&picture.window);
@@ -129,9 +136,10 @@ impl Screen {
                         easel.move_to(window);
                     }
                 }
-                let most = easel.resolution(&picture.frame).filter(|_| !keeps_resolution);
-                let share = most.map(|most| resolution.share(most));
+                let most = easel.resolution(&picture.frame);
+                let share = most.map(|most| regulator.share(most));
                 easel.limit_resolution(share.unwrap_or(1.0));
+                picture.frame.quality.spread = regulator.spread();
                 let begun = clock.now();
                 let is_drawn = easel.draw(&picture)?;
                 let ended = clock.now();
@@ -142,16 +150,15 @@ impl Screen {
                 let at = clock.now();
                 pace.drawn(ended, at);
                 if is_drawn {
-                    if let Some(most) = most {
-                        let time = ended.saturating_sub(begun);
-                        resolution.note(time, picture.rate.budget(), most);
-                    }
+                    let had_work = easel.had_shared_work();
+                    regulator.note((ended.saturating_sub(begun), had_work), picture.rate, most);
                     let (tick, input_at) = (picture.frame.tick, picture.input_at);
                     times.note(&Shown {
                         tick,
                         input_at,
                         presses: picture.presses,
-                        apart: picture.rate.apart(),
+                        apart: rate.apart(),
+                        wanted: Some(rate.wanted),
                         drawn: Some((begun, ended)),
                         resolution: share,
                         given_at,
