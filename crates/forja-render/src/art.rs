@@ -41,7 +41,7 @@ pub struct Art {
     /// The shapes that the picture may have. Without it, that of the window or file.
     pub screen: Option<Screen>,
     /// The looks that its frames may have. The first frame prepares all of them, and models send
-    /// light back only if one has `bounced_light`.
+    /// light back only if one has `bounced_light`. Nothing gets wet unless one has `rain`.
     pub looks: Vec<Look>,
     /// The light computed before the game is played, by the names that its looks use.
     pub prepared_light: BTreeMap<String, Arc<PreparedLight>>,

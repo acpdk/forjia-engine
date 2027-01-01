@@ -99,7 +99,7 @@ fn rings(at: vec2f, wide: f32, seconds: f32) -> vec2f {
 
 // The surface with the water that the rain leaves on it, once `contact_at` knows how much falls there.
 fn rained(dry: Surface, world: vec3f) -> Surface {
-    if view.rain.x <= 0 { return dry; }
+    if !HAS_RAIN || view.rain.x <= 0 { return dry; }
     var side = normalize(cross(dpdy(world), dpdx(world)));
     side *= select(-1.0, 1.0, dot(side, toward_eye(world)) > 0);
     var out = dry;
