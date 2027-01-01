@@ -1336,8 +1336,8 @@ impl Painter {
             for ((map, view), way) in maps() {
                 let Way::Copied(parts) = way else { continue };
                 for part in parts {
-                    let sight = still::sight_of(map, *part).only(true);
                     for piece in still::pieces_of(map, *part) {
+                        let sight = still::sight_of(map, piece.part).only(true);
                         let ((left, top), side) = (piece.corner, map.side as f32);
                         let [x, y, width, height] = piece.square;
                         pass.set_viewport(left, top, side, side, 0.0, 1.0);
