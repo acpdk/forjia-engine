@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import windows_driver
 from phones import ROOT
 
 
@@ -26,7 +27,7 @@ def programs_of(messages):
 def run(program, folder):
     start = time.monotonic()
     environment = {**os.environ, "CARGO_MANIFEST_DIR": str(folder)}
-    done = subprocess.run([program], cwd=folder, env=environment, stdout=subprocess.PIPE,
+    done = subprocess.run([windows_driver.beside(program)], cwd=folder, env=environment, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, check=False)
     return done.returncode, done.stdout.decode(errors="replace"), time.monotonic() - start
 

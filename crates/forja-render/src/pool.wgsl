@@ -60,6 +60,20 @@ fn hash_of(at: vec2f, mark: f32) -> f32 {
     return f32((one ^ (one >> 15u)) & 0xffffu) / 65535.0;
 }
 
+// Light of the lamps on something flat that looks at all of them. `normal` is its front.
+fn even_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
+    var left = lamps_near(pixel);
+    var sum = vec3f(0);
+    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
+        let lamp = lamps[index];
+        let away = place - lamp.place;
+        let share = lamp_share(lamp, length(away), 0.1);
+        if share <= 0 { continue; }
+        sum += lamp.color.rgb * share * lamp_shadow(lamp, away, normal);
+    }
+    return sum;
+}
+
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4f {
     let thick = thick_at(in.at);
