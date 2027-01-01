@@ -677,7 +677,7 @@ impl Painter {
         } else {
             FlatMaps::default()
         };
-        let prepared = self.light_prepared(encoder, frame);
+        let prepared = self.light_prepared(encoder, frame, is_alone || self.small_size.is_some());
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         // A picture alone cannot wait, and in pixel art every pixel is exact.
         let spread = if is_alone || self.small_size.is_some() { 1 } else { frame.quality.spread };
