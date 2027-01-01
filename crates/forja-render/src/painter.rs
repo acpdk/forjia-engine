@@ -1,4 +1,5 @@
 mod around;
+mod contact;
 mod flat;
 mod passes;
 mod rain_map;
@@ -834,7 +835,20 @@ impl Painter {
             self.views.prepare(&self.device, &self.queue, eye, frame, maps.as_ref(), textures)
         };
         let sight = Sight::new(views.matrix, height).without(eye.hidden.cloned());
-        if let Some(contact) = &contact {
+        let is_clean = self.small_size.is_none() && frame.quality.clean;
+        let mut depth = depth.create_view(&Default::default());
+        let from = cull::Eye {
+            target: Target::Picture,
+            sight: &sight,
+            matrix: views.matrix,
+            size: eye_size,
+        };
+        let has_first = is_clean && has_contact;
+        if let Some(contact) = contact.as_ref().filter(|_| has_first) {
+            let first = self.draw_first(encoder, things, (&views.depth, from), &depth);
+            self.shade_samples(encoder, things, &views, &first, (half, contact));
+            self.end_stage(encoder, "contact shade");
+        } else if let Some(contact) = &contact {
             // With the pixels that the shade has, because more detail than them is not seen in it.
             let sight = Sight::new(views.matrix, half.height).without(eye.hidden.cloned());
             self.draw_contact(encoder, things, (&views, &sight), (half, contact));
@@ -859,18 +873,11 @@ impl Painter {
         if !things.smoke.is_empty() || !things.fills.is_empty() {
             self.end_stage(encoder, "smoke");
         }
-        let mut depth = depth.create_view(&Default::default());
         let has_mirrors = things.small.is_some();
         // A picture cannot be read while it is drawn.
         let first = has_mirrors.then(|| self.device.take_step(LIGHT, eye_size));
         let targets = (first.as_ref().unwrap_or(light), None, &depth);
         let lit = (&views.picture, &sight);
-        let from = cull::Eye {
-            target: Target::Picture,
-            sight: &sight,
-            matrix: views.matrix,
-            size: eye_size,
-        };
         let has_water = !frame.waters.is_empty();
         let goes_on = has_mirrors
             || has_water
@@ -880,7 +887,6 @@ impl Painter {
             || !things.particles.is_empty()
             || !things.fills.is_empty()
             || !things.smoke.is_empty();
-        let is_clean = self.small_size.is_none() && frame.quality.clean;
         let keeps_depth = goes_on || frame.quality.steady;
         let mut coarse = None;
         let order = things.order(&sight);
@@ -905,7 +911,7 @@ impl Painter {
                 things,
                 (targets.0, &depth),
                 lit,
-                (has_more, from, is_begun),
+                (has_more, from, [is_begun, has_first]),
             );
             self.end_stage(encoder, "things");
             if !has_more {
@@ -924,7 +930,8 @@ impl Painter {
             drop(pass.take());
             self.end_stage(encoder, "things");
             if let Some((first, small)) = first.as_ref().zip(things.small.as_ref()) {
-                let surfaces = self.draw_shiny(encoder, things, lit, &depth, eye_size);
+                let is_known = !is_clean || things.models.choices(&sight).is_some();
+                let surfaces = self.draw_shiny(encoder, things, lit, (&depth, is_known), eye_size);
                 let mirrors = self.mirrors.get_or_init(|| Mirrors::new(&self.device, &self.views));
                 let view = (&views.picture, views.matrix);
                 let sources = (first, &depth, &surfaces);
@@ -1214,30 +1221,6 @@ impl Painter {
 
     fn reflections(&self) -> &Reflections {
         self.reflections.get_or_init(|| Reflections::new(&self.device, &self.views))
-    }
-
-    /// Measures in `target`, of `size`, the light from all sides that reaches each place.
-    fn draw_contact(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        things: &Things<'_>,
-        (views, sight): (&view::Prepared, &Sight),
-        (size, target): (wgpu::Extent3d, &wgpu::TextureView),
-    ) {
-        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
-        let depth = self.device.take(DEPTH, usage, (size.width, size.height));
-        let depth_view = depth.create_view(&Default::default());
-        let eye = cull::Eye {
-            target: Target::Contact,
-            sight,
-            matrix: views.matrix,
-            size: (size.width, size.height),
-        };
-        let chosen = self.choose(encoder, things, Some(eye));
-        let to = (&depth_view, &views.depth, sight);
-        self.draw_depth(encoder, things, to, chosen.as_ref());
-        let contact = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
-        contact.shade(&self.device, encoder, &views.depth, &depth, target, things.rain);
     }
 
     /// Draws what the sun sees in each map, two by two in one texture.

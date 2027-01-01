@@ -78,6 +78,14 @@ fn depth(in: Pixel) -> @builtin(frag_depth) f32 {
     return second;
 }
 
+// How far the middle of each pixel is in a picture with half the width and height. Four pixels meet there, and
+// this is one of the four samples beside it, always the same so that what is flat stays flat.
+@fragment
+fn half_depth(in: Pixel) -> @builtin(frag_depth) f32 {
+    let last = vec2i(textureDimensions(depths)) - 1;
+    return textureLoad(depths, min(vec2i(in.clip.xy) * 2 + 1, last), 0);
+}
+
 // The final picture when nothing is drawn over the samples and it has as many pixels as they. Only eight
 // count more than `LEAST`: the four of the pixel, and one of each pixel beside it.
 @fragment
