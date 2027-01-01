@@ -400,6 +400,12 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   they are, the more it blurs, and a matt one shows nothing. What the picture does not show is a little
   simpler in them, so nothing needs to be prepared and no `room` is needed for it. Sprites, puppets and maps
   are reflected only where the picture shows them, and fire, smoke, particles and water are not. It costs the most when a large part of the picture shines.
+- `look` with `"rain": {"wet": 1, "falling": 0.6}` wets every model under the open sky, with nothing to
+  prepare: stone, wood and cloth darken, a film of water shines, puddles stay on flat ground and the drops
+  leave rings in it. Under a roof it is dry, up to about 50 metres from the camera; a wall gets half. `wet`
+  stays when the rain stops: take it down little by little with `world.look`. Use it with `mirrors`, and give
+  lamps their real size. It turns on `contact_shade`. The drops in the air are an `emitter` of the
+  game, and the sky and the sun are those that the game writes. Plain shapes without a material stay dry.
 - `look` with `"focus": {"on": ["hero"]}` says what the player looks at, such as the two that talk. The sun
   and the lamps give it the shadows of real light: fine where two things touch, and softer the further
   they fall, as the real sun and a lamp of its size leave them. It is for talks and close views: what is
@@ -804,6 +810,8 @@ needs `"physics": {"space": "2d"}`.
 - The solid tiles of maps and every entity with `physics` that is not a sensor stop it, also after the
   rules change a tile. It pushes the entities with `"motion": "dynamic"`: those with less `density`
   float and the others sink.
+- It goes into what `World::dig` takes out, to the sixteenth of a tile, and a wall as thick as two cells
+  holds it. The pieces of `World::drop_loose` push it and float or sink by their `density`.
 - `World::pour(id, substance, at, radius, speed)` pours into the free room of a ball; called in every
   tick it is a spring. `World::scoop` takes out what is in a ball, and `World::substances_at` tells how
   much of each there is, to know whether somebody swims or how full a tank is. All give square metres.

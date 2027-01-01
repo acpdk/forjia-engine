@@ -1,6 +1,7 @@
 //! The pools: boxes in 2D where substances flow, pile up and push the entities.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use forja_matter::{Form, Kind, Matter, Moving, Place, Point, Turning, Walls};
@@ -35,6 +36,20 @@ pub(crate) struct Pools {
     /// Left out of the hash because it only depends on the maps.
     #[serde(skip)]
     walls: BTreeMap<String, Arc<Shore>>,
+    /// The same of the pieces of the maps that fall.
+    #[serde(skip)]
+    lumps: BTreeMap<String, Lump>,
+}
+
+/// A piece of a map as a box that weighs and turns as it does, and the piece it was made of.
+#[derive(Clone)]
+struct Lump {
+    /// Its middle in the entity, before the entity turns.
+    middle: Vec2,
+    /// The cosine and the sine of how the box is turned in the entity.
+    turn: Vec2,
+    half: Vec2,
+    of: Tiled,
 }
 
 /// The walls of a pool, and the maps that they were made of.
@@ -178,6 +193,7 @@ impl Pools {
         self.late = 0;
         let seconds = seconds * f32::from(ticks);
         let last = std::mem::take(&mut self.left);
+        self.find_lumps(bodies, maps);
         for (id, matter) in &mut self.pools {
             let Some(body) = bodies.get(id) else { continue };
             let Some(pool) = &body.pool else { continue };
@@ -195,7 +211,7 @@ impl Pools {
             let mut touched: Vec<(&String, &mut Body, Moving)> = bodies
                 .iter_mut()
                 .filter_map(|(id, it)| {
-                    let mut moving = moving_of(it, corner)?;
+                    let mut moving = moving_of(it, self.lumps.get(id), corner)?;
                     if let Some((speed, spin)) = last.get(id) {
                         moving.held = moving.speed - *speed;
                         moving.held_spin = moving.spin - *spin;
@@ -229,14 +245,103 @@ impl Pools {
     }
 }
 
+impl Pools {
+    /// Keeps the boxes of the pieces of maps that fall, and makes those of the ones that changed.
+    fn find_lumps(&mut self, bodies: &BTreeMap<String, Body>, maps: &BTreeMap<String, TileMap>) {
+        let mut before = std::mem::take(&mut self.lumps);
+        for (id, body) in bodies {
+            let falls = |it: &EntityPhysics| !it.sensor && it.motion == Motion::Dynamic;
+            let Some(map) = body.map.as_ref().filter(|_| body.physics.as_ref().is_some_and(falls))
+            else {
+                continue;
+            };
+            let is_same = |it: &Lump| {
+                let old = &it.of;
+                old.map == *map
+                    && old.size == body.size
+                    && old.changes.window() == body.changed_tiles.window()
+                    && old.changes.differences(&body.changed_tiles, map).is_empty()
+            };
+            let lump = before.remove(id).filter(is_same).or_else(|| Lump::new(body, map, maps));
+            if let Some(lump) = lump {
+                self.lumps.insert(id.clone(), lump);
+            }
+        }
+    }
+}
+
+impl Lump {
+    /// Nothing when it has no ground.
+    fn new(body: &Body, name: &str, maps: &BTreeMap<String, TileMap>) -> Option<Self> {
+        let changes = &body.changed_tiles;
+        let map = &*changes.seen(maps.get(name)?);
+        let (columns, rows) = map.size();
+        let tile = body.size.truncate() / Vec2::new(columns as f32, rows as f32);
+        let corner = Vec2::new(-body.size.x, body.size.y) / 2.0;
+        let shares: BTreeMap<(usize, usize), f32> = changes
+            .shares(name)
+            .map(|(row, column, share)| ((usize::from(row), usize::from(column)), share))
+            .collect();
+        let mut ground = Vec::new();
+        for row in 0..rows {
+            for column in 0..columns {
+                let Some(tile_of) = changes.tile(name, map, column, row) else { continue };
+                if map.animation(tile_of).is_none() || map.platforms.contains(tile_of) {
+                    continue;
+                }
+                let share = shares.get(&(row, column)).copied().unwrap_or(1.0);
+                let place = Vec2::new(column as f32 + 0.5, -(row as f32 + 0.5));
+                ground.push((corner + place * tile, share));
+            }
+        }
+        let count: f32 = ground.iter().map(|(_, share)| share).sum();
+        if count <= 0.0 {
+            return None;
+        }
+        let middle = ground.iter().map(|(at, share)| *at * *share).sum::<Vec2>() / count;
+        // How far the ground is from the middle, squared, along x, along y and both.
+        let mut wide = tile * tile / 12.0;
+        let mut across = 0.0;
+        for (at, share) in &ground {
+            let away = *at - middle;
+            wide += away * away * *share / count;
+            across += away.x * away.y * *share / count;
+        }
+        // The box lies along the line in which it is longest.
+        let (half_sum, half_less) = ((wide.x + wide.y) / 2.0, (wide.x - wide.y) / 2.0);
+        let length = (half_less * half_less + across * across).sqrt();
+        let turn = if length > half_sum * 1e-3 {
+            // Half of the angle whose cosine is `double`.
+            let double = half_less / length;
+            let cosine = ((1.0 + double) / 2.0).max(0.0).sqrt();
+            let sine = ((1.0 - double) / 2.0).max(0.0).sqrt();
+            Vec2::new(cosine, if across < 0.0 { -sine } else { sine })
+        } else {
+            Vec2::X
+        };
+        let sides = Vec2::new(half_sum + length, (half_sum - length).max(half_sum * 1e-3));
+        let half = Vec2::new((sides.x * 3.0).sqrt(), (sides.y * 3.0).sqrt());
+        let area = count * tile.x * tile.y;
+        let half = half * (area / (4.0 * half.x * half.y)).sqrt();
+        let of = Tiled {
+            map: name.to_string(),
+            position: body.position,
+            size: body.size,
+            changes: changes.clone(),
+        };
+        Some(Self { middle, turn, half, of })
+    }
+}
+
 /// An entity as a pool sees it; nothing for one that does not stop matter.
-fn moving_of(body: &Body, corner: Vec2) -> Option<Moving> {
+fn moving_of(body: &Body, lump: Option<&Lump>, corner: Vec2) -> Option<Moving> {
     let settings: &EntityPhysics = body.physics.as_ref().filter(|it| !it.sensor)?;
-    if body.map.is_some() || body.land.is_some() {
+    if (body.map.is_some() && lump.is_none()) || body.land.is_some() {
         return None;
     }
-    let half = body.size.truncate() / 2.0;
-    let (form, area, gyration) = match body.shape {
+    let half = lump.map_or(body.size.truncate() / 2.0, |it| it.half);
+    let shape = if lump.is_some() { Shape::Box } else { body.shape };
+    let (form, area, gyration) = match shape {
         Shape::Box => (Form::Box(half), 4.0 * half.x * half.y, half.length_squared() / 3.0),
         Shape::Ball => {
             let square = half.x * half.x;
@@ -258,10 +363,12 @@ fn moving_of(body: &Body, corner: Vec2) -> Option<Moving> {
         Vec2::X
     };
     let is_fixed = settings.motion == Motion::Fixed;
+    let turned = |it: Vec2| Vec2::new(turn.x * it.x - turn.y * it.y, turn.y * it.x + turn.x * it.y);
     Some(Moving {
         form,
-        place: body.position.truncate() - corner,
-        turn,
+        // Its speed is the one of its centre of mass.
+        place: body.position.truncate() + lump.map_or(Vec2::ZERO, |it| turned(it.middle)) - corner,
+        turn: lump.map_or(turn, |it| turned(it.turn)),
         speed: if is_fixed { Vec2::ZERO } else { body.velocity.truncate() },
         spin: if is_fixed { 0.0 } else { body.spin.z },
         held: Vec2::ZERO,
@@ -320,21 +427,24 @@ fn shore_of(
 }
 
 /// Which tiles of a map are solid.
-struct Solids {
+struct Solids<'a> {
     corner: Vec2,
     tile: Vec2,
     size: [i64; 2],
     solid: Vec<bool>,
+    /// The map and the tiles of it that are only partly there.
+    of: (&'a Tiled, Cow<'a, TileMap>),
+    dug: BTreeSet<[i64; 2]>,
 }
 
-impl Solids {
-    fn new(tiled: &Tiled, maps: &BTreeMap<String, TileMap>) -> Option<Self> {
-        let map = &*tiled.changes.seen(maps.get(&tiled.map)?);
+impl<'a> Solids<'a> {
+    fn new(tiled: &'a Tiled, maps: &'a BTreeMap<String, TileMap>) -> Option<Self> {
+        let map = tiled.changes.seen(maps.get(&tiled.map)?);
         let (columns, rows) = map.size();
         let mut solid = Vec::new();
         for (row, text) in map.rows.iter().enumerate() {
             for (column, _) in text.chars().enumerate() {
-                let tile = tiled.changes.tile(&tiled.map, map, column, row)?;
+                let tile = tiled.changes.tile(&tiled.map, &map, column, row)?;
                 solid.push(map.animation(tile).is_some() && !map.platforms.contains(tile));
             }
         }
@@ -344,6 +454,12 @@ impl Solids {
             tile: size / Vec2::new(columns as f32, rows as f32),
             size: [i64::try_from(columns).ok()?, i64::try_from(rows).ok()?],
             solid,
+            dug: tiled
+                .changes
+                .dug(&tiled.map)
+                .filter_map(|(x, y)| Some([i64::try_from(x).ok()?, i64::try_from(y).ok()?]))
+                .collect(),
+            of: (tiled, map),
         })
     }
 
@@ -363,12 +479,22 @@ impl Solids {
         let from = (at - self.corner) * Vec2::new(1.0, -1.0);
         let tile = |at: f32, side: f32| (at / side).floor() as i64;
         let own = [tile(from.x, self.tile.x), tile(from.y, self.tile.y)];
-        let is_inside = self.get(own).unwrap_or(false);
+        // The depth of a tile that is partly there: 32 for each sixteenth of it, and 128 where it ends.
+        let own_far = self.dug.contains(&own).then(|| {
+            let (tiled, map) = &self.of;
+            let place = from / self.tile;
+            let depth = tiled.changes.depth(&tiled.map, map, place.x, place.y);
+            (128.0 - f32::from(depth)) / 32.0 * self.tile.min_element() / 16.0
+        });
+        let is_inside = own_far.is_none() && self.get(own).unwrap_or(false);
         let wide = |side: f32| (reach / side).ceil() as i64;
         let (across, down) = (wide(self.tile.x), wide(self.tile.y));
         let mut nearest = reach;
         for row in own[1].saturating_sub(down)..=own[1].saturating_add(down) {
             for column in own[0].saturating_sub(across)..=own[0].saturating_add(across) {
+                if self.dug.contains(&[column, row]) {
+                    continue;
+                }
                 // Out of the map it goes on as it was inside.
                 if self.get([column, row]).unwrap_or(is_inside) != is_inside {
                     let first = Vec2::new(column as f32, row as f32) * self.tile;
@@ -377,7 +503,11 @@ impl Solids {
                 }
             }
         }
-        if is_inside { -nearest } else { nearest }
+        match own_far {
+            Some(far) => far.min(nearest),
+            None if is_inside => -nearest,
+            None => nearest,
+        }
     }
 }
 

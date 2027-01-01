@@ -68,7 +68,7 @@ impl<'a> Room<'a> {
     }
 
     fn leave(&mut self, visitor: u32) -> Guest<'a, Shove> {
-        self.host.went(visitor);
+        self.host.went(visitor, self.now);
         self.guests.remove(&visitor).unwrap()
     }
 
@@ -146,6 +146,26 @@ fn who_cannot_play_is_told_why() {
     room.wait(31 * SECOND);
     room.host.end();
     assert_eq!(room.refusal(&scene, 1), Some(Refusal::TooLate));
+}
+
+#[test]
+fn who_has_been_away_for_long_leaves_their_place_to_who_comes() {
+    let scene = scene(0);
+    let mut room = Room::new(&scene, 1, 7);
+    let guest = |key: u32| Guest::new(&Shove, &scene, [key as u8; 16]).unwrap();
+    (0..PLAYERS as u32).for_each(|visitor| room.come(visitor, guest(visitor)));
+    room.wait(SECOND);
+    let place = room.guests.get_mut(&2).unwrap().client().unwrap().player();
+    room.leave(2);
+    room.wait(20 * SECOND);
+    room.leave(3);
+    assert_eq!(room.refusal(&scene, 9), Some(Refusal::Full));
+    room.wait(11 * SECOND);
+    room.come(5, guest(5));
+    room.wait(2 * SECOND);
+    let client = room.guests.get_mut(&5).unwrap().client().unwrap();
+    assert_eq!((client.player(), client.differs_since()), (place, None));
+    assert_eq!(room.refusal(&scene, 9), Some(Refusal::Full), "the other one may still come back");
 }
 
 #[test]

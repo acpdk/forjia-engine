@@ -5,6 +5,8 @@ mod common;
 
 use common::{SCENE, answer, join, serve};
 
+const PROGRAM: &str = env!("CARGO_BIN_EXE_together");
+
 #[test]
 fn a_game_is_served_and_everybody_who_joins_plays_the_same() {
     let (_program, output, server) = serve(&["--players", "2", "--ticks", "480"]);

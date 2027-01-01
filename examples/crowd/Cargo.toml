@@ -1,0 +1,19 @@
+[package]
+name = "crowd"
+description = "Example: a field for hundreds of players, who only have what is near them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forja-cli = { workspace = true, features = ["online"] }
+forja-core.workspace = true
+forja-schema.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

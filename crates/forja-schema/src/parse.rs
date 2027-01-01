@@ -644,6 +644,8 @@ mod tests {
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
             ("look", json!({"focus": {"on": []}}), "bad_look", "look.focus.on"),
             ("look", json!({"focus": {"on": vec!["a"; 17]}}), "bad_look", "look.focus.on"),
+            ("look", json!({"rain": {"wet": 1.5}}), "bad_look", "look.rain.wet"),
+            ("look", json!({"rain": {"wet": 1, "falling": -1}}), "bad_look", "look.rain.falling"),
             ("other_looks", json!([{}, {"glow": 1.5}]), "bad_look", "other_looks[1].glow"),
             ("other_looks", json!(vec![json!({}); 9]), "too_many_looks", "other_looks"),
             ("look", json!({"saturation": 2.5}), "bad_look", "look.saturation"),
