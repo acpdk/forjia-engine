@@ -100,6 +100,7 @@ mod texts;
 mod things;
 mod through;
 mod tile_maps;
+mod touched;
 #[cfg(not(target_arch = "wasm32"))]
 mod turns;
 mod view;

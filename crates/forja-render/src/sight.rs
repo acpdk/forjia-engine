@@ -186,6 +186,18 @@ impl Places {
         self.things.iter().copied()
     }
 
+    /// Those that are not still, the same way.
+    pub(crate) fn moving(&self) -> impl Iterator<Item = (Ball, u64)> + '_ {
+        (0..).zip(self.things()).filter(|(place, _)| !self.is_still(*place)).map(|(_, it)| it)
+    }
+
+    /// Whether `sight` sees something that sways.
+    pub(crate) fn has_sway_in(&self, sight: &Sight) -> bool {
+        (0..self.sways.len()).any(|place| {
+            self.sways_in(place, sight) && self.ball(place as u32).is_some_and(|it| sight.sees(it))
+        })
+    }
+
     /// `is_still` answers for the number of each thing.
     pub(crate) fn tell_still(&mut self, is_still: impl Fn(u64) -> bool) {
         self.are_still = self.things.iter().map(|(_, mark)| is_still(*mark)).collect();
