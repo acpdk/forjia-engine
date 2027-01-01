@@ -177,6 +177,14 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MENUS))]
     pub menus: BTreeMap<String, Menu>,
+    /// What flows or piles up in the pools, by name.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = crate::MAX_SUBSTANCES))]
+    pub substances: BTreeMap<String, crate::Substance>,
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
@@ -320,6 +328,10 @@ pub struct Entity {
     /// Water that fills its box, drawn instead of its shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<Water>,
+    /// Its box is a pool in 2D where `substances` flow, pile up and push things. Its shape is not
+    /// drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<crate::Pool>,
     /// Whether its box is a room: inside, light bounces between things, and what shines reflects
     /// them and not only the sky. Its model, sprite or map is drawn too, but not its shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -442,6 +454,7 @@ impl Scene {
         self.check_smoke(&mut found);
         self.check_breaks(&mut found);
         self.check_soft(&mut found);
+        self.check_pools(&mut found);
         self.check_levels(&mut found);
         found
     }

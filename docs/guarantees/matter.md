@@ -8,3 +8,4 @@
 | No matter goes through a wall at any speed, is made twice in one place or breaks the step from outside of its box | `nothing_goes_through_a_wall_however_fast_it_is`, `a_place_is_filled_once`, `what_is_outside_or_is_not_a_number_is_taken_away` |
 | A substance turns into another only where it touches what changes it | `a_substance_turns_into_another_where_it_touches_what_changes_it` |
 | The same start gives the same bits, also after it was saved | `the_same_start_gives_the_same_bits_also_from_a_saved_one` |
+| `check` says where each mistake of a pool or a substance is and how to fix it | `says_where_each_mistake_of_a_pool_or_a_substance_is`, `a_scene_has_a_limit_of_substances` |
