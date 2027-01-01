@@ -71,8 +71,8 @@ pub(crate) struct Emptier(wgpu::RenderPipeline);
 
 impl Emptier {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let shader = crate::log_made::module(device, wgpu::include_wgsl!("depth.wgsl"));
-        Self(crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("depth.wgsl"));
+        Self(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("empty a map"),
             layout: None,
             vertex: wgpu::VertexState {
@@ -107,8 +107,8 @@ pub(crate) struct Copier(wgpu::RenderPipeline);
 
 impl Copier {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let shader = crate::log_made::module(device, wgpu::include_wgsl!("still.wgsl"));
-        Self(crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("still.wgsl"));
+        Self(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("copy a map"),
             layout: None,
             vertex: wgpu::VertexState {

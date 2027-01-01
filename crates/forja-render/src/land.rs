@@ -355,7 +355,7 @@ fn create_pipeline(
     let attributes = wgpu::vertex_attr_array![
         4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Uint32,
         9 => Uint32x4, 10 => Float32x4];
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("land"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

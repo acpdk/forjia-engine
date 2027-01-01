@@ -29,7 +29,7 @@ struct Pipelines {
 
 impl Pipelines {
     fn new(device: &wgpu::Device) -> Self {
-        let shader = crate::log_made::module(device, wgpu::include_wgsl!("adapt.wgsl"));
+        let shader = device.create_shader_module(wgpu::include_wgsl!("adapt.wgsl"));
         let pipeline = |entry| create_pipeline(device, (&shader, entry, &[]), NUMBER, None);
         Self {
             measure: pipeline("measure"),

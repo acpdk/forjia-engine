@@ -260,7 +260,7 @@ fn create_pipeline(
     stage: Stage,
 ) -> wgpu::RenderPipeline {
     let targets = stage.targets(None);
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("hairs"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

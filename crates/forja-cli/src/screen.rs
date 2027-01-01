@@ -196,6 +196,7 @@ impl Screen {
     }
 
     /// Whether the level that came last was not drawn yet.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn is_loading(&self) -> bool {
         self.next.lock().is_loading
     }

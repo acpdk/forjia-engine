@@ -123,8 +123,8 @@ impl Settle {
 }
 
 fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
-    let shader = crate::log_made::module(device, wgpu::include_wgsl!("settle.wgsl"));
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("settle.wgsl"));
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("settle"),
         layout: None,
         vertex: wgpu::VertexState {

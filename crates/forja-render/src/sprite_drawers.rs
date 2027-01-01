@@ -248,7 +248,7 @@ fn create_pipeline(
     let options = wgpu::PipelineCompilationOptions { constants: &constants, ..stage.options() };
     let targets = stage.targets(blend);
     let (is_moved, [seen, moved]) = (stage == Stage::Moved, corners.entry_points);
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprites"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

@@ -40,7 +40,7 @@ impl Coarse {
             immediate_size: 0,
         });
         let create = |entry_point, depth_stencil, targets: &[_]| {
-            crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("coarse"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {

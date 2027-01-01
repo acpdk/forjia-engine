@@ -109,11 +109,11 @@ impl Squeezer {
 }
 
 fn prepare(device: &wgpu::Device, source: &str, entry: &str) -> wgpu::ComputePipeline {
-    let module = crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("squeeze"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("squeeze"),
         layout: None,
         module: &module,
@@ -235,7 +235,7 @@ pub(crate) mod tests {
         texture: &wgpu::Texture,
         (level, layer): (u32, u32),
     ) -> Vec<[f32; 4]> {
-        let module = crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(
                 "
@@ -252,7 +252,7 @@ pub(crate) mod tests {
             ),
         });
         let format = wgpu::TextureFormat::Rgba32Float;
-        let pipeline = crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: None,
             vertex: wgpu::VertexState {

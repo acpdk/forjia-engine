@@ -1,6 +1,5 @@
 //! What draws images mixed with what is behind them.
 
-
 use forja_schema::{Blend, Paint};
 
 use crate::view::{LatePipeline, Stage};

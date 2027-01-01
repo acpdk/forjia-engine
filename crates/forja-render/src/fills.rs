@@ -87,7 +87,7 @@ impl Fills {
     }
 
     pub(crate) fn prepare(&self, device: &wgpu::Device, module: &wgpu::ShaderModule) -> Filling {
-        let light = crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
+        let light = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("light in a filled thing"),
             layout: Some(&self.light),
             module,
@@ -100,7 +100,7 @@ impl Fills {
             depth_compare: Some(wgpu::CompareFunction::Always),
             ..it
         });
-        let picture = crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        let picture = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("filled"),
             layout: Some(&self.picture),
             vertex: wgpu::VertexState {

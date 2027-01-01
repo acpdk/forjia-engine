@@ -1,5 +1,6 @@
 mod around;
 mod flat;
+mod hidden;
 mod passes;
 mod rain_map;
 mod rooms;
@@ -23,6 +24,7 @@ use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
 use crate::finish::{self, Finish, create_step};
+use crate::first_time::FirstTime;
 use crate::flat_bounces::FlatBounces;
 use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
@@ -61,10 +63,7 @@ use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
 use crate::world::{Around, World};
-use crate::{
-    Art, Frame, Item, LEAST_RESOLUTION, PreparedLight, Quality, RenderError, items, models,
-    sprites, view,
-};
+use crate::{Art, Frame, Item, PreparedLight, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Lowest picture where large particles may have a quarter of the pixels. In a lower one that is too few.
@@ -80,10 +79,6 @@ pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Where each pixel of what moved was in the last picture.
 pub(crate) const MOVES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-
-/// Width and height of the pictures that only prepare a look. Not a power of two, as those of most
-/// windows are not, because the software driver prepares each kind apart.
-const HIDDEN_SIDE: u32 = 60;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
@@ -147,7 +142,8 @@ pub(crate) struct Painter {
     shapes: Option<Screen>,
     /// Those that the next picture prepares.
     looks: RefCell<Vec<Look>>,
-    first_time: RefCell<Option<crate::first_time::FirstTime>>,
+    /// What else the next picture prepares.
+    first_time: RefCell<Option<FirstTime>>,
     /// Whether some may have fewer pixels.
     enlarges: Cell<bool>,
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
@@ -390,7 +386,7 @@ impl Painter {
             self.labels.get_ready();
         }
         self.looks.replace(art.looks.clone());
-        self.first_time.replace(Some(crate::first_time::FirstTime::of(art)));
+        self.first_time.replace(FirstTime::of(art, self.models.one_of_each(art)));
         self.enlarges.set(art.enlarges && art.pixels.is_none());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         self.shapes.clone_from(&art.screen);
@@ -513,87 +509,6 @@ impl Painter {
         if let Some(stages) = self.stages.borrow_mut().as_mut() {
             stages.end(encoder, part);
         }
-    }
-
-    /// Draws `frame` with each look that it may have later where nobody sees it, because what draws them is
-    /// made with the first picture that needs it, and the graphics card may finish it when it is used.
-    fn prepare_looks(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) {
-        let mut looks = self.looks.take();
-        looks.retain(|look| frame.look.as_ref() != Some(look));
-        let mut later: Vec<Frame> = looks
-            .into_iter()
-            .map(|look| {
-                let frame = Frame { look: Some(look), ..frame.clone() };
-                Frame { quality: frame.quality.with(Quality::of(&frame)), ..frame }
-            })
-            .collect();
-        if self.enlarges.take() {
-            let quality = Quality { resolution: LEAST_RESOLUTION, ..frame.quality };
-            later.push(Frame { quality, ..frame.clone() });
-        }
-        if std::env::var_os("FORJA_WARM").is_some()
-            && let Some(first) = self.first_time.take()
-        {
-            self.draw_first_time(encoder, &first, std::iter::once(frame).chain(&later));
-            self.letters.prepare(&self.device, &self.queue, frame);
-        }
-        if later.is_empty() {
-            return;
-        }
-        let hidden = self.create_picture(HIDDEN_SIDE, HIDDEN_SIDE);
-        for frame in later {
-            self.draw_things(encoder, &frame, &hidden, true);
-        }
-        self.forget_last();
-    }
-
-    /// Makes with every core the pipelines that the next pictures would make one by one.
-    fn get_ready_for(&self, first: &crate::first_time::FirstTime, frames: &[&Frame]) {
-        let mut stages = vec![Stage::Depth, Stage::Shadows];
-        for frame in frames {
-            for all in first.frames(frame, 0.0) {
-            stages.push(Stage::of_picture(&all));
-            stages.extend((!all.rooms.is_empty()).then_some(Stage::Room));
-            stages.extend(self.has_mirrors(&all).then_some(Stage::Shiny));
-            stages.extend(Quality::of(&all).steady.then_some(Stage::Moved));
-            }
-        }
-        let (cloth, coated) = first.has_cloth();
-        let mut late = self.models.late(&self.device, &stages);
-        late.extend(self.items.late(&stages));
-        late.extend(self.coats.late(&stages, coated));
-        if cloth {
-            late.extend(self.cloths.late(&self.device, &stages));
-        }
-        if first.has_hair() {
-            late.extend(self.hairs.late(&self.device, &stages));
-        }
-        view::get_ready(late);
-    }
-
-    /// Draws one of each thing that may come later, in two pictures, because the second one knows what moved.
-    fn draw_first_time<'a>(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        first: &crate::first_time::FirstTime,
-        frames: impl Iterator<Item = &'a Frame>,
-    ) {
-        let frames: Vec<_> = frames.collect();
-        self.get_ready_for(first, &frames);
-        let side = HIDDEN_SIDE * 2;
-        let hidden = self.create_picture(side, side);
-        for frame in frames {
-            let pair = first.frames(frame, 0.0).into_iter().zip(first.frames(frame, 1.0));
-            for all in pair.flat_map(|(one, other)| [one, other]) {
-                let quality = all.quality.with(Quality::of(&all));
-                let all = Frame { quality, ..all };
-                self.letters.prepare(&self.device, &self.queue, &all);
-                self.draw_things(encoder, &all, &hidden, false);
-            }
-        }
-        // Nothing of them may stay in what is kept.
-        self.forget_all();
-        self.forget_last();
     }
 
     fn draw_texts(

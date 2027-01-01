@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
-use forja_schema::{Blend, Effect, Look, Matter, Pixels, Puppet, Screen, Sheet, TileMap};
+use forja_schema::{
+    Blend, Effect, Look, Matter, Pixels, Puppet, Screen, Sheet, SlowThing, TileMap,
+};
 
 use crate::{MaterialArt, PreparedLight, flames};
 
@@ -47,8 +49,10 @@ pub struct Art {
     pub prepared_light: BTreeMap<String, Arc<PreparedLight>>,
     /// Whether some of its frames may be drawn with fewer pixels, which the first one prepares too.
     pub enlarges: bool,
-    /// What the level may show that no name here says.
-    pub shows: crate::Shows,
+    /// What may come while the level is played. The first picture draws one of each where nobody sees it, and
+    /// of everything else that is here, so that none stops a later one. Without it each is prepared when it
+    /// is first drawn, for whoever draws a few pictures and may wait.
+    pub may_show: Option<BTreeSet<SlowThing>>,
     /// What [`Art::prepare`] did, to draw sooner. Nothing leaves that work to whoever draws.
     pub shapes: Shapes,
 }

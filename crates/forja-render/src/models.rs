@@ -26,7 +26,7 @@ use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Eye, Places, Sight, mark_of, seen_ago};
 use crate::small_world::{Placed as Copied, Pose, SHEET_TRIANGLES, SmallWorld, of_cloth, of_hair};
 use crate::things::{FieldPlace, Fields, Thing};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{LatePipeline, Stage, Views, get_ready};
 use crate::{
     Art, Frame, Item, MaterialArt, OnBone, PlacedLamp, PlacedModel, RenderError, coats, cull,
 };
@@ -262,11 +262,29 @@ impl Models {
         self.prepare_pipelines(device);
         let parts = self.loaded.values().flat_map(|it| &it.parts);
         let looks: BTreeSet<Look> = parts.map(|it| it.look).collect();
-        let sets = self.pipelines.get().into_iter().chain(self.coats.values().map(|it| &it.pipelines));
+        let sets =
+            self.pipelines.get().into_iter().chain(self.coats.values().map(|it| &it.pipelines));
         sets.flatten()
             .filter(|((stage, look), _)| stages.contains(stage) && looks.contains(look))
             .map(|(_, it)| it)
             .collect()
+    }
+
+    /// Some of the models of `art`, each with its material, that need everything that they all need.
+    pub(crate) fn one_of_each(&self, art: &Art) -> Vec<(String, Option<String>)> {
+        let plain = art.models.keys().map(|it| (it, None));
+        let coated = art.coated_models.iter().map(|(model, it)| (model, Some(it)));
+        let mut seen = BTreeSet::new();
+        let is_new = |(model, coat): &(&String, Option<&String>)| {
+            let Some(loaded) = self.loaded.get(*model) else { return false };
+            let kind =
+                |it: &Part| (it.look, it.cut.is_some(), loaded.land.is_some(), coat.cloned());
+            let before = seen.len();
+            seen.extend(loaded.parts.iter().map(kind));
+            seen.len() > before || loaded.land.is_some()
+        };
+        let all = plain.chain(coated).filter(is_new);
+        all.map(|(model, coat)| (model.clone(), coat.cloned())).collect()
     }
 
     fn prepare_pipelines(&self, device: &Device) {
@@ -1265,7 +1283,7 @@ fn pipelines_of(
         }
     }
     let common = pipelines.iter().filter(|((stage, look), _)| is_common(*stage, *look));
-    crate::view::get_ready(common.map(|(_, it)| it));
+    get_ready(device, common.map(|(_, it)| it));
     pipelines
 }
 
@@ -1299,7 +1317,7 @@ fn create_pipeline(
         buffers.resize(3, None);
         buffers.push(Some(Moves::LAYOUT));
     }
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("models"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

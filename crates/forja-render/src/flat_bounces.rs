@@ -211,7 +211,7 @@ impl Region {
 
 impl FlatBounces {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let shader = crate::log_made::module(device, wgpu::include_wgsl!("flat_bounces.wgsl"));
+        let shader = device.create_shader_module(wgpu::include_wgsl!("flat_bounces.wgsl"));
         let pipeline = |name| create_pipeline(device, (&shader, name, &[]), LIGHT, None);
         Self {
             halve: pipeline("halve"),

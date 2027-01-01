@@ -139,7 +139,7 @@ impl Relight {
             bind_group_layouts: &[Some(&views.layout), Some(&sources)],
             immediate_size: 0,
         });
-        let pipeline = crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("relight"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -173,7 +173,7 @@ impl Reflections {
             concat!(include_str!("seen.wgsl"), include_str!("bounce.wgsl")),
         );
         let pipeline = |shader: &wgpu::ShaderModule, entry_point, targets: usize| {
-            crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
                 layout: None,
                 vertex: wgpu::VertexState {

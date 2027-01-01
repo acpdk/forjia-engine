@@ -72,14 +72,14 @@ impl Builder {
             label,
             entries: &entries,
         });
-        let shader = crate::log_made::module(device, wgpu::include_wgsl!("pyramid.wgsl"));
+        let shader = device.create_shader_module(wgpu::include_wgsl!("pyramid.wgsl"));
         let pipelines = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label,
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
         let pipeline = |name| {
-            crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label,
                 layout: Some(&pipelines),
                 module: &shader,

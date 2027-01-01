@@ -58,7 +58,7 @@ impl Small {
     fn new(device: &wgpu::Device) -> Self {
         let shader = with_bands(device, "finish", include_str!("finish.wgsl"));
         let enlarge = with_bands(device, "enlarge", include_str!("enlarge.wgsl"));
-        let edges = crate::log_made::module(device, wgpu::include_wgsl!("edges.wgsl"));
+        let edges = device.create_shader_module(wgpu::include_wgsl!("edges.wgsl"));
         let pipeline = |shader, entry_point, format, constants: &[_]| {
             create_pipeline(device, (shader, entry_point, constants), format, None)
         };
@@ -74,7 +74,7 @@ impl Small {
 
 fn with_bands(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
     let bands = include_str!("bands.wgsl");
-    crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(format!("{bands}{source}").into()),
     })
@@ -86,7 +86,7 @@ pub(crate) fn create_pipeline(
     format: wgpu::TextureFormat,
     blend: Option<wgpu::BlendState>,
 ) -> wgpu::RenderPipeline {
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(entry_point),
         layout: None,
         vertex: wgpu::VertexState {
@@ -119,7 +119,7 @@ pub(crate) fn create_pipeline(
 impl Finish {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let shader = with_bands(device, "finish", include_str!("finish.wgsl"));
-        let edges = crate::log_made::module(device, wgpu::include_wgsl!("edges.wgsl"));
+        let edges = device.create_shader_module(wgpu::include_wgsl!("edges.wgsl"));
         let pipeline = |shader, entry_point, format, constants: &[_], blend| {
             create_pipeline(device, (shader, entry_point, constants), format, blend)
         };

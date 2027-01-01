@@ -228,14 +228,10 @@ async fn show<'a, G: Game>(
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
     #[cfg(not(target_arch = "wasm32"))]
-    if std::env::var_os("FORJA_WARM").is_some()
-        && let Some(picture) =
-            table.look(|seen| picture_of(&platform, seen, (options, clock.now(), None)))
+    if let Some(picture) =
+        table.look(|seen| picture_of(&platform, seen, (options, clock.now(), None)))
     {
-        renderer.rehearse(&picture.frame, picture.size).map_err(render_failure)?;
-    }
-    if std::env::var_os("FORJA_MADE").is_some() {
-        eprintln!("READY {:?}", clock.now());
+        renderer.get_ready(&picture.frame, picture.size).map_err(render_failure)?;
     }
     let screen = Screen::start(renderer, Some(window), clock, options.quality_mode);
     #[cfg(target_arch = "wasm32")]
@@ -382,7 +378,11 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
             show_level(now.as_deref(), look.as_ref())?;
             level = now;
         }
-        table.look(|seen| {
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(unused_variables, reason = "a page loads at once")
+        )]
+        let is_shown = table.look(|seen| {
             // The speakers are stopped while it is played tick by tick.
             if step == Step::Played && !orders.is_stepping() {
                 sound.play_events(seen.world());
@@ -393,14 +393,18 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
                 platform.feel(&options.limit(seen.forces()));
             }
             let picture = picture_of(platform, seen, (options, input_at, press));
-            if let Some(picture) = picture.filter(|_| !was_hidden) {
-                screen.show(picture);
-            }
+            let picture = picture.filter(|_| !was_hidden);
+            let is_shown = picture.is_some();
+            picture.into_iter().for_each(|it| screen.show(it));
+            is_shown
         });
         #[cfg(not(target_arch = "wasm32"))]
-        if T::WAITS_FOR_THE_PLAYER && std::env::var_os("FORJA_WARM").is_some() && screen.is_loading() {
+        if T::WAITS_FOR_THE_PLAYER && is_shown && screen.is_loading() {
             // A game that goes on without being seen starts its level late and with a jump.
-            while screen.is_loading() && !screen.has_failed() && !platform.is_closing() && !platform.is_hidden() {
+            while screen.is_loading() && !screen.has_failed() {
+                if platform.is_closing() || platform.is_hidden() {
+                    break;
+                }
                 platform.wait(ORDERS_WAIT).await;
             }
             screen.note_hidden();
@@ -429,7 +433,7 @@ fn art_of(
             art.looks.extend(look.cloned());
             art
         }
-        None => levels.load_art(level, look)?,
+        None => levels.load_art_to_play(level, look)?,
     };
     // A browser never enlarges.
     Ok(Art { enlarges: cfg!(not(target_arch = "wasm32")), ..art })

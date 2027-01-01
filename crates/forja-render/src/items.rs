@@ -7,7 +7,7 @@ use crate::device::Device;
 use crate::frame::item_bytes;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{LatePipeline, Stage, Views, get_ready};
 use crate::{Item, bends};
 
 /// Triangles of a shape that is as much work as a box.
@@ -70,12 +70,13 @@ impl Items {
             shadows: late(Stage::Shadows),
             moved: late(Stage::Moved),
         };
-        crate::view::get_ready([&new.picture, &new.depth, &new.shadows, &new.moved]);
+        get_ready(device, [&new.picture, &new.depth, &new.shadows, &new.moved]);
         new
     }
 
     pub(crate) fn late(&self, stages: &[Stage]) -> Vec<&LatePipeline> {
-        let all = [(Stage::Around, &self.around), (Stage::Flat, &self.flat), (Stage::Room, &self.room)];
+        let all =
+            [(Stage::Around, &self.around), (Stage::Flat, &self.flat), (Stage::Room, &self.room)];
         all.into_iter().filter(|(it, _)| stages.contains(it)).map(|(_, it)| it).collect()
     }
 
@@ -203,7 +204,7 @@ pub(crate) fn create_pipeline(
     has_holes: bool,
 ) -> wgpu::RenderPipeline {
     let targets = stage.targets(None);
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("items"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

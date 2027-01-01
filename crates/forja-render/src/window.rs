@@ -97,12 +97,12 @@ impl WindowRenderer {
         self.painter.load(art)
     }
 
-    /// Draws `frame` for a window of `size` where nobody sees it, and waits for it. So what the level needs is
-    /// ready before the game goes on.
+    /// Draws `frame` for a window of `size` where nobody sees it, and waits for it, so that the game does not
+    /// begin before the first picture is ready.
     ///
     /// # Errors
     /// The same as [`Self::show`].
-    pub fn rehearse(&mut self, frame: &Frame, size: (u32, u32)) -> Result<(), RenderError> {
+    pub fn get_ready(&mut self, frame: &Frame, size: (u32, u32)) -> Result<(), RenderError> {
         let largest = self.painter.device.limits().max_texture_dimension_2d;
         let size = (size.0.clamp(1, largest), size.1.clamp(1, largest));
         self.painter.check_work(frame, size)?;

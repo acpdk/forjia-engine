@@ -14,8 +14,8 @@ pub(crate) struct Palette {
 impl Palette {
     /// `colors` are red, green and blue of sRGB, [`MAX_COLORS`] at most.
     pub(crate) fn new(device: &wgpu::Device, colors: &[[u8; 3]]) -> Self {
-        let shader = crate::log_made::module(device, wgpu::include_wgsl!("palette.wgsl"));
-        let pipeline = crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("palette.wgsl"));
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("palette"),
             layout: None,
             vertex: wgpu::VertexState {

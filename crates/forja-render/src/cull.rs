@@ -199,7 +199,7 @@ impl Cull {
                 immediate_size: 0,
             })
         };
-        let shader = crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("choose clusters"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(include_str!("cluster.wgsl"), include_str!("cull.wgsl")).into(),
@@ -207,7 +207,7 @@ impl Cull {
         });
         let for_choice = layout(&[Some(&of_choice), Some(&of_mesh)]);
         let choose = |name| {
-            crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("choose clusters"),
                 layout: Some(&for_choice),
                 module: &shader,
@@ -592,7 +592,7 @@ fn create_pipeline(
     shader: &wgpu::ShaderModule,
     (stage, is_double_sided): (Stage, bool),
 ) -> wgpu::RenderPipeline {
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("clusters"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

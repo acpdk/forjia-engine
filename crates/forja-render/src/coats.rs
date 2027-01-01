@@ -19,7 +19,7 @@ use crate::painter::LIGHT;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{LatePipeline, Stage, Views, get_ready};
 use crate::{
     Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, cull, grids,
 };
@@ -393,7 +393,7 @@ impl Coats {
                 let is_common = is_common || (stage == Stage::Around && bounces);
                 (is_common && !material.fills, stage, pipeline)
             });
-            crate::view::get_ready(pipelines.iter().filter(|it| it.0).map(|it| &it.2));
+            get_ready(device, pipelines.iter().filter(|it| it.0).map(|it| &it.2));
             let pipelines = pipelines.map(|(_, stage, pipeline)| (stage, pipeline));
             let film = sees_behind.then(|| {
                 let (device, layout) = (device.clone(), layout.clone());
@@ -462,7 +462,12 @@ impl Coats {
     pub(crate) fn late(&self, stages: &[Stage], has_cloth: bool) -> Vec<&LatePipeline> {
         let shapes = self.loaded.values().filter(|it| it.filling.is_none()).map(|it| &it.pipelines);
         let cloths = self.loaded.values().filter_map(|it| it.cloth.as_ref()).filter(|_| has_cloth);
-        shapes.chain(cloths).flatten().filter(|(it, _)| stages.contains(it)).map(|(_, it)| it).collect()
+        shapes
+            .chain(cloths)
+            .flatten()
+            .filter(|(it, _)| stages.contains(it))
+            .map(|(_, it)| it)
+            .collect()
     }
 
     /// Refuses a picture that would keep the graphics card busy for too long.
@@ -686,7 +691,7 @@ fn create_film(
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
 ) -> wgpu::RenderPipeline {
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("film"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

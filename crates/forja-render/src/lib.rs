@@ -27,7 +27,6 @@ mod error;
 mod eye;
 mod fills;
 mod finish;
-#[allow(warnings, clippy::all)]
 mod first_time;
 mod flames;
 mod flat_bounces;
@@ -47,7 +46,6 @@ mod land;
 mod layers;
 mod letters;
 #[allow(warnings, clippy::all)]
-mod log_made;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters_for_tests;
@@ -122,7 +120,6 @@ pub use cloths::{ClothCorner, triangles_of_cloth};
 pub use coats::{ImageArt, MaterialArt, MaterialMistake};
 pub use error::{MAX_IMAGE_SIDE, RenderError};
 pub use eye::used_to_light_of;
-pub use first_time::Shows;
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
     PlacedEffect, PlacedGrid, PlacedGroup, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp,

@@ -109,6 +109,7 @@ and the `longest`. A game that feels smooth has them all near the middle one:
 
 `measure` without `--tick` gives `draw_ms` and `rules_ms` of a play that nobody watches, as fast as the
 computer can. There `late` counts the pictures that took longer than there is for each, 1/60 of a second.
+What a level prepares while it loads does not count, because a player waits for it before the level begins.
 
 ### How long a press takes
 
@@ -487,6 +488,13 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
   with `bounced_light` models send no light back, and with `mirrors` they are not reflected.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
+- The same goes for things. `play` prepares while a level loads everything that its files name and what its
+  entities have. What only the rules make appear goes in `"may_show": ["water", "lamps"]`: `water`, `pools`,
+  `smoke`, `cloth`, `hair`, `labels`, `rooms`, `lamps`, `lamp_shadows`, `flat_shadows`, `sun_shadows` and
+  `fog`. Without it the picture stops for a moment the first time, and commands that play warn of it.
+- The game waits for the first picture of each level, so nothing happens in it before it is seen. The more a
+  level has or may show, the longer that takes, above all the first time on a computer: drivers keep what they
+  prepared for the next one. So say only what may really come.
 
 ## Materials of the game
 
@@ -1121,8 +1129,8 @@ resolution.
 - Rules change `body.blocks_light`, for a door that opens, and `body.lamp`.
 - `shadows` is another thing: it is for 3D levels, and costs more. Shapes and models receive these shadows but cast
   none. Water, smoke, fog and reflections do not receive them.
-- A game without `flat_shadows` spends nothing on them. The first picture with one prepares them, so put it in the scene
-  from the start and not in a rule later.
+- A game without `flat_shadows` spends nothing on them. If only a rule makes such a lamp, put `flat_shadows` in
+  `may_show` of the scene, or the picture stops for a moment when it comes.
 
 ### Light that bounces in a flat level
 

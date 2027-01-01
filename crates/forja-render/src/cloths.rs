@@ -190,7 +190,7 @@ pub(crate) fn create_pipeline(
     has_holes: bool,
 ) -> wgpu::RenderPipeline {
     let targets = stage.targets(None);
-    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("cloths"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

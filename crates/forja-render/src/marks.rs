@@ -27,10 +27,10 @@ pub(crate) struct Marks {
 impl Marks {
     /// An sRGB format shows them much lighter (E72).
     pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let shader = crate::log_made::module(device, wgpu::include_wgsl!("marks.wgsl"));
+        let shader = device.create_shader_module(wgpu::include_wgsl!("marks.wgsl"));
         let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let write_mask = wgpu::ColorWrites::ALL;
-        let pipeline = crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("marks"),
             layout: None,
             vertex: wgpu::VertexState {

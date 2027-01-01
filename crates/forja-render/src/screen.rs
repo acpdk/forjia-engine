@@ -38,8 +38,8 @@ impl Enlarger {
         target_format: TextureFormat,
     ) -> Result<Self, RenderError> {
         let watch = Watch::start(device, wgpu::ErrorFilter::Validation);
-        let shader = crate::log_made::module(device, wgpu::include_wgsl!("screen.wgsl"));
-        let pipeline = crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("screen.wgsl"));
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("screen"),
             layout: None,
             vertex: wgpu::VertexState {

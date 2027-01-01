@@ -75,7 +75,8 @@ const PARTS: [Part; 23] = [
 ];
 
 /// Plays the whole log as fast as possible and draws the pictures that a screen would show, each of
-/// them once. So it also finds those that take long only the first time, or in one moment of the game.
+/// them once. So it also finds those that take long only the first time, or in one moment of the game. The
+/// first one of each level is drawn before too, as `play` does while it loads.
 pub(crate) fn measure_play<G: Game>(
     game: &G,
     files: &Files,
@@ -89,7 +90,7 @@ pub(crate) fn measure_play<G: Game>(
     let limit = Duration::from_secs(1).checked_div(G::PICTURES_PER_SECOND).unwrap_or_default();
     let first = replay.world().ticks_played();
     let mut level = None;
-    for picture in u64::from(std::env::var_os("FORJA_SKIP").is_some()).. {
+    for picture in 0_u64.. {
         let ticks = picture.saturating_mul(G::TICKS_PER_SECOND.into());
         let tick =
             first.saturating_add(ticks.checked_div(G::PICTURES_PER_SECOND.into()).unwrap_or(0));
@@ -98,20 +99,17 @@ pub(crate) fn measure_play<G: Game>(
         }
         let now = replay.world().level().map(str::to_string);
         if level.as_ref() != Some(&now) {
-            let start = Clock::start();
-            load::<G>(&mut renderer, &levels, replay.world())?;
-            if std::env::var_os("FORJA_MADE").is_some() {
-                eprintln!("LOADED {:.2}", milliseconds(start.now()));
-            }
+            let world = replay.world();
+            let art = levels.load_art_to_play(world.level(), world.look.as_ref())?;
+            renderer.load(&art).map_err(render_failure)?;
+            // A player waits for this one before the level goes on.
+            renderer.draw(&frame_of::<G>(world), size.0, size.1).map_err(render_failure)?;
             level = Some(now);
         }
         let start = Clock::start();
         let frame = frame_of::<G>(replay.world());
         renderer.draw(&frame, size.0, size.1).map_err(render_failure)?;
         let time = start.now();
-        if std::env::var_os("FORJA_MADE").is_some() {
-            eprintln!("PICTURE {} {:.2}", replay.world().ticks_played(), milliseconds(time));
-        }
         draw.note(time);
         late = late.saturating_add(u64::from(time > limit));
         worst = worst.max((time, replay.world().ticks_played()));

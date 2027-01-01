@@ -166,7 +166,7 @@ pub(crate) fn measure_presses<G: Game>(
 }
 
 fn art_of<G: Game>(levels: &LevelFiles, world: &World<G::State>) -> Result<Art, Envelope> {
-    let art = levels.load_art(world.level(), world.look.as_ref())?;
+    let art = levels.load_art_to_play(world.level(), world.look.as_ref())?;
     Ok(Art { enlarges: true, ..art })
 }
 

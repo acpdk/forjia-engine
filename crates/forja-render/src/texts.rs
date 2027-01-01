@@ -14,7 +14,7 @@ pub(crate) struct Texts(wgpu::RenderPipeline);
 
 impl Texts {
     pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let shader = crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("texts"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(include_str!("letters.wgsl"), include_str!("text.wgsl")).into(),
@@ -22,7 +22,7 @@ impl Texts {
         });
         let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let write_mask = wgpu::ColorWrites::ALL;
-        Self(crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
+        Self(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("texts"),
             layout: None,
             vertex: wgpu::VertexState {
