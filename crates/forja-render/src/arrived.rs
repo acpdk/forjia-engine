@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use forja_schema::Shape;
-use glam::{IVec3, Quat, Vec3};
+use glam::{IVec3, Quat, UVec3, Vec3};
 
 use crate::frame::to_bytes;
 use crate::summed::{Adder, create, words};
@@ -36,6 +36,8 @@ pub(crate) struct Arrivals {
     places: Vec<Vec3>,
     /// For each place, a bit for each direction of the sun that arrives there.
     sunny: Vec<u32>,
+    /// Whether each place is inside of something.
+    is_buried: Vec<bool>,
     cubes: Vec<Cube>,
     /// The cubes that have each place.
     cubes_of: Vec<Vec<u32>>,
@@ -107,6 +109,7 @@ impl Arrivals {
             state: RefCell::new(State { changed: vec![false; count], ..State::default() }),
             places,
             sunny: light.sunny.clone(),
+            is_buried: light.below.iter().map(|it| *it <= 0.0).collect(),
             cubes,
             cubes_of,
         }
@@ -232,7 +235,8 @@ impl Arrivals {
         }
     }
 
-    /// The place that is nearest to a point, in the smallest cube that has it.
+    /// The place that is nearest to a point, in the cell of the smallest cube that has it. One inside of a
+    /// wall would have the light of its other side, so the rest go first.
     fn nearest(&self, point: Vec3) -> u32 {
         let has_it = |it: &&Cube| {
             let inside = point - it.low;
@@ -240,9 +244,16 @@ impl Arrivals {
         };
         let cube = self.cubes.iter().filter(has_it).min_by(|a, b| a.side.total_cmp(&b.side));
         let Some(cube) = cube else { return NOWHERE };
-        let at = ((point - cube.low) / cube.side * 4.0).round().as_uvec3();
-        let index = at.x + (at.y + at.z * 5) * 5;
-        cube.places.get(index as usize).copied().unwrap_or(NOWHERE)
+        let inside = (point - cube.low) / cube.side * 4.0;
+        let first = inside.floor().min(Vec3::splat(3.0));
+        let corners = (0_u32..8).filter_map(|it| {
+            let at = first.as_uvec3() + UVec3::new(it & 1, it >> 1 & 1, it >> 2);
+            let place = *cube.places.get((at.x + (at.y + at.z * 5) * 5) as usize)?;
+            let is_buried = self.is_buried.get(place as usize).copied().unwrap_or_default();
+            Some((is_buried, at.as_vec3().distance_squared(inside), place))
+        });
+        let best = corners.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        best.map_or(NOWHERE, |it| it.2)
     }
 
     /// How much of the sun arrives at a place, when each of its directions counts this.
