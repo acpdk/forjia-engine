@@ -153,19 +153,25 @@ With `--orders`, the program that started `play` directs it, as an editor does. 
 in the standard input, and reads one per line of the standard output:
 
 ```text
-game     {"tick": 0, "status": "playing", "level": null, "paused": false}
+game     {"tick": 0, "status": "playing", "level": null, "scene": "scenes/arena.json", "paused": false}
 program  {"order": "pause"}
-game     {"tick": 812, "status": "playing", "level": null, "paused": true}
+game     {"tick": 812, "status": "playing", "level": null, "scene": "scenes/arena.json", "paused": true}
 program  {"order": "step", "ticks": 1}
-game     {"tick": 813, "status": "playing", "level": null, "paused": true}
+game     {"tick": 813, "status": "playing", "level": null, "scene": "scenes/arena.json", "paused": true}
 program  {"order": "resume"}
 program  {"order": "close"}
 ```
 
+- `level` is null in the first scene, and `scene` is the file of the level.
 - The first line comes when the game begins. Then there is one after each order, which for `step` is after the
   last of its `ticks`, or `{"error": "..."}` if the order is not understood. The last line is the answer of `play`.
 - `step` pauses a game that was not. Its ticks use what the player holds then, and no sound is heard.
 - What the player does while it is paused does not count. The game stays in its window.
+- A click on the picture of a paused game says what is there, in a line like the others with `pointed`: up to 8
+  entities whose box is under the pointer, each with its `tags` and the `place` of its box that was clicked, in
+  metres, such as `[{"entity": "coin_1", "tags": ["coin"], "place": [0.1, 0.2, 4]}]`. What is drawn over
+  the others goes first, and grounds, maps, water, rooms and what only gives light, particles or smoke go last.
+  A game that captures the mouse lets it go meanwhile.
 - The end of the standard input closes the game as `close` does, so it never outlives the program that directs it.
 - Neither option goes with `--join`, nor is in a game [for players](#what-players-can-see) or in a browser.
 
@@ -482,7 +488,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 - A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
   of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
-  with `bounced_light` models send no light back, and with `mirrors` they are not reflected.
+  with `bounced_light` models send no light back, with `mirrors` they are not reflected, and with `rain`
+  nothing gets wet. A game without `rain` in any of them does not wait for its shaders.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
 ## Materials of the game

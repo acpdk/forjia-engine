@@ -76,9 +76,49 @@ impl Scene {
     }
 }
 
+impl Scene {
+    /// The share of the width and height of a window that the picture covers, in its middle.
+    pub fn share_of_window(&self, window: (u32, u32)) -> [f32; 2] {
+        let (width, height) = match (&self.pixels, &self.screen) {
+            (Some(pixels), _) => {
+                let times = |part: u32, whole: u32| part.checked_div(whole).unwrap_or_default();
+                let times =
+                    times(window.0, pixels.width).min(times(window.1, pixels.height)).max(1);
+                (pixels.width.saturating_mul(times), pixels.height.saturating_mul(times))
+            }
+            (None, Some(screen)) => screen.fit(window),
+            (None, None) => window,
+        };
+        let share = |part: u32, whole: u32| part as f32 / whole.max(1) as f32;
+        [share(width.max(1), window.0), share(height.max(1), window.1)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_which_share_of_a_window_the_picture_covers() {
+        let scene = |more: &str| -> Scene {
+            let more = if more.is_empty() { String::new() } else { format!(", {more}") };
+            serde_json::from_str(&format!(
+                r#"{{"format": 2, "seed": 1, "background": [0, 0, 0], "entities": [], "camera": {{
+                "position": [0, 0, 1], "target": [0, 0, 0],
+                "projection": {{"kind": "orthographic", "height": 1}}}}{more}}}"#
+            ))
+            .unwrap()
+        };
+        let whole = scene("");
+        assert_eq!(whole.share_of_window((700, 300)), [1.0, 1.0]);
+        let wide = scene(r#""screen": {"narrowest": [16, 9], "widest": [16, 9]}"#);
+        assert_eq!(wide.share_of_window((3_200, 900)), [0.5, 1.0]);
+        assert_eq!(wide.share_of_window((1_600, 1_800)), [1.0, 0.5]);
+        let small = scene(r#""pixels": {"width": 320, "height": 180}"#);
+        assert_eq!(small.share_of_window((800, 720)), [0.8, 0.5]);
+        assert_eq!(small.share_of_window((160, 90)), [2.0, 2.0], "its middle is seen");
+        assert!(small.share_of_window((0, 0)).iter().all(|it| it.is_finite()));
+    }
 
     #[test]
     fn a_picture_fills_the_screens_between_both_shapes_and_fits_in_the_others() {

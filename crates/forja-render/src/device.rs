@@ -11,14 +11,17 @@ pub(crate) struct Device {
     pub(crate) known: Known,
 }
 
-/// The ways to know the light from all sides that the shaders of a game have. Each one makes them longer
-/// in every place that reads that light, and the software driver of Windows does not end one with both.
+/// What the shaders of a game have that not every game needs. Each one makes them longer, even if no picture
+/// uses it, and with the longest ones the software driver of Windows takes minutes, draws nothing or never
+/// ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Known {
     /// The boxes around the camera, as in `around.wgsl`.
     pub(crate) boxes: bool,
     /// The light computed before the game is played, as in `prepared.wgsl`.
     pub(crate) prepared: bool,
+    /// The water that `look.rain` leaves, as in `surface.wgsl`.
+    pub(crate) rain: bool,
 }
 
 impl Device {
@@ -37,7 +40,7 @@ impl Deref for Device {
 
 impl Default for Known {
     fn default() -> Self {
-        Self { boxes: true, prepared: false }
+        Self { boxes: true, prepared: false, rain: false }
     }
 }
 
@@ -51,19 +54,24 @@ impl Known {
         let has_boxes = |look: &Look| look.bounced_light && !is_prepared(look);
         // Without looks nobody knows what its frames ask for.
         let boxes = !prepared || art.looks.is_empty() || art.looks.iter().any(has_boxes);
-        Self { boxes, prepared }
+        let rain = art.looks.iter().any(|look| look.rain.is_some());
+        Self { boxes, prepared, rain }
     }
 
     /// Goes at the end of every shader.
     pub(crate) fn source(self) -> String {
-        let Self { boxes, prepared } = self;
-        format!("\nconst HAS_BOXES = {boxes};\nconst HAS_PREPARED = {prepared};\n")
+        let Self { boxes, prepared, rain } = self;
+        format!(
+            "\nconst HAS_BOXES = {boxes};\nconst HAS_PREPARED = {prepared};\nconst HAS_RAIN = {rain};\n"
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    use forja_schema::Rain;
 
     use super::*;
     use crate::PreparedLight;
@@ -89,7 +97,7 @@ mod tests {
         let known = |looks: &[Look], has_light: bool| {
             let light = has_light.then(|| ("a.light".to_string(), Arc::new(light.clone())));
             let prepared_light = light.into_iter().collect();
-            let Known { boxes, prepared } =
+            let Known { boxes, prepared, .. } =
                 Known::of(&Art { looks: looks.to_vec(), prepared_light, ..Art::default() });
             (boxes, prepared)
         };
@@ -100,5 +108,15 @@ mod tests {
         assert_eq!(known(&[of_file, own], true), (true, true));
         assert_eq!(known(&[look(true, Some("b.light"))], true), (true, true));
         assert_eq!(known(&[], true), (true, true));
+    }
+
+    #[test]
+    fn only_games_with_rain_wait_for_its_shaders() {
+        let rain = Some(Rain { wet: 0.0, falling: 0.0 });
+        let known =
+            |looks: &[Look]| Known::of(&Art { looks: looks.to_vec(), ..Art::default() }).rain;
+        assert!(!known(&[]));
+        assert!(!known(&[Look::default()]));
+        assert!(known(&[Look::default(), Look { rain, ..Look::default() }]));
     }
 }
