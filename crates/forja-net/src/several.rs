@@ -28,7 +28,8 @@ pub struct ServerCard {
     pub address: String,
     /// What tells it from any other, when the system does not trust it already.
     pub fingerprint: Option<String>,
-    /// Each place of the world belongs to the server whose site is the nearest.
+    /// Each place of the world belongs to the server whose site is the nearest, until one has more players than the
+    /// others: then it gives some of its zone to them.
     pub site: [f32; 3],
 }
 
