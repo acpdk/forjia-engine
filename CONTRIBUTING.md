@@ -16,8 +16,12 @@ most useful contributions are the ones that test how well that works:
 sh scripts/ci.sh fast   # format, lint, documentation and tests
 sh scripts/ci.sh crates # vulnerabilities, licences and unused crates; needs cargo-deny and cargo-machete
 sh scripts/ci.sh full   # the tests in an optimized build and the games in a final one, if you touch the simulation or a build profile
+sh scripts/ci.sh work   # whether pictures are more work than on main, for the same
 python3 scripts/compare_speed.py # whether pictures take longer than on main, if you touch what is drawn or runs in every tick
 ```
+
+`work` counts instructions, so a busy computer does not change its answer, and takes about half an hour. If a change is worth
+what it costs, one of its commits says it with a line `Costs-more: REASON`, and `ci-work` passes.
 
 They need Linux; `sudo sh scripts/install-linux-packages.sh` installs the packages on Ubuntu or Debian.
 
