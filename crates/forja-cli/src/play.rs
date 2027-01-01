@@ -227,6 +227,16 @@ async fn show<'a, G: Game>(
     let mut renderer = renderer.map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("FORJA_WARM").is_some()
+        && let Some(picture) =
+            table.look(|seen| picture_of(&platform, seen, (options, clock.now(), None)))
+    {
+        renderer.rehearse(&picture.frame, picture.size).map_err(render_failure)?;
+    }
+    if std::env::var_os("FORJA_MADE").is_some() {
+        eprintln!("READY {:?}", clock.now());
+    }
     let screen = Screen::start(renderer, Some(window), clock, options.quality_mode);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) =
@@ -387,6 +397,15 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
                 screen.show(picture);
             }
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        if T::WAITS_FOR_THE_PLAYER && std::env::var_os("FORJA_WARM").is_some() && screen.is_loading() {
+            // A game that goes on without being seen starts its level late and with a jump.
+            while screen.is_loading() && !screen.has_failed() && !platform.is_closing() && !platform.is_hidden() {
+                platform.wait(ORDERS_WAIT).await;
+            }
+            screen.note_hidden();
+            table.begin(clock.now());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let begun = screen
             .last_begun()

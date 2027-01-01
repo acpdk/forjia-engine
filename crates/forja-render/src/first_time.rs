@@ -79,7 +79,13 @@ impl FirstTime {
     }
 
     /// `frame` with one of each, moved by `step`, so that two of them show things that move.
-    pub(crate) fn frame(&self, frame: &Frame, step: f32) -> Frame {
+    pub(crate) fn frames(&self, frame: &Frame, step: f32) -> Vec<Frame> {
+        // One lamp with flat shadows changes how everything is drawn, so both ways are needed.
+        let ways = if self.shows.flat_shadows { &[false, true][..] } else { &[false] };
+        ways.iter().map(|is_flat| self.frame(frame, step, *is_flat)).collect()
+    }
+
+    fn frame(&self, frame: &Frame, step: f32, is_flat: bool) -> Frame {
         let eye = Vec3::from(frame.camera.position);
         let way = Vec3::from(frame.camera.target) - eye;
         let (away, height) = match frame.camera.projection {
@@ -223,6 +229,9 @@ impl FirstTime {
                 on: None,
             });
         }
+        if !is_flat {
+            all.lamps.retain(|it| !it.lamp.flat_shadows);
+        }
         let mut lamp = |shadows, flat_shadows| {
             let lamp = Lamp { reach: side * 2.0, shadows, flat_shadows, ..Lamp::default() };
             let item = Item { position: (middle + Vec3::Y * side * 0.7).into(), ..item(0.05) };
@@ -234,7 +243,7 @@ impl FirstTime {
         if lamp_shadows {
             lamp(true, false);
         }
-        if flat_shadows {
+        if flat_shadows && is_flat {
             lamp(false, true);
         }
         if rooms {

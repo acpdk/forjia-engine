@@ -551,11 +551,12 @@ impl Painter {
     fn get_ready_for(&self, first: &crate::first_time::FirstTime, frames: &[&Frame]) {
         let mut stages = vec![Stage::Depth, Stage::Shadows];
         for frame in frames {
-            let all = first.frame(frame, 0.0);
+            for all in first.frames(frame, 0.0) {
             stages.push(Stage::of_picture(&all));
             stages.extend((!all.rooms.is_empty()).then_some(Stage::Room));
             stages.extend(self.has_mirrors(&all).then_some(Stage::Shiny));
             stages.extend(Quality::of(&all).steady.then_some(Stage::Moved));
+            }
         }
         let (cloth, coated) = first.has_cloth();
         let mut late = self.models.late(&self.device, &stages);
@@ -582,8 +583,8 @@ impl Painter {
         let side = HIDDEN_SIDE * 2;
         let hidden = self.create_picture(side, side);
         for frame in frames {
-            for step in [0.0, 1.0] {
-                let all = first.frame(frame, step);
+            let pair = first.frames(frame, 0.0).into_iter().zip(first.frames(frame, 1.0));
+            for all in pair.flat_map(|(one, other)| [one, other]) {
                 let quality = all.quality.with(Quality::of(&all));
                 let all = Frame { quality, ..all };
                 self.letters.prepare(&self.device, &self.queue, &all);
