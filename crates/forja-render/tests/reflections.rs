@@ -256,3 +256,36 @@ fn a_mirror_shows_the_flames_unless_they_burn_in_the_middle_of_the_room() {
     let reflected = spots(&frame).into_iter().filter(in_the_mirror).count();
     assert_eq!(reflected, 0, "it would hide everything");
 }
+
+#[test]
+fn a_mirror_is_the_same_when_only_the_flames_are_drawn_again() {
+    let (kept, alone) = (mirror(), mirror());
+    let mut frame = scene(Vec3::X);
+    let square = frame.items.pop().unwrap();
+    frame.tick = 5;
+    let mut before = None;
+    let mut same = |frame: &Frame, what: &str| {
+        alone.forget();
+        let draw = |it: &Renderer| it.render(frame, SIDE, SIDE).unwrap();
+        let image = draw(&kept);
+        assert!(image == draw(&alone), "{what}");
+        assert!(before.replace(image.clone()) != Some(image), "{what}: nothing changed");
+    };
+    same(&frame, "no flames");
+    let place = Vec3::from(square.position);
+    for step in 0..4_u8 {
+        let item = thing(
+            place + Vec3::Y * 0.1 * f32::from(step),
+            Quat::IDENTITY,
+            Vec3::splat(0.001),
+            [1.0; 3],
+        );
+        let emitter = Emitter { effect: "spot".to_string(), start: 5 };
+        frame.effects = vec![PlacedEffect { layer: 0, emitter, item, seed: 1, trail: Vec::new() }];
+        same(&frame, "the flames move, and leave nothing where they were");
+    }
+    frame.items.push(Item { color: [0.0, 1.0, 0.0], ..square });
+    same(&frame, "something comes behind them");
+    frame.effects.clear();
+    same(&frame, "they go out");
+}
