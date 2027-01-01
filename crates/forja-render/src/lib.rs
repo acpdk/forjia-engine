@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod adapt;
+mod arrived;
 mod art;
 #[cfg(test)]
 #[path = "../tests/ball/mod.rs"]
@@ -69,12 +70,14 @@ mod prepared;
 mod puppets;
 mod pyramid;
 mod quality;
+mod rain;
 mod reflections;
 #[cfg(not(target_arch = "wasm32"))]
 mod rehearsal;
 mod ripples;
 mod rounds;
 mod screen;
+mod settle;
 mod shade;
 mod shadows;
 mod sight;

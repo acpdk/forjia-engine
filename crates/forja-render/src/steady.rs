@@ -8,6 +8,7 @@ use crate::finish::{create_step, fill};
 use crate::frame::to_bytes;
 use crate::painter::{DEPTH, LIGHT, MOVES};
 use crate::past::Past;
+use crate::picture_device::PictureDevice;
 
 /// Pictures that one alone joins. They are of the same moment, each moved to another place.
 pub(crate) const PICTURES: u32 = 16;
@@ -93,7 +94,7 @@ impl Steady {
     /// Joins a picture that was moved by [`Self::shift`] to those before, in one of `size`.
     pub(crate) fn join(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         fresh: Fresh<'_>,
         size: (u32, u32),
@@ -121,7 +122,7 @@ impl Steady {
             contents: &to_bytes(&numbers),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let light = create_step(device, LIGHT, size);
+        let light = device.take_step(LIGHT, size);
         let moves = fresh.moves.unwrap_or_else(|| self.still.clone());
         let entries = [
             (0, wgpu::BindingResource::TextureView(fresh.light)),
@@ -135,6 +136,9 @@ impl Steady {
         ];
         let pipeline = self.pipeline.get_or_init(|| create_pipeline(device));
         fill(device, encoder, pipeline, &entries, (&light, 0.0));
+        for view in [&light, &fresh.depth, &moves] {
+            device.keep(view);
+        }
         last.count = last.count.wrapping_add(1);
         last.kept = Some(Kept { light: light.clone(), size, depth: fresh.depth, moves });
         light

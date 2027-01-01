@@ -11,7 +11,10 @@ const MOST_HEIGHT = 0.15;
 const SLICES = 2;
 const STEPS = 5;
 // How dark corners get: 1 is what the numbers say.
-const STRENGTH = 1.3;
+const STRENGTH = 1.7;
+// How much counts what one step finds and the step before does not. A thin twig is found by one step, in
+// some pictures and not in others: if it counted whole, the ground beside it would flicker.
+const TRUST = 0.3;
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
@@ -127,6 +130,7 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
         // The highest thing to each side, as the cosine of its angle to the eye.
         let lowest = vec2f(cos(lean + PI / 2), cos(lean - PI / 2));
         var highest = lowest;
+        var before = lowest;
         for (var step = 0; step < STEPS; step++) {
             // More steps near the place.
             let part = (f32(step) + start + 0.1) / f32(STEPS);
@@ -138,8 +142,11 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
                 let raised = smoothstep(0.02, 0.12, dot(other, normal) / max(distance, 0.0001));
                 let near = saturate(2 - 2 * distance / REACH) * raised;
                 let cosine = dot(other, eye) / max(distance, 0.0001);
-                let found = max(highest, mix(lowest, vec2f(cosine), near));
-                highest = select(highest, found, vec2<bool>(end == 0, end == 1));
+                let found = mix(lowest, vec2f(cosine), near);
+                let both = max(highest, mix(min(found, before), found, TRUST));
+                let is_end = vec2<bool>(end == 0, end == 1);
+                highest = select(highest, both, is_end);
+                before = select(before, found, is_end);
             }
         }
         let limits = vec2f(acos(clamp(highest.x, -1, 1)), -acos(clamp(highest.y, -1, 1)));
@@ -153,6 +160,10 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
 // close hides, of 3 x 3: with these weights each of the four beginnings of `near_sun` counts the same.
 @fragment
 fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    return joined(at, 0);
+}
+
+fn joined(at: vec4f, rain: f32) -> vec4f {
     let size = vec2i(textureDimensions(rough));
     let middle = textureLoad(rough, vec2i(at.xy), 0).rg;
     let away = abs(middle.g);
@@ -167,5 +178,104 @@ fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
         let tent = max(vec2f(2) - abs(vec2f(beside)), vec2f(0));
         hidden += vec2f(f32(other.g < 0), 1) * weight * tent.x * tent.y;
     }
-    return vec4f(sum.r / sum.g, away, hidden.r / hidden.g, 0);
+    return vec4f(sum.r / sum.g, away, hidden.r / hidden.g, rain);
+}
+
+// What the rain sees from above, and the way from the scene to it.
+@group(1) @binding(1) var from_above: texture_depth_2d;
+@group(1) @binding(2) var<uniform> to_above: mat4x4f;
+
+// Metres of something over a place that do not shelter it, such as the slope of the ground around it.
+const LEAST_ROOF = 0.2;
+// Pixels of the map to each side that are joined, because rain never falls straight. So a wall gets half of
+// what falls beside it, and what is under a roof is wet near its edge.
+const SLANT = 3.0;
+
+// How much of the rain falls on a place, from 0 to 1.
+fn rain_on(place: vec3f) -> f32 {
+    let seen = (to_above * vec4f(place, 1)).xyz;
+    let edge = max(abs(seen.x), abs(seen.y));
+    if edge >= 1 { return 1.0; }
+    let side = vec2f(textureDimensions(from_above));
+    let spot = (vec2f(seen.x, -seen.y) * 0.5 + 0.5) * side;
+    let depth = seen.z - LEAST_ROOF * length(transpose(to_above)[2].xyz);
+    var open = 0.0;
+    var all = 0.0;
+    let first = floor(spot - SLANT + 0.5);
+    for (var index = 0; index < 36; index++) {
+        let pixel = first + vec2f(f32(index % 6), f32(index / 6));
+        let tent = max(SLANT - abs(pixel + 0.5 - spot), vec2f(0));
+        let share = tent.x * tent.y;
+        let highest = textureLoad(from_above, vec2i(clamp(pixel, vec2f(0), side - 1)), 0);
+        open += share * f32(highest >= depth);
+        all += share;
+    }
+    // It does not end at once.
+    return mix(open / all, 1.0, smoothstep(0.85, 1.0, edge));
+}
+
+// Places around that say whether the water of one goes there or comes from there, and metres to the farthest.
+const AROUND = 24;
+const WIDE = 1.6;
+// Metres higher or lower that count as a wall or a hole, whose water does not reach the place.
+const TOO_HIGH = 0.4;
+// Metres higher that already send all their water. Less than the first ones may be a mistake of the depth.
+const HIGHER = vec2f(0.015, 0.09);
+
+// How low a place is among those around it, from 0 on a top to 1 in a hole. It is a half where all is even, and
+// on a slope, which sends as much water as it gets.
+fn how_low(place: vec3f) -> f32 {
+    let seen = (to_above * vec4f(place, 1)).xyz;
+    let edge = max(abs(seen.x), abs(seen.y));
+    if edge >= 1 { return 0.5; }
+    let side = vec2f(textureDimensions(from_above));
+    let spot = (vec2f(seen.x, -seen.y) * 0.5 + 0.5) * side;
+    let across = transpose(to_above);
+    let metre = length(across[0].xyz) * 0.5 * side.x;
+    let deep = length(across[2].xyz);
+    var sum = 0.0;
+    var all = 0.0;
+    for (var index = 0; index < AROUND; index++) {
+        // Each one has its opposite, so that a slope adds nothing.
+        let part = sqrt((f32(index / 2) + 0.5) / f32(AROUND / 2));
+        let angle = f32(index / 2) * 2.3999632 + f32(index & 1) * PI;
+        let beside = spot + vec2f(cos(angle), sin(angle)) * part * WIDE * metre;
+        let pixel = vec2i(clamp(beside, vec2f(0), side - 1));
+        let rise = (seen.z - textureLoad(from_above, pixel, 0)) / deep;
+        let share = 1 - part * 0.7;
+        all += share;
+        if abs(rise) > TOO_HIGH { continue; }
+        sum += sign(rise) * smoothstep(HIGHER.x, HIGHER.y, abs(rise)) * share;
+    }
+    return 0.5 + 0.5 * sum / all * (1 - smoothstep(0.85, 1.0, edge));
+}
+
+// The same as `smooth_out`. The last number is how much of the rain falls there, and where all of it falls it
+// goes on from 1 to 2 with how low the place is.
+@fragment
+fn smooth_in_rain(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let size = vec2f(textureDimensions(rough));
+    let away = abs(textureLoad(rough, vec2i(at.xy), 0).g);
+    let corner = at.xy / size * 2 - 1;
+    let column = column_at(vec2f(corner.x, -corner.y));
+    let front = select(-view.eye.xyz, normalize(transpose(view.view_projection)[3].xyz), view.eye.w > 0);
+    let place = column.start + column.toward * (away / dot(column.toward, front));
+    let rain = rain_on(place);
+    if rain == 0 { return joined(at, 0); }
+    return joined(at, rain * (1 + how_low(place)));
+}
+
+// Joins four places of `smooth_out`, two pixels away, so that the shade is the mean of 8 x 8 pixels.
+@fragment
+fn smooth_more(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let size = vec2i(textureDimensions(rough));
+    let middle = textureLoad(rough, vec2i(at.xy), 0);
+    var sum = vec2f(0);
+    for (var index = 0; index < 4; index++) {
+        let beside = vec2i(index % 2, index / 2) * 4 - 2;
+        let other = textureLoad(rough, clamp(vec2i(at.xy) + beside, vec2i(0), size - 1), 0).rg;
+        let weight = max(1 - abs(other.g - middle.g) / (middle.g * 0.05), 0.001);
+        sum += vec2f(other.r, 1) * weight;
+    }
+    return vec4f(sum.r / sum.g, middle.gba);
 }

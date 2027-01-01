@@ -11,8 +11,18 @@ const CELLS_PER_PROBE = 4.0;
 const PROBE_SIDE = 8;
 // Further than so many times the distance between two probes, a probe does not say how far things are.
 const PROBE_SIGHT = 2.0;
+// Pixels of all the squares, as `world.rs` makes the texture.
+const PROBES_SIZE = vec2f(vec2i(PROBES.x * PROBES.z, PROBES.y * LEVELS * 2) * PROBE_SIDE);
 // How far a probe may move to each side to be out of things, as a part of the same distance.
 const PROBE_STEP = 0.35;
+
+// A probe that could count for less than this part of those before it is left out. What it takes to stay is
+// subtracted from the others too, so that none comes or goes at once.
+const LITTLE = 0.02;
+// The same for the light that is reflected: on what reflects much, and on what reflects so little that nobody
+// sees the difference. Both are less than the eighth that one of the probes always has.
+const LITTLE_MIRRORED = 0.02;
+const LITTLE_IF_DULL = 0.12;
 
 // Whether the light is computed at all. Without it, the pipelines of `Stage` leave this code out, so
 // that no game waits for what it does not ask for. `HAS_BOXES` does it for all those of a game.
@@ -37,10 +47,15 @@ fn probe_square(probe: vec3i, level: i32, kind: i32) -> vec2i {
     return vec2i(probe.x + PROBES.x * probe.z, row) * PROBE_SIDE;
 }
 
-fn read_probe(probe: vec3i, level: i32, kind: i32, toward: vec3f) -> vec4f {
-    let side = f32(PROBE_SIDE);
-    let at = vec2f(probe_square(probe, level, kind)) + fold(toward, side) * side;
-    return textureSampleLevel(probes, reflection_sampler, at / vec2f(textureDimensions(probes)), 0);
+// One pixel of them, which looks at the side that `folded` says.
+fn read_probe(probe: vec3i, level: i32, kind: i32, folded: vec2f) -> vec4f {
+    return textureSampleLevel(
+        probes, reflection_sampler, (vec2f(probe_square(probe, level, kind)) + folded) / PROBES_SIZE, 0);
+}
+
+// Where a square looks at a side, in pixels from its corner.
+fn fold_probe(toward: vec3f) -> vec2f {
+    return fold(toward, f32(PROBE_SIDE)) * f32(PROBE_SIDE);
 }
 
 // The way back to what looks at a surface, and 1, when it is not the camera.
@@ -62,8 +77,9 @@ struct Arriving {
 }
 
 // The light on a surface in one box, from the eight probes around it, and how much of it they know. What
-// arrives from the `other` side comes from the same probes, which are looked for only once.
-fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other: bool) -> Arriving {
+// arrives from the `other` side comes from those of them that count for more than `least` of all, and from none
+// with 1.
+fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, least: f32) -> Arriving {
     let gap = levels[level].w * CELLS_PER_PROBE;
     // Away from the surface and towards the camera, which nothing hides from it, so that what is near a
     // corner is lit from its own side of a thin wall.
@@ -81,12 +97,21 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other:
     if share <= 0 { return Arriving(vec4f(0), vec4f(0)); }
     let first = floor(at);
     let part = at - first;
+    let folded = fold_probe(normal);
+    // The nearest first, so that more of the others count little.
+    let nearest = vec3i(part + 0.5);
     var sum = vec4f(0);
-    var other_sum = vec3f(0);
+    // How much each probe counts.
+    var low = vec4f(0);
+    var high = vec4f(0);
     for (var index = 0; index < 8; index++) {
-        let corner = vec3i(index & 1, (index >> 1) & 1, index >> 2);
+        let corner = nearest ^ vec3i(index & 1, (index >> 1) & 1, index >> 2);
+        let sides = mix(1 - part, part, vec3f(corner));
+        let near = sides.x * sides.y * sides.z + 0.0001;
+        let little = sum.a * LITTLE;
+        if near * 1.01 <= little { continue; }
         let probe = vec3i(first) + corner;
-        let light = read_probe(probe, level, 0, normal);
+        let light = read_probe(probe, level, 0, folded);
         // In a solid thing it knows nothing.
         if light.a < 0 { continue; }
         // Its place among the 27 of `free_place`.
@@ -95,12 +120,12 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other:
         let ray = levels[level].xyz + (vec3f(probe) + 0.5 + moved) * gap - raised;
         let away = max(length(ray), 0.0001);
         let toward = ray / away;
-        let sides = mix(1 - part, part, vec3f(corner));
         // Those behind the surface count little.
         let facing = dot(toward, normal) * 0.5 + 0.5;
-        var weight = facing * facing + 0.01;
+        var weight = (facing * facing + 0.01) * near - little;
+        if weight <= 0 { continue; }
         // The chance that nothing is between, as Chebyshev says.
-        let far = read_probe(probe, level, 1, -toward).rg * vec2f(gap, gap * gap);
+        let far = read_probe(probe, level, 1, fold_probe(-toward)).rg * vec2f(gap, gap * gap);
         // Around a corner things are nearer than the corner itself, and a probe mixes both.
         if away * 0.97 > far.r {
             let spread = max(far.g - far.r * far.r, gap * gap * 0.0005);
@@ -109,12 +134,24 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, has_other:
             let chance = saturate((spread / (spread + beyond * beyond) - 0.25) / 0.75);
             weight *= max(chance * chance * chance, 0.0001);
         }
-        weight *= sides.x * sides.y * sides.z + 0.0001;
         sum += vec4f(light.rgb, 1) * weight;
-        if has_other { other_sum += read_probe(probe, level, 0, other).rgb * weight; }
+        low += weight * vec4f(vec4i(index) == vec4i(0, 1, 2, 3));
+        high += weight * vec4f(vec4i(index) == vec4i(4, 5, 6, 7));
     }
     if sum.a <= 0 { return Arriving(vec4f(0), vec4f(0)); }
-    return Arriving(vec4f(sum.rgb / sum.a, 1) * share, vec4f(other_sum / sum.a, 1) * share);
+    let found = vec4f(sum.rgb / sum.a, 1) * share;
+    if least >= 1 { return Arriving(found, vec4f(0)); }
+    let other_folded = fold_probe(other);
+    var other_sum = vec4f(0);
+    for (var index = 0; index < 8; index++) {
+        let of_all = select(high, low, index < 4);
+        let weight = of_all[index & 3] - sum.a * least;
+        if weight <= 0 { continue; }
+        let corner = nearest ^ vec3i(index & 1, (index >> 1) & 1, index >> 2);
+        let probe = vec3i(first) + corner;
+        other_sum += vec4f(read_probe(probe, level, 0, other_folded).rgb, 1) * weight;
+    }
+    return Arriving(found, vec4f(other_sum.rgb / other_sum.a, 1) * share);
 }
 
 // The light from all sides on a surface at `place` that looks at `normal`, and how much of it is
@@ -129,21 +166,23 @@ fn arriving_from(first: i32, place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
     if !has_around() { return sum; }
     for (var level = first; level < LEVELS && sum.a < 0.999; level++) {
-        sum += arriving_in(level, place, normal, normal, false).normal * (1 - sum.a);
+        sum += arriving_in(level, place, normal, normal, 1).normal * (1 - sum.a);
     }
     return sum;
 }
 
-// The light on a surface and the one that arrives from another side.
-fn arriving_twice(place: vec3f, normal: vec3f, other: vec3f) -> Arriving {
+// The light on a surface and the one that arrives from another side, of which it reflects the share `shine`.
+fn arriving_twice(place: vec3f, normal: vec3f, other: vec3f, shine: vec3f) -> Arriving {
     var sum = Arriving(vec4f(0), vec4f(0));
     if !has_around() { return sum; }
     if has_prepared() {
         let light = prepared_at(place, normal);
         return Arriving(prepared_on(light, normal), prepared_on(light, other));
     }
+    let most = max(shine.r, max(shine.g, shine.b));
+    let least = mix(LITTLE_IF_DULL, LITTLE_MIRRORED, saturate(most * 4));
     for (var level = 0; level < LEVELS && sum.normal.a < 0.999; level++) {
-        let more = arriving_in(level, place, normal, other, true);
+        let more = arriving_in(level, place, normal, other, least);
         let left = 1 - sum.normal.a;
         sum.normal += more.normal * left;
         sum.other += more.other * left;

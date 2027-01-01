@@ -36,6 +36,8 @@ struct View {
     matters: vec4f,
     // 1 when `mirrors.wgsl` adds later what shiny surfaces reflect.
     mirrors: vec4f,
+    // How wet the open air leaves things, how much rain falls, and seconds since the game began.
+    rain: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.
@@ -221,11 +223,12 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32,
     return saturate((light - least) / (1 - least));
 }
 
-// Metres that a pixel of the picture covers at a place.
+// Metres that a pixel of the picture covers at a place, or 0 in a room, which does not say how many it has.
 fn pixel_at(place: vec3f) -> f32 {
+    if view.air.w == 0 { return 0.0; }
     let rows = transpose(view.view_projection);
     let away = dot(rows[3], vec4f(place, 1));
-    return max(away, 0) * 2 / (length(rows[1].xyz) * max(view.air.w, 1));
+    return max(away, 0) * 2 / (length(rows[1].xyz) * view.air.w);
 }
 
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
@@ -454,6 +457,11 @@ fn shade_left(open: f32) -> f32 {
     return select(open, mix(1.0, open, SHADE_LEFT), has_prepared());
 }
 
+// How much of the rain falls on the pixel that is being drawn, once `contact_at` has looked at it, and
+// how low it is among what is around: a half where all is even.
+var<private> rained_on: f32 = 0.0;
+var<private> lowness: f32 = 0.5;
+
 // How much of the sun gets past what is close to the pixel that is being drawn, once `contact_at` has
 // looked at it.
 var<private> past_near: f32 = 1.0;
@@ -467,14 +475,19 @@ fn contact_at(pixel: vec4f) -> f32 {
     let part = fract(at);
     var sum = vec2f(0);
     var hidden = 0.0;
+    var wet = 0.0;
     for (var index = 0; index < 4; index++) {
         let corner = vec2i(index & 1, index >> 1);
-        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0).rgb;
+        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0);
         let beside = mix(1 - part, part, vec2f(corner));
         let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
         sum += vec2f(shade.r, 1) * weight;
         hidden += shade.b * weight;
+        wet += shade.a * weight;
     }
+    wet /= max(sum.g, 0.0001);
+    rained_on = min(wet, 1);
+    lowness = max(wet - 1, 0);
     past_near = 1 - hidden / max(sum.g, 0.0001);
     let open = select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
     return shade_left(open);

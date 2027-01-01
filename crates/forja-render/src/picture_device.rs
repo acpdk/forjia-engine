@@ -7,32 +7,32 @@ use crate::device::Device;
 /// uses them again, because a driver may take longer to find memory for them than to draw.
 pub(crate) struct PictureDevice {
     device: Device,
-    /// Nothing while no texture can be used again.
-    kept: RefCell<Option<Vec<Kept>>>,
+    lent: RefCell<Vec<Lent>>,
 }
 
-struct Kept {
+struct Lent {
     texture: wgpu::Texture,
-    is_taken: bool,
+    /// Pictures that still need it, with the one that is drawn.
+    pictures: u8,
 }
 
 impl PictureDevice {
     pub(crate) fn new(device: Device) -> Self {
-        Self { device, kept: RefCell::default() }
+        Self { device, lent: RefCell::default() }
     }
 
-    /// Begins a picture, which may take the textures of the last one. They are never used again if
-    /// `outlive`, because then something of this picture is read in the next.
-    pub(crate) fn begin(&self, outlive: bool) {
-        let mut kept = self.kept.borrow_mut();
-        if outlive {
-            *kept = None;
-            return;
-        }
-        let kept = kept.get_or_insert_default();
+    /// Begins a picture, which may take the textures of the last one.
+    pub(crate) fn begin(&self) {
+        let mut lent = self.lent.borrow_mut();
         // Those that the last picture had no use for were of another size or of another scene.
-        kept.retain(|it| it.is_taken);
-        kept.iter_mut().for_each(|it| it.is_taken = false);
+        lent.retain(|it| it.pictures > 0);
+        lent.iter_mut().for_each(|it| it.pictures = it.pictures.saturating_sub(1));
+    }
+
+    /// Nobody writes in what was taken for `view` until the next picture ends, because that one reads it.
+    pub(crate) fn keep(&self, view: &wgpu::TextureView) {
+        let mut lent = self.lent.borrow_mut();
+        lent.iter_mut().filter(|it| it.texture == *view.texture()).for_each(|it| it.pictures = 2);
     }
 
     /// A texture that nothing else of this picture uses. It has anything in it, so it is filled
@@ -45,34 +45,28 @@ impl PictureDevice {
     ) -> wgpu::Texture {
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | extra_usage;
-        let create = || {
-            self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("picture"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
-        let mut kept = self.kept.borrow_mut();
-        let Some(kept) = kept.as_mut() else {
-            return create();
-        };
-        let serves = |it: &&mut Kept| {
+        let mut lent = self.lent.borrow_mut();
+        let serves = |it: &&mut Lent| {
             let texture = &it.texture;
-            !it.is_taken
+            it.pictures == 0
                 && (texture.format(), texture.size(), texture.usage()) == (format, size, usage)
         };
-        if let Some(found) = kept.iter_mut().find(serves) {
-            found.is_taken = true;
+        if let Some(found) = lent.iter_mut().find(serves) {
+            found.pictures = 1;
             return found.texture.clone();
         }
-        let texture = create();
-        kept.push(Kept { texture: texture.clone(), is_taken: true });
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("picture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        lent.push(Lent { texture: texture.clone(), pictures: 1 });
         texture
     }
 
@@ -121,19 +115,23 @@ mod tests {
         let (device, _) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let device = PictureDevice::new(Device::new(device, Known::default()));
         let take = |format, side| device.take(format, wgpu::TextureUsages::empty(), (side, side));
-        device.begin(false);
+        device.begin();
         let first = [take(LIGHT, 8), take(LIGHT, 8), take(DEPTH, 8)];
         assert_ne!(first[0], first[1], "two of the same picture");
-        device.begin(false);
+        device.begin();
         assert_eq!([take(LIGHT, 8), take(LIGHT, 8), take(DEPTH, 8)], first);
-        device.begin(false);
+        device.begin();
         let larger = take(LIGHT, 16);
-        device.begin(false);
+        device.begin();
         assert!(!first.contains(&take(LIGHT, 8)), "what a picture does not use is not kept");
-        device.begin(true);
-        let outlives = take(LIGHT, 16);
-        device.begin(false);
-        let after = take(LIGHT, 16);
-        assert!(after != outlives && after != larger, "what is read later is not used again");
+        device.begin();
+        let before = device.take_step(LIGHT, (16, 16));
+        device.keep(&before);
+        for is_free in [false, true] {
+            device.begin();
+            let after = device.take_step(LIGHT, (16, 16));
+            assert_eq!(after.texture() == before.texture(), is_free, "the next picture reads it");
+        }
+        assert_ne!(*before.texture(), larger);
     }
 }

@@ -1,3 +1,4 @@
+use forja_schema::Controls;
 use serde::{Deserialize, Serialize};
 
 use crate::apart::motion::Motion;
@@ -38,6 +39,9 @@ pub(super) struct FromClient {
     pub(super) first: u64,
     /// What the player does, each with for how many ticks.
     pub(super) holds: Vec<(u16, Held)>,
+    /// Whether it believes that the player is in the zone of this server. Only that one puts in the game who is
+    /// nowhere.
+    pub(super) is_home: bool,
 }
 
 /// What the server says to each client some times each second.
@@ -45,6 +49,20 @@ pub(super) struct FromClient {
 pub(super) struct FromServer {
     pub(super) head: Head,
     pub(super) news: Vec<News>,
+}
+
+impl FromServer {
+    /// Whether the players could do what it says, in a game with these controls.
+    pub(super) fn is_possible(&self, players: usize, controls: &Controls) -> bool {
+        self.news.iter().all(|news| match news {
+            News::Does(player, held) => {
+                let held = held.as_ref();
+                usize::from(*player) < players && held.is_none_or(|held| held.is_possible(controls))
+            }
+            News::Lives(player, _) => usize::from(*player) < players,
+            _ => true,
+        })
+    }
 }
 
 /// What every packet of the server begins with.
@@ -75,10 +93,16 @@ pub(super) enum News {
         of: u16,
         bytes: Vec<u8>,
     },
-    /// It is far now, or no more.
-    Gone(Number),
+    /// It is far now, or no more. True when it goes on and another server tells of it.
+    Gone(Number, bool),
+    /// Only from server to server: from this version on, and from where this says, it is of the one that hears it.
+    Yours(Number, u32, Motion),
     /// What a player near this one does since now.
     Does(u16, Option<Held>),
+    /// Only from server to server: whether a player is in its zone.
+    Lives(u16, bool),
+    /// Only to who is not in this zone: the server in whose zone they are.
+    At(u16),
 }
 
 /// The number of what is [of no place](forja_core::World::surroundings).

@@ -64,7 +64,7 @@ fn ball_after(replay: &mut Replay<'_, Holder>, ticks: u64) -> Vec3 {
 #[test]
 fn a_rule_follows_a_hand_also_after_the_game_is_saved() {
     let (game, scene) = (Holder, scene());
-    let idle = InputLog { format: 1, ticks: 100, spans: Vec::new() };
+    let idle = InputLog { format: 1, ticks: 100, players: None, spans: Vec::new() };
     let mut whole = Replay::new(&game, &scene, &idle);
     assert!(ball_after(&mut whole, 10).distance(Vec3::new(4.0, 0.8, 0.0)) < 1e-5, "at rest");
     let halfway = ball_after(&mut whole, 11);

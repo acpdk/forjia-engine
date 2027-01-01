@@ -5,7 +5,7 @@ use forja_schema::{Camera, FAR_METRES, Projection};
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
-use crate::contact::create_shade;
+use crate::contact::SHADE;
 use crate::device::Device;
 use crate::finish::create_step;
 use crate::flat_shadows::{self, FlatMaps};
@@ -89,6 +89,7 @@ pub(crate) struct Views {
 }
 
 /// From where and how a picture is seen.
+#[derive(Clone, Copy)]
 pub(crate) struct Eye<'a> {
     /// The camera of the frame, maybe moved.
     pub(crate) camera: &'a Camera,
@@ -105,6 +106,8 @@ pub(crate) struct Eye<'a> {
     pub(crate) matters: Option<(Vec3, f32)>,
     /// Whether `mirrors.wgsl` adds later what shiny surfaces reflect.
     pub(crate) has_mirrors: bool,
+    /// Whether it follows the last picture, and is joined to it.
+    pub(crate) follows: bool,
     /// The lamps when they are many.
     pub(crate) many: Option<&'a KeptLamps>,
     pub(crate) flat: &'a FlatMaps,
@@ -628,7 +631,7 @@ impl Views {
             layout,
             sampler,
             no_shadows: create_map(device, (1, 1)),
-            no_contact: create_shade(device, wgpu::Extent3d::default()),
+            no_contact: create_step(device, SHADE, (1, 1)),
             no_reflections: reflections::no_reflections(device),
             no_volume: create_cells(device, true),
             no_world: no_world(device),
@@ -667,7 +670,19 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat, has_mirrors }: Eye<'_>,
+        Eye {
+            camera,
+            size,
+            has_grid,
+            resolution,
+            shift,
+            last,
+            matters,
+            many,
+            flat,
+            has_mirrors,
+            ..
+        }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms, world): Lit<'_>,
@@ -1015,6 +1030,10 @@ fn view_bytes(
     numbers.extend(matters.to_array());
     let exposure = frame.look.as_ref().map_or(1.0, |look| look.exposure);
     numbers.extend([is(has_mirrors), exposure, 0.0, 0.0]);
+    let rain = frame.look.as_ref().and_then(|look| look.rain);
+    // Only the picture reads it, so it may begin again without a jump that matters.
+    let seconds = (frame.tick as f64 * f64::from(frame.tick_seconds) % 3600.0) as f32;
+    numbers.extend(rain.map_or([0.0; 4], |rain| [rain.wet, rain.falling, seconds, 0.0]));
     to_bytes(&numbers)
 }
 

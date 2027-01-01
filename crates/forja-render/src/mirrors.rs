@@ -1,3 +1,4 @@
+use forja_schema::Camera;
 use glam::Mat4;
 use wgpu::util::DeviceExt;
 
@@ -7,6 +8,7 @@ use crate::frame::to_bytes;
 use crate::painter::LIGHT;
 use crate::picture_device::PictureDevice;
 use crate::reflections::SHARE;
+use crate::settle::Settle;
 use crate::small_world;
 use crate::view::{Stage, Views};
 
@@ -15,6 +17,9 @@ pub(crate) struct Mirrors {
     trace: wgpu::RenderPipeline,
     with_flat: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
+    /// Writes what they reflect alone, for `settle`.
+    apart: wgpu::RenderPipeline,
+    settle: Settle,
     nothing: wgpu::TextureView,
     sampler: wgpu::Sampler,
 }
@@ -112,6 +117,7 @@ impl Mirrors {
         let light = || Some(LIGHT.into());
         let trace = pipeline("trace", &[light(), light()]);
         let with_flat = pipeline("with_flat", &[light()]);
+        let apart = pipeline("apart", &[light()]);
         let pipeline = pipeline("fragment", &[light()]);
         let nothing = create_step(device, LIGHT, (1, 1));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -120,11 +126,13 @@ impl Mirrors {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Self { trace, with_flat, pipeline, nothing, sampler }
+        let settle = Settle::new(device);
+        Self { trace, with_flat, pipeline, apart, settle, nothing, sampler }
     }
 
     /// Writes in `target` the picture `light` with its reflections. Its camera is in `view`, and
     /// `matrix` goes from the scene to it. It may have flat drawings, which are not in `small`.
+    /// With `follows` it joins them to those of the last picture, seen by that camera.
     pub(crate) fn draw(
         &self,
         device: &PictureDevice,
@@ -132,7 +140,7 @@ impl Mirrors {
         (view, matrix): (&wgpu::BindGroup, Mat4),
         (light, depth, surfaces): (&wgpu::TextureView, &wgpu::TextureView, &Surfaces),
         (small, size, has_flat): (&wgpu::BindGroup, (u32, u32), bool),
-        target: &wgpu::TextureView,
+        (target, follows): (&wgpu::TextureView, Option<&Camera>),
     ) {
         // In 64 bits, because far things are only told apart by the last digits.
         let to_scene = matrix.as_dmat4().inverse().as_mat4();
@@ -147,7 +155,10 @@ impl Mirrors {
         if let Some(flat) = &flat {
             steps.push((&self.with_flat, [&found, &ways], vec![flat]));
         }
-        steps.push((&self.pipeline, [flat.as_ref().unwrap_or(&found), &ways], vec![target]));
+        let apart = follows.map(|_| device.take_step(LIGHT, size));
+        let (pipeline, last) =
+            apart.as_ref().map_or((&self.pipeline, target), |it| (&self.apart, it));
+        steps.push((pipeline, [flat.as_ref().unwrap_or(&found), &ways], vec![last]));
         for (pipeline, [screen, copy], targets) in steps {
             let entries = [
                 to_scene.as_entire_binding(),
@@ -193,5 +204,17 @@ impl Mirrors {
             pass.set_bind_group(2, small, &[]);
             pass.draw(0..3, 0..1);
         }
+        match follows.zip(apart.as_ref()) {
+            Some((camera, apart)) => {
+                let fresh = (light, depth, surfaces, apart);
+                self.settle.join(device, encoder, (camera, matrix, size), fresh, target);
+            }
+            None => self.settle.forget(),
+        }
+    }
+
+    /// The next picture follows none.
+    pub(crate) fn forget(&self) {
+        self.settle.forget();
     }
 }
