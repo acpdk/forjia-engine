@@ -82,6 +82,35 @@ pub struct Focus {
     pub on: Vec<String>,
 }
 
+/// Rain. What the open sky reaches gets wet: porous things darken, a film of water shines, and puddles stay
+/// where a flat ground is a little lower. What has a roof stays dry.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Rain {
+    /// How wet things are, from 0, dry, to 1, soaked and with puddles. It stays after the rain.
+    #[schemars(range(min = 0, max = 1))]
+    pub wet: f32,
+    /// How much rain falls now, from 0 to 1: its drops leave rings in the water.
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 1))]
+    pub falling: f32,
+}
+
+impl Rain {
+    fn validate(self, at: &str, found: &mut Vec<Diagnostic>) {
+        for (name, value) in [("wet", self.wet), ("falling", self.falling)] {
+            if !(0.0..=1.0).contains(&value) {
+                found.push(Diagnostic::new(
+                    "bad_look",
+                    format!("{at}.{name}"),
+                    format!("{value} is outside 0 to 1"),
+                    "Use 0 for none of it and 1 for the most.",
+                ));
+            }
+        }
+    }
+}
+
 /// How strong light becomes a colour of the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +167,9 @@ pub struct Look {
     /// Gives what matters finer and more natural shadows. Pixel art goes without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<Focus>,
+    /// Wets what is under the open sky. Use it with `mirrors`. Pixel art goes without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rain: Option<Rain>,
     /// Without it, `vivid` in pixel art, and `natural` in the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Colors>,
@@ -189,6 +221,7 @@ impl Default for Look {
             prepared_light: None,
             mirrors: false,
             focus: None,
+            rain: None,
             colors: None,
             used_to_light: None,
             tint: white(),
@@ -294,6 +327,7 @@ impl Look {
             ("bounced_light", self.bounced_light),
             ("mirrors", self.mirrors),
             ("focus", self.focus.is_some()),
+            ("rain", self.rain.is_some()),
         ];
         effects.into_iter().filter(|(_, is_on)| *is_on).map(|(name, _)| name)
     }
@@ -316,6 +350,9 @@ impl Look {
         }
         if let Some(focus) = &self.focus {
             focus.validate(&format!("{at}.focus"), found);
+        }
+        if let Some(rain) = self.rain {
+            rain.validate(&format!("{at}.rain"), found);
         }
         for (name, value, range) in [
             ("exposure", self.exposure, 0.0..=MAX_EXPOSURE),
