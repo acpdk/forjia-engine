@@ -58,6 +58,7 @@ pub(crate) type LatePipeline =
     LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline>>;
 
 /// Makes them now with every core, and not when they are first used.
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a browser says it to all"))]
 pub(crate) fn get_ready<'a>(
     device: &wgpu::Device,
     pipelines: impl IntoIterator<Item = &'a LatePipeline>,
