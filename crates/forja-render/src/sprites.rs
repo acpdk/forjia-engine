@@ -345,6 +345,18 @@ impl Sprites {
         self.draw_runs(pass, some.iter(), pipeline);
     }
 
+    /// Draws all of a flat level that `stage` wants, for the light that bounces in it. The first group of
+    /// bindings is already there.
+    pub(crate) fn draw_all(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        prepared: &Prepared<'_>,
+    ) {
+        self.draw(pass, stage, prepared);
+        self.draw_painted(pass, stage, (prepared, 0..prepared.painted.len()));
+    }
+
     /// Draws things in their order, those that follow each other and bind the same at once.
     fn draw_runs<'a>(
         &self,

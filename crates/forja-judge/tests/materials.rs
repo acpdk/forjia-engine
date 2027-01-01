@@ -15,9 +15,12 @@ use ball::ball;
 use forja_assets::Texture;
 use forja_judge::Judge;
 use forja_render::{
-    Art, Frame, ImageArt, Item, MaterialArt, PlacedCoat, PlacedGroup, PlacedModel, Renderer,
+    Art, Frame, ImageArt, Item, MaterialArt, PlacedCoat, PlacedGroup, PlacedLamp, PlacedModel,
+    Renderer,
 };
-use forja_schema::{Camera, Coat, MaterialCorners, MaterialNumber, Projection, Shape, Sun, Wind};
+use forja_schema::{
+    Camera, Coat, Lamp, MaterialCorners, MaterialNumber, Projection, Shape, Sun, Wind,
+};
 use glam::{Quat, Vec3};
 
 fn material(source: &str) -> MaterialArt {
@@ -208,6 +211,7 @@ fn a_material_takes_the_light_of_the_sun_as_in_the_engine() {
     let cases = [
         ("rough", of("out.roughness = 0.7; out.shine = 0.04;")),
         ("metal", of("out.metallic = 1; out.roughness = 0.6;")),
+        ("glossy", of("out.roughness = 0.35;")),
         ("fuzz", of("out.sheen = vec3f(0.8, 0.5, 0.5); out.roughness = 0.8; out.shine = 0;")),
         ("a leaf", of("out.transmission = 0.6; out.shine = 0;")),
         ("glow", of("out.glow = vec3f(0.1, 0.3, 0.2) * (1 + at.normal.y);")),
@@ -225,7 +229,14 @@ fn a_material_takes_the_light_of_the_sun_as_in_the_engine() {
         let mut behind = frame.clone();
         // Now from behind.
         behind.sun.direction = [-0.7, 0.8, -0.3];
-        agree(name, material(&source), &[frame, behind]);
+        // A wide lamp instead, whose highlight is as wide.
+        let mut lamp = frame.clone();
+        lamp.sun.color = [0.0; 3];
+        lamp.lamps = vec![PlacedLamp {
+            lamp: Lamp { color: [9.0, 7.0, 5.0], reach: 12.0, shadows: false, ..Lamp::default() },
+            item: Item { position: [1.0, 2.5, 2.5], size: [1.5; 3], ..frame.coats[0].item },
+        }];
+        agree(name, material(&source), &[frame, behind, lamp]);
     }
 }
 

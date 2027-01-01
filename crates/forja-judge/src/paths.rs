@@ -484,7 +484,7 @@ impl<'a> Judge<'a> {
     pub(crate) fn sun_light(&self, hit: &Hit, eye: Vec3, toward: Vec3) -> Vec3 {
         if hit.spot.is_some() {
             let far = self.frame.sun.shadows.then_some(f32::INFINITY);
-            return self.own_light(hit, eye, toward, far);
+            return self.own_light(hit, eye, (toward, 0.0), far);
         }
         let sent = hit.surface.sends(toward, eye);
         if sent.max_element() <= 0.0 || !self.frame.sun.shadows {
@@ -497,25 +497,34 @@ impl<'a> Judge<'a> {
     pub(crate) fn lamp_light(&self, hit: &Hit, eye: Vec3, placed: &PlacedLamp) -> Vec3 {
         let Some((toward, distance, light)) = reaches(placed, hit.place) else { return Vec3::ZERO };
         let far = distance * (1.0 - part_inside(placed, toward, distance));
+        let width = placed.width() / 2.0 / distance.max(0.1);
         if hit.spot.is_some() {
-            return self.own_light(hit, eye, toward, placed.lamp.shadows.then_some(far)) * light;
+            let shaded = placed.lamp.shadows.then_some(far);
+            return self.own_light(hit, eye, (toward, width), shaded) * light;
         }
-        let sent = hit.surface.sends(toward, eye) * light;
+        let sent = hit.surface.sends_wide(toward, eye, width) * light;
         if sent.max_element() <= 0.0 || !placed.lamp.shadows {
             return sent;
         }
         sent * self.clear(hit, toward, far)
     }
 
-    /// The same for a surface whose material says how it takes light. What is up to `far` gives shadow.
-    fn own_light(&self, hit: &Hit, eye: Vec3, toward: Vec3, far: Option<f32>) -> Vec3 {
+    /// The same for a surface whose material says how it takes light. The light has a `width`, as in
+    /// [`Surface::sends_wide`], and what is up to `far` gives shadow.
+    fn own_light(
+        &self,
+        hit: &Hit,
+        eye: Vec3,
+        (toward, width): (Vec3, f32),
+        far: Option<f32>,
+    ) -> Vec3 {
         let worn = self.geometry.thing(&hit.touch).worn.as_ref();
         let (Some(spot), Some(worn)) = (&hit.spot, worn) else { return Vec3::ZERO };
         let clear = far.map_or(1.0, |far| self.clear(hit, toward, far));
         let Surface { normal, .. } = hit.surface;
         let facing = normal.dot(toward);
         let taken = |facing| self.skins.skin(worn).light((worn, spot, normal), facing, clear);
-        let (front, through) = hit.surface.parts(toward, eye);
+        let (front, through) = hit.surface.parts(toward, eye, width);
         let behind = if through == Vec3::ZERO { through } else { through * taken(-facing) };
         front * taken(facing) + behind
     }
@@ -687,7 +696,7 @@ fn reaches(placed: &PlacedLamp, place: Vec3) -> Option<(Vec3, f32, f32)> {
     let away = Vec3::from(placed.item.position) - place;
     let distance = away.length();
     let end = 1.0 - (distance / placed.lamp.reach).powi(4);
-    let light = end * end / (distance * distance).max(0.01);
+    let light = end * end / distance.max(0.1).max(placed.width() / 2.0).powi(2);
     (distance < placed.lamp.reach).then(|| (away / distance.max(1e-4), distance, light))
 }
 

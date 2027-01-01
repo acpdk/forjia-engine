@@ -40,8 +40,8 @@ there, and puts cubes of places in the air, finer where one cube is more than 3.
 
 Light travels as in the real world, with as many bounces as it has. The sun, the lamps, the sky and
 how a surface shines are the ones of the engine (`light.wgsl` and `model.wgsl`), so that only the light is
-judged. That includes a sun without size, lamps that end at their `reach`, and a surface that adds its
-shine to its colour.
+judged. That includes a sun without size, lamps whose size only widens their highlight and that end at their
+`reach`, and a surface that adds its shine to its colour.
 
 Fog is air that light crosses. With `lit`, it takes light on the way between things and from a lamp to what
 it lights, and sends it on to other sides, as many times as it does, so it has rays and shadows. Without

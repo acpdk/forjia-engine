@@ -285,17 +285,23 @@ impl Surface {
     /// The share of a light from `toward` that goes to `eye`, times how much the surface faces it.
     /// A white surface without shine that looks at the light sends all of it.
     pub(crate) fn sends(&self, toward: Vec3, eye: Vec3) -> Vec3 {
+        self.sends_wide(toward, eye, 0.0)
+    }
+
+    /// The same for a light of a `width`, half of its size as a part of how far it is. It spreads the
+    /// highlight as `wide_highlight` of `light.wgsl` says.
+    pub(crate) fn sends_wide(&self, toward: Vec3, eye: Vec3, width: f32) -> Vec3 {
         let facing = self.normal.dot(toward);
         if facing <= 0.0 {
             return self.through * -facing;
         }
-        (self.matt + self.highlight(toward, eye) + self.fuzz(toward, eye)) * facing
+        (self.matt + self.highlight(toward, eye, width) + self.fuzz(toward, eye)) * facing
     }
 
-    /// The same before [`Self::sends`] counts how much it faces the light, and what comes through it from its
+    /// The same before [`Self::sends_wide`] counts how much it faces the light, and what comes through it from its
     /// other side.
-    pub(crate) fn parts(&self, toward: Vec3, eye: Vec3) -> (Vec3, Vec3) {
-        (self.matt + self.highlight(toward, eye) + self.fuzz(toward, eye), self.through)
+    pub(crate) fn parts(&self, toward: Vec3, eye: Vec3, width: f32) -> (Vec3, Vec3) {
+        (self.matt + self.highlight(toward, eye, width) + self.fuzz(toward, eye), self.through)
     }
 
     /// The sheen of Estevez and Kulla, times pi, as in `sheen.wgsl`.
@@ -315,7 +321,7 @@ impl Surface {
     fn sends_of_all(&self, toward: Vec3, eye: Vec3) -> Vec3 {
         if self.reflectivity > 0.0 && self.normal.dot(toward) > 0.0 {
             let mirror = Self { reflection: Vec3::ONE, ..*self };
-            let shine = mirror.highlight(toward, eye) * self.reflectivity;
+            let shine = mirror.highlight(toward, eye, 0.0) * self.reflectivity;
             let sent = self.matt + shine + self.fuzz(toward, eye);
             return sent * self.normal.dot(toward) * self.open;
         }
@@ -329,7 +335,7 @@ impl Surface {
     }
 
     /// GGX with the height-correlated Smith term, times pi.
-    fn highlight(&self, toward: Vec3, eye: Vec3) -> Vec3 {
+    fn highlight(&self, toward: Vec3, eye: Vec3, width: f32) -> Vec3 {
         if self.reflection == Vec3::ZERO {
             return Vec3::ZERO;
         }
@@ -337,7 +343,7 @@ impl Surface {
         let to_light = self.normal.dot(toward).max(0.0);
         let to_eye = self.normal.dot(eye).max(1e-4);
         let to_half = self.normal.dot(half).max(0.0);
-        let a2 = self.roughness.powi(4);
+        let a2 = (self.roughness.powi(2) + width / 2.0).min(1.0).powi(2);
         // The same as `to_half² (a2 - 1) + 1`, without its loss of precision near 1.
         let spread = a2 * to_half * to_half + self.normal.cross(half).length_squared();
         let hidden = to_light * (to_eye * to_eye * (1.0 - a2) + a2).sqrt()
