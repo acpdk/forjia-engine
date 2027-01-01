@@ -170,7 +170,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
         var around = Arriving(vec4f(0), vec4f(0));
         var mirrored = vec3f(0);
         if later < 1 {
-            around = arriving_twice(in.world, normal, mirror);
+            around = arriving_twice(in.world, normal, mirror, shine);
             let far = mirrored_with(around.other, mirror, roughness);
             mirrored = mix(near.rgb + far * (1 - near.a), found.rgb, found.a) * (1 - later);
         } else if any(matt > vec3f(0.004)) {
