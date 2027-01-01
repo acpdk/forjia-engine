@@ -57,7 +57,7 @@ impl<'a> Room<'a> {
             while self.host.next_at().is_some_and(|due| due <= self.now) {
                 self.host.play(self.now).unwrap();
             }
-            for (visitor, packet) in self.host.packets() {
+            for (visitor, packet) in self.host.packets(self.now) {
                 if self.arrives()
                     && let Some(guest) = self.guests.get_mut(&visitor)
                 {
@@ -141,10 +141,43 @@ fn who_cannot_play_is_told_why() {
         room.wait(SECOND / 4);
     }
     assert_eq!(room.refusal(&scene, 9), Some(Refusal::Full));
-    let gone = room.leave(1);
+    // A game that is over takes nobody.
+    room.leave(1);
     room.wait(31 * SECOND);
+    room.host.end();
     assert_eq!(room.refusal(&scene, 1), Some(Refusal::TooLate));
-    drop(gone);
+}
+
+#[test]
+fn who_comes_late_or_was_away_for_long_enters_the_game_as_it_is() {
+    let scene = scene(12);
+    let mut room = Room::new(&scene, 2, 5);
+    room.log = busy_players(60);
+    let guest = |key: u8| Guest::new(&Shove, &scene, [key; 16]).unwrap();
+    (0..2).for_each(|visitor| room.come(visitor, guest(visitor as u8)));
+    room.wait(3 * SECOND);
+    let mut away = room.leave(1);
+    room.wait(32 * SECOND);
+    room.come(2, guest(2));
+    room.wait(SECOND / 4);
+    away.reconnected();
+    room.come(3, away);
+    room.wait(2 * SECOND);
+    // Another copy, when everybody has one before.
+    room.wait(6 * SECOND);
+    room.come(4, guest(4));
+    room.wait(3 * SECOND);
+    room.host.end();
+    room.wait(SECOND / 2);
+    let server = room.host.server().unwrap();
+    let hash = server.game().world().hash().unwrap();
+    let players = room.guests.values_mut().map(|guest| {
+        let client = guest.client().unwrap();
+        assert_eq!((client.sure_ticks(), client.differs_since()), (server.ticks(), None));
+        assert_eq!(client.sure().hash().unwrap(), hash);
+        client.player()
+    });
+    assert_eq!(players.collect::<Vec<_>>(), [0, 2, 1, 3]);
 }
 
 #[test]
@@ -165,7 +198,7 @@ fn who_says_nothing_or_nonsense_is_not_let_in() {
     let mut other = hello.clone();
     other[1] ^= 2;
     host.receive(1, &other, Duration::ZERO).unwrap();
-    let (_, no) = host.packets().remove(0);
+    let (_, no) = host.packets(Duration::ZERO).remove(0);
     guest.receive(&no, Duration::ZERO).unwrap();
     assert_eq!(guest.refusal(), Some(Refusal::AnotherEngine));
 }

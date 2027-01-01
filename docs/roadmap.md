@@ -48,7 +48,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: to join it with a window, with a camera for each player.
 - Done: to join it from a browser.
 - Done: corrections that are not seen as jumps.
-- Entering a game that has begun.
+- Done: entering a game that has begun, and coming back after long away.
 
 ## 0.3: an engine of ForjIA
 

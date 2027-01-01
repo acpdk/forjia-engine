@@ -117,6 +117,12 @@ impl<S: Serialize + DeserializeOwned> World<S> {
     }
 }
 
+impl SaveError {
+    pub(crate) fn of(found: &[Diagnostic]) -> Self {
+        Self(first_of(found))
+    }
+}
+
 fn first_of(found: &[Diagnostic]) -> String {
     let first = found.first().map(|it| format!("{}: {}", it.path, it.message));
     first.unwrap_or_default()
