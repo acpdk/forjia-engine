@@ -114,3 +114,20 @@ fn drops_move_the_water_only_while_they_fall() {
     assert!(before == at(1.0, 1.0), "the same time gives the same drops");
     assert!(before != after);
 }
+
+#[test]
+fn water_stays_at_the_foot_of_a_kerb() {
+    // A sun whose reflection the camera sees on all the ground: still water shines much more than a wet stone.
+    let shine = |height: f32, x: f32| {
+        let mut frame = scene(Some(SOAKED), 0.0);
+        frame.sun = Sun { direction: [0.0, 1.0, -1.0], color: [1.0; 3], ..frame.sun };
+        frame.items = vec![item([5.0, height / 2.0, 0.0], [6.0, height, 30.0])];
+        let light = light(&frame);
+        (-4_i8..5).map(|z| around(&light, x, f32::from(z))).sum::<f32>()
+    };
+    // Beside a pavement of 12 centimetres, and beside one that is as high as the road.
+    let water = |x| shine(0.12, x) / shine(0.004, x);
+    let (near, far) = (water(1.5), water(-1.0));
+    assert!(near > 1.5, "{near}");
+    assert!((far - 1.0).abs() < 0.01, "{far}");
+}
