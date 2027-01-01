@@ -48,7 +48,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Same as `sh scripts/ci.sh native`
         run: sh scripts/ci.sh native
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.system }}
           path: target/pictures/this
@@ -90,7 +90,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Same as `sh scripts/ci.sh web`
         run: sh scripts/ci.sh web
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
           path: target/pictures/linux
@@ -129,7 +129,7 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Same as `sh scripts/ci.sh android`
         run: sh scripts/ci.sh android
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
           path: target/pictures/android
@@ -153,7 +153,7 @@ jobs:
           shared-key: ios
       - name: Same as `sh scripts/ci.sh ios`
         run: sh scripts/ci.sh ios
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: iphone
           path: target/pictures/iphone
