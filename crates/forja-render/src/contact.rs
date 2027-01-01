@@ -15,6 +15,7 @@ const ROUGH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 pub(crate) struct Contact {
     measure: wgpu::RenderPipeline,
     smooth: wgpu::RenderPipeline,
+    smooth_more: wgpu::RenderPipeline,
     smooth_in_rain: wgpu::RenderPipeline,
 }
 
@@ -78,6 +79,7 @@ impl Contact {
         Self {
             measure: pipeline("measure", &[depth(0)], ROUGH),
             smooth: pipeline("smooth_out", &[rough], SHADE),
+            smooth_more: pipeline("smooth_more", &[rough], SHADE),
             smooth_in_rain: pipeline("smooth_in_rain", &[rough, depth(1), matrix], SHADE),
         }
     }
@@ -114,9 +116,12 @@ impl Contact {
             })
             .collect();
         let smooth = if rain.is_some() { &self.smooth_in_rain } else { &self.smooth };
-        for (pipeline, source, others, target) in
-            [(&self.measure, &depths, &[][..], &rough), (smooth, &rough, &of_rain, target)]
-        {
+        let smoothed = create_shade(device, depth.size());
+        for (pipeline, source, others, target) in [
+            (&self.measure, &depths, &[][..], &rough),
+            (smooth, &rough, &of_rain, &smoothed),
+            (&self.smooth_more, &smoothed, &[], target),
+        ] {
             let mut entries = vec![entry(0, wgpu::BindingResource::TextureView(source))];
             entries.extend_from_slice(others);
             let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
