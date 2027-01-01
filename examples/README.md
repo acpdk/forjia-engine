@@ -10,6 +10,7 @@ work.
 | Folder | What it shows |
 |---|---|
 | [cloth](cloth) | Fabrics for an entity with `cloth` (`cloth.wgsl`): `satin`, `velvet` and `thin` go from 0 to 1, and their threads are seen from near |
+| [crowd](crowd) | A field for 500 players, who push boxes. Its `SIGHT` of 40 metres makes each computer have only what is near its player: [Hundreds of players](../docs/network.md#hundreds-of-players) |
 | [cut_out](cut_out) | Drawings with thickness, as cut out of a board, with shadows and fog between them, and the blur of a lens on what is far from what matters (`lens.wgsl`): `sharp` is the distance of what is seen best, so the rules follow the hero with it. The blur costs more than the thickness, so leave it out where nothing is far |
 | [drawn](drawn) | A drawing: light in two steps and shadows that end in a line (`drawn.wgsl`), and a dark line around what is in front (`ink.wgsl`). With `edge`, a character has a bright edge |
 | [hair](hair) | Hairstyles made with a formula (`src/styles.rs`): `parted` in the middle and a `ponytail` with its band. The rules give them to the hair at the beginning. `cargo run -p hair -- capture examples/hair/scene.json …` draws them |

@@ -24,9 +24,14 @@ pub trait Game {
     const ACTIONS: &'static [(&'static str, Self::Action)];
     /// Every axis with its name in input logs and bindings.
     const AXES: &'static [(&'static str, Self::Axis)] = &[];
-    /// Most players in one game, up to [`MAX_PLAYERS`]. The rules read what each one does with
+    /// Most players in one game, up to [`MAX_PLAYERS`], or [`MAX_PLAYERS_APART`] with a [`Self::SIGHT`]. The rules read what each one does with
     /// [`Input::player`], and nothing else changes for them when the players are far from each other.
     const PLAYERS: usize = 1;
+    /// How far around their place, in metres, each player of a game over a network has the things. Without it
+    /// everybody has the whole game, which is exact and best for some tens of players. With it only what is near
+    /// travels, for games with hundreds of them. The rules then also run where most things are missing, and say
+    /// in [`Self::place_of`] where each player is.
+    const SIGHT: Option<f32> = None;
     /// Ticks in one second of game time, from 1 to [`MAX_TICKS_PER_SECOND`]. An input waits for
     /// the next tick, so a faster game answers sooner and costs more.
     const TICKS_PER_SECOND: u32 = 120;
@@ -86,6 +91,11 @@ pub trait Game {
         View { camera: world.camera.clone(), look: world.look.clone(), texts: world.texts.clone() }
     }
 
+    /// Where `player` is, in a game with a [`Self::SIGHT`]; nothing while they are nowhere.
+    fn place_of(&self, _world: &World<Self::State>, _player: usize) -> Option<Vec3> {
+        None
+    }
+
     /// Whether the game goes on.
     fn status(&self, world: &World<Self::State>) -> Status;
 }
@@ -110,8 +120,10 @@ pub fn controls_of<G: Game>() -> Controls {
     }
 }
 
-/// Most players that a game can have.
+/// Most players that a game can have when everybody has the whole of it.
 pub const MAX_PLAYERS: usize = 64;
+/// Most players that a game with a [`Game::SIGHT`] can have.
+pub const MAX_PLAYERS_APART: usize = 4_096;
 
 /// What the player does during one tick. In a game with several, what the first one does, and
 /// [`Input::player`] has all of them.
@@ -204,7 +216,7 @@ pub const LEVEL_ENTERED: &str = "level_entered";
 pub struct Simulation<'a, G: Game> {
     game: &'a G,
     levels: Levels<'a>,
-    world: World<G::State>,
+    pub(crate) world: World<G::State>,
 }
 
 impl<'a, G: Game> Simulation<'a, G> {
@@ -214,7 +226,8 @@ impl<'a, G: Game> Simulation<'a, G> {
         let levels = levels.into();
         const {
             assert!(G::TICKS_PER_SECOND >= 1 && G::TICKS_PER_SECOND <= MAX_TICKS_PER_SECOND);
-            assert!(G::PLAYERS >= 1 && G::PLAYERS <= MAX_PLAYERS);
+            let most = if G::SIGHT.is_some() { MAX_PLAYERS_APART } else { MAX_PLAYERS };
+            assert!(G::PLAYERS >= 1 && G::PLAYERS <= most);
             assert!(G::PICTURES_PER_SECOND >= 1 && G::PICTURES_PER_SECOND <= G::TICKS_PER_SECOND);
         }
         Self { game, levels, world: World::new(levels.first, game.start(levels.first)) }
@@ -252,6 +265,11 @@ impl<'a, G: Game> Simulation<'a, G> {
     /// program can go on from it.
     pub fn fork(&self) -> Self {
         Self { game: self.game, levels: self.levels, world: self.world.fork() }
+    }
+
+    /// The rules.
+    pub fn rules(&self) -> &'a G {
+        self.game
     }
 
     /// The current world.
