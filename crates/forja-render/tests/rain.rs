@@ -114,3 +114,20 @@ fn drops_move_the_water_only_while_they_fall() {
     assert!(before == at(1.0, 1.0), "the same time gives the same drops");
     assert!(before != after);
 }
+
+#[test]
+fn water_stays_at_the_foot_of_a_kerb() {
+    // A pavement of 12 centimetres, and one that is as high as the road.
+    let [kerb, even] = [0.12, 0.004].map(|height| {
+        let mut frame = scene(Some(SOAKED), 0.0);
+        frame.items = vec![item([5.0, height / 2.0, 0.0], [6.0, height, 30.0])];
+        light(&frame)
+    });
+    let all = |light: &[f32], x: f32| {
+        (-4_i8..5).map(|z| around(light, x, f32::from(z))).sum::<f32>() / 9.0
+    };
+    // Water reflects this even light less than wet stone.
+    let (near, far) = (all(&kerb, 1.5) / all(&even, 1.5), all(&kerb, -1.0) / all(&even, -1.0));
+    assert!(near < 0.985, "{near}");
+    assert!((far - 1.0).abs() < 0.001, "{far}");
+}

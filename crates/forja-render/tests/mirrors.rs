@@ -42,7 +42,7 @@ fn painted() -> Model {
 }
 
 fn renderer(pixels: Option<Pixels>) -> Renderer {
-    let models = [("polished", 0.0), ("satin", 0.3), ("matt", 1.0)];
+    let models = [("polished", 0.0), ("satin", 0.3), ("wet", 0.2), ("matt", 1.0)];
     let mut models: BTreeMap<_, _> =
         models.map(|(name, rough)| (name.to_string(), floor(rough))).into();
     let mut glass = floor(0.0);
@@ -225,4 +225,41 @@ fn a_mirror_shows_what_is_behind_the_camera() {
     let (near, far) = (group(0.0), group(20.0));
     let seen = [&near, &near, &far, &near].map(|it| is_red(&renderer, it));
     assert_eq!(seen, [true, true, false, true]);
+}
+
+#[test]
+fn what_a_rough_floor_shows_has_no_grain_while_the_camera_walks() {
+    let renderer = renderer(None);
+    let at = |step: u16| {
+        let mut frame = frame("wet", true);
+        let along = f32::from(step) * 0.03;
+        frame.camera.position[2] -= along;
+        frame.camera.target[2] -= along;
+        frame.items = (0..9)
+            .map(|place: u8| {
+                let side = f32::from(place) * 0.5 - 2.0;
+                let color = if place.is_multiple_of(2) { [0.9, 0.1, 0.0] } else { [0.0, 0.1, 0.9] };
+                item(Vec3::new(side, 1.0, -1.5), 0.3, color)
+            })
+            .collect();
+        frame.quality.steady = true;
+        frame
+    };
+    let next = |step| renderer.render_next(&at(step), SIDE, SIDE).unwrap();
+    let before = (0..20).map(next).last().unwrap();
+    let (walking, still) = (next(20), renderer.render(&at(20), SIDE, SIDE).unwrap());
+    // How much each pixel of the floor before the boxes differs in another way than those beside it.
+    let grain = |other: &Image| {
+        let change = |x: usize, y: usize| {
+            let place = (y * SIDE as usize + x) * 4;
+            f64::from(walking.rgba[place]) - f64::from(other.rgba[place])
+        };
+        let pixels = (110..190).flat_map(|y| (20..180).map(move |x| (x, y)));
+        let beside = |x, y| (change(x - 1, y) + change(x + 1, y)) / 2.0;
+        let all: Vec<_> = pixels.map(|(x, y)| (change(x, y) - beside(x, y)).abs()).collect();
+        all.iter().sum::<f64>() / all.len() as f64
+    };
+    let (flicker, wrong) = (grain(&before), grain(&still));
+    assert!(flicker < 0.6, "{flicker}");
+    assert!(wrong < 1.25, "{wrong}");
 }

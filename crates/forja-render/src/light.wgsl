@@ -447,8 +447,10 @@ fn shade_left(open: f32) -> f32 {
     return select(open, mix(1.0, open, SHADE_LEFT), has_prepared());
 }
 
-// How much of the rain falls on the pixel that is being drawn, once `contact_at` has looked at it.
+// How much of the rain falls on the pixel that is being drawn, once `contact_at` has looked at it, and
+// how low it is among what is around: a half where all is even.
 var<private> rained_on: f32 = 0.0;
+var<private> lowness: f32 = 0.5;
 
 // How much of the sun gets past what is close to the pixel that is being drawn, once `contact_at` has
 // looked at it.
@@ -473,7 +475,9 @@ fn contact_at(pixel: vec4f) -> f32 {
         hidden += shade.b * weight;
         wet += shade.a * weight;
     }
-    rained_on = wet / max(sum.g, 0.0001);
+    wet /= max(sum.g, 0.0001);
+    rained_on = min(wet, 1);
+    lowness = max(wet - 1, 0);
     past_near = 1 - hidden / max(sum.g, 0.0001);
     let open = select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
     return shade_left(open);

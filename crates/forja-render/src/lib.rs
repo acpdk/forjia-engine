@@ -74,6 +74,7 @@ mod rehearsal;
 mod ripples;
 mod rounds;
 mod screen;
+mod settle;
 mod shade;
 mod shadows;
 mod sight;

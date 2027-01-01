@@ -207,7 +207,44 @@ fn rain_on(place: vec3f) -> f32 {
     return mix(open / all, 1.0, smoothstep(0.85, 1.0, edge));
 }
 
-// The same as `smooth_out`, and the last number is how much of the rain falls there.
+// Places around that say whether the water of one goes there or comes from there, and metres to the farthest.
+const AROUND = 24;
+const WIDE = 1.6;
+// Metres higher or lower that count as a wall or a hole, whose water does not reach the place.
+const TOO_HIGH = 0.4;
+// Metres higher that already send all their water. Less than the first ones may be a mistake of the depth.
+const HIGHER = vec2f(0.015, 0.09);
+
+// How low a place is among those around it, from 0 on a top to 1 in a hole. It is a half where all is even, and
+// on a slope, which sends as much water as it gets.
+fn how_low(place: vec3f) -> f32 {
+    let seen = (to_above * vec4f(place, 1)).xyz;
+    let edge = max(abs(seen.x), abs(seen.y));
+    if edge >= 1 { return 0.5; }
+    let side = vec2f(textureDimensions(from_above));
+    let spot = (vec2f(seen.x, -seen.y) * 0.5 + 0.5) * side;
+    let across = transpose(to_above);
+    let metre = length(across[0].xyz) * 0.5 * side.x;
+    let deep = length(across[2].xyz);
+    var sum = 0.0;
+    var all = 0.0;
+    for (var index = 0; index < AROUND; index++) {
+        // Each one has its opposite, so that a slope adds nothing.
+        let part = sqrt((f32(index / 2) + 0.5) / f32(AROUND / 2));
+        let angle = f32(index / 2) * 2.3999632 + f32(index & 1) * PI;
+        let beside = spot + vec2f(cos(angle), sin(angle)) * part * WIDE * metre;
+        let pixel = vec2i(clamp(beside, vec2f(0), side - 1));
+        let rise = (seen.z - textureLoad(from_above, pixel, 0)) / deep;
+        let share = 1 - part * 0.7;
+        all += share;
+        if abs(rise) > TOO_HIGH { continue; }
+        sum += sign(rise) * smoothstep(HIGHER.x, HIGHER.y, abs(rise)) * share;
+    }
+    return 0.5 + 0.5 * sum / all * (1 - smoothstep(0.85, 1.0, edge));
+}
+
+// The same as `smooth_out`. The last number is how much of the rain falls there, and where all of it falls it
+// goes on from 1 to 2 with how low the place is.
 @fragment
 fn smooth_in_rain(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(rough));
@@ -215,5 +252,8 @@ fn smooth_in_rain(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let corner = at.xy / size * 2 - 1;
     let column = column_at(vec2f(corner.x, -corner.y));
     let front = select(-view.eye.xyz, normalize(transpose(view.view_projection)[3].xyz), view.eye.w > 0);
-    return joined(at, rain_on(column.start + column.toward * (away / dot(column.toward, front))));
+    let place = column.start + column.toward * (away / dot(column.toward, front));
+    let rain = rain_on(place);
+    if rain == 0 { return joined(at, 0); }
+    return joined(at, rain * (1 + how_low(place)));
 }

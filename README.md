@@ -399,8 +399,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   simpler in them, so nothing needs to be prepared and no `room` is needed for it. Sprites, puppets and maps
   are reflected only where the picture shows them, and fire, smoke, particles and water are not. It costs the most when a large part of the picture shines.
 - `look` with `"rain": {"wet": 1, "falling": 0.6}` wets every model under the open sky, with nothing to
-  prepare: stone, wood and cloth darken, a film of water shines, puddles stay on flat ground and the drops
-  leave rings in it. Under a roof it is dry, up to about 50 metres from the camera; a wall gets half. `wet`
+  prepare: stone, wood and cloth darken, a film of water shines, puddles stay where flat ground is lower, as at the foot
+  of a kerb, and the drops leave rings in it. Under a roof it is dry, up to about 50 metres from the camera; a wall gets half. `wet`
   stays when the rain stops: take it down little by little with `world.look`. Use it with `mirrors`, and give
   lamps their real size. It turns on `contact_shade`. The drops in the air are an `emitter` of the
   game, and the sky and the sun are those that the game writes. Plain shapes without a material stay dry.
