@@ -190,6 +190,9 @@ impl<'a, G: Game> Guest<'a, G> {
 
     /// What to send now and to which server: once after each tick, and often before the first.
     pub fn packets(&mut self, now: Duration) -> Vec<(usize, Vec<u8>)> {
+        if let Some(AnyClient::Apart(client)) = &mut self.client {
+            client.look_for_server(now);
+        }
         let servers: Vec<usize> = self.servers().into_iter().map(|(server, _)| server).collect();
         self.lines.retain(|server, _| servers.contains(server));
         let packets = servers.into_iter().map(|server| Some((server, self.packet(server, now)?)));
