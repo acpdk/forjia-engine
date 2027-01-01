@@ -3,6 +3,7 @@ use wgpu::util::DeviceExt;
 
 use crate::bends::Orders;
 use crate::coats::ago_of;
+use crate::device::Device;
 use crate::frame::item_bytes;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
@@ -39,7 +40,7 @@ pub(crate) struct Prepared {
 }
 
 impl Items {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let shader = Stage::compile(
             device,
             "items",
@@ -98,7 +99,7 @@ impl Items {
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
             Stage::Moved => &self.moved,
-            Stage::Shiny => return,
+            Stage::Shiny | Stage::Blockers | Stage::Backs => return,
         });
         prepared.draw(pass, stage, sight);
     }

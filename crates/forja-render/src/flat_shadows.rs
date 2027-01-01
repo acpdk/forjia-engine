@@ -9,7 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use forja_schema::{TileChanges, TileMap};
+use forja_schema::{GroundLine, TileChanges, TileMap};
 use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 
 use crate::frame::to_bytes;
@@ -67,6 +67,9 @@ struct LoadedMap {
     first: MapEdges,
     /// Those of the entities whose tiles the rules changed.
     changed: RefCell<Vec<Changed>>,
+    /// The parts of the map that some entities have, such as the pieces that fell.
+    windows: RefCell<BTreeMap<[u16; 4], LoadedMap>>,
+    is_window: bool,
 }
 
 struct Changed {
@@ -83,6 +86,8 @@ struct MapEdges {
     rows: usize,
     /// 0 for an empty tile, or 1 plus the place of its animation in the sheet.
     tiles: Vec<usize>,
+    /// Those that are only partly there, by row and column.
+    dug: BTreeMap<(usize, usize), GroundLine>,
     found: RefCell<Found>,
 }
 
@@ -128,8 +133,7 @@ impl FlatShadows {
         asked.truncate(MAX_LAMPS);
         let mut rows = vec![0.0; frame.lamps.len()];
         let mut places: Vec<Place> = Vec::new();
-        let changed = || self.maps.values().map(|it| it.changed.borrow_mut());
-        changed().for_each(|mut maps| maps.iter_mut().for_each(|it| it.is_used = false));
+        self.maps.values().for_each(LoadedMap::begin);
         for (index, lamp) in asked {
             if let Some(row) = rows.get_mut(index) {
                 *row = places.len() as f32 / DIRECTIONS as f32 + 1.0;
@@ -141,7 +145,7 @@ impl FlatShadows {
             places.extend(coarse);
             places.extend(soft.into_iter().flatten().flatten());
         }
-        changed().for_each(|mut maps| maps.retain(|it| it.is_used));
+        self.maps.values().for_each(LoadedMap::end);
         let bytes = to_bytes(places.as_flattened());
         let mut hasher = DefaultHasher::new();
         bytes.hash(&mut hasher);
@@ -239,8 +243,10 @@ pub(crate) fn create(device: &wgpu::Device, height: u32) -> wgpu::Texture {
 
 impl LoadedMap {
     fn new(map: &TileMap, outlines: &Outlines) -> Self {
-        let numbers: BTreeMap<String, usize> =
-            outlines.sheet.animations.keys().cloned().zip(1..).collect();
+        Self::of(map, outlines.sheet.animations.keys().cloned().zip(1..).collect())
+    }
+
+    fn of(map: &TileMap, numbers: BTreeMap<String, usize>) -> Self {
         let (columns, rows) = map.size();
         let mut tiles = vec![0; columns.saturating_mul(rows)];
         for (column, row, animation) in map.tiles() {
@@ -249,9 +255,25 @@ impl LoadedMap {
                 *tile = *number;
             }
         }
-        let first = MapEdges { columns, rows, tiles, found: RefCell::default() };
+        let first =
+            MapEdges { columns, rows, tiles, dug: BTreeMap::new(), found: RefCell::default() };
         let (sheet, map) = (map.sheet.clone(), map.clone());
-        Self { sheet, map, numbers, first, changed: RefCell::default() }
+        let changed = RefCell::default();
+        Self { sheet, map, numbers, first, changed, windows: RefCell::default(), is_window: false }
+    }
+
+    /// Before a picture, nobody has used anything.
+    fn begin(&self) {
+        self.changed.borrow_mut().iter_mut().for_each(|it| it.is_used = false);
+        self.windows.borrow().values().for_each(Self::begin);
+    }
+
+    /// Forgets what the picture did not use.
+    fn end(&self) {
+        self.changed.borrow_mut().retain(|it| it.is_used);
+        let mut windows = self.windows.borrow_mut();
+        windows.values().for_each(Self::end);
+        windows.retain(|_, it| !it.changed.borrow().is_empty());
     }
 
     /// Looks at the tiles of an entity with these changes. `name` is the one of the map.
@@ -261,8 +283,16 @@ impl LoadedMap {
         changes: &TileChanges,
         look: impl FnOnce(&MapEdges) -> T,
     ) -> T {
-        if changes.of(name).is_empty() {
+        if changes.is_first(name) {
             return look(&self.first);
+        }
+        if let Some(window) = changes.window().filter(|_| !self.is_window) {
+            let mut windows = self.windows.borrow_mut();
+            let part = windows.entry(window).or_insert_with(|| Self {
+                is_window: true,
+                ..Self::of(&changes.seen(&self.map), self.numbers.clone())
+            });
+            return part.look_at(name, changes, look);
         }
         let mut changed = self.changed.borrow_mut();
         let is_same = |it: &&mut Changed| it.changes.differences(changes, name).is_empty();
@@ -283,6 +313,11 @@ impl LoadedMap {
             let animation = tile.and_then(|it| self.map.animation(it));
             let number = animation.and_then(|it| self.numbers.get(it)).copied();
             edges.change(column, row, number.unwrap_or_default());
+            let line = changes.dug_tile(name, &self.map, column, row).map(|it| it.line());
+            match line {
+                Some(line) => drop(edges.dug.insert((row, column), line)),
+                None => drop(edges.dug.remove(&(row, column))),
+            }
         }
         let found = look(&edges);
         changed.push(Changed { changes: changes.clone(), edges, is_used: true });
@@ -373,11 +408,20 @@ impl MapEdges {
             ];
             let are_hidden: [bool; 4] = std::array::from_fn(|side| {
                 let (column, row) = beside.get(side).copied().unwrap_or_default();
+                if row.zip(column).is_some_and(|it| self.dug.contains_key(&it)) {
+                    return true;
+                }
                 let other = self.outline_at(outlines, column, row);
                 let facing = side.saturating_add(2) % 4;
                 other.is_some_and(|it| it.is_closed.get(facing).copied().unwrap_or_default())
             });
             let corner = Vec2::new(column as f32, row as f32);
+            if let Some(line) = self.dug.get(&(row, column)) {
+                let sides = line.sides.iter().zip(are_hidden).filter(|(_, is_hidden)| !is_hidden);
+                let left = line.inside.iter().chain(sides.flat_map(|(side, _)| side));
+                edges.extend(left.map(|edge| edge.map(|it| corner + Vec2::from(it))));
+                continue;
+            }
             for edge in &outline.edges {
                 match side_of(edge) {
                     Some((side, _)) if are_hidden.get(side).copied().unwrap_or_default() => {}
@@ -608,6 +652,7 @@ mod tests {
             legend: legend.map(|(letter, name)| (letter.to_string(), name.to_string())).into(),
             rows: rows.iter().map(ToString::to_string).collect(),
             platforms: String::new(),
+            rim: None,
         };
         Art {
             sheets: [("s".to_string(), SheetArt { sheet, image, relief: None })].into(),

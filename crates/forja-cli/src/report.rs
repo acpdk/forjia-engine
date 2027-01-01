@@ -4,7 +4,8 @@ use forja_core::{Game, Ripple, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
     Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedCoat, PlacedEffect, PlacedGrid, PlacedGroup,
     PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece,
-    PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater, Quality, RenderError,
+    PlacedPool, PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater, Quality,
+    RenderError,
 };
 use forja_schema::{Forces, SoundLoop};
 use serde::Serialize;
@@ -82,6 +83,15 @@ fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
     if let (Some(fields), Some(soft)) = (entity.as_object_mut(), world.soft_thing(id)) {
         fields.insert("soft".into(), json!(soft.report()));
     }
+    // The depth of every point of what was dug would fill the report.
+    if let Some(dug) = entity.pointer_mut("/changed_tiles/dug")
+        && let Some(body) = world.bodies.get(id)
+    {
+        let shares = body.changed_tiles.shares(body.map.as_deref().unwrap_or_default());
+        *dug = shares
+            .map(|it| json!([it.0, it.1, f64::from((it.2 * 100.0).round()) / 100.0]))
+            .collect();
+    }
     let bones = world.bones(id);
     if let Some(fields) = entity.as_object_mut().filter(|_| !bones.is_empty()) {
         fields.insert("bones".into(), json!(bones));
@@ -150,6 +160,23 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         }
         if let Some(water) = body.water.clone() {
             frame.waters.push(PlacedWater { water, item });
+        }
+        if let Some((pool, view)) = body.pool.as_ref().zip(world.pool(name)) {
+            let points = view.points().map(|it| {
+                // Neighbours have marks in steps, which would be seen as stripes.
+                let mixed = (it.mark ^ (it.mark >> 7)).wrapping_mul(0x9E3B);
+                let mark = f32::from(mixed ^ (mixed >> 9)) / f32::from(u16::MAX);
+                [it.place.x, it.place.y, f32::from(it.substance), it.speed.length(), mark]
+            });
+            frame.pools.push(PlacedPool {
+                item,
+                cell: pool.cell,
+                cells: view.cells,
+                substances: view.substances.clone(),
+                points: points.collect(),
+                walls: view.walls().to_vec(),
+            });
+            continue;
         }
         if body.room {
             frame.rooms.push(item);

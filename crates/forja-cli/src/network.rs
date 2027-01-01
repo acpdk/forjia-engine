@@ -86,6 +86,7 @@ fn describe<G: Game>(seen: &Seen) -> Value {
     json!({
         "error_m": shares(seen.error),
         "own_error_m": shares(seen.own_error),
+        "jump_m": shares(seen.jump),
         "ahead_ms": seen.ahead as f64 * f64::from(G::TICK_SECONDS) * 1000.0,
         "late_ticks": seen.late_ticks,
         "stopped_ticks": seen.stopped,

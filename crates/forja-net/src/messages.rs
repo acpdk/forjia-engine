@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::held::{Held, Tick};
 
 /// Largest packet, unless what the players do in a single tick does not fit: every network carries
-/// it whole, also inside an encrypted connection.
-pub const MAX_PACKET_BYTES: usize = 1_100;
+/// it whole, also inside an encrypted connection and with what a host adds.
+pub const MAX_PACKET_BYTES: usize = 1_090;
 
 /// What a client says in each tick. It repeats what the server may not have, so nothing is asked
 /// again when a packet is lost.
@@ -34,6 +34,8 @@ pub(crate) struct FromServer {
     /// How long before it was needed a tick of this client arrived, in microseconds; negative when
     /// it was late.
     pub(crate) arrival: Option<(u64, i64)>,
+    /// After how many ticks, of those told, everybody [renews](forja_core::Simulation::renewed) the game.
+    pub(crate) renewed: Vec<u64>,
     /// The fingerprint of the game after so many ticks.
     pub(crate) check: Option<(u64, u64)>,
 }
@@ -45,7 +47,14 @@ impl FromServer {
         mut before: &'a Tick,
         ticks: impl Iterator<Item = &'a Tick>,
     ) -> Self {
-        let mut told = Self { first, count: 0, changes: Vec::new(), arrival: None, check: None };
+        let mut told = Self {
+            first,
+            count: 0,
+            changes: Vec::new(),
+            arrival: None,
+            renewed: Vec::new(),
+            check: None,
+        };
         for tick in ticks.take(usize::from(u16::MAX)) {
             for ((held, was), player) in tick.iter().zip(before).zip(0..=u8::MAX) {
                 if held != was {
