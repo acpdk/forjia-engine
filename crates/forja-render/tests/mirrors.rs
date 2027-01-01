@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use forja_assets::{Alpha, Material, Mesh, Model, Vertex};
-use forja_render::{Art, Frame, Image, Item, PlacedCloth, PlacedGroup, PlacedModel, Renderer};
+use forja_render::{
+    Art, Frame, Image, Item, PlacedCloth, PlacedGroup, PlacedModel, Quality, Renderer,
+};
 use forja_schema::{Camera, Cloth, Colors, Look, Pixels, Projection, Shape, Sun};
 use glam::{Quat, Vec3, camera};
 
@@ -103,9 +105,11 @@ fn front_and_its_reflection(image: &Image) -> [[u8; 3]; 2] {
 fn a_polished_floor_shows_what_is_over_it_where_it_should() {
     let renderer = renderer(None);
     let room = item(Vec3::ZERO, 12.0, [1.0; 3]);
-    for rooms in [Vec::new(), vec![room]] {
+    let cases = [(Vec::new(), false), (vec![room], false), (vec![room], true)];
+    for (rooms, clean) in cases {
         let look = |mirrors| {
-            let frame = Frame { rooms: rooms.clone(), ..frame("polished", mirrors) };
+            let quality = Quality { clean, ..Quality::default() };
+            let frame = Frame { rooms: rooms.clone(), quality, ..frame("polished", mirrors) };
             renderer.render(&frame, SIDE, SIDE).unwrap()
         };
         let [front, reflection] = front_and_its_reflection(&look(true));

@@ -451,11 +451,6 @@ impl Stage {
         matches!(self, Self::Picture | Self::Around | Self::Flat | Self::Room) || self.is_clean()
     }
 
-    /// Whether it only draws what the picture already shows.
-    fn is_after(self) -> bool {
-        matches!(self, Self::Moved | Self::Shiny)
-    }
-
     /// For what [`Self::First`] draws too.
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {
         let own = self.own_depth(writes)?;
@@ -478,12 +473,13 @@ impl Stage {
         };
         Some(wgpu::DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(writes && !self.is_after()),
+            depth_write_enabled: Some(writes && self != Self::Moved),
             // Only the pixels of the picture that show it.
-            depth_compare: Some(if self.is_after() {
-                wgpu::CompareFunction::Equal
-            } else {
-                wgpu::CompareFunction::Less
+            depth_compare: Some(match self {
+                Self::Moved => wgpu::CompareFunction::Equal,
+                // Some of it may be there already.
+                Self::Shiny => wgpu::CompareFunction::LessEqual,
+                _ => wgpu::CompareFunction::Less,
             }),
             stencil: Default::default(),
             bias,

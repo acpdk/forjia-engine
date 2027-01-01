@@ -22,6 +22,7 @@ struct Pipelines {
     begin: wgpu::RenderPipeline,
     average: wgpu::RenderPipeline,
     depth: wgpu::RenderPipeline,
+    half_depth: wgpu::RenderPipeline,
     as_large: wgpu::RenderPipeline,
     enlarged: wgpu::RenderPipeline,
     with_more: wgpu::RenderPipeline,
@@ -86,19 +87,18 @@ impl Clean {
         samples: &Samples,
         depth: &wgpu::TextureView,
     ) {
-        let pipeline = &self.pipelines(device).depth;
-        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("samples"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&samples.depth),
-            }],
-        });
-        let mut pass = begin_maps(encoder, depth, wgpu::LoadOp::Clear(1.0));
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &bindings, &[]);
-        pass.draw(0..3, 0..1);
+        write_depth(device, encoder, &self.pipelines(device).depth, samples, depth);
+    }
+
+    /// Writes in `half`, with half of the width and height, how far the middle of each of its pixels is.
+    pub(crate) fn write_half_depth(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        samples: &Samples,
+        half: &wgpu::TextureView,
+    ) {
+        write_depth(device, encoder, &self.pipelines(device).half_depth, samples, half);
     }
 
     /// The final picture, of `size`.
@@ -134,7 +134,8 @@ impl Clean {
             Pipelines {
                 begin: pipeline("begin", SAMPLES),
                 average: pipeline("average", 1),
-                depth: create_depth(device, &shader),
+                depth: create_depth(device, &shader, "depth"),
+                half_depth: create_depth(device, &shader, "half_depth"),
                 as_large: pipeline("as_large", 1),
                 enlarged: pipeline("enlarged", 1),
                 with_more: pipeline("with_more", 1),
@@ -143,7 +144,33 @@ impl Clean {
     }
 }
 
-fn create_depth(device: &wgpu::Device, shader: &wgpu::ShaderModule) -> wgpu::RenderPipeline {
+/// Draws `depth` from that of the samples.
+fn write_depth(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::RenderPipeline,
+    samples: &Samples,
+    depth: &wgpu::TextureView,
+) {
+    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("samples"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::TextureView(&samples.depth),
+        }],
+    });
+    let mut pass = begin_maps(encoder, depth, wgpu::LoadOp::Clear(1.0));
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &bindings, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+fn create_depth(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    entry_point: &str,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("depth of samples"),
         layout: None,
@@ -164,7 +191,7 @@ fn create_depth(device: &wgpu::Device, shader: &wgpu::ShaderModule) -> wgpu::Ren
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("depth"),
+            entry_point: Some(entry_point),
             compilation_options: Default::default(),
             targets: &[],
         }),

@@ -1,7 +1,7 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_render::{Art, Frame, Image, Item, Renderer};
+use forja_render::{Art, Frame, Image, Item, Quality, Renderer};
 use forja_schema::{Camera, Look, Pixels, Projection, Shape, Sun};
 
 const SIDE: u32 = 200;
@@ -39,17 +39,27 @@ fn row(image: &Image, row: u32) -> f32 {
 
 #[test]
 fn a_corner_is_darker_than_what_is_open() {
-    let image = draw(&corner(true), None);
     let plain = row(&draw(&corner(false), None), 100);
-    for (near, middle, far) in [(102, 107, 160), (97, 92, 40)] {
-        let [near, middle, far] = [near, middle, far].map(|it| row(&image, it));
-        assert!(near < middle - 5.0 && middle < far - 4.0, "{near} {middle} {far}");
-        assert!((far - plain).abs() < 3.0, "{far} {plain}");
+    // A clean picture measures it in its samples, and the other one draws everything again for it.
+    let images = [false, true].map(|clean| {
+        let quality = Quality { clean, ..Quality::default() };
+        draw(&Frame { quality, ..corner(true) }, None)
+    });
+    for image in &images {
+        for (near, middle, far) in [(102, 107, 160), (97, 92, 40)] {
+            let [near, middle, far] = [near, middle, far].map(|it| row(image, it));
+            assert!(near < middle - 5.0 && middle < far - 4.0, "{near} {middle} {far}");
+            assert!((far - plain).abs() < 3.0, "{far} {plain}");
+        }
+        // Neither the pattern of the measure nor the edge of the picture is seen.
+        let line = bytes(image, 106);
+        let (low, high) = (line.iter().min().unwrap(), line.iter().max().unwrap());
+        assert!(high - low <= 12, "{low} {high}");
     }
-    // Neither the pattern of the measure nor the edge of the picture is seen.
-    let line = bytes(&image, 106);
-    let (low, high) = (line.iter().min().unwrap(), line.iter().max().unwrap());
-    assert!(high - low <= 12, "{low} {high}");
+    for at in [40, 92, 97, 102, 107, 160] {
+        let [plain, clean] = [0, 1].map(|it| row(&images[it], at));
+        assert!((plain - clean).abs() < 2.0, "{at}: {plain} {clean}");
+    }
 }
 
 #[test]
