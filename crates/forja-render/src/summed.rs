@@ -61,14 +61,14 @@ pub(crate) struct Adder {
 
 impl Adder {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let module = device.create_shader_module(wgpu::include_wgsl!("summed.wgsl"));
+        let module = crate::log_made::module(device, wgpu::include_wgsl!("summed.wgsl"));
         let source = concat!(include_str!("turn.wgsl"), include_str!("arrived.wgsl"));
-        let arrived = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let arrived = crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
             label: Some("arrived"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let pipeline = |module, name| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
                 label: Some(name),
                 layout: None,
                 module,

@@ -788,7 +788,7 @@ fn create_pipeline(
         bind_group_layouts: &layouts.each_ref().map(Some),
         immediate_size: 0,
     });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
         label: Some("particles"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {

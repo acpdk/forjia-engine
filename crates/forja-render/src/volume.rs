@@ -32,7 +32,7 @@ impl Volume {
             bind_group_layouts: &[Some(&views.layout), Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let pipeline = crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
             label: Some("volume"),
             layout: Some(&layout),
             module: &Stage::compile(device, "volume", include_str!("volume.wgsl")),

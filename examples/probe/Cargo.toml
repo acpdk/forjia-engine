@@ -1,0 +1,19 @@
+[package]
+name = "probe"
+description = "Experiment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+
+
+
+[dependencies]
+forja-cli = { workspace = true }
+forja-core.workspace = true
+forja-schema.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

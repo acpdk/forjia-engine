@@ -269,7 +269,7 @@ impl Stage {
         label: &str,
         source: String,
     ) -> wgpu::ShaderModule {
-        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
             label: Some(label),
             source: wgpu::ShaderSource::Wgsl((source + &device.known.source()).into()),
         })

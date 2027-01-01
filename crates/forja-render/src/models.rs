@@ -1285,7 +1285,7 @@ fn create_pipeline(
         buffers.resize(3, None);
         buffers.push(Some(Moves::LAYOUT));
     }
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
         label: Some("models"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

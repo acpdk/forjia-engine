@@ -17,7 +17,7 @@ impl SkyPainter {
             immediate_size: 0,
         });
         let pipeline = |targets: &[_]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some("sky"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {

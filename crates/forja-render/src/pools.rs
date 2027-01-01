@@ -53,7 +53,7 @@ impl PoolPainter {
         let (soft, exact) = (image(true), image(false));
         let of_surface =
             create_layout(device, "pool", &[numbers, soft, soft, exact, soft, soft, soft, sampler]);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
             label: Some("spots"),
             source: wgpu::ShaderSource::Wgsl(include_str!("pool_spots.wgsl").into()),
         });
@@ -78,7 +78,7 @@ impl PoolPainter {
                 stencil: Default::default(),
                 bias: Default::default(),
             });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some("spots"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
@@ -116,7 +116,7 @@ impl PoolPainter {
             });
             let device = device.clone();
             LatePipeline::new(Box::new(move || {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                crate::log_made::render(&device, &wgpu::RenderPipelineDescriptor {
                     label: Some("pool"),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {

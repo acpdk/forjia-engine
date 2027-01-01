@@ -44,6 +44,8 @@ mod lamps;
 mod land;
 mod layers;
 mod letters;
+#[allow(warnings, clippy::all)]
+mod log_made;
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters_for_tests;

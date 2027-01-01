@@ -91,7 +91,7 @@ impl Mirrors {
             immediate_size: 0,
         });
         let pipeline = |entry_point, targets: &[Option<wgpu::ColorTargetState>]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {

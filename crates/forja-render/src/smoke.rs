@@ -226,7 +226,7 @@ impl Tools {
             views,
             (wgpu::ShaderStages::VERTEX_FRAGMENT, &[numbers, grid, grid, grid, sampler, depths]),
         );
-        let light = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let light = crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
             label: Some("light in smoke"),
             layout: Some(&light_layout),
             module: &light,
@@ -239,7 +239,7 @@ impl Tools {
             depth_compare: Some(wgpu::CompareFunction::Always),
             ..it
         });
-        let picture = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let picture = crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
             label: Some("smoke"),
             layout: Some(&picture_layout),
             vertex: wgpu::VertexState {

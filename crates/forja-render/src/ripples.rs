@@ -32,7 +32,7 @@ pub(crate) struct RippleMap {
 
 impl RippleMaps {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::log_made::module(device, wgpu::ShaderModuleDescriptor {
             label: Some("ripples"),
             source: wgpu::ShaderSource::Wgsl(include_str!("ripples.wgsl").into()),
         });
@@ -46,7 +46,7 @@ impl RippleMaps {
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
             label: Some("ripples"),
             layout: None,
             vertex: wgpu::VertexState {

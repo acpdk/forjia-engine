@@ -200,7 +200,7 @@ impl Program {
             bind_group_layouts: &[Some(&views.layout), Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let pipeline = crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
             label,
             layout: Some(&pipeline_layout),
             module: shader,
@@ -565,10 +565,10 @@ impl World {
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let pipeline = self.blend.get_or_init(|| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            crate::log_made::compute(device, &wgpu::ComputePipelineDescriptor {
                 label: Some("blend"),
                 layout: None,
-                module: &device.create_shader_module(wgpu::include_wgsl!("world_blend.wgsl")),
+                module: &crate::log_made::module(device, wgpu::include_wgsl!("world_blend.wgsl")),
                 entry_point: None,
                 compilation_options: Default::default(),
                 cache: None,

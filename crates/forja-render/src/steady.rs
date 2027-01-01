@@ -147,8 +147,8 @@ impl Steady {
 }
 
 fn create_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("steady.wgsl"));
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let shader = crate::log_made::module(device, wgpu::include_wgsl!("steady.wgsl"));
+    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
         label: Some("steady"),
         layout: None,
         vertex: wgpu::VertexState {

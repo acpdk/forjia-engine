@@ -89,7 +89,7 @@ pub(crate) fn measure_play<G: Game>(
     let limit = Duration::from_secs(1).checked_div(G::PICTURES_PER_SECOND).unwrap_or_default();
     let first = replay.world().ticks_played();
     let mut level = None;
-    for picture in 0_u64.. {
+    for picture in u64::from(std::env::var_os("FORJA_SKIP").is_some()).. {
         let ticks = picture.saturating_mul(G::TICKS_PER_SECOND.into());
         let tick =
             first.saturating_add(ticks.checked_div(G::PICTURES_PER_SECOND.into()).unwrap_or(0));
@@ -98,13 +98,20 @@ pub(crate) fn measure_play<G: Game>(
         }
         let now = replay.world().level().map(str::to_string);
         if level.as_ref() != Some(&now) {
+            let start = Clock::start();
             load::<G>(&mut renderer, &levels, replay.world())?;
+            if std::env::var_os("FORJA_MADE").is_some() {
+                eprintln!("LOADED {:.2}", milliseconds(start.now()));
+            }
             level = Some(now);
         }
         let start = Clock::start();
         let frame = frame_of::<G>(replay.world());
         renderer.draw(&frame, size.0, size.1).map_err(render_failure)?;
         let time = start.now();
+        if std::env::var_os("FORJA_MADE").is_some() {
+            eprintln!("PICTURE {} {:.2}", replay.world().ticks_played(), milliseconds(time));
+        }
         draw.note(time);
         late = late.saturating_add(u64::from(time > limit));
         worst = worst.max((time, replay.world().ticks_played()));

@@ -680,7 +680,7 @@ fn create_film(
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
 ) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
         label: Some("film"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

@@ -251,7 +251,7 @@ fn create_pipeline(
     // Towards the camera, so that the side where they are painted does not hide them.
     let bias = wgpu::DepthBiasState { constant: -8, slope_scale: -2.0, clamp: 0.0 };
     let depth = stage.depth(false).map(|it| wgpu::DepthStencilState { bias, ..it });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
         label: Some("labels"),
         layout: Some(layout),
         vertex: wgpu::VertexState {

@@ -42,7 +42,7 @@ impl Contact {
                 bind_group_layouts: &[Some(&views.layout), Some(&source)],
                 immediate_size: 0,
             });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {

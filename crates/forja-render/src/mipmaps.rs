@@ -30,7 +30,7 @@ pub(crate) enum Kind {
 
 impl Mipmaps {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("mipmap.wgsl"));
+        let shader = crate::log_made::module(device, wgpu::include_wgsl!("mipmap.wgsl"));
         let pipeline = |kind| create_pipeline(device, &shader, (kind, "plain"));
         let (color, data) = (pipeline(Kind::Color), pipeline(Kind::Data));
         Self { color, data, mixed: OnceCell::new(), with_holes: OnceCell::new(), shader }
@@ -172,7 +172,7 @@ fn create_pipeline(
     shader: &wgpu::ShaderModule,
     (kind, entry): (Kind, &str),
 ) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::log_made::render(device, &wgpu::RenderPipelineDescriptor {
         label: Some("mipmaps"),
         layout: None,
         vertex: wgpu::VertexState {
