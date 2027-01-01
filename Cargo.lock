@@ -644,6 +644,7 @@ dependencies = [
 name = "forja-core"
 version = "0.1.0"
 dependencies = [
+ "forja-matter",
  "forja-physics",
  "forja-pieces",
  "forja-puppets",

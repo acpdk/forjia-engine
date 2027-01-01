@@ -179,3 +179,16 @@ fn fill(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     }
     return vec4f(sum.rgb, 1);
 }
+
+// Some of the way from the light of `next` to that of `map`. The numbers are the probes of a quarter, how
+// many of them the second one is moved to the right and down, and how much of the way is gone.
+@fragment
+fn blend(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    let last = textureLoad(map, vec2i(pixel.xy), 0);
+    let probes = vec2i(numbers.size);
+    let quarter = vec2i(pixel.xy) / probes;
+    let before = vec2i(textureDimensions(next)) / 2;
+    let at = vec2i(pixel.xy) - quarter * probes + vec2i(numbers.spacing.xy);
+    if any(at < vec2i(0)) || any(at >= before) { return last; }
+    return mix(textureLoad(next, at + quarter * before, 0), last, numbers.spacing.z);
+}

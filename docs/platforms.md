@@ -63,7 +63,7 @@ Windows x86-64 and macOS ARM64 run on `main` after each merge, not on pull reque
 |---|---|---|
 | Linux x86-64 | Vulkan | Tests, window and wheel, with Mesa's software driver |
 | Linux ARM64 | Vulkan | Tests, with Mesa's software driver |
-| Windows x86-64 | DirectX 12 or Vulkan | Tests |
+| Windows x86-64 | DirectX 12 or Vulkan | Tests, one of them with a [software driver](../scripts/windows_driver.py) newer than the one of Windows |
 | macOS ARM64 | Metal | Tests |
 | Windows ARM64 | DirectX 12 or Vulkan | Code checked |
 | macOS x86-64 | Metal | Code checked |

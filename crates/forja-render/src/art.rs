@@ -5,7 +5,7 @@ use std::sync::Arc;
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
 use forja_schema::{Blend, Effect, Look, Matter, Pixels, Puppet, Screen, Sheet, TileMap};
 
-use crate::{MaterialArt, flames};
+use crate::{MaterialArt, PreparedLight, flames};
 
 /// Everything a level needs to be drawn, by the names that its frames use.
 #[derive(Clone, Debug, Default)]
@@ -43,6 +43,8 @@ pub struct Art {
     /// The looks that its frames may have. The first frame prepares all of them, and models send
     /// light back only if one has `bounced_light`.
     pub looks: Vec<Look>,
+    /// The light computed before the game is played, by the names that its looks use.
+    pub prepared_light: BTreeMap<String, Arc<PreparedLight>>,
     /// Whether some of its frames may be drawn with fewer pixels, which the first one prepares too.
     pub enlarges: bool,
     /// What [`Art::prepare`] did, to draw sooner. Nothing leaves that work to whoever draws.
