@@ -33,7 +33,7 @@ impl Renderer {
     /// [`RenderError::NoAdapter`] without a driver, [`RenderError::Gpu`] when it refuses to start.
     pub fn new() -> Result<Self, RenderError> {
         let _turn = Turn::to_open();
-        let instance = wgpu::Instance::default();
+        let instance = crate::instance::open();
         let adapter = pollster::block_on(Painter::find_adapter(&instance, None))?;
         let adapter_info = adapter.get_info();
         let painter = pollster::block_on(Painter::new(adapter, true))?;

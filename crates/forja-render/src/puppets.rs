@@ -8,6 +8,7 @@ use forja_schema::{Blend, Part, Puppet, Sheet};
 use glam::{Quat, UVec2, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::device::Device;
 use crate::grid::Grid;
 use crate::order::Turn;
 use crate::paints::{Mix, Painters, casts_shadow, paint_numbers};
@@ -134,7 +135,7 @@ impl Prepared<'_> {
 impl Puppets {
     pub(crate) fn load(
         &mut self,
-        device: &wgpu::Device,
+        device: &Device,
         (views, sprites): (&Views, &Sprites),
         art: &Art,
     ) {
@@ -413,7 +414,7 @@ impl Loaded {
 }
 
 impl Pipelines {
-    fn new(device: &wgpu::Device, views: &Views, sprites: &Sprites) -> Self {
+    fn new(device: &Device, views: &Views, sprites: &Sprites) -> Self {
         let layouts = sprites.layouts().map(|[sheet, tiles]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("puppets"),

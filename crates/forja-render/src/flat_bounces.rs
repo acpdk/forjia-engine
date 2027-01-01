@@ -16,8 +16,9 @@ use crate::Frame;
 use crate::finish::create_pipeline;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
+use crate::summed::ALL_LEVELS;
 use crate::view::Stage;
-use crate::world::{Around, LEVELS};
+use crate::world::Around;
 
 /// Most cells along the height of what the camera sees.
 const MOST_CELLS: f32 = 135.0;
@@ -116,7 +117,7 @@ impl Region {
 
     /// Where the light is, for `around.wgsl`. Before the first bounce there is none.
     fn numbers(&self, device: &wgpu::Device, is_dark: bool) -> wgpu::Buffer {
-        let mut numbers = vec![0.0; LEVELS * 4];
+        let mut numbers = vec![0.0; ALL_LEVELS * 4];
         let (width, height) = self.probes();
         let gap = self.cell * SPACING as f32;
         let kind = if is_dark { -2.0 } else { -1.0 };

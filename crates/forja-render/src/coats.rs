@@ -11,6 +11,7 @@ use crate::bends::Orders;
 use crate::budget::MAX_PICTURE_TRIANGLES;
 use crate::cloths::{self, Coated};
 use crate::coat_images::CoatImages;
+use crate::device::{Device, Known};
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::{eye_of, to_bytes};
 use crate::items::{self, create_pipeline};
@@ -192,8 +193,13 @@ const NO_ITEM: Item = Item {
 };
 
 impl MaterialArt {
-    /// What the graphics card runs for shapes, with the file of the game at the end.
+    /// What the graphics card runs for shapes, for who reads it without one.
     pub fn shader(&self) -> String {
+        [self.shader_of_shapes(), Known::default().source()].concat()
+    }
+
+    /// The same with the file of the game at the end.
+    fn shader_of_shapes(&self) -> String {
         let through = if self.sees_behind { THROUGH } else { "" };
         let grid = if self.reads_grid { include_str!("grid.wgsl") } else { "" };
         let filled = if self.fills { fills::SHADER } else { "" };
@@ -283,7 +289,7 @@ impl MaterialArt {
                 return Err(MaterialMistake { line: Some(line), message: message.to_string() });
             }
         }
-        self.check_in(&self.shader())?;
+        self.check_in(&self.shader_of_shapes())?;
         if self.goes_on_models() {
             self.check_in(&self.shader_of_models())?;
             self.check_in(&self.shader_of_chosen())?;
@@ -297,7 +303,10 @@ impl MaterialArt {
         use wgpu::naga::front::wgsl;
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
-        let before = whole.len().saturating_sub(self.source.len());
+        // With what the shaders of any game have at their end.
+        let whole = &[whole, &Known::default().source()].concat();
+        let after = Known::default().source().len();
+        let before = whole.len().saturating_sub(after).saturating_sub(self.source.len());
         let first = whole.get(..before).unwrap_or_default().matches('\n').count();
         let mistake = |at: Option<wgpu::naga::SourceLocation>, message: String| {
             let line = at.and_then(|at| at.line_number.checked_sub(u32::try_from(first).ok()?));
@@ -360,13 +369,14 @@ impl Coats {
 
     pub(crate) fn load(
         &mut self,
-        device: &wgpu::Device,
+        device: &Device,
         art: &Art,
         images: &BTreeMap<String, CoatImages>,
     ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |name: &String, material: &MaterialArt, images: &CoatImages| {
-            let shader = Stage::compile_whole(device, "material of the game", material.shader());
+            let shader =
+                Stage::compile_whole(device, "material of the game", material.shader_of_shapes());
             let filling = material.fills.then(|| self.fills.prepare(device, &shader));
             let has_holes = material.has_holes();
             let sees_behind = material.sees_behind;
@@ -420,7 +430,7 @@ impl Coats {
     /// What draws a cloth with `material`, ready before the game starts when it `is_used`.
     fn load_cloth(
         &self,
-        device: &wgpu::Device,
+        device: &Device,
         material: &MaterialArt,
         (has_holes, is_used): (bool, bool),
     ) -> BTreeMap<Stage, LatePipeline> {
