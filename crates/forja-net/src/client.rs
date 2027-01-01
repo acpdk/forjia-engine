@@ -5,6 +5,7 @@ use forja_core::{Game, HashError, Levels, Simulation, World, controls_of};
 use forja_schema::{Controls, InputFrame};
 
 use crate::clock::Clock;
+use crate::easing::Easing;
 use crate::held::{Held, Tick};
 use crate::messages::{BadPacket, FromClient, FromServer, MAX_PACKET_BYTES, read, write};
 use crate::server::{input_of, nobody};
@@ -32,6 +33,7 @@ pub struct Client<'a, G: Game> {
     /// What everybody did in the last tick that the server said.
     last: Tick,
     clock: Option<Clock>,
+    easing: Easing,
     /// The fingerprints of `sure` and of the server at the same tick, when they are known.
     own_check: Option<(u64, u64)>,
     check: Option<(u64, u64)>,
@@ -62,6 +64,7 @@ impl<'a, G: Game> Client<'a, G> {
             unplayed: 0,
             last: nobody::<G>(),
             clock: None,
+            easing: Easing::default(),
             own_check: None,
             check: None,
             differs_since: None,
@@ -73,9 +76,15 @@ impl<'a, G: Game> Client<'a, G> {
         self.player
     }
 
-    /// The game to show.
+    /// The game as the rules have it now; [`Client::as_seen`] is the one to show.
     pub fn game(&self) -> &Simulation<'a, G> {
         &self.seen
+    }
+
+    /// Shows the game to `show` as this player sees it. What was guessed wrong goes to its place little by little.
+    pub fn as_seen<R>(&mut self, show: impl FnOnce(&Simulation<'a, G>) -> R) -> R {
+        let mut places = self.easing.places(&self.seen.world().bodies);
+        self.seen.as_seen_with(self.player, &mut places, show)
     }
 
     /// The last that the server said: nothing in it will change.
@@ -164,6 +173,7 @@ impl<'a, G: Game> Client<'a, G> {
         clock.played(tick);
         let guess = self.guess(Held::of(frame, &self.controls));
         self.seen.step(&input_of(&guess, &self.controls));
+        self.easing.pass(&self.seen.world().bodies, G::TICK_SECONDS);
         self.guesses.push_back(guess);
         true
     }
@@ -218,7 +228,7 @@ impl<'a, G: Game> Client<'a, G> {
             self.compare()?;
         }
         if !is_right {
-            self.seen = self.sure.fork();
+            let before = std::mem::replace(&mut self.seen, self.sure.fork());
             let guesses = std::mem::take(&mut self.guesses);
             settled.replayed = guesses.len();
             for own in guesses.into_iter().map(|mut guess| guess.get_mut(self.player)?.take()) {
@@ -226,6 +236,7 @@ impl<'a, G: Game> Client<'a, G> {
                 self.seen.step(&input_of(&guess, &self.controls));
                 self.guesses.push_back(guess);
             }
+            self.easing.correct(&before.world().bodies, &self.seen.world().bodies);
         }
         Ok(settled)
     }

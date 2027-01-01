@@ -6,6 +6,7 @@
 - A saved game goes on in the same way.
 - The scenes of `check_pictures.py` look the same. Their pictures stay in FOLDER.
 - Keys and fingers move the game, and the sound goes out.
+- A page plays in the same game as a program, served by another.
 - A mistake gives the exit code of the program.
 
 It needs what `package_web.py` and `play_web.py` need, and a graphics driver for `capture`.
@@ -89,12 +90,39 @@ def check_player(package):
     print("a key and a finger reach the first coin, with sound")
 
 
+def check_together(package):
+    """The server and a player are programs of this computer, and the other player is the page."""
+    program, folder = ROOT / "target/debug/together", ROOT / "examples/together"
+    subprocess.run(["cargo", "build", "-q", "--locked", "-p", "together"], cwd=ROOT, check=True)
+    serve = [program, "serve", "scene.json", "--address", "127.0.0.1:0", "--players", "2", "--ticks", "720"]
+    with subprocess.Popen(serve, cwd=folder, stdout=subprocess.PIPE, text=True) as server:
+        try:
+            place = json.loads(server.stdout.readline())
+            trust = ("--fingerprint", place["fingerprint"])
+            join = [program, "join", place["address"], "scene.json", *trust, "--inputs", "inputs.json"]
+            with subprocess.Popen(join, cwd=folder, stdout=subprocess.PIPE, text=True) as other:
+                try:
+                    seen = in_browser(package, "--size", f"{WIDTH}x{HEIGHT}", "--hold", "KeyD:0:2", "--",
+                                      "play", "scene.json", "--bindings", "bindings.json", "--join",
+                                      place["address"], *trust)["data"]
+                    joined = json.loads(other.stdout.read())
+                finally:
+                    other.kill()
+            served = json.loads(server.stdout.read())["data"]
+        finally:
+            server.kill()
+    if not joined["ok"] or seen["hash"] != served["hash"]:
+        sys.exit(f"the page did not play the game of the server: {seen}, {served}, {joined}")
+    print("a page and a program play the same game")
+
+
 def main():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        packages = {game: folder / game for game in GAMES}
+        packages = {game: folder / game for game in [*GAMES, "together"]}
         for game, package in packages.items():
-            built = script("package_web.py", ROOT / "games" / game, "--out", package, "--debug", "--", *PLAY)
+            place = ROOT / ("games" if game in GAMES else "examples") / game
+            built = script("package_web.py", place, "--out", package, "--debug", "--", *PLAY)
             if built.returncode != 0:
                 sys.exit(f"{game} was not packaged")
         for game, scene, inputs in RUNS:
@@ -107,6 +135,7 @@ def main():
         pictures = Path(sys.argv[1]) if len(sys.argv) > 1 else folder / "pictures"
         compare_pictures(packages["starter"], pictures)
         check_player(packages["minimal"])
+        check_together(packages["together"])
 
 
 if __name__ == "__main__":

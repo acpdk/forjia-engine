@@ -3,6 +3,12 @@
 `forja-net` plays one game from several places. The rules know nothing of it: they read what each player does
 with `Input::player`, and a game for several is written, run and verified as one for one player.
 
+## What the rules say
+
+- `Game::PLAYERS` is how many can play, and `Input::player` what each does.
+- `Game::seen_by` gives each player their camera, their look and their texts. The world is the same for all, so nothing
+  that only one may know is safe in it. `capture --player N` shows what a player sees.
+
 ## How it works
 
 Every computer plays the same rules, which give the same bits everywhere, so only what the players do is
@@ -31,9 +37,28 @@ player.
 
 ## Connections
 
+A game has the commands `serve` and `join` when its `Cargo.toml` asks for them, with
+`forja-cli = { …, features = ["online"] }`, as [the example](../examples/together) does:
+
+    cargo run -p together -- serve examples/together/scene.json --players 2
+    cargo run -p together -- join 127.0.0.1:4433 examples/together/scene.json --fingerprint HEX \
+        --inputs examples/together/inputs.json
+
+A person joins with a window: `play SCENE --bindings FILE --join 127.0.0.1:4433 --fingerprint HEX`. The game goes on while
+their window is hidden, and then they do nothing in it.
+
+`serve` writes at once a line with its `address` and its `fingerprint`, begins when the players are in and ends when the
+rules say so, after `--ticks`, or when nobody has been in for 30 seconds. `join` ends with the game or with its input
+log. A server on the internet needs its UDP port open.
+
 `forja-connect` opens them. `Door` is the one of the server, `Line` the one of each player, and both carry packets
-without waiting for one that was lost. They speak WebTransport, so the same door will serve computers, phones and
+without waiting for one that was lost. They speak WebTransport, so the same door serves computers and
 browsers, over one UDP port.
+
+A page joins with the same command line, which `package_web.py` puts in it or its address says:
+`?argument=play&argument=scene.json&…`. It needs Chrome, Firefox or Safari 26.4, and to come over HTTPS. The game may
+stand still for some tenths of a second while the browser compiles it, and then it catches up.
+`scripts/check_web.py` plays such a game.
 
 - Everything is encrypted. Who joins knows that the server is the right one by its fingerprint, 64 digits that go with
   the address, or because the system trusts it, as with a page.
@@ -45,8 +70,9 @@ browsers, over one UDP port.
 
 ## What it does not do well
 
-- A player far away who turns suddenly is seen to go on for as long as the news take, and then put in their place.
-  The rules help when nothing turns or stops at once.
+- A player far away who turns suddenly is seen to go on for as long as the news take, and then to slide to their
+  place, with half or less of it left after 0.07 seconds. What the rules put far away is seen there at once. The
+  rules help when nothing turns or stops at once.
 - Every computer has the whole game, so a cheat can see through walls. It cannot do what the rules do not allow.
 - What was guessed wrong is played again, as many ticks as the delay lasts: with 100 ms between both, about 13 ticks at
   120 per second, and all of them have to fit in the time of a picture. On one core of a server that takes 1 ms with
@@ -61,7 +87,8 @@ computer for each player over an invented network. It gives the same answer ever
 
 | Field | What it says of each player |
 |---|---|
-| `error_m`, `own_error_m` | How far things were seen from where they really were at that tick, and the same for the `--entity` of this player. Over 0.1 m at `p95` others seem to jump: make them turn and stop less suddenly |
+| `error_m`, `own_error_m` | How far things were seen from where they really were at that tick, and the same for the `--entity` of this player. Over 0.3 m at `p95` others are seen where they are not: make them turn and stop less suddenly |
+| `jump_m` | How much farther than it really did something seemed to go in one tick, which is what is seen as a jump |
 | `ahead_ms` | How far ahead of the last news the game is played. Nobody feels it in what they do |
 | `late_ticks` | Ticks that the server had to guess because nothing had arrived. About 1 of every 100 is normal |
 | `stopped_ticks` | Ticks in which the game stood still, without news for half a second |

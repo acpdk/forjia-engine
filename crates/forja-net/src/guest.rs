@@ -49,6 +49,11 @@ impl<'a, G: Game> Guest<'a, G> {
         self.client.as_mut()
     }
 
+    /// When the next tick is due; nothing before the game begins.
+    pub fn next_at(&self) -> Option<Duration> {
+        self.client.as_ref()?.next_at()
+    }
+
     /// Why there is no place here for them.
     pub fn refusal(&self) -> Option<Refusal> {
         self.refusal

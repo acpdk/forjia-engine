@@ -33,7 +33,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `run SCENE --inputs FILE [--expect won\|lost\|playing] [--promises FILE] [--physics] [--entity ID]` | How the game ended, its events and state, whether it [kept its promises](#promises-of-a-game) in every tick and [what is wrong in its physics](#faults-of-the-physics) |
 | `verify SCENE --inputs FILE` | Whether two plays are identical, or the first tick that differs |
 | `save SCENE --inputs FILE [--tick N] --out FILE.json` | Plays until a tick and saves the whole game |
-| `capture SCENE --inputs FILE --tick N --out FILE.png [--bindings FILE] [--width W] [--height H]` | What the camera sees at a tick, with the [touch controls](#controls) of the bindings if they are given |
+| `capture SCENE --inputs FILE --tick N --out FILE.png [--bindings FILE] [--player N] [--width W] [--height H]` | What the camera sees at a tick, or what one player of several does, with the [touch controls](#controls) of the bindings if they are given |
 | `measure SCENE --inputs FILE [--width W] [--height H]` | How long each picture of the log takes, 60 per second or as many as the game asks for, on this computer, without a window |
 | `measure SCENE --inputs FILE --screen HZ [--fps N] [--width W] [--height H]` | [How long a press takes](#how-long-a-press-takes) until it is on a pretended screen that shows HZ pictures in a second |
 | `measure SCENE --inputs FILE --tick N [--width W] [--height H] [--pictures N]` | How long the picture of that tick takes when everything moves and when nothing does, how long the graphics card is with [each part](#how-long-each-part-of-a-picture-takes), and the time without its shadows, lamps, models and other parts |
@@ -41,9 +41,11 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `motion SCENE --inputs FILE --tick N [--pictures N] [--aside M/S] [--ahead M/S] [--turn DEG/S] [--resolution SHARE] [--spread N] [--width W] [--height H] [--out FILE.png]` | [What flickers, jumps or leaves a trail](docs/motion.md) while the camera and the things move, on which entity, where and how much |
 | `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `network SCENE --inputs FILE [--players N] [--entity ID...] [--delay MS] [--jitter MS] [--loss PERCENT] [--seed N]` | How a game for several players is [seen by each one](docs/network.md) over an invented bad network, and what it costs |
+| `serve SCENE [--address IP:PORT] [--players N] [--ticks N]` | With the feature `online` of `forja-cli`: plays the game that counts for [players on other computers](docs/network.md#connections). A first line says its address and fingerprint, and the last how the game ended |
+| `join ADDRESS SCENE --fingerprint HEX --inputs FILE [--player N]` | With the same feature: plays the log at its real pace as one more player of a game that `serve` serves, and tells how it was |
 | `prepare-light SCENE --inputs FILE...` | [The light that bounces](#light-and-shadows), computed before the game from what some plays saw |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
-| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
+| `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key. With `online`, `--join ADDRESS --fingerprint HEX` plays in the game of a [server](docs/network.md#connections) |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
 | `devices [--watch SECONDS]` | The gamepads, wheels and joysticks connected, the names of their controls, the forces they can do, and which ones move while it watches |
 
@@ -1602,7 +1604,8 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 - The game fills the page, so `--width` and `--height` do nothing, and it never closes by itself: Escape
   is one more key. `--fullscreen`, a captured mouse and, in most browsers, the sound start when the player
   first presses something.
-- It stops while its tab is hidden. Gamepads shake; no browser gives force feedback for wheels.
+- It stops while its tab is hidden, unless others [play in it](docs/network.md#connections). Gamepads shake; no
+  browser gives force feedback for wheels.
 - All the files of the folder of the game arrive before it starts, so leave out what it does not use.
 
 ## Where things are
