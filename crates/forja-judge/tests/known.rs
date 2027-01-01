@@ -6,7 +6,7 @@ use std::f32::consts::PI;
 
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_judge::Judge;
-use forja_render::{Frame, Item, PlacedCoat, PlacedLamp, PlacedModel};
+use forja_render::{Art, Frame, Item, PlacedCoat, PlacedLamp, PlacedModel};
 use forja_schema::{Camera, Coat, Fog, Lamp, Projection, Shape, Sky, Sun};
 use glam::{Quat, Vec3};
 
@@ -299,7 +299,7 @@ fn light_that_may_not_bounce_is_the_one_straight_from_the_lights() {
 }
 
 #[test]
-fn what_has_a_material_of_the_game_is_judged_without_it() {
+fn what_has_a_material_that_is_not_there_is_judged_without_it() {
     let coat = Coat { name: "own".to_string(), numbers: BTreeMap::new() };
     let (_, mut placed) = model(ball(2, false, matt(0.5, 0.0)));
     placed.coat = Some(coat.clone());
@@ -307,11 +307,33 @@ fn what_has_a_material_of_the_game_is_judged_without_it() {
     let mut frame = frame(Vec3::Z * 5.0, Vec3::ZERO);
     frame.coats.push(PlacedCoat { coat, item, grid: None });
     frame.models.push(placed);
-    assert_eq!(Judge::leaves_out(&frame), ["materials of the game"]);
+    let art = Art::default();
+    assert_eq!(Judge::leaves_out(&frame, &art), ["the material own"]);
 
-    let seen = Judge::seen_part(&frame);
+    let seen = Judge::seen_part(&frame, &art);
     assert_eq!((seen.items.len(), seen.coats.len(), seen.models.len()), (1, 0, 1));
-    assert!(Judge::leaves_out(&seen).is_empty());
+    assert!(Judge::leaves_out(&seen, &art).is_empty());
+}
+
+#[test]
+fn a_leaf_that_looks_away_from_its_triangles_takes_light_where_it_looks() {
+    let corners =
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let light = |looks: f32, sun: f32| {
+        let material = Material { metallic: 0.0, double_sided: true, ..matt(0.5, 0.0) };
+        let mut mesh = Mesh { material, ..Mesh::default() };
+        quad(&mut mesh, corners, [Vec3::Z * looks; 4]);
+        let (models, mut leaf) = model(mesh);
+        leaf.item.size[2] = 0.0;
+        let mut frame = frame(Vec3::Z * 3.0, Vec3::ZERO);
+        frame.models.push(leaf);
+        (frame.sun.direction, frame.sun.color) = ([0.0, 0.0, sun], [1.0; 3]);
+        mean(&frame, &models, 2, 4).x
+    };
+    // Its shine is seen only from where it looks.
+    assert!(light(1.0, 1.0) > 0.5);
+    near(light(-1.0, -1.0), 0.5, 1e-3);
+    assert!(light(1.0, -1.0) < 1e-3 && light(-1.0, 1.0) < 1e-3);
 }
 
 /// The share of the light that crosses so many metres of a fog with this visibility.

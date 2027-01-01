@@ -11,7 +11,8 @@ const MAX_REACH: f32 = 1_000.0;
 /// Widest lamp for the shadows of a flat level, in metres.
 const MAX_SOFTNESS: f32 = 10.0;
 
-/// Light that an entity gives to all sides from its centre: a torch, a street lamp, a spell.
+/// Light that an entity gives to all sides from its centre: a torch, a street lamp, a spell. It is as large as
+/// the box of the entity, which makes its highlight on shiny things as wide.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Lamp {

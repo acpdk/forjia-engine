@@ -17,17 +17,21 @@
 )]
 
 mod air;
+mod bent;
 mod chance;
 mod compare;
+mod compile;
 mod cubes;
 mod file;
 mod fit;
 mod geometry;
 mod land;
+mod machine;
 mod motion;
 mod paths;
 mod prepare;
 mod sight;
+mod skins;
 mod sources;
 mod surface;
 mod tree;
