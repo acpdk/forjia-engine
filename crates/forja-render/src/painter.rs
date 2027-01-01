@@ -1,5 +1,6 @@
 mod around;
 mod flat;
+mod rain_map;
 mod rooms;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -35,6 +36,7 @@ use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
 use crate::puppets::{self, Puppets};
+use crate::rain::{self, FromAbove, RainMap};
 use crate::reflections::{self, Reflections};
 use crate::shadows::{self, ShadowMap};
 use crate::sight::Sight;
@@ -116,6 +118,7 @@ pub(crate) struct Painter {
     still: StillThings,
     /// The same maps with only what is still.
     still_sun_maps: StillMaps,
+    rain: RainMap,
     still_lamp_maps: StillMaps,
     /// Made when one is first copied.
     copier: OnceCell<Copier>,
@@ -173,6 +176,8 @@ struct Things<'a> {
     smoke: smoke::Prepared,
     /// The light copy of the scene for what reflects.
     small: Option<wgpu::BindGroup>,
+    /// What the rain sees from above, and the way from the scene to it.
+    rain: Option<FromAbove<'a>>,
 }
 
 impl Things<'_> {
@@ -316,6 +321,7 @@ impl Painter {
             lamp_maps: KeptMaps::default(),
             still: StillThings::default(),
             still_sun_maps: StillMaps::default(),
+            rain: RainMap::default(),
             still_lamp_maps: StillMaps::default(),
             copier: OnceCell::new(),
             slots: Slots::default(),
@@ -366,10 +372,12 @@ impl Painter {
     /// Draws every shadow and reflection again in the next picture, even if nothing moved.
     pub(crate) fn forget(&self) {
         self.sun_maps.forget();
+        self.rain.all.forget();
         self.sun_turns.forget();
         self.lamp_maps.forget();
         self.still.forget();
         self.still_sun_maps.forget();
+        self.rain.still.forget();
         self.still_lamp_maps.forget();
         if let Some(reflections) = self.reflections.get() {
             reflections.forget();
@@ -600,12 +608,18 @@ impl Painter {
                 let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
                 self.models.small_world((&self.device, &self.queue), frame, (shapes, is_alone))
             }),
+            rain: None,
         };
         self.find_still(frame, &mut things);
-        let boxes = frame
-            .sun
-            .shadows
+        let is_raining = rain::wets(frame) && self.small_size.is_none();
+        let boxes = (frame.sun.shadows || is_raining)
             .then(|| frame.boxes(self.models.boxes(frame).chain(things.puppets.boxes())));
+        things.rain = boxes
+            .as_ref()
+            .filter(|_| is_raining)
+            .and_then(|boxes| rain::map_of(&camera, boxes))
+            .map(|map| self.draw_rain_map(encoder, frame, &things, map));
+        let boxes = boxes.filter(|_| frame.sun.shadows);
         // In pixel art every edge is a step.
         let matters = shadows::ball_of(&frame.focused).filter(|_| self.small_size.is_none());
         let maps_of = |camera: &Camera, aspect| {
@@ -742,8 +756,8 @@ impl Painter {
         let (width, height) = eye_size;
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let depth = self.create_texture(DEPTH, usage, &[], width, height);
-        let has_contact =
-            self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
+        let has_contact = self.small_size.is_none()
+            && frame.look.as_ref().is_some_and(|look| look.contact_shade || look.rain.is_some());
         let half = wgpu::Extent3d {
             width: width.div_ceil(2),
             height: height.div_ceil(2),
@@ -1159,7 +1173,7 @@ impl Painter {
             drop(self.draw_rest(encoder, chosen, Stage::Depth, targets));
         }
         let contact = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
-        contact.shade(&self.device, encoder, &views.depth, &depth, target);
+        contact.shade(&self.device, encoder, &views.depth, &depth, target, things.rain);
     }
 
     /// Draws what the sun sees in each map, two by two in one texture.
@@ -1305,13 +1319,15 @@ impl Painter {
 
     /// Finds which things have not moved for a while, if something casts a shadow.
     fn find_still(&self, frame: &Frame, things: &mut Things<'_>) {
-        if !frame.sun.shadows && !frame.lamps.iter().any(|it| it.lamp.shadows) {
+        if !frame.sun.shadows && !rain::wets(frame) && !frame.lamps.iter().any(|it| it.lamp.shadows)
+        {
             self.still.forget();
             return;
         }
         let all = &mut [&mut things.items.things, &mut things.models.things];
         let changed = self.still.update(all);
         self.still_sun_maps.update(&changed);
+        self.rain.still.update(&changed);
         self.still_lamp_maps.update(&changed);
     }
 

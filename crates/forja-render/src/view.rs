@@ -896,6 +896,10 @@ fn view_bytes(
     numbers.extend(matters.to_array());
     let exposure = frame.look.as_ref().map_or(1.0, |look| look.exposure);
     numbers.extend([is(has_mirrors), exposure, 0.0, 0.0]);
+    let rain = frame.look.as_ref().and_then(|look| look.rain);
+    // Only the picture reads it, so it may begin again without a jump that matters.
+    let seconds = (frame.tick as f64 * f64::from(frame.tick_seconds) % 3600.0) as f32;
+    numbers.extend(rain.map_or([0.0; 4], |rain| [rain.wet, rain.falling, seconds, 0.0]));
     to_bytes(&numbers)
 }
 
