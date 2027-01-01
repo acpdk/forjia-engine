@@ -26,3 +26,4 @@
 | A soft edge on what matters has no grain very near, and what leans away from the sun does not shade itself | `a_soft_edge_has_no_grain_seen_very_near`, `what_leans_away_from_the_sun_does_not_shade_itself` |
 | What matters takes the finest map of the sun only when it is finer so or fine enough, so its shadows stay soft very near, and they do not shake when several things move apart | `what_matters_has_the_finest_map_and_the_second_one_begins_nearer`, `the_ball_around_what_matters_has_all_and_grows_in_steps` |
 | The rules say what matters by its name, and are told of one that is not in the level | `what_matters_is_found_by_its_name_and_one_that_is_missing_is_said` |
+| The light that bounces goes without steps along a model, though each pixel leaves out the probes that count little | `the_light_goes_evenly_along_a_model_that_crosses_many_probes` |
