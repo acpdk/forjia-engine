@@ -1,7 +1,7 @@
 //! People that walk, climb, fall and push.
 
 use forja_core::{Body, Ground, Quat, Ray, Vec3, World, first_divergence};
-use forja_schema::{Character, Entity, EntityPhysics, Motion, Shape, Space, TileMap};
+use forja_schema::{Character, Dig, Entity, EntityPhysics, Motion, Shape, Space, TileMap};
 
 use super::{
     Rule, SECOND, SPACES, after, cube, dynamic, fixed, floor, idle, play, scene, weightless,
@@ -407,6 +407,7 @@ fn a_character_walks_on_the_tiles_of_a_map() {
     let rows = ["..........", "......####", "...#######", "##########"];
     let map = TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "rock".to_string(),
         legend: [("#".to_string(), "wall".to_string())].into(),
         rows: rows.map(str::to_string).to_vec(),
@@ -425,6 +426,45 @@ fn a_character_walks_on_the_tiles_of_a_map() {
             assert!((person.position.x - 7.0).abs() < 0.1, "{space:?} {shape:?} {person:?}");
             assert!((0.75..0.75 + GAP).contains(&feet(&person)), "{space:?} {shape:?} {person:?}");
             assert_eq!(ground.unwrap().entity, "ground");
+        }
+    }
+}
+
+#[test]
+fn a_character_walks_through_a_hollow_that_was_dug() {
+    fn walk(world: &mut World<()>) {
+        if world.tick() == 1 {
+            // 0.6 deep and 3 wide, with a tunnel under it.
+            world.dig("ground", &Dig::Ball { middle: [4.0, 2.2], radius: 2.8 });
+            world.dig("ground", &Dig::Line { from: [2.0, -1.6], to: [6.0, -1.6], radius: 0.5 });
+        }
+        walk_right(world);
+    }
+    let map = TileMap {
+        platforms: String::new(),
+        rim: None,
+        sheet: "rock".to_string(),
+        legend: [("#".to_string(), "wall".to_string())].into(),
+        rows: vec!["#".repeat(12); 3],
+    };
+    for space in SPACES {
+        for shape in SHAPES {
+            let ground = Entity {
+                size: [12.0, 3.0, 9.0],
+                map: Some("ground".to_string()),
+                ..cube("ground", [5.0, -1.5, 0.0], fixed())
+            };
+            let mut level = scene(space, vec![person(shape, 1.0, 0.25)]);
+            level.entities.push(ground);
+            level.maps.insert("ground".to_string(), map.clone());
+            let mut lowest = f32::INFINITY;
+            play(&level, 3 * SECOND, walk, |world| {
+                lowest = lowest.min(feet(&world.bodies["person"]))
+            });
+            assert!((-0.62..-0.5).contains(&lowest), "{space:?} {shape:?} {lowest}");
+            let (person, _) = end(&level, 3, walk);
+            assert!(person.position.x > 7.0, "{space:?} {shape:?} {person:?}");
+            assert!((0.0..GAP).contains(&feet(&person)), "{space:?} {shape:?} {person:?}");
         }
     }
 }

@@ -160,6 +160,10 @@ fn measure(@builtin(position) at: vec4f) -> @location(0) vec4f {
 // close hides, of 3 x 3: with these weights each of the four beginnings of `near_sun` counts the same.
 @fragment
 fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    return joined(at, 0);
+}
+
+fn joined(at: vec4f, rain: f32) -> vec4f {
     let size = vec2i(textureDimensions(rough));
     let middle = textureLoad(rough, vec2i(at.xy), 0).rg;
     let away = abs(middle.g);
@@ -174,7 +178,51 @@ fn smooth_out(@builtin(position) at: vec4f) -> @location(0) vec4f {
         let tent = max(vec2f(2) - abs(vec2f(beside)), vec2f(0));
         hidden += vec2f(f32(other.g < 0), 1) * weight * tent.x * tent.y;
     }
-    return vec4f(sum.r / sum.g, away, hidden.r / hidden.g, 0);
+    return vec4f(sum.r / sum.g, away, hidden.r / hidden.g, rain);
+}
+
+// What the rain sees from above, and the way from the scene to it.
+@group(1) @binding(1) var from_above: texture_depth_2d;
+@group(1) @binding(2) var<uniform> to_above: mat4x4f;
+
+// Metres of something over a place that do not shelter it, such as the slope of the ground around it.
+const LEAST_ROOF = 0.2;
+// Pixels of the map to each side that are joined, because rain never falls straight. So a wall gets half of
+// what falls beside it, and what is under a roof is wet near its edge.
+const SLANT = 3.0;
+
+// How much of the rain falls on a place, from 0 to 1.
+fn rain_on(place: vec3f) -> f32 {
+    let seen = (to_above * vec4f(place, 1)).xyz;
+    let edge = max(abs(seen.x), abs(seen.y));
+    if edge >= 1 { return 1.0; }
+    let side = vec2f(textureDimensions(from_above));
+    let spot = (vec2f(seen.x, -seen.y) * 0.5 + 0.5) * side;
+    let depth = seen.z - LEAST_ROOF * length(transpose(to_above)[2].xyz);
+    var open = 0.0;
+    var all = 0.0;
+    let first = floor(spot - SLANT + 0.5);
+    for (var index = 0; index < 36; index++) {
+        let pixel = first + vec2f(f32(index % 6), f32(index / 6));
+        let tent = max(SLANT - abs(pixel + 0.5 - spot), vec2f(0));
+        let share = tent.x * tent.y;
+        let highest = textureLoad(from_above, vec2i(clamp(pixel, vec2f(0), side - 1)), 0);
+        open += share * f32(highest >= depth);
+        all += share;
+    }
+    // It does not end at once.
+    return mix(open / all, 1.0, smoothstep(0.85, 1.0, edge));
+}
+
+// The same as `smooth_out`, and the last number is how much of the rain falls there.
+@fragment
+fn smooth_in_rain(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let size = vec2f(textureDimensions(rough));
+    let away = abs(textureLoad(rough, vec2i(at.xy), 0).g);
+    let corner = at.xy / size * 2 - 1;
+    let column = column_at(vec2f(corner.x, -corner.y));
+    let front = select(-view.eye.xyz, normalize(transpose(view.view_projection)[3].xyz), view.eye.w > 0);
+    return joined(at, rain_on(column.start + column.toward * (away / dot(column.toward, front))));
 }
 
 // Joins four places of `smooth_out`, two pixels away, so that the shade is the mean of 8 x 8 pixels.

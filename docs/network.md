@@ -3,6 +3,12 @@
 `forja-net` plays one game from several places. The rules know nothing of it: they read what each player does
 with `Input::player`, and a game for several is written, run and verified as one for one player.
 
+## What the rules say
+
+- `Game::PLAYERS` is how many can play, and `Input::player` what each does.
+- `Game::seen_by` gives each player their camera, their look and their texts. The world is the same for all, so nothing
+  that only one may know is safe in it. `capture --player N` shows what a player sees.
+
 ## How it works
 
 Every computer plays the same rules, which give the same bits everywhere, so only what the players do is
@@ -31,25 +37,115 @@ player.
 
 ## Connections
 
+A game has the commands `serve` and `join` when its `Cargo.toml` asks for them, with
+`forja-cli = { …, features = ["online"] }`, as [the example](../examples/together) does:
+
+    cargo run -p together -- serve examples/together/scene.json --players 2
+    cargo run -p together -- join 127.0.0.1:4433 examples/together/scene.json --fingerprint HEX \
+        --inputs examples/together/inputs.json
+
+A person joins with a window: `play SCENE --bindings FILE --join 127.0.0.1:4433 --fingerprint HEX`. The game goes on while
+their window is hidden, and then they do nothing in it.
+
+`serve` writes at once a line with its `address` and its `fingerprint`, begins when the players are in and ends when the
+rules say so, after `--ticks`, or when nobody has been in for 30 seconds. `join` ends with the game or with its input
+log. A server on the internet needs its UDP port open.
+
 `forja-connect` opens them. `Door` is the one of the server, `Line` the one of each player, and both carry packets
-without waiting for one that was lost. They speak WebTransport, so the same door will serve computers, phones and
+without waiting for one that was lost. They speak WebTransport, so the same door serves computers and
 browsers, over one UDP port.
+
+A page joins with the same command line, which `package_web.py` puts in it or its address says:
+`?argument=play&argument=scene.json&…`. It needs Chrome, Firefox or Safari 26.4, and to come over HTTPS. The game may
+stand still for some tenths of a second while the browser compiles it, and then it catches up.
+`scripts/check_web.py` plays such a game.
 
 - Everything is encrypted. Who joins knows that the server is the right one by its fingerprint, 64 digits that go with
   the address, or because the system trusts it, as with a page.
 - A door takes as many as it is told, 16 from one address, and drops what somebody sends faster than a game reads.
+- A `Host` gives each one who comes a place, and the game begins when all that it waits for are in. Who plays another
+  version of the game is told so. Who loses the connection comes back to the same place, which only the secret number
+  of their computer opens. When there is no other, who comes gets the one of who has been away for 30 seconds.
+- Who comes when the game has begun, or was away for over 30 seconds, gets a copy of it as it is, compressed: 1 KB with
+  12 balls and 7 KB with 600. The physics keep things that no copy has, so at that tick everybody saves the game and
+  goes on from it, which makes all of them equal again. That tick takes 0.4 ms longer with 12 balls and 6 ms with 600,
+  at most once every 5 seconds. A game whose [`World::save`](../crates/forja-core/src/save.rs) fails cannot be entered
+  once it has begun.
 - In one computer, a packet goes and comes back in about 0.1 ms, so what is felt is the network and not the engine.
 
 ## What it does not do well
 
-- A player far away who turns suddenly is seen to go on for as long as the news take, and then put in their place.
-  The rules help when nothing turns or stops at once.
+- A player far away who turns suddenly is seen to go on for as long as the news take, and then to slide to their
+  place, with half or less of it left after 0.07 seconds. What the rules put far away is seen there at once. The
+  rules help when nothing turns or stops at once.
 - Every computer has the whole game, so a cheat can see through walls. It cannot do what the rules do not allow.
 - What was guessed wrong is played again, as many ticks as the delay lasts: with 100 ms between both, about 13 ticks at
   120 per second, and all of them have to fit in the time of a picture. On one core of a server that takes 1 ms with
   40 balls that push each other, 4 ms with 150 and 13 ms with 600. A game with heavy physics needs fewer ticks per
   second or fewer things that move.
-- For the same reason it is meant for tens of players and not for hundreds.
+- For the same reason it is meant for tens of players. For hundreds there is [another way](#hundreds-of-players).
+
+## Hundreds of players
+
+A game with a `Game::SIGHT` is played in another way: each player only has the things nearer than those metres. The
+commands are the same, and [crowd](../examples/crowd) is such a game. Players come and go at any time.
+
+| | Everybody has the whole game | With a `SIGHT` |
+|---|---|---|
+| For | Some tens of players | Hundreds in one server |
+| What is sent | What the players do | How near things are, and what the players near do |
+| The same in every computer | To the last bit | About 2 cm beside the player, and 2 cm more for every 10 m |
+| A cheat sees | Everything | What is near |
+
+- The rules are the same ones. The client runs them for what it has, so what its player does still shows in the next
+  tick, and the server only tells what the client would guess wrong.
+- `Game::place_of` says where each player is. The rules must accept that a thing is missing, because in a client most
+  are.
+- What the rules create is named after who creates it, such as `shot_7_2`, and not after a count of the whole game: a
+  client that does not know of a far shot would count another number.
+- The game's own state goes to everybody whenever it changes, so it is for a few things. What belongs to somebody goes
+  in the `values` of their entity.
+- `join` tells how many `things` the player had at the end, and no `hash`, because nobody has the whole game.
+- What is fixed in the scene and nobody changed is never sent.
+
+Measured with `cargo test --release -p forja-net --lib how_much -- --ignored --nocapture` in a cloud machine with 4
+cores, at 30 ticks per second, which leaves 33 ms for each. There are two boxes for each player, 40 m of sight, 40 to
+60 ms of delay and 2% of packets lost:
+
+| Players | Side of the field | The tick | Its packets | To each player | Others are seen wrong by |
+|---|---|---|---|---|---|
+| 200 | 280 m | 1.2 ms | 2.1 ms | 11 KB/s | 0.1 m at `p95` |
+| 1,000 | 632 m | 8 ms | 11 ms | 12 KB/s | 0.1 m at `p95` |
+| 1,000 | 316 m | 11 ms | 29 ms | 43 KB/s | 0.3 m at `p95` |
+
+The last one is more than that machine can do.
+
+### One world in several servers
+
+`ApartServer::of_several` shares a world out. Each server has a site, and each place belongs to the nearest one. So far
+it is a part of `forja-net`: no command opens the connections between servers yet.
+
+- What a thing is counts in one server only. The others have what is within sight of their zone, told by its server
+  after each tick with the same packets that a client gets, straight from one to another.
+- All of them play the same rules at the same time, so a push or a shot across a border is worked out on both sides, and
+  each server keeps the result for what is its own.
+- What goes more than 1 m out of a zone is given to the other server, which goes on from there. Until the other one has
+  all of it, the first still decides.
+- A client has a line to each server whose zone is in sight, and says to all of them what its player does. Crossing a
+  border opens no connection, and nothing goes through another server.
+- Nobody has to know where a player is to let them in: any server tells them which one to go to.
+- The game's own state is of each server, and a client takes that of its zone. What must be one for the whole world goes
+  in the `values` of an entity.
+
+Measured as above with `how_much_several`, 4 servers, and 1 to 2 ms with 0.5% of packets lost between them:
+
+| Players | Side of the field | The tick of each | Packets for clients | Packets for servers | To the other servers |
+|---|---|---|---|---|---|
+| 1,000 | 632 m | 2.9 ms | 2.7 ms | 1.3 ms | 51 KB/s |
+| 1,000 | 316 m | 4.5 ms | 7.6 ms | 1.7 ms | 125 KB/s |
+
+One server alone takes 20 ms and 39 ms in all for the same, measured in the same run. Nobody was lost or was in two places for
+more than a third of a second, and what went from one server to another was at most 3 cm from where it was going.
 
 ## Trying it
 
@@ -58,7 +154,8 @@ computer for each player over an invented network. It gives the same answer ever
 
 | Field | What it says of each player |
 |---|---|
-| `error_m`, `own_error_m` | How far things were seen from where they really were at that tick, and the same for the `--entity` of this player. Over 0.1 m at `p95` others seem to jump: make them turn and stop less suddenly |
+| `error_m`, `own_error_m` | How far things were seen from where they really were at that tick, and the same for the `--entity` of this player. Over 0.3 m at `p95` others are seen where they are not: make them turn and stop less suddenly |
+| `jump_m` | How much farther than it really did something seemed to go in one tick, which is what is seen as a jump |
 | `ahead_ms` | How far ahead of the last news the game is played. Nobody feels it in what they do |
 | `late_ticks` | Ticks that the server had to guess because nothing had arrived. About 1 of every 100 is normal |
 | `stopped_ticks` | Ticks in which the game stood still, without news for half a second |

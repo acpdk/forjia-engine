@@ -36,6 +36,8 @@ struct View {
     matters: vec4f,
     // 1 when `mirrors.wgsl` adds later what shiny surfaces reflect.
     mirrors: vec4f,
+    // How wet the open air leaves things, how much rain falls, and seconds since the game began.
+    rain: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 // The four maps, two by two.
@@ -49,7 +51,7 @@ struct Lamp {
     color: vec4f,
     // Where the maps begin for each axis, and which is the first.
     maps: vec4f,
-    // 1 plus its row in `flat_shadows`, or 0 without one; and half its width there.
+    // 1 plus its row in `flat_shadows`, or 0 without one; half its width there; and half of its size.
     flat_row: vec4f,
 }
 @group(0) @binding(3) var<uniform> lamps: array<Lamp, 128>;
@@ -212,11 +214,12 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32,
     return saturate((light - least) / (1 - least));
 }
 
-// Metres that a pixel of the picture covers at a place.
+// Metres that a pixel of the picture covers at a place, or 0 in a room, which does not say how many it has.
 fn pixel_at(place: vec3f) -> f32 {
+    if view.air.w == 0 { return 0.0; }
     let rows = transpose(view.view_projection);
     let away = dot(rows[3], vec4f(place, 1));
-    return max(away, 0) * 2 / (length(rows[1].xyz) * max(view.air.w, 1));
+    return max(away, 0) * 2 / (length(rows[1].xyz) * view.air.w);
 }
 
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
@@ -438,6 +441,16 @@ fn metres_away(depth: f32) -> f32 {
     return NEAR * FAR / (FAR - depth * (FAR - NEAR));
 }
 
+// How much the shade of what is close counts, because prepared light knows the large one already.
+const SHADE_LEFT = 0.25;
+
+fn shade_left(open: f32) -> f32 {
+    return select(open, mix(1.0, open, SHADE_LEFT), has_prepared());
+}
+
+// How much of the rain falls on the pixel that is being drawn, once `contact_at` has looked at it.
+var<private> rained_on: f32 = 0.0;
+
 // How much of the sun gets past what is close to the pixel that is being drawn, once `contact_at` has
 // looked at it.
 var<private> past_near: f32 = 1.0;
@@ -451,16 +464,20 @@ fn contact_at(pixel: vec4f) -> f32 {
     let part = fract(at);
     var sum = vec2f(0);
     var hidden = 0.0;
+    var wet = 0.0;
     for (var index = 0; index < 4; index++) {
         let corner = vec2i(index & 1, index >> 1);
-        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0).rgb;
+        let shade = textureLoad(contact, clamp(vec2i(floor(at)) + corner, vec2i(0), size - 1), 0);
         let beside = mix(1 - part, part, vec2f(corner));
         let weight = (beside.x * beside.y + 0.01) * max(1 - abs(shade.g - away) / (away * 0.03), 0);
         sum += vec2f(shade.r, 1) * weight;
         hidden += shade.b * weight;
+        wet += shade.a * weight;
     }
+    rained_on = wet / max(sum.g, 0.0001);
     past_near = 1 - hidden / max(sum.g, 0.0001);
-    return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+    let open = select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+    return shade_left(open);
 }
 
 // The light that arrives from all sides at places spread through each room, as in `bounce.wgsl`.
@@ -482,6 +499,8 @@ fn bounced_along(room: i32, at: vec3f, axis: u32) -> vec3f {
 // of all that arrives there the rooms know.
 fn bounced(place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
+    // It knows also what is in the rooms.
+    if has_prepared() { return sum; }
     for (var index = 0; index < room_count(); index++) {
         let at = in_room(index, vec4f(place, 1));
         let share = share_of_room(at) * (1 - sum.a);
@@ -499,6 +518,7 @@ fn bounced(place: vec3f, normal: vec3f) -> vec4f {
 // Light from all sides on a surface at `place` that looks at `normal`: that of its room, that of the
 // things around the camera, and that of the sky.
 fn light_around(place: vec3f, normal: vec3f) -> vec3f {
+    if KNOWS_FLAT && levels[0].w < 0 { return flat_around(place, normal); }
     let near = bounced(place, normal);
     if near.a >= 1 { return near.rgb; }
     let around = arriving(place, normal);
@@ -537,6 +557,8 @@ fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
 struct Ray {
     light: vec3f,
     toward: vec3f,
+    // How wide what sends it is seen from here, as `seen_width` says.
+    width: f32,
 }
 
 // What a surface reflects seen from its side: all, unless it reflects less from the front than any real
@@ -545,15 +567,28 @@ fn grazed(reflection: vec3f) -> f32 {
     return saturate(max(reflection.r, max(reflection.g, reflection.b)) * 50);
 }
 
+// Half of the size of a lamp as a part of how far it is.
+fn seen_width(lamp: Lamp, distance: f32) -> f32 {
+    return lamp.flat_row.z / max(distance, 0.1);
+}
+
 // Highlight of the light: GGX with the height-correlated Smith term, as in the glTF definition.
 fn highlight(normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, reflection: vec3f) -> vec3f {
+    return wide_highlight(normal, eye, light, roughness, 0, reflection);
+}
+
+// The same for a light of a width, which spreads it as Brian Karis says (2013). With a point, what is smooth
+// would have a small dot of endless light, which comes and goes between pixels.
+fn wide_highlight(
+    normal: vec3f, eye: vec3f, light: vec3f, roughness: f32, width: f32, reflection: vec3f,
+) -> vec3f {
     let half_way = normalize(eye + light);
     let to_light = max(dot(normal, light), 0);
     // A material of the game may light the side that looks away, which has no shine.
     if to_light == 0 { return vec3f(0); }
     let to_eye = max(dot(normal, eye), 0.0001);
     let to_half = max(dot(normal, half_way), 0);
-    let a = roughness * roughness;
+    let a = min(roughness * roughness + width / 2, 1);
     let a2 = a * a;
     let spread = to_half * to_half * (a2 - 1) + 1;
     let hidden = to_light * sqrt(to_eye * to_eye * (1 - a2) + a2)
@@ -759,7 +794,9 @@ fn deep_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
 fn lamp_share(lamp: Lamp, distance: f32, nearest: f32) -> f32 {
     let part = saturate(distance / lamp.reach);
     let end = 1 - part * part * part * part;
-    return end * end / max(distance * distance, nearest * nearest);
+    // Beside a large lamp there is no more light than on the lamp itself.
+    let least = max(nearest, lamp.flat_row.z);
+    return end * end / max(distance * distance, least * least);
 }
 
 fn lamp_at(index: u32, place: vec3f, normal: vec3f) -> Ray {
@@ -769,8 +806,9 @@ fn lamp_at(index: u32, place: vec3f, normal: vec3f) -> Ray {
     let share = lamp_share(lamp, distance, 0.1);
     let toward = away / max(distance, 0.0001);
     let facing = dot(normal, toward);
-    if (facing <= 0 && !LIGHTS_BEHIND) || share <= 0 { return Ray(vec3f(0), toward); }
-    return Ray(lamp.color.rgb * share * lit_share(facing, lamp_shadow(lamp, -away, normal)), toward);
+    if (facing <= 0 && !LIGHTS_BEHIND) || share <= 0 { return Ray(vec3f(0), toward, 0); }
+    let light = lamp.color.rgb * share * lit_share(facing, lamp_shadow(lamp, -away, normal));
+    return Ray(light, toward, seen_width(lamp, distance));
 }
 
 // Takes the next lamp out of the ones of a tile, or says 128 when there are no more. Each part is
@@ -782,49 +820,6 @@ fn next_lamp(left: ptr<function, vec4u>) -> u32 {
     if bits.z != 0 { (*left).z = bits.z & (bits.z - 1); return 64 + firstTrailingBit(bits.z); }
     if bits.w != 0 { (*left).w = bits.w & (bits.w - 1); return 96 + firstTrailingBit(bits.w); }
     return 128;
-}
-
-// Light of the lamps on something flat that looks at all of them. `normal` is its front.
-fn even_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
-    var left = lamps_near(pixel);
-    var sum = vec3f(0);
-    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
-        let lamp = lamps[index];
-        let away = place - lamp.place;
-        let share = lamp_share(lamp, length(away), 0.1);
-        if share <= 0 { continue; }
-        sum += lamp.color.rgb * share * lamp_shadow(lamp, away, normal);
-    }
-    return sum;
-}
-
-// Furthest to one side that a light comes from for a drawing with volume, for each metre before it.
-const MOST_ASIDE = 1.4;
-
-// How much of a light arrives, next to what the flat front receives: 1 where `normal` looks to the
-// front, more where it turns to the light, whatever the depth at which the light is.
-fn facing_beside(normal: vec3f, front: vec3f, toward: vec3f) -> f32 {
-    let before = dot(toward, front);
-    let aside = toward - front * before;
-    let far = length(aside);
-    let side = aside / max(max(before, 0.0), far / MOST_ASIDE + 0.0001);
-    return max(dot(normal, front) + dot(normal, side), 0.0);
-}
-
-// The same as `even_lamps_on`, on a drawing with volume whose relief is `normal`.
-fn raised_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f, front: vec3f) -> vec3f {
-    var left = lamps_near(pixel);
-    var sum = vec3f(0);
-    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
-        let lamp = lamps[index];
-        let away = place - lamp.place;
-        let share = lamp_share(lamp, length(away), 0.1);
-        if share <= 0 { continue; }
-        let facing = facing_beside(normal, front, -away);
-        if facing <= 0 { continue; }
-        sum += lamp.color.rgb * share * facing * lamp_shadow(lamp, away, front);
-    }
-    return sum;
 }
 
 fn lamps_near(pixel: vec4f) -> vec4u {

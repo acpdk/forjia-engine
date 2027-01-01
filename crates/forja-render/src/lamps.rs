@@ -111,7 +111,7 @@ pub(crate) fn lamp_numbers(
         first,
         flat,
         softness / 2.0,
-        0.0,
+        placed.width() / 2.0,
         0.0,
     ]
 }

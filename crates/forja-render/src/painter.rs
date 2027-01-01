@@ -1,21 +1,29 @@
 mod around;
+mod flat;
+mod passes;
+mod rain_map;
 mod rooms;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use forja_schema::{Camera, Look, Screen};
 use glam::Mat4;
 
+pub(crate) use self::passes::begin_again;
+use self::passes::{begin_maps, begin_over, enter};
 use crate::adapt::Adapt;
 use crate::cloths::{self, Cloths};
 use crate::coats::{self, Coats};
 use crate::contact::{Contact, create_shade};
 use crate::cull::{self, Cull, Target};
+use crate::device::{Device, Known};
 use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
 use crate::finish::{self, Finish, create_step};
+use crate::flat_bounces::FlatBounces;
 use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
@@ -32,7 +40,9 @@ use crate::order::{Order, Part};
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
+use crate::pools::PoolPainter;
 use crate::puppets::{self, Puppets};
+use crate::rain::{self, FromAbove, RainMap};
 use crate::reflections::{self, Reflections};
 use crate::shadows::{self, ShadowMap};
 use crate::sight::Sight;
@@ -45,13 +55,15 @@ use crate::squeeze;
 use crate::stages::{self, Stages};
 use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
+use crate::summed::{Adder, Summed};
 use crate::texts::Texts;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
 use crate::world::{Around, World};
 use crate::{
-    Art, Frame, Item, LEAST_RESOLUTION, Quality, RenderError, items, models, sprites, view,
+    Art, Frame, Item, LEAST_RESOLUTION, PreparedLight, Quality, RenderError, items, models,
+    sprites, view,
 };
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -75,7 +87,7 @@ const HIDDEN_SIDE: u32 = 60;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
-    pub(crate) device: wgpu::Device,
+    pub(crate) device: Device,
     pub(crate) queue: wgpu::Queue,
     views: Views,
     sky: SkyPainter,
@@ -83,8 +95,12 @@ pub(crate) struct Painter {
     volume: OnceCell<Volume>,
     /// The same for water.
     water: OnceCell<WaterPainter>,
+    /// The same for pools.
+    pools: OnceCell<PoolPainter>,
     /// Made when a scene first asks for its light.
     world: OnceCell<World>,
+    prepared: BTreeMap<String, Summed>,
+    adder: OnceCell<Adder>,
     items: Items,
     coats: Coats,
     pub(crate) models: Models,
@@ -94,6 +110,8 @@ pub(crate) struct Painter {
     pub(crate) cull: OnceCell<Cull>,
     sprites: Sprites,
     flat_shadows: FlatShadows,
+    /// Made when a scene first asks for them.
+    flat_bounces: OnceCell<FlatBounces>,
     puppets: Puppets,
     particles: Particles,
     smoke: SmokePainter,
@@ -112,6 +130,7 @@ pub(crate) struct Painter {
     still: StillThings,
     /// The same maps with only what is still.
     still_sun_maps: StillMaps,
+    rain: RainMap,
     still_lamp_maps: StillMaps,
     /// Made when one is first copied.
     copier: OnceCell<Copier>,
@@ -169,6 +188,8 @@ struct Things<'a> {
     smoke: smoke::Prepared,
     /// The light copy of the scene for what reflects.
     small: Option<wgpu::BindGroup>,
+    /// What the rain sees from above, and the way from the scene to it.
+    rain: Option<FromAbove<'a>>,
 }
 
 impl Things<'_> {
@@ -261,6 +282,11 @@ impl Painter {
         let (device, queue) = adapter.request_device(&descriptor).await.map_err(gpu)?;
         #[cfg(target_arch = "wasm32")]
         crate::mistakes::keep(&device);
+        Self::with(Device::new(device, Known::default()), queue)
+    }
+
+    /// Prepares everything that `device` draws with.
+    fn with(device: Device, queue: wgpu::Queue) -> Result<Self, RenderError> {
         let watch = Watch::start(&device, wgpu::ErrorFilter::Validation);
         let views = Views::new(&device);
         let sky = SkyPainter::new(&device, &views);
@@ -286,7 +312,10 @@ impl Painter {
             sky,
             volume: OnceCell::new(),
             water: OnceCell::new(),
+            pools: OnceCell::new(),
             world: OnceCell::new(),
+            prepared: BTreeMap::new(),
+            adder: OnceCell::new(),
             items,
             coats,
             models,
@@ -295,6 +324,7 @@ impl Painter {
             cull: OnceCell::new(),
             sprites,
             flat_shadows: FlatShadows::default(),
+            flat_bounces: OnceCell::new(),
             puppets,
             particles,
             smoke: SmokePainter::default(),
@@ -311,6 +341,7 @@ impl Painter {
             lamp_maps: KeptMaps::default(),
             still: StillThings::default(),
             still_sun_maps: StillMaps::default(),
+            rain: RainMap::default(),
             still_lamp_maps: StillMaps::default(),
             copier: OnceCell::new(),
             slots: Slots::default(),
@@ -331,6 +362,13 @@ impl Painter {
 
     /// Prepares what the next frames name, instead of what there was.
     pub(crate) fn load(&mut self, art: &Art) -> Result<(), RenderError> {
+        let known = Known::of(art);
+        if known != self.device.known {
+            // No game that needs only one kind of light waits for shaders that have both.
+            let device = Device::new(wgpu::Device::clone(&self.device), known);
+            let new = Self::with(device, self.queue.clone())?;
+            *self = Self { most_resolution: self.most_resolution, ..new };
+        }
         let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.forget_all();
@@ -342,6 +380,9 @@ impl Painter {
         self.flat_shadows.load(art);
         self.puppets.load(&self.device, (&self.views, &self.sprites), art);
         self.particles.load(&self.device, &self.queue, (art, &self.views));
+        let prepared = art.prepared_light.iter();
+        let sum = |light: &PreparedLight| Summed::new(&self.device, &self.queue, light);
+        self.prepared = prepared.map(|(name, it)| (name.clone(), sum(it))).collect();
         self.letters.load(&art.fonts);
         if !art.fonts.is_empty() {
             self.labels.get_ready();
@@ -361,16 +402,21 @@ impl Painter {
     /// Draws every shadow and reflection again in the next picture, even if nothing moved.
     pub(crate) fn forget(&self) {
         self.sun_maps.forget();
+        self.rain.all.forget();
         self.sun_turns.forget();
         self.lamp_maps.forget();
         self.still.forget();
         self.still_sun_maps.forget();
+        self.rain.still.forget();
         self.still_lamp_maps.forget();
         if let Some(reflections) = self.reflections.get() {
             reflections.forget();
         }
         if let Some(world) = self.world.get() {
             world.forget();
+        }
+        if let Some(bounces) = self.flat_bounces.get() {
+            bounces.forget();
         }
     }
 
@@ -595,12 +641,18 @@ impl Painter {
                 let shapes = shapes.iter().copied().chain(coats).chain(frame.boxes_of_pieces());
                 self.models.small_world((&self.device, &self.queue), frame, (shapes, is_alone))
             }),
+            rain: None,
         };
         self.find_still(frame, &mut things);
-        let boxes = frame
-            .sun
-            .shadows
+        let is_raining = rain::wets(frame) && self.small_size.is_none();
+        let boxes = (frame.sun.shadows || is_raining)
             .then(|| frame.boxes(self.models.boxes(frame).chain(things.puppets.boxes())));
+        things.rain = boxes
+            .as_ref()
+            .filter(|_| is_raining)
+            .and_then(|boxes| rain::map_of(&camera, boxes))
+            .map(|map| self.draw_rain_map(encoder, frame, &things, map));
+        let boxes = boxes.filter(|_| frame.sun.shadows);
         // In pixel art every edge is a step.
         let matters = shadows::ball_of(&frame.focused).filter(|_| self.small_size.is_none());
         let maps_of = |camera: &Camera, aspect| {
@@ -625,10 +677,11 @@ impl Painter {
         } else {
             FlatMaps::default()
         };
+        let prepared = self.light_prepared(encoder, frame);
         let rooms = reflections::rooms_of(&frame.rooms, camera.position.into());
         // A picture alone cannot wait, and in pixel art every pixel is exact.
         let spread = if is_alone || self.small_size.is_some() { 1 } else { frame.quality.spread };
-        self.draw_rooms(encoder, frame, &things, (&rooms, spread), |room| {
+        self.draw_rooms(encoder, frame, &things, (&rooms, spread, prepared), |room| {
             let map =
                 boxes.as_ref().and_then(|boxes| shadows::map_of_room(&frame.sun, room, boxes));
             RoomView::new(room, frame, map, (many.as_ref(), &flat))
@@ -643,7 +696,13 @@ impl Painter {
             };
             self.sun_turns.next(&maps, spread, is_kept)
         });
-        let world = self.light_world(encoder, (frame, is_alone, spread), &shapes);
+        let size = (width, height);
+        let world = prepared
+            .cloned()
+            .or_else(|| self.light_world(encoder, (frame, is_alone, spread), &shapes))
+            .or_else(|| {
+                self.light_flat(encoder, (frame, is_alone), (&camera, size), &things, &flat)
+            });
         if world.is_some() {
             self.end_stage(encoder, "bounced light");
         }
@@ -735,8 +794,8 @@ impl Painter {
         let (width, height) = eye_size;
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let depth = self.create_texture(DEPTH, usage, &[], width, height);
-        let has_contact =
-            self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.contact_shade);
+        let has_contact = self.small_size.is_none()
+            && frame.look.as_ref().is_some_and(|look| look.contact_shade || look.rain.is_some());
         let half = wgpu::Extent3d {
             width: width.div_ceil(2),
             height: height.div_ceil(2),
@@ -789,6 +848,7 @@ impl Painter {
         let has_water = !frame.waters.is_empty();
         let goes_on = has_mirrors
             || has_water
+            || !frame.pools.is_empty()
             || !things.behind.is_empty()
             || !things.films.is_empty()
             || !things.particles.is_empty()
@@ -839,6 +899,13 @@ impl Painter {
                 let to = (light, &depth);
                 self.coats.through().lay(&self.device, encoder, view, &things.films, to);
                 self.end_stage(encoder, "films");
+            }
+            if !frame.pools.is_empty() {
+                let pools = self.pools.get_or_init(|| PoolPainter::new(&self.device, &self.views));
+                let view = (&views.picture, views.matrix, stage);
+                let card = (&self.device, &self.queue);
+                pools.draw(card, encoder, view, frame, (light, &depth));
+                self.end_stage(encoder, "pools");
             }
             let whole = (&depth, eye_size);
             coarse = self.particles.draw_coarse(
@@ -1152,7 +1219,7 @@ impl Painter {
             drop(self.draw_rest(encoder, chosen, Stage::Depth, targets));
         }
         let contact = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
-        contact.shade(&self.device, encoder, &views.depth, &depth, target);
+        contact.shade(&self.device, encoder, &views.depth, &depth, target, things.rain);
     }
 
     /// Draws what the sun sees in each map, two by two in one texture.
@@ -1298,13 +1365,15 @@ impl Painter {
 
     /// Finds which things have not moved for a while, if something casts a shadow.
     fn find_still(&self, frame: &Frame, things: &mut Things<'_>) {
-        if !frame.sun.shadows && !frame.lamps.iter().any(|it| it.lamp.shadows) {
+        if !frame.sun.shadows && !rain::wets(frame) && !frame.lamps.iter().any(|it| it.lamp.shadows)
+        {
             self.still.forget();
             return;
         }
         let all = &mut [&mut things.items.things, &mut things.models.things];
         let changed = self.still.update(all);
         self.still_sun_maps.update(&changed);
+        self.rain.still.update(&changed);
         self.still_lamp_maps.update(&changed);
     }
 
@@ -1408,60 +1477,4 @@ fn maps_of_lamp(lamp: &LampShadow) -> impl Iterator<Item = Map> {
         matrix: map.matrix,
         origin: Some((0, 0)),
     })
-}
-
-/// Goes on drawing over what `light` has, behind the things that are nearer in `depth`.
-fn begin_again<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    light: &wgpu::TextureView,
-    depth: &wgpu::TextureView,
-) -> wgpu::RenderPass<'a> {
-    begin_over(encoder, light, depth, wgpu::LoadOp::Load)
-}
-
-fn begin_over<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    light: &wgpu::TextureView,
-    depth: &wgpu::TextureView,
-    load: wgpu::LoadOp<wgpu::Color>,
-) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("particles"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: light,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-        })],
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: depth,
-            // It is only read, by the shaders too.
-            depth_ops: None,
-            stencil_ops: None,
-        }),
-        ..Default::default()
-    })
-}
-
-fn begin_maps<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    target: &wgpu::TextureView,
-    load: wgpu::LoadOp<f32>,
-) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("shadows"),
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: target,
-            depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
-            stencil_ops: None,
-        }),
-        ..Default::default()
-    })
-}
-
-/// Draws only in the place of a map from now on. Returns what is seen in it.
-fn enter(pass: &mut wgpu::RenderPass<'_>, map: &Map) -> Sight {
-    let ((left, top), side) = (map.corner, map.side as f32);
-    pass.set_viewport(left as f32, top as f32, side, side, 0.0, 1.0);
-    Sight::new(map.matrix, map.side)
 }

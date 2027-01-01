@@ -104,7 +104,7 @@ pub(crate) fn map_of_room(sun: &Sun, room: &Item, items: &[Item]) -> Option<Shad
 }
 
 /// Nearest and furthest that things are from `from` along `direction`.
-fn range_of(items: &[Item], from: Vec3, direction: Vec3) -> Option<(f32, f32)> {
+pub(crate) fn range_of(items: &[Item], from: Vec3, direction: Vec3) -> Option<(f32, f32)> {
     let mut range = (f32::INFINITY, f32::NEG_INFINITY);
     for item in items {
         let middle = (Vec3::from(item.position) - from).dot(direction);
@@ -188,9 +188,14 @@ pub(crate) fn reach_of(items: &[Item], place: Vec3, forward: Vec3) -> Option<(f3
     Some((steady(near.max(NEAR_METRES), false), steady(far, true).min(FAR_METRES)))
 }
 
-/// Looks from the sun at a ball. Everything between `lowest` and `highest` towards the sun may cast
+/// Looks from the sun, or from where the rain comes, at a ball. Everything between `lowest` and `highest` towards the sun may cast
 /// a shadow on it.
-fn look_from(sun: Vec3, middle: Vec3, radius: f32, (lowest, highest): (f32, f32)) -> ShadowMap {
+pub(crate) fn look_from(
+    sun: Vec3,
+    middle: Vec3,
+    radius: f32,
+    (lowest, highest): (f32, f32),
+) -> ShadowMap {
     let across = sun.any_orthonormal_vector();
     let up = sun.cross(across);
     let pixel = 2.0 * radius / SIDE as f32;

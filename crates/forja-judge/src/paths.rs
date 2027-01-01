@@ -1,15 +1,16 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use forja_assets::{Model, in_parallel};
-use forja_render::{Art, Frame, PlacedGroup, PlacedLamp, PlacedModel};
-use forja_schema::{Camera, FAR_METRES, Heights, NEAR_METRES, Projection};
+use forja_render::{Art, Frame, PlacedCloth, PlacedCoat, PlacedGroup, PlacedLamp, PlacedModel};
+use forja_schema::{Camera, FAR_METRES, Heights, Look, NEAR_METRES, Projection};
 use glam::{Mat3, Quat, Vec3};
 
 use crate::air::{Air, TO_EACH_SIDE, from_before, turned};
 use crate::chance::Chance;
-use crate::geometry::Geometry;
-use crate::surface::{Surface, environment, of_material, plain};
+use crate::geometry::{Geometry, Kind};
+use crate::skins::{Skins, Spot, coats_of};
+use crate::surface::{Looks, Surface, environment, of_material, plain};
 use crate::tree::Touch;
 
 /// The heights of the models that are a ground.
@@ -23,6 +24,9 @@ pub(crate) const MOST_BOUNCES: u32 = 256;
 /// `sky.wgsl`.
 const SUN_BRIGHTNESS: f32 = 40.0;
 const SUN_EDGE: [f32; 2] = [0.999_90, 0.999_96];
+/// Metres between two pixels of what is a metre away, for a material that asks how something changes
+/// between them.
+const PIXEL: f32 = 1e-4;
 /// Of the box of the entity of a lamp, as in `lamp_shadows.rs`.
 const INSIDE: f32 = 0.99;
 
@@ -31,6 +35,7 @@ pub struct Judge<'a> {
     pub(crate) frame: &'a Frame,
     pub(crate) models: &'a BTreeMap<String, Model>,
     pub(crate) lands: Lands,
+    pub(crate) skins: Skins<'a>,
     geometry: Geometry,
     air: Option<Air>,
     to_sun: Vec3,
@@ -96,29 +101,47 @@ pub(crate) struct Hit {
     /// shade themselves.
     raised: Vec3,
     /// Of the triangle, on the side that is seen.
+    /// The direction of the triangle, on the side of `smooth`.
     pub(crate) flat: Vec3,
     smooth: Vec3,
     pub(crate) surface: Surface,
     pub(crate) id: u64,
+    /// For a material that says how it takes light.
+    spot: Option<Spot>,
+    touch: Touch,
+}
+
+/// What a ray touches of a thing, on the side that it sees.
+struct Seen {
+    /// Of the triangle.
+    flat: Vec3,
+    smooth: Vec3,
+    surface: Surface,
+    spot: Option<Spot>,
 }
 
 impl<'a> Judge<'a> {
     /// Gets ready to follow the light of `frame`, whose models are in `models`.
-    /// A ground of heights is seen only with [`Self::of_art`].
+    /// A ground of heights and the materials of a game are seen only with [`Self::of_art`].
     pub fn new(frame: &'a Frame, models: &'a BTreeMap<String, Model>) -> Self {
-        Self::with_lands(frame, models, Lands::new())
+        Self::with_lands(frame, models, Lands::new(), Skins::default())
     }
 
     /// The same with all that a level has to be drawn.
     pub fn of_art(frame: &'a Frame, art: &'a Art) -> Self {
-        Self::with_lands(frame, &art.models, art.lands.clone())
+        Self::with_lands(frame, &art.models, art.lands.clone(), Skins::of(frame, art))
     }
 
-    fn with_lands(frame: &'a Frame, models: &'a BTreeMap<String, Model>, lands: Lands) -> Self {
-        let geometry = Geometry::new(frame, models, &lands);
+    fn with_lands(
+        frame: &'a Frame,
+        models: &'a BTreeMap<String, Model>,
+        lands: Lands,
+        skins: Skins<'a>,
+    ) -> Self {
+        let geometry = Geometry::new(frame, models, &lands, &skins);
         let to_sun = Vec3::from(frame.sun.direction).normalize_or(Vec3::Y);
         let air = Air::of(frame);
-        Self { frame, models, lands, geometry, air, to_sun, bounces: MOST_BOUNCES }
+        Self { frame, models, lands, skins, geometry, air, to_sun, bounces: MOST_BOUNCES }
     }
 
     /// The same with light that bounces at most so many times, to find out how much an engine loses that
@@ -129,50 +152,63 @@ impl<'a> Judge<'a> {
     }
 
     /// Names of what `frame` has and the judge does not see. Leave it out of the fast picture too.
-    pub fn leaves_out(frame: &Frame) -> Vec<&'static str> {
-        let is_coated = !frame.coats.is_empty()
-            || frame.models.iter().any(|it| it.coat.is_some())
-            || frame.groups.iter().any(|it| it.model.coat.is_some());
+    /// `art` has its materials.
+    pub fn leaves_out(frame: &Frame, art: &Art) -> Vec<String> {
+        let skins = Skins::of(frame, art);
+        let refused: BTreeSet<_> = coats_of(frame)
+            .filter(|it| !skins.has(it))
+            .map(|it| format!("the material {}", it.name))
+            .collect();
         let all = [
-            ("materials of the game", is_coated),
+            ("films", frame.look.as_ref().is_some_and(|it| !it.films.is_empty())),
             ("water", !frame.waters.is_empty()),
+            ("pools", !frame.pools.is_empty()),
             ("particles", !frame.effects.is_empty()),
             ("smoke", !frame.smokes.is_empty()),
             ("sprites", !frame.sprites.is_empty()),
             ("puppets", !frame.puppets.is_empty()),
             ("maps", !frame.maps.is_empty()),
-            ("pieces", !frame.pieces.is_empty()),
-            ("cloth", !frame.cloths.is_empty()),
             ("hair", !frame.hairs.is_empty()),
             ("labels", !frame.labels.is_empty()),
             ("texts", !frame.texts.is_empty()),
         ];
-        all.into_iter().filter(|(_, is_there)| *is_there).map(|(name, _)| name).collect()
+        let all = all.into_iter().filter(|(_, is_there)| *is_there);
+        refused.into_iter().chain(all.map(|(name, _)| name.to_string())).collect()
     }
 
-    /// The same frame with only what the judge sees. What has a material of the game stays, because it
-    /// gives shadow and light to the rest, and looks as it does without one.
-    pub fn seen_part(frame: &Frame) -> Frame {
-        let plain = frame.coats.iter().map(|it| it.item);
-        let uncoated = |it: &PlacedModel| PlacedModel { coat: None, ..it.clone() };
+    /// The same frame with only what the judge sees. What has a material that it cannot follow stays,
+    /// because it gives shadow and light to the rest, and looks as it does without one.
+    pub fn seen_part(frame: &Frame, art: &Art) -> Frame {
+        let skins = Skins::of(frame, art);
+        let (coats, plain): (Vec<PlacedCoat>, Vec<_>) =
+            frame.coats.iter().cloned().partition(|it| skins.has(&it.coat));
+        let uncoated = |it: &PlacedModel| PlacedModel {
+            coat: it.coat.clone().filter(|it| skins.has(it)),
+            ..it.clone()
+        };
+        let plain_cloth = |it: &PlacedCloth| PlacedCloth {
+            coat: it.coat.clone().filter(|it| skins.has(it)),
+            ..it.clone()
+        };
         let plain_group = |it: &PlacedGroup| PlacedGroup {
             model: uncoated(&it.model),
             copies: it.copies.clone(),
         };
         Frame {
-            items: frame.items.iter().copied().chain(plain).collect(),
-            coats: Vec::new(),
+            items: frame.items.iter().copied().chain(plain.iter().map(|it| it.item)).collect(),
+            coats,
+            look: frame.look.clone().map(|look| Look { films: Vec::new(), ..look }),
             models: frame.models.iter().map(uncoated).collect(),
             groups: frame.groups.iter().map(plain_group).collect(),
             waters: Vec::new(),
+            pools: Vec::new(),
             effects: Vec::new(),
             smokes: Vec::new(),
             smoke_holes: Vec::new(),
             sprites: Vec::new(),
             puppets: Vec::new(),
             maps: Vec::new(),
-            pieces: Vec::new(),
-            cloths: Vec::new(),
+            cloths: frame.cloths.iter().map(plain_cloth).collect(),
             hairs: Vec::new(),
             labels: Vec::new(),
             texts: Vec::new(),
@@ -448,6 +484,10 @@ impl<'a> Judge<'a> {
 
     /// The share of the light of a sun in the direction `toward` that a surface sends to `eye`.
     pub(crate) fn sun_light(&self, hit: &Hit, eye: Vec3, toward: Vec3) -> Vec3 {
+        if hit.spot.is_some() {
+            let far = self.frame.sun.shadows.then_some(f32::INFINITY);
+            return self.own_light(hit, eye, (toward, 0.0), far);
+        }
         let sent = hit.surface.sends(toward, eye);
         if sent.max_element() <= 0.0 || !self.frame.sun.shadows {
             return sent;
@@ -458,12 +498,37 @@ impl<'a> Judge<'a> {
     /// The share of the light of a lamp that a surface sends to `eye`.
     pub(crate) fn lamp_light(&self, hit: &Hit, eye: Vec3, placed: &PlacedLamp) -> Vec3 {
         let Some((toward, distance, light)) = reaches(placed, hit.place) else { return Vec3::ZERO };
-        let sent = hit.surface.sends(toward, eye) * light;
+        let far = distance * (1.0 - part_inside(placed, toward, distance));
+        let width = placed.width() / 2.0 / distance.max(0.1);
+        if hit.spot.is_some() {
+            let shaded = placed.lamp.shadows.then_some(far);
+            return self.own_light(hit, eye, (toward, width), shaded) * light;
+        }
+        let sent = hit.surface.sends_wide(toward, eye, width) * light;
         if sent.max_element() <= 0.0 || !placed.lamp.shadows {
             return sent;
         }
-        let far = distance * (1.0 - part_inside(placed, toward, distance));
         sent * self.clear(hit, toward, far)
+    }
+
+    /// The same for a surface whose material says how it takes light. The light has a `width`, as in
+    /// [`Surface::sends_wide`], and what is up to `far` gives shadow.
+    fn own_light(
+        &self,
+        hit: &Hit,
+        eye: Vec3,
+        (toward, width): (Vec3, f32),
+        far: Option<f32>,
+    ) -> Vec3 {
+        let worn = self.geometry.thing(&hit.touch).worn.as_ref();
+        let (Some(spot), Some(worn)) = (&hit.spot, worn) else { return Vec3::ZERO };
+        let clear = far.map_or(1.0, |far| self.clear(hit, toward, far));
+        let Surface { normal, .. } = hit.surface;
+        let facing = normal.dot(toward);
+        let taken = |facing| self.skins.skin(worn).light((worn, spot, normal), facing, clear);
+        let (front, through) = hit.surface.parts(toward, eye, width);
+        let behind = if through == Vec3::ZERO { through } else { through * taken(-facing) };
+        front * taken(facing) + behind
     }
 
     /// The share of the light from `toward`, up to `far`, that nothing stops.
@@ -476,7 +541,7 @@ impl<'a> Judge<'a> {
     fn clear_from(&self, start: Vec3, toward: Vec3, far: f32) -> f32 {
         let mut clear = 1.0;
         let stopped = self.geometry.touch::<true>(start, toward, far, |touch| {
-            clear *= 1.0 - self.surface(touch, toward).1.opacity;
+            clear *= 1.0 - self.surface(touch, toward).surface.opacity;
             clear <= 0.0
         });
         if stopped.is_some() { 0.0 } else { clear }
@@ -493,35 +558,53 @@ impl<'a> Judge<'a> {
     ) -> Option<Hit> {
         let accepts = |touch: &Touch| {
             let material = self.geometry.material(touch, self.models);
-            if is_seen && !material.is_some_and(|it| it.1.double_sided) {
+            let is_cloth = self.geometry.thing(touch).kind == Kind::Cloth;
+            if is_seen && !is_cloth && !material.is_some_and(|it| it.1.double_sided) {
                 let [a, b, c] = self.geometry.corners(touch).map(|it| it.place);
                 if (b - a).cross(c - a).dot(toward) >= 0.0 {
                     return false;
                 }
             }
+            let worn = self.geometry.thing(touch).worn.as_ref();
+            let has_holes = worn.is_some_and(|it| self.skins.skin(it).has_holes());
             let is_whole = material.is_none_or(|it| it.1.alpha == forja_assets::Alpha::Opaque);
-            is_whole || is_drawn(self.surface(touch, toward).1.opacity)
+            let is_whole = is_whole && !has_holes;
+            is_whole || is_drawn(self.surface(touch, toward).surface.opacity)
         };
         let touch = self.geometry.touch::<false>(start, toward, f32::INFINITY, accepts)?;
         Some(self.surface_hit(&touch, start, toward))
     }
 
     fn surface_hit(&self, touch: &Touch, start: Vec3, toward: Vec3) -> Hit {
-        let (flat, surface, smooth) = self.surface(touch, toward);
+        let Seen { flat, surface, smooth, spot } = self.surface(touch, toward);
+        // Many leaves look the other way than their triangles. Light comes to them from there, and nobody
+        // sees the shine of that side.
+        let is_turned = smooth.dot(flat) < 0.0;
+        let (flat, surface) =
+            if is_turned { (-flat, surface.without_shine()) } else { (flat, surface) };
         let corners = self.geometry.corners(touch);
         let place = start + toward * touch.distance;
         let [second, third] = touch.near;
         let shares = [1.0 - second - third, second, third];
         // The way of Johannes Hanika, "Hacking the Shadow Terminator".
-        let out = if smooth.dot(flat) >= 0.0 { 1.0 } else { -1.0 };
         let raise = |(corner, share): (&crate::geometry::Corner, f32)| {
-            let normal = corner.normal * out * self.side_of(touch, flat);
+            let normal = corner.normal * self.side_of(touch, flat);
             let below = (place - corner.place).dot(normal).min(0.0);
             normal * (-below * share)
         };
         let raised = place + corners.iter().zip(shares).map(raise).sum::<Vec3>();
         let id = self.geometry.thing(touch).id;
-        Hit { distance: touch.distance, place, raised, flat, smooth, surface, id }
+        Hit {
+            distance: touch.distance,
+            place,
+            raised,
+            flat,
+            smooth,
+            surface,
+            id,
+            spot,
+            touch: *touch,
+        }
     }
 
     /// 1 if `flat` is on the front of the triangle, and -1 if not.
@@ -532,7 +615,7 @@ impl<'a> Judge<'a> {
 
     /// The direction of the triangle on the side that `toward` finds, its surface, and the smooth
     /// direction.
-    fn surface(&self, touch: &Touch, toward: Vec3) -> (Vec3, Surface, Vec3) {
+    fn surface(&self, touch: &Touch, toward: Vec3) -> Seen {
         let [a, b, c] = self.geometry.corners(touch);
         let [second, third] = touch.near;
         let first = 1.0 - second - third;
@@ -543,10 +626,12 @@ impl<'a> Judge<'a> {
         let normal = (a.normal * first + b.normal * second + c.normal * third).normalize_or(flat);
         let color = a.color * first + b.color * second + c.color * third;
         let side = if is_front { 1.0 } else { -1.0 };
-        let Some(material) = self.geometry.material(touch, self.models) else {
-            let looks = normal * side;
-            return (flat * side, plain(color.truncate(), looks), looks);
-        };
+        let (flat, smooth) = (flat * side, normal * side);
+        let material = self.geometry.material(touch, self.models);
+        let thing = self.geometry.thing(touch);
+        if matches!(thing.kind, Kind::Shape) && thing.worn.is_none() {
+            return Seen { flat, surface: plain(color.truncate(), smooth), smooth, spot: None };
+        }
         let uv = a.uv * first + b.uv * second + c.uv * third;
         let (uv_across, uv_down) = (b.uv - a.uv, c.uv - a.uv);
         let size = whole.length_squared();
@@ -555,9 +640,30 @@ impl<'a> Judge<'a> {
             along_across * uv_across.x + along_down * uv_down.x,
             along_across * uv_across.y + along_down * uv_down.y,
         ];
-        let tint = self.geometry.thing(touch).tint;
-        let surface = of_material(material, (uv, color, tint), (normal, slopes, is_front));
-        (flat * side, surface, normal * side)
+        let looks = match material {
+            Some(it) => of_material(it, (uv, color, thing.tint), (normal, slopes, is_front)),
+            None if thing.kind == Kind::Cloth => Looks::cloth(color.truncate(), smooth),
+            None => Looks::plain(color.truncate(), smooth),
+        };
+        let Some(worn) = &thing.worn else {
+            return Seen { flat, surface: looks.surface(), smooth, spot: None };
+        };
+        let world = a.place + across * second + down * third;
+        // The pixels beside, as those of a picture with far more of them than any screen.
+        let apart = touch.distance.max(world.abs().max_element()).max(0.1) * PIXEL;
+        let right = flat.any_orthonormal_vector();
+        let spot = Spot {
+            stand: self.geometry.stand(touch),
+            world,
+            uv,
+            to_eye: -toward,
+            seconds: (self.frame.tick as f64 * f64::from(self.frame.tick_seconds)) as f32,
+            slopes,
+            beside: [right * apart, right.cross(flat) * apart],
+        };
+        let skin = self.skins.skin(worn);
+        let surface = skin.surface(worn, &spot, &looks).surface();
+        Seen { flat, surface, smooth, spot: skin.has_light().then_some(spot) }
     }
 
     /// What the camera sees where there is nothing.
@@ -592,7 +698,7 @@ fn reaches(placed: &PlacedLamp, place: Vec3) -> Option<(Vec3, f32, f32)> {
     let away = Vec3::from(placed.item.position) - place;
     let distance = away.length();
     let end = 1.0 - (distance / placed.lamp.reach).powi(4);
-    let light = end * end / (distance * distance).max(0.01);
+    let light = end * end / distance.max(0.1).max(placed.width() / 2.0).powi(2);
     (distance < placed.lamp.reach).then(|| (away / distance.max(1e-4), distance, light))
 }
 

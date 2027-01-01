@@ -27,7 +27,9 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief,
   also worked out from the drawing, and palettes.
 - Done: tiles that rules change during the game and platforms crossed from below.
-- Done: shadows of sprites and tiles in a flat level, with sharp or soft edges.
+- Done: ground of tiles that the rules dig and fill at any point, which collides, is seen and stops the light, and whose loose
+  pieces fall.
+- Done: shadows of sprites and tiles in a flat level, with sharp or soft edges, and light that bounces in it.
 - Done: drawings with thickness, for levels with depth.
 - Done: drawn characters that move and bend with bones.
 - Done: a sun chosen by the scene, with shadows.
@@ -42,8 +44,15 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: rules for several players, a server, clients that guess and correct, and rehearsals over an invented bad network.
 - Done: a command, `network`, to rehearse a game over a bad network, for an agent.
 - Done: encrypted connections with a known server, for programs.
-- The same from a browser; commands to serve a game and to join it.
-- Entering a game that has begun, and corrections that are not seen as jumps.
+- Done: commands to serve a game and to join it with an input log, for an agent.
+- Done: to join it with a window, with a camera for each player.
+- Done: to join it from a browser.
+- Done: corrections that are not seen as jumps.
+- Done: entering a game that has begun, and coming back after long away.
+- Done: hundreds of players in one server, where each only has what is near.
+- Done: rehearsals of several servers for one world, each with its zone, which hand over who goes from one to another.
+- Those servers as programs, each in its computer, and the connections between them.
+- Zones that change with how many players each one has.
 
 ## 0.3: an engine of ForjIA
 

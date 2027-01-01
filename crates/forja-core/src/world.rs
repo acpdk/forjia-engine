@@ -14,9 +14,11 @@ use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
+use crate::View;
 use crate::grid::Grid;
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
+use crate::pools::Pools;
 use crate::puppets::Puppets;
 use crate::ripples::{Ripple, Ripples};
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
@@ -32,7 +34,7 @@ const EARTH: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct World<S> {
-    tick: u64,
+    pub(crate) tick: u64,
     /// Every entity by id, always visited in the same order.
     #[serde(deserialize_with = "unique_names")]
     pub bodies: BTreeMap<String, Body>,
@@ -107,6 +109,9 @@ pub struct World<S> {
     /// The cloth and the hair.
     #[serde(default, skip_serializing_if = "SoftThings::is_empty")]
     pub(crate) soft: SoftThings,
+    /// What the pools have.
+    #[serde(default, skip_serializing_if = "Pools::is_empty")]
+    pub(crate) pools: Pools,
 }
 
 /// One entity during the game.
@@ -180,6 +185,9 @@ pub struct Body {
     /// Water that fills its box up to the top, instead of its shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<Water>,
+    /// Its box is a pool where substances move. [`World::pour`] adds more of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<forja_schema::Pool>,
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
     /// The smoke that comes out of it. To start it, give it the tick of the world.
@@ -257,6 +265,7 @@ impl<S: Clone + Serialize> World<S> {
             entering: self.entering.clone(),
             smokes: self.smokes.clone(),
             soft: self.soft.clone(),
+            pools: self.pools.clone(),
             events: self.new_events().cloned().collect(),
         }
     }
@@ -276,6 +285,7 @@ impl<S: Serialize> World<S> {
             Physics::new(settings, self.maps.clone(), &mut solids_of(&self.lands, &mut self.bodies))
         });
         self.soft.start(&self.bodies);
+        self.pools.start(&self.bodies);
     }
 
     fn without_physics(scene: &Scene, state: S) -> Self {
@@ -310,6 +320,7 @@ impl<S: Serialize> World<S> {
             entering: None,
             smokes: Smokes::default(),
             soft: SoftThings::new(gravity_of(scene)),
+            pools: Pools::new(scene),
         }
     }
 
@@ -350,6 +361,7 @@ impl<S: Serialize> World<S> {
             physics,
             smokes,
             soft,
+            pools,
             trails,
             maps,
             lands,
@@ -371,6 +383,7 @@ impl<S: Serialize> World<S> {
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
         (self.menus, self.maps, self.puppets) = (menus, maps, puppets);
         (self.ripples, self.lands, self.copies) = (ripples, lands, copies);
+        self.pools = pools;
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -417,6 +430,23 @@ impl<S: Serialize> World<S> {
     /// How the last menu was closed, only in the first tick after it.
     pub fn menu_choice(&self) -> Option<&MenuChoice> {
         self.menu.choice.as_ref()
+    }
+
+    /// Exchanges what a player sees for `view`.
+    pub(crate) fn swap_view(&mut self, view: &mut View) {
+        std::mem::swap(&mut self.camera, &mut view.camera);
+        std::mem::swap(&mut self.look, &mut view.look);
+        std::mem::swap(&mut self.texts, &mut view.texts);
+    }
+
+    /// Exchanges where some things are for `places`.
+    pub(crate) fn swap_places(&mut self, places: &mut BTreeMap<String, (Vec3, Quat)>) {
+        for (id, (position, rotation)) in places {
+            if let Some(body) = self.bodies.get_mut(id) {
+                std::mem::swap(&mut body.position, position);
+                std::mem::swap(&mut body.rotation, rotation);
+            }
+        }
     }
 
     /// Ticks played so far, those of the menus included: the count of the input logs, the events and
@@ -506,6 +536,9 @@ impl<S: Serialize> World<S> {
     /// cloth and the hair move.
     pub(crate) fn advance(&mut self, seconds: f32) {
         self.soft.start(&self.bodies);
+        if let Some(gravity) = self.gravity() {
+            self.pools.advance(seconds, gravity, &mut self.bodies, &self.maps);
+        }
         if let Some(physics) = &mut self.physics {
             physics.step(seconds, &mut solids_of(&self.lands, &mut self.bodies));
         }
@@ -665,6 +698,7 @@ impl Default for Body {
             label: None,
             lamp: None,
             water: None,
+            pool: None,
             room: false,
             smoke: None,
             cloth: None,
@@ -720,6 +754,7 @@ impl From<&Entity> for Body {
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
             water: entity.water.clone(),
+            pool: entity.pool.clone(),
             room: entity.room,
             smoke: entity.smoke.clone(),
             cloth: entity.cloth.clone(),
@@ -877,6 +912,7 @@ mod tests {
                 label: None,
                 lamp: None,
                 water: None,
+                pool: None,
                 room: false,
                 smoke: None,
                 cloth: None,

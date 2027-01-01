@@ -132,7 +132,7 @@ struct Seen {
     /// As it is seen and as it has to be.
     pictures: Vec<(Image, Image)>,
     ticks: Vec<u64>,
-    left_out: Vec<&'static str>,
+    left_out: Vec<String>,
 }
 
 impl Seen {
@@ -140,9 +140,11 @@ impl Seen {
         self.moments.push(Moment::new(frame, art, &played, &right));
         self.pictures.push((played, right));
         self.ticks.push(tick);
-        let left_out = Judge::leaves_out(frame).into_iter();
+        let left_out = Judge::leaves_out(frame, art).into_iter();
         // What cannot be told apart here has another name on its place, but it is judged as the rest.
-        let new = left_out.filter(|it| !["fog", "materials of the game", "texts"].contains(it));
+        let is_there =
+            |it: &String| it.starts_with("the material ") || ["films", "texts"].contains(&&**it);
+        let new = left_out.filter(|it| !is_there(it));
         self.left_out.extend(new);
         self.left_out.sort_unstable();
         self.left_out.dedup();

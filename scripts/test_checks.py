@@ -2,8 +2,10 @@
 """Tests of the checks in this folder: `python3 scripts/test_checks.py`."""
 
 import json
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import check_crates
@@ -13,6 +15,7 @@ import compare_speed
 import play_android
 import published
 import test_together
+import windows_driver
 
 NOW = datetime(2026, 1, 31, tzinfo=timezone.utc)
 TABLE = "# T\n\n| Guarantee | Tests |\n|---|---|\n"
@@ -21,6 +24,23 @@ TABLE = "# T\n\n| Guarantee | Tests |\n|---|---|\n"
 def release(version, days, yanked=False):
     day = NOW - timedelta(days=days)
     return {"vers": version, "yanked": yanked, "pubtime": day.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+class WindowsDriver(unittest.TestCase):
+    def test_only_what_needs_it_runs_beside_it_and_another_package_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            driver = Path(folder) / "driver" / windows_driver.NAME
+            needs, other = (Path(folder) / it for it in ("prepared-1a2b.exe", "water-1a2b.exe"))
+            needs.write_bytes(b"program")
+            self.assertEqual(windows_driver.beside(needs, driver), needs)
+            driver.parent.mkdir()
+            driver.write_bytes(b"driver")
+            for _ in range(2):
+                there = windows_driver.beside(needs, driver)
+                self.assertEqual((there.parent, there.read_bytes()), (driver.parent, b"program"))
+            self.assertEqual(windows_driver.beside(other, driver), other)
+        with self.assertRaises(SystemExit):
+            windows_driver.driver_in(b"another")
 
 
 class Pictures(unittest.TestCase):

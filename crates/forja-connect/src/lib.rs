@@ -5,18 +5,38 @@
 //! and the next one already says the same.
 //!
 //! They speak WebTransport, which is QUIC as browsers speak it, so one door serves computers, phones and
-//! browsers. Everything happens in a thread of their own: no call here waits, but [`Door::wait`], which
-//! waits as long as it is told.
+//! browsers. In a page there is only the `Line`, over the connections of its browser. Everything happens in a
+//! thread of their own: no call here waits, but `Door::wait` and [`pause`], which wait as long as they are told.
 
-#![cfg(not(target_arch = "wasm32"))]
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_arch = "wasm32"))]
 mod door;
+mod fingerprint;
+#[cfg(not(target_arch = "wasm32"))]
 mod line;
+#[cfg(target_arch = "wasm32")]
+mod page;
+#[cfg(not(target_arch = "wasm32"))]
 mod settings;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use door::{Door, Event, Identity, Visitor};
-pub use line::{Line, State};
+#[cfg(not(target_arch = "wasm32"))]
+pub use line::{Line, pause, secret};
+#[cfg(target_arch = "wasm32")]
+pub use page::{Line, pause, secret};
+
+/// How a [`Line`] is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    /// Nothing is known of the other side yet.
+    Coming,
+    /// Packets go and come.
+    Open,
+    /// It will not open again: another line has to be made.
+    Broken(Problem),
+}
 
 /// The largest packet that arrives over any network. A larger one is not sent.
 pub const MAX_PACKET_BYTES: usize = 1_100;
