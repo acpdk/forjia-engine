@@ -53,7 +53,7 @@ impl Painter {
             stages.extend(self.has_mirrors(frame).then_some(Stage::Shiny));
             stages.extend(Quality::of(frame).steady.then_some(Stage::Moved));
         }
-        let mut late = self.models.late(&self.device, &stages);
+        let mut late = self.models.late(&stages);
         late.extend(self.items.late(&stages));
         late.extend(self.coats.late(&stages, first.has_coated_cloth()));
         if first.has(SlowThing::SunShadows) || first.has(SlowThing::LampShadows) {
