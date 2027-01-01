@@ -45,6 +45,7 @@ mod motion;
 mod network;
 #[cfg(feature = "online")]
 mod online;
+mod orders;
 mod pace;
 #[cfg(target_arch = "wasm32")]
 mod page_capture;
@@ -56,6 +57,8 @@ mod pretend;
 mod promises;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser chooses its rate"))]
 mod quality;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser writes no files"))]
+mod recorder;
 #[cfg(not(target_arch = "wasm32"))]
 mod rehearse;
 mod report;
@@ -74,6 +77,8 @@ mod speaking;
 mod table;
 mod times;
 mod value_at;
+#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+mod world_file;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};

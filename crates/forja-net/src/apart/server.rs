@@ -191,8 +191,24 @@ impl<'a, G: Game> ApartServer<'a, G> {
         self.seats.get(player).is_some_and(|seat| seat.viewer.has == self.next.tick)
     }
 
+    /// Plays the next tick `micros` later, or sooner when it is negative.
+    pub(crate) fn nudge(&mut self, micros: i64) {
+        self.next.due = self.next.due.saturating_add(micros);
+    }
+
+    /// Whether `player` is somewhere in the world, as far as this server knows.
+    pub(crate) fn knows(&self, player: usize) -> bool {
+        self.seats.get(player).is_some_and(|seat| seat.is_placed || seat.at.is_some())
+    }
+
+    /// Whether `player` is in the zone of this server.
+    pub(crate) fn has_in_zone(&self, player: usize) -> bool {
+        self.seats.get(player).is_some_and(|seat| seat.is_placed && seat.is_home)
+    }
+
     /// Gives a place in the game to `player`, a number lower than [`Game::PLAYERS`]. They may come at any time.
     pub fn join(&mut self, player: usize, now: Duration) {
+        self.leave(player);
         self.watch(player, now);
         if let Some(seat) = self.seats.get_mut(player) {
             seat.is_home = true;
@@ -203,7 +219,20 @@ impl<'a, G: Game> ApartServer<'a, G> {
     pub fn watch(&mut self, player: usize, now: Duration) {
         let inputs = Inputs::since(self.next.tick);
         if let Some(seat) = self.seats.get_mut(player) {
-            *seat = Seat { heard_at: Some(now), inputs, ..Seat::default() };
+            // Where they are is not forgotten: they may come back over another line.
+            let (is_home, placed_at) = (seat.is_home, self.next.tick);
+            let (place, is_placed, at) = (seat.place, seat.is_placed, seat.at);
+            let heard_at = Some(now);
+            *seat = Seat {
+                heard_at,
+                inputs,
+                place,
+                is_placed,
+                is_home,
+                placed_at,
+                at,
+                ..Seat::default()
+            };
         }
     }
 

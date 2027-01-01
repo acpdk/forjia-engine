@@ -16,6 +16,7 @@ events and loops of a tick + sounds.json ──► forja-audio: mix ──► sp
 
 bot: a program that holds controls ◄──► the same step, one JSON line each way
 play: devices ──► forja-platform + bindings.json ──► the same step ──► window
+      an editor ──► orders: pause, step, resume, close ──► the same play
 ```
 
 Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,

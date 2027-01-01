@@ -120,5 +120,5 @@ pub fn busy_players(seconds: u64) -> InputLog {
             from = to;
         }
     }
-    InputLog { format: 1, ticks: seconds * SECOND, spans }
+    InputLog { format: 1, ticks: seconds * SECOND, players: None, spans }
 }

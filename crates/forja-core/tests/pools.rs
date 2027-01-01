@@ -65,7 +65,7 @@ fn water(height: f32) -> Value {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, ticks, players: None, spans: Vec::new() }
 }
 
 fn play(scene: &Scene, seconds: u64, rule: Rule, check: impl Fn(&World<()>)) {

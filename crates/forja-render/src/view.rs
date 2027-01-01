@@ -79,6 +79,7 @@ pub(crate) struct Views {
 }
 
 /// From where and how a picture is seen.
+#[derive(Clone, Copy)]
 pub(crate) struct Eye<'a> {
     /// The camera of the frame, maybe moved.
     pub(crate) camera: &'a Camera,
@@ -95,6 +96,8 @@ pub(crate) struct Eye<'a> {
     pub(crate) matters: Option<(Vec3, f32)>,
     /// Whether `mirrors.wgsl` adds later what shiny surfaces reflect.
     pub(crate) has_mirrors: bool,
+    /// Whether it follows the last picture, and is joined to it.
+    pub(crate) follows: bool,
     /// The lamps when they are many, and how many pictures are joined before.
     pub(crate) many: Option<(&'a KeptLamps, u32)>,
     pub(crate) flat: &'a FlatMaps,
@@ -573,7 +576,19 @@ impl Views {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        Eye { camera, size, has_grid, resolution, shift, last, matters, many, flat, has_mirrors }: Eye<'_>,
+        Eye {
+            camera,
+            size,
+            has_grid,
+            resolution,
+            shift,
+            last,
+            matters,
+            many,
+            flat,
+            has_mirrors,
+            ..
+        }: Eye<'_>,
         frame: &Frame,
         maps: Option<&[ShadowMap; MAPS]>,
         (contact, rooms, world): Lit<'_>,

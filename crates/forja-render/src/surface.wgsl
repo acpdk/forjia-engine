@@ -108,12 +108,13 @@ fn rained(dry: Surface, world: vec3f) -> Surface {
     if got <= 0.001 { return out; }
     let porous = (1 - saturate(dry.metallic)) * smoothstep(0.25, 0.7, dry.roughness);
     let at = world.xz;
-    // The ground is never even, and water goes to where it is lower.
+    // The ground is never even, and water goes to where it is lower: to what a noise says, and more to what the
+    // scene has, as the foot of a kerb. It runs down what leans.
     let is_flat = smoothstep(0.96, 0.995, side.y);
     let low = 1 - (unevenness(at * 0.55) * 0.5 + unevenness(at * vec2f(0.5, 1.7) + 71) * 0.3
         + unevenness(at * 4.1 + 13) * 0.2);
-    let level = low + (view.rain.x - 1) * 0.3;
-    let puddle = smoothstep(0.64, 0.76, level) * is_flat * got;
+    let level = low + (view.rain.x - 1) * 0.3 + (lowness - 0.5) * 0.8;
+    let puddle = smoothstep(0.64, 0.76, level) * smoothstep(0.997, 0.9997, side.y) * got;
     // On a wall it runs down.
     let along = vec2f(dot(world, vec3f(side.z, 0, -side.x)) * 9, world.y * 0.8 + view.rain.z * 0.3 * view.rain.y);
     let runs = mix(0.75, unevenness(along), 1 - is_flat);

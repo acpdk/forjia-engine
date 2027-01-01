@@ -11,7 +11,7 @@ use wtransport::tls::Sha256Digest;
 use wtransport::{ClientConfig, Connection, Endpoint, VarInt};
 
 use crate::fingerprint::bytes_of;
-use crate::settings::{Waiting, runtime, transport};
+use crate::settings::{WAITING_BETWEEN_SERVERS, WAITING_TO_LEAVE, Waiting, runtime, transport};
 use crate::{MAX_PACKET_BYTES, Problem, State};
 
 /// The way to a [`Door`](crate::Door).
@@ -33,10 +33,23 @@ impl Line {
     ///
     /// When `fingerprint` is not one, or this computer gives no connection.
     pub fn to(address: &str, fingerprint: Option<&str>) -> Result<Self, Problem> {
+        Self::with_room(address, fingerprint, WAITING_TO_LEAVE)
+    }
+
+    /// As [`Line::to`], from a server to another, which say more to each other.
+    ///
+    /// # Errors
+    ///
+    /// The same ones.
+    pub fn between_servers(address: &str, fingerprint: Option<&str>) -> Result<Self, Problem> {
+        Self::with_room(address, fingerprint, WAITING_BETWEEN_SERVERS)
+    }
+
+    fn with_room(address: &str, fingerprint: Option<&str>, room: usize) -> Result<Self, Problem> {
         let runtime = runtime()?;
         let endpoint = {
             let _entered = runtime.enter();
-            endpoint(fingerprint)?
+            endpoint(fingerprint, room)?
         };
         let (tell, news) = channel();
         let connection = Arc::new(OnceLock::new());
@@ -100,7 +113,7 @@ impl Drop for Line {
     }
 }
 
-fn endpoint(fingerprint: Option<&str>) -> Result<Endpoint<Client>, Problem> {
+fn endpoint(fingerprint: Option<&str>, room: usize) -> Result<Endpoint<Client>, Problem> {
     let trusted = fingerprint.map(bytes_of).transpose()?.map(Sha256Digest::new);
     let configured = |builder: wtransport::config::ClientConfigBuilder<_>| {
         let mut config = match &trusted {
@@ -108,7 +121,7 @@ fn endpoint(fingerprint: Option<&str>) -> Result<Endpoint<Client>, Problem> {
             None => builder.with_native_certs(),
         }
         .build();
-        config.quic_config_mut().transport_config(Arc::new(transport()));
+        config.quic_config_mut().transport_config(Arc::new(transport(room)));
         config
     };
     // Where there is no IPv6, only IPv4 is left.

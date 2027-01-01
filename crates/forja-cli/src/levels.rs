@@ -93,6 +93,11 @@ impl LevelFiles {
         })
     }
 
+    /// The longest input log that is not too much work in any level.
+    pub(crate) fn most_ticks(&self) -> u64 {
+        self.scenes().map(|(_, scene)| InputLog::most_ticks(scene)).min().unwrap_or_default()
+    }
+
     fn path_of(&self, level: Option<&str>) -> String {
         match level {
             None => self.path.clone(),

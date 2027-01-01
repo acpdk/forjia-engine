@@ -1,6 +1,7 @@
 //! The place of a player in a game that somebody serves, with a window or without one. It reads the clock: the
 //! network is not a part of the rules.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use clap::Args;
@@ -22,7 +23,7 @@ pub(crate) const TURN: Duration = Duration::from_micros(500);
 /// How long somebody who lost the connection tries to come back.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How often who lost the connection tries to come back.
-const BETWEEN_TRIES: Duration = Duration::from_millis(500);
+pub(crate) const BETWEEN_TRIES: Duration = Duration::from_millis(500);
 /// How often a window looks whether the game began.
 const BEFORE_THE_START: Duration = Duration::from_millis(8);
 
@@ -58,20 +59,35 @@ pub(crate) struct JoinOptions {
     player: usize,
 }
 
-/// The place of one player in a game that somebody serves, kept while the connection breaks and comes back.
-pub(crate) struct Away<'a, G: Game> {
-    guest: Guest<'a, G>,
+/// The line to one server, kept while it breaks and comes back.
+struct Way {
     line: Line,
     server: ServerPlace,
     lost_at: Option<Duration>,
+    tried_at: Duration,
+}
+
+impl Way {
+    fn to(server: ServerPlace) -> Result<Self, Envelope> {
+        Ok(Self { line: server.connect()?, server, lost_at: None, tried_at: Duration::ZERO })
+    }
+}
+
+/// The place of one player in a game that somebody serves, kept while the connection breaks and comes back.
+pub(crate) struct Away<'a, G: Game> {
+    guest: Guest<'a, G>,
+    /// By the number of the server.
+    lines: BTreeMap<usize, Way>,
     /// When to look again whether the game began.
     looks_at: Duration,
-    tried_at: Duration,
     corrections: u64,
     replayed: usize,
     most_replayed: usize,
     stopped: u64,
     times_away: u64,
+    /// Whether the first line has the number of its server.
+    is_numbered: bool,
+    most_lines: usize,
     round_trip: Option<Duration>,
 }
 
@@ -88,16 +104,16 @@ impl<'a, G: Game> Away<'a, G> {
                 levels.levels(),
                 secret().map_err(|problem| no_network(&problem))?,
             )?,
-            line: server.connect()?,
-            server,
-            lost_at: None,
+            // The first one is called 0 until it says its number.
+            lines: [(0, Way::to(server)?)].into(),
             looks_at: Duration::ZERO,
-            tried_at: Duration::ZERO,
             corrections: 0,
             replayed: 0,
             most_replayed: 0,
             stopped: 0,
             times_away: 0,
+            is_numbered: false,
+            most_lines: 0,
             round_trip: None,
         })
     }
@@ -130,30 +146,42 @@ impl<'a, G: Game> Away<'a, G> {
         if self.guest.is_over() {
             return Ok(());
         }
-        while let Some(packet) = self.line.arrived() {
-            // What is not of this game is as good as lost.
-            let _ignored = self.guest.receive(&packet, now).ok();
+        for (server, way) in &mut self.lines {
+            while let Some(packet) = way.line.arrived() {
+                // What is not of this game is as good as lost.
+                let _ignored = self.guest.receive(*server, &packet, now).ok();
+            }
         }
         if let Some(refusal) = self.guest.refusal() {
             return Err(Envelope::check_failed(refusal.to_string(), Value::Null).with_next(
                 "Both sides need the same program and the same scene, and a free place.",
             ));
         }
-        match self.line.state() {
-            State::Open => self.lost_at = None,
-            State::Coming => {}
-            State::Broken(problem) => {
-                let since = *self.lost_at.get_or_insert(now);
-                if self.guest.client().is_none() || now.saturating_sub(since) > PATIENCE {
-                    return Err(no_network(&problem));
-                }
-                if now.saturating_sub(self.tried_at) >= BETWEEN_TRIES {
-                    self.tried_at = now;
-                    self.line = self.server.connect()?;
-                    self.guest.reconnected();
-                    self.times_away = self.times_away.saturating_add(1);
+        self.choose_lines()?;
+        let mut is_cut = true;
+        let mut problem = None;
+        for (server, way) in &mut self.lines {
+            match way.line.state() {
+                State::Open => way.lost_at = None,
+                State::Coming => {}
+                State::Broken(why) => {
+                    way.lost_at.get_or_insert(now);
+                    problem = Some(why);
+                    if self.guest.client().is_some()
+                        && now.saturating_sub(way.tried_at) >= BETWEEN_TRIES
+                    {
+                        way.tried_at = now;
+                        way.line = way.server.connect()?;
+                        self.guest.reconnected(*server);
+                        self.times_away = self.times_away.saturating_add(1);
+                    }
                 }
             }
+            is_cut &= way.lost_at.is_some_and(|since| now.saturating_sub(since) > PATIENCE);
+        }
+        // While one server is there, the game goes on.
+        if let Some(problem) = problem.filter(|_| is_cut || self.guest.client().is_none()) {
+            return Err(no_network(&problem));
         }
         if let Some(client) = self.guest.client() {
             let replayed = client.settle()?.replayed;
@@ -161,6 +189,28 @@ impl<'a, G: Game> Away<'a, G> {
             self.replayed = self.replayed.saturating_add(replayed);
             self.most_replayed = self.most_replayed.max(replayed);
         }
+        Ok(())
+    }
+
+    /// Has a line to each server that the guest needs, and no other.
+    fn choose_lines(&mut self) -> Result<(), Envelope> {
+        let Some(first) = self.guest.first() else { return Ok(()) };
+        if !self.is_numbered {
+            self.is_numbered = true;
+            let way = self.lines.remove(&0);
+            self.lines.extend(way.map(|way| (first, way)));
+        }
+        let needed = self.guest.servers();
+        self.lines.retain(|server, _| needed.iter().any(|(it, _)| it == server));
+        let mut new = Vec::new();
+        for (server, card) in needed {
+            if let Some(card) = card.filter(|_| !self.lines.contains_key(&server)) {
+                let place = ServerPlace::new(card.address.clone(), card.fingerprint.clone());
+                self.lines.insert(server, Way::to(place)?);
+                new.push(server);
+            }
+        }
+        new.into_iter().for_each(|server| self.guest.reconnected(server));
         Ok(())
     }
 
@@ -182,10 +232,14 @@ impl<'a, G: Game> Away<'a, G> {
     }
 
     fn tell(&mut self, now: Duration) {
-        if let Some(packet) = self.guest.packet(now) {
-            self.line.send(&packet);
+        for (server, packet) in self.guest.packets(now) {
+            if let Some(way) = self.lines.get(&server) {
+                way.line.send(&packet);
+            }
         }
-        self.round_trip = self.line.round_trip().or(self.round_trip);
+        let round_trip = self.lines.values().filter_map(|way| way.line.round_trip()).max();
+        self.round_trip = round_trip.or(self.round_trip);
+        self.most_lines = self.most_lines.max(self.lines.len());
     }
 
     /// Leaves, and tells how it was.
@@ -208,6 +262,7 @@ impl<'a, G: Game> Away<'a, G> {
             "most_replayed_at_once": self.most_replayed,
             "stopped_ticks": self.stopped,
             "times_away": self.times_away,
+            "most_servers_at_once": self.most_lines,
             "round_trip_ms": self.round_trip.map(|it| it.as_secs_f64() * 1000.0),
         });
         if let Some(tick) = client.differs_since() {
