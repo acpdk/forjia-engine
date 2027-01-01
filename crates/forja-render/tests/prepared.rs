@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use forja_render::{
-    Art, Frame, Image, Item, PlacedLamp, PreparedKind, PreparedLight, PreparedSource, Renderer,
-    pack_light,
+    Art, Frame, Image, Item, PlacedLamp, PreparedKind, PreparedLight, PreparedSource,
+    PreparedThing, Renderer, pack_light,
 };
 use forja_schema::{Camera, Fog, Lamp, Look, Projection, Shape, Sun};
 use glam::{IVec3, Quat, Vec3, Vec4};
@@ -63,7 +63,11 @@ fn light(
     let places = u32::try_from(cubes.len() * 125).unwrap();
     let [first, second] = levels;
     let levels = vec![first, second];
-    PreparedLight { coarsest: 1.0, levels, cubes, places, sources, things: Vec::new() }
+    let below = vec![10.0; places as usize];
+    // The box that `frame` has.
+    let (rotation, size) = (Quat::IDENTITY.to_array(), [2.0; 3]);
+    let things = vec![PreparedThing { id: 1, position: [0.0; 3], rotation, size }];
+    PreparedLight { coarsest: 1.0, levels, cubes, places, below, sources, things }
 }
 
 /// The light from all sides, the same everywhere, and nothing of the lamp.
@@ -179,4 +183,70 @@ fn the_sun_between_two_known_directions_takes_a_part_of_each() {
     };
     let [low, middle, high] = [seen(1.0, 0.0), seen(1.0, 1.0), seen(0.0, 1.0)];
     assert!(low + 15 < middle && middle + 15 < high, "{low} {middle} {high}");
+}
+
+/// A floor that looks up, seen from above, with the light that comes from above and what the floor sends back.
+fn floor(things: &[Item]) -> (PreparedLight, Frame) {
+    let from_above = |_: usize, _: Vec3| {
+        [
+            (PreparedKind::SkyTop, Vec4::new(0.0, 0.5, 0.0, 0.5)),
+            (PreparedKind::Sun([0.0, 1.0, 0.0]), Vec4::new(0.0, -0.2, 0.0, 0.2)),
+        ]
+    };
+    let mut frame = frame(Some("a.light"));
+    frame.camera.position = [0.0, 9.0, 0.01];
+    frame.items[0].position = [0.0, -1.0, 0.0];
+    frame.items[0].size = [8.0, 2.0, 8.0];
+    let light = light(&[], from_above);
+    let thing = PreparedThing {
+        position: frame.items[0].position,
+        size: frame.items[0].size,
+        ..light.things[0]
+    };
+    frame.items.extend(things);
+    (PreparedLight { things: vec![thing], ..light }, frame)
+}
+
+fn box_at(position: [f32; 3]) -> Item {
+    let rotation = Quat::IDENTITY.to_array();
+    Item { id: 5, shape: Shape::Box, position, rotation, size: [2.0; 3], color: [0.1; 3] }
+}
+
+/// The floor at some metres from its middle.
+fn pixel_at(image: &Image, [x, z]: [f32; 2]) -> [u8; 3] {
+    // What half of 50 degrees see from 9 metres.
+    let across = 4.197;
+    let at = |metres: f32| ((metres / across + 1.0) * SIDE as f32 / 2.0) as usize;
+    image.rgba[(at(z) * SIDE as usize + at(x)) * 4..][..3].try_into().unwrap()
+}
+
+#[test]
+fn what_arrives_shades_the_light_around_it_and_leaves_nothing_when_it_goes() {
+    let (light, empty) = floor(&[]);
+    let played = renderer(light.clone());
+    let before = draw(&played, &empty);
+    let (_, full) = floor(&[box_at([0.0, 1.0, 0.0])]);
+    let with_box = draw(&played, &full);
+    let [beside, far] =
+        [[1.4, 0.0], [-3.6, 3.6]].map(|at| [&before, &with_box].map(|it| pixel_at(it, at)[1]));
+    assert!(beside[0] > beside[1] + 12, "{beside:?}");
+    assert!(far[0].abs_diff(far[1]) <= 1, "{far:?}");
+    // It walks through the floor in many pictures, and ends as in one alone.
+    for step in 0..40 {
+        let (_, walks) = floor(&[box_at([step as f32 * 0.05, 1.0, 0.0])]);
+        played.draw(&walks, SIDE, SIDE).unwrap();
+    }
+    let (_, there) = floor(&[box_at([2.0, 1.0, 0.0])]);
+    let alone = draw(&renderer(light), &there);
+    assert!(most(&draw(&played, &there), &alone) <= 1);
+    assert!(most(&draw(&played, &empty), &before) <= 1, "nothing is left of it");
+}
+
+#[test]
+fn what_arrives_sends_its_colour_to_what_is_beside_it() {
+    let red = Item { color: [0.9, 0.0, 0.0], ..box_at([0.0, 1.0, 0.0]) };
+    let (light, frame) = floor(&[red]);
+    let image = draw(&renderer(light), &frame);
+    let pixel = pixel_at(&image, [1.4, 0.0]);
+    assert!(pixel[0] > pixel[1] + 3, "{pixel:?}");
 }

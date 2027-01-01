@@ -29,6 +29,8 @@ const FEWEST_SAMPLES: usize = 4;
 /// Steps of a fit that only says where it is wrong, and of the last one.
 const ROUGH_STEPS: u32 = 25;
 const STEPS: u32 = 60;
+/// Metres of what has nothing under it.
+const NO_GROUND: f32 = 1000.0;
 /// The part of the light of a place, and of the usual light, that a source must give to be kept there.
 const SEEN: f32 = 0.01;
 const SEEN_OF_USUAL: f32 = 0.0005;
@@ -78,10 +80,19 @@ impl Judge<'_> {
                 .map(|it| it.iter().map(|(a, b)| (*a, *b as u32)).collect())
                 .collect(),
             places: cubes.places.len() as u32,
+            below: (0..cubes.places.len()).map(|it| self.far_below(cubes.place(it))).collect(),
             sources: self.kept(&sources, &colors, light),
             things: Self::things(self.frame),
             cubes: cubes.cubes,
         }
+    }
+
+    /// Metres from a place down to what is under it. What is inside of a thing, as the ground, is on it.
+    fn far_below(&self, place: Vec3) -> f32 {
+        if [Vec3::Y, Vec3::NEG_Y].iter().any(|toward| self.sees_a_back(place, *toward)) {
+            return 0.0;
+        }
+        self.seen_from(place, Vec3::NEG_Y).map_or(NO_GROUND, |it| place.distance(it.0))
     }
 
     /// The things of a frame that the prepared light counts with.

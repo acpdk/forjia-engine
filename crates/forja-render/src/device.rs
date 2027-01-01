@@ -80,6 +80,7 @@ mod tests {
             levels: Vec::new(),
             cubes: Vec::new(),
             places: 0,
+            below: Vec::new(),
             sources: Vec::new(),
             things: Vec::new(),
         };

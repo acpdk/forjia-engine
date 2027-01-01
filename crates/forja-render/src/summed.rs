@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
+use crate::arrived::Arrivals;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
 use crate::world::{Around, LEVELS};
@@ -37,6 +38,7 @@ pub(crate) struct Summed {
     /// For each cube, a bit for every source that lights it, where many share the same one.
     lit_by: Vec<u64>,
     sums: wgpu::Buffer,
+    arrivals: Arrivals,
     cubes: wgpu::Buffer,
     /// The colour of each source in `sums`.
     colors: RefCell<Vec<Vec3>>,
@@ -53,25 +55,36 @@ struct Source {
 pub(crate) struct Adder {
     add: wgpu::ComputePipeline,
     spread: wgpu::ComputePipeline,
+    /// What `arrived.wgsl` does.
+    pub(crate) change: wgpu::ComputePipeline,
 }
 
 impl Adder {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::include_wgsl!("summed.wgsl"));
-        let pipeline = |name| {
+        let source = concat!(include_str!("turn.wgsl"), include_str!("arrived.wgsl"));
+        let arrived = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("arrived"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline = |module, name| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(name),
                 layout: None,
-                module: &module,
+                module,
                 entry_point: Some(name),
                 compilation_options: Default::default(),
                 cache: None,
             })
         };
-        Self { add: pipeline("add"), spread: pipeline("spread") }
+        Self {
+            add: pipeline(&module, "add"),
+            spread: pipeline(&module, "spread"),
+            change: pipeline(&arrived, "change"),
+        }
     }
 
-    fn run(
+    pub(crate) fn run(
         device: &wgpu::Device,
         pass: &mut wgpu::ComputePass<'_>,
         pipeline: &wgpu::ComputePipeline,
@@ -121,7 +134,8 @@ impl Summed {
             around: create_texture(device, queue, light),
             lit_by: lit_by.collect(),
             // They are zeros.
-            sums: storage(&vec![0; light.places as usize * 48]),
+            sums: storage(&vec![0; light.places as usize * 96]),
+            arrivals: Arrivals::new(device, light),
             cubes: storage(&words(light.cubes.as_flattened())),
             colors: RefCell::new(vec![Vec3::ZERO; sources.len()]),
             sources,
@@ -134,7 +148,7 @@ impl Summed {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         adder: &Adder,
-        frame: &Frame,
+        (frame, is_alone): (&Frame, bool),
     ) -> &Around {
         let mut colors = self.colors.borrow_mut();
         let suns = share_of_suns(self.sources.iter().map(|it| it.kind), frame);
@@ -149,9 +163,11 @@ impl Summed {
             bits |= 1 << (index % 64);
             let mut step = to_bytes(&change.to_array());
             step.extend(source.count.to_le_bytes());
+            let is_sun = u32::from(matches!(source.kind, PreparedKind::Sun(_)));
+            step.extend([is_sun, 0, 0, 0].map(u32::to_le_bytes).as_flattened());
             steps.push((source, create(device, &step, wgpu::BufferUsages::UNIFORM)));
         }
-        if steps.is_empty() {
+        if !self.arrivals.look(frame, !steps.is_empty()) && steps.is_empty() {
             return &self.around;
         }
         let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -164,14 +180,19 @@ impl Summed {
             ];
             Adder::run(device, &mut pass, &adder.add, &resources, source.count.div_ceil(64));
         }
-        let changed = (0_u32..).zip(&self.lit_by).filter(|(_, it)| **it & bits > 0);
-        let changed: Vec<u32> = changed.map(|it| it.0).collect();
+        let mut changed =
+            self.arrivals.change(device, &mut pass, adder, &self.sums, (frame, is_alone));
+        let lit = (0_u32..).zip(&self.lit_by).filter(|(_, it)| **it & bits > 0);
+        changed.extend(lit.map(|it| it.0));
+        changed.sort_unstable();
+        changed.dedup();
         if !changed.is_empty() {
             let list = create(device, &words(&changed), wgpu::BufferUsages::STORAGE);
             let resources = [
                 (0, list.as_entire_binding()),
                 (1, self.cubes.as_entire_binding()),
                 (2, self.sums.as_entire_binding()),
+                (3, self.arrivals.changes.as_entire_binding()),
                 (4, wgpu::BindingResource::TextureView(&self.around.1)),
             ];
             Adder::run(device, &mut pass, &adder.spread, &resources, changed.len() as u32);
@@ -346,11 +367,15 @@ fn mixed_of(place: [i32; 3]) -> u32 {
     mixed ^ mixed >> 15
 }
 
-fn words(all: &[u32]) -> Vec<u8> {
+pub(crate) fn words(all: &[u32]) -> Vec<u8> {
     all.iter().flat_map(|it| it.to_le_bytes()).collect()
 }
 
-fn create(device: &wgpu::Device, contents: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+pub(crate) fn create(
+    device: &wgpu::Device,
+    contents: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
     let label = Some("prepared light");
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label, contents, usage })
 }
