@@ -44,6 +44,8 @@ struct Thing {
     body: Option<Body>,
     /// The last that was told.
     motion: Option<Motion>,
+    /// After which tick it was there.
+    told_at: u64,
     /// Whether that was told after the last that was played.
     is_new: bool,
     /// From which version on it is of this server.
@@ -163,14 +165,37 @@ impl Heard {
         }
     }
 
+    /// What only `server` had, as it was after `tick` ticks. It is forgotten, with all that it said.
+    pub(super) fn inherit(
+        &mut self,
+        server: usize,
+        (tick, tick_seconds): (u64, f32),
+    ) -> Vec<(String, Option<Body>)> {
+        let things = self.things.get(server).into_iter().flat_map(BTreeMap::values);
+        let left = things.filter_map(|thing| {
+            let id = thing.id.clone()?;
+            let is_only = self.tellers.get(&id)?.iter().all(|(teller, _)| *teller == server);
+            let passed = tick.saturating_sub(thing.told_at) as f32 * tick_seconds;
+            let body = thing.body.clone().zip(thing.motion).map(|(mut body, motion)| {
+                motion.later(passed).put(&mut body);
+                body
+            });
+            // What is not whole yet is as good as lost.
+            (is_only && (body.is_some() || thing.body.is_none())).then_some((id, body))
+        });
+        let left = left.collect();
+        self.forget_all(server);
+        left
+    }
+
     /// Makes `world` as the servers said that it is after `tick` ticks. What is `mine` stays as it is. `far` says how
-    /// far something is from where it matters.
+    /// far something is from where it matters, and what is farther than `sight` is kept apart from the game.
     pub(super) fn put<S>(
         &mut self,
         world: &mut World<S>,
         (tick, ticks_per_second): (u64, u32),
         mine: impl Fn(&str) -> bool,
-        far: impl Fn(&Body) -> f32,
+        (far, sight): (impl Fn(&Body) -> f32, f32),
     ) {
         for id in self.ended.drain(..).filter(|id| !mine(id)) {
             world.bodies.remove(&id);
@@ -178,7 +203,8 @@ impl Heard {
         for (id, tellers) in self.tellers.iter().filter(|(id, _)| !mine(id)) {
             let Some((server, number)) = tellers.last() else { continue };
             let thing = self.things.get_mut(*server).and_then(|it| it.get_mut(number));
-            thing.into_iter().for_each(|thing| thing.put(id, world, &far));
+            let now = (tick, ticks_per_second);
+            thing.into_iter().for_each(|thing| thing.put(id, world, now, (&far, sight)));
         }
         let is_strange = |id: &String| {
             !self.tellers.contains_key(id)
@@ -217,16 +243,32 @@ impl Thing {
     }
 
     /// Puts it in `world` as it was told, and where it was told if that is new.
-    fn put<S>(&mut self, id: &str, world: &mut World<S>, far: &impl Fn(&Body) -> f32) {
+    fn put<S>(
+        &mut self,
+        id: &str,
+        world: &mut World<S>,
+        (tick, ticks_per_second): (u64, u32),
+        (far, sight): (&impl Fn(&Body) -> f32, f32),
+    ) {
         let Some(body) = &self.body else {
             world.bodies.remove(id);
             return;
         };
         let is_new = std::mem::take(&mut self.is_new);
+        if is_new {
+            self.told_at = tick;
+        }
         let there = world.bodies.get_mut(id);
         // The rules here may have removed it, but the server did not.
         let Some(motion) = self.motion else { return };
+        let passed = tick.saturating_sub(self.told_at) as f32 / ticks_per_second as f32;
+        let motion = motion.later(if is_new { 0.0 } else { passed });
         let mut body = body.clone();
+        body.position = motion.place();
+        if far(&body) > sight {
+            world.bodies.remove(id);
+            return;
+        }
         match there {
             Some(there) => {
                 // The server would have said that it moved.

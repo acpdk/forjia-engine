@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::begins_at;
 use crate::greeting::{FORMAT, Key};
 use crate::micros;
+use crate::{LONGEST_SILENCE, begins_at};
 
 /// How often each server says how it is to the others.
 const BETWEEN_WORDS: Duration = Duration::from_millis(50);
@@ -135,8 +135,10 @@ impl<V: Copy + PartialEq> Peers<V> {
         gone.for_each(|peer| peer.visitor = None);
     }
 
-    /// Takes a word of `from`, and gives the keys that it says. The server 0 has the clock for all.
+    /// Takes a word of `from`, and gives the keys that it says. The first of those that are there has the clock
+    /// for all.
     pub(crate) fn hear(&mut self, from: usize, word: Word, now: Duration) -> Vec<(u16, Key)> {
+        let has_the_clock = self.leader(now) == from;
         let Some(peer) = self.peers.get_mut(from) else { return Vec::new() };
         peer.hears = word.hears;
         peer.heard = Some((word.at, now));
@@ -148,9 +150,7 @@ impl<V: Copy + PartialEq> Peers<V> {
         }
         peer.got.extend(&word.keys);
         peer.has.extend(word.got);
-        if from == 0
-            && let (Some((tick, left)), Some(trip)) = (word.next, peer.round_trip)
-        {
+        if has_the_clock && let (Some((tick, left)), Some(trip)) = (word.next, peer.round_trip) {
             let begins = micros(now)
                 .saturating_add(left)
                 .saturating_sub(trip / 2)
@@ -161,6 +161,16 @@ impl<V: Copy + PartialEq> Peers<V> {
             }
         }
         word.keys
+    }
+
+    /// Who has the clock: the first that says something.
+    fn leader(&self, now: Duration) -> usize {
+        let is_there = |peer: &Peer<V>| {
+            peer.heard.is_none_or(|(_, at)| now.saturating_sub(at) < LONGEST_SILENCE)
+        };
+        let all = self.peers.iter().enumerate();
+        let first = all.take(self.shared.own).find(|(_, peer)| is_there(peer));
+        first.map_or(self.shared.own, |(it, _)| it)
     }
 
     /// When the first tick begins, or began; nothing until all the servers know each other.
@@ -176,7 +186,7 @@ impl<V: Copy + PartialEq> Peers<V> {
 
     /// How much to move the next tick, now due at `due`, to play it when the server 0 does.
     pub(crate) fn nudge(&self, tick: u64, due: Duration) -> i64 {
-        let Some(begins) = self.begins.filter(|_| self.shared.own != 0) else { return 0 };
+        let Some(begins) = self.begins else { return 0 };
         let right = micros(begins).saturating_add(begins_at(tick, self.ticks_per_second));
         right.saturating_sub(micros(due)).clamp(-NUDGE, NUDGE)
     }

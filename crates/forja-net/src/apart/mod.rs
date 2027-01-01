@@ -32,6 +32,11 @@ const FAR: f32 = 10.0;
 /// What only the rules of one computer say is believed for this long.
 const BELIEVED: Duration = Duration::from_millis(500);
 
+/// A server that says nothing to the others for this long is gone, and they take its zone.
+const GONE: Duration = Duration::from_secs(1);
+/// A client that hears nothing of its server for this long looks for another. By then somebody has the zone.
+const SILENCE_OF_A_SERVER: Duration = Duration::from_millis(1_500);
+
 fn allowed_error(far: f32) -> f32 {
     ERROR * (1.0 + far / FAR)
 }
