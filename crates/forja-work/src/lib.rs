@@ -3,10 +3,14 @@
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
-use std::num::NonZero;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod threads;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use threads::crew;
 
 thread_local! {
     /// Whether this thread works alone, and what tells it that somebody waits for the result.
@@ -25,40 +29,39 @@ pub fn in_the_background<R>(is_urgent: &Arc<AtomicBool>, work: impl FnOnce() -> 
 /// What `work` gives for each of `items`, in their order, with every core of the processor. It
 /// does one after another where a program cannot have threads, such as in a browser.
 pub fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
+    each_in_parallel(items.iter().collect(), work)
+}
+
+/// The same as [`in_parallel`] with items that `work` keeps or changes.
+pub fn each_in_parallel<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let count = items.len();
+    let next = Mutex::new(items.into_iter().enumerate());
     let take = || {
-        let index = next.fetch_add(1, Ordering::Relaxed);
-        items.get(index).map(|item| (index, work(item)))
+        // The lock ends here, before the work.
+        let (index, item) = next.lock().unwrap_or_else(PoisonError::into_inner).next()?;
+        Some((index, work(item)))
     };
-    let mut done = Vec::with_capacity(items.len());
+    let mut done = Vec::with_capacity(count);
     if let Some(is_urgent) = ALONE.with_borrow(Clone::clone) {
         while !is_urgent.load(Ordering::Relaxed) {
             let Some(one) = take() else { break };
             done.push(one);
         }
     }
-    let cores = thread::available_parallelism().map_or(1, NonZero::get);
-    let left = items.len().saturating_sub(done.len());
-    thread::scope(|scope| {
-        let all = || std::iter::from_fn(take).collect::<Vec<_>>();
-        let others = 1..cores.min(left);
-        // Without a thread the others do its part.
-        let others = others.map_while(|_| thread::Builder::new().spawn_scoped(scope, all).ok());
-        let others: Vec<_> = others.collect();
-        done.extend(all());
-        for other in others {
-            match other.join() {
-                Ok(more) => done.extend(more),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-    });
+    let left = count.saturating_sub(done.len());
+    let all = || std::iter::from_fn(take).collect::<Vec<_>>();
+    #[cfg(not(target_arch = "wasm32"))]
+    done.extend(threads::by_all(left, all));
+    #[cfg(target_arch = "wasm32")]
+    done.extend(all());
     done.sort_unstable_by_key(|(index, _)| *index);
     done.into_iter().map(|(_, result)| result).collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
     #[test]
@@ -67,6 +70,26 @@ mod tests {
         let doubled = in_parallel(&items, |it| it * 2);
         assert!(doubled.into_iter().eq((0..1000).map(|it| it * 2)));
         assert!(in_parallel(&[0; 0], |it| *it).is_empty());
+    }
+
+    #[test]
+    fn work_in_parallel_changes_each_item_once() {
+        let mut numbers: Vec<u32> = (0..1000).collect();
+        let before = each_in_parallel(numbers.iter_mut().collect(), |it| {
+            *it += 1;
+            *it - 1
+        });
+        assert!(before.into_iter().eq(0..1000));
+        assert!(numbers.into_iter().eq(1..1001));
+    }
+
+    #[test]
+    fn work_in_parallel_inside_other_work_ends() {
+        let rows: Vec<u32> = (0..64).collect();
+        let sums = in_parallel(&rows, |row| {
+            in_parallel(&rows, |column| row * column).into_iter().sum::<u32>()
+        });
+        assert!(sums.into_iter().eq((0..64).map(|row| row * 2016)));
     }
 
     #[test]

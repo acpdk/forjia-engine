@@ -22,8 +22,8 @@ play: devices ──► forja-platform + bindings.json ──► the same step �
 Dependencies go one way: `schema ← pieces ← physics ← core`, `pieces ← render`,
 `schema ← puppets ← core`, `puppets ← render`, `schema ← platform`,
 `schema ← audio ← station`, `core ← net`, `files ← assets ← render ← judge`, `files ← audio`, and `cli`
-joins them all but `station`, which is a program of its own. `work` depends on nothing, and `assets` and
-`pieces` use it. The rules of a game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked
+joins them all but `station`, which is a program of its own. `work` depends on no other crate of the
+engine, and `assets`, `pieces`, `physics`, `core` and `net` use it. The rules of a game only use `forja-core` and `forja-schema`; wgpu, SDL and Kira are linked
 by the commands.
 
 ## Decisions
@@ -92,7 +92,8 @@ by the commands.
 | A character is moved by `walker.rs` with the contacts of Rapier, not with its character controller | That controller takes any slope as ground, mixes the speed of a lift with that of the character and uses shape casts, which were off by more than a millimetre in 1 of 8 slanted cases. The normals of the contacts were right in all of 400,000 |
 | `forja-pieces` gives Rapier the sides of each 3D piece, and `forja-physics` its mass | Rapier can find both, but also in its deterministic mode it asks the system for some sines, and pieces fell in another way on Windows and macOS |
 | The physics move after the rules of the tick | What the player does moves the entity in the same tick |
-| Rapier runs on one thread, in its deterministic mode | The same game on every computer matters more than larger piles |
+| Rapier runs in its deterministic mode, on several threads from 400 bodies that move in 3D and 2,500 in 2D, and otherwise on the one of the rules | It gives the same bits with any number of threads, so a pile of 5,000 costs about half with 4 cores and small games do not pay for waking anybody. One core is left to the pictures |
+| The threads wait for work in `forja-work` instead of starting in every picture, and those of the physics do nothing else | To start them took longer than a small piece of work. Those of the physics go in step, so one that was busy loading a model would stop a tick |
 | In a browser the engine runs without SDL, on `wasm32-unknown-unknown` and the one thread of the page, except for the mix | SDL needs Emscripten, whose graphics in wgpu are WebGL, without the compute shaders that the engine uses; threads need headers that many web servers do not let a page set |
 | `play` is one `async` function for every system | A computer waits inside it and a page gives its thread back, and the game loop is written once |
 | A page brings every file before the game starts | The rest of the engine reads files as on a disk, and nothing arrives late during the game |
