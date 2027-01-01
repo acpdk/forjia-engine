@@ -4,8 +4,9 @@
 
 It reads, with `gh`, what `test_together.py` wrote in the run RUN of `ci-platforms` and in those before it. A
 program with tests is slow if it takes over `TIMES` times as long as in any of the `RUNS` before but one: some
-computers of GitHub take twice as long as others, and one of those runs may have had bad luck. The exit code is 1
-if there is one, or if the run was cut before its end, because nobody knows then what was left.
+computers of GitHub take twice as long as others, and one of those runs may have had bad luck. Runs that were cut
+do not count as those before. The exit code is 1 if there is one, or if the run was cut before its end, because nobody
+knows then what was left.
 """
 
 import json
@@ -63,8 +64,9 @@ def main():
     ending, now = windows_of(repository, run)
     before = []
     for other in runs:
-        times = windows_of(repository, other)[1]
-        if times:
+        ended, times = windows_of(repository, other)
+        # One that was cut was slow itself, so it does not say what is usual.
+        if times and ended != "cancelled":
             before.append(times)
         if len(before) == RUNS:
             break
@@ -73,7 +75,7 @@ def main():
         print(f"{name}: {seconds} s, and {usual} s is usual")
     was_cut = ending == "cancelled"
     if was_cut:
-        print(f"The job was cut after {len(now)} programs; the run before had {len(before[0]) if before else 0}")
+        print(f"The job was cut after {len(now)} programs; the last whole one had {len(before[0]) if before else 0}")
     print(f"{len(slow)} of {len(now)} programs are slow")
     sys.exit(1 if slow or was_cut else 0)
 
