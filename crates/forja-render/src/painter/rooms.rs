@@ -17,6 +17,7 @@ impl Painter {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
+        is_alone: bool,
     ) -> Option<&Around> {
         let look = frame.look.as_ref().filter(|look| look.bounced_light)?;
         // The light of a flat level bounces across x and y instead.
@@ -25,7 +26,7 @@ impl Painter {
         }
         let light = self.prepared.get(look.prepared_light.as_ref()?)?;
         let adder = self.adder.get_or_init(|| Adder::new(&self.device));
-        Some(light.light(&self.device, encoder, adder, frame))
+        Some(light.light(&self.device, encoder, adder, (frame, is_alone)))
     }
 
     /// Draws what is seen from the middle of each room that changed, shared out between `spread` pictures.
