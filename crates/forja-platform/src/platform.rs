@@ -6,7 +6,7 @@ use forja_schema::{Forces, TouchMark};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::joystick::{HatState, JoystickId};
 use sdl3::keyboard::Scancode;
-use sdl3::mouse::MouseWheelDirection;
+use sdl3::mouse::{MouseButton, MouseWheelDirection};
 use sdl3::rect::Rect;
 use sdl3::video::{Window, WindowFlags};
 use sdl3::{EventPump, Sdl};
@@ -42,15 +42,17 @@ pub struct Platform {
     /// The share of the window that the picture covers.
     picture: [f32; 2],
     close_on_escape: bool,
-    captures_mouse: bool,
     is_closing: bool,
     has_focus: bool,
     /// When SDL knew of the oldest press that nobody asked for yet, by its own clock.
     pressed_at: Option<u64>,
+    captures_mouse: bool,
+    /// Whether clicks point at something instead of playing.
+    can_point: bool,
+    /// Where the last of those clicks was, in shares of the window.
+    pointed_at: Option<[f32; 2]>,
 }
 
-/// SDL counts the buttons of the mouse from 1.
-const LEFT_BUTTON: u8 = 1;
 /// Frames that the speakers ask for each time unless somebody chooses: 2.7 ms.
 const BUFFER_FRAMES: u32 = 128;
 /// SDL's name for the screen system of each platform.
@@ -92,9 +94,11 @@ impl Platform {
             window: None,
             picture: [1.0; 2],
             close_on_escape: false,
-            captures_mouse: false,
             is_closing: false,
             pressed_at: None,
+            captures_mouse: false,
+            can_point: false,
+            pointed_at: None,
         };
         platform.poll();
         Ok(platform)
@@ -237,6 +241,21 @@ impl Platform {
         Some(Duration::from_nanos(crate::time::nanoseconds().saturating_sub(pressed_at)))
     }
 
+    /// Lets the player point at something with a click, or ends it. Meanwhile the mouse is free, and the
+    /// click that brings the window to the front counts too.
+    pub fn let_point(&mut self, can_point: bool) {
+        let Some(window) = self.window.filter(|_| can_point != self.can_point) else { return };
+        self.can_point = can_point;
+        self.pointed_at = None;
+        sdl3::hint::set("SDL_MOUSE_FOCUS_CLICKTHROUGH", if can_point { "1" } else { "0" });
+        self.sdl.mouse().set_relative_mouse_mode(window, self.captures_mouse && !can_point);
+    }
+
+    /// Where the player pointed at since the last call, in shares of the width and height of the window.
+    pub fn take_point(&mut self) -> Option<[f32; 2]> {
+        self.pointed_at.take()
+    }
+
     /// Makes the player feel `forces` on every device that can, until the next call. Without one
     /// a wheel stops by itself in half a second. They also stop while another window is in use.
     pub fn feel(&mut self, forces: &Forces) {
@@ -339,6 +358,9 @@ impl Platform {
             }
             Event::MouseButtonDown { mouse_btn, x, y, .. } => {
                 self.point_at([x, y]);
+                if self.can_point && mouse_btn == MouseButton::Left {
+                    self.pointed_at = self.window.map(|window| share_of(window.size(), [x, y]));
+                }
                 self.press_mouse(mouse_btn as u8, true);
             }
             Event::MouseButtonUp { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, false),
@@ -388,7 +410,7 @@ impl Platform {
         if let Some(control) = Control::mouse_button(number) {
             self.controls.press(KEYBOARD_AND_MOUSE, control, is_down);
         }
-        if number == LEFT_BUTTON {
+        if number == MouseButton::Left as u8 {
             self.controls.press(KEYBOARD_AND_MOUSE, Control::pointer_down(), is_down);
         }
     }
@@ -396,9 +418,8 @@ impl Platform {
     /// The mouse is at a place of the window, unless the game captured it.
     fn point_at(&mut self, [x, y]: [f32; 2]) {
         let Some(window) = self.window.filter(|_| !self.captures_mouse) else { return };
-        let screen = self.screen(window);
-        let [width, height] = screen.size.map(|side| side.max(1.0));
-        self.controls.point_at(screen.in_picture([x / width, y / height]));
+        let at = share_of(window.size(), [x, y]);
+        self.controls.point_at(self.screen(window).in_picture(at));
     }
 
     /// The whole window when the system does not say which part is free.
@@ -424,6 +445,10 @@ fn is_press(event: &Event) -> bool {
         | Event::FingerDown { .. } => true,
         _ => false,
     }
+}
+
+fn share_of((width, height): (u32, u32), [x, y]: [f32; 2]) -> [f32; 2] {
+    [x / width.max(1) as f32, y / height.max(1) as f32]
 }
 
 /// SDL counts axes from -32768 to 32767; both ends must reach 1.

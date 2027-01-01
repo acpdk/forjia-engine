@@ -22,7 +22,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: the delay from input to picture, measured and reported.
 - Done: a ground of heights, things in many places, water, smoke that fills rooms, a lens that focuses and eyes that get used to the colour of the light.
 - Done: three quality modes, which find the rate and the pixels by themselves.
-- Done: what a person played, saved as an input log, and orders to pause a play, go on tick by tick and close it.
+- Done: what a person played, saved as an input log, orders to pause a play, go on tick by tick and close it, and what a click on
+  a paused one points at.
 - Done: 3D models with their textures, from GLB files.
 - Done: pixel art: a small picture enlarged without blur, sprites, animations by frames, tile maps, relief,
   also worked out from the drawing, and palettes.
