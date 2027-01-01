@@ -238,6 +238,10 @@ impl Things<'_> {
     }
 }
 
+/// Bytes of the blocks in which it asks for memory of the graphics card, the first ones and the largest. With those
+/// that wgpu takes by itself, four times as large, up to half of them stays empty. The pictures of a screen of 1080p
+/// still fit in the smallest, so none asks for a block of its own in each picture.
+const MEMORY_BLOCKS: std::ops::Range<u64> = 32 << 20..128 << 20;
 /// Those of WebGPU, except what passes from one vertex shader to its fragment shader: an iPhone with
 /// an A10 or older, and a simulated one, take one value less.
 const LIMITS: wgpu::Limits =
@@ -277,6 +281,9 @@ impl Painter {
         let descriptor = wgpu::DeviceDescriptor {
             required_features: adapter.features() & (optional | clock),
             required_limits: LIMITS,
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: MEMORY_BLOCKS,
+            },
             ..Default::default()
         };
         let (device, queue) = adapter.request_device(&descriptor).await.map_err(gpu)?;

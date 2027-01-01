@@ -227,6 +227,8 @@ async fn show<'a, G: Game>(
     let mut renderer = renderer.map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
+    #[cfg(not(target_arch = "wasm32"))]
+    forja_platform::give_back_memory();
     let screen = Screen::start(renderer, Some(window), clock, options.quality_mode);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) =

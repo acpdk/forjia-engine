@@ -128,6 +128,8 @@ impl Screen {
                 }
                 if let Some(art) = art {
                     easel.load(&art)?;
+                    drop(art);
+                    forja_platform::give_back_memory();
                     regulator.start_level();
                 }
                 if picture.window != window {
