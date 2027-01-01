@@ -18,7 +18,7 @@ fn arena() -> Scene {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, ticks, players: None, spans: Vec::new() }
 }
 
 #[test]

@@ -267,7 +267,7 @@ mod tests {
             "physics": {"space": "3d"}, "entities": entities});
         scene.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         let scene = parse_scene(&scene.to_string()).unwrap();
-        let inputs = InputLog { format: 1, ticks: 960, spans: Vec::new() };
+        let inputs = InputLog { format: 1, ticks: 960, players: None, spans: Vec::new() };
         let game = Rule(rule);
         let mut replay = Replay::new(&game, &scene, &inputs);
         let mut faults = Faults::new(Rule::TICK_SECONDS);

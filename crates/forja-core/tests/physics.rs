@@ -145,7 +145,7 @@ fn floor() -> Entity {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, ticks, players: None, spans: Vec::new() }
 }
 
 /// Plays `ticks` and hands over the world after each one.

@@ -114,8 +114,8 @@ mod tests {
     use super::*;
     use crate::{
         AutoExposure, EntityPhysics, InputSpan, Look, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES,
-        MAX_MODELS, MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion,
-        Shape,
+        MAX_MODELS, MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_SPANS, MAX_TICKS,
+        MAX_TOUCH_AREAS, Motion, Shape,
     };
     use serde_json::{Value, json};
 
@@ -1191,7 +1191,7 @@ mod tests {
     #[test]
     fn refuses_a_log_that_would_take_too_long() {
         let mut scene = parse_scene(&scene().to_string()).unwrap();
-        let log = |ticks| InputLog { format: 1, ticks, spans: Vec::new() };
+        let log = |ticks| InputLog { format: 1, ticks, players: None, spans: Vec::new() };
         assert_eq!(log(MAX_TICKS).check_work(&scene), None);
         scene.entities = vec![scene.entities[0].clone(); MAX_ENTITIES];
         assert_eq!(log(10_000).check_work(&scene), None);
@@ -1213,7 +1213,7 @@ mod tests {
     }
 
     fn log(ticks: u64, spans: Vec<InputSpan>) -> InputLog {
-        InputLog { format: 1, ticks, spans }
+        InputLog { format: 1, ticks, players: None, spans }
     }
 
     #[test]
@@ -1230,7 +1230,61 @@ mod tests {
         assert_eq!(codes(log(5, vec![span(0, 5, "fly", &[])])), ["unknown_action"]);
         assert_eq!(codes(log(5, vec![span(0, 5, "jump", &[("fly", 1.0)])])), ["unknown_axis"]);
         assert_eq!(codes(log(5, vec![span(0, 5, "jump", &[("steer", 1e9)])])), ["bad_axis_value"]);
-        assert_eq!(codes(log(5, vec![span(0, 1, "jump", &[]); 1_001])), ["too_many_spans"]);
+        assert_eq!(codes(log(5, vec![span(0, 1, "jump", &[]); MAX_SPANS + 1])), ["too_many_spans"]);
+    }
+
+    #[test]
+    fn a_log_read_in_order_says_the_same_as_each_of_its_ticks() {
+        // Spans of every length that overlap, in no order, of two players.
+        let mut log = log(300, Vec::new());
+        for index in 0..200_u64 {
+            let from = index * 7919 % 290;
+            let mut span = span(from, from + 1 + index % 10, "jump", &[("steer", index as f32)]);
+            span.player = (index % 2) as usize;
+            log.spans.push(span);
+        }
+        let mut reader = crate::InputReader::new(&log);
+        let mut change = 0;
+        for tick in 0..300 {
+            let before: Vec<_> = [0, 1].map(|player| reader.of_player(player)).into();
+            let next = reader.go_to(tick);
+            let now: Vec<_> = [0, 1].map(|player| reader.of_player(player)).into();
+            assert_eq!(now, [0, 1].map(|player| Some(log.of_player(player, tick))), "tick {tick}");
+            assert!(tick >= change || before == now, "tick {tick}");
+            change = next;
+        }
+    }
+
+    #[test]
+    fn a_log_says_which_places_are_taken() {
+        let controls = Controls { players: 3, ..Controls::default() };
+        let there = |players| InputLog { players, ..log(9, Vec::new()) };
+        for (players, taken) in [(None, 3), (Some(1), 1), (Some(3), 3)] {
+            let log = there(players);
+            assert!(log.validate(&controls).is_empty(), "{players:?}");
+            let reader = crate::InputReader::new(&log);
+            let found = (0..3).filter(|player| reader.of_player(*player).is_some()).count();
+            assert_eq!(found, taken, "{players:?}");
+        }
+        for players in [0, 4] {
+            assert_eq!(there(Some(players)).validate(&controls)[0].code, "bad_players");
+        }
+        let mut second = log(9, vec![InputSpan { player: 1, ..span(0, 9, "jump", &[]) }]);
+        second.players = Some(1);
+        let controls = Controls { actions: vec!["jump"], ..controls };
+        assert_eq!(second.validate(&controls)[0].code, "unknown_player");
+    }
+
+    #[test]
+    fn many_spans_cannot_all_be_held_at_once() {
+        let controls = Controls { actions: vec!["jump"], ..Controls::default() };
+        let held = |count: u64, length| {
+            let spans = (0..count).map(|from| span(from, from + length, "jump", &[])).collect();
+            log(count + length, spans).validate(&controls)
+        };
+        assert_eq!(held(MAX_SPANS as u64, 10), []);
+        assert_eq!(held(MAX_SPANS as u64, 11)[0].code, "too_many_spans_at_once");
+        assert_eq!(held(1_000, 1_000), []);
     }
 
     #[test]

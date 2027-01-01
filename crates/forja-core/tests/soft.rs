@@ -54,7 +54,7 @@ fn thing(position: [f32; 3], size: [f32; 3], extra: Value) -> Value {
 /// Plays `seconds` and hands over the world after each tick.
 fn watch(scene: &Scene, seconds: f32, rule: Rule, mut see: impl FnMut(&World<()>)) {
     let (game, ticks) = (OneRule::<120>(rule), (seconds * 120.0) as u64);
-    let inputs = InputLog { format: 1, ticks, spans: Vec::new() };
+    let inputs = InputLog { format: 1, ticks, players: None, spans: Vec::new() };
     let mut replay = Replay::new(&game, scene, &inputs);
     while replay.step() {
         see(replay.world());
@@ -165,7 +165,7 @@ fn a_flag_hangs_without_wind_and_flaps_with_it() {
 fn cloth_and_hair_are_the_same_in_every_play_and_part_of_the_hash() {
     let wind = json!({"direction": [1, 0, 0.3], "speed": 6, "gusts": 1});
     let with = |extra| scene(wind.clone(), json!([thing([0.0, 1.0, 0.0], [0.3; 3], extra)]));
-    let inputs = InputLog { format: 1, ticks: 60, spans: Vec::new() };
+    let inputs = InputLog { format: 1, ticks: 60, players: None, spans: Vec::new() };
     for extra in [json!({"cloth": {}}), json!({"hair": {"length": 0.2}})] {
         let scene = with(extra);
         let game = OneRule::<120>(nothing);
@@ -190,7 +190,8 @@ fn ticks_of_any_length_hang_a_cloth_alike() {
     fn low<const TICKS: u32>() -> SoftReport {
         let cloth = json!({"cloth": {"held": "top_corners"}});
         let scene = scene(Value::Null, json!([thing([0.0, 5.0, 0.0], [2.0, 2.0, 0.1], cloth)]));
-        let inputs = InputLog { format: 1, ticks: u64::from(TICKS) * 5, spans: Vec::new() };
+        let inputs =
+            InputLog { format: 1, ticks: u64::from(TICKS) * 5, players: None, spans: Vec::new() };
         let game = OneRule::<TICKS>(nothing);
         let mut replay = Replay::new(&game, &scene, &inputs);
         while replay.step() {}
