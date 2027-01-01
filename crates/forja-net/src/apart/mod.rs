@@ -1,15 +1,22 @@
 //! Games whose players are far apart: each one only has what is near them.
 
+use std::time::Duration;
+
 use forja_core::{Body, Vec3};
 use forja_schema::Motion as Moves;
 
 mod client;
+mod heard;
+#[cfg(test)]
+mod mesh_tests;
 mod messages;
 mod motion;
 mod records;
 mod server;
 #[cfg(test)]
 mod tests;
+mod viewer;
+mod zones;
 
 pub use client::ApartClient;
 pub use server::ApartServer;
@@ -21,6 +28,9 @@ const LEAVES_AT: f32 = 1.25;
 /// [`FAR`] metres more. What it shows slides to its place, so nobody sees it.
 const ERROR: f32 = 0.02;
 const FAR: f32 = 10.0;
+
+/// What only the rules of one computer say is believed for this long.
+const BELIEVED: Duration = Duration::from_millis(500);
 
 fn allowed_error(far: f32) -> f32 {
     ERROR * (1.0 + far / FAR)

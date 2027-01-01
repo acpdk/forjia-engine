@@ -65,6 +65,15 @@ impl Motion {
         real(self.speed.unwrap_or_default(), SPEEDS)
     }
 
+    /// Where it will be if it goes on for `seconds`.
+    pub(crate) fn later(mut self, seconds: f32) -> Self {
+        let passes = whole(self.speed() * seconds, PLACES);
+        for (place, more) in self.place.iter_mut().zip(passes) {
+            *place = place.wrapping_add(more);
+        }
+        self
+    }
+
     /// Whether it will be in the same place.
     pub(crate) fn is_still(self) -> bool {
         self.speed.is_none() && self.spin.is_none()

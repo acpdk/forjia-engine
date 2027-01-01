@@ -182,6 +182,22 @@ fn the_sky_does_not_light_a_closed_room() {
 }
 
 #[test]
+fn the_sun_does_not_light_a_closed_room() {
+    // Two metres high, so its floor and its walls are far for its height.
+    let slab =
+        |height: f32| thing(Vec3::Y * height, Quat::IDENTITY, Vec3::new(12.0, 1.0, 12.0), [1.0; 3]);
+    let light = |color: f32| {
+        let mut frame = closed(Vec::new());
+        frame.items.extend([slab(1.5), slab(-1.5)]);
+        let direction = [0.4, 1.0, 0.3];
+        frame.sun = Sun { direction, color: [color; 3], shadows: true, ..frame.sun };
+        Renderer::new().unwrap().render(&frame, SIDE, SIDE).unwrap()
+    };
+    let image = light(3.0);
+    assert!(image == light(0.0), "{:?}", [10, 50, 90].map(|y| pixel(&image, 50, y)));
+}
+
+#[test]
 fn light_takes_the_colour_of_a_wall_to_what_is_near_it() {
     // It lights the middle of the red wall alone, two metres away from it.
     let item = thing(Vec3::new(-3.0, 0.0, 0.0), Quat::IDENTITY, Vec3::splat(0.1), [1.0; 3]);
