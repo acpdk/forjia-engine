@@ -1311,8 +1311,8 @@ impl Painter {
             for ((map, view, _), way) in maps() {
                 let Way::Copied(parts) = way else { continue };
                 for part in parts {
-                    let sight = still::sight_of(map, *part).only(true);
                     for piece in still::pieces_of(map, *part) {
+                        let sight = still::sight_of(map, piece.part).only(true);
                         let ((left, top), side) = (piece.corner, map.side as f32);
                         let [x, y, width, height] = piece.square;
                         pass.set_viewport(left, top, side, side, 0.0, 1.0);
@@ -1327,7 +1327,7 @@ impl Painter {
         let load = if are_all { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
         let mut pass = begin_maps(encoder, target, load);
         for ((map, view, change), way) in maps() {
-            let whole = [still::Part { across: (0, map.side), down: (0, map.side) }];
+            let whole = [still::Part::whole(map)];
             let parts = match change {
                 // What sways goes on everywhere.
                 Change::Parts(parts) if !things.models.things.has_sway_in(&sight_in(map)) => parts,

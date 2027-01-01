@@ -80,6 +80,10 @@ impl Touched {
             length(part.across).saturating_mul(length(part.down))
         };
         if let Self::Parts(parts) = self {
+            if parts.len() > MOST_PARTS {
+                let one = parts.drain(..).reduce(both);
+                parts.extend(one);
+            }
             let side = u64::from(map.side);
             let sum = parts.iter().map(area).fold(0, u64::saturating_add);
             if sum.saturating_mul(2) > side.saturating_mul(side) {
@@ -89,14 +93,15 @@ impl Touched {
     }
 }
 
-enum Place {
+/// Where something is in a map.
+pub(crate) enum Place {
     Out,
     In(Part),
     Unknown,
 }
 
 /// The square of a map around a ball, and a pixel more.
-fn place_of(map: &Map, ball: Ball) -> Place {
+pub(crate) fn place_of(map: &Map, ball: Ball) -> Place {
     let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for corner in 0..8_u32 {
         let sign = |bit: u32| if corner >> bit & 1 == 0 { -1.0 } else { 1.0 };
@@ -121,11 +126,7 @@ fn place_of(map: &Map, ball: Ball) -> Place {
 }
 
 /// Adds a part, with those that it touches as one.
-fn join(parts: &mut Vec<Part>, mut part: Part) {
-    let both = |a: Part, b: Part| Part {
-        across: (a.across.0.min(b.across.0), a.across.1.max(b.across.1)),
-        down: (a.down.0.min(b.down.0), a.down.1.max(b.down.1)),
-    };
+pub(crate) fn join(parts: &mut Vec<Part>, mut part: Part) {
     let meet = |a: (u32, u32), b: (u32, u32)| a.0 <= b.1 && b.0 <= a.1;
     while let Some(index) =
         parts.iter().position(|it| meet(it.across, part.across) && meet(it.down, part.down))
@@ -133,9 +134,13 @@ fn join(parts: &mut Vec<Part>, mut part: Part) {
         part = both(part, parts.swap_remove(index));
     }
     parts.push(part);
-    if parts.len() > MOST_PARTS {
-        let whole = parts.drain(..).reduce(both);
-        parts.extend(whole);
+}
+
+/// The smallest part that has two others.
+fn both(a: Part, b: Part) -> Part {
+    Part {
+        across: (a.across.0.min(b.across.0), a.across.1.max(b.across.1)),
+        down: (a.down.0.min(b.down.0), a.down.1.max(b.down.1)),
     }
 }
 
@@ -196,10 +201,8 @@ mod tests {
         // Nobody knows where in the map of a lamp what is behind it, or around it, is.
         let lamp = Map { matrix: directx::perspective(1.5, 1.0, 0.1, 50.0), ..map };
         assert_eq!(after(&lamp, &[ball(0.0, 0.0, 1.0)]), Touched::All);
-        assert!(matches!(
-            after(&lamp, &[Ball { middle: Vec3::Z * -20.0, radius: 1.0 }]),
-            Touched::Parts(parts) if parts.len() == 1
-        ));
+        let far = Ball { middle: Vec3::Z * -9.0, radius: 1.0 };
+        assert_eq!(after(&lamp, &[far]), parts(&[[42, 58, 42, 58]]));
     }
 
     #[test]
