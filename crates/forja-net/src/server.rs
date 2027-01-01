@@ -4,9 +4,13 @@ use std::time::Duration;
 use forja_core::{Game, HashError, Input, Levels, Simulation, controls_of};
 use forja_schema::Controls;
 
+use crate::copy::{Copy, Got, Part, Sending};
 use crate::held::{Held, Tick};
 use crate::messages::{BadPacket, FromClient, FromServer, MAX_PACKET_BYTES, read, write};
 use crate::{LONGEST_GUESS, LONGEST_SILENCE, REMEMBERED, begins_at, micros, ticks_in};
+
+/// A copy of the game serves those who come so long after it was made.
+const COPY_LASTS: Duration = Duration::from_secs(5);
 
 /// The game that counts. It plays a tick when it is due with what has arrived, whoever is missing, so
 /// a bad connection is only felt by who has it.
@@ -21,6 +25,10 @@ pub struct Server<'a, G: Game> {
     /// What everybody did in the last ticks.
     past: VecDeque<Tick>,
     check: Option<(u64, u64)>,
+    /// The last copy made for somebody who came.
+    copy: Option<Copy>,
+    /// After how many ticks the game was renewed, as far as `past` goes.
+    renewed: VecDeque<u64>,
 }
 
 /// What the server knows of one player.
@@ -42,6 +50,17 @@ struct Seat {
     /// The worst arrival since the last packet to the client.
     arrival: Option<(u64, i64)>,
     late: u64,
+    /// The game on its way to who comes when it has begun.
+    entry: Option<Entry>,
+}
+
+/// How far somebody who comes late is.
+enum Entry {
+    /// The copy is made after the next tick.
+    Asked,
+    Sending(Sending),
+    /// The game cannot be copied.
+    Impossible,
 }
 
 impl<'a, G: Game> Server<'a, G> {
@@ -55,6 +74,8 @@ impl<'a, G: Game> Server<'a, G> {
             seats: (0..G::PLAYERS).map(|_| Seat::default()).collect(),
             past: VecDeque::new(),
             check: None,
+            copy: None,
+            renewed: VecDeque::new(),
         }
     }
 
@@ -78,17 +99,17 @@ impl<'a, G: Game> Server<'a, G> {
         self.seats.get(player).map_or(0, |seat| seat.late)
     }
 
-    /// Whether every tick is remembered, so that somebody new may come in.
-    pub(crate) fn remembers_all(&self) -> bool {
-        self.past.len() as u64 == self.tick
-    }
-
     /// Whether `player` can go on where they were.
     pub(crate) fn remembers(&self, player: usize) -> bool {
         let oldest = self.tick.saturating_sub(self.past.len() as u64);
         self.seats
             .get(player)
             .is_some_and(|seat| seat.heard_at.is_some() && (oldest == 0 || seat.has > oldest))
+    }
+
+    /// Whether the game goes to `player` as a copy.
+    pub(crate) fn copies_for(&self, player: usize) -> bool {
+        self.seats.get(player).is_some_and(|seat| seat.entry.is_some())
     }
 
     /// Whether `player` has said that they have every tick.
@@ -101,6 +122,65 @@ impl<'a, G: Game> Server<'a, G> {
         let arrived = self.tick;
         if let Some(seat) = self.seats.get_mut(player) {
             *seat = Seat { heard_at: Some(now), arrived, ..Seat::default() };
+        }
+    }
+
+    /// Gives a place to `player`, who has nothing of the game yet. They are in it when they have a copy.
+    pub(crate) fn enter(&mut self, player: usize) {
+        if let Some(seat) = self.seats.get_mut(player) {
+            *seat = Seat { entry: Some(Entry::Asked), ..Seat::default() };
+        }
+    }
+
+    /// What to send now of the copy for `player`; nothing when they have it. Fails when there cannot be one.
+    pub(crate) fn parts_for(
+        &mut self,
+        player: usize,
+        now: Duration,
+    ) -> Option<Result<Vec<Part>, BadPacket>> {
+        Some(match self.seats.get_mut(player)?.entry.as_mut()? {
+            Entry::Asked => Ok(Vec::new()),
+            Entry::Sending(sending) => Ok(sending.parts(now)),
+            Entry::Impossible => Err(BadPacket),
+        })
+    }
+
+    /// `player` says what they have of their copy.
+    pub(crate) fn note_got(&mut self, player: usize, got: Got) {
+        let seat = self.seats.get_mut(player);
+        if let Some(Entry::Sending(sending)) = seat.and_then(|seat| seat.entry.as_mut()) {
+            sending.note(got);
+        }
+    }
+
+    /// Copies the game for those who ask. Everybody goes on from the copy, because what the physics keep besides
+    /// is in no copy.
+    fn copy(&mut self) {
+        let oldest = self.tick.saturating_sub(self.past.len() as u64);
+        for seat in &mut self.seats {
+            // What came after it was forgotten before it arrived.
+            if matches!(&seat.entry, Some(Entry::Sending(it)) if it.copy.tick <= oldest) {
+                seat.entry = Some(Entry::Asked);
+            }
+        }
+        let is_asked = |seat: &Seat| matches!(seat.entry, Some(Entry::Asked));
+        if !self.seats.iter().any(is_asked) {
+            return;
+        }
+        let newest = self.tick.saturating_sub(ticks_in(COPY_LASTS, G::TICKS_PER_SECOND));
+        if self.copy.as_ref().is_none_or(|copy| copy.tick < newest) {
+            self.copy = self.game.renewed().ok().and_then(|(game, save)| {
+                let copy = Copy::of(self.tick, &(self.past.back()?.clone(), save))?;
+                self.game = game;
+                self.renewed.push_back(self.tick);
+                Some(copy)
+            });
+        }
+        for seat in self.seats.iter_mut().filter(|seat| is_asked(seat)) {
+            seat.entry = Some(match &self.copy {
+                Some(copy) => Entry::Sending(Sending::new(copy.clone())),
+                None => Entry::Impossible,
+            });
         }
     }
 
@@ -124,8 +204,18 @@ impl<'a, G: Game> Server<'a, G> {
     ) -> Result<(), BadPacket> {
         let told: FromClient = read(packet)?;
         let is_possible = told.holds.iter().all(|(_, held)| held.is_possible(&self.controls));
-        let seat = self.seats.get_mut(player).filter(|seat| seat.heard_at.is_some());
-        let seat = seat.filter(|_| is_possible && told.heard <= self.tick).ok_or(BadPacket)?;
+        let seat = self.seats.get_mut(player).ok_or(BadPacket)?;
+        let is_in = match &seat.entry {
+            Some(Entry::Sending(sending)) => told.heard >= sending.copy.tick,
+            Some(_) => false,
+            None => seat.heard_at.is_some(),
+        };
+        if !is_in || !is_possible || told.heard > self.tick {
+            return Err(BadPacket);
+        }
+        if seat.entry.take().is_some() {
+            seat.arrived = self.tick;
+        }
         seat.heard_at = Some(now);
         seat.has = seat.has.max(told.heard);
         // Nobody can play so far ahead, nor choose again what they did.
@@ -166,6 +256,9 @@ impl<'a, G: Game> Server<'a, G> {
             self.past.pop_front();
         }
         self.tick = tick.saturating_add(1);
+        let oldest = self.tick.saturating_sub(self.past.len() as u64);
+        self.renewed.retain(|renewed| *renewed > oldest);
+        self.copy();
         let length = begins_at(self.tick, G::TICKS_PER_SECOND)
             .saturating_sub(begins_at(tick, G::TICKS_PER_SECOND));
         self.due = self.due.saturating_add(length);
@@ -193,9 +286,12 @@ impl<'a, G: Game> Server<'a, G> {
         let arrival = seat.arrival.take();
         loop {
             let ticks = self.past.iter().skip(skipped).take(count);
+            let end = seat.has.saturating_add(count as u64);
+            let is_told = |tick: &&u64| **tick > seat.has && **tick <= end;
             let packet = write(&FromServer {
                 arrival,
                 check,
+                renewed: self.renewed.iter().filter(is_told).copied().collect(),
                 ..FromServer::telling(seat.has, before, ticks)
             });
             if packet.len() <= MAX_PACKET_BYTES || count <= 1 {

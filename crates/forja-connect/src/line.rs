@@ -1,3 +1,5 @@
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::net::Ipv4Addr;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, OnceLock};
@@ -8,19 +10,9 @@ use wtransport::endpoint::endpoint_side::Client;
 use wtransport::tls::Sha256Digest;
 use wtransport::{ClientConfig, Connection, Endpoint, VarInt};
 
+use crate::fingerprint::bytes_of;
 use crate::settings::{Waiting, runtime, transport};
-use crate::{MAX_PACKET_BYTES, Problem};
-
-/// How a [`Line`] is doing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum State {
-    /// Nothing is known of the other side yet.
-    Coming,
-    /// Packets go and come.
-    Open,
-    /// It will not open again: another line has to be made.
-    Broken(Problem),
-}
+use crate::{MAX_PACKET_BYTES, Problem, State};
 
 /// The way to a [`Door`](crate::Door).
 pub struct Line {
@@ -109,7 +101,7 @@ impl Drop for Line {
 }
 
 fn endpoint(fingerprint: Option<&str>) -> Result<Endpoint<Client>, Problem> {
-    let trusted = fingerprint.map(digest).transpose()?;
+    let trusted = fingerprint.map(bytes_of).transpose()?.map(Sha256Digest::new);
     let configured = |builder: wtransport::config::ClientConfigBuilder<_>| {
         let mut config = match &trusted {
             Some(digest) => builder.with_server_certificate_hashes([digest.clone()]),
@@ -126,20 +118,6 @@ fn endpoint(fingerprint: Option<&str>) -> Result<Endpoint<Client>, Problem> {
             Endpoint::client(configured(ClientConfig::builder().with_bind_address(anywhere)))
         })
         .map_err(|error| Problem::new("this computer gives no connection", error))
-}
-
-/// The bytes that 64 digits write.
-fn digest(fingerprint: &str) -> Result<Sha256Digest, Problem> {
-    let wrong = || Problem::new("the fingerprint must be 64 digits from 0 to f", fingerprint);
-    if fingerprint.len() != 64 || !fingerprint.bytes().all(|digit| digit.is_ascii_hexdigit()) {
-        return Err(wrong());
-    }
-    let mut bytes = [0; 32];
-    for (byte, digits) in bytes.iter_mut().zip(fingerprint.as_bytes().chunks(2)) {
-        let digits = std::str::from_utf8(digits).map_err(|_| wrong())?;
-        *byte = u8::from_str_radix(digits, 16).map_err(|_| wrong())?;
-    }
-    Ok(Sha256Digest::new(bytes))
 }
 
 async fn listen(
@@ -166,4 +144,20 @@ async fn listen(
     };
     // Nobody listens any more only when the line is being dropped.
     drop(tell.send(Err(problem)));
+}
+
+/// Sleeps for `time`. In a page, which has only one thread, it gives that back.
+pub async fn pause(time: Duration) {
+    std::thread::sleep(time);
+}
+
+/// A number that nobody can guess.
+///
+/// # Errors
+///
+/// When the browser gives none, for who plays in one.
+pub fn secret() -> Result<[u8; 16], Problem> {
+    // The seeds of the hash maps of Rust come from the randomness of the system, and are different each time.
+    let half = || u128::from(RandomState::new().build_hasher().finish());
+    Ok((half() << 64 | half()).to_le_bytes())
 }

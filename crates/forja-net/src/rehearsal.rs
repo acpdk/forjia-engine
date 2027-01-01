@@ -38,6 +38,9 @@ pub struct Seen {
     pub error: [f32; 3],
     /// The same for the things of this player alone.
     pub own_error: [f32; 3],
+    /// How much farther than it really did each thing that moved seemed to go in one tick, in metres, with the same
+    /// shares: a jump, when it is much.
+    pub jump: [f32; 3],
     /// Bytes each second to the server and from it.
     pub bytes_per_second: [u64; 2],
     /// Whether the game ended as the one of the server, and was the same all along.
@@ -170,7 +173,8 @@ impl<G: Game> Seat<'_, G> {
             }
             let ticks = self.client.ticks();
             self.ahead.push(ticks.saturating_sub(self.client.sure_ticks()));
-            self.shown.insert(ticks, places(self.client.game().world()));
+            let shown = self.client.as_seen(|seen| places(seen.world()));
+            self.shown.insert(ticks, shown);
             self.up.send(now, self.client.packet());
         }
         Ok(())
@@ -183,16 +187,26 @@ impl<G: Game> Seat<'_, G> {
         late_ticks: u64,
         is_own: impl Fn(&str) -> bool,
     ) -> Result<Seen, HashError> {
-        let (mut own, mut others) = (Vec::new(), Vec::new());
+        let (mut own, mut others, mut jumps) = (Vec::new(), Vec::new(), Vec::new());
         for (tick, shown) in &self.shown {
             let place = usize::try_from(tick.saturating_sub(1)).unwrap_or(usize::MAX);
             let Some(real) = truth.get(place) else { continue };
             let before = place.checked_sub(1).and_then(|place| truth.get(place));
+            let last = tick.checked_sub(1).and_then(|tick| self.shown.get(&tick));
             for (id, real) in real {
                 let has_moved = before.and_then(|it| it.get(id)) != Some(real);
                 if let Some(shown) = shown.get(id).filter(|shown| has_moved || *shown != real) {
                     let error = shown.distance(*real);
-                    if is_own(id) { own.push(error) } else { others.push(error) }
+                    if is_own(id) {
+                        own.push(error)
+                    } else {
+                        others.push(error)
+                    }
+                    let steps =
+                        before.and_then(|it| it.get(id)).zip(last.and_then(|it| it.get(id)));
+                    if let Some((real_before, shown_before)) = steps {
+                        jumps.push((*shown - *shown_before).distance(*real - *real_before));
+                    }
                 }
             }
         }
@@ -205,6 +219,7 @@ impl<G: Game> Seat<'_, G> {
             ahead,
             error: shares(others),
             own_error: shares(own),
+            jump: shares(jumps),
             bytes_per_second: [per_second(self.up.bytes), per_second(self.down.bytes)],
             is_same,
             ..self.seen

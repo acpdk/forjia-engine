@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "actions": {
+    "left": [
+      "key:a",
+      "key:left",
+      "gamepad:dpleft"
+    ],
+    "right": [
+      "key:d",
+      "key:right",
+      "gamepad:dpright"
+    ],
+    "up": [
+      "key:w",
+      "key:up",
+      "gamepad:dpup"
+    ],
+    "down": [
+      "key:s",
+      "key:down",
+      "gamepad:dpdown"
+    ]
+  },
+  "axes": {
+    "x": [
+      {
+        "source": "gamepad:leftx",
+        "deadzone": 0.15
+      }
+    ],
+    "y": [
+      {
+        "source": "gamepad:lefty",
+        "deadzone": 0.15
+      }
+    ]
+  }
+}

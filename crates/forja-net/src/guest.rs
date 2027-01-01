@@ -2,12 +2,15 @@ use std::time::Duration;
 
 use forja_core::{Game, HashError, Levels, Simulation};
 
+use crate::copy::Receiving;
 use crate::greeting::{FORMAT, FromGuest, FromHost, Key, Refusal};
 use crate::messages::{read, write};
 use crate::{BadPacket, Client};
 
 /// How often a guest asks for a place until it hears an answer.
 const BETWEEN_HELLOS: Duration = Duration::from_millis(100);
+/// How often it says what it has of a copy.
+const BETWEEN_ANSWERS: Duration = Duration::from_millis(20);
 
 /// Who asks a [`Host`](crate::Host) for a place in its game, and then plays there.
 ///
@@ -19,6 +22,9 @@ pub struct Guest<'a, G: Game> {
     said_hello: Option<Duration>,
     is_in: bool,
     client: Option<Client<'a, G>>,
+    /// The place and the game that is arriving for it, when it had begun.
+    entry: Option<(usize, Receiving)>,
+    answered: Option<Duration>,
     refusal: Option<Refusal>,
     ends_at: Option<u64>,
 }
@@ -39,6 +45,8 @@ impl<'a, G: Game> Guest<'a, G> {
             said_hello: None,
             is_in: false,
             client: None,
+            entry: None,
+            answered: None,
             refusal: None,
             ends_at: None,
         })
@@ -47,6 +55,11 @@ impl<'a, G: Game> Guest<'a, G> {
     /// The game of this player, since they have a place.
     pub fn client(&mut self) -> Option<&mut Client<'a, G>> {
         self.client.as_mut()
+    }
+
+    /// When the next tick is due; nothing before the game begins.
+    pub fn next_at(&self) -> Option<Duration> {
+        self.client.as_ref()?.next_at()
     }
 
     /// Why there is no place here for them.
@@ -61,7 +74,7 @@ impl<'a, G: Game> Guest<'a, G> {
 
     /// There is a new connection, so the place has to be asked for again.
     pub fn reconnected(&mut self) {
-        (self.is_in, self.said_hello) = (false, None);
+        (self.is_in, self.said_hello, self.entry) = (false, None, None);
     }
 
     /// Takes a packet of the host.
@@ -70,13 +83,30 @@ impl<'a, G: Game> Guest<'a, G> {
     /// When it is not a packet of this game. It then changes nothing.
     pub fn receive(&mut self, packet: &[u8], now: Duration) -> Result<(), BadPacket> {
         match read(packet)? {
-            FromHost::Welcome { player } => {
+            FromHost::Welcome { player, copies } => {
                 let player = usize::from(player);
                 if player >= G::PLAYERS {
                     return Err(BadPacket);
                 }
+                if copies && !self.is_in {
+                    self.entry = Some((player, Receiving::default()));
+                } else if !copies {
+                    self.client.get_or_insert_with(|| Client::new(self.game, self.levels, player));
+                }
                 self.is_in = true;
-                self.client.get_or_insert_with(|| Client::new(self.game, self.levels, player));
+            }
+            FromHost::Part(part) => {
+                // One that was late on its way, when the game is here.
+                let Some((player, receiving)) = &mut self.entry else { return Ok(()) };
+                if let Some((tick, (last, save))) = receiving.take(part) {
+                    let game = Simulation::resume(self.game, self.levels, &save);
+                    let game = game.map_err(|_| BadPacket)?;
+                    if last.len() != G::PLAYERS {
+                        return Err(BadPacket);
+                    }
+                    self.client = Some(Client::from(game, (tick, last), *player));
+                    self.entry = None;
+                }
             }
             FromHost::No(refusal) => self.refusal = Some(refusal),
             FromHost::Game(packet) => {
@@ -97,7 +127,17 @@ impl<'a, G: Game> Guest<'a, G> {
             self.said_hello = Some(now);
             return Some(self.hello.clone());
         }
-        let client = self.client.as_ref().filter(|client| client.next_at().is_some())?;
+        if let Some((_, receiving)) = &self.entry {
+            let is_soon = |said: Duration| now.saturating_sub(said) < BETWEEN_ANSWERS;
+            if self.answered.is_some_and(is_soon) {
+                return None;
+            }
+            self.answered = Some(now);
+            return Some(write(&FromGuest::Got(receiving.got())));
+        }
+        // Who has a copy says so before the server tells what came after.
+        let has_begun = |client: &&Client<'_, G>| client.next_at().is_some() || client.ticks() > 0;
+        let client = self.client.as_ref().filter(has_begun)?;
         Some(write(&FromGuest::Game(client.packet())))
     }
 }
