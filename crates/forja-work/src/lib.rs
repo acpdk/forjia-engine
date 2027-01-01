@@ -48,10 +48,9 @@ pub fn each_in_parallel<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R +
             done.push(one);
         }
     }
-    let left = count.saturating_sub(done.len());
     let all = || std::iter::from_fn(take).collect::<Vec<_>>();
     #[cfg(not(target_arch = "wasm32"))]
-    done.extend(threads::by_all(left, all));
+    done.extend(threads::by_all(count.saturating_sub(done.len()), all));
     #[cfg(target_arch = "wasm32")]
     done.extend(all());
     done.sort_unstable_by_key(|(index, _)| *index);
