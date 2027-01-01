@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::{begins_at, micros};
+use crate::{LONGEST_GUESS, begins_at, micros};
 
 /// How long what the server says of one arrival counts.
 const REMEMBERED: Duration = Duration::from_secs(2);
@@ -63,8 +63,10 @@ impl Clock {
         };
     }
 
-    /// No tick can be played now: it is tried again after a tick.
+    /// No tick can be played now: it is tried again after a tick. What was known of the arrivals was of a
+    /// connection that is no longer so.
     pub(crate) fn wait(&mut self) {
+        self.needed.clear();
         self.next_at = self.next_at.saturating_add(begins_at(1, self.ticks_per_second));
     }
 
@@ -73,6 +75,11 @@ impl Clock {
         let Some((_, lead)) = self.lead.iter().rev().find(|(played, _)| *played == tick) else {
             return;
         };
+        // What was held in a broken connection until it came back says nothing of how long a packet takes, and
+        // no clock may be so far ahead.
+        if early.saturating_neg() > micros(LONGEST_GUESS) {
+            return;
+        }
         self.needed.push_back((now, lead.saturating_sub(early)));
         while self.needed.front().is_some_and(|(at, _)| now.saturating_sub(*at) > REMEMBERED) {
             self.needed.pop_front();
@@ -83,5 +90,25 @@ impl Clock {
         let mut needed: Vec<i64> = self.needed.iter().map(|(_, lead)| *lead).collect();
         needed.sort_unstable_by(|one, other| other.cmp(one));
         Some(needed.get(needed.len() / LATE_ONES)?.saturating_add(SPARE))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_hurries_for_a_slow_connection_and_not_for_one_that_was_broken() {
+        let next_after = |late: i64| {
+            let mut clock = Clock::new(100, Duration::ZERO);
+            clock.played(0);
+            clock.note_arrival(Duration::ZERO, (0, late.saturating_neg()));
+            clock.played(1);
+            clock.next_at
+        };
+        // Tick 2 is due at 20 ms if nothing is late.
+        assert_eq!(next_after(-SPARE), 20_000);
+        assert_eq!(next_after(200_000), 20_000 - 200_000 - SPARE);
+        assert_eq!(next_after(900_000), 20_000);
     }
 }

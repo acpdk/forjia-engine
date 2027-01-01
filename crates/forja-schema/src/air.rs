@@ -154,6 +154,12 @@ pub struct Look {
     /// with bones receive this light but do not change it. It needs a capable graphics card.
     #[serde(default)]
     pub bounced_light: bool,
+    /// A file next to the scene with the `bounced_light` of the things that do not move, computed before
+    /// the game is played: it looks better and takes less of the graphics card. `forja prepare-light`
+    /// writes it, and has to run again when those things change. The sun, the sky and the lamps may
+    /// change their colour during the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_light: Option<String>,
     /// Shiny surfaces of models, such as a polished floor, a puddle or a metal, reflect the whole
     /// scene, also what is hidden or behind the camera. Pixel art goes without it.
     #[serde(default)]
@@ -212,6 +218,7 @@ impl Default for Look {
             smooth_edges: yes(),
             contact_shade: yes(),
             bounced_light: false,
+            prepared_light: None,
             mirrors: false,
             focus: None,
             rain: None,
@@ -328,6 +335,16 @@ impl Look {
     /// `at` is its place in the scene.
     pub(crate) fn validate(&self, at: &str, found: &mut Vec<Diagnostic>) {
         check_color(&format!("{at}.tint"), self.tint, found);
+        if let Some(file) = &self.prepared_light
+            && !(self.bounced_light && file.ends_with(".light"))
+        {
+            found.push(Diagnostic::new(
+                "bad_look",
+                format!("{at}.prepared_light"),
+                "it needs `bounced_light`, and the name of a file that ends in `.light`",
+                "Write `\"bounced_light\": true` beside it, and a name such as `level.light`.",
+            ));
+        }
         if let Some(auto) = &self.auto_exposure {
             auto.validate(&format!("{at}.auto_exposure"), found);
         }

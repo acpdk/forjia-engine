@@ -78,6 +78,24 @@ impl<'a, G: Game> Server<'a, G> {
         self.seats.get(player).map_or(0, |seat| seat.late)
     }
 
+    /// Whether every tick is remembered, so that somebody new may come in.
+    pub(crate) fn remembers_all(&self) -> bool {
+        self.past.len() as u64 == self.tick
+    }
+
+    /// Whether `player` can go on where they were.
+    pub(crate) fn remembers(&self, player: usize) -> bool {
+        let oldest = self.tick.saturating_sub(self.past.len() as u64);
+        self.seats
+            .get(player)
+            .is_some_and(|seat| seat.heard_at.is_some() && (oldest == 0 || seat.has > oldest))
+    }
+
+    /// Whether `player` has said that they have every tick.
+    pub(crate) fn has_all(&self, player: usize) -> bool {
+        self.seats.get(player).is_some_and(|seat| seat.has == self.tick)
+    }
+
     /// Gives a place in the game to `player`, a number lower than [`Game::PLAYERS`].
     pub fn join(&mut self, player: usize, now: Duration) {
         let arrived = self.tick;

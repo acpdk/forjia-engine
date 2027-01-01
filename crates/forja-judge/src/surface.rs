@@ -10,6 +10,8 @@ use crate::chance::Chance;
 const PLAIN_REFLECTION: f32 = 0.04;
 const GOES_THROUGH: f32 = 0.5;
 const MIN_ROUGHNESS: f32 = 0.05;
+/// The one of `sheen.wgsl`.
+const FUZZ_WIDTH: f32 = 0.3;
 
 /// What a surface does with light, at one point of it.
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +28,140 @@ pub(crate) struct Surface {
     pub(crate) glow: Vec3,
     pub(crate) opacity: f32,
     pub(crate) is_unlit: bool,
+    /// The light that its short hairs send where they are seen from their side.
+    sheen: Vec3,
+    /// The share of the light from all sides that arrives.
+    open: f32,
+    /// The share of what is around that it reflects, if it is not as `reflection` says, or 0.
+    reflectivity: f32,
+}
+
+/// What a surface is before any light: the `Surface` of `surface.wgsl`, which the materials of a game fill.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Looks {
+    pub(crate) color: Vec3,
+    pub(crate) opacity: f32,
+    pub(crate) cutoff: f32,
+    pub(crate) normal: Vec3,
+    pub(crate) metallic: f32,
+    pub(crate) roughness: f32,
+    pub(crate) shine: f32,
+    pub(crate) reflectivity: f32,
+    pub(crate) glow: Vec3,
+    pub(crate) open: f32,
+    pub(crate) is_thin: bool,
+    pub(crate) sheen: Vec3,
+    pub(crate) transmission: f32,
+    pub(crate) is_unlit: bool,
+}
+
+impl Looks {
+    pub(crate) const NUMBERS: usize = 22;
+
+    /// A shape, as `coat.wgsl` gives it to a material.
+    pub(crate) fn plain(color: Vec3, normal: Vec3) -> Self {
+        Self {
+            color,
+            opacity: 1.0,
+            cutoff: 0.5,
+            normal,
+            metallic: 0.0,
+            roughness: 1.0,
+            shine: PLAIN_REFLECTION,
+            reflectivity: 0.0,
+            glow: Vec3::ZERO,
+            open: 1.0,
+            is_thin: false,
+            sheen: Vec3::ZERO,
+            transmission: 0.0,
+            is_unlit: false,
+        }
+    }
+
+    /// A cloth, as `sheet.wgsl` has it.
+    pub(crate) fn cloth(color: Vec3, normal: Vec3) -> Self {
+        Self { roughness: 0.85, shine: 0.02, ..Self::plain(color, normal) }
+    }
+
+    /// In the order of the shader, where what is true is another whole number than 0.
+    pub(crate) fn numbers(&self) -> [f32; Self::NUMBERS] {
+        let ([r, g, b], [x, y, z]) = (self.color.to_array(), self.normal.to_array());
+        let ([red, green, blue], [s, h, e]) = (self.glow.to_array(), self.sheen.to_array());
+        let [is_thin, is_unlit] = [self.is_thin, self.is_unlit].map(|it| f32::from_bits(it.into()));
+        [
+            [
+                r,
+                g,
+                b,
+                self.opacity,
+                self.cutoff,
+                x,
+                y,
+                z,
+                self.metallic,
+                self.roughness,
+                self.shine,
+            ],
+            [
+                self.reflectivity,
+                red,
+                green,
+                blue,
+                self.open,
+                is_thin,
+                s,
+                h,
+                e,
+                self.transmission,
+                is_unlit,
+            ],
+        ]
+        .concat()
+        .try_into()
+        .unwrap_or([0.0; Self::NUMBERS])
+    }
+
+    pub(crate) fn of(it: &[f32; Self::NUMBERS]) -> Self {
+        let three = |first: usize| Vec3::new(it[first], it[first + 1], it[first + 2]);
+        Self {
+            color: three(0),
+            opacity: it[3],
+            cutoff: it[4],
+            normal: three(5),
+            metallic: it[8],
+            roughness: it[9],
+            shine: it[10],
+            reflectivity: it[11],
+            glow: three(12),
+            open: it[15],
+            is_thin: it[16].to_bits() != 0,
+            sheen: three(17),
+            transmission: it[20],
+            is_unlit: it[21].to_bits() != 0,
+        }
+    }
+
+    /// What it does with light, as `seen` of `surface.wgsl` says.
+    pub(crate) fn surface(&self) -> Surface {
+        let Self { color, opacity, .. } = *self;
+        let metallic = self.metallic.clamp(0.0, 1.0);
+        let matt = color * (1.0 - metallic);
+        let whole = if self.is_thin { opacity.clamp(0.0, 1.0) } else { 1.0 };
+        let through = color * self.transmission.max(0.0);
+        Surface {
+            normal: self.normal,
+            matt,
+            reflection: Vec3::splat(self.shine).lerp(color, metallic),
+            roughness: self.roughness.clamp(MIN_ROUGHNESS, 1.0),
+            through: if self.is_thin { matt * GOES_THROUGH } else { through },
+            glow: if self.is_unlit { color } else { self.glow },
+            opacity: if opacity < self.cutoff { 0.0 } else { whole },
+            is_unlit: self.is_unlit,
+            sheen: self.sheen,
+            open: self.open.clamp(0.0, 1.0),
+            reflectivity: self.reflectivity.max(0.0),
+        }
+    }
 }
 
 pub(crate) fn plain(color: Vec3, normal: Vec3) -> Surface {
@@ -38,18 +174,21 @@ pub(crate) fn plain(color: Vec3, normal: Vec3) -> Surface {
         glow: Vec3::ZERO,
         opacity: 1.0,
         is_unlit: false,
+        sheen: Vec3::ZERO,
+        open: 1.0,
+        reflectivity: 0.0,
     }
 }
 
 /// How the texture lies on a triangle: where its U and its V grow.
 pub(crate) type Slopes = [Vec3; 2];
 
-/// The surface of a model. `normal` looks away from its front, and `is_front` says which side is seen.
+/// How a model looks. `normal` looks away from its front, and `is_front` says which side is seen.
 pub(crate) fn of_material(
     (model, material): (&forja_assets::Model, &forja_assets::Material),
     (uv, color, tint): (Vec2, Vec4, Vec3),
     (normal, slopes, is_front): (Vec3, Slopes, bool),
-) -> Surface {
+) -> Looks {
     let read = |image: Option<TextureUse>, is_color: bool| {
         let found = image.and_then(|it| Some((model.textures.get(it.index)?, it)));
         found.map_or(Vec4::ONE, |(texture, image)| look_up(texture, image, uv, is_color))
@@ -66,29 +205,25 @@ pub(crate) fn of_material(
             looks = (lean * material.normal_scale + normal * relief.z).normalize_or(normal);
         }
     }
-    let (opacity, is_thin) = match material.alpha {
-        Alpha::Opaque => (1.0, false),
-        Alpha::Mask(cutoff) => (if base.w < cutoff { 0.0 } else { 1.0 }, false),
-        Alpha::Blend => (base.w.clamp(0.0, 1.0), true),
+    let (opacity, cutoff, is_thin) = match material.alpha {
+        Alpha::Opaque => (1.0, 0.5, false),
+        Alpha::Mask(cutoff) => (base.w, cutoff, false),
+        Alpha::Blend => (base.w, 0.0, true),
     };
-    let base = base.xyz();
-    let metallic = (material.metallic * metal_rough.z).clamp(0.0, 1.0);
-    let matt = base * (1.0 - metallic);
-    let glow = read(material.emissive_texture, true).xyz() * Vec3::from(material.emissive) * tint;
-    Surface {
-        normal: if is_front { looks } else { -looks },
-        matt,
-        reflection: Vec3::splat(PLAIN_REFLECTION).lerp(base, metallic),
-        roughness: (material.roughness * metal_rough.y).clamp(MIN_ROUGHNESS, 1.0),
-        through: if is_thin { matt * GOES_THROUGH } else { Vec3::ZERO },
-        glow: if material.unlit { base } else { glow },
+    Looks {
         opacity,
+        cutoff,
+        metallic: material.metallic * metal_rough.z,
+        roughness: material.roughness * metal_rough.y,
+        glow: read(material.emissive_texture, true).xyz() * Vec3::from(material.emissive) * tint,
+        is_thin,
         is_unlit: material.unlit,
+        ..Looks::plain(base.xyz(), if is_front { looks } else { -looks })
     }
 }
 
 /// The colour of a texture, smoothed between its pixels. Many rays in each pixel do the rest.
-fn look_up(texture: &Texture, image: TextureUse, uv: Vec2, is_color: bool) -> Vec4 {
+pub(crate) fn look_up(texture: &Texture, image: TextureUse, uv: Vec2, is_color: bool) -> Vec4 {
     let size = [texture.width as f32, texture.height as f32];
     let at = [uv.x * size[0] - 0.5, uv.y * size[1] - 0.5];
     let texel = |x: f32, y: f32| {
@@ -143,6 +278,10 @@ pub(crate) fn sky_shares(toward: Vec3) -> [f32; 3] {
 }
 
 impl Surface {
+    pub(crate) fn without_shine(self) -> Self {
+        Self { reflection: Vec3::ZERO, sheen: Vec3::ZERO, reflectivity: 0.0, ..self }
+    }
+
     /// The share of a light from `toward` that goes to `eye`, times how much the surface faces it.
     /// A white surface without shine that looks at the light sends all of it.
     pub(crate) fn sends(&self, toward: Vec3, eye: Vec3) -> Vec3 {
@@ -156,12 +295,43 @@ impl Surface {
         if facing <= 0.0 {
             return self.through * -facing;
         }
-        (self.matt + self.highlight(toward, eye, width)) * facing
+        (self.matt + self.highlight(toward, eye, width) + self.fuzz(toward, eye)) * facing
+    }
+
+    /// The same before [`Self::sends_wide`] counts how much it faces the light, and what comes through it from its
+    /// other side.
+    pub(crate) fn parts(&self, toward: Vec3, eye: Vec3, width: f32) -> (Vec3, Vec3) {
+        (self.matt + self.highlight(toward, eye, width) + self.fuzz(toward, eye), self.through)
+    }
+
+    /// The sheen of Estevez and Kulla, times pi, as in `sheen.wgsl`.
+    fn fuzz(&self, toward: Vec3, eye: Vec3) -> Vec3 {
+        if self.sheen == Vec3::ZERO {
+            return Vec3::ZERO;
+        }
+        let share = |it: Vec3| self.normal.dot(it).clamp(0.0, 1.0);
+        let (to_half, to_light, to_eye) =
+            (share((eye + toward).normalize_or(self.normal)), share(toward), share(eye));
+        let sharp = 1.0 / FUZZ_WIDTH;
+        let spread = (2.0 + sharp) * (1.0 - to_half * to_half).powf(sharp / 2.0) / 2.0;
+        self.sheen * (spread / (4.0 * (to_light + to_eye - to_light * to_eye).max(0.05)))
+    }
+
+    /// The share of a light from all sides, instead of one from the sun or a lamp, that goes to `eye`.
+    fn sends_of_all(&self, toward: Vec3, eye: Vec3) -> Vec3 {
+        if self.reflectivity > 0.0 && self.normal.dot(toward) > 0.0 {
+            let mirror = Self { reflection: Vec3::ONE, ..*self };
+            let shine = mirror.highlight(toward, eye, 0.0) * self.reflectivity;
+            let sent = self.matt + shine + self.fuzz(toward, eye);
+            return sent * self.normal.dot(toward) * self.open;
+        }
+        self.sends(toward, eye) * self.open
     }
 
     /// The share that it sends back of a light from all sides, unless some comes through it.
     pub(crate) fn sent_of_all(&self) -> Option<Vec3> {
-        (self.through == Vec3::ZERO).then(|| (self.matt + self.reflection).min(Vec3::ONE))
+        (self.through == Vec3::ZERO)
+            .then(|| (self.matt + self.reflection).min(Vec3::ONE) * self.open)
     }
 
     /// GGX with the height-correlated Smith term, times pi.
@@ -188,9 +358,9 @@ impl Surface {
     pub(crate) fn choose(&self, eye: Vec3, chance: &mut Chance) -> Option<(Vec3, Vec3)> {
         let to_eye = self.normal.dot(eye).max(1e-4);
         let shine = self.reflection + (1.0 - self.reflection) * (1.0 - to_eye).powi(5);
-        let has_shine = self.reflection != Vec3::ZERO;
+        let has_shine = self.reflection != Vec3::ZERO || self.reflectivity > 0.0;
         let weights = [
-            self.matt.max_element(),
+            (self.matt + self.sheen).max_element(),
             if has_shine { shine.max_element().max(0.1) } else { 0.0 },
             self.through.max_element(),
         ];
@@ -214,7 +384,7 @@ impl Surface {
         } else {
             shares[2] * -facing / PI
         };
-        let sent = self.sends(toward, eye) / PI;
+        let sent = self.sends_of_all(toward, eye) / PI;
         (likely > 0.0 && sent.max_element() > 0.0).then(|| (toward, sent / likely))
     }
 

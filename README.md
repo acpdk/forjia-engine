@@ -41,6 +41,7 @@ cargo run --release -p minimal -- play games/minimal/scenes/arena.json \
 | `motion SCENE --inputs FILE --tick N [--pictures N] [--aside M/S] [--ahead M/S] [--turn DEG/S] [--resolution SHARE] [--spread N] [--width W] [--height H] [--out FILE.png]` | [What flickers, jumps or leaves a trail](docs/motion.md) while the camera and the things move, on which entity, where and how much |
 | `rehearse SCENE --inputs FILE...` | [Where the shadows of the sun should be fine](#light-and-shadows), from what the camera sees in some plays |
 | `network SCENE --inputs FILE [--players N] [--entity ID...] [--delay MS] [--jitter MS] [--loss PERCENT] [--seed N]` | How a game for several players is [seen by each one](docs/network.md) over an invented bad network, and what it costs |
+| `prepare-light SCENE --inputs FILE...` | [The light that bounces](#light-and-shadows), computed before the game from what some plays saw |
 | `listen SCENE --inputs FILE --sounds FILE --out FILE.wav [--headphones]` | What the player hears during the whole log, how often each sound played, and the events and loops without one |
 | `play SCENE --bindings FILE [--sounds FILE] [--sound-buffer FRAMES] [--music-volume PERCENT] [--effects-volume PERCENT] [--headphones] [--ticks N] [--quality-mode MODE] [--tear] [--fps N] [--width W] [--height H] [--fullscreen] [--force PERCENT] [--reverse-force]` | Opens a window for a person to play; how the game was when it closed. Escape closes it unless the bindings use that key |
 | `bot SCENE --address 127.0.0.1:PORT:TOKEN [--fps N] [--player ID] [--sounds FILE] [--save-inputs FILE.json] [--width W] [--height H]` | Lets a program play step by step, without a window; [the bot](#the-bot) says how |
@@ -71,7 +72,8 @@ for the computer and the screen while the game goes on. No mode turns an effect 
 
 Before it gives up pixels, `play` shares out between 2 or 4 pictures what costs the same with fewer of them: the
 shadows of the sun that are far away, what rooms reflect and the light of `bounced_light`. They then follow what
-moves a moment later, which is hard to see, and end the same when it stops. Pixel art goes without it.
+moves a moment later, which is hard to see, and end the same when it stops. In pixel art only the light that
+[bounces in a flat level](#light-that-bounces-in-a-flat-level) is.
 
 A game for competitions can ask for more with `Game::PICTURES_PER_SECOND`, and a player with `--fps N`. A slower
 screen shows as many as it can. The rate of pictures never changes the game. It cannot be higher than
@@ -381,6 +383,14 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   computers with a capable graphics card, and has not been measured on one yet: `measure` says what
   it takes. When something changes, the light goes to the new one little by little, in about a third of
   a second at any rate of pictures, so that no picture waits for all of it.
+- `"prepared_light": "level.light"` beside `bounced_light` computes that light before the game is played,
+  for a level that is finished: it is closer to the real one, and each picture takes less. Write it, play
+  the level a few times going everywhere that can be reached, and give the logs to `prepare-light`. It
+  takes from one to ten minutes and writes that file, of 10 to 50 MB, beside the scene. The sun, the
+  sky and the lamps may change their colour in the game, and the sun may move between the directions that
+  it had in the plays. What moved in the plays, cloth and what broke are not in it: each receives this
+  light, but does not stop it or send its own. A lamp that moves lights only what it reaches. Run it again when something still
+  changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
   they are, the more it blurs, and a matt one shows nothing. What the picture does not show is a little
@@ -793,10 +803,19 @@ needs `"physics": {"space": "2d"}`.
 
 - There is no kind of substance in the engine: the numbers make each one. `friction` is how steep it
   piles up, `cohesion` how much it holds without a slope, and `viscosity` how thick it is.
+- The solid tiles of maps and every entity with `physics` that is not a sensor stop it, also after the
+  rules change a tile. It pushes the entities with `"motion": "dynamic"`: those with less `density`
+  float and the others sink.
+- `World::pour(id, substance, at, radius, speed)` pours into the free room of a ball; called in every
+  tick it is a spring. `World::scoop` takes out what is in a ball, and `World::substances_at` tells how
+  much of each there is, to know whether somebody swims or how full a tank is. All give square metres.
+- What leaves the box is gone. Characters are walls for it: it does not push them.
+- It moves 60 times per second, whatever the ticks are. What rests costs nothing.
 - `clarity` is how many metres of it things are seen through, `grain` how much its grains differ,
   `shine` how much its edge shines, `foam` how white it gets where it is fast, and `light` how much it
   gives. What gives light gets a dark crust in patches.
-- Nothing moves or draws them yet: `check` only says what is wrong in them.
+- The time it takes grows with how much there is: 15,000 points, which are 37 square metres with `cell`
+  0.1, take about 2.5 ms each time while they move. Twice the `cell` is a quarter of the points.
 
 ## Cloth and hair
 
@@ -1075,7 +1094,8 @@ cracks. It works in pixel art and in high resolution, and needs no other option.
 - Only sprites and maps with `blocks_light` stop it or send it back with their colour. A lit background gives some
   of its light to what is near. Puppets, shapes and models receive it but do not change it.
 - What is smaller than about a hundredth of the height of the picture is not seen by it.
-- It is computed whole for every picture, so it costs the same whether something changes or not.
+- Nothing is computed while nothing changes. When something does, the light goes to the new one in about an
+  eighth of a second.
 
 ## Drawn characters with bones
 
@@ -1600,7 +1620,7 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 | `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
-| `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D; no scene uses it yet |
+| `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D |
 | `crates/forja-work` | Shares work out among the cores of the processor |
 | `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |

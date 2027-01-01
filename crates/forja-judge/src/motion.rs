@@ -125,7 +125,7 @@ impl Moment {
     /// `fast` is the picture of `frame` as a player sees it, drawn after those before, and `right` the same
     /// drawn alone, with nothing of those before. Both have the same size.
     pub fn new(frame: &Frame, art: &Art, fast: &Image, right: &Image) -> Self {
-        let seen = Judge::seen_part(frame);
+        let seen = Judge::seen_part(frame, art);
         let judge = Judge::of_art(&seen, art);
         let size = (fast.width, fast.height);
         let rows: Vec<u32> = (0..size.1).collect();

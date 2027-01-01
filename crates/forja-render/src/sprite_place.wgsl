@@ -150,24 +150,57 @@ fn rounded(bump: vec3f, depth: vec3f) -> vec3f {
 }
 const ROUND = 2.5;
 
+// Furthest to one side that a light comes from for a drawing with volume, for each metre before it.
+const MOST_ASIDE = 1.4;
+
+// How much of a light arrives, next to what the flat front receives: 1 where `normal` looks to the
+// front, more where it turns to the light, whatever the depth at which the light is.
+fn facing_beside(normal: vec3f, front: vec3f, toward: vec3f) -> f32 {
+    let before = dot(toward, front);
+    let aside = toward - front * before;
+    let far = length(aside);
+    let side = aside / max(max(before, 0.0), far / MOST_ASIDE + 0.0001);
+    return max(dot(normal, front) + dot(normal, side), 0.0);
+}
+
+// The same for each way in which a sheet receives light, as `light` of `Sheet` says.
+fn facing_in(way: u32, normal: vec3f, front: vec3f, toward: vec3f) -> f32 {
+    if way == 2 { return 1.0; }
+    if way == 3 { return facing_beside(normal, front, toward); }
+    return dot(normal, toward);
+}
+
 // The light on an image that receives it, whose relief is `bump` if it has one. `contact` is how much
 // of the light from all sides reaches it.
+//
+// Each light and its shadow are read in one place for the three ways. The shader compiler of Windows copies
+// them to each place that reads them, and when they were four, a flat level was black.
 fn light_on(in: Corner, bump: vec3f, is_front: bool, contact: f32) -> vec3f {
     let front = select(-in.front, in.front, is_front);
     own_blocker = in.blocks;
-    if sheet.light == 2 {
-        return light_around(in.world, front) * contact
-            + view.sun_color.rgb * sun_at(in.world, front, 1)
-            + even_lamps_on(in.clip, in.world, front);
+    let way = sheet.light;
+    let relief = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
+    let normal = select(relief, front, way == 2);
+    // What the surface is for the maps of the shadows.
+    let flat = select(front, relief, way == 1);
+    var sum = light_around(in.world, normal) * contact;
+    let facing = facing_in(way, normal, front, view.sun.xyz);
+    if facing > 0 {
+        sum += view.sun_color.rgb * facing * sun_at(in.world, flat, 1) * select(1.0, past_near, way == 1);
     }
-    let normal = normalize(in.across * bump.x + in.up * bump.y + front * bump.z);
-    if sheet.light == 3 {
-        return light_around(in.world, normal) * contact
-            + view.sun_color.rgb * sun_at(in.world, front, 1) * facing_beside(normal, front, view.sun.xyz)
-            + raised_lamps_on(in.clip, in.world, normal, front);
+    if way == 1 && are_many() { return sum + many_lamps_on(matt_side(normal), in.world, in.clip); }
+    var left = lamps_near(in.clip);
+    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
+        let lamp = lamps[index];
+        let away = lamp.place - in.world;
+        let distance = length(away);
+        let share = lamp_share(lamp, distance, 0.1);
+        if share <= 0 { continue; }
+        let facing = facing_in(way, normal, front, select(away, away / max(distance, 0.0001), way == 1));
+        if facing <= 0 { continue; }
+        sum += lamp.color.rgb * share * facing * lamp_shadow(lamp, -away, flat);
     }
-    return light_around(in.world, normal) * contact + sun_on(in.world, normal)
-        + lamps_on(in.clip, in.world, normal);
+    return sum;
 }
 
 // As `Mix` in `paints.rs`.

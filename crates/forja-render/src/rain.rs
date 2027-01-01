@@ -3,6 +3,7 @@ use std::cell::OnceCell;
 use forja_schema::Camera;
 use glam::{Mat4, Vec3};
 
+use crate::device::Device;
 use crate::kept::{KeptMaps, Map};
 use crate::shadows::{SIDE, ShadowMap, look_from, range_of};
 use crate::still::StillMaps;
@@ -22,7 +23,7 @@ pub(crate) struct RainMap {
 }
 
 impl RainMap {
-    pub(crate) fn texture(&self, device: &wgpu::Device) -> &wgpu::TextureView {
+    pub(crate) fn texture(&self, device: &Device) -> &wgpu::TextureView {
         self.texture.get_or_init(|| create_map(device, (SIDE, SIDE)))
     }
 }

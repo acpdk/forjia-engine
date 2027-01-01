@@ -1,5 +1,6 @@
 use wgpu::util::DeviceExt as _;
 
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::rain::FromAbove;
 use crate::view::{Stage, Views};
@@ -18,7 +19,7 @@ pub(crate) struct Contact {
 }
 
 impl Contact {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "contact", include_str!("contact.wgsl"));
         let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,

@@ -440,6 +440,13 @@ fn metres_away(depth: f32) -> f32 {
     return NEAR * FAR / (FAR - depth * (FAR - NEAR));
 }
 
+// How much the shade of what is close counts, because prepared light knows the large one already.
+const SHADE_LEFT = 0.25;
+
+fn shade_left(open: f32) -> f32 {
+    return select(open, mix(1.0, open, SHADE_LEFT), has_prepared());
+}
+
 // How much of the rain falls on the pixel that is being drawn, once `contact_at` has looked at it.
 var<private> rained_on: f32 = 0.0;
 
@@ -468,7 +475,8 @@ fn contact_at(pixel: vec4f) -> f32 {
     }
     rained_on = wet / max(sum.g, 0.0001);
     past_near = 1 - hidden / max(sum.g, 0.0001);
-    return select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+    let open = select(1.0, sum.r / max(sum.g, 0.0001), sum.g > 0.0001);
+    return shade_left(open);
 }
 
 // The light that arrives from all sides at places spread through each room, as in `bounce.wgsl`.
@@ -490,6 +498,8 @@ fn bounced_along(room: i32, at: vec3f, axis: u32) -> vec3f {
 // of all that arrives there the rooms know.
 fn bounced(place: vec3f, normal: vec3f) -> vec4f {
     var sum = vec4f(0);
+    // It knows also what is in the rooms.
+    if has_prepared() { return sum; }
     for (var index = 0; index < room_count(); index++) {
         let at = in_room(index, vec4f(place, 1));
         let share = share_of_room(at) * (1 - sum.a);
@@ -809,49 +819,6 @@ fn next_lamp(left: ptr<function, vec4u>) -> u32 {
     if bits.z != 0 { (*left).z = bits.z & (bits.z - 1); return 64 + firstTrailingBit(bits.z); }
     if bits.w != 0 { (*left).w = bits.w & (bits.w - 1); return 96 + firstTrailingBit(bits.w); }
     return 128;
-}
-
-// Light of the lamps on something flat that looks at all of them. `normal` is its front.
-fn even_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
-    var left = lamps_near(pixel);
-    var sum = vec3f(0);
-    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
-        let lamp = lamps[index];
-        let away = place - lamp.place;
-        let share = lamp_share(lamp, length(away), 0.1);
-        if share <= 0 { continue; }
-        sum += lamp.color.rgb * share * lamp_shadow(lamp, away, normal);
-    }
-    return sum;
-}
-
-// Furthest to one side that a light comes from for a drawing with volume, for each metre before it.
-const MOST_ASIDE = 1.4;
-
-// How much of a light arrives, next to what the flat front receives: 1 where `normal` looks to the
-// front, more where it turns to the light, whatever the depth at which the light is.
-fn facing_beside(normal: vec3f, front: vec3f, toward: vec3f) -> f32 {
-    let before = dot(toward, front);
-    let aside = toward - front * before;
-    let far = length(aside);
-    let side = aside / max(max(before, 0.0), far / MOST_ASIDE + 0.0001);
-    return max(dot(normal, front) + dot(normal, side), 0.0);
-}
-
-// The same as `even_lamps_on`, on a drawing with volume whose relief is `normal`.
-fn raised_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f, front: vec3f) -> vec3f {
-    var left = lamps_near(pixel);
-    var sum = vec3f(0);
-    for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
-        let lamp = lamps[index];
-        let away = place - lamp.place;
-        let share = lamp_share(lamp, length(away), 0.1);
-        if share <= 0 { continue; }
-        let facing = facing_beside(normal, front, -away);
-        if facing <= 0 { continue; }
-        sum += lamp.color.rgb * share * facing * lamp_shadow(lamp, away, front);
-    }
-    return sum;
 }
 
 fn lamps_near(pixel: vec4f) -> vec4u {

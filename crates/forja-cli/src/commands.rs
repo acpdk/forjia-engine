@@ -34,10 +34,12 @@ use {
     crate::motion::{MotionOptions, motion},
     crate::network::{NetworkOptions, network},
     crate::play::watch_devices,
+    crate::prepare_light::{PrepareLightOptions, outdated, prepare_light},
     crate::pretend::measure_presses,
     crate::rehearse::{RehearseOptions, rehearse},
     crate::report::{describe_effects, frame_of, render_failure},
     crate::save::save,
+    forja_core::{Levels, Simulation},
     forja_render::Renderer,
     std::panic::{AssertUnwindSafe, catch_unwind},
 };
@@ -123,6 +125,10 @@ enum Command {
     /// Play a log for several players over an invented bad network, and tell how each one saw the game
     #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Network(NetworkOptions),
+    /// Play some logs without a window and compute the light that arrives from all sides at what does not
+    /// move, for the file that the scene names in `look.prepared_light`. It takes some minutes
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+    PrepareLight(PrepareLightOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
     #[cfg(not(feature = "for_players"))]
     Save(SaveOptions),
@@ -245,6 +251,8 @@ impl Cli {
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Network(options) => network(game, &options),
             #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+            Command::PrepareLight(options) => prepare_light(game, &options),
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
                 match (tick, screen) {
@@ -339,8 +347,9 @@ fn check<G: Game>(
         Ok::<_, Envelope>(art)
     };
     let art = load(None)?;
+    let mut old = Vec::from_iter(old_light(game, &levels, None, &art));
     for level in levels.names() {
-        load(Some(level))?;
+        old.extend(old_light(game, &levels, Some(level), &load(Some(level))?));
     }
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;
@@ -353,7 +362,25 @@ fn check<G: Game>(
         let warnings = uneven_images(scene).into_iter().chain(lost_shadows(scene));
         warnings.map(move |warning| format!("{file}: {warning}"))
     });
+    let warnings = warnings.chain(old);
     Ok(warnings.fold(envelope, Envelope::with_warning))
+}
+
+/// Whether the light that was computed for a level is no longer its own.
+#[cfg(not(target_arch = "wasm32"))]
+fn old_light<G: Game>(
+    game: &G,
+    levels: &LevelFiles,
+    level: Option<&str>,
+    art: &Art,
+) -> Option<String> {
+    let level = Levels { first: levels.scene(level), ..levels.levels() };
+    outdated(art, &frame_of::<G>(Simulation::new(game, level).world()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn old_light<G: Game>(_: &G, _: &LevelFiles, _: Option<&str>, _: &Art) -> Option<String> {
+    None
 }
 
 fn play<G: Game>(
@@ -837,7 +864,7 @@ pub(crate) mod tests {
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         let on_card = &of["milliseconds_on_card"];
         assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 22, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 23, "{answer}");
     }
 
     #[test]

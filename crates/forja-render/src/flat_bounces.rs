@@ -8,6 +8,9 @@
     reason = "a map has a few hundred cells to each side, and never none"
 )]
 
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash};
+
 use forja_schema::{Camera, Projection};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use wgpu::util::DeviceExt;
@@ -16,8 +19,9 @@ use crate::Frame;
 use crate::finish::create_pipeline;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
+use crate::summed::ALL_LEVELS;
 use crate::view::Stage;
-use crate::world::{Around, LEVELS};
+use crate::world::Around;
 
 /// Most cells along the height of what the camera sees.
 const MOST_CELLS: f32 = 135.0;
@@ -38,13 +42,53 @@ pub(crate) struct FlatBounces {
     first: wgpu::RenderPipeline,
     shrink: wgpu::RenderPipeline,
     fill: wgpu::RenderPipeline,
+    blend: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    kept: RefCell<Kept>,
 }
+
+/// Steps in which the work of a light is divided, of about the same length.
+const STEPS: u32 = 4;
 
 /// How many times the nearest light counts inside of things, up to all of it. What bounces off them again
 /// has to be only that, or what is lit from outside would shine inside. What is seen changes smoothly.
 /// The first is for the first bounce.
 const NEAREST: (f32, f32) = (8.0, 1.0);
+
+/// Seconds in which what is shown gets to a new light: eight pictures of 60 in a second.
+const FADE: f32 = 8.0 / 60.0;
+
+/// The light of a region, and the mark of what gave it.
+#[derive(Clone)]
+struct Light {
+    region: Region,
+    around: Around,
+    mark: u64,
+}
+
+/// What goes on from one picture to the next.
+#[derive(Default)]
+struct Kept {
+    newest: Option<Light>,
+    /// What the last picture showed, while it turns into `newest`.
+    shown: Option<Light>,
+    /// What was shown when `newest` came, and how much of the way is done.
+    before: Option<Light>,
+    way: f32,
+    tick: u64,
+    job: Option<Job>,
+}
+
+/// A light that is half done.
+struct Job {
+    region: Region,
+    mark: u64,
+    step: u32,
+    outer: Option<wgpu::Texture>,
+    backs: Option<wgpu::Texture>,
+    map: Option<wgpu::Texture>,
+    once: Option<Around>,
+}
 
 /// What draws the things of a stage in a region, lit by a light.
 pub(crate) type Draw<'a> =
@@ -82,6 +126,31 @@ impl Region {
         }
     }
 
+    fn size(&self) -> Vec2 {
+        Vec2::new(self.cells.0 as f32, self.cells.1 as f32) * self.cell
+    }
+
+    /// Whether some of what is `radius` metres or less from a point is in it.
+    pub(crate) fn touches(&self, point: Vec2, radius: f32) -> bool {
+        let half = self.size() / 2.0;
+        let middle = self.corner + half * Vec2::new(1.0, -1.0);
+        ((point - middle).abs() - half).max_element() <= radius
+    }
+
+    /// Whether it has all that `camera` sees in a picture of `size`.
+    fn serves(&self, camera: &Camera, size: (u32, u32)) -> bool {
+        let height = height_of(camera);
+        let seen = Vec2::new(height * size.0 as f32 / size.1 as f32, height) / 2.0;
+        let half = self.size() / 2.0;
+        let middle = self.corner + half * Vec2::new(1.0, -1.0);
+        let away = (Vec3::from(camera.target).xy() - middle).abs();
+        (away + seen).cmple(half).all()
+    }
+
+    pub(crate) fn mark(&self, hasher: &mut DefaultHasher) {
+        (self.corner.to_array().map(f32::to_bits), self.cell.to_bits(), self.cells).hash(hasher);
+    }
+
     /// The same with half the cells to each side.
     fn coarse(&self) -> Self {
         let (width, height) = self.cells;
@@ -116,7 +185,7 @@ impl Region {
 
     /// Where the light is, for `around.wgsl`. Before the first bounce there is none.
     fn numbers(&self, device: &wgpu::Device, is_dark: bool) -> wgpu::Buffer {
-        let mut numbers = vec![0.0; LEVELS * 4];
+        let mut numbers = vec![0.0; ALL_LEVELS * 4];
         let (width, height) = self.probes();
         let gap = self.cell * SPACING as f32;
         let kind = if is_dark { -2.0 } else { -1.0 };
@@ -150,6 +219,8 @@ impl FlatBounces {
             first: pipeline("first"),
             shrink: pipeline("shrink"),
             fill: pipeline("fill"),
+            blend: pipeline("blend"),
+            kept: RefCell::default(),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("flat bounces"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -159,31 +230,134 @@ impl FlatBounces {
         }
     }
 
-    /// The light of a region, whose things `draw` draws.
-    pub(crate) fn bounce(
+    /// The next light has nothing of those before.
+    pub(crate) fn forget(&self) {
+        self.kept.replace(Kept::default());
+    }
+
+    /// The light for what `camera` sees in a picture of `size`, and whether there was something to compute.
+    /// What did not change since the last picture, as `mark` says, is kept. The rest is shared out
+    /// between `spread` pictures. What is shown goes to each new light in [`FADE`], so that small things that
+    /// cross the cells do not make it flicker.
+    pub(crate) fn follow(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        (frame, region): (&Frame, &Region),
+        (frame, camera, size): (&Frame, &Camera, (u32, u32)),
+        (region, mark, spread): (Region, u64, u32),
         draw: Draw<'_>,
-    ) -> Around {
+    ) -> (Around, bool) {
+        let mut kept = self.kept.borrow_mut();
+        let kept = &mut *kept;
+        let gone = frame.tick.saturating_sub(kept.tick) as f32 * frame.tick_seconds;
+        kept.tick = frame.tick;
+        if kept.shown.as_ref().is_some_and(|it| it.region.cell.to_bits() != region.cell.to_bits()) {
+            *kept = Kept { tick: kept.tick, ..Kept::default() };
+        }
+        let serves = |it: &Light| it.region.serves(camera, size);
+        let steps = if kept.newest.as_ref().is_some_and(serves) {
+            STEPS.div_ceil(spread)
+        } else {
+            // Nothing that is there shows all that is seen, so it cannot wait.
+            kept.newest = None;
+            kept.job = None;
+            STEPS
+        };
+        if kept.job.is_none() && kept.newest.as_ref().is_none_or(|it| it.mark != mark) {
+            let (outer, backs, map, once) = (None, None, None, None);
+            kept.job = Some(Job { region, mark, step: 0, outer, backs, map, once });
+        }
+        let has_work = kept.job.is_some();
+        for _ in 0..steps {
+            let Some(job) = kept.job.as_mut() else { break };
+            if let Some(around) = self.go_on(device, encoder, frame, job, draw) {
+                kept.newest = Some(Light { region: job.region, around, mark: job.mark });
+                kept.job = None;
+                kept.before.clone_from(&kept.shown);
+                kept.way = 0.0;
+            }
+        }
+        let Some(newest) = kept.newest.clone() else {
+            return (region.dark(device), has_work);
+        };
+        kept.way += gone / FADE;
+        // The first light, or one that is already there.
+        let before = kept.before.take().filter(|_| kept.way < 0.999);
+        let shown = before.as_ref().map_or(newest.clone(), |before| Light {
+            around: self.between(device, encoder, (before, &newest), kept.way),
+            ..newest
+        });
+        kept.before = before;
+        kept.shown = Some(shown.clone());
+        (shown.around, has_work)
+    }
+
+    /// Does the next step of a light, and returns it when it was the last one.
+    fn go_on(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        job: &mut Job,
+        draw: Draw<'_>,
+    ) -> Option<Around> {
+        let region = job.region;
         let mut map_of = |region: &Region, stage, light: &Around| {
             let map = draw(region, stage, light, encoder);
             self.halve(device, encoder, &map);
-            map
+            Some(map)
         };
         // The light of the lamps alone bounces once with less detail, which nobody sees by itself. What is
         // beyond and what is behind only have that light.
-        let (dark, coarse) = (region.dark(device), region.coarse());
-        let outer = map_of(&region.outer(), Stage::Blockers, &dark);
-        let backs = map_of(&coarse, Stage::Backs, &dark);
-        let map = map_of(&coarse, Stage::Blockers, &dark);
-        let (first, second) = NEAREST;
-        let maps = [&map, &outer, &backs];
-        let once = self.light(device, encoder, (&coarse, frame, first), maps);
-        let map = draw(region, Stage::Blockers, &once, encoder);
-        self.halve(device, encoder, &map);
-        self.light(device, encoder, (region, frame, second), [&map, &outer, &backs])
+        let coarse = region.coarse();
+        match job.step {
+            0 => {
+                let dark = region.dark(device);
+                job.outer = map_of(&region.outer(), Stage::Blockers, &dark);
+                job.backs = map_of(&coarse, Stage::Backs, &dark);
+                job.map = map_of(&coarse, Stage::Blockers, &dark);
+            }
+            2 => job.map = map_of(&region, Stage::Blockers, job.once.as_ref()?),
+            step => {
+                let maps = [job.map.as_ref()?, job.outer.as_ref()?, job.backs.as_ref()?];
+                let of = if step == 1 { &coarse } else { &region };
+                let nearest = if step == 1 { NEAREST.0 } else { NEAREST.1 };
+                let light = self.light(device, encoder, (of, frame, nearest), maps);
+                if step > 1 {
+                    return Some(light);
+                }
+                job.once = Some(light);
+            }
+        }
+        job.step = job.step.saturating_add(1);
+        None
+    }
+
+    /// The light when it has gone some of the way from one to another, in the places of the second.
+    fn between(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        (from, to): (&Light, &Light),
+        way: f32,
+    ) -> Around {
+        let probes = to.region.probes();
+        let gap = to.region.cell * SPACING as f32;
+        let moved = (to.region.corner - from.region.corner) / gap;
+        let numbers =
+            [probes.0 as f32, probes.1 as f32, 0.0, 0.0, moved.x.round(), -moved.y.round(), way];
+        // As many as the shader has.
+        let numbers: Vec<f32> = numbers.into_iter().chain([0.0; 13]).collect();
+        let numbers = uniform(device, &numbers);
+        let light = texture(device, (probes.0 * 2, probes.1 * 2), 1);
+        let light = light.create_view(&Default::default());
+        let bound = [
+            (0, Bound::Buffer(&numbers)),
+            (1, Bound::View(&to.around.1)),
+            (2, Bound::View(&from.around.1)),
+        ];
+        self.step(device, encoder, &self.blend, &bound, &light);
+        (to.around.0.clone(), light)
     }
 
     /// Makes the smaller copies of a map that was just drawn.
