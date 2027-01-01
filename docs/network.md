@@ -122,7 +122,7 @@ The last one is more than that machine can do.
 
 ### One world in several servers
 
-Each server has a site, and each place of the world belongs to the nearest one. `world` writes the file that all of them
+Each server has a site, and each place of the world begins belonging to the nearest one. `world` writes the file that all of them
 need, with the address and the site of each, and every server starts with it, in its own computer or in the same one:
 
     cargo run -p crowd -- world --server 203.0.113.7:4433=-75,0,0 --server 203.0.113.8:4433=75,0,0 --out world.json
@@ -139,6 +139,10 @@ and it is good for 14 days.
   each server keeps the result for what is its own.
 - What goes more than 1 m out of a zone is given to the other server, which goes on from there. Until the other one has
   all of it, the first still decides.
+- A server with more players than the others gives them some of its zone, and takes it back when they go. Each one moves
+  only its own borders, at most 4 m each second, and says where they are after each tick, so nothing has to be agreed
+  between all of them. A zone may end far from its site. What counts is the number of players, as if all the computers
+  were equal, and with fewer than 8 players for each server the zones are as in the file.
 - A client has a line to each server whose zone is in sight, and says to all of them what its player does. Crossing a
   border opens no connection, and nothing goes through another server.
 - Nobody has to know where a player is to let them in: any server tells them which one to go to. Each server gives an
@@ -158,6 +162,9 @@ Measured as above with `how_much_several`, 4 servers, and 1 to 2 ms with 0.5% of
 
 One server alone takes 20 ms and 39 ms in all for the same, measured in the same run. Nobody was lost or was in two places for
 more than a third of a second, and what went from one server to another was at most 3 cm from where it was going.
+
+With the 1,000 players of the 316 m field all in the zone of one server, each of the four takes 29 ms in all 50 s later,
+and 24 ms if the zones fit from the beginning. Both have by then more things than the table, because the shots stay.
 
 ## Trying it
 
