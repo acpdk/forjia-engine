@@ -223,6 +223,23 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32,
     return saturate((light - least) / (1 - least));
 }
 
+// The mean of 3 x 3 smoothed reads of a map, one pixel apart and around `at`, which is in pixels. They fall on
+// 4 x 4 pixels, and the two in the middle of each row count whole, so four reads between two pixels each give
+// the same.
+fn around_in(map: texture_depth_2d, at: vec2f, depth: f32) -> f32 {
+    let first = floor(at - 0.5);
+    let part = at - 0.5 - first;
+    let size = vec2f(textureDimensions(map));
+    let shares = array(2 - part, 1 + part);
+    let low = (first - 0.5 + 1 / shares[0]) / size;
+    let high = (first + 1.5 + part / shares[1]) / size;
+    let light = shares[0].y * (shares[0].x * textureSampleCompareLevel(map, shadow_sampler, low, depth)
+        + shares[1].x * textureSampleCompareLevel(map, shadow_sampler, vec2f(high.x, low.y), depth))
+        + shares[1].y * (shares[0].x * textureSampleCompareLevel(map, shadow_sampler, vec2f(low.x, high.y), depth)
+        + shares[1].x * textureSampleCompareLevel(map, shadow_sampler, high, depth));
+    return light / 9;
+}
+
 // Metres that a pixel of the picture covers at a place, or 0 in a room, which does not say how many it has.
 fn pixel_at(place: vec3f) -> f32 {
     if view.air.w == 0 { return 0.0; }
@@ -232,8 +249,8 @@ fn pixel_at(place: vec3f) -> f32 {
 }
 
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
-// The edge of the shadow is softer with more pixels of its map around.
-fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
+// With `is_smooth` the edge of the shadow is softer.
+fn sun_at(place: vec3f, normal: vec3f, is_smooth: bool) -> f32 {
     let pixel = pixel_at(place);
     for (var index = 0u; index < u32(view.sun_color.w); index++) {
         // Away from the surface, so that it does not shade itself.
@@ -245,16 +262,10 @@ fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
         let middle = (vec2f(seen.x, -seen.y) * 0.5 + 0.5 + corner) / 2;
         // What has no side, such as smoke, is seen through and has no edge to soften.
         if KNOWS_SOFT && index == 0 && view.style.x > 0 && any(normal != vec3f(0)) { return soft_sun(middle, seen.z, normal); }
-        var light = 0.0;
-        for (var x = -around; x <= around; x++) {
-            for (var y = -around; y <= around; y++) {
-                let at = middle + vec2f(f32(x), f32(y)) / (2 * SHADOW_SIDE);
-                light += textureSampleCompareLevel(shadows, shadow_sampler, at, seen.z);
-            }
-        }
-        let side = f32(2 * around + 1);
-        light /= side * side;
-        if around == 0 || light <= 0 || light >= 1 { return light; }
+        if !is_smooth { return textureSampleCompareLevel(shadows, shadow_sampler, middle, seen.z); }
+        let light = around_in(shadows, middle * 2 * SHADOW_SIDE, seen.z);
+        // Rounded, the whole light may be a little less than 1.
+        if light <= 0 || light > 0.9999 { return light; }
         return beside_wall(light, middle, seen.z, normal, index, raise);
     }
     return 1.0;
@@ -563,7 +574,7 @@ fn seen_in_room(light: vec4f, share: vec3f, place: vec3f) -> Seen {
 fn sun_on(place: vec3f, normal: vec3f) -> vec3f {
     let facing = dot(normal, view.sun.xyz);
     if facing <= 0 && !LIGHTS_BEHIND { return vec3f(0); }
-    return view.sun_color.rgb * lit_share(facing, sun_at(place, normal, 1) * past_near);
+    return view.sun_color.rgb * lit_share(facing, sun_at(place, normal, true) * past_near);
 }
 
 // Light that arrives at a surface that looks at a direction, and where it comes from.
@@ -793,14 +804,7 @@ fn deep_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     if KNOWS_SOFT && distance(lamp.place + away, view.matters.xyz) < view.matters.w && any(normal != vec3f(0)) {
         return soft_lamp(lamp, middle, corner + SHADOW_MARGIN, depth, far, near);
     }
-    var light = 0.0;
-    for (var x = -1; x <= 1; x++) {
-        for (var y = -1; y <= 1; y++) {
-            let at = (middle + vec2f(f32(x), f32(y))) / atlas;
-            light += textureSampleCompareLevel(lamp_shadows, shadow_sampler, at, depth);
-        }
-    }
-    return light / 9;
+    return around_in(lamp_shadows, middle, depth);
 }
 
 // The part of a lamp that arrives so far. It spreads as real light, and ends softly at its reach.

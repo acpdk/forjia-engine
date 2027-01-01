@@ -182,3 +182,24 @@ fn many_lamps_light_the_fog_and_rooms() {
         assert_alike(&scene(false, is_room), &scene(true, is_room), 3.5, "fog or room");
     }
 }
+
+#[test]
+fn what_is_behind_a_wall_changes_nothing_and_what_is_beside_it_does() {
+    let draw = |x: f32| {
+        let mut frame = yard(PERSPECTIVE, lamps(5, 9.0, true), true);
+        frame.quality = Quality { clean: true, many_lamps: true, ..Quality::default() };
+        frame.camera =
+            Camera { position: [0.0, 1.5, 10.0], target: [0.0, 1.5, 0.0], ..frame.camera };
+        frame.items.push(thing([0.0, 3.0, 5.0], [4.0, 7.0, 0.2]));
+        if x.is_finite() {
+            let mut lamp = lamps(1, 1.5, true).remove(0);
+            lamp.item.position = [x, 1.5, -2.0];
+            frame.lamps.push(lamp);
+            frame.items.push(thing([x, 1.5, -2.5], [0.5; 3]));
+        }
+        draw(&frame)
+    };
+    let without = draw(f32::INFINITY);
+    assert!(draw(0.0) == without);
+    assert!(draw(5.5) != without);
+}

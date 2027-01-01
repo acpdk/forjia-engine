@@ -36,6 +36,7 @@ mod grid;
 mod grids;
 mod groups;
 mod hairs;
+mod hidden;
 mod images;
 mod items;
 mod kept;

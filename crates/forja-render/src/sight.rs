@@ -1,9 +1,11 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::rc::Rc;
 
 use glam::{Mat4, Vec3, Vec4};
 
 use crate::Item;
+use crate::hidden::Hidden;
 
 /// Pixels that something has to sway for anybody to see it.
 const SEEN_SWAY: f32 = 0.5;
@@ -30,6 +32,8 @@ pub(crate) struct Sight {
     pixels: f32,
     /// Nothing for every thing, or whether it sees only what is still or only the rest.
     only_still: Option<bool>,
+    /// What the walls hide from it, when it is known.
+    hidden: Option<Rc<Hidden>>,
 }
 
 /// A ball around a thing.
@@ -65,12 +69,17 @@ impl Sight {
             (inwards / length, start / length)
         });
         let pixels = y.0.length() * height as f32 / 2.0;
-        Self { sides, away: w, pixels, only_still: None }
+        Self { sides, away: w, pixels, only_still: None, hidden: None }
     }
 
     /// The same, but only for the things that are still, or for the others.
     pub(crate) fn only(self, still: bool) -> Self {
         Self { only_still: Some(still), ..self }
+    }
+
+    /// The same, without what the walls hide.
+    pub(crate) fn without(self, hidden: Option<Rc<Hidden>>) -> Self {
+        Self { hidden, ..self }
     }
 
     /// Only what `part` sees too, as large as here.
@@ -87,7 +96,7 @@ impl Sight {
     pub(crate) fn sees(&self, ball: Ball) -> bool {
         let is_out =
             |(inwards, start): &(Vec3, f32)| inwards.dot(ball.middle) + start < -ball.radius;
-        !self.sides.iter().any(is_out)
+        !self.sides.iter().any(is_out) && !self.hidden.as_ref().is_some_and(|it| it.hides(ball))
     }
 
     /// Whether far things look as large as near ones.

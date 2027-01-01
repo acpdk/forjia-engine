@@ -331,7 +331,7 @@ fn small_sun(place: vec3f, normal: vec3f) -> f32 {
         let raised = place + normal * view.shadow_pixels[index] * 1.5;
         let seen = (view.shadow_maps[index] * vec4f(raised, 1)).xyz;
         if all(abs(seen.xy) < vec2f(1 - 2 * SHADOW_MARGIN / SHADOW_SIDE)) && seen.z > 0 && seen.z < 1 {
-            reaches = sun_at(place, normal, 0);
+            reaches = sun_at(place, normal, false);
             break;
         }
     }

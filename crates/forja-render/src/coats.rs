@@ -485,6 +485,15 @@ impl Coats {
         frame.coats.iter().filter(|it| !self.sees_behind(it))
     }
 
+    /// Those that hide whatever is behind their whole shape: without holes, and where they are said to be.
+    pub(crate) fn whole<'a>(&'a self, frame: &'a Frame) -> impl Iterator<Item = &'a Item> {
+        let is_whole = |it: &Loaded| {
+            !it.has_holes && !it.sees_behind && it.corners.is_none() && it.filling.is_none()
+        };
+        let whole = move |it: &&PlacedCoat| self.loaded.get(&it.coat.name).is_some_and(is_whole);
+        frame.coats.iter().filter(whole).map(|it| &it.item)
+    }
+
     fn sees_behind(&self, placed: &PlacedCoat) -> bool {
         self.loaded.get(&placed.coat.name).is_some_and(|it| it.sees_behind)
     }

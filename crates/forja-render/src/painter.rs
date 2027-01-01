@@ -8,6 +8,7 @@ mod samples;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 use forja_schema::{Camera, Look, Screen};
 use glam::Mat4;
@@ -30,6 +31,7 @@ use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
+use crate::hidden::Hidden;
 use crate::items::Items;
 use crate::kept::{Copier, Emptier, KeptMaps, Map};
 use crate::labels::{self, Labels};
@@ -721,6 +723,11 @@ impl Painter {
         let size = (width, height);
         let full = (picture.width(), picture.height());
         let mut joined = None;
+        // The steady picture is moved a part of a pixel each time.
+        let hidden = (!is_steady)
+            .then(|| Hidden::new(matrix, shapes.iter().chain(self.coats.whole(frame))))
+            .flatten()
+            .map(Rc::new);
         let last = past.map_or(matrix, |past| past.matrix);
         for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
@@ -729,6 +736,7 @@ impl Painter {
             let camera = &camera;
             let has_mirrors = things.small.is_some();
             let eye = Eye {
+                hidden: hidden.as_ref(),
                 camera,
                 size,
                 has_grid,
@@ -825,10 +833,10 @@ impl Painter {
             let maps = maps.map(|maps| maps.map(|(map, _)| map));
             self.views.prepare(&self.device, &self.queue, eye, frame, maps.as_ref(), textures)
         };
-        let sight = Sight::new(views.matrix, height);
+        let sight = Sight::new(views.matrix, height).without(eye.hidden.cloned());
         if let Some(contact) = &contact {
             // With the pixels that the shade has, because more detail than them is not seen in it.
-            let sight = Sight::new(views.matrix, half.height);
+            let sight = Sight::new(views.matrix, half.height).without(eye.hidden.cloned());
             self.draw_contact(encoder, things, (&views, &sight), (half, contact));
             self.end_stage(encoder, "contact shade");
         }
