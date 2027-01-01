@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use common::{Glb, arm, face};
 use forja_assets::Model;
-use forja_render::{Art, Frame, Image, Item, PlacedModel, RenderError, Renderer};
-use forja_schema::{Camera, ModelAnimation, Projection, Shape};
+use forja_render::{Art, Frame, Image, Item, MaterialArt, PlacedModel, RenderError, Renderer};
+use forja_schema::{Camera, Coat, ModelAnimation, Projection, Shape};
 use serde_json::json;
 
 const SIDE: u32 = 100;
@@ -273,4 +273,45 @@ fn a_model_is_seen_where_its_animation_takes_it() {
     let away = || Some(ModelAnimation::new("away", 0));
     assert_eq!([look(0.0, None), look(7.0, None)], [WHITE, BLUE]);
     assert_eq!([look(0.0, away()), look(7.0, away())], [BLUE, WHITE]);
+}
+
+#[test]
+fn a_material_knows_which_way_a_shape_presses_the_surface() {
+    let mut glb = face();
+    // The other shape makes the sheet, of a metre and centred, a quarter narrower.
+    let narrower =
+        [0.125, -0.125, -0.125, 0.125, -0.125, 0.125, 0.125, -0.125, -0.125, 0.125, -0.125, 0.125];
+    let narrower = glb.floats("VEC3", narrower.map(|x| [x, 0.0, 0.0]).as_flattened());
+    glb.document["meshes"][0]["primitives"][0]["targets"][1] = json!({ "POSITION": narrower });
+    let source = "fn surface(at: At, plain: Surface) -> Surface {
+        var out = plain;
+        out.is_unlit = true;
+        out.color = vec3f(at.pressed, abs(at.pressed_along.x), at.rest.y / 2);
+        return out;
+    }";
+    let own = MaterialArt {
+        source: source.to_string(),
+        numbers: BTreeMap::new(),
+        images: BTreeMap::new(),
+        corners: None,
+        sees_behind: false,
+        reads_grid: false,
+        fills: false,
+    };
+    let mut renderer = Renderer::new().unwrap();
+    let models = [("face".to_string(), Model::from_glb(&glb.finish()).unwrap())].into();
+    let materials = [("own".to_string(), own)].into();
+    renderer.load(&Art { models, materials, ..Art::default() }).unwrap();
+    let look = |weight| {
+        let coat = Some(Coat { name: "own".to_string(), numbers: BTreeMap::new() });
+        let face = PlacedModel { coat, ..raised(weight) };
+        pixel(&draw(&renderer, vec![face], 0).unwrap(), 50, 50)
+    };
+    // The middle of the sheet is a metre up.
+    let near = |found: [u8; 3], expected: [u8; 3]| {
+        assert!(found.iter().zip(expected).all(|(a, b)| a.abs_diff(b) < 4), "{found:?}");
+    };
+    near(look(0.0), [0, 0, 188]);
+    near(look(1.0), [137, 255, 188]);
+    near(look(0.5), [99, 255, 188]);
 }

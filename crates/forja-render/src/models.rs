@@ -25,6 +25,7 @@ use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Eye, Places, Sight, mark_of, seen_ago};
 use crate::small_world::{Placed as Copied, Pose, SHEET_TRIANGLES, SmallWorld, of_cloth, of_hair};
+use crate::strains;
 use crate::things::{FieldPlace, Fields, Thing};
 use crate::view::{LatePipeline, Stage, Views};
 use crate::{
@@ -42,7 +43,7 @@ pub(crate) const BYTES_PER_PLACE: u64 = 68;
 const BYTES_PER_HOLD: u64 = 16;
 const BYTES_PER_BONE: usize = 48;
 /// Numbers that a shift takes in `place.wgsl`.
-const SHIFT_NUMBERS: usize = 5;
+const SHIFT_NUMBERS: usize = 8;
 
 /// The metres that the camera goes before the light copy of the scene looks again for the copies of models
 /// around it, how far these are, and how many there are at most.
@@ -97,6 +98,7 @@ struct LoadedCoat {
     pipelines: BTreeMap<(Stage, Look), LatePipeline>,
     numbers: BTreeMap<String, MaterialNumber>,
     has_holes: bool,
+    is_soft: bool,
     images: CoatImages,
     corners: Option<MaterialCorners>,
     moves_with_time: bool,
@@ -266,7 +268,7 @@ impl Models {
         );
         let pipelines = self.pipelines.get_or_init(|| {
             let shader = Stage::compile(device, "models", source);
-            pipelines_of(device, &self.layout, &shader, |stage, _| {
+            pipelines_of(device, &self.layout, &shader, false, |stage, _| {
                 matches!(stage, Stage::Depth | Stage::Shadows)
             })
         });
@@ -288,12 +290,14 @@ impl Models {
             // A model that takes the material later waits for it then.
             let shader =
                 Stage::compile_whole(device, "material of the game", material.shader_of_models());
-            let pipelines =
-                pipelines_of(device, &self.layout_with_coats, &shader, |stage, look| {
-                    let is_common =
-                        common.contains(&stage) || matches!(stage, Stage::Depth | Stage::Shadows);
-                    looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
-                });
+            let is_soft = material.is_soft();
+            let layout = &self.layout_with_coats;
+            let pipelines = pipelines_of(device, layout, &shader, is_soft, |stage, look| {
+                let is_common = common.contains(&stage)
+                    || matches!(stage, Stage::Depth | Stage::Shadows)
+                    || stage.is_soft_of(common);
+                looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
+            });
             let mut models = art.coated_models.iter().filter(|(_, it)| it == name);
             let is_on_land = models.any(|(model, _)| art.lands.contains_key(model));
             // Also for a ground that takes the material later.
@@ -308,6 +312,7 @@ impl Models {
                 pipelines,
                 numbers,
                 has_holes,
+                is_soft,
                 images,
                 corners,
                 moves_with_time: material.moves_with_time(),
@@ -781,8 +786,9 @@ impl Models {
         let solid: Vec<_> = solid.collect();
         let moves = steps.finish(device);
         let choices = cull.and_then(|cull| {
-            let groups =
-                solid.iter().filter(|it| it.loaded.parts.iter().any(|it| it.cut.is_some()));
+            // What is soft is drawn apart.
+            let groups = solid.iter().filter(|it| !is_soft(it.coat.as_ref()));
+            let groups = groups.filter(|it| it.loaded.parts.iter().any(|it| it.cut.is_some()));
             let groups = groups.map(|it| cull::Group {
                 meshes: it.loaded.meshes_in(&it.places, it.unseen.map(|(it, _)| it.mistake)),
                 coated: it.coat.as_ref().map(|coat| coat.for_choice(device, cull)),
@@ -846,9 +852,7 @@ impl Models {
         if let Some(moves) = moves {
             pass.set_vertex_buffer(3, moves.buffer.slice(..));
         }
-        let is_chosen = |part: &Part| {
-            part.cut.is_some() && prepared.choices.is_some() && Cull::STAGES.contains(&stage)
-        };
+        let may_choose = prepared.choices.is_some() && Cull::STAGES.contains(&stage);
         let shown = if stage == Stage::Shadows { Shows::Shape } else { Shows::All };
         let list = if is_see_through { &prepared.see_through } else { &prepared.solid };
         for Group { loaded, places, nodes, unseen, coat } in list {
@@ -859,7 +863,12 @@ impl Models {
                 pass.set_vertex_buffer(1, prepared.places.slice(..));
                 continue;
             }
-            if loaded.parts.iter().all(&is_chosen) {
+            let is_soft = is_soft(coat.as_ref());
+            if !is_see_through && stage.leaves(is_soft) {
+                continue;
+            }
+            let is_chosen = |part: &Part| may_choose && !is_soft && part.cut.is_some();
+            if loaded.parts.iter().all(is_chosen) {
                 continue;
             }
             let mut seen = prepared.things.seen(places.clone(), sight);
@@ -951,6 +960,12 @@ impl Prepared<'_> {
     pub(crate) fn choices(&self, sight: &Sight) -> Option<Seen<'_>> {
         let are_seen = |places| !self.things.seen(places, sight).is_empty();
         self.choices.as_ref().map(|choices| choices.seen(are_seen))
+    }
+
+    /// Whether light goes into something in `sight`.
+    pub(crate) fn are_soft(&self, sight: &Sight) -> bool {
+        let mut soft = self.solid.iter().filter(|it| is_soft(it.coat.as_ref()));
+        soft.any(|it| !self.things.seen(it.places.clone(), sight).is_empty())
     }
 
     fn whole(&self, place: u32) -> Option<Placed> {
@@ -1186,10 +1201,11 @@ fn shift_bytes(mesh: &Mesh, bones: usize) -> Vec<u8> {
     // One start for each corner and the end of the last one, after the number of bones.
     let mut at = mesh.vertices.len().saturating_add(2);
     let mut numbers = vec![number(bones), number(at)];
-    let mut shifts = mesh.shifts.iter().peekable();
+    let strains = strains::of(mesh);
+    let mut shifts = mesh.shifts.iter().zip(&strains).peekable();
     let mut list = Vec::with_capacity(mesh.shifts.len().saturating_mul(SHIFT_NUMBERS));
     for (corner, _) in (0_u32..).zip(&mesh.vertices) {
-        while let Some(shift) = shifts.next_if(|shift| shift.corner == corner) {
+        while let Some((shift, strain)) = shifts.next_if(|(shift, _)| shift.corner == corner) {
             list.extend(shift.position.to_array().map(f32::to_bits));
             // The change of a normal is not longer than 2.
             let [x, y, z] = (shift.normal / 2.0).to_array().map(|it| {
@@ -1198,11 +1214,20 @@ fn shift_bytes(mesh: &Mesh, bones: usize) -> Vec<u8> {
             });
             let shape = shift.shape.to_le_bytes();
             list.extend([[x, y], [z, shape]].map(|it| u32::from_le_bytes(join(it))));
+            let [a, b, c, d, e, f] = strain.map(|it| {
+                ((it.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16).to_le_bytes()
+            });
+            list.extend([[a, b], [c, d], [e, f]].map(|it| u32::from_le_bytes(join(it))));
             at = at.saturating_add(SHIFT_NUMBERS);
         }
         numbers.push(number(at));
     }
     numbers.iter().chain(&list).flat_map(|number| number.to_le_bytes()).collect()
+}
+
+/// Whether light goes into what has this material.
+fn is_soft(coat: Option<&PreparedCoat<'_>>) -> bool {
+    coat.is_some_and(|it| it.loaded.is_soft)
 }
 
 fn join([[a, b], [c, d]]: [[u8; 2]; 2]) -> [u8; 4] {
@@ -1242,10 +1267,11 @@ fn pipelines_of(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
+    is_soft: bool,
     is_common: impl Fn(Stage, Look) -> bool,
 ) -> BTreeMap<(Stage, Look), LatePipeline> {
     let mut pipelines = BTreeMap::new();
-    for stage in Stage::ALL {
+    for stage in Stage::of_material(is_soft) {
         for number in 0..8 {
             let is_set = |bit| number & bit != 0;
             let (is_see_through, is_double_sided) = (is_set(1), is_set(2));

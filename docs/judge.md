@@ -54,7 +54,8 @@ processor: `surface`, `light`, `corner`, its numbers and its images, with the ex
 of each image. `dpdx`, `dpdy` and `fwidth` compare it with two places beside, much closer than the pixels of a
 screen, so an edge that `fwidth` makes smooth is sharp. A scene with many of them takes about twice the time.
 Corners go their whole way at every distance, and the surface turns with them: where the engine leaves that out
-because it is small, the difference counts.
+because it is small, the difference counts. One that uses `softness`, `oil`, `at.rest` or `at.pressed` is not
+followed, and the answer says so.
 
 Cloth has the folds that the engine draws between its points, on the bone that carries it, and what broke has
 its pieces.

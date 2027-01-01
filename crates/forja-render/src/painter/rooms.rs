@@ -96,6 +96,7 @@ impl Painter {
             let targets = (&light, Some(&share), &depth);
             let mut pass =
                 self.draw_lit(encoder, frame, things, targets, (view, &sight), (true, None, false));
+            self.models.draw(&mut pass, Stage::Room, &things.models, &sight, true);
             self.labels.draw(&mut pass, Stage::Room, (&things.labels, things.labels.all()));
         }
         // First bounces the light that comes straight, and then also what that leaves everywhere.

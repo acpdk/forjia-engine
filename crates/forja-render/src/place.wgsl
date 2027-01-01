@@ -8,12 +8,12 @@
 @group(2) @binding(1) var<storage, read> last_bones: array<mat3x4f>;
 
 // What the shapes of these triangles do, such as a smile: how many bones the model has, where what
-// moves each corner starts and, after the last one, five numbers for each corner that a shape moves.
+// moves each corner starts and, after the last one, eight numbers for each corner that a shape moves.
 // Only a 0 when they have no shapes.
 @group(3) @binding(0) var<storage, read> shifts: array<u32>;
 
 // Numbers that a shift takes in `shifts`.
-const SHIFT_NUMBERS = 5u;
+const SHIFT_NUMBERS = 8u;
 
 struct Place {
     @location(4) row_x: vec4f,
@@ -73,6 +73,28 @@ fn shape(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, corner: u
         *normal += shift.normal * weight;
     }
     if places.x < places.y { *normal = normalize(*normal); }
+}
+
+// How much the shapes that are seen stretch the surface around a corner along each axis of the model, below 0
+// where they press it, and along each two of them.
+struct Strain {
+    along: vec3f,
+    between: vec3f,
+}
+
+fn strain_of(corner: u32, first_bone: u32) -> Strain {
+    var strain = Strain(vec3f(0), vec3f(0));
+    let places = shifts_of(corner);
+    for (var at = places.x; at < places.y; at += SHIFT_NUMBERS) {
+        let place = weight_place(first_bone, shifts[at + 4] >> 16);
+        let weight = bones[place.x][place.y][place.z];
+        let low = unpack2x16snorm(shifts[at + 5]);
+        let middle = unpack2x16snorm(shifts[at + 6]);
+        let high = unpack2x16snorm(shifts[at + 7]);
+        strain.along += vec3f(low, middle.x) * weight;
+        strain.between += vec3f(middle.y, high) * weight;
+    }
+    return strain;
 }
 
 // Where a corner was in the last picture before its bones moved it.

@@ -1,9 +1,10 @@
 //! Pictures with several samples of each pixel, and what is read of the finished things of a picture.
 
-use super::{Painter, Things, has_sky};
+use super::{Painter, Things, begin_again, has_sky};
 use crate::clean::Samples;
 use crate::mirrors::Surfaces;
 use crate::sight::Sight;
+use crate::soft::Soft;
 use crate::view::Stage;
 use crate::{Frame, cull};
 
@@ -34,7 +35,9 @@ impl Painter {
             true => wgpu::LoadOp::Load,
             false => wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
         };
-        let store = if has_more { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
+        let has_soft = things.are_soft(sight);
+        let store =
+            if has_more || has_soft { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("samples"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -62,12 +65,62 @@ impl Painter {
                 self.draw_chosen(&mut pass, stage, things, sight);
             }
         }
+        if has_soft {
+            drop(pass);
+            self.end_stage(encoder, "things");
+            self.draw_soft(encoder, things, (view, sight), (&samples.light, &samples.depth));
+            self.end_stage(encoder, "light under surfaces");
+            pass = begin_again(encoder, &samples.light, &samples.depth);
+            pass.set_bind_group(0, view, &[]);
+        }
         self.models.draw(&mut pass, stage, &things.models, sight, true);
         drop(pass);
         if has_more {
             self.clean.average(&self.device, encoder, &samples, light);
         }
         samples
+    }
+
+    /// Draws what light goes into, in `target` and `depth`, which have the other solid things.
+    pub(super) fn draw_soft(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        (view, sight): (&wgpu::BindGroup, &Sight),
+        (target, depth): (&wgpu::TextureView, &wgpu::TextureView),
+    ) {
+        let soft = self.soft.get_or_init(|| Soft::new(&self.device, &self.views));
+        let textures = soft.textures(&self.device, target);
+        let stage = if textures.has_samples() { Stage::CleanSoft } else { Stage::Soft };
+        let [under, colors] = textures.apart();
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+        let targets = [(target, wgpu::LoadOp::Load), (under, clear), (colors, clear)];
+        let targets = targets.map(|(view, load)| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+            })
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("soft"),
+            color_attachments: &targets,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, view, &[]);
+        things.coats.draw(&mut pass, stage, sight);
+        self.models.draw(&mut pass, stage, &things.models, sight, false);
+        drop(pass);
+        soft.spread(&self.device, encoder, view, (&textures, depth), target);
     }
 
     /// Writes how each pixel shines. `depth` has everything.

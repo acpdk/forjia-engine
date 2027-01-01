@@ -30,6 +30,10 @@ struct Corner {
     @location(4) tint: vec3f,
     // 1 for models with bones, and the number of its place.
     @location(5) @interpolate(flat) kind: vec2u,
+    // Its place in the model before anything moves it, and how its shapes stretch it there.
+    @location(6) rest: vec3f,
+    @location(7) along: vec3f,
+    @location(8) between: vec3f,
 }
 
 struct Vertex {
@@ -53,6 +57,7 @@ fn corner_of(in: Vertex, place: Place) -> Corner {
     out.color = in.color * place.tint;
     out.tint = place.tint.rgb;
     out.kind = vec2u(0, in.place);
+    out.rest = in.position;
     return out;
 }
 
@@ -79,6 +84,10 @@ fn posed_corner_of(in: Vertex, place: Place, hold: Hold) -> Corner {
     posed.normal = turn_normal(normal, pose);
     var out = corner_of(posed, place);
     out.kind.x = 1;
+    out.rest = in.position;
+    let strain = strain_of(in.corner, place.first_bone);
+    out.along = strain.along;
+    out.between = strain.between;
     return out;
 }
 

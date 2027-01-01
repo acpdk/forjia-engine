@@ -80,6 +80,26 @@ pub fn ponytail(hair: &Hair, size: Vec3) -> Vec<HairGuide> {
     })
 }
 
+/// Short, up from the forehead and back, as fingers leave it. Its `clump` and `messy` do the rest.
+pub fn tousled(hair: &Hair, size: Vec3) -> Vec<HairGuide> {
+    let radii = size / 2.0;
+    let step = hair.length / PLACES as f32;
+    on_a_head(|root| {
+        let out = (root / radii).normalize_or(Vec3::Y);
+        // More up in the front, and close to the head at the sides and behind.
+        let up = (root.z * 0.9 + root.y * 0.5).max(0.0);
+        let back = Vec3::new(root.x * 0.5, up - 0.5, -0.8);
+        let way =
+            |part: f32| (out * (0.35 + up) * (1.0 - part) + back * (0.4 + part)).normalize_or(out);
+        let mut place = root * radii;
+        let places = (0..PLACES).map(|index| {
+            place = outside(place + way(index as f32 / PLACES as f32) * step, radii);
+            place
+        });
+        (places.collect(), 0.0, 0)
+    })
+}
+
 /// `place`, no nearer than the head.
 fn outside(place: Vec3, radii: Vec3) -> Vec3 {
     let share = (place / radii).length();

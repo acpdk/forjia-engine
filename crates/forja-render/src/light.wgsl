@@ -177,7 +177,9 @@ fn soft_sun(middle: vec2f, depth: f32, normal: vec3f) -> f32 {
     let whole = view.style.x / SHADES_WHOLE;
     var sum = 0.0;
     var shares = 0.0;
+    // Those with something in front, and those where it shades the place whole.
     var count = 0;
+    var hidden = 0;
     for (var index = 0; index < FIND_SUN; index++) {
         let away = on_disc(index, FIND_SUN) * SUN_SOFTEST * FIND_WIDER;
         let near = textureLoad(shadows, vec2u(clamp(spot + away, vec2f(0), high)), 0);
@@ -188,12 +190,21 @@ fn soft_sun(middle: vec2f, depth: f32, normal: vec3f) -> f32 {
             sum += behind * share;
             shares += share;
             count++;
+            if behind * whole >= 1 { hidden++; }
         }
     }
     if count == 0 { return 1.0; }
-    if count == FIND_SUN { return 0.0; }
     let metres = sum / shares * view.style.x;
     let radius = clamp(metres * SUN_WIDTH / 2 / view.shadow_pixels[0], 1.0, SUN_SOFTEST) * EDGE_WIDER;
+    if hidden == FIND_SUN {
+        // A narrow edge may be between those places.
+        for (var index = 0; index < 4; index++) {
+            let away = (vec2f(f32(index & 1), f32(index >> 1)) - 0.5) * radius;
+            let near = textureLoad(shadows, vec2u(clamp(spot + away, vec2f(0), high)), 0);
+            if (depth + dot(slope, away) - near) * whole >= 1 { hidden++; }
+        }
+        if hidden == FIND_SUN + 4 { return 0.0; }
+    }
     return soft_edge(shadows, spot, vec2f(0), high, radius, depth, slope, whole);
 }
 
@@ -214,7 +225,10 @@ fn beside_wall(light: f32, middle: vec2f, depth: f32, normal: vec3f, index: u32,
         let away = (depth - textureLoad(shadows, vec2i(there), 0)) / deep;
         // How far it is over the surface. What is round is under it, and does not shade itself.
         let over = dot(vec3f(there + 0.5 - at, -away), looks) + raise / pixel;
-        if away > 0 { wall = max(wall, smoothstep(0.5, 1.0, over) * (1 - smoothstep(3.0, 8.0, away))); }
+        // A pixel of the map comes and goes little by little, or its square would be seen.
+        let aside = abs(there + 0.5 - at);
+        let near = saturate(3 - 2 * max(aside.x, aside.y));
+        if away > 0 { wall = max(wall, near * smoothstep(0.5, 1.0, over) * (1 - smoothstep(3.0, 8.0, away))); }
     }
     // What is mostly in the sun is beside something thinner than a pixel, not behind a wall.
     let least = wall * 0.85 * (1 - smoothstep(0.6, 0.8, light));
@@ -753,37 +767,57 @@ fn soft_lamp(lamp: Lamp, middle: vec2f, low: vec2f, depth: f32, far: f32, near: 
     return soft_edge(lamp_shadows, middle, low, high, radius * EDGE_WIDER, depth, vec2f(0), 1e6);
 }
 
+// What the maps of a lamp have at a place.
+struct LampSpot {
+    // In pixels of all the maps, and where the map that has it begins.
+    pixel: vec2f,
+    corner: vec2f,
+    // The axis of the lamp that the map looks along, how far the place is along it, and where the map begins.
+    axis: u32,
+    far: f32,
+    near: f32,
+}
+
+// Metres that a pixel of the maps of a lamp measures in a place that is `away` from it.
+fn lamp_pixel(lamp: Lamp, away: vec3f) -> f32 {
+    let reach = max(abs(away.x), max(abs(away.y), abs(away.z)));
+    return 2 * reach / (lamp.color.w - 2 * SHADOW_MARGIN);
+}
+
+fn lamp_spot(lamp: Lamp, away: vec3f) -> LampSpot {
+    let size = abs(away);
+    // The axis it looks along goes first, then the one that is up in the map.
+    var axis = 0u;
+    var seen = away;
+    if size.y >= size.x && size.y >= size.z { axis = 1; seen = away.yzx; }
+    else if size.z >= size.x { axis = 2; seen = away.zxy; }
+    let far = abs(seen.x);
+    // The part of the map without the margin.
+    let part = 1 - 2 * SHADOW_MARGIN / lamp.color.w;
+    let across = vec2f(seen.z * sign(seen.x), -seen.y) / far * part * 0.5 + 0.5;
+    let columns = u32(f32(textureDimensions(lamp_shadows).x) / lamp.color.w);
+    let index = u32(lamp.maps.w) + axis * 2 + select(0u, 1u, seen.x < 0);
+    let corner = vec2f(f32(index % columns), f32(index / columns)) * lamp.color.w;
+    return LampSpot(corner + across * lamp.color.w, corner, axis, far, lamp.maps[axis]);
+}
+
 // The same as `lamp_shadow` for what has depth.
 fn deep_shadow(lamp: Lamp, away: vec3f, normal: vec3f) -> f32 {
     if lamp.color.w == 0 { return 1.0; }
-    // The part of the map without the margin.
-    let part = 1 - 2 * SHADOW_MARGIN / lamp.color.w;
-    let reach = max(abs(away.x), max(abs(away.y), abs(away.z)));
     // Away from the surface, so that it does not shade itself.
-    let raised = away + normal * (3 * reach / (lamp.color.w * part));
-    let size = abs(raised);
-    // The axis it looks along goes first, then the one that is up in the map.
-    var axis = 0u;
-    var seen = raised;
-    if size.y >= size.x && size.y >= size.z { axis = 1; seen = raised.yzx; }
-    else if size.z >= size.x { axis = 2; seen = raised.zxy; }
-    let far = abs(seen.x);
-    let near = lamp.maps[axis];
+    let spot = lamp_spot(lamp, away + normal * 1.5 * lamp_pixel(lamp, away));
+    let far = spot.far;
+    let near = spot.near;
     if far <= near { return 1.0; }
     let depth = lamp.reach * (far - near) / (far * (lamp.reach - near));
-    let across = vec2f(seen.z * sign(seen.x), -seen.y) / far * part * 0.5 + 0.5;
-    let atlas = vec2f(textureDimensions(lamp_shadows));
-    let columns = u32(atlas.x / lamp.color.w);
-    let index = u32(lamp.maps.w) + axis * 2 + select(0u, 1u, seen.x < 0);
-    let corner = vec2f(f32(index % columns), f32(index / columns)) * lamp.color.w;
-    let middle = corner + across * lamp.color.w;
     if KNOWS_SOFT && distance(lamp.place + away, view.matters.xyz) < view.matters.w && any(normal != vec3f(0)) {
-        return soft_lamp(lamp, middle, corner + SHADOW_MARGIN, depth, far, near);
+        return soft_lamp(lamp, spot.pixel, spot.corner + SHADOW_MARGIN, depth, far, near);
     }
+    let atlas = vec2f(textureDimensions(lamp_shadows));
     var light = 0.0;
     for (var x = -1; x <= 1; x++) {
         for (var y = -1; y <= 1; y++) {
-            let at = (middle + vec2f(f32(x), f32(y))) / atlas;
+            let at = (spot.pixel + vec2f(f32(x), f32(y))) / atlas;
             light += textureSampleCompareLevel(lamp_shadows, shadow_sampler, at, depth);
         }
     }

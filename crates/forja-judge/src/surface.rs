@@ -56,7 +56,7 @@ pub(crate) struct Looks {
 }
 
 impl Looks {
-    pub(crate) const NUMBERS: usize = 22;
+    pub(crate) const NUMBERS: usize = 26;
 
     /// A shape, as `coat.wgsl` gives it to a material.
     pub(crate) fn plain(color: Vec3, normal: Vec3) -> Self {
@@ -101,10 +101,10 @@ impl Looks {
                 self.metallic,
                 self.roughness,
                 self.shine,
-            ],
-            [
                 self.reflectivity,
                 red,
+            ],
+            [
                 green,
                 blue,
                 self.open,
@@ -113,6 +113,11 @@ impl Looks {
                 h,
                 e,
                 self.transmission,
+                // The light that goes inside and the oil, which only the engine draws.
+                0.0,
+                0.0,
+                0.0,
+                0.0,
                 is_unlit,
             ],
         ]
@@ -137,7 +142,7 @@ impl Looks {
             is_thin: it[16].to_bits() != 0,
             sheen: three(17),
             transmission: it[20],
-            is_unlit: it[21].to_bits() != 0,
+            is_unlit: it[25].to_bits() != 0,
         }
     }
 
