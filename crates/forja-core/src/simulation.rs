@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::{
-    Controls, Diagnostic, Forces, InputFrame, InputLog, MusicTrack, Scene, SoundLoop,
+    Camera, Controls, Diagnostic, Forces, InputFrame, InputLog, Look, MusicTrack, Scene, SoundLoop,
+    Text,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use glam::{Quat, Vec3};
 
 use crate::{Body, HashError, Levels, MAX_TICKS_PER_SECOND, MenuControls, World};
 
@@ -77,8 +80,25 @@ pub trait Game {
         vec![MusicTrack::default()]
     }
 
+    /// What only `player` sees, in a game for several. The one of `world` for all unless the game says
+    /// otherwise. The other players and the rules never know of it.
+    fn seen_by(&self, world: &World<Self::State>, _player: usize) -> View {
+        View { camera: world.camera.clone(), look: world.look.clone(), texts: world.texts.clone() }
+    }
+
     /// Whether the game goes on.
     fn status(&self, world: &World<Self::State>) -> Status;
+}
+
+/// What each player may see in another way, although the world is the same for all.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    /// Point of view. Sounds are heard from it too.
+    pub camera: Camera,
+    /// How the light becomes a picture.
+    pub look: Option<Look>,
+    /// The letters over the picture, by name.
+    pub texts: BTreeMap<String, Text>,
 }
 
 /// The names a game accepts in input logs and bindings.
@@ -232,6 +252,27 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.game.status(&self.world)
     }
 
+    /// Shows this moment to `show` as `player` sees it. Nothing of it stays in the game.
+    pub fn as_seen_by<R>(&mut self, player: usize, show: impl FnOnce(&Self) -> R) -> R {
+        self.as_seen_with(player, &mut BTreeMap::new(), show)
+    }
+
+    /// The same with some things in another place and turned in another way, by their id.
+    pub fn as_seen_with<R>(
+        &mut self,
+        player: usize,
+        places: &mut BTreeMap<String, (Vec3, Quat)>,
+        show: impl FnOnce(&Self) -> R,
+    ) -> R {
+        self.world.swap_places(places);
+        let mut view = self.game.seen_by(&self.world, player);
+        self.world.swap_view(&mut view);
+        let shown = show(self);
+        self.world.swap_view(&mut view);
+        self.world.swap_places(places);
+        shown
+    }
+
     /// What the player should feel now; nothing in a menu or once the game has ended.
     pub fn forces(&self) -> Forces {
         match self.status() {
@@ -346,6 +387,15 @@ impl<'a, G: Game> Replay<'a, G> {
     /// The current world.
     pub fn world(&self) -> &World<G::State> {
         self.simulation.world()
+    }
+
+    /// Shows this moment to `show` as `player` sees it. Nothing of it stays in the game.
+    pub fn as_seen_by<R>(
+        &mut self,
+        player: usize,
+        show: impl FnOnce(&Simulation<'a, G>) -> R,
+    ) -> R {
+        self.simulation.as_seen_by(player, show)
     }
 
     /// Whether the game goes on.

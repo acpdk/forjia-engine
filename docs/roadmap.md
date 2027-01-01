@@ -44,8 +44,11 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: rules for several players, a server, clients that guess and correct, and rehearsals over an invented bad network.
 - Done: a command, `network`, to rehearse a game over a bad network, for an agent.
 - Done: encrypted connections with a known server, for programs.
-- The same from a browser; commands to serve a game and to join it.
-- Entering a game that has begun, and corrections that are not seen as jumps.
+- Done: commands to serve a game and to join it with an input log, for an agent.
+- Done: to join it with a window, with a camera for each player.
+- Done: to join it from a browser.
+- Done: corrections that are not seen as jumps.
+- Entering a game that has begun.
 
 ## 0.3: an engine of ForjIA
 

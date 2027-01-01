@@ -6,7 +6,7 @@ Versions are pinned in `Cargo.lock`. `.cargo/config.toml` leaves out releases yo
 | Crate | Used for |
 |---|---|
 | wgpu | Graphics on Vulkan, Metal, DirectX 12 and WebGPU |
-| wasm-bindgen, wasm-bindgen-futures, js-sys, web-sys | Only in a browser: its page, its devices and its sound. wgpu already brings them |
+| wasm-bindgen, wasm-bindgen-futures, js-sys, web-sys | Only in a browser: its page, its devices, its sound and its connections. wgpu already brings them |
 | glam | Vectors and matrices, in scalar mode and with sines from the `libm` crate, so results do not depend on the processor or the system |
 | rapier2d, rapier3d | Collisions and movement, with `enhanced-determinism` and without threads |
 | serde, serde_json, serde_path_to_error | Read and write JSON, with every number exact to the last bit (`float_roundtrip`); the place of a mistake |
