@@ -1,5 +1,6 @@
 mod around;
 mod flat;
+mod passes;
 mod rooms;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -8,6 +9,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use forja_schema::{Camera, Look, Screen};
 use glam::Mat4;
 
+pub(crate) use self::passes::begin_again;
+use self::passes::{begin_maps, begin_over, enter};
 use crate::adapt::Adapt;
 use crate::cloths::{self, Cloths};
 use crate::coats::{self, Coats};
@@ -34,6 +37,7 @@ use crate::order::{Order, Part};
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
+use crate::pools::PoolPainter;
 use crate::puppets::{self, Puppets};
 use crate::reflections::{self, Reflections};
 use crate::shadows::{self, ShadowMap};
@@ -85,6 +89,8 @@ pub(crate) struct Painter {
     volume: OnceCell<Volume>,
     /// The same for water.
     water: OnceCell<WaterPainter>,
+    /// The same for pools.
+    pools: OnceCell<PoolPainter>,
     /// Made when a scene first asks for its light.
     world: OnceCell<World>,
     items: Items,
@@ -290,6 +296,7 @@ impl Painter {
             sky,
             volume: OnceCell::new(),
             water: OnceCell::new(),
+            pools: OnceCell::new(),
             world: OnceCell::new(),
             items,
             coats,
@@ -796,6 +803,7 @@ impl Painter {
         let has_water = !frame.waters.is_empty();
         let goes_on = has_mirrors
             || has_water
+            || !frame.pools.is_empty()
             || !things.behind.is_empty()
             || !things.films.is_empty()
             || !things.particles.is_empty()
@@ -846,6 +854,13 @@ impl Painter {
                 let to = (light, &depth);
                 self.coats.through().lay(&self.device, encoder, view, &things.films, to);
                 self.end_stage(encoder, "films");
+            }
+            if !frame.pools.is_empty() {
+                let pools = self.pools.get_or_init(|| PoolPainter::new(&self.device, &self.views));
+                let view = (&views.picture, views.matrix, stage);
+                let card = (&self.device, &self.queue);
+                pools.draw(card, encoder, view, frame, (light, &depth));
+                self.end_stage(encoder, "pools");
             }
             let whole = (&depth, eye_size);
             coarse = self.particles.draw_coarse(
@@ -1415,60 +1430,4 @@ fn maps_of_lamp(lamp: &LampShadow) -> impl Iterator<Item = Map> {
         matrix: map.matrix,
         origin: Some((0, 0)),
     })
-}
-
-/// Goes on drawing over what `light` has, behind the things that are nearer in `depth`.
-fn begin_again<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    light: &wgpu::TextureView,
-    depth: &wgpu::TextureView,
-) -> wgpu::RenderPass<'a> {
-    begin_over(encoder, light, depth, wgpu::LoadOp::Load)
-}
-
-fn begin_over<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    light: &wgpu::TextureView,
-    depth: &wgpu::TextureView,
-    load: wgpu::LoadOp<wgpu::Color>,
-) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("particles"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: light,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-        })],
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: depth,
-            // It is only read, by the shaders too.
-            depth_ops: None,
-            stencil_ops: None,
-        }),
-        ..Default::default()
-    })
-}
-
-fn begin_maps<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    target: &wgpu::TextureView,
-    load: wgpu::LoadOp<f32>,
-) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("shadows"),
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: target,
-            depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
-            stencil_ops: None,
-        }),
-        ..Default::default()
-    })
-}
-
-/// Draws only in the place of a map from now on. Returns what is seen in it.
-fn enter(pass: &mut wgpu::RenderPass<'_>, map: &Map) -> Sight {
-    let ((left, top), side) = (map.corner, map.side as f32);
-    pass.set_viewport(left as f32, top as f32, side, side, 0.0, 1.0);
-    Sight::new(map.matrix, map.side)
 }

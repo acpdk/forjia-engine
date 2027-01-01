@@ -61,6 +61,7 @@ mod particles;
 mod past;
 #[cfg(not(target_arch = "wasm32"))]
 mod picture;
+mod pools;
 mod prepared;
 mod puppets;
 mod pyramid;
@@ -115,8 +116,8 @@ pub use eye::used_to_light_of;
 pub use frame::{
     Frame, Image, Item, MAX_PICTURE_HOLES, OnBone, PastPlace, PlacedCloth, PlacedCoat,
     PlacedEffect, PlacedGrid, PlacedGroup, PlacedHair, PlacedHole, PlacedLabel, PlacedLamp,
-    PlacedMap, PlacedModel, PlacedPiece, PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite,
-    PlacedWater, eye_of,
+    PlacedMap, PlacedModel, PlacedPiece, PlacedPool, PlacedPuppet, PlacedRipple, PlacedSmoke,
+    PlacedSprite, PlacedWater, eye_of,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use picture::Renderer;

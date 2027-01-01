@@ -787,10 +787,19 @@ needs `"physics": {"space": "2d"}`.
 
 - There is no kind of substance in the engine: the numbers make each one. `friction` is how steep it
   piles up, `cohesion` how much it holds without a slope, and `viscosity` how thick it is.
+- The solid tiles of maps and every entity with `physics` that is not a sensor stop it, also after the
+  rules change a tile. It pushes the entities with `"motion": "dynamic"`: those with less `density`
+  float and the others sink.
+- `World::pour(id, substance, at, radius, speed)` pours into the free room of a ball; called in every
+  tick it is a spring. `World::scoop` takes out what is in a ball, and `World::substances_at` tells how
+  much of each there is, to know whether somebody swims or how full a tank is. All give square metres.
+- What leaves the box is gone. Characters are walls for it: it does not push them.
+- It moves 60 times per second, whatever the ticks are. What rests costs nothing.
 - `clarity` is how many metres of it things are seen through, `grain` how much its grains differ,
   `shine` how much its edge shines, `foam` how white it gets where it is fast, and `light` how much it
   gives. What gives light gets a dark crust in patches.
-- Nothing moves or draws them yet: `check` only says what is wrong in them.
+- The time it takes grows with how much there is: 15,000 points, which are 37 square metres with `cell`
+  0.1, take about 2.5 ms each time while they move. Twice the `cell` is a quarter of the points.
 
 ## Cloth and hair
 
@@ -1594,7 +1603,7 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 | `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
-| `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D; no scene uses it yet |
+| `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D |
 | `crates/forja-work` | Shares work out among the cores of the processor |
 | `crates/forja-puppets` | Where the bones of a drawn character are, and how its drawings bend |
 | `crates/forja-physics` | Collisions and movement; the only crate that uses Rapier |
