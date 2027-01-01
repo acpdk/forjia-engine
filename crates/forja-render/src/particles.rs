@@ -10,6 +10,7 @@ use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::coarse::Coarse;
+use crate::device::Device;
 use crate::flames;
 use crate::frame::{item_bytes, to_bytes};
 use crate::images::{Image, Images};
@@ -110,7 +111,7 @@ struct Particle {
 }
 
 impl Particles {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let depths = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particles"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -137,7 +138,7 @@ impl Particles {
 
     pub(crate) fn load(
         &mut self,
-        device: &wgpu::Device,
+        device: &Device,
         queue: &wgpu::Queue,
         (art, views): (&Art, &Views),
     ) {
@@ -773,7 +774,7 @@ impl Random {
 }
 
 fn create_pipeline(
-    device: &wgpu::Device,
+    device: &Device,
     layouts: &[wgpu::BindGroupLayout; 3],
     stage: Stage,
 ) -> wgpu::RenderPipeline {
