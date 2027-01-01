@@ -5,7 +5,7 @@ use forja_core::{Game, HashError, Levels, Simulation};
 use crate::copy::Receiving;
 use crate::greeting::{FORMAT, FromGuest, FromHost, Key, Refusal};
 use crate::messages::{read, write};
-use crate::{BadPacket, Client};
+use crate::{AnyClient, BadPacket, Client};
 
 /// How often a guest asks for a place until it hears an answer.
 const BETWEEN_HELLOS: Duration = Duration::from_millis(100);
@@ -21,7 +21,7 @@ pub struct Guest<'a, G: Game> {
     hello: Vec<u8>,
     said_hello: Option<Duration>,
     is_in: bool,
-    client: Option<Client<'a, G>>,
+    client: Option<AnyClient<'a, G>>,
     /// The place and the game that is arriving for it, when it had begun.
     entry: Option<(usize, Receiving)>,
     answered: Option<Duration>,
@@ -53,7 +53,7 @@ impl<'a, G: Game> Guest<'a, G> {
     }
 
     /// The game of this player, since they have a place.
-    pub fn client(&mut self) -> Option<&mut Client<'a, G>> {
+    pub fn client(&mut self) -> Option<&mut AnyClient<'a, G>> {
         self.client.as_mut()
     }
 
@@ -69,7 +69,7 @@ impl<'a, G: Game> Guest<'a, G> {
 
     /// Whether the server ended the game and all of it was played here.
     pub fn is_over(&self) -> bool {
-        self.ends_at.is_some() && self.client.as_ref().map(Client::sure_ticks) >= self.ends_at
+        self.ends_at.is_some() && self.client.as_ref().map(AnyClient::sure_ticks) >= self.ends_at
     }
 
     /// There is a new connection, so the place has to be asked for again.
@@ -91,7 +91,8 @@ impl<'a, G: Game> Guest<'a, G> {
                 if copies && !self.is_in {
                     self.entry = Some((player, Receiving::default()));
                 } else if !copies {
-                    self.client.get_or_insert_with(|| Client::new(self.game, self.levels, player));
+                    self.client
+                        .get_or_insert_with(|| AnyClient::new(self.game, self.levels, player));
                 }
                 self.is_in = true;
             }
@@ -104,7 +105,8 @@ impl<'a, G: Game> Guest<'a, G> {
                     if last.len() != G::PLAYERS {
                         return Err(BadPacket);
                     }
-                    self.client = Some(Client::from(game, (tick, last), *player));
+                    let client = Client::from(game, (tick, last), *player);
+                    self.client = Some(AnyClient::Whole(Box::new(client)));
                     self.entry = None;
                 }
             }
@@ -136,7 +138,8 @@ impl<'a, G: Game> Guest<'a, G> {
             return Some(write(&FromGuest::Got(receiving.got())));
         }
         // Who has a copy says so before the server tells what came after.
-        let has_begun = |client: &&Client<'_, G>| client.next_at().is_some() || client.ticks() > 0;
+        let has_begun =
+            |client: &&AnyClient<'_, G>| client.next_at().is_some() || client.ticks() > 0;
         let client = self.client.as_ref().filter(has_begun)?;
         Some(write(&FromGuest::Game(client.packet())))
     }

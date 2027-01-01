@@ -65,7 +65,7 @@ stand still for some tenths of a second while the browser compiles it, and then 
 - A door takes as many as it is told, 16 from one address, and drops what somebody sends faster than a game reads.
 - A `Host` gives each one who comes a place, and the game begins when all that it waits for are in. Who plays another
   version of the game is told so. Who loses the connection comes back to the same place, which only the secret number
-  of their computer opens.
+  of their computer opens. When there is no other, who comes gets the one of who has been away for 30 seconds.
 - Who comes when the game has begun, or was away for over 30 seconds, gets a copy of it as it is, compressed: 1 KB with
   12 balls and 7 KB with 600. The physics keep things that no copy has, so at that tick everybody saves the game and
   goes on from it, which makes all of them equal again. That tick takes 0.4 ms longer with 12 balls and 6 ms with 600,
@@ -83,7 +83,42 @@ stand still for some tenths of a second while the browser compiles it, and then 
   120 per second, and all of them have to fit in the time of a picture. On one core of a server that takes 1 ms with
   40 balls that push each other, 4 ms with 150 and 13 ms with 600. A game with heavy physics needs fewer ticks per
   second or fewer things that move.
-- For the same reason it is meant for tens of players and not for hundreds.
+- For the same reason it is meant for tens of players. For hundreds there is [another way](#hundreds-of-players).
+
+## Hundreds of players
+
+A game with a `Game::SIGHT` is played in another way: each player only has the things nearer than those metres. The
+commands are the same, and [crowd](../examples/crowd) is such a game. Players come and go at any time.
+
+| | Everybody has the whole game | With a `SIGHT` |
+|---|---|---|
+| For | Some tens of players | Hundreds in one server |
+| What is sent | What the players do | How near things are, and what the players near do |
+| The same in every computer | To the last bit | About 2 cm beside the player, and 2 cm more for every 10 m |
+| A cheat sees | Everything | What is near |
+
+- The rules are the same ones. The client runs them for what it has, so what its player does still shows in the next
+  tick, and the server only tells what the client would guess wrong.
+- `Game::place_of` says where each player is. The rules must accept that a thing is missing, because in a client most
+  are.
+- What the rules create is named after who creates it, such as `shot_7_2`, and not after a count of the whole game: a
+  client that does not know of a far shot would count another number.
+- The game's own state goes to everybody whenever it changes, so it is for a few things. What belongs to somebody goes
+  in the `values` of their entity.
+- `join` tells how many `things` the player had at the end, and no `hash`, because nobody has the whole game.
+- What is fixed in the scene and nobody changed is never sent.
+
+Measured with `cargo test --release -p forja-net --lib how_much -- --ignored --nocapture` in a cloud machine with 4
+cores, at 30 ticks per second, which leaves 33 ms for each. There are two boxes for each player, 40 m of sight, 40 to
+60 ms of delay and 2% of packets lost:
+
+| Players | Side of the field | The tick | Its packets | To each player | Others are seen wrong by |
+|---|---|---|---|---|---|
+| 200 | 280 m | 1.2 ms | 2.1 ms | 11 KB/s | 0.1 m at `p95` |
+| 1,000 | 632 m | 8 ms | 11 ms | 12 KB/s | 0.1 m at `p95` |
+| 1,000 | 316 m | 11 ms | 29 ms | 43 KB/s | 0.3 m at `p95` |
+
+The last one is more than that machine can do.
 
 ## Trying it
 

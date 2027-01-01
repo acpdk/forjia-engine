@@ -1,0 +1,1135 @@
+{
+  "format": 2,
+  "seed": 1,
+  "background": [
+    0.6,
+    0.7,
+    0.8
+  ],
+  "camera": {
+    "position": [
+      0,
+      30,
+      40
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "projection": {
+      "kind": "perspective",
+      "fov_degrees": 50
+    }
+  },
+  "physics": {
+    "space": "3d",
+    "gravity": [
+      0,
+      -9.81,
+      0
+    ]
+  },
+  "entities": [
+    {
+      "id": "ground",
+      "tags": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "size": [
+        500,
+        1,
+        500
+      ],
+      "color": [
+        0.25,
+        0.4,
+        0.2
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_0_0",
+      "tags": [],
+      "position": [
+        -170,
+        3,
+        -170
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_0_1",
+      "tags": [],
+      "position": [
+        -170,
+        3,
+        -110
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_0_2",
+      "tags": [],
+      "position": [
+        -170,
+        3,
+        -50
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_0_3",
+      "tags": [],
+      "position": [
+        -170,
+        3,
+        10
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_0_4",
+      "tags": [],
+      "position": [
+        -170,
+        3,
+        70
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_0_5",
+      "tags": [],
+      "position": [
+        -170,
+        3,
+        130
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_0_6",
+      "tags": [],
+      "position": [
+        -170,
+        3,
+        190
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_1_0",
+      "tags": [],
+      "position": [
+        -110,
+        3,
+        -170
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_1_1",
+      "tags": [],
+      "position": [
+        -110,
+        3,
+        -110
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_1_2",
+      "tags": [],
+      "position": [
+        -110,
+        3,
+        -50
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_1_3",
+      "tags": [],
+      "position": [
+        -110,
+        3,
+        10
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_1_4",
+      "tags": [],
+      "position": [
+        -110,
+        3,
+        70
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_1_5",
+      "tags": [],
+      "position": [
+        -110,
+        3,
+        130
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_1_6",
+      "tags": [],
+      "position": [
+        -110,
+        3,
+        190
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_2_0",
+      "tags": [],
+      "position": [
+        -50,
+        3,
+        -170
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_2_1",
+      "tags": [],
+      "position": [
+        -50,
+        3,
+        -110
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_2_2",
+      "tags": [],
+      "position": [
+        -50,
+        3,
+        -50
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_2_3",
+      "tags": [],
+      "position": [
+        -50,
+        3,
+        10
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_2_4",
+      "tags": [],
+      "position": [
+        -50,
+        3,
+        70
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_2_5",
+      "tags": [],
+      "position": [
+        -50,
+        3,
+        130
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_2_6",
+      "tags": [],
+      "position": [
+        -50,
+        3,
+        190
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_3_0",
+      "tags": [],
+      "position": [
+        10,
+        3,
+        -170
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_3_1",
+      "tags": [],
+      "position": [
+        10,
+        3,
+        -110
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_3_2",
+      "tags": [],
+      "position": [
+        10,
+        3,
+        -50
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_3_3",
+      "tags": [],
+      "position": [
+        10,
+        3,
+        10
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_3_4",
+      "tags": [],
+      "position": [
+        10,
+        3,
+        70
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_3_5",
+      "tags": [],
+      "position": [
+        10,
+        3,
+        130
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_3_6",
+      "tags": [],
+      "position": [
+        10,
+        3,
+        190
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_4_0",
+      "tags": [],
+      "position": [
+        70,
+        3,
+        -170
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_4_1",
+      "tags": [],
+      "position": [
+        70,
+        3,
+        -110
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_4_2",
+      "tags": [],
+      "position": [
+        70,
+        3,
+        -50
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_4_3",
+      "tags": [],
+      "position": [
+        70,
+        3,
+        10
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_4_4",
+      "tags": [],
+      "position": [
+        70,
+        3,
+        70
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_4_5",
+      "tags": [],
+      "position": [
+        70,
+        3,
+        130
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_4_6",
+      "tags": [],
+      "position": [
+        70,
+        3,
+        190
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_5_0",
+      "tags": [],
+      "position": [
+        130,
+        3,
+        -170
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_5_1",
+      "tags": [],
+      "position": [
+        130,
+        3,
+        -110
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_5_2",
+      "tags": [],
+      "position": [
+        130,
+        3,
+        -50
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_5_3",
+      "tags": [],
+      "position": [
+        130,
+        3,
+        10
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_5_4",
+      "tags": [],
+      "position": [
+        130,
+        3,
+        70
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_5_5",
+      "tags": [],
+      "position": [
+        130,
+        3,
+        130
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_5_6",
+      "tags": [],
+      "position": [
+        130,
+        3,
+        190
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_6_0",
+      "tags": [],
+      "position": [
+        190,
+        3,
+        -170
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_6_1",
+      "tags": [],
+      "position": [
+        190,
+        3,
+        -110
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_6_2",
+      "tags": [],
+      "position": [
+        190,
+        3,
+        -50
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_6_3",
+      "tags": [],
+      "position": [
+        190,
+        3,
+        10
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_6_4",
+      "tags": [],
+      "position": [
+        190,
+        3,
+        70
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_6_5",
+      "tags": [],
+      "position": [
+        190,
+        3,
+        130
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    },
+    {
+      "id": "column_6_6",
+      "tags": [],
+      "position": [
+        190,
+        3,
+        190
+      ],
+      "size": [
+        2,
+        6,
+        2
+      ],
+      "color": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "physics": {
+        "motion": "fixed"
+      }
+    }
+  ]
+}
