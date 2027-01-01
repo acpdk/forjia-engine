@@ -83,7 +83,7 @@ pub struct Focus {
 }
 
 /// Rain. What the open sky reaches gets wet: porous things darken, a film of water shines, and puddles stay
-/// where a flat ground is a little lower. What has a roof stays dry.
+/// where a flat ground is a little lower, as at the foot of a kerb. What has a roof stays dry.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rain {
