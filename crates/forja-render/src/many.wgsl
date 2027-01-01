@@ -46,6 +46,15 @@ fn lamp_of_cell(cell: vec2u, index: u32) -> Lamp {
     return many_lamps[cells_of_lamps.list[cell.x + index]];
 }
 
+// Whether one of them reaches a place. A cell is larger than what a lamp at its edge reaches, and this
+// reads only where the lamp is.
+fn reaches(cell: vec2u, index: u32, place: vec3f) -> bool {
+    let lamp = cells_of_lamps.list[cell.x + index];
+    let away = many_lamps[lamp].place - place;
+    let reach = many_lamps[lamp].reach;
+    return dot(away, away) < reach * reach;
+}
+
 // What the light of a lamp needs to know of what it falls on.
 struct LitSide {
     normal: vec3f,
@@ -99,30 +108,44 @@ fn many_lamps_on(surface: LitSide, place: vec3f) -> vec3f {
     var sum = vec3f(0);
     var all = 0.0;
     var found = 0.0;
+    // One bit for each lamp with shadows that lights the surface: `MAX_IN_CELL` in `many.rs` is 64.
+    var low = 0u;
+    var high = 0u;
     for (var index = 0u; index < cell.y; index++) {
+        if !reaches(cell, index, place) { continue; }
         let lamp = lamp_of_cell(cell, index);
         let light = sent_by(surface, lamp, place, 1);
         // Without shadows there is nothing more to look at.
         if lamp.color.w <= 0 { sum += light; continue; }
         let bright = lamp_brightness(light);
+        if bright <= 0 { continue; }
         all += bright;
-        found += select(0.0, 1.0, bright > 0);
+        found += 1;
+        if index < 32 { low |= 1u << index; } else { high |= 1u << (index - 32); }
     }
     let faint = all * min(FAINT, MOST_FAINT / max(found, 1) / 2);
     var others = vec3f(0);
     var looked = 0.0;
     var clear = 0.0;
-    for (var index = 0u; index < cell.y; index++) {
+    while (low | high) != 0 {
+        var index = 0u;
+        if low != 0 {
+            index = firstTrailingBit(low);
+            low &= low - 1;
+        } else {
+            index = 32 + firstTrailingBit(high);
+            high &= high - 1;
+        }
         let lamp = lamp_of_cell(cell, index);
-        if lamp.color.w <= 0 { continue; }
         let light = sent_by(surface, lamp, place, 1);
         let bright = lamp_brightness(light);
-        if bright <= 0 { continue; }
         // One way gives place to the other little by little, so that no edge is seen.
         let worth = smoothstep(faint, 2 * faint, bright);
         if worth > 0 {
             let arrived = arrives(surface, lamp, place);
-            sum += worth * sent_by(surface, lamp, place, arrived);
+            // Only a material of the game may not send half of it with half of the light.
+            if LIGHTS_BEHIND { sum += worth * sent_by(surface, lamp, place, arrived); }
+            else { sum += worth * arrived * light; }
             looked += worth * bright;
             clear += worth * bright * arrived;
         }

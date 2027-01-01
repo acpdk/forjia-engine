@@ -110,7 +110,7 @@ fn light_filled(@builtin(global_invocation_id) id: vec3u) {
     var light = light_around(place, vec3f(0, 1, 0)) * above * 0.5
         + light_around(place, vec3f(0, -1, 0)) * beside * 0.5;
     var direct = vec3f(0);
-    let sun = sun_at(place, vec3f(0), 1);
+    let sun = sun_at(place, vec3f(0), true);
     if sun > 0 { direct += view.sun_color.rgb * sun * through_filled(place, view.sun.xyz, 100); }
     if view.sky_top.w > 0 {
         for (var index = 0u; index < 128; index++) {

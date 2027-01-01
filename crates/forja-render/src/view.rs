@@ -1,5 +1,6 @@
 use std::cell::{LazyCell, OnceCell};
 use std::hash::{DefaultHasher, Hash};
+use std::rc::Rc;
 
 use forja_schema::{Camera, FAR_METRES, Projection};
 use glam::{Mat4, Vec3, Vec4};
@@ -10,6 +11,7 @@ use crate::device::Device;
 use crate::finish::create_step;
 use crate::flat_shadows::{self, FlatMaps};
 use crate::frame::{eye_of, to_bytes, view_projection};
+use crate::hidden::Hidden;
 use crate::kept::Map;
 use crate::lamp_shadows::{self, LampShadow};
 use crate::lamps::LampTiles;
@@ -91,6 +93,8 @@ pub(crate) struct Views {
 /// From where and how a picture is seen.
 #[derive(Clone, Copy)]
 pub(crate) struct Eye<'a> {
+    /// What the walls hide from it.
+    pub(crate) hidden: Option<&'a Rc<Hidden>>,
     /// The camera of the frame, maybe moved.
     pub(crate) camera: &'a Camera,
     pub(crate) size: (u32, u32),
@@ -671,6 +675,7 @@ impl Views {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         Eye {
+            hidden,
             camera,
             size,
             has_grid,
@@ -703,8 +708,11 @@ impl Views {
         let eye = Vec3::from(camera.position);
         let found = tiles_of(frame, (many, flat), Some(matrix), eye, size);
         let many = many.map(|kept| {
+            // The light in the fog is joined with that of the cells beside it, also behind a wall.
+            let is_lit = frame.fog.as_ref().is_some_and(|fog| fog.lit);
+            let hidden = hidden.filter(|_| !is_lit).map(|it| &**it);
             let is_deep = matches!(camera.projection, Projection::Perspective { .. });
-            ManyLamps::new(kept, &flat.rows, &Grid { matrix: still, eye, is_deep })
+            ManyLamps::new(kept, &flat.rows, &Grid { matrix: still, eye, is_deep, hidden })
         });
         let lights = Lights {
             many: many.map(|it| many_buffers(device, &it)),

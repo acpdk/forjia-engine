@@ -108,7 +108,7 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     let lit = textureSampleLevel(inside, smoothing, (vec2f(in.at.x, pool.size.y - in.at.y) + 1) / (pool.size.xy + 2), 0);
     let front = vec3f(0, 0, 1);
     let around = light_around(in.world, front);
-    let sun = view.sun_color.rgb * sun_at(in.world, front, 1);
+    let sun = view.sun_color.rgb * sun_at(in.world, front, true);
     let lamps = even_lamps_on(in.clip, in.world, front);
     // Light comes from above and from the sun: the side that looks there gets more.
     let toward = saturate(0.8 + dot(normal.xy, normalize(view.sun.xy + vec2f(0.0001, 0.6))) * 0.9);

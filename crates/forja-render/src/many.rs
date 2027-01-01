@@ -6,7 +6,9 @@ use forja_schema::{FAR_METRES, NEAR_METRES};
 
 use crate::PlacedLamp;
 use crate::frame::to_bytes;
+use crate::hidden::Hidden;
 use crate::lamps::{LAMP_NUMBERS, lamp_numbers, reach_from};
+use crate::sight::Ball;
 use crate::slots::KeptLamps;
 
 /// Most lamps of one picture.
@@ -27,12 +29,14 @@ pub(crate) struct ManyLamps {
 }
 
 /// From where the lamps are seen.
-pub(crate) struct Grid {
+pub(crate) struct Grid<'a> {
     /// From the scene to the picture.
     pub(crate) matrix: Mat4,
     pub(crate) eye: Vec3,
     /// Whether things look smaller with distance.
     pub(crate) is_deep: bool,
+    /// What the walls hide.
+    pub(crate) hidden: Option<&'a Hidden>,
 }
 
 /// A lamp as the camera sees it: to the right, up and away from it, in metres.
@@ -54,10 +58,15 @@ impl ManyLamps {
 
     /// When there are too many, the furthest do not light. `flat` says where the
     /// flat shadows of each one are.
-    pub(crate) fn new(kept: &KeptLamps, flat: &[f32], grid: &Grid) -> Self {
+    pub(crate) fn new(kept: &KeptLamps, flat: &[f32], grid: &Grid<'_>) -> Self {
         let away = |it: &PlacedLamp| reach_from(it, grid.eye);
         let flat = flat.iter().copied().chain(std::iter::repeat(0.0));
         let mut lamps: Vec<_> = kept.lamps.iter().zip(&kept.shadows).zip(flat).collect();
+        // One that lights nothing that is seen would only take the place of others.
+        lamps.retain(|((it, _), _)| {
+            let (middle, radius) = (it.item.position.into(), it.lamp.reach);
+            !grid.hidden.is_some_and(|hidden| hidden.hides(Ball { middle, radius }))
+        });
         lamps.sort_by(|((a, _), _), ((b, _), _)| away(a).total_cmp(&away(b)));
         lamps.truncate(MAX_LAMPS);
 
@@ -79,7 +88,7 @@ impl ManyLamps {
     }
 }
 
-impl Grid {
+impl Grid<'_> {
     /// Metres from the middle of the picture to its right and top edges, one metre away with
     /// perspective.
     fn edges(&self) -> (f32, f32) {
@@ -107,6 +116,18 @@ impl Grid {
             let part = slice as f32 / SLICES as f32;
             start + (end - start) * part * part
         };
+        // The box around a cell is larger than the cell, whose sides open away from the camera.
+        let beyond = |place: f32, cell: usize, count: usize, edge: f32| {
+            let (low, high) = Self::edges_of(cell, count, edge);
+            let out = |away: f32, slope: f32| away / (1.0 + slope * slope).sqrt();
+            let left = out(low * lamp.place.z - place, low);
+            let most = left.max(out(place - high * lamp.place.z, high)).max(0.0);
+            if self.is_deep { most * most } else { 0.0 }
+        };
+        let beyond_across: [f32; COLUMNS] =
+            std::array::from_fn(|column| beyond(lamp.place.x, column, COLUMNS, right));
+        let beyond_down: [f32; ROWS] =
+            std::array::from_fn(|row| beyond(-lamp.place.y, row, ROWS, top));
         let layers = cells.chunks_mut(COLUMNS.saturating_mul(ROWS)).enumerate();
         for (slice, layer) in layers {
             let span = (deep(slice), deep(slice.saturating_add(1)));
@@ -121,9 +142,9 @@ impl Grid {
             let down: [f32; ROWS] = std::array::from_fn(|row| {
                 square_to(-lamp.place.y, self.side_of(row, ROWS, top, span))
             });
-            for (row, down) in layer.chunks_mut(COLUMNS).zip(down) {
-                for (cell, across) in row.iter_mut().zip(across) {
-                    let square = ahead + down + across;
+            for ((row, down), out_down) in layer.chunks_mut(COLUMNS).zip(down).zip(beyond_down) {
+                for ((cell, across), out) in row.iter_mut().zip(across).zip(beyond_across) {
+                    let square = (ahead + down + across).max(out).max(out_down);
                     if square < most {
                         let part = square / most;
                         let end = 1.0 - part * part;
@@ -135,10 +156,15 @@ impl Grid {
         }
     }
 
+    /// The same one metre away.
+    fn edges_of(cell: usize, count: usize, edge: f32) -> Span {
+        let part = |cell: usize| (cell as f32 / count as f32 * 2.0 - 1.0) * edge;
+        (part(cell), part(cell.saturating_add(1)))
+    }
+
     /// From where to where a cell goes along a side of `count` cells. `edge` is half of it.
     fn side_of(&self, cell: usize, count: usize, edge: f32, (near, far): Span) -> Span {
-        let part = |cell: usize| (cell as f32 / count as f32 * 2.0 - 1.0) * edge;
-        let (low, high) = (part(cell), part(cell.saturating_add(1)));
+        let (low, high) = Self::edges_of(cell, count, edge);
         if !self.is_deep {
             return (low, high);
         }

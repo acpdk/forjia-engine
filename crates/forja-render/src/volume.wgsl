@@ -64,7 +64,7 @@ fn sun_in_cell(id: vec2f, start: f32, end: f32, shift: vec2f, deep: f32) -> f32 
         let at = (id + fract(spots[index] + shift)) / vec2f(textureDimensions(cells).xy);
         let column = column_at(vec2f(at.x * 2 - 1, 1 - at.y * 2));
         let part = (f32(index) + deep) / 4;
-        sum += sun_at(column.start + column.toward * mix(start, end, part), vec3f(0), 0);
+        sum += sun_at(column.start + column.toward * mix(start, end, part), vec3f(0), false);
     }
     return sum / 4;
 }

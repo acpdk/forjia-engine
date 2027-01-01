@@ -670,7 +670,10 @@ mod tests {
         let frame = |has_wall: bool, contact_shade, skip_hidden| {
             let look = forja_schema::Look { contact_shade, ..Default::default() };
             let quality = Quality { skip_hidden, ..Quality::default() };
-            let items = if has_wall { vec![item([0.0, 0.0, 2.5], 3.0)] } else { Vec::new() };
+            // Round, because the processor already knows what a flat wall hides.
+            let wall =
+                crate::Item { shape: forja_schema::Shape::Ball, ..item([0.0, 0.0, 2.5], 3.0) };
+            let items = if has_wall { vec![wall] } else { Vec::new() };
             let models = vec![ball.clone()];
             Frame {
                 items,
