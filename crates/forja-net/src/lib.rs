@@ -15,20 +15,25 @@
 
 #![forbid(unsafe_code)]
 
+mod apart;
 mod client;
 mod clock;
 mod copy;
 mod easing;
+mod either;
 mod greeting;
 mod guest;
 mod held;
 mod host;
+mod inputs;
 mod link;
 mod messages;
 pub mod rehearsal;
 mod server;
 
+pub use apart::{ApartClient, ApartServer};
 pub use client::{Client, Settled};
+pub use either::{AnyClient, AnyServer};
 pub use greeting::{Key, Refusal};
 pub use guest::Guest;
 pub use host::Host;

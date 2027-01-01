@@ -6,7 +6,7 @@ use forja_schema::{Controls, InputFrame};
 
 use crate::clock::Clock;
 use crate::easing::Easing;
-use crate::held::{Held, Tick};
+use crate::held::{Held, Tick, runs};
 use crate::messages::{BadPacket, FromClient, FromServer, MAX_PACKET_BYTES, read, write};
 use crate::server::{input_of, nobody};
 use crate::{LONGEST_GUESS, ticks_in};
@@ -192,13 +192,7 @@ impl<'a, G: Game> Client<'a, G> {
 
     /// What to send to the server now: once after each tick.
     pub fn packet(&self) -> Vec<u8> {
-        let mut holds: Vec<(u16, Held)> = Vec::new();
-        for held in self.guesses.iter().filter_map(|tick| tick.get(self.player)?.as_ref()) {
-            match holds.last_mut() {
-                Some((count, last)) if last == held => *count = count.saturating_add(1),
-                _ => holds.push((1, held.clone())),
-            }
-        }
+        let holds = runs(self.guesses.iter().filter_map(|tick| tick.get(self.player)?.as_ref()));
         let mut message = FromClient { heard: self.heard(), first: self.sure_ticks, holds };
         loop {
             let packet = write(&message);

@@ -65,7 +65,7 @@ pub(crate) fn serve<G: Game>(game: &G, options: &ServeOptions) -> Result<Envelop
         while let Some(event) = door.news() {
             match event {
                 Event::Came(visitor) => host.came(visitor, now),
-                Event::Went(visitor) => host.went(visitor),
+                Event::Went(visitor) => host.went(visitor, now),
                 // Who sends what is not of this game only wastes their own time.
                 Event::Said(visitor, packet) => {
                     let _ignored = host.receive(visitor, &packet, now).ok();
