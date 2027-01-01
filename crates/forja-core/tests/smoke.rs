@@ -60,7 +60,7 @@ fn rooms(door: Option<&str>) -> Scene {
 
 fn play(scene: &Scene, seconds: u64, rule: Rule, check: impl Fn(&World<()>)) {
     let game = OneRule(rule);
-    let log = InputLog { format: 1, ticks: seconds * SECOND, spans: Vec::new() };
+    let log = InputLog { format: 1, ticks: seconds * SECOND, players: None, spans: Vec::new() };
     let mut replay = Replay::new(&game, scene, &log);
     replay.run_until(log.ticks);
     check(replay.world());
@@ -202,7 +202,7 @@ fn smoke_is_the_same_in_every_play_and_is_part_of_the_hash() {
         }
     };
     let scene = rooms(None);
-    let log = InputLog { format: 1, ticks: 2 * SECOND, spans: Vec::new() };
+    let log = InputLog { format: 1, ticks: 2 * SECOND, players: None, spans: Vec::new() };
     assert_eq!(first_divergence(&OneRule(shoots), &scene, &log).unwrap(), None);
     let hash = |rule| {
         let found = std::cell::Cell::new(0);

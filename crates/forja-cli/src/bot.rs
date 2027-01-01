@@ -5,7 +5,6 @@
 //! fast the computer or the bot are.
 
 mod heard;
-mod recorder;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,13 +20,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::envelope::Envelope;
-use crate::files::{check_output_path, write_png, write_text};
+use crate::files::{check_output_path, write_png};
 use crate::levels::LevelFiles;
+use crate::recorder::Recorder;
 use crate::report::{
     describe, describe_menu, frame_of, render_failure, status_name, unwritable_state, with_warnings,
 };
 use heard::Heard;
-use recorder::Recorder;
 
 const MAX_LINE_BYTES: u64 = 1 << 20;
 /// Longest step that the bot may ask for, in seconds.
@@ -212,11 +211,10 @@ impl<G: Game> Table<'_, G> {
         let mut events = Vec::new();
         while self.ticks < due {
             self.ticks = self.ticks.saturating_add(1);
-            let tick = self.simulation.world().ticks_played();
             let goes_on = self.simulation.step(&input);
             let world = self.simulation.world();
             if goes_on {
-                self.recorder.note(tick, &frame);
+                self.recorder.note(&frame);
                 events.extend(world.new_events().map(|event| {
                     json!({"event": event.kind, "entity": event.entity, "at": event.position})
                 }));
@@ -282,20 +280,7 @@ impl<G: Game> Table<'_, G> {
         let mut data = describe(world, status, &forces, &loops, &[])?;
         let mut warnings = self.warnings;
         if let Some(path) = &self.options.save_inputs {
-            let log = self.recorder.finish(world.ticks_played());
-            let mistakes = log.validate(&controls_of::<G>());
-            // A log that no command would read is no use to anybody.
-            match mistakes.first().or(self.levels.check_work(&log).as_ref()) {
-                Some(found) => {
-                    warnings.push(format!("what the bot did was not saved: {}", found.message));
-                }
-                None => {
-                    write_text(path, &json!(log).to_string())?;
-                    if let Value::Object(fields) = &mut data {
-                        fields.insert("inputs".to_string(), json!(path.display().to_string()));
-                    }
-                }
-            }
+            warnings.extend(self.recorder.save::<G>(path, self.levels, &mut data)?);
         }
         let summary =
             format!("{} after {} ticks with the bot", status_name(status), world.ticks_played());
