@@ -17,6 +17,7 @@
 
 mod client;
 mod clock;
+mod copy;
 mod easing;
 mod greeting;
 mod guest;

@@ -34,6 +34,8 @@ pub(crate) struct FromServer {
     /// How long before it was needed a tick of this client arrived, in microseconds; negative when
     /// it was late.
     pub(crate) arrival: Option<(u64, i64)>,
+    /// After how many ticks, of those told, everybody [renews](forja_core::Simulation::renewed) the game.
+    pub(crate) renewed: Vec<u64>,
     /// The fingerprint of the game after so many ticks.
     pub(crate) check: Option<(u64, u64)>,
 }
@@ -45,7 +47,14 @@ impl FromServer {
         mut before: &'a Tick,
         ticks: impl Iterator<Item = &'a Tick>,
     ) -> Self {
-        let mut told = Self { first, count: 0, changes: Vec::new(), arrival: None, check: None };
+        let mut told = Self {
+            first,
+            count: 0,
+            changes: Vec::new(),
+            arrival: None,
+            renewed: Vec::new(),
+            check: None,
+        };
         for tick in ticks.take(usize::from(u16::MAX)) {
             for ((held, was), player) in tick.iter().zip(before).zip(0..=u8::MAX) {
                 if held != was {

@@ -13,6 +13,7 @@
 | Nobody is taken to a server that is not the expected one | `a_door_that_is_not_the_expected_one_is_not_trusted` |
 | A full server takes nobody else until somebody leaves, and may put somebody out | `a_full_door_takes_nobody_until_somebody_leaves` |
 | Who plays knows at once that the server closed | `who_is_inside_knows_at_once_that_the_door_closed` |
+| Who comes late, or was away for long, enters the game as it is, and everybody goes on in the same one to the last bit | `who_comes_late_or_was_away_for_long_enters_the_game_as_it_is`, `who_comes_when_the_game_has_begun_plays_it_as_it_is`, `a_copy_arrives_whole_however_many_parts_are_lost` |
 | A game begins when all are in, and everybody knows how it ended, also when packets are lost | `the_game_begins_when_all_are_in_and_everybody_knows_how_it_ended` |
 | Who loses the connection gets their place back, and nobody else does | `who_loses_the_connection_gets_the_same_place_back_and_nobody_else_does` |
 | Who cannot play is told why: another engine, another game, no place or too late | `who_cannot_play_is_told_why`, `who_says_nothing_or_nonsense_is_not_let_in` |

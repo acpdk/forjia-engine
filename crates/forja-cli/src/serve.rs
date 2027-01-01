@@ -90,7 +90,7 @@ pub(crate) fn serve<G: Game>(game: &G, options: &ServeOptions) -> Result<Envelop
         }
         if is_time {
             sent_at = now;
-            host.packets().into_iter().for_each(|(to, packet)| door.send(to, &packet));
+            host.packets(now).into_iter().for_each(|(to, packet)| door.send(to, &packet));
         }
         if host.is_over() {
             let ended_at = *ended_at.get_or_insert(now);

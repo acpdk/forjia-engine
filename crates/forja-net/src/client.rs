@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
 
 use forja_core::{Game, HashError, Levels, Simulation, World, controls_of};
@@ -32,6 +32,8 @@ pub struct Client<'a, G: Game> {
     unplayed: usize,
     /// What everybody did in the last tick that the server said.
     last: Tick,
+    /// After how many ticks the game is renewed, of those not played yet.
+    renewed: BTreeSet<u64>,
     clock: Option<Clock>,
     easing: Easing,
     /// The fingerprints of `sure` and of the server at the same tick, when they are known.
@@ -52,17 +54,26 @@ pub struct Settled {
 impl<'a, G: Game> Client<'a, G> {
     /// Starts the game of `player`, who has the same rules and levels as the server.
     pub fn new(game: &'a G, levels: impl Into<Levels<'a>>, player: usize) -> Self {
-        let levels = levels.into();
+        Self::from(Simulation::new(game, levels), (0, nobody::<G>()), player)
+    }
+
+    /// Goes on from `sure`, the game after `sure_ticks` ticks, in whose last one everybody did `last`.
+    pub(crate) fn from(
+        sure: Simulation<'a, G>,
+        (sure_ticks, last): (u64, Tick),
+        player: usize,
+    ) -> Self {
         Self {
             player,
             controls: controls_of::<G>(),
-            sure: Simulation::new(game, levels),
-            sure_ticks: 0,
-            seen: Simulation::new(game, levels),
+            seen: sure.fork(),
+            sure,
+            sure_ticks,
             guesses: VecDeque::new(),
-            told: VecDeque::new(),
+            told: [last.clone()].into(),
             unplayed: 0,
-            last: nobody::<G>(),
+            last,
+            renewed: BTreeSet::new(),
             clock: None,
             easing: Easing::default(),
             own_check: None,
@@ -139,6 +150,7 @@ impl<'a, G: Game> Client<'a, G> {
             self.told.push_back(tick);
             self.unplayed = self.unplayed.saturating_add(1);
         }
+        self.renewed.extend(told.renewed.iter().filter(|tick| **tick > self.sure_ticks));
         let kept = ticks_in(KEPT, G::TICKS_PER_SECOND) as usize;
         let old = self.told.len().saturating_sub(self.unplayed.max(kept));
         self.told.drain(..old);
@@ -225,6 +237,14 @@ impl<'a, G: Game> Client<'a, G> {
                 settled.own_was_late |= guess.get(self.player) != tick.get(self.player);
             }
             self.last = tick;
+            if self.renewed.remove(&self.sure_ticks) {
+                is_right = false;
+                match self.sure.renewed() {
+                    Ok((sure, _)) => self.sure = sure,
+                    // The server could.
+                    Err(_) => self.differs_since = self.differs_since.or(Some(self.sure_ticks)),
+                }
+            }
             self.compare()?;
         }
         if !is_right {

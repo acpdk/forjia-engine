@@ -104,9 +104,18 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
                 let player = self.player_of(visitor).ok_or(BadPacket)?;
                 self.server.as_mut().ok_or(BadPacket)?.receive(player, &packet, now)
             }
+            FromGuest::Got(got) => {
+                let player = self.player_of(visitor).ok_or(BadPacket)?;
+                self.server.as_mut().ok_or(BadPacket)?.note_got(player, got);
+                Ok(())
+            }
             FromGuest::Hello { format, game, key } => {
                 let answer = match self.place_for(visitor, (format, game, key), now) {
-                    Ok(player) => FromHost::Welcome { player },
+                    Ok(player) => {
+                        let server = self.server.as_ref();
+                        let copies = server.is_some_and(|server| server.copies_for(player.into()));
+                        FromHost::Welcome { player, copies }
+                    }
                     Err(refusal) => FromHost::No(refusal),
                 };
                 // They ask again until they hear it, and one answer for each packet that leaves is enough.
@@ -141,25 +150,15 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
             return number(player);
         }
         let had = |place: &Option<Place<V>>| place.as_ref().is_some_and(|place| place.key == key);
-        let player = match self.places.iter().position(had) {
-            Some(player) => {
-                let is_known = |server: &Server<'_, G>| server.remembers(player);
-                if !self.server.as_ref().is_none_or(is_known) {
-                    return Err(Refusal::TooLate);
-                }
-                player
+        let player = self.places.iter().position(had);
+        let free = || self.places.iter().position(Option::is_none);
+        let player = player.or_else(free).ok_or(Refusal::Full)?;
+        if let Some(server) = self.server.as_mut().filter(|server| !server.remembers(player)) {
+            if self.is_over {
+                return Err(Refusal::TooLate);
             }
-            None => {
-                if self.server.as_ref().is_some_and(|server| !server.remembers_all()) {
-                    return Err(Refusal::TooLate);
-                }
-                let player = self.places.iter().position(Option::is_none).ok_or(Refusal::Full)?;
-                if let Some(server) = &mut self.server {
-                    server.join(player, now);
-                }
-                player
-            }
-        };
+            server.enter(player);
+        }
         if let Some(place) = self.places.get_mut(player) {
             *place = Some(Place { key, visitor: Some(visitor) });
         }
@@ -206,12 +205,24 @@ impl<'a, G: Game, V: Copy + Ord> Host<'a, G, V> {
     }
 
     /// What to send now and to whom: once after each tick, and a few times each second when none is due.
-    pub fn packets(&mut self) -> Vec<(V, Vec<u8>)> {
+    pub fn packets(&mut self, now: Duration) -> Vec<(V, Vec<u8>)> {
         let mut packets: Vec<_> =
             self.answers.drain(..).map(|(to, answer)| (to, write(&answer))).collect();
         let Some(server) = &mut self.server else { return packets };
         for (player, place) in self.places.iter().enumerate() {
             let Some(visitor) = place.as_ref().and_then(|place| place.visitor) else { continue };
+            match server.parts_for(player, now) {
+                Some(Ok(parts)) if !self.is_over => {
+                    let parts = parts.into_iter().map(|part| write(&FromHost::Part(part)));
+                    packets.extend(parts.map(|part| (visitor, part)));
+                    continue;
+                }
+                Some(_) => {
+                    packets.push((visitor, write(&FromHost::No(Refusal::TooLate))));
+                    continue;
+                }
+                None => {}
+            }
             match server.packet_for(player) {
                 Some(packet) => packets.push((visitor, write(&FromHost::Game(packet)))),
                 None => packets.push((visitor, write(&FromHost::No(Refusal::TooLate)))),

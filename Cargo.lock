@@ -687,6 +687,7 @@ version = "0.1.0"
 dependencies = [
  "forja-core",
  "forja-schema",
+ "miniz_oxide 0.9.1",
  "postcard",
  "rand_core",
  "rand_pcg",
