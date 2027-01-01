@@ -14,3 +14,4 @@
 | `check` says where each mistake of a pool or a substance is and how to fix it | `says_where_each_mistake_of_a_pool_or_a_substance_is`, `a_scene_has_a_limit_of_substances` |
 | A pool is drawn only where it has something, behind what is nearer, and the same each time | `a_pool_is_drawn_only_where_it_has_something`, `what_is_nearer_hides_a_pool`, `the_same_pool_gives_the_same_picture_and_its_grains_differ`, `the_longest_pool_fits_in_a_texture` |
 | What is clear shows what is behind it, less the deeper it is, and what gives light is seen in the dark | `what_is_clear_shows_what_is_behind_and_less_the_deeper_it_is`, `what_gives_light_is_seen_in_the_dark` |
+| It goes into what is dug and out of a hole thinner than a tile, and the pieces of the ground that fall float or sink by their density | `water_goes_into_what_is_dug_and_out_of_a_hole_thinner_than_a_tile`, `pieces_of_the_ground_that_fall_float_or_sink_by_their_density` |
