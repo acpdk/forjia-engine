@@ -53,7 +53,8 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: hundreds of players in one server, where each only has what is near.
 - Done: several servers for one world, each with its zone, which hand over who goes from one to another.
 - Done: zones that change with how many players each one has.
-- A server that stops, or comes back, while the others go on.
+- Done: the others go on with all that a server had when it stops.
+- A server that comes back to the game after it stopped.
 
 ## 0.3: an engine of ForjIA
 
