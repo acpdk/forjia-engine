@@ -6,7 +6,6 @@ use forja_schema::{Animation, Paint};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
-use crate::device::Device;
 use crate::flat_shadows::number_of_map;
 use crate::frame::to_bytes;
 use crate::grid::Grid;
@@ -83,7 +82,7 @@ struct Placed<'a> {
 }
 
 impl Sprites {
-    pub(crate) fn new(device: &Device, queue: &wgpu::Queue, views: &Views) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
         let layouts = SheetLayouts::new(device);
         let numbers = wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,

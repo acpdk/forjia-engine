@@ -46,7 +46,7 @@ impl WindowRenderer {
     {
         #[cfg(not(target_arch = "wasm32"))]
         let _turn = crate::turns::Turn::to_open();
-        let instance = crate::instance::open();
+        let instance = wgpu::Instance::default();
         let open_surface = opener(&instance, window);
         let surface = open_surface()?;
         let adapter = Painter::find_adapter(&instance, Some(&surface)).await?;

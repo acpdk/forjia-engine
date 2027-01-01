@@ -48,8 +48,6 @@ mod pace;
 mod page_capture;
 mod play;
 #[cfg(not(target_arch = "wasm32"))]
-mod prepare_light;
-#[cfg(not(target_arch = "wasm32"))]
 mod pretend;
 mod promises;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser chooses its rate"))]

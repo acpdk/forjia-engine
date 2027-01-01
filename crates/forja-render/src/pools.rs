@@ -8,7 +8,6 @@ use half::f16;
 use wgpu::util::DeviceExt;
 
 use crate::Frame;
-use crate::device::Device;
 use crate::frame::{PlacedPool, to_bytes};
 use crate::painter::{DEPTH, LIGHT, begin_again};
 use crate::sprite_sheets::create_layout;
@@ -37,7 +36,7 @@ pub(crate) struct PoolPainter {
 }
 
 impl PoolPainter {
-    pub(crate) fn new(device: &Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
         let numbers = wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
             has_dynamic_offset: false,
@@ -167,7 +166,7 @@ impl PoolPainter {
     /// Draws every pool of `frame`, from far to near, over `light`, behind what is nearer in `depth`.
     pub(crate) fn draw(
         &self,
-        (device, queue): (&Device, &wgpu::Queue),
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
         encoder: &mut wgpu::CommandEncoder,
         (view, matrix, stage): (&wgpu::BindGroup, Mat4, Stage),
         frame: &Frame,
@@ -373,7 +372,7 @@ fn light_inside(pool: &PlacedPool) -> Vec<[f32; 4]> {
 
 /// Four numbers for each cell of a pool, and one more cell on each side.
 fn upload(
-    device: &Device,
+    device: &wgpu::Device,
     queue: &wgpu::Queue,
     pool: &PlacedPool,
     numbers: &[[f32; 4]],

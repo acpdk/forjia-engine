@@ -6,7 +6,6 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::PlacedCloth;
-use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
@@ -72,7 +71,7 @@ impl Cloths {
     /// material of one with its place among those drawn.
     pub(crate) fn prepare<'a>(
         &self,
-        device: &Device,
+        device: &wgpu::Device,
         cloths: &[PlacedCloth],
         past: Option<&Past>,
         carry: impl Fn(&PlacedCloth) -> Mat4,
@@ -145,7 +144,7 @@ impl Cloths {
         }
     }
 
-    fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {
+    fn create_pipelines(&self, device: &wgpu::Device) -> BTreeMap<Stage, LatePipeline> {
         let shader = Stage::compile(
             device,
             "cloths",

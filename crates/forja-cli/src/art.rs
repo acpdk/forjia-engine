@@ -1,9 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
 
-use forja_assets::{Font, Texture, read_file, read_text, volume_of};
-use forja_render::{Art, ImageArt, MaterialArt, PreparedLight, Shapes, SheetArt};
+use forja_assets::{Font, Texture, read_text, volume_of};
+use forja_render::{Art, ImageArt, MaterialArt, Shapes, SheetArt};
 use forja_schema::{Diagnostic, Entity, ImageContent, Projection, Scene, Sheet, limit};
 
 use crate::envelope::Envelope;
@@ -37,7 +36,6 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
     load_lands(folder, scene, &mut models, &mut found);
     let materials = load_materials(folder, scene, bytes, &mut found);
     let fonts = load_fonts(folder, scene, &mut found);
-    let prepared_light = load_light(folder, scene, &mut found);
     limit(&mut found);
     if found.is_empty() {
         Ok(Art {
@@ -67,7 +65,6 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             pixels: scene.pixels.clone(),
             screen: scene.screen.clone(),
             looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
-            prepared_light,
             shapes: Shapes::default(),
         })
     } else {
@@ -193,38 +190,6 @@ fn load_materials(
         materials.insert(name.clone(), art);
     }
     materials
-}
-
-/// Reads the light that `prepare-light` wrote for each look.
-fn load_light(
-    folder: &Path,
-    scene: &Scene,
-    found: &mut Vec<Diagnostic>,
-) -> BTreeMap<String, Arc<PreparedLight>> {
-    let looks = scene.look.iter().map(|it| ("look".to_string(), it));
-    let others = scene.other_looks.iter().enumerate();
-    let looks = looks.chain(others.map(|(index, it)| (format!("other_looks[{index}]"), it)));
-    let mut read = BTreeMap::new();
-    for (at, look) in looks {
-        let Some(file) = look.prepared_light.as_ref().filter(|it| !read.contains_key(*it)) else {
-            continue;
-        };
-        let light = read_file(folder, file).map_err(|error| error.message);
-        let light = light.and_then(|bytes| {
-            PreparedLight::from_bytes(&bytes)
-                .ok_or_else(|| format!("`{file}` is damaged or of another version of the engine"))
-        });
-        match light {
-            Ok(light) => drop(read.insert(file.clone(), Arc::new(light))),
-            Err(message) => found.push(Diagnostic::new(
-                "bad_prepared_light",
-                format!("{at}.prepared_light"),
-                message,
-                "Run `prepare-light` with some plays, which writes it.",
-            )),
-        }
-    }
-    read
 }
 
 /// Reads the fonts, and checks that they have the letters of the texts of the scene.
