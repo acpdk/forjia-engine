@@ -188,9 +188,13 @@ fn change(@builtin(global_invocation_id) id: vec3u) {
         come += mat3x4f(looks * more.r, looks * more.g, looks * more.b);
         lost += mat3x4f(looks * less.r, looks * less.g, looks * less.b);
     }
-    changes[place * 3] = one_way(come[0]) - one_way(lost[0]);
-    changes[place * 3 + 1] = one_way(come[1]) - one_way(lost[1]);
-    changes[place * 3 + 2] = one_way(come[2]) - one_way(lost[2]);
+    // No ray knows the walls. A thing in the sun and a dark place so near have one between them, because what
+    // is beside something bright has as much light as it sends back.
+    let here = max(sums[at].w + sums[at + 1].w + sums[at + 2].w, 0);
+    let part = min(1, here / max(come[0].w + come[1].w + come[2].w, 0.000001));
+    changes[place * 3] = one_way(come[0]) * part - one_way(lost[0]);
+    changes[place * 3 + 1] = one_way(come[1]) * part - one_way(lost[1]);
+    changes[place * 3 + 2] = one_way(come[2]) * part - one_way(lost[2]);
 }
 
 // Light that comes from a narrow way would be less than none on what looks elsewhere.

@@ -252,16 +252,18 @@ fn what_arrives_sends_its_colour_to_what_is_beside_it() {
 }
 
 #[test]
-fn what_arrives_where_the_sun_does_not_sends_nothing_of_it() {
+fn what_arrives_does_not_light_what_the_sun_or_a_wall_keeps_dark() {
     let red = Item { color: [0.9, 0.0, 0.0], ..box_at([0.0, 1.0, 0.0]) };
-    let seen = |sunny: u32| {
+    let seen = |sunny: u32, here: f32| {
         let (mut light, mut frame) = floor(&[red]);
         light.sunny.fill(sunny);
-        // All of it comes from the sun, and nothing of it is on the floor beside the box.
-        light.sources.iter_mut().for_each(|it| it.light.fill([0; 4]));
+        // The sun lights the side of the box that looks at it, and the floor only through the light here.
+        let here = pack_light(&[Vec4::W * here; 3]);
+        light.sources.iter_mut().for_each(|it| it.light.fill(here));
         frame.sun =
             Sun { direction: [1.0, 0.0, 0.0], color: [3.0; 3], ambient: [0.0; 3], ..frame.sun };
         pixel_at(&draw(&renderer(light), &frame), [1.4, 0.0])[0]
     };
-    assert!(seen(1) > seen(0) + 20 && seen(0) < 3, "{} {}", seen(1), seen(0));
+    let [in_sun, in_shade, behind_a_wall] = [seen(1, 0.05), seen(0, 0.05), seen(1, 0.0)];
+    assert!(in_sun > in_shade + 20 && behind_a_wall < 3, "{in_sun} {in_shade} {behind_a_wall}");
 }
