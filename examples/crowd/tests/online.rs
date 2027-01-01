@@ -44,6 +44,12 @@ fn several_servers_share_a_world_and_players_come_through_any() {
     let arguments: Vec<&str> = ["world", "--out", file].into_iter().chain(places).collect();
     let written = answer(start_with(&arguments, &[]).0.stdout.take().unwrap());
     assert_eq!(written["ok"], true, "{written}");
+    #[cfg(unix)]
+    {
+        let permissions = std::fs::metadata(file).unwrap().permissions();
+        let mode = std::os::unix::fs::PermissionsExt::mode(&permissions);
+        assert_eq!(mode & 0o077, 0, "others may read its secrets");
+    }
 
     let serve = |number: &str| {
         let arguments = ["serve", SCENE, "--world", file, "--server", number, "--ticks", "300"];

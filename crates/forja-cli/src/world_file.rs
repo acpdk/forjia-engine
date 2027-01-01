@@ -1,6 +1,6 @@
 //! The file that the servers of one world share.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use clap::Args;
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
-use crate::files::{check_output_path, read_text, write_text};
+use crate::files::{check_output_path, read_text, write_secret};
 use crate::online::no_network;
 
 #[derive(Args)]
@@ -87,24 +87,10 @@ pub(crate) fn world<G: Game>(options: &WorldOptions) -> Result<Envelope, Envelop
         file.identities.push(identity.to_text());
     }
     let text = serde_json::to_string_pretty(&file).unwrap_or_default();
-    // Closed to the others before there is any secret in it.
-    write_text(&options.out, "")?;
-    only_for_its_owner(&options.out);
-    write_text(&options.out, &text)?;
+    write_secret(&options.out, &text)?;
     let data = json!({"path": options.out, "servers": file.servers});
     Ok(Envelope::success(format!("{} servers, for 14 days", file.servers.len()), data)
         .with_next("Start each one with `serve SCENE --world FILE --server N`, from 0 on."))
-}
-
-/// Nobody else in this computer may read the secrets. Where that cannot be said, the file is as any other.
-fn only_for_its_owner(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        drop(std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)));
-    }
-    #[cfg(not(unix))]
-    let _ = path;
 }
 
 /// What the server `own` needs of the file at `path`.
