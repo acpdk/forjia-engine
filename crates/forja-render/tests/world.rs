@@ -162,6 +162,30 @@ fn pictures_one_after_another_have_the_same_light_as_each_alone() {
 }
 
 #[test]
+fn rays_that_nothing_crossed_are_kept_and_the_light_is_the_same() {
+    let mut frame = frame(Vec3::new(0.0, 2.0, 3.0), Vec3::new(-3.0, 1.0, -4.0), house(0.3));
+    frame.sky = Some(EVEN);
+    let item = thing(Vec3::new(3.0, 2.0, 0.0), Vec3::splat(0.1), [1.0; 3]);
+    let lamp = Lamp { color: [2.0; 3], reach: 9.0, ..Lamp::default() };
+    frame.lamps = vec![PlacedLamp { lamp, item }];
+    let renderer = Renderer::new().unwrap();
+    let same = |frame: &Frame, what: &str| {
+        assert!(renderer.render(frame, SIDE, SIDE).unwrap() == draw(frame), "{what}");
+    };
+    same(&frame, "the first one");
+    for step in 0..4_u8 {
+        let place = Vec3::new(f32::from(step) * 1.3 - 3.0, 1.0, -2.0);
+        frame.items.truncate(5);
+        frame.items.push(thing(place, Vec3::new(0.6, 1.8, 0.6), [0.9, 0.1, 0.1]));
+        same(&frame, "something goes through the room");
+    }
+    frame.lamps[0].lamp.color = [0.5, 1.0, 2.0];
+    same(&frame, "only the lamp changes");
+    frame.items.truncate(5);
+    same(&frame, "it leaves");
+}
+
+#[test]
 fn the_light_goes_little_by_little_to_the_one_of_a_picture_alone() {
     let mut start = frame(Vec3::new(0.0, 2.0, 3.0), Vec3::new(-3.0, 1.0, -4.0), house(0.3));
     start.sky = Some(EVEN);
