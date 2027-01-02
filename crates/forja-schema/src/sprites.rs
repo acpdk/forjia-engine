@@ -356,18 +356,9 @@ impl TileMap {
     }
 
     fn validate(&self, path: &str, sheets: &BTreeMap<String, Sheet>, found: &mut Vec<Diagnostic>) {
-        for (character, animation) in &self.legend {
-            let at = format!("{path}.legend");
-            let mut characters = character.chars();
-            let only = characters.next().filter(|_| characters.next().is_none());
-            if only.is_none_or(|it| EMPTY.contains(&it) || it.is_control()) {
-                found.push(Diagnostic::new(
-                    "bad_legend",
-                    &at,
-                    format!("`{character}` is not one character, or is always empty"),
-                    "Use one character that is not a space or `.`, such as `#`.",
-                ));
-            }
+        let at = format!("{path}.legend");
+        check_legend(&at, self.legend.keys(), found);
+        for animation in self.legend.values() {
             check_animation(&at, sheets, &self.sheet, animation, found);
         }
         if let Some(unknown) = self.platforms.chars().find(|it| self.animation(*it).is_none()) {
@@ -393,41 +384,71 @@ impl TileMap {
             check("width", rim.width, 0.25);
         }
         check_sheet(path, sheets, &self.sheet, found);
-        self.check_rows(path, found);
+        check_rows(&format!("{path}.rows"), &self.rows, &self.legend, found);
     }
+}
 
-    fn check_rows(&self, path: &str, found: &mut Vec<Diagnostic>) {
-        let (columns, rows) = self.size();
-        if !(1..=MAX_MAP_SIDE).contains(&columns) || !(1..=MAX_MAP_SIDE).contains(&rows) {
+/// Checks the characters that a grid of text gives a meaning.
+pub(crate) fn check_legend<'a>(
+    at: &str,
+    characters: impl Iterator<Item = &'a String>,
+    found: &mut Vec<Diagnostic>,
+) {
+    for character in characters {
+        let mut characters = character.chars();
+        let only = characters.next().filter(|_| characters.next().is_none());
+        if only.is_none_or(|it| EMPTY.contains(&it) || it.is_control()) {
             found.push(Diagnostic::new(
-                "bad_map_size",
-                format!("{path}.rows"),
-                format!(
-                    "{columns} x {rows} tiles, outside 1 x 1 to {MAX_MAP_SIDE} x {MAX_MAP_SIDE}"
-                ),
-                "Split the map in several.",
+                "bad_legend",
+                at,
+                format!("`{character}` is not one character, or is always empty"),
+                "Use one character that is not a space or `.`, such as `#`.",
             ));
-            return;
         }
-        for (index, row) in self.rows.iter().enumerate() {
-            let at = format!("{path}.rows[{index}]");
-            let length = row.chars().count();
-            if length != columns {
-                found.push(Diagnostic::new(
-                    "uneven_rows",
-                    &at,
-                    format!("{length} tiles, but the first row has {columns}"),
-                    "Give every row the same length; `.` is an empty tile.",
-                ));
-            }
-            if let Some(unknown) = row.chars().find(|it| !self.knows(*it)) {
-                found.push(Diagnostic::new(
-                    "unknown_tile",
-                    at,
-                    format!("`legend` has no `{unknown}`"),
-                    "Add it to `legend` with its animation, or use `.` for an empty tile.",
-                ));
-            }
+    }
+}
+
+/// Checks a grid of text: its size, and that `legend` has all its characters.
+pub(crate) fn check_rows(
+    path: &str,
+    rows: &[String],
+    legend: &BTreeMap<String, String>,
+    found: &mut Vec<Diagnostic>,
+) {
+    let columns = rows.first().map_or(0, |row| row.chars().count());
+    let sides = [columns, rows.len()];
+    if !sides.iter().all(|side| (1..=MAX_MAP_SIDE).contains(side)) {
+        found.push(Diagnostic::new(
+            "bad_map_size",
+            path,
+            format!(
+                "{columns} x {} characters, outside 1 x 1 to {MAX_MAP_SIDE} x {MAX_MAP_SIDE}",
+                rows.len()
+            ),
+            "Split the map in several.",
+        ));
+        return;
+    }
+    for (index, row) in rows.iter().enumerate() {
+        let at = format!("{path}[{index}]");
+        let length = row.chars().count();
+        if length != columns {
+            found.push(Diagnostic::new(
+                "uneven_rows",
+                &at,
+                format!("{length} characters, but the first row has {columns}"),
+                "Give every row the same length; `.` is an empty place.",
+            ));
+        }
+        let is_known =
+            |it: &char| EMPTY.contains(it) || legend.contains_key(&*it.encode_utf8(&mut [0; 4]));
+        if let Some(unknown) = row.chars().find(|it| !is_known(it)) {
+            found.push(Diagnostic::new(
+                "unknown_tile",
+                at,
+                format!("`legend` has no `{unknown}`"),
+                "Add it to `legend`, or use `.` for an empty place.",
+            ));
         }
     }
 }
@@ -459,6 +480,9 @@ impl Scene {
             check_name("maps", name, found);
             map.validate(&format!("maps.{name}"), &self.sheets, found);
         }
+    }
+
+    pub(crate) fn check_sprites_of_entities(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().enumerate() {
             let path = format!("entities[{index}]");
             let looks = [

@@ -46,7 +46,7 @@ fn half() -> f32 {
 }
 
 impl Wind {
-    fn validate(&self, found: &mut Vec<Diagnostic>) {
+    pub(crate) fn validate(&self, found: &mut Vec<Diagnostic>) {
         let length: f64 = self.direction.iter().map(|it| f64::from(*it) * f64::from(*it)).sum();
         for (field, is_right, problem) in [
             ("direction", length > 0.0 && length.is_finite(), "it has no length"),
@@ -66,17 +66,14 @@ impl Wind {
 }
 
 impl Scene {
-    /// Checks the cloth and hair of the entities, who wears them, and the wind.
+    /// Checks the cloth and hair of the entities and who wears them.
     pub(crate) fn check_soft(&self, found: &mut Vec<Diagnostic>) {
-        if let Some(wind) = &self.wind {
-            wind.validate(found);
-        }
         let entities = || self.entities.iter().take(MAX_ENTITIES);
         let by_id: BTreeMap<&str, &Entity> = entities().map(|it| (it.id.as_str(), it)).collect();
         let mut count = 0_usize;
         for (index, entity) in entities().enumerate() {
             let path = format!("entities[{index}]");
-            let is_soft = entity.cloth.is_some() || entity.hair.is_some();
+            let is_soft = entity.is_soft();
             count = count.saturating_add(usize::from(is_soft));
             if let Some(cloth) = &entity.cloth {
                 cloth.validate(&path, entity.size, found);
@@ -122,6 +119,12 @@ impl Scene {
                 "Keep those that the player sees from near.",
             ));
         }
+    }
+}
+
+impl Entity {
+    pub(crate) fn is_soft(&self) -> bool {
+        self.cloth.is_some() || self.hair.is_some()
     }
 }
 
