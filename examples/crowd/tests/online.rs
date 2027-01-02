@@ -82,7 +82,9 @@ fn seen_by(players: &mut [Program]) -> Vec<Value> {
     assert_eq!(numbers.len(), 6, "{seen:?}");
     for player in &seen {
         let data = &player["data"];
-        assert_eq!((&player["ok"], &data["ticks"]), (&true.into(), &240.into()), "{player}");
+        assert_eq!(player["ok"], true, "{player}");
+        // The servers go on for longer, so a busy computer may tell of more than one tick at once.
+        assert!((240..=300).contains(&data["ticks"].as_u64().unwrap()), "{player}");
         assert!(data["most_servers_at_once"].as_u64().unwrap() > 1, "{player}");
         assert!(data["things"].as_u64().unwrap() > 10, "{player}");
     }

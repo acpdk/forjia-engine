@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|work|wheel|native|cross|android|ios|web|crates
 # `native`, `android` and `web` leave the scenes that `check_pictures.py` compares in `target/pictures/`.
 set -eu
 cd "$(dirname "$0")/.."
@@ -31,6 +31,10 @@ final)
     # every night.
     cargo test --workspace --release --locked
     python3 scripts/check_published.py
+    ;;
+work)
+    # Whether pictures are more work than in `main`. In a pull request on GitHub, HEAD is its merge with `main`.
+    python3 scripts/compare_work.py
     ;;
 wheel)
     # Needs Linux with the uinput module, and sudo.
@@ -107,7 +111,7 @@ crates)
     cargo machete
     ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates" >&2
+    echo "usage: sh scripts/ci.sh fast|full|final|work|wheel|native|cross|android|ios|web|crates" >&2
     exit 2
     ;;
 esac
