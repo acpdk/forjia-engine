@@ -62,7 +62,7 @@ fn roughness_of(surface: Surface) -> f32 {
 
 // How much of what a surface reflects is added later, by `mirrors.wgsl`.
 fn found_later(roughness: f32) -> f32 {
-    if !IS_WAITING || view.mirrors.x == 0 { return 0.0; }
+    if !HAS_MIRRORS || !IS_WAITING || view.mirrors.x == 0 { return 0.0; }
     return mirrored_part(roughness);
 }
 

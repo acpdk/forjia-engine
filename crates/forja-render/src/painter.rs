@@ -61,6 +61,7 @@ use crate::still::{self, StillMaps, StillThings, Way};
 use crate::summed::{Adder, Summed};
 use crate::texts::Texts;
 use crate::touched::Movers;
+use crate::uses::Uses;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
@@ -81,6 +82,11 @@ pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Where each pixel of what moved was in the last picture.
 pub(crate) const MOVES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// Pictures before the pipelines for what the level did not say that it may show are made, because the first
+/// ones have enough work.
+#[cfg(not(target_arch = "wasm32"))]
+const BEFORE_THE_REST: u32 = 30;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
@@ -156,6 +162,9 @@ pub(crate) struct Painter {
     pub(crate) wanted_light: RefCell<Option<Option<wgpu::Texture>>>,
     /// Whether the last picture had work that `Quality::spread` shares out.
     pub(crate) has_shared: Cell<bool>,
+    /// How many it has drawn of the level.
+    #[cfg(not(target_arch = "wasm32"))]
+    pictures: Cell<u32>,
     /// Only while a picture is measured.
     pub(crate) stages: RefCell<Option<Stages>>,
 }
@@ -365,6 +374,8 @@ impl Painter {
             palette: None,
             wanted_light: RefCell::default(),
             has_shared: Cell::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            pictures: Cell::default(),
             stages: RefCell::default(),
         })
     }
@@ -378,8 +389,12 @@ impl Painter {
             let new = Self::with(device, self.queue.clone())?;
             *self = Self { most_resolution: self.most_resolution, ..new };
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pictures.set(0);
         let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
+        self.device.play(Uses::of_game(art));
+        self.items.get_ready(&self.device);
         self.forget_all();
         self.forget_last();
         let images = self.models.load_coat_images(&self.device, &self.queue, art);
@@ -502,6 +517,10 @@ impl Painter {
         picture: &wgpu::Texture,
         is_alone: bool,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.pictures.replace(self.pictures.get().saturating_add(1)) == BEFORE_THE_REST {
+            self.device.used.complete();
+        }
         self.letters.prepare(&self.device, &self.queue, frame);
         self.end_stage(encoder, "start");
         self.prepare_looks(encoder, frame);
@@ -541,6 +560,7 @@ impl Painter {
         picture: &wgpu::Texture,
         is_alone: bool,
     ) {
+        self.device.need(Uses::of(frame));
         self.has_shared.set(false);
         let frame = &*self.coats.apart(frame);
         let resolution = self.resolution(frame).map_or(1.0, |it| it.min(self.most_resolution));

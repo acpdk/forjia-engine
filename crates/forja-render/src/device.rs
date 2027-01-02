@@ -1,14 +1,25 @@
 use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use forja_schema::Look;
 
 use crate::Art;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::late::Used;
+use crate::uses::Uses;
 
 /// The graphics device, with what the shaders that it compiles know.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Device {
     device: wgpu::Device,
     pub(crate) known: Known,
+    /// What the shaders of the first level that was loaded have. Until there is one they have everything.
+    uses: Arc<OnceLock<Uses>>,
+    /// Whether something needed more than `uses`.
+    knows_all: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) used: Used,
 }
 
 /// What the shaders of a game have that not every game needs. Each one makes them longer, even if no picture
@@ -26,7 +37,42 @@ pub(crate) struct Known {
 
 impl Device {
     pub(crate) fn new(device: wgpu::Device, known: Known) -> Self {
-        Self { device, known }
+        Self {
+            device,
+            known,
+            uses: Arc::default(),
+            knows_all: Arc::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            used: Used::default(),
+        }
+    }
+
+    /// Gets ready for a level that needs `uses`. Only the first one chooses what the shaders have, so that
+    /// the next ones find them made.
+    pub(crate) fn play(&self, uses: Uses) {
+        self.uses.get_or_init(|| uses);
+        self.need(uses);
+    }
+
+    pub(crate) fn knows_all(&self) -> bool {
+        self.uses() == Uses::ALL || self.knows_all.load(Ordering::Relaxed)
+    }
+
+    /// From now on everything is drawn with shaders that have all, if those of the game do not have what
+    /// `uses` says.
+    pub(crate) fn need(&self, uses: Uses) {
+        if !self.uses().has(uses) {
+            self.knows_all.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn uses(&self) -> Uses {
+        self.uses.get().copied().unwrap_or(Uses::ALL)
+    }
+
+    /// Goes at the end of every shader, with everything or only with what the game needs.
+    pub(crate) fn source(&self, knows_all: bool) -> String {
+        self.known.source(if knows_all { Uses::ALL } else { self.uses() })
     }
 }
 
@@ -58,12 +104,12 @@ impl Known {
         Self { boxes, prepared, rain }
     }
 
-    /// Goes at the end of every shader.
-    pub(crate) fn source(self) -> String {
+    pub(crate) fn source(self, uses: Uses) -> String {
         let Self { boxes, prepared, rain } = self;
-        format!(
+        let source = format!(
             "\nconst HAS_BOXES = {boxes};\nconst HAS_PREPARED = {prepared};\nconst HAS_RAIN = {rain};\n"
-        )
+        );
+        source + &uses.source()
     }
 }
 
