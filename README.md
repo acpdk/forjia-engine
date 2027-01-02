@@ -1519,6 +1519,7 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   says the rest.
 - `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
   sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
+  On Android it prepares 20 ms, because shorter buffers were heard broken on a real phone.
   In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
   Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
   takes to be heard, and `late_mixes` is `null` in those that do not count cuts.

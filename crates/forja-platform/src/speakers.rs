@@ -23,9 +23,11 @@ pub struct Playback {
 
 impl Speakers {
     /// Starts the sound system. `buffer_frames` is how much sound is prepared each time: less is
-    /// heard sooner and leaves less time to mix it.
-    pub(crate) fn find(sdl: &sdl3::Sdl, buffer_frames: u32) -> Result<Self, PlatformError> {
-        sdl3::hint::set("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", &buffer_frames.to_string());
+    /// heard sooner and leaves less time to mix it. Without it SDL chooses.
+    pub(crate) fn find(sdl: &sdl3::Sdl, buffer_frames: Option<u32>) -> Result<Self, PlatformError> {
+        if let Some(frames) = buffer_frames {
+            sdl3::hint::set("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", &frames.to_string());
+        }
         sdl.audio().map(Self).map_err(failure)
     }
 

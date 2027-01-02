@@ -111,7 +111,7 @@ pub(crate) struct PlayOptions {
     #[arg(long)]
     sounds: Option<String>,
     /// Sound prepared at a time, in frames: less is heard sooner, more avoids cuts on a slow
-    /// computer. 128, or 2.7 ms at 48 kHz, unless said otherwise; a browser chooses its own
+    /// computer. 128, or 2.7 ms at 48 kHz, unless said otherwise; 20 ms on Android, and a browser chooses its own
     #[arg(long, value_parser = clap::value_parser!(u32).range(16..=8192))]
     sound_buffer: Option<u32>,
     /// Volume of the music in percent; 50 sounds about half as loud
