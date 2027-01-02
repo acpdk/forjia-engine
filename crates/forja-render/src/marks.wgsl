@@ -28,8 +28,8 @@ const THINNEST = 2.0;
 // The dark line around the light one, in widths of it, so that one of them shows on any picture.
 const EDGE = 0.6;
 const LINE_ALPHA = 0.6;
-// How much more visible the inside of a knob is than that of its stick.
-const KNOB = 0.15;
+// How many times as visible as the inside of its stick that of a knob is.
+const KNOB = 2.0;
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32, mark: Mark) -> Pixel {
@@ -57,7 +57,7 @@ fn disc(under: vec4f, distance: f32, size: f32, inside: f32, pixel: Pixel) -> ve
 fn fragment(pixel: Pixel) -> @location(0) vec4f {
     let color = disc(vec4f(0), length(pixel.at), 1, pixel.inside, pixel);
     if pixel.knob.z > 0 {
-        return disc(color, length(pixel.at - pixel.knob.xy), pixel.knob.z, pixel.inside + KNOB, pixel);
+        return disc(color, length(pixel.at - pixel.knob.xy), pixel.knob.z, pixel.inside * KNOB, pixel);
     }
     return color;
 }

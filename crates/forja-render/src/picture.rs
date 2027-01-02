@@ -461,9 +461,12 @@ mod tests {
             let edge = [237, 238, 239].map(|x| at(&shown, x, 100).abs_diff(plain));
             assert!(line.into_iter().chain(edge).any(|it| it > 80), "{line:?} {edge:?}");
         }
+        let pushed = TouchMark { is_held: true, ..stick.clone() };
+        // `scripts/play_android.py` looks for a knob at least this light under its finger.
+        assert!(at(&show(0.0, &[pushed]), 100, 170) > 150, "a held knob is light");
         let shown = show(0.0, &[stick, button]);
         let knob = at(&shown, 100, 170);
-        assert!(knob > at(&shown, 100, 80) + 30, "the knob is at the lower end");
+        assert!(knob > at(&shown, 100, 80) + 20, "the knob is at the lower end");
         // The knob ends 24 pixels from its middle, and the button 60 from its own.
         let knob_line = at(&shown, 100, 183);
         assert!(knob_line.abs_diff(at(&shown, 300, 159)) < 10, "a knob has the line of a button");
