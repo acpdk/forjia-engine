@@ -102,13 +102,21 @@ struct Textures {
     /// the lamps, how much of the rest it sends back, and how far it is.
     sides: wgpu::Texture,
     shares: wgpu::Texture,
-    depths: wgpu::Texture,
-    /// `sides` with all the light.
-    relit: wgpu::Texture,
+    /// What stays of each room, made when it is first drawn, by its place in `kept`.
+    rooms: [OnceCell<Seen>; MAX_ROOMS],
+    /// The sides of a room with the flames in it. Made when some are first seen.
+    with_flames: OnceCell<wgpu::Texture>,
     /// Light that arrives at each place of each room from its six sides.
     bounces: wgpu::Texture,
     /// Light, place and slope of each patch of what a room sees.
     patches: [wgpu::TextureView; 3],
+}
+
+/// What the middle of a room sees to each side, without the flames, which change in every picture.
+struct Seen {
+    /// With all the light.
+    relit: wgpu::Texture,
+    depths: wgpu::Texture,
 }
 
 impl Relight {
@@ -218,8 +226,8 @@ impl Reflections {
                 kept: create_layers(device, LIGHT, (SIDE, layers, LEVELS)),
                 sides: create_layers(device, LIGHT, (SIDE, FACES, 1)),
                 shares: create_layers(device, SHARE, (SIDE, FACES, 1)),
-                relit: create_layers(device, LIGHT, (SIDE, FACES, 1)),
-                depths: create_layers(device, DEPTH, (SIDE, FACES, 1)),
+                rooms: Default::default(),
+                with_flames: OnceCell::new(),
                 bounces: create_texture(
                     device,
                     LIGHT,
@@ -230,6 +238,15 @@ impl Reflections {
                         .create_view(&Default::default())
                 }),
             }
+        })
+    }
+
+    fn seen(&self, device: &wgpu::Device, room: u32) -> &Seen {
+        let Textures { rooms, .. } = self.textures(device);
+        let [first, ..] = rooms;
+        rooms.get(room as usize).unwrap_or(first).get_or_init(|| Seen {
+            relit: create_layers(device, LIGHT, (SIDE, FACES, 1)),
+            depths: create_layers(device, DEPTH, (SIDE, FACES, 1)),
         })
     }
 
@@ -261,7 +278,8 @@ impl Reflections {
         encoder: &mut wgpu::CommandEncoder,
         (index, room, is_relit): (u32, &Item, bool),
     ) {
-        let Textures { sides, relit, depths, bounces, patches, .. } = self.textures(device);
+        let Textures { sides, bounces, patches, .. } = self.textures(device);
+        let Seen { relit, depths } = self.seen(device, index);
         // Nobody sees the light that bounced only once.
         let (sides, layer) = if is_relit { (relit, index) } else { (sides, ROOMS) };
         let turn = Mat3::from_quat(Quat::from_array(room.rotation));
@@ -334,10 +352,11 @@ impl Reflections {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::BindGroup,
+        (room, view): (u32, &wgpu::BindGroup),
     ) {
-        let textures = self.textures(device);
-        let sources = [&textures.sides, &textures.shares, &textures.depths].map(view_of_all);
+        let Textures { sides, shares, .. } = self.textures(device);
+        let Seen { relit, depths } = self.seen(device, room);
+        let sources = [sides, shares, depths].map(view_of_all);
         let resources = sources.each_ref().map(wgpu::BindingResource::TextureView);
         let entries: Vec<_> = (0..)
             .zip(resources)
@@ -352,7 +371,7 @@ impl Reflections {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("relight"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view_of_one(&textures.relit, face, 0),
+                    view: &view_of_one(relit, face, 0),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -370,26 +389,57 @@ impl Reflections {
     }
 
     /// Where to draw what a room sees to a side: its light, its share and its depth.
-    pub(crate) fn side(&self, device: &wgpu::Device, face: u32) -> [wgpu::TextureView; 3] {
-        let textures = self.textures(device);
-        [&textures.sides, &textures.shares, &textures.depths].map(|it| view_of_one(it, face, 0))
+    pub(crate) fn side(
+        &self,
+        device: &wgpu::Device,
+        (room, face): (u32, u32),
+    ) -> [wgpu::TextureView; 3] {
+        let Textures { sides, shares, .. } = self.textures(device);
+        [sides, shares, &self.seen(device, room).depths].map(|it| view_of_one(it, face, 0))
     }
 
-    /// Where to add to what a room sees to a side, with all its light: it and its depth.
-    pub(crate) fn relit_side(&self, device: &wgpu::Device, face: u32) -> [wgpu::TextureView; 2] {
-        let textures = self.textures(device);
-        [&textures.relit, &textures.depths].map(|it| view_of_one(it, face, 0))
-    }
-
-    /// Joins the six sides in the texture of the room, for every roughness.
-    pub(crate) fn join(
+    /// Copies what a room sees to all sides, to draw flames over it.
+    pub(crate) fn begin_flames(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         room: u32,
     ) {
-        let Textures { kept, relit, .. } = self.textures(device);
-        let sides = relit.create_view(&wgpu::TextureViewDescriptor {
+        let relit = &self.seen(device, room).relit;
+        encoder.copy_texture_to_texture(
+            relit.as_image_copy(),
+            self.with_flames(device).as_image_copy(),
+            relit.size(),
+        );
+    }
+
+    /// Where to draw the flames that a room sees to a side, after [`Self::begin_flames`]: its light and its
+    /// depth.
+    pub(crate) fn side_with_flames(
+        &self,
+        device: &wgpu::Device,
+        (room, face): (u32, u32),
+    ) -> [wgpu::TextureView; 2] {
+        [self.with_flames(device), &self.seen(device, room).depths]
+            .map(|it| view_of_one(it, face, 0))
+    }
+
+    fn with_flames(&self, device: &wgpu::Device) -> &wgpu::Texture {
+        let new = || create_layers(device, LIGHT, (SIDE, FACES, 1));
+        self.textures(device).with_flames.get_or_init(new)
+    }
+
+    /// Joins the six sides in the texture of the room, for every roughness, with the flames over them or not.
+    pub(crate) fn join(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        (room, has_flames): (u32, bool),
+    ) {
+        let Textures { kept, .. } = self.textures(device);
+        let sides =
+            if has_flames { self.with_flames(device) } else { &self.seen(device, room).relit };
+        let sides = sides.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::Cube),
             ..Default::default()
         });
@@ -466,7 +516,10 @@ fn create_texture(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
     })
