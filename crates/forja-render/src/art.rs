@@ -3,11 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
+use forja_assets::{Font, Model, Texture, in_parallel};
 use forja_schema::{
     Blend, Effect, Look, Matter, Pixels, Puppet, Screen, Sheet, SlowThing, TileMap,
 };
 
+use crate::ready::ReadyModel;
 use crate::{MaterialArt, PreparedLight, flames};
 
 /// Everything a level needs to be drawn, by the names that its frames use.
@@ -64,8 +65,9 @@ pub struct Art {
 /// What the processor finds out of the models before the graphics card has them.
 #[derive(Clone, Debug, Default)]
 pub struct Shapes {
-    of_models: BTreeMap<String, (Vec<Patches>, Option<Field>)>,
+    of_models: BTreeMap<String, Arc<ReadyModel>>,
     bounce: bool,
+    mirrors: bool,
     /// The pictures of flames, if something shows them.
     pub(crate) flames: Option<Arc<[Vec<u8>]>>,
 }
@@ -85,7 +87,9 @@ impl Art {
     pub(crate) fn shapes(&self) -> Shapes {
         let bounce = self.looks.iter().any(|look| look.bounced_light);
         let are_ready = self.models.keys().all(|name| self.shapes.of_models.contains_key(name));
-        if are_ready && (self.shapes.bounce || !bounce) {
+        let mirrors = self.looks.iter().any(|look| look.mirrors);
+        let has_all = (self.shapes.bounce || !bounce) && (self.shapes.mirrors || !mirrors);
+        if are_ready && has_all {
             return self.shapes.clone();
         }
         // The largest first, so that no core is left alone with it at the end.
@@ -99,12 +103,13 @@ impl Art {
             // A page has no disk.
             #[cfg(target_arch = "wasm32")]
             let found = (model.patches(), has_field.then(|| model.field()).flatten());
-            found
+            Arc::new(ReadyModel::new(model, found, mirrors))
         });
         let names = order.into_iter().map(|(name, _)| name.clone());
         Shapes {
             of_models: names.zip(shapes).collect(),
             bounce,
+            mirrors,
             flames: self.shapes.flames.clone(),
         }
     }
@@ -125,8 +130,8 @@ impl Art {
 
 impl Shapes {
     /// Those of a model, which nobody asks for twice.
-    pub(crate) fn take(&mut self, model: &str) -> (Vec<Patches>, Option<Field>) {
-        self.of_models.remove(model).unwrap_or_default()
+    pub(crate) fn take(&mut self, model: &str) -> Option<Arc<ReadyModel>> {
+        self.of_models.remove(model)
     }
 }
 
@@ -139,4 +144,43 @@ pub struct SheetArt {
     pub image: Texture,
     /// The direction each pixel looks at, with the size of `image`.
     pub relief: Option<Texture>,
+}
+
+#[cfg(test)]
+mod tests {
+    use forja_assets::{Mesh, Vertex};
+    use glam::Vec3;
+
+    use super::*;
+
+    #[test]
+    fn what_was_prepared_ahead_is_not_done_again_by_who_draws() {
+        let corner = |position| Vertex {
+            position,
+            normal: Vec3::Y,
+            uv: [0.0; 2],
+            color: [0; 4],
+            bones: [0; 4],
+            weights: [0; 4],
+        };
+        let vertices = [Vec3::ZERO, Vec3::X, Vec3::Z].map(corner).to_vec();
+        let mesh = Mesh { vertices, indices: vec![0, 2, 1], ..Mesh::default() };
+        let model = Model {
+            meshes: vec![mesh],
+            textures: Vec::new(),
+            rig: None,
+            bounds: [Vec3::ZERO, Vec3::ONE],
+            ignored: Vec::new(),
+        };
+        let look: Look = serde_json::from_value(serde_json::json!({ "mirrors": true })).unwrap();
+        let mut art = Art { models: [("floor".to_string(), model)].into(), ..Art::default() };
+        art.prepare();
+        let ready = Arc::clone(&art.shapes.of_models["floor"]);
+        assert_eq!(ready.parts[0].indices.len(), 12);
+        assert!(Arc::ptr_eq(&ready, &art.shapes().take("floor").unwrap()));
+        // A look that came later needs more of it.
+        assert!(ready.patches.is_empty());
+        art.looks.push(look);
+        assert_eq!(art.shapes().take("floor").unwrap().patches.len(), 1);
+    }
 }

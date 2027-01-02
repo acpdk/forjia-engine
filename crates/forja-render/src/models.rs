@@ -2,15 +2,15 @@ use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::DefaultHasher;
 use std::ops::Range;
+use std::sync::Arc;
 
-use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig, in_parallel};
+use forja_assets::{Layer, Mesh, Model, Patch, Patches, Rig, in_parallel};
 use forja_schema::{MaterialCorners, MaterialNumber, Shape};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::broken::{Broken, Shards};
 use crate::budget::MAX_PICTURE_TRIANGLES;
-use crate::clusters::Clusters;
 use crate::coat_images::CoatImages;
 use crate::coats::Bends;
 use crate::cull::{Choices, Cull, Cut, Seen};
@@ -23,6 +23,7 @@ use crate::land::{self, Land, Lands, Nodes};
 use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
+use crate::ready::{Look, ReadyModel, ReadyPart};
 use crate::sight::{Ball, Eye, Places, Sight, mark_of, seen_ago};
 use crate::small_world::{Placed as Copied, Pose, SHEET_TRIANGLES, SmallWorld, of_cloth, of_hair};
 use crate::things::{FieldPlace, Fields, Thing};
@@ -37,12 +38,10 @@ const TRIANGLES_OF_WORK: u64 = 1_000;
 pub(crate) const MAX_PICTURE_PARTS: u64 = 100_000;
 /// Most bones of the models in one picture, counting each entity.
 pub(crate) const MAX_PICTURE_BONES: u64 = 1_000_000;
-const BYTES_PER_VERTEX: u64 = 40;
+pub(crate) const BYTES_PER_VERTEX: u64 = 40;
 pub(crate) const BYTES_PER_PLACE: u64 = 68;
 const BYTES_PER_HOLD: u64 = 16;
 const BYTES_PER_BONE: usize = 48;
-/// Numbers that a shift takes in `place.wgsl`.
-const SHIFT_NUMBERS: usize = 5;
 
 /// The metres that the camera goes before the light copy of the scene looks again for the copies of models
 /// around it, how far these are, and how many there are at most.
@@ -136,19 +135,6 @@ struct PreparedCoat<'a> {
     sways: bool,
 }
 
-/// What needs a pipeline of its own.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Look {
-    is_see_through: bool,
-    is_double_sided: bool,
-    has_bones: bool,
-}
-
-impl Look {
-    /// That of everything that broke.
-    const OF_PIECES: Self = Self { is_see_through: false, is_double_sided: false, has_bones: true };
-}
-
 pub(crate) struct Loaded {
     bounds: [Vec3; 2],
     /// Middle and half the size of the box around what each bone moves, before it does.
@@ -173,7 +159,7 @@ struct Part {
     /// What the shapes of the model do to its corners.
     shifts: wgpu::BindGroup,
     indices: wgpu::Buffer,
-    detail: Detail,
+    detail: Arc<Detail>,
     /// What the graphics card may choose from, in what has no bones and is not seen through.
     cut: Option<Cut>,
 }
@@ -375,8 +361,7 @@ impl Models {
         let mut shapes = art.shapes();
         let mut small = SmallWorld::default();
         let has_mirrors = art.looks.iter().any(|look| look.mirrors);
-        let mut load = |(name, model): (&String, &Model),
-                        (patches, field): (Vec<Patches>, Option<Field>)| {
+        let mut load = |(name, model): (&String, &Model), ready: Arc<ReadyModel>| {
             let mut materials = self.materials.upload(device, queue, model, &mut shared);
             let land = art.lands.get(name).and_then(|heights| {
                 let new = || Lands::new(device, views, self.materials.layout());
@@ -385,17 +370,11 @@ impl Models {
                 Some(lands.load(device, heights, high - low, materials.pop()?))
             });
             if has_mirrors {
-                small.add(name, model, &patches, art.lands.get(name).map(|it| &**it));
+                small.add(name, model, &ready.patches, art.lands.get(name).map(|it| &**it));
             }
-            let parts = model.meshes.iter().zip(patches).zip(materials);
-            let bones = model.rig.as_ref().map(Rig::bones);
-            let at_rest = model.rig.as_ref().map(|rig| rig.weights(&[], &BTreeMap::new()));
-            let at_rest = at_rest.unwrap_or_default();
-            let part = |((mesh, patches), material)| {
-                let gpu = (&**device, queue, &self.shifts_layout);
-                Part::new(gpu, (mesh, patches), material, (bones, &at_rest))
-            };
-            let parts = parts.map(part).collect();
+            let gpu = (&**device, queue, &self.shifts_layout);
+            let parts = model.meshes.iter().zip(&ready.parts).zip(materials);
+            let parts = parts.map(|(part, material)| Part::new(gpu, part, material)).collect();
             // Frees the copies of the textures that were made on the way to the graphics card.
             wait_for(device, None)?;
             Ok(Loaded {
@@ -405,14 +384,15 @@ impl Models {
                 triangles: model.triangles() as u64,
                 parts,
                 rig: model.rig.clone(),
-                field: field.and_then(|it| fields.add(&it)),
+                field: ready.field.as_ref().and_then(|it| fields.add(it)),
                 land,
             })
         };
         let loaded = art
             .models
             .iter()
-            .map(|(name, model)| Ok((name.clone(), load((name, model), shapes.take(name))?)));
+            .filter_map(|(name, model)| Some((name, model, shapes.take(name)?)))
+            .map(|(name, model, ready)| Ok((name.clone(), load((name, model), ready)?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
         if !art.models.is_empty() || art.breaks {
             let parts = self.loaded.values().flat_map(|loaded| &loaded.parts);
@@ -447,7 +427,8 @@ impl Models {
             let patches = Patches { patches: vec![whole], ..Patches::default() };
             let gpu = (&**device, queue, &self.shifts_layout);
             // Each piece has a bone, but only whoever draws them knows how many there are.
-            let part = Part::new(gpu, (mesh, patches), material.clone(), (Some(0), &[]));
+            let part = ReadyPart::new(mesh, patches, (Some(0), &[]));
+            let part = Part::new(gpu, (mesh, &part), material.clone());
             Loaded {
                 bounds: [Vec3::ZERO; 2],
                 reaches: Vec::new(),
@@ -1097,29 +1078,9 @@ impl Loaded {
 impl Part {
     fn new(
         (device, queue, layout): (&wgpu::Device, &wgpu::Queue, &wgpu::BindGroupLayout),
-        (mesh, patches): (&Mesh, Patches),
+        (mesh, ready): (&Mesh, &ReadyPart),
         material: wgpu::BindGroup,
-        (bones, at_rest): (Option<usize>, &[f32]),
     ) -> Self {
-        // Its parts are looked for where its shapes at rest have them.
-        let added = &patches.added[..];
-        let corners = mesh.vertices.iter().chain(added);
-        let shaped = if !mesh.shifts.is_empty() {
-            Some(mesh.shaped(at_rest))
-        } else {
-            (!added.is_empty()).then(|| corners.clone().copied().collect())
-        };
-        let shaped = shaped.map(|vertices| Mesh { vertices, ..Mesh::default() });
-        let is_see_through = mesh.material.alpha == Alpha::Blend;
-        let is_still = bones.is_none() && mesh.shifts.is_empty();
-        let mut clusters = (is_still && !is_see_through).then(Clusters::default);
-        let of_parts = shaped.as_ref().unwrap_or(mesh);
-        let mut vertices = Vec::new();
-        for vertex in corners.clone() {
-            let numbers = vertex.position.to_array().into_iter().chain(vertex.normal.to_array());
-            vertices.extend(numbers.chain(vertex.uv).flat_map(f32::to_le_bytes));
-            vertices.extend(vertex.color.iter().flat_map(|channel| channel.to_le_bytes()));
-        }
         let buffer = |contents: &[u8], usage| {
             // `create_buffer_init` stops the program when there is no memory left.
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1131,17 +1092,9 @@ impl Part {
             queue.write_buffer(&buffer, 0, contents);
             buffer
         };
-        let holds = corners.flat_map(|it| it.bones.into_iter().chain(it.weights));
-        let holds = bones.map(|_| holds.flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
-        let (detail, indices) = Detail::new(of_parts, patches, clusters.as_mut());
-        clusters.iter_mut().for_each(Clusters::sort);
-        let look = Look {
-            is_see_through,
-            is_double_sided: mesh.material.double_sided,
-            has_bones: bones.is_some(),
-        };
-        let shifts =
-            buffer(&shift_bytes(mesh, bones.unwrap_or_default()), wgpu::BufferUsages::STORAGE);
+        let (vertices, holds) = ready.corners(mesh);
+        let indices = &ready.indices;
+        let shifts = buffer(&ready.shifts, wgpu::BufferUsages::STORAGE);
         let shifts = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shifts"),
             layout,
@@ -1150,17 +1103,18 @@ impl Part {
         // Shaders read no more than this of a buffer, but it can still be drawn the other way.
         let most = device.limits().max_storage_buffer_binding_size;
         let fits = |bytes: &[u8]| bytes.len() as u64 <= most;
-        let clusters = clusters.filter(|it| fits(&vertices) && fits(&indices) && fits(&it.bytes));
+        let clusters = ready.clusters.as_ref();
+        let clusters = clusters.filter(|it| fits(&vertices) && fits(indices) && fits(&it.bytes));
         let storage = wgpu::BufferUsages::STORAGE;
         Self {
             shifts,
-            look,
+            look: ready.look,
             material,
             vertices: buffer(&vertices, wgpu::BufferUsages::VERTEX | storage),
             holds: holds.map(|holds| buffer(&holds, wgpu::BufferUsages::VERTEX)),
-            indices: buffer(&indices, wgpu::BufferUsages::INDEX | storage),
-            detail,
-            cut: clusters.map(|it| Cut::new(&it, buffer(&it.bytes, storage))),
+            indices: buffer(indices, wgpu::BufferUsages::INDEX | storage),
+            detail: Arc::clone(&ready.detail),
+            cut: clusters.map(|it| Cut::new(it, buffer(&it.bytes, storage))),
         }
     }
 }
@@ -1244,38 +1198,6 @@ fn reaches(meshes: &[Mesh]) -> Vec<f32> {
         }
     }
     reaches
-}
-
-/// What the shapes do to the corners of `mesh`, as `place.wgsl` reads it.
-fn shift_bytes(mesh: &Mesh, bones: usize) -> Vec<u8> {
-    if mesh.shifts.is_empty() {
-        return 0_u32.to_le_bytes().to_vec();
-    }
-    let number = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
-    // One start for each corner and the end of the last one, after the number of bones.
-    let mut at = mesh.vertices.len().saturating_add(2);
-    let mut numbers = vec![number(bones), number(at)];
-    let mut shifts = mesh.shifts.iter().peekable();
-    let mut list = Vec::with_capacity(mesh.shifts.len().saturating_mul(SHIFT_NUMBERS));
-    for (corner, _) in (0_u32..).zip(&mesh.vertices) {
-        while let Some(shift) = shifts.next_if(|shift| shift.corner == corner) {
-            list.extend(shift.position.to_array().map(f32::to_bits));
-            // The change of a normal is not longer than 2.
-            let [x, y, z] = (shift.normal / 2.0).to_array().map(|it| {
-                let [low, high] = ((it * f32::from(i16::MAX)).round() as i16).to_le_bytes();
-                [low, high]
-            });
-            let shape = shift.shape.to_le_bytes();
-            list.extend([[x, y], [z, shape]].map(|it| u32::from_le_bytes(join(it))));
-            at = at.saturating_add(SHIFT_NUMBERS);
-        }
-        numbers.push(number(at));
-    }
-    numbers.iter().chain(&list).flat_map(|number| number.to_le_bytes()).collect()
-}
-
-fn join([[a, b], [c, d]]: [[u8; 2]; 2]) -> [u8; 4] {
-    [a, b, c, d]
 }
 
 /// The matrices of a model at the moment of `frame`, and how much of each shape is seen.

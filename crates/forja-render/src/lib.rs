@@ -71,6 +71,7 @@ mod puppets;
 mod pyramid;
 mod quality;
 mod rain;
+mod ready;
 mod reflections;
 #[cfg(not(target_arch = "wasm32"))]
 mod rehearsal;

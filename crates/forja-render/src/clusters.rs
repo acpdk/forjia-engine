@@ -13,7 +13,7 @@ pub(crate) const BYTES: usize = 80;
 const NONE: f32 = -1.0;
 
 /// The clusters of a mesh, for the graphics card.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Clusters {
     pub(crate) bytes: Vec<u8>,
     /// Corners of the largest one.

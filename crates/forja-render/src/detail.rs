@@ -17,6 +17,7 @@ const COUNTS: usize = 30;
 const FINER: f32 = 0.8;
 
 /// Which triangles of a mesh to draw, by how large each of its parts is seen.
+#[derive(Debug)]
 pub(crate) struct Detail {
     /// Without their indices, which are in the graphics card.
     patches: Patches,
@@ -66,7 +67,9 @@ impl Detail {
         mut patches: Patches,
         mut clusters: Option<&mut Clusters>,
     ) -> (Self, Vec<u8>) {
-        let (mut drawn, mut bytes) = (Vec::new(), Vec::new());
+        let bytes_of_all = patches.patches.iter().map(|it| size_of_val(&it.indices[..]));
+        let bytes_of_all = bytes_of_all.fold(0, usize::saturating_add);
+        let (mut drawn, mut bytes) = (Vec::new(), Vec::with_capacity(bytes_of_all));
         let mut start = 0_u32;
         for patch in &mut patches.patches {
             if let Some(clusters) = &mut clusters {
@@ -75,7 +78,7 @@ impl Detail {
             let indices = std::mem::take(&mut patch.indices);
             let end = start.saturating_add(u32::try_from(indices.len()).unwrap_or(u32::MAX));
             drawn.push((start..end, ball_around(mesh, &indices)));
-            bytes.extend(indices.iter().flat_map(|index| index.to_le_bytes()));
+            indices.iter().for_each(|index| bytes.extend_from_slice(&index.to_le_bytes()));
             start = end;
         }
         let counts = count(&patches, &drawn);
