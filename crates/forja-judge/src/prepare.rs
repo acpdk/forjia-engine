@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use forja_assets::in_parallel;
 use forja_render::{
@@ -37,41 +38,80 @@ const SEEN_OF_USUAL: f32 = 0.0005;
 /// The mean noise that makes a sample count half.
 const HALF_NOISE: f32 = 0.02;
 
-/// Everything that was looked at, and its light.
+/// Everything that was looked at, and its light with each place of what opens, first the usual ones.
 struct Known {
     seen: Vec<Seen>,
-    lit: Vec<Lit>,
-    mean: f32,
+    lit: Vec<Vec<Lit>>,
+    /// The mean light with each of those places.
+    means: Vec<f32>,
 }
 
 impl Judge<'_> {
     /// Computes the light that arrives from all sides at all that these cameras may see, apart for each
-    /// source, with the sun in each of these directions. It takes from half a minute to a few.
-    pub fn prepare(&self, cameras: &[Camera], suns: &[[f32; 3]]) -> PreparedLight {
+    /// source, with the sun in each of these directions. It takes from half a minute to a few, and as long
+    /// again for each of `poses`: another place of a thing, and the judge of the frame that has it there.
+    pub fn prepare(
+        &self,
+        cameras: &[Camera],
+        suns: &[[f32; 3]],
+        poses: &[(PreparedThing, Judge<'_>)],
+    ) -> PreparedLight {
         let sources = Source::all(self.frame, suns);
         let colors: Vec<Vec3> = sources.iter().map(|it| usual_color(self, *it)).collect();
         let first = self.seen(cameras, 0.0, 0..LOOKS / 8);
         let coarsest = coarsest(cameras, &first);
-        let seen = self.seen(cameras, coarsest, 0..LOOKS);
-        let eyes = apart(cameras, coarsest);
-        let zones = Zones::new(self, &sources, (&eyes, &seen), coarsest / 4.0);
-        let mut sight = Sight {
-            judge: self,
-            sources: &sources,
-            colors: &colors,
-            zones,
-            near: coarsest,
-            paths: PATHS,
-            noise: NOISE,
-            usual: f32::INFINITY,
+        let judges: Vec<&Judge<'_>> =
+            [self].into_iter().chain(poses.iter().map(|it| &it.1)).collect();
+        let look = |turns: Range<u64>| {
+            let mut seen = self.seen(cameras, coarsest, turns.clone());
+            // What each place of a door lets see, such as the room behind it.
+            for judge in &judges[1..] {
+                let known: BTreeSet<_> =
+                    seen.iter().map(|it| corner_of(*it, coarsest / 8.0)).collect();
+                let other = judge.seen(cameras, coarsest, turns.clone());
+                seen.extend(
+                    other.into_iter().filter(|it| !known.contains(&corner_of(*it, coarsest / 8.0))),
+                );
+            }
+            seen
         };
-        sight.usual = sight.usual_light(&seen);
-        let lit = sight.light_of(&seen);
-        let mean = lit.iter().map(|it| it.bright[0]).sum::<f32>() / lit.len().max(1) as f32;
-        let mut known = Known { seen, lit, mean };
+        let seen = look(0..LOOKS);
+        let eyes = apart(cameras, coarsest);
+        let mut sights: Vec<Sight<'_>> = Vec::new();
+        for judge in judges.iter().copied() {
+            let mut sight = Sight {
+                judge,
+                sources: &sources,
+                colors: &colors,
+                zones: Zones::new(judge, &sources, (&eyes, &seen), coarsest / 4.0),
+                near: coarsest,
+                paths: PATHS,
+                noise: NOISE,
+                usual: f32::INFINITY,
+            };
+            sight.usual = sight.usual_light(&seen);
+            sights.push(sight);
+        }
+        let lit: Vec<Vec<Lit>> = sights.iter().map(|it| it.light_outside(&seen)).collect();
+        let mean = |lit: &Vec<Lit>| {
+            lit.iter().map(|it| it.bright[0]).sum::<f32>() / lit.len().max(1) as f32
+        };
+        let means = lit.iter().map(mean).collect();
+        let mut known = Known { seen, lit, means };
         let mut cubes = known.cubes(coarsest, &eyes);
-        known.fill(&mut cubes, &sight, self.seen(cameras, coarsest, LOOKS..LOOKS * MORE_LOOKS));
-        let light = known.fitted(&cubes, &sight);
+        known.fill(&mut cubes, &sights, look(LOOKS..LOOKS * MORE_LOOKS));
+        let light = known.fitted(&cubes, &sights[0], 0);
+        let whole = whole_light(&light, &colors);
+        let mut kept = self.kept(&sources, (&colors, &whole), &light, 0);
+        for (pose, sight) in sights.iter().enumerate().skip(1) {
+            let mut other = known.fitted(&cubes, sight, pose);
+            let changed = whole_light(&other, &colors);
+            let most: Vec<f32> = whole.iter().zip(changed).map(|(a, b)| a.max(b)).collect();
+            // Only what it changes.
+            let pairs = other.iter_mut().zip(&light).flat_map(|(a, b)| a.iter_mut().zip(b));
+            pairs.for_each(|(a, b)| a.iter_mut().zip(b).for_each(|(a, b)| *a -= *b));
+            kept.extend(self.kept(&sources, (&colors, &most), &other, pose as u32));
+        }
         PreparedLight {
             coarsest,
             levels: cubes
@@ -82,8 +122,9 @@ impl Judge<'_> {
             places: cubes.places.len() as u32,
             below: (0..cubes.places.len()).map(|it| self.far_below(cubes.place(it))).collect(),
             sunny: self.sunny(&cubes, suns),
-            sources: self.kept(&sources, &colors, light),
+            sources: kept,
             things: Self::things(self.frame),
+            poses: poses.iter().map(|it| it.0).collect(),
             cubes: cubes.cubes,
         }
     }
@@ -123,25 +164,17 @@ impl Judge<'_> {
         all.map(one).collect()
     }
 
-    /// The light of each source only where it is seen, beside that of all.
+    /// The light of each source only where it is seen, beside the `whole` one of all.
     fn kept(
         &self,
         sources: &[Source],
-        colors: &[Vec3],
-        light: Vec<Vec<[Vec4; 3]>>,
+        (colors, whole): (&[Vec3], &[f32]),
+        light: &[Vec<[Vec4; 3]>],
+        pose: u32,
     ) -> Vec<PreparedSource> {
-        let bright = |light: &[Vec4; 3], color: Vec3| {
-            let one = |(it, color): (&Vec4, f32)| (it.w.abs() + it.truncate().length()) * color;
-            light.iter().zip(color.to_array()).map(one).sum::<f32>()
-        };
-        let count = light.first().map_or(0, Vec::len);
-        let whole: Vec<f32> = (0..count)
-            .map(|place| {
-                light.iter().zip(colors).map(|(it, color)| bright(&it[place], *color)).sum()
-            })
-            .collect();
+        let count = whole.len();
         let usual = whole.iter().sum::<f32>() / count.max(1) as f32;
-        let one = |((source, color), light): ((&Source, &Vec3), Vec<[Vec4; 3]>)| {
+        let one = |((source, color), light): ((&Source, &Vec3), &Vec<[Vec4; 3]>)| {
             let is_seen = |place: &usize| {
                 bright(&light[*place], *color) > SEEN * whole[*place] + SEEN_OF_USUAL * usual
             };
@@ -159,12 +192,26 @@ impl Judge<'_> {
             };
             PreparedSource {
                 kind,
+                pose,
                 light: places.iter().map(|it| pack_light(&light[*it])).collect(),
                 places: places.into_iter().map(|it| it as u32).collect(),
             }
         };
         sources.iter().zip(colors).zip(light).map(one).collect()
     }
+}
+
+/// How bright a light is with its colour.
+fn bright(light: &[Vec4; 3], color: Vec3) -> f32 {
+    let one = |(it, color): (&Vec4, f32)| (it.w.abs() + it.truncate().length()) * color;
+    light.iter().zip(color.to_array()).map(one).sum()
+}
+
+/// How bright the light of all the sources is in each place.
+fn whole_light(light: &[Vec<[Vec4; 3]>], colors: &[Vec3]) -> Vec<f32> {
+    let of =
+        |place: usize| light.iter().zip(colors).map(|(it, color)| bright(&it[place], *color)).sum();
+    (0..light.first().map_or(0, Vec::len)).map(of).collect()
 }
 
 /// The colour with which a source is weighed: one that is off now may be on later.
@@ -193,7 +240,24 @@ fn apart(cameras: &[Camera], near: f32) -> Vec<Vec3> {
     eyes
 }
 
+/// The small cube of a place, and the axis that it looks along.
+fn corner_of((place, normal): Seen, side: f32) -> ([i32; 3], usize) {
+    ((place / side).floor().as_ivec3().to_array(), normal.abs().max_position())
+}
+
 impl Sight<'_> {
+    /// The light of each place. One that is now inside of something that opens says nothing.
+    fn light_outside(&self, seen: &[Seen]) -> Vec<Lit> {
+        let mut lit = self.light_of(seen);
+        let is_inside = in_parallel(seen, |(place, normal)| {
+            self.judge.sees_a_back(*place + *normal * 1e-3, *normal)
+        });
+        for (lit, _) in lit.iter_mut().zip(is_inside).filter(|it| it.1) {
+            lit.noise = f32::INFINITY;
+        }
+        lit
+    }
+
     /// How bright the middle one of some places is.
     fn usual_light(&self, seen: &[Seen]) -> f32 {
         let some: Vec<Seen> =
@@ -205,19 +269,20 @@ impl Sight<'_> {
 }
 
 impl Known {
-    fn samples(&self, cubes: &Cubes) -> Vec<Sample> {
+    fn samples(&self, cubes: &Cubes, pose: usize) -> Vec<Sample> {
+        let mean = self.means[pose];
         let one = |((place, normal), lit): (&Seen, &Lit)| {
             let bright = lit.bright[0];
             // What is full of noise says little.
-            let noise = lit.noise / (HALF_NOISE * (bright + 0.05 * self.mean)).powi(2);
+            let noise = lit.noise / (HALF_NOISE * (bright + 0.05 * mean)).powi(2);
             Some(Sample {
                 read: cubes.read(*place, *normal)?,
                 normal: *normal,
                 bright,
-                counts: counts(bright, self.mean) / (1.0 + noise),
+                counts: counts(bright, mean) / (1.0 + noise),
             })
         };
-        self.seen.iter().zip(&self.lit).filter_map(one).collect()
+        self.seen.iter().zip(&self.lit[pose]).filter_map(one).collect()
     }
 
     /// Cubes where there are surfaces, and finer ones only where those are wrong.
@@ -234,17 +299,27 @@ impl Known {
             }
         }
         for _ in 1..MOST_LEVELS {
-            let samples = self.samples(&cubes);
-            let fit = Fit::new(&cubes, &samples, self.mean, None);
-            let x = fit.solve(|sample, side| self.lit[sample].bright[side], None, ROUGH_STEPS);
+            // How wrong each cube is with the places of what opens that leave it worst.
             let mut wrong: BTreeMap<(usize, usize), (f32, usize)> = BTreeMap::new();
-            for (sample, lit) in samples.iter().zip(&self.lit) {
-                let off = part_off(sample.read.light(&x, sample.normal), sample.bright, self.mean);
-                // Finer cubes do not take away the noise.
-                let noise = lit.noise / (sample.bright + 0.05 * self.mean).powi(2);
-                let sum = wrong.entry((sample.read.level, sample.read.cube)).or_default();
-                sum.0 += off.abs().min(4.0).powi(2) - noise;
-                sum.1 += 1;
+            for (pose, (known, mean)) in self.lit.iter().zip(&self.means).enumerate() {
+                let samples = self.samples(&cubes, pose);
+                let fit = Fit::new(&cubes, &samples, *mean, None);
+                let x = fit.solve(|sample, side| known[sample].bright[side], None, ROUGH_STEPS);
+                let mut now: BTreeMap<(usize, usize), (f32, usize)> = BTreeMap::new();
+                for (sample, lit) in samples.iter().zip(known).filter(|it| it.0.counts > 0.0) {
+                    let off = part_off(sample.read.light(&x, sample.normal), sample.bright, *mean);
+                    // Finer cubes do not take away the noise.
+                    let noise = lit.noise / (sample.bright + 0.05 * mean).powi(2);
+                    let sum = now.entry((sample.read.level, sample.read.cube)).or_default();
+                    sum.0 += off.abs().min(4.0).powi(2) - noise;
+                    sum.1 += 1;
+                }
+                for (cube, sum) in now {
+                    let most = wrong.entry(cube).or_insert(sum);
+                    if sum.0 > most.0 {
+                        *most = sum;
+                    }
+                }
             }
             let mut order: Vec<_> = wrong.into_iter().collect();
             order.sort_by(|a, b| b.1.0.total_cmp(&a.1.0).then(a.0.cmp(&b.0)));
@@ -261,9 +336,13 @@ impl Known {
             if split.is_empty() {
                 break;
             }
-            for (sample, (place, normal)) in samples.iter().zip(&self.seen) {
-                if split.contains(&sample.read.cube) && cubes.cubes.len() < MOST_CUBES {
-                    cubes.add(sample.read.level + 1, *place, *normal);
+            let read: Vec<_> = self.seen.iter().map(|it| cubes.read(it.0, it.1)).collect();
+            for (read, (place, normal)) in read.iter().zip(&self.seen) {
+                if let Some(read) = read
+                    && split.contains(&read.cube)
+                    && cubes.cubes.len() < MOST_CUBES
+                {
+                    cubes.add(read.level + 1, *place, *normal);
                 }
             }
         }
@@ -272,7 +351,7 @@ impl Known {
 
     /// Looks at more places in the cells that have few, which would say anything. What nothing saw before
     /// gets its cube.
-    fn fill(&mut self, cubes: &mut Cubes, sight: &Sight<'_>, more: Vec<Seen>) {
+    fn fill(&mut self, cubes: &mut Cubes, sights: &[Sight<'_>], more: Vec<Seen>) {
         let mut cells: BTreeMap<(u32, u32, usize), usize> = BTreeMap::new();
         let mut is_wanted = |(place, normal): &Seen| {
             let Some(read) = cubes.read(*place, *normal) else {
@@ -288,17 +367,19 @@ impl Known {
             is_wanted(it);
         });
         let more: Vec<Seen> = more.into_iter().filter(|it| is_wanted(it)).collect();
-        self.lit.extend(sight.light_of(&more));
+        for (lit, sight) in self.lit.iter_mut().zip(sights) {
+            lit.extend(sight.light_outside(&more));
+        }
         self.seen.extend(more);
     }
 
     /// The numbers of each source and colour in each place.
-    fn fitted(&self, cubes: &Cubes, sight: &Sight<'_>) -> Vec<Vec<[Vec4; 3]>> {
+    fn fitted(&self, cubes: &Cubes, sight: &Sight<'_>, pose: usize) -> Vec<Vec<[Vec4; 3]>> {
         let places: Vec<Vec3> = (0..cubes.places.len()).map(|it| cubes.place(it)).collect();
         let air = in_parallel(&places, |it| sight.air(*it));
         let bright: Vec<Option<f32>> = air.iter().map(|it| it.as_ref().map(|it| it.1)).collect();
-        let samples = self.samples(cubes);
-        let fit = Fit::new(cubes, &samples, self.mean, Some(&bright));
+        let samples = self.samples(cubes, pose);
+        let fit = Fit::new(cubes, &samples, self.means[pose], Some(&bright));
         let jobs: Vec<(usize, usize)> =
             (0..sight.sources.len()).flat_map(|source| [0, 1, 2].map(|it| (source, it))).collect();
         let found = in_parallel(&jobs, |(source, color)| {
@@ -306,7 +387,8 @@ impl Known {
                 .iter()
                 .map(|it| it.as_ref().map_or(Vec4::ZERO, |it| it.0[*source][*color]))
                 .collect();
-            let right = |sample: usize, side: usize| self.lit[sample].sides[side][*source][*color];
+            let right =
+                |sample: usize, side: usize| self.lit[pose][sample].sides[side][*source][*color];
             fit.solve(right, Some(&air), STEPS)
         });
         let sources = found.as_chunks::<3>().0;

@@ -4,7 +4,7 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use forja_schema::Shape;
 use glam::{IVec3, Quat, UVec3, Vec3};
@@ -33,6 +33,8 @@ const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 pub(crate) struct Arrivals {
     /// Where things were.
     known: BTreeMap<u64, PreparedThing>,
+    /// What the light follows as it moves, such as doors.
+    followed: BTreeSet<u64>,
     places: Vec<Vec3>,
     /// For each place, a bit for each direction of the sun that arrives there.
     sunny: Vec<u32>,
@@ -103,6 +105,7 @@ impl Arrivals {
         let storage = wgpu::BufferUsages::STORAGE;
         Self {
             known: light.things.iter().map(|it| (it.id, *it)).collect(),
+            followed: light.poses.iter().map(|it| it.id).collect(),
             spots: create(device, &to_bytes(&spots), storage),
             // They are zeros.
             changes: create(device, &vec![0; count.max(1) * 48], storage),
@@ -210,13 +213,14 @@ impl Arrivals {
 
     /// Whether the light already counts with it there.
     fn is_known(&self, item: &Item) -> bool {
-        self.known.get(&item.id).is_some_and(|known| {
+        let is_same = |known: &PreparedThing| {
             let turned = Quat::from_array(known.rotation).dot(Quat::from_array(item.rotation));
             let near = |a: [f32; 3], b: [f32; 3]| Vec3::from(a).distance(b.into()) < SAME_PLACE;
             near(known.position, item.position)
                 && near(known.size, item.size)
                 && turned.abs() > SAME_TURN
-        })
+        };
+        self.followed.contains(&item.id) || self.known.get(&item.id).is_some_and(is_same)
     }
 
     /// Adds the places where some of `things` may change the light.

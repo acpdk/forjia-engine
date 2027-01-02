@@ -434,7 +434,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   it had in the plays. What moved in the plays is not in it, but the 128 things nearest to the camera that
   were not there, or are elsewhere now, take away from what is near them the light that they stop, and send
   it their own. They count as a box or, models too, as a ball as long and wide as they are. Cloth, sprites
-  and what broke only receive this light. Where something was before it left, its shade stays. A lamp that
+  and what broke only receive this light. Where something was before it left, its shade stays,
+  unless it is named with `--opens`: `prepare-light SCENE --inputs FILE... --opens door gate` also computes
+  the light with each of those doors as open as some play had them, up to 8, and the light goes in and out
+  with them. Each one takes up to twice as long again, and two doors count as if each opened alone. A lamp that
   moves lights only what it reaches. Run it again when something still changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
