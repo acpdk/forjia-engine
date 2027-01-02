@@ -120,7 +120,8 @@ pub(crate) fn all_done(queue: &wgpu::Queue) -> impl Future<Output = ()> + use<> 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::view::{LatePipeline, get_ready};
+    use crate::device::{Device, Known};
+    use crate::late::{LatePipeline, Shader, get_ready};
 
     #[test]
     fn what_goes_wrong_in_another_thread_is_told_to_who_asked() {
@@ -128,17 +129,14 @@ mod tests {
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         let (device, _queue) =
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let device = Device::new(device, Known::default());
+        let shader = Shader::new(&device, "depth", include_str!("depth.wgsl").to_string());
         let late = |entry: &'static str| {
             let device = device.clone();
-            LatePipeline::new(Box::new(move || {
-                let shader = device.create_shader_module(wgpu::include_wgsl!("depth.wgsl"));
-                crate::finish::create_pipeline(
-                    &device,
-                    (&shader, entry, &[]),
-                    crate::painter::COLOR,
-                    None,
-                )
-            }))
+            LatePipeline::new(&shader, move |shader| {
+                let program = (shader, entry, &[][..]);
+                crate::finish::create_pipeline(&device, program, crate::painter::COLOR, None)
+            })
         };
         let watch = Watch::start(&device, wgpu::ErrorFilter::Validation);
         get_ready(&device, &["none", "nothing", "no", "never"].map(late));

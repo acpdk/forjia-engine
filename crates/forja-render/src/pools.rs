@@ -10,9 +10,10 @@ use wgpu::util::DeviceExt;
 use crate::Frame;
 use crate::device::Device;
 use crate::frame::{PlacedPool, to_bytes};
+use crate::late::{LatePipeline, Shader};
 use crate::painter::{DEPTH, LIGHT, begin_again};
 use crate::sprite_sheets::create_layout;
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 use crate::water::{copy, create_like, uniform};
 
 /// Fewest and most pixels of a side of a cell in the textures of a pool. More are not seen, because the
@@ -108,19 +109,19 @@ impl PoolPainter {
             })
         };
         let late = |stage: Stage| {
-            let shader = Stage::compile(device, "pool", include_str!("pool.wgsl"));
+            let shader = Shader::new(device, "pool", Stage::source(include_str!("pool.wgsl")));
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("pool"),
                 bind_group_layouts: &[Some(&views.layout), Some(&of_surface)],
                 immediate_size: 0,
             });
             let device = device.clone();
-            LatePipeline::new(Box::new(move || {
+            LatePipeline::new(&shader, move |shader| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("pool"),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {
-                        module: &shader,
+                        module: shader,
                         entry_point: Some("vertex"),
                         compilation_options: stage.options(),
                         buffers: &[],
@@ -138,7 +139,7 @@ impl PoolPainter {
                     }),
                     multisample: Default::default(),
                     fragment: Some(wgpu::FragmentState {
-                        module: &shader,
+                        module: shader,
                         entry_point: Some("fragment"),
                         compilation_options: stage.options(),
                         targets: &stage
@@ -147,7 +148,7 @@ impl PoolPainter {
                     multiview_mask: None,
                     cache: None,
                 })
-            }))
+            })
         };
         Self {
             spots: create("spot", 2, sum),

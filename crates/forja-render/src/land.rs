@@ -12,8 +12,9 @@ use wgpu::util::DeviceExt;
 use crate::coat_images::CoatImages;
 use crate::device::Device;
 use crate::frame::to_bytes;
+use crate::late::{LatePipeline, Shader};
 use crate::sight::{Ball, Eye, Sight};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 use crate::{MaterialArt, coats};
 
 /// Squares of a side of a node, as in `land.wgsl`.
@@ -96,7 +97,7 @@ impl Lands {
             include_str!("land.wgsl"),
             include_str!("land_plain.wgsl")
         );
-        let shader = Stage::compile(device, "land", source);
+        let shader = Shader::new(device, "land", Stage::source(source));
         let line = SIDE + 1;
         let squares = (0..SIDE).flat_map(|row| (0..SIDE).map(move |column| row * line + column));
         let indices =
@@ -124,7 +125,7 @@ impl Lands {
         is_used: bool,
     ) -> Pipelines {
         let source = coat.shader_of_lands();
-        let shader = Stage::compile_whole(device, "material of the game", source);
+        let shader = Shader::new(device, "material of the game", source);
         let pipelines = pipelines_of(device, &self.layout_with_coats, &shader);
         if is_used {
             let common = [Stage::Picture, Stage::Depth, Stage::Shadows];
@@ -335,13 +336,13 @@ fn levels_of(heights: &Heights, tall: f32) -> Vec<Level> {
 fn pipelines_of(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    shader: &Shader,
 ) -> Pipelines {
     let stages = Stage::ALL.into_iter().filter(|it| *it != Stage::Moved);
     let pipelines = stages.map(|stage| {
-        let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
-        let create = move || create_pipeline(&device, &layout, &shader, stage);
-        (stage, LatePipeline::new(Box::new(create)))
+        let (device, layout) = (device.clone(), layout.clone());
+        let create = move |shader: &_| create_pipeline(&device, &layout, shader, stage);
+        (stage, LatePipeline::new(shader, create))
     });
     pipelines.collect()
 }
