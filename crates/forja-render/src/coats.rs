@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
 
 use forja_assets::Texture;
 use forja_schema::{Coat, MaterialCorners, MaterialNumber, Shape};
@@ -15,11 +14,13 @@ use crate::device::{Device, Known};
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::{eye_of, to_bytes};
 use crate::items::{self, create_pipeline};
+use crate::late::{LatePipeline, Shader, get_ready};
 use crate::painter::LIGHT;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
-use crate::view::{LatePipeline, Stage, Views, get_ready};
+use crate::uses::Uses;
+use crate::view::{Stage, Views};
 use crate::{
     Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, cull, grids,
 };
@@ -195,7 +196,7 @@ const NO_ITEM: Item = Item {
 impl MaterialArt {
     /// What the graphics card runs for shapes, for who reads it without one.
     pub fn shader(&self) -> String {
-        [self.shader_of_shapes(), Known::default().source()].concat()
+        [self.shader_of_shapes(), Known::default().source(Uses::ALL)].concat()
     }
 
     /// The same with the file of the game at the end.
@@ -304,8 +305,8 @@ impl MaterialArt {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
         // With what the shaders of any game have at their end.
-        let whole = &[whole, &Known::default().source()].concat();
-        let after = Known::default().source().len();
+        let whole = &[whole, &Known::default().source(Uses::ALL)].concat();
+        let after = Known::default().source(Uses::ALL).len();
         let before = whole.len().saturating_sub(after).saturating_sub(self.source.len());
         let first = whole.get(..before).unwrap_or_default().matches('\n').count();
         let mistake = |at: Option<wgpu::naga::SourceLocation>, message: String| {
@@ -375,18 +376,21 @@ impl Coats {
     ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |name: &String, material: &MaterialArt, images: &CoatImages| {
-            let shader =
-                Stage::compile_whole(device, "material of the game", material.shader_of_shapes());
-            let filling = material.fills.then(|| self.fills.prepare(device, &shader));
+            let source = material.shader_of_shapes();
+            let filling = material.fills.then(|| {
+                let shader = Stage::compile_whole(device, "material of the game", source.clone());
+                self.fills.prepare(device, &shader)
+            });
+            let shader = Shader::new(device, "material of the game", source);
             let has_holes = material.has_holes();
             let sees_behind = material.sees_behind;
             let layout =
                 if sees_behind { &self.through.pipeline_layout } else { &self.pipeline_layout };
             let pipelines = Stage::ALL.map(|stage| {
-                let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
-                let pipeline = LatePipeline::new(Box::new(move || {
-                    create_pipeline(&device, &layout, &shader, stage, has_holes)
-                }));
+                let (device, layout) = (device.clone(), layout.clone());
+                let pipeline = LatePipeline::new(&shader, move |shader| {
+                    create_pipeline(&device, &layout, shader, stage, has_holes)
+                });
                 // The others are for some games, and wait until they are used.
                 let is_common = stage == Stage::Picture
                     || (!sees_behind && matches!(stage, Stage::Depth | Stage::Shadows));
@@ -397,7 +401,7 @@ impl Coats {
             let pipelines = pipelines.map(|(_, stage, pipeline)| (stage, pipeline));
             let film = sees_behind.then(|| {
                 let (device, layout) = (device.clone(), layout.clone());
-                LatePipeline::new(Box::new(move || create_film(&device, &layout, &shader)))
+                LatePipeline::new(&shader, move |shader| create_film(&device, &layout, shader))
             });
             let is_film = art.looks.iter().flat_map(|it| &it.films).any(|it| it.name == *name);
             if let Some(film) = film.as_ref().filter(|_| is_film) {
@@ -434,22 +438,12 @@ impl Coats {
         (has_holes, is_used): (bool, bool),
     ) -> BTreeMap<Stage, LatePipeline> {
         // Without a cloth that has it, not even its shader is compiled.
-        let shader = Arc::new(OnceLock::new());
-        let source: Arc<str> = material.shader_of_cloths().into();
+        let shader = Shader::new(device, "material of the game", material.shader_of_cloths());
         let pipelines = Stage::ALL.map(|stage| {
             let (device, layout) = (device.clone(), self.pipeline_layout.clone());
-            let (shader, source) = (Arc::clone(&shader), Arc::clone(&source));
-            let pipeline = LatePipeline::new(Box::new(move || {
-                let compile =
-                    || Stage::compile_whole(&device, "material of the game", source.to_string());
-                cloths::create_pipeline(
-                    &device,
-                    &layout,
-                    shader.get_or_init(compile),
-                    stage,
-                    has_holes,
-                )
-            }));
+            let pipeline = LatePipeline::new(&shader, move |shader| {
+                cloths::create_pipeline(&device, &layout, shader, stage, has_holes)
+            });
             if is_used && matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows) {
                 LatePipeline::force(&pipeline);
             }

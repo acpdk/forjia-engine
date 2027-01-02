@@ -10,6 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::device::Device;
 use crate::grid::Grid;
+use crate::late::LatePipeline;
 use crate::order::Turn;
 use crate::paints::{Mix, Painters, casts_shadow, paint_numbers};
 use crate::past::Past;
@@ -17,7 +18,7 @@ use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::sprite_drawers::{Corners, Program};
 use crate::sprite_sheets::LoadedSheet;
 use crate::sprites::Sprites;
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 use crate::{Art, Frame, Item, PlacedPuppet, SheetArt};
 
 /// Numbers of each corner in the graphics card.
@@ -423,8 +424,9 @@ impl Pipelines {
             })
         });
         let [pixels, smooth] = layouts;
-        let pixels = Program::new(device, ("puppets", PIXELS), pixels, &CORNERS);
-        let smooth = Program::new(device, ("smooth puppets", SMOOTH), smooth, &CORNERS);
+        let pixels = Program::new(device, ("puppets", Stage::SHARE, PIXELS), pixels, &CORNERS);
+        let smooth =
+            Program::new(device, ("smooth puppets", Stage::SHARE, SMOOTH), smooth, &CORNERS);
         let stages = [
             Stage::Picture,
             Stage::Around,

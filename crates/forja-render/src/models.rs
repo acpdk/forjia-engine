@@ -20,13 +20,14 @@ use crate::frame::to_bytes;
 use crate::groups::{Groups, Unseen};
 use crate::lamp_shadows::{FACES, MAX_SHADOWS};
 use crate::land::{self, Land, Lands, Nodes};
+use crate::late::{LatePipeline, Shader, get_ready};
 use crate::material::{Materials, SharedViews};
 use crate::mistakes::wait_for;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Eye, Places, Sight, mark_of, seen_ago};
 use crate::small_world::{Placed as Copied, Pose, SHEET_TRIANGLES, SmallWorld, of_cloth, of_hair};
 use crate::things::{FieldPlace, Fields, Thing};
-use crate::view::{LatePipeline, Stage, Views, get_ready};
+use crate::view::{Stage, Views};
 use crate::{
     Art, Frame, Item, MaterialArt, OnBone, PlacedLamp, PlacedModel, RenderError, coats, cull,
 };
@@ -300,7 +301,7 @@ impl Models {
             include_str!("plain.wgsl")
         );
         let pipelines = self.pipelines.get_or_init(|| {
-            let shader = Stage::compile(device, "models", source);
+            let shader = Shader::new(device, "models", Stage::source(source));
             pipelines_of(device, &self.layout, &shader, |_, _| false)
         });
         let picture = if bounces { Stage::Around } else { Stage::Picture };
@@ -318,8 +319,7 @@ impl Models {
             let looks: BTreeSet<Look> =
                 parts.flat_map(|loaded| &loaded.parts).map(|part| part.look).collect();
             // A model that takes the material later waits for it then.
-            let shader =
-                Stage::compile_whole(device, "material of the game", material.shader_of_models());
+            let shader = Shader::new(device, "material of the game", material.shader_of_models());
             let pipelines =
                 pipelines_of(device, &self.layout_with_coats, &shader, |stage, look| {
                     let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
@@ -1310,7 +1310,7 @@ fn pose_bytes(bones: &[Mat4], weights: &[f32]) -> Vec<u8> {
 fn pipelines_of(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    shader: &Shader,
     is_common: impl Fn(Stage, Look) -> bool,
 ) -> BTreeMap<(Stage, Look), LatePipeline> {
     let mut pipelines = BTreeMap::new();
@@ -1319,10 +1319,10 @@ fn pipelines_of(
             let is_set = |bit| number & bit != 0;
             let (is_see_through, is_double_sided) = (is_set(1), is_set(2));
             let look = Look { is_see_through, is_double_sided, has_bones: is_set(4) };
-            let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
-            let pipeline = LatePipeline::new(Box::new(move || {
-                create_pipeline(&device, &layout, &shader, (stage, look))
-            }));
+            let (device, layout) = (device.clone(), layout.clone());
+            let pipeline = LatePipeline::new(shader, move |shader| {
+                create_pipeline(&device, &layout, shader, (stage, look))
+            });
             pipelines.insert((stage, look), pipeline);
         }
     }

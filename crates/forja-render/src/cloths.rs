@@ -9,9 +9,10 @@ use wgpu::util::DeviceExt;
 use crate::PlacedCloth;
 use crate::device::Device;
 use crate::frame::to_bytes;
+use crate::late::{LatePipeline, Shader};
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 
 /// Squares drawn along each side of a square of the cloth, so that its folds are round.
 const FINER: usize = 3;
@@ -158,16 +159,16 @@ impl Cloths {
     }
 
     fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {
-        let shader = Stage::compile(
+        let shader = Shader::new(
             device,
             "cloths",
-            concat!(
+            Stage::source(concat!(
                 include_str!("moved.wgsl"),
                 include_str!("sheen.wgsl"),
                 include_str!("surface.wgsl"),
                 include_str!("sheet.wgsl"),
                 include_str!("cloth.wgsl")
-            ),
+            )),
         );
         let stages = [
             Stage::Picture,
@@ -179,10 +180,10 @@ impl Cloths {
             Stage::Moved,
         ];
         let late = |stage| {
-            let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
-            LatePipeline::new(Box::new(move || {
-                create_pipeline(&device, &layout, &shader, stage, false)
-            }))
+            let (device, layout) = (device.clone(), self.layout.clone());
+            LatePipeline::new(&shader, move |shader| {
+                create_pipeline(&device, &layout, shader, stage, false)
+            })
         };
         stages.map(|stage| (stage, late(stage))).into()
     }
