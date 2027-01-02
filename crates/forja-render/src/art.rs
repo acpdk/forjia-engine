@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
@@ -47,6 +48,9 @@ pub struct Art {
     pub prepared_light: BTreeMap<String, Arc<PreparedLight>>,
     /// Whether some of its frames may be drawn with fewer pixels, which the first one prepares too.
     pub enlarges: bool,
+    /// The folder where what takes long to find out of its models is kept for the next time. Without it,
+    /// it is found out each time.
+    pub kept_in: Option<PathBuf>,
     /// What [`Art::prepare`] did, to draw sooner. Nothing leaves that work to whoever draws.
     pub shapes: Shapes,
 }
@@ -84,8 +88,12 @@ impl Art {
         let shapes = in_parallel(&order, |(_, model)| {
             // One that bends has no shape that lasts.
             let has_field = bounce && model.rig.is_none();
-            let field = has_field.then(|| model.field()).flatten();
-            (model.patches(), field)
+            #[cfg(not(target_arch = "wasm32"))]
+            let found = model.found(has_field, self.kept_in.as_deref());
+            // A page has no disk.
+            #[cfg(target_arch = "wasm32")]
+            let found = (model.patches(), has_field.then(|| model.field()).flatten());
+            found
         });
         let names = order.into_iter().map(|(name, _)| name.clone());
         Shapes {
