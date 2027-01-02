@@ -1212,6 +1212,7 @@ other axis, so a log plays again. `"hides_mouse": true` in the bindings hides th
 that draws its own, and a `status` of `Status::Left` closes the window at once, for a way out in its menus. `mouse:x` and `mouse:y` capture the mouse, and then it has no place.
 
 `touch` in the bindings puts round buttons and sticks on a touch screen, measured from its corners.
+A finger that lands up to half a radius outside a stick also takes it.
 `play` draws them as light circles, and no real touch screen has been tried. A `label` says what each
 one does, with a font of the scene: `"label": {"text": "\ue5cd", "font": "icons"}` puts an icon in the
 middle of a button or on the knob of a stick, as large as fits. `capture --bindings FILE` draws them in
@@ -1519,6 +1520,7 @@ fn sound_loops(&self, world: &World<Race>) -> Vec<SoundLoop> {
   says the rest.
 - `play` prepares 128 frames at a time, 2.7 ms at 48 kHz, if the system allows it. `--sound-buffer 64` is
   sooner still; use 256 or more when the answer says that the sound was late or cuts are heard.
+  On Android it prepares 20 ms, because shorter buffers were heard broken on a real phone.
   In a browser the default is the least that it finds safe, about 10 ms; a number asks for less or more, and
   Chrome obeys also when cuts follow. There the answer has `delay_ms`, what the browser says that a sound
   takes to be heard, and `late_mixes` is `null` in those that do not count cuts.

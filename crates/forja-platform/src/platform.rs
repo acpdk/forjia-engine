@@ -54,8 +54,10 @@ pub struct Platform {
     pointed_at: Option<[f32; 2]>,
 }
 
-/// Frames that the speakers ask for each time unless somebody chooses: 2.7 ms.
-const BUFFER_FRAMES: u32 = 128;
+/// Frames that the speakers ask for each time unless somebody chooses: 2.7 ms. On Android SDL chooses,
+/// 20 ms: the system takes many short buffers at once, 882 frames in an emulated phone, and SDL only has
+/// three ready, so the rest would be silence every time.
+const BUFFER_FRAMES: Option<u32> = if cfg!(target_os = "android") { None } else { Some(128) };
 /// SDL's name for the screen system of each platform.
 const DRIVERS_WITH_WINDOWS: &[&str] = if cfg!(target_os = "windows") {
     &["windows"]
@@ -177,12 +179,12 @@ impl Platform {
     }
 
     /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time, or 128,
-    /// if the system allows it.
+    /// if the system allows it. On Android they prepare 20 ms unless told.
     ///
     /// # Errors
     /// When the computer has no sound system.
     pub fn speakers(&self, buffer_frames: Option<u32>) -> Result<Speakers, PlatformError> {
-        Speakers::find(&self.sdl, buffer_frames.unwrap_or(BUFFER_FRAMES))
+        Speakers::find(&self.sdl, buffer_frames.or(BUFFER_FRAMES))
     }
 
     /// Width and height of the window in pixels, or 0 without one.
