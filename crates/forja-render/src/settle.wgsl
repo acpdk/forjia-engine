@@ -37,6 +37,11 @@ const SPREAD = 1.5;
 const APART = 0.01;
 // How far to another side a mirror may look and still reflect almost the same.
 const ALIKE = 0.01;
+// What looks to another side counts at least this much, when nothing else was there.
+const LEAST = 0.02;
+// The part of the pictures joined there that it keeps. Fine relief is another in each picture, so without it
+// what has relief would always begin again, and with all of them the relief would be lost.
+const KEPT = 0.75;
 
 struct Settled {
     @location(0) light: vec4f,
@@ -70,6 +75,7 @@ fn known_at(at: vec2f, place: vec3f, away: f32, surface: vec4f) -> vec4f {
     let start = vec2i(floor(pixel));
     let part = fract(pixel);
     var sum = vec4f(0);
+    var count = 0.0;
     var shares = 0.0;
     for (var index = 0; index < 4; index++) {
         let side = vec2i(index & 1, index >> 1);
@@ -86,12 +92,13 @@ fn known_at(at: vec2f, place: vec3f, away: f32, surface: vec4f) -> vec4f {
         let share = mix(1 - part.x, part.x, f32(side.x)) * mix(1 - part.y, part.y, f32(side.y));
         let found = textureLoad(last, beside, 0);
         if found.a == 0 { continue; }
-        let alike = share * exp(-turned * turned);
-        sum += vec4f(tame(found.rgb), found.a) * alike;
-        shares += alike;
+        let alike = exp(-turned * turned);
+        sum += vec4f(tame(found.rgb), 1) * share * max(alike, LEAST);
+        count += found.a * share * max(alike, KEPT);
+        shares += share;
     }
     if shares < 0.01 { return vec4f(0); }
-    return vec4f(sum.rgb / shares, sum.a);
+    return vec4f(sum.rgb / sum.a, count);
 }
 
 @fragment

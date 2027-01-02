@@ -16,7 +16,7 @@ use crate::values::{MAX_VALUES, check_values};
 use crate::{
     Actor, Breaks, Cloth, Coat, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp,
     Look, Material, Menu, ModelAnimation, Paint, Pixels, Puppet, ScenePhysics, Screen, Shape,
-    Sheet, Sky, Smoke, Sprite, Sun, Text, TileMap, Value, Water, Wind, Worn,
+    Sheet, Sky, SlowThing, Smoke, Sprite, Sun, Text, TileMap, Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -79,6 +79,11 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_OTHER_LOOKS))]
     pub other_looks: Vec<Look>,
+    /// What the rules may make appear while the level is played and no entity has when it starts, such as
+    /// `["water", "lamps"]`. It is prepared while the level loads, so that the picture does not stop for
+    /// a moment when it comes. What the scene shows from the start is prepared without saying it here.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub may_show: BTreeSet<SlowThing>,
     /// The 3D models of the level: a name for each `.glb` file. Paths are relative to the
     /// scene and use `/`. The `check` command shows the proportions of each model.
     #[serde(

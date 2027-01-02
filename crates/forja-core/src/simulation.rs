@@ -342,8 +342,7 @@ impl<'a, G: Game> Simulation<'a, G> {
                 Some(level) => self.enter(level),
             }
             self.world.menu.end_tick();
-            let world = &mut self.world;
-            world.looks.check(world.look.as_ref(), world.tick());
+            self.world.check_looks();
         }
         goes_on
     }
@@ -374,7 +373,7 @@ impl<'a, G: Game> Simulation<'a, G> {
         self.world.emit_at(LEVEL_ENTERED, &level, None);
         self.game.enter(&mut self.world, scene, &before);
         assert!(self.world.entering.is_none(), "`Game::enter` cannot enter another level");
-        self.world.looks.start(scene, self.world.look.as_ref());
+        self.world.start_looks(scene);
         self.world.start_physics(scene);
         self.world.end_tick(G::TICK_SECONDS);
     }
@@ -591,6 +590,7 @@ mod tests {
             wind: None,
             look: None,
             other_looks: Vec::new(),
+            may_show: Default::default(),
             materials: Default::default(),
             sheets: Default::default(),
             maps: Default::default(),
@@ -656,6 +656,34 @@ mod tests {
         assert_eq!(late(Some(mirrors()), vec![bounced], None), []);
         let pixels = forja_schema::Pixels { width: 64, height: 64, palette: Vec::new() };
         assert_eq!(late(None, Vec::new(), Some(pixels)), []);
+    }
+
+    #[test]
+    fn says_what_the_rules_made_appear_without_the_scene_saying_so() {
+        let game = Leaky::with_rule(|_, world| {
+            if world.tick() == 7 {
+                let lamp = r#"{"id": "lamp", "position": [0, 0, 0], "size": [1, 1, 1],
+                    "color": [1, 1, 1], "lamp": {"color": [1, 1, 1], "reach": 5, "shadows": true}}"#;
+                let lamp: forja_schema::Entity = serde_json::from_str(lamp).unwrap();
+                let lamp = crate::Body::from(&lamp);
+                world.bodies.insert("lamp".to_string(), lamp);
+            }
+            if world.tick() == 9 {
+                world.bodies.remove("lamp");
+            }
+        });
+        let late = |may_show: &[forja_schema::SlowThing]| {
+            let scene = Scene { may_show: may_show.iter().copied().collect(), ..scene(1) };
+            let log = log(20);
+            let mut replay = Replay::new(&game, &scene, &log);
+            replay.run_until(u64::MAX);
+            replay.world().late_things().clone().into_iter().collect::<Vec<_>>()
+        };
+        let (lamps, shadows) =
+            (forja_schema::SlowThing::Lamps, forja_schema::SlowThing::LampShadows);
+        assert_eq!(late(&[]), [(lamps, 8), (shadows, 8)]);
+        assert_eq!(late(&[lamps]), [(shadows, 8)]);
+        assert_eq!(late(&[lamps, shadows]), []);
     }
 
     #[test]

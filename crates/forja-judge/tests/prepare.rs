@@ -111,7 +111,7 @@ fn the_light_of_a_room_is_right_also_when_its_sources_change() {
     let models = BTreeMap::new();
     let light = {
         let judge = Judge::new(&frame, &models);
-        judge.prepare(&[frame.camera.clone()], &[frame.sun.direction])
+        judge.prepare(&[frame.camera.clone()], &[frame.sun.direction], &[])
     };
     let light = PreparedLight::from_bytes(&light.to_bytes()).unwrap();
     assert_eq!(light.things.len(), 7);
@@ -136,4 +136,41 @@ fn the_light_of_a_room_is_right_also_when_its_sources_change() {
     frame.sky = Some(Sky { top: [0.1; 3], horizon: [2.0, 0.5, 0.1], ground: [0.2; 3] });
     let after = off(&frame);
     assert!(after < 0.08, "{after}");
+}
+
+#[test]
+fn what_opens_leaves_the_right_light_shut_open_and_when_it_is_computed_for_both() {
+    let with_shutter = |z: f32| {
+        let mut frame = room();
+        frame.items.push(thing(10, [2.1, 1.5, z], [0.2, 1.0, 4.4], GREY));
+        frame
+    };
+    let (shut, open) = (with_shutter(0.0), with_shutter(4.4));
+    let models = BTreeMap::new();
+    let pose = *Judge::things(&open).iter().find(|it| it.id == 10).unwrap();
+    let light = Judge::new(&shut, &models).prepare(
+        std::slice::from_ref(&shut.camera),
+        &[shut.sun.direction],
+        &[(pose, Judge::new(&open, &models))],
+    );
+    let light = PreparedLight::from_bytes(&light.to_bytes()).unwrap();
+    assert_eq!(light.poses, [pose]);
+    let sources = Source::all(&shut, &[shut.sun.direction]);
+    assert_eq!(light.sources.len(), sources.len() * 2);
+    let off = |frame: &Frame, share: f32| {
+        let colors = sources.iter().map(|it| it.color(frame));
+        let colors: Vec<Vec3> = colors.clone().chain(colors.map(|it| it * share)).collect();
+        let reader = Reader::new(&light, &colors);
+        let judge = Judge::new(frame, &models);
+        let (mut wrong, mut all) = (0.0, 0.0);
+        for (place, normal) in places() {
+            let right = judge.arriving(place, normal, 4_000, 7);
+            wrong += (reader.arriving(place, normal) - right).abs().element_sum();
+            all += right.element_sum();
+        }
+        wrong / all
+    };
+    let [is_shut, is_open, forgotten] = [off(&shut, 0.0), off(&open, 1.0), off(&open, 0.0)];
+    assert!(is_shut < 0.08 && is_open < 0.08, "{is_shut} {is_open}");
+    assert!(forgotten > 0.5, "{forgotten}");
 }

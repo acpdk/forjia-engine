@@ -26,7 +26,7 @@ use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Eye, Places, Sight, mark_of, seen_ago};
 use crate::small_world::{Placed as Copied, Pose, SHEET_TRIANGLES, SmallWorld, of_cloth, of_hair};
 use crate::things::{FieldPlace, Fields, Thing};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{LatePipeline, Stage, Views, get_ready};
 use crate::{
     Art, Frame, Item, MaterialArt, OnBone, PlacedLamp, PlacedModel, RenderError, coats, cull,
 };
@@ -259,6 +259,35 @@ impl Models {
         }
     }
 
+    /// What draws the loaded models in `stages`.
+    pub(crate) fn late(&self, stages: &[Stage]) -> Vec<&LatePipeline> {
+        let parts = self.loaded.values().flat_map(|it| &it.parts);
+        let looks: BTreeSet<Look> = parts.map(|it| it.look).collect();
+        let sets =
+            self.pipelines.get().into_iter().chain(self.coats.values().map(|it| &it.pipelines));
+        sets.flatten()
+            .filter(|((stage, look), _)| stages.contains(stage) && looks.contains(look))
+            .map(|(_, it)| it)
+            .collect()
+    }
+
+    /// Some of the models of `art`, each with its material, that need everything that they all need.
+    pub(crate) fn one_of_each(&self, art: &Art) -> Vec<(String, Option<String>)> {
+        let plain = art.models.keys().map(|it| (it, None));
+        let coated = art.coated_models.iter().map(|(model, it)| (model, Some(it)));
+        let mut seen = BTreeSet::new();
+        let is_new = |(model, coat): &(&String, Option<&String>)| {
+            let Some(loaded) = self.loaded.get(*model) else { return false };
+            let kind =
+                |it: &Part| (it.look, it.cut.is_some(), loaded.land.is_some(), coat.cloned());
+            let before = seen.len();
+            seen.extend(loaded.parts.iter().map(kind));
+            seen.len() > before || loaded.land.is_some()
+        };
+        let all = plain.chain(coated).filter(is_new);
+        all.map(|(model, coat)| (model.clone(), coat.cloned())).collect()
+    }
+
     /// Those of `looks` are ready at the end, and the others wait until they are used. With `bounces` the
     /// light bounces in every look of the game.
     fn prepare_pipelines(&self, device: &Device, looks: &BTreeSet<Look>, bounces: bool) {
@@ -275,11 +304,9 @@ impl Models {
             pipelines_of(device, &self.layout, &shader, |_, _| false)
         });
         let picture = if bounces { Stage::Around } else { Stage::Picture };
-        for stage in [picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
-            for pipeline in looks.iter().filter_map(|look| pipelines.get(&(stage, *look))) {
-                LatePipeline::force(pipeline);
-            }
-        }
+        let stages = [picture, Stage::Depth, Stage::Shadows, Stage::Moved];
+        let wanted = stages.iter().flat_map(|stage| looks.iter().map(move |look| (*stage, *look)));
+        get_ready(device, wanted.filter_map(|it| pipelines.get(&it)));
     }
 
     /// Prepares the materials of the game for the models that are already loaded.
@@ -1296,12 +1323,11 @@ fn pipelines_of(
             let pipeline = LatePipeline::new(Box::new(move || {
                 create_pipeline(&device, &layout, &shader, (stage, look))
             }));
-            if is_common(stage, look) {
-                LatePipeline::force(&pipeline);
-            }
             pipelines.insert((stage, look), pipeline);
         }
     }
+    let common = pipelines.iter().filter(|((stage, look), _)| is_common(*stage, *look));
+    get_ready(device, common.map(|(_, it)| it));
     pipelines
 }
 

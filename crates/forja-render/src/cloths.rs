@@ -152,6 +152,11 @@ impl Cloths {
         }
     }
 
+    pub(crate) fn late(&self, device: &Device, stages: &[Stage]) -> Vec<&LatePipeline> {
+        let all = self.pipelines.get_or_init(|| self.create_pipelines(device));
+        all.iter().filter(|(it, _)| stages.contains(it)).map(|(_, it)| it).collect()
+    }
+
     fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {
         let shader = Stage::compile(
             device,

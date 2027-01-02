@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use forja_assets::{Field, Font, Model, Patches, Texture, in_parallel};
-use forja_schema::{Blend, Effect, Look, Matter, Pixels, Puppet, Screen, Sheet, TileMap};
+use forja_schema::{
+    Blend, Effect, Look, Matter, Pixels, Puppet, Screen, Sheet, SlowThing, TileMap,
+};
 
 use crate::{MaterialArt, PreparedLight, flames};
 
@@ -48,6 +50,10 @@ pub struct Art {
     pub prepared_light: BTreeMap<String, Arc<PreparedLight>>,
     /// Whether some of its frames may be drawn with fewer pixels, which the first one prepares too.
     pub enlarges: bool,
+    /// What may come while the level is played. The first picture draws one of each where nobody sees it, and
+    /// of everything else that is here, so that none stops a later one. Without it each is prepared when it
+    /// is first drawn, for whoever draws a few pictures and may wait.
+    pub may_show: Option<BTreeSet<SlowThing>>,
     /// The folder where what takes long to find out of its models is kept for the next time. Without it,
     /// it is found out each time.
     pub kept_in: Option<PathBuf>,

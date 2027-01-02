@@ -52,9 +52,13 @@ pub(super) fn begin_maps<'a>(
     })
 }
 
-/// Draws only in the place of a map from now on. Returns what is seen in it.
-pub(super) fn enter(pass: &mut wgpu::RenderPass<'_>, map: &Map) -> Sight {
+/// What is seen in a map.
+pub(super) fn sight_in(map: &Map) -> Sight {
+    Sight::new(map.matrix, map.side)
+}
+
+/// Draws only in the place of a map from now on.
+pub(super) fn enter(pass: &mut wgpu::RenderPass<'_>, map: &Map) {
     let ((left, top), side) = (map.corner, map.side as f32);
     pass.set_viewport(left as f32, top as f32, side, side, 0.0, 1.0);
-    Sight::new(map.matrix, map.side)
 }
