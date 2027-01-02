@@ -2,8 +2,9 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use forja_assets::{Alpha, Material, Mesh, Model, Vertex};
+use forja_assets::{Alpha, Material, Mesh, Model, Texture, TextureUse, Vertex, Wrap};
 use forja_render::{Art, Frame, Image, Item, PlacedCloth, PlacedGroup, PlacedModel, Renderer};
 use forja_schema::{Camera, Cloth, Colors, Look, Pixels, Projection, Shape, Sun};
 use glam::{Quat, Vec3, camera};
@@ -29,6 +30,23 @@ fn floor(roughness: f32) -> Model {
     Model { meshes: vec![mesh], textures: Vec::new(), rig: None, bounds, ignored: Vec::new() }
 }
 
+/// A floor with a fine relief, another in each of 128 squares to a side of its 6 metres.
+fn bumpy() -> Model {
+    let mut model = floor(0.2);
+    let mesh = &mut model.meshes[0];
+    let places = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+    for (vertex, uv) in mesh.vertices.iter_mut().zip(places) {
+        vertex.uv = uv;
+    }
+    let chance = |at: u32| (at.wrapping_mul(2_654_435_761) >> 16) as u8 % 61;
+    let rgba = (0..128 * 128).flat_map(|at| [98 + chance(at), 98 + chance(at + 77_777), 250, 255]);
+    model.textures = vec![Arc::new(Texture { width: 128, height: 128, rgba: rgba.collect() })];
+    let (wrap_u, wrap_v) = (Wrap::Repeat, Wrap::Repeat);
+    mesh.material.normal_texture =
+        Some(TextureUse { index: 0, wrap_u, wrap_v, is_pixelated: false });
+    model
+}
+
 /// A floor whose red comes only from its corners.
 fn painted() -> Model {
     let mut model = floor(1.0);
@@ -48,6 +66,7 @@ fn renderer(pixels: Option<Pixels>) -> Renderer {
     let mut glass = floor(0.0);
     glass.meshes[0].material.alpha = Alpha::Blend;
     models.insert("glass".to_string(), glass);
+    models.insert("bumpy".to_string(), bumpy());
     models.insert("painted".to_string(), painted());
     let mut renderer = Renderer::new().unwrap();
     let looks = vec![Look { bounced_light: true, mirrors: true, ..Look::default() }];
@@ -227,9 +246,9 @@ fn a_mirror_shows_what_is_behind_the_camera() {
     assert_eq!(seen, [true, true, false, true]);
 }
 
-/// A camera that walks over a wet floor with boxes of two colours.
-fn walk(step: u16, resolution: f32) -> Frame {
-    let mut frame = frame("wet", true);
+/// A camera that walks over a floor with boxes of two colours.
+fn walk(floor: &str, step: u16, resolution: f32) -> Frame {
+    let mut frame = frame(floor, true);
     let along = f32::from(step) * 0.03;
     frame.camera.position[2] -= along;
     frame.camera.target[2] -= along;
@@ -259,12 +278,33 @@ fn grain(one: &Image, other: &Image) -> f64 {
 #[test]
 fn what_a_rough_floor_shows_has_no_grain_while_the_camera_walks() {
     let renderer = renderer(None);
-    let next = |step| renderer.render_next(&walk(step, 1.0), SIDE, SIDE).unwrap();
-    let before = (0..20).map(next).last().unwrap();
-    let (walking, still) = (next(20), renderer.render(&walk(20, 1.0), SIDE, SIDE).unwrap());
-    let (flicker, wrong) = (grain(&walking, &before), grain(&walking, &still));
-    assert!(flicker < 0.6, "{flicker}");
-    assert!(wrong < 1.25, "{wrong}");
+    for (floor, most_flicker, most_wrong) in [("wet", 0.6, 1.25), ("bumpy", 1.3, 2.1)] {
+        let at = |step| walk(floor, step, 1.0);
+        let next = |step| renderer.render_next(&at(step), SIDE, SIDE).unwrap();
+        let before = (0..20).map(next).last().unwrap();
+        let (walking, still) = (next(20), renderer.render(&at(20), SIDE, SIDE).unwrap());
+        let (flicker, wrong) = (grain(&walking, &before), grain(&walking, &still));
+        assert!(flicker < most_flicker, "{floor}: {flicker}");
+        assert!(wrong < most_wrong, "{floor}: {wrong}");
+        renderer.forget();
+    }
+}
+
+#[test]
+fn what_moves_leaves_nothing_of_it_in_a_rough_floor() {
+    let renderer = renderer(None);
+    let at = |step: u16| {
+        let mut frame = frame("wet", true);
+        frame.items =
+            vec![item(Vec3::new(f32::from(step) * 0.06 - 1.2, 1.0, -1.0), 0.6, [0.9, 0.0, 0.0])];
+        frame.quality.steady = true;
+        frame
+    };
+    let last = (0..30).map(|step| renderer.render_next(&at(step), SIDE, SIDE).unwrap()).last();
+    let (last, still) = (last.unwrap(), renderer.render(&at(29), SIDE, SIDE).unwrap());
+    let change = last.rgba.iter().zip(&still.rgba).map(|(a, b)| f64::from(a.abs_diff(*b)));
+    let change = change.skip(110 * SIDE as usize * 4).sum::<f64>() / (90.0 * f64::from(SIDE) * 4.0);
+    assert!(change < 1.8, "{change}");
 }
 
 #[test]
@@ -274,7 +314,7 @@ fn reflections_get_no_grain_when_the_resolution_changes() {
         renderer.forget();
         let next = |step| {
             let resolution = if step < 20 { first } else { 0.9 };
-            renderer.render_next(&walk(step, resolution), SIDE, SIDE).unwrap()
+            renderer.render_next(&walk("wet", step, resolution), SIDE, SIDE).unwrap()
         };
         (0..21).map(next).last().unwrap()
     };
