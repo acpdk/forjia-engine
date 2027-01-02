@@ -21,6 +21,8 @@ const MOST_SUNS: usize = 8;
 const SAME_SUN: f32 = 0.9986;
 /// What moves less than this, in metres and in parts of its rotation, is still.
 const STILL: f32 = 0.01;
+/// Most things that open: each one takes twice as long again as the rest of the level.
+const MOST_OPEN: usize = 8;
 
 #[derive(Args)]
 pub(crate) struct PrepareLightOptions {
@@ -28,6 +30,10 @@ pub(crate) struct PrepareLightOptions {
     /// Logs of whole plays, best of players that go to every place that can be reached
     #[arg(long, num_args = 1.., required = true)]
     inputs: Vec<String>,
+    /// Entities that open and close in the plays, such as doors: the light goes with them. Each one takes
+    /// twice as long again
+    #[arg(long, num_args = 1..=MOST_OPEN)]
+    opens: Vec<String>,
 }
 
 /// What some plays saw.
@@ -36,6 +42,8 @@ struct Plays {
     /// The first picture, whose things the others are compared with.
     first: Option<Frame>,
     moved: BTreeSet<u64>,
+    /// The places that each of the things that open had.
+    opens: BTreeMap<u64, Vec<PreparedThing>>,
     cameras: Vec<Camera>,
     suns: Vec<Vec3>,
     /// The brightest colour of each lamp and of the sun, to know what matters.
@@ -62,7 +70,8 @@ pub(crate) fn prepare_light<G: Game>(
     check_output_path(&out, "light")?;
     let logs: Vec<_> =
         options.inputs.iter().map(|path| read_inputs::<G>(path)).collect::<Result<_, _>>()?;
-    let mut plays = Plays::default();
+    let opens = options.opens.iter().map(|it| (number_of(it), Vec::new())).collect();
+    let mut plays = Plays { opens, ..Plays::default() };
     let ticks = u64::from(G::TICKS_PER_SECOND.div_ceil(LOOKS_IN_A_SECOND));
     for inputs in &logs {
         let mut replay = Replay::of(Simulation::new(game, levels.levels()), inputs);
@@ -79,13 +88,26 @@ pub(crate) fn prepare_light<G: Game>(
         }
     }
     let art = levels.load_art(None, None)?;
+    let still = options.opens.iter().filter(|it| plays.poses(number_of(it)).is_empty());
+    let still: Vec<&String> = still.collect();
+    if !still.is_empty() {
+        let summary = "some things of --opens do not move in the plays";
+        let next = "Give a log of a play that opens them, or leave them out.";
+        return Err(Envelope::bad_input(summary, json!({ "still": still })).with_next(next));
+    }
+    let poses: Vec<PreparedThing> = plays.opens.keys().flat_map(|it| plays.poses(*it)).collect();
+    plays.moved.retain(|it| !plays.opens.contains_key(it));
     let moved = plays.moved.clone();
     let (cameras, suns) = (plays.cameras.clone(), plays.suns());
     let Some(frame) = plays.still(&art) else {
         let summary = "the plays are empty, so the camera saw nothing";
         return Err(Envelope::check_failed(summary, Value::Null));
     };
-    let light = Judge::of_art(&frame, &art).prepare(&cameras, &suns);
+    let frames: Vec<(PreparedThing, Frame)> =
+        poses.into_iter().map(|it| (it, with_pose(&frame, &it))).collect();
+    let others: Vec<(PreparedThing, Judge<'_>)> =
+        frames.iter().map(|(pose, frame)| (*pose, Judge::of_art(frame, &art))).collect();
+    let light = Judge::of_art(&frame, &art).prepare(&cameras, &suns, &others);
     let bytes = light.to_bytes();
     write_bytes(&out, &bytes)?;
     let names = levels.first.entities.iter().map(|it| &it.id);
@@ -97,6 +119,7 @@ pub(crate) fn prepare_light<G: Game>(
         "metres_between_places": light.coarsest,
         "suns": suns.len(),
         "lamps": light.sources.iter().filter(|it| is_lamp(&it.kind)).count(),
+        "places_of_what_opens": light.poses.len(),
         "left_out_because_they_move": moved,
         "left_out": Judge::leaves_out(&frame, &art),
     });
@@ -132,6 +155,13 @@ impl Plays {
         self.moved.extend(frame.cloths.iter().map(|it| it.item.id));
         self.moved.extend(frame.pieces.iter().map(|it| it.item.id));
         let things = Judge::things(&frame);
+        for thing in &things {
+            if let Some(places) = self.opens.get_mut(&thing.id)
+                && places.last().is_none_or(|it| !is_still(it, thing))
+            {
+                places.push(*thing);
+            }
+        }
         let Some(first) = &self.first else {
             self.first = Some(frame);
             return;
@@ -146,6 +176,26 @@ impl Plays {
         }
         // What is gone.
         self.moved.extend(left.keys());
+    }
+
+    /// The places of something that opens with which its light is computed, besides the first one: the
+    /// farthest from that, and the one that is most in the middle.
+    fn poses(&self, id: u64) -> Vec<PreparedThing> {
+        let Some([first, rest @ ..]) = self.opens.get(&id).map(Vec::as_slice) else {
+            return Vec::new();
+        };
+        let far = |it: &PreparedThing| first.far_from(it.position, it.rotation);
+        let Some(last) = rest.iter().max_by(|a, b| far(a).total_cmp(&far(b))) else {
+            return Vec::new();
+        };
+        if far(last) < STILL {
+            return Vec::new();
+        }
+        let off = |it: &PreparedThing| (far(it) - last.far_from(it.position, it.rotation)).abs();
+        let middle = rest.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
+        // One almost at an end would say nothing new.
+        let middle = middle.filter(|it| off(it) < far(last) * 0.5);
+        middle.into_iter().chain([last]).copied().collect()
     }
 
     /// The directions of the sun, spread evenly when it passes through too many.
@@ -168,6 +218,17 @@ impl Plays {
         frame.sun.color = self.sun.into();
         Some(frame)
     }
+}
+
+/// The same with one of its things elsewhere.
+fn with_pose(frame: &Frame, pose: &PreparedThing) -> Frame {
+    let mut frame = frame.clone();
+    let models = frame.models.iter_mut().map(|it| &mut it.item);
+    let coats = frame.coats.iter_mut().map(|it| &mut it.item);
+    for item in frame.items.iter_mut().chain(models).chain(coats).filter(|it| it.id == pose.id) {
+        (item.position, item.rotation) = (pose.position, pose.rotation);
+    }
+    frame
 }
 
 fn by_id(things: &[PreparedThing]) -> BTreeMap<u64, &PreparedThing> {
@@ -252,11 +313,13 @@ mod tests {
             std::fs::write(path("scene.json"), scene.to_string()).unwrap();
         };
         std::fs::write(path("play.json"), r#"{"format": 1, "ticks": 90, "spans": []}"#).unwrap();
-        let run = |command: &str| {
+        let run_with = |command: &str, more: &[&str]| {
             let arguments = ["game", command, &path("scene.json"), "--inputs", &path("play.json")];
+            let arguments = arguments.iter().chain(more);
             let answer = Cli::try_parse_from(arguments).unwrap().execute(&Lift).to_json();
             serde_json::from_str::<Value>(&answer).unwrap()
         };
+        let run = |command: &str| run_with(command, &[]);
         write(-1.0, "a.light");
         let missing = run("check");
         let made = run("prepare-light");
@@ -268,8 +331,17 @@ mod tests {
         let damaged = run("check");
         write(-1.0, "a.png");
         let other = run("check");
+        write(-1.0, "a.light");
+        let still = run_with("prepare-light", &["--opens", "lift", "wall"]);
+        let opens = run_with("prepare-light", &["--opens", "lift"]);
+        let of_opens = run("check");
         std::fs::remove_dir_all(&folder).unwrap();
 
+        assert_eq!(still["ok"], json!(false), "{still}");
+        assert!(still.to_string().contains(r#""still":["wall"]"#), "{still}");
+        assert_eq!(opens["data"]["left_out_because_they_move"], json!(["flag"]), "{opens}");
+        assert_eq!(opens["data"]["places_of_what_opens"], json!(2), "{opens}");
+        assert_eq!((&of_opens["ok"], &of_opens["warnings"]), (&json!(true), &json!([])));
         assert!(missing.to_string().contains("Run `prepare-light`"), "{missing}");
         assert_eq!(made["data"]["left_out_because_they_move"], json!(["lift", "flag"]), "{made}");
         assert!(made["data"]["cubes"].as_u64() > Some(0), "{made}");

@@ -4,7 +4,7 @@
 )]
 #![allow(clippy::arithmetic_side_effects, reason = "only numbers with a point are added up")]
 
-use glam::Vec4;
+use glam::{Quat, Vec3, Vec4};
 
 /// The light that arrives from all sides, computed before the game is played and kept apart for each
 /// source, so that a lamp, the sun or the sky may change their colour. `forja-judge` makes it.
@@ -22,6 +22,8 @@ pub struct PreparedLight {
     pub below: Vec<f32>,
     /// Whether the sun arrives at each place: a bit for each of its directions, in the order of `sources`.
     pub sunny: Vec<u32>,
+    /// Other places of some of those things, as of a door that opens.
+    pub poses: Vec<PreparedThing>,
     /// The light of each source.
     pub sources: Vec<PreparedSource>,
     /// The things that were there: their identifier, position, rotation and size.
@@ -33,6 +35,8 @@ pub struct PreparedLight {
 pub struct PreparedSource {
     /// Which one it is.
     pub kind: PreparedKind,
+    /// 0, or the number from 1 of the one of [`PreparedLight::poses`] of which this is only what changes.
+    pub pose: u32,
     /// The places that it lights enough to be seen.
     pub places: Vec<u32>,
     /// Its light in each one, as [`pack_light`] writes it.
@@ -70,7 +74,7 @@ pub struct PreparedThing {
 }
 
 const START: &[u8; 8] = b"FORJALIT";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// How large the numbers of a colour are goes in 10 bits, as steps of a power of 2 from this one.
 const SMALLEST_POWER: f32 = -20.0;
@@ -126,12 +130,14 @@ impl PreparedLight {
         out.floats(&self.below);
         out.count(self.sunny.len());
         self.sunny.iter().for_each(|it| out.number(*it));
-        out.count(self.things.len());
-        for thing in &self.things {
-            out.0.extend(thing.id.to_le_bytes());
-            out.floats(&thing.position);
-            out.floats(&thing.rotation);
-            out.floats(&thing.size);
+        for things in [&self.things, &self.poses] {
+            out.count(things.len());
+            for thing in things {
+                out.0.extend(thing.id.to_le_bytes());
+                out.floats(&thing.position);
+                out.floats(&thing.rotation);
+                out.floats(&thing.size);
+            }
         }
         out.count(self.sources.len());
         for source in &self.sources {
@@ -144,6 +150,7 @@ impl PreparedLight {
                 PreparedKind::Lamp(id, place) => (5, id, place),
             };
             out.number(kind);
+            out.number(source.pose);
             out.0.extend(id.to_le_bytes());
             out.floats(&place);
             out.count(source.places.len());
@@ -178,13 +185,14 @@ impl PreparedLight {
         })?;
         let below = file.list(Reader::float)?;
         let sunny = file.list(Reader::number)?;
-        let things = file.list(|it| {
+        let thing = |it: &mut Reader<'_>| {
             let id = it.long()?;
             let (position, rotation, size) = (it.floats()?, it.floats()?, it.floats()?);
             Some(PreparedThing { id, position, rotation, size })
-        })?;
+        };
+        let (things, poses) = (file.list(thing)?, file.list(thing)?);
         let sources = file.list(|it| {
-            let (kind, id, place) = (it.number()?, it.long()?, it.floats()?);
+            let (kind, pose, id, place) = (it.number()?, it.number()?, it.long()?, it.floats()?);
             let kind = match kind {
                 0 => PreparedKind::SkyTop,
                 1 => PreparedKind::SkyHorizon,
@@ -199,9 +207,9 @@ impl PreparedLight {
             for _ in &places {
                 light.push([it.number()?, it.number()?, it.number()?, it.number()?]);
             }
-            Some(PreparedSource { kind, places, light })
+            Some(PreparedSource { kind, pose, places, light })
         })?;
-        let light = Self { coarsest, levels, cubes, places, below, sunny, sources, things };
+        let light = Self { coarsest, levels, cubes, places, below, sunny, things, poses, sources };
         (file.0.is_empty() && light.is_whole()).then_some(light)
     }
 
@@ -218,10 +226,19 @@ impl PreparedLight {
             && self.levels.iter().map(Vec::len).sum::<usize>() == count
             && self.places as usize <= count.saturating_mul(125)
             && self.below.len() == self.places as usize
+            && self.sources.iter().all(|it| it.pose as usize <= self.poses.len())
             && self.sunny.len() == self.places as usize
             && self.sources.iter().all(|it| it.places.len() <= self.places as usize)
             && cubes.all(|it| it < count)
             && places.all(|it| *it < self.places)
+    }
+}
+
+impl PreparedThing {
+    /// How far it is from another place: metres, and each radian that it is turned as one more.
+    pub fn far_from(&self, position: [f32; 3], rotation: [f32; 4]) -> f32 {
+        let turned = Quat::from_array(self.rotation).dot(Quat::from_array(rotation));
+        Vec3::from(self.position).distance(position.into()) + turned.abs().min(1.0).acos() * 2.0
     }
 }
 
@@ -296,11 +313,13 @@ mod tests {
             sources: vec![
                 PreparedSource {
                     kind: PreparedKind::Sun([0.0, 1.0, 0.0]),
+                    pose: 0,
                     places: vec![0, 2],
                     light: vec![[1, 2, 3, 4]; 2],
                 },
                 PreparedSource {
                     kind: PreparedKind::Lamp(7, [1.0, 2.0, 3.0]),
+                    pose: 1,
                     places: vec![],
                     light: vec![],
                 },
@@ -309,6 +328,12 @@ mod tests {
                 id: 9,
                 position: [1.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
+                size: [2.0; 3],
+            }],
+            poses: vec![PreparedThing {
+                id: 9,
+                position: [3.0; 3],
+                rotation: [0.0, 1.0, 0.0, 0.0],
                 size: [2.0; 3],
             }],
         }

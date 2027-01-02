@@ -12,8 +12,10 @@ import check_crates
 import check_pictures
 import check_repository as repository
 import compare_speed
+import compare_work
 import play_android
 import published
+import slow_tests
 import test_together
 import windows_driver
 
@@ -85,6 +87,48 @@ class Speed(unittest.TestCase):
         self.assertTrue(is_slower([11.0, 11.1, 15.2]))
         self.assertFalse(is_slower([8.0, 8.0, 8.0]))
         self.assertTrue(is_slower([10.0, 10.2, 14.0], longest=60.0), "a new stutter")
+
+
+class Work(unittest.TestCase):
+    BEFORE = compare_work.work_of([8_000_000, 6_000_000, 2_400_000, 2_000_000, 2_000_000], pictures=4)
+
+    def grew(self, **changed):
+        """`others` are three pictures, and what no change names stays as it was."""
+        return compare_work.compare(self.BEFORE, {**self.BEFORE, **changed})["grew"]
+
+    def test_what_comes_before_the_first_picture_is_apart(self):
+        self.assertEqual(self.BEFORE, {"prepare": 8_000_000, "first": 6_000_000,
+                                       "others": [2_400_000, 2_000_000, 2_000_000]})
+
+    def test_what_is_drawn_to_load_a_level_is_of_the_first_picture(self):
+        work = compare_work.work_of([8, 5, 2, 3, 4], pictures=3)
+        self.assertEqual(work, {"prepare": 8, "first": 7, "others": [3, 4]})
+
+    def test_only_what_grew_over_its_limit_is_told(self):
+        self.assertEqual(self.grew(), [])
+        self.assertEqual(self.grew(prepare=8_080_000, others=[2_000_000, 2_004_000, 2_004_000]), [])
+        self.assertEqual(self.grew(prepare=8_800_000), ["prepare"], "longer shaders")
+        self.assertEqual(self.grew(others=[2_424_000, 2_020_000, 2_020_000]), ["picture"])
+        self.assertEqual(self.grew(others=[2_400_000, 2_300_000, 2_000_000]), ["worst"],
+                         "a new stutter, smaller than the largest picture")
+
+    def test_a_known_cost_needs_its_reason(self):
+        self.assertEqual(compare_work.reasons_in("feat: rain\n\nCosts-more: wet ground\nSigned-off-by: A"),
+                         ["wet ground"])
+        self.assertEqual(compare_work.reasons_in("Costs-more:\nIt says Costs-more: nothing"), [])
+
+
+class SlowTests(unittest.TestCase):
+    def test_reads_the_seconds_of_each_program(self):
+        log = ("2027-01-01T12:54:14.9Z lights-99750431a67bfc16: ok in 72 s\r\n"
+               "2027-01-01T12:54:15.9Z lights-99750431a67bfc17: FAILED with -1 in 8 s\n"
+               "2027-01-01T12:54:16.9Z 2 programs with tests passed\n")
+        self.assertEqual(slow_tests.times_in(log), {"lights": 80})
+
+    def test_a_slow_computer_is_not_a_slow_test(self):
+        before = [{"still": 40, "quick": 1, "new": 90}] + [{"still": seconds, "quick": 1} for seconds in (45, 80, 300)]
+        self.assertEqual(slow_tests.slow_ones({"still": 160, "quick": 50, "new": 900}, before), [])
+        self.assertEqual(slow_tests.slow_ones({"still": 270}, before), [("still", 270, 80)])
 
 
 class SlowPhone:
