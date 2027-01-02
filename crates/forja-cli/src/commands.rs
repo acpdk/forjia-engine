@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use forja_core::{Game, MAX_TICKS_PER_SECOND, Status, controls_of, first_difference};
 use forja_render::Art;
-use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds, TouchMark};
+use forja_schema::{Bindings, InputLog, Promises, Region, Scene, Sounds, TouchMark};
 use serde_json::{Value, json};
 
 use crate::art::uneven_images;
@@ -17,7 +18,9 @@ use crate::levels::LevelFiles;
 use crate::models::describe_models;
 use crate::play::{PlayOptions, live};
 use crate::promises::Watch;
-use crate::report::{describe, status_name, unwritable_state, with_warnings};
+use crate::report::{
+    describe, describe_regions, status_name, unwritable_state, warn_of_regions_away, with_warnings,
+};
 use crate::save::{SaveOptions, SavedGame};
 
 #[cfg(target_arch = "wasm32")]
@@ -218,6 +221,7 @@ pub(crate) struct Files {
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
     Scene,
+    Region,
     Input,
     Bindings,
     Sounds,
@@ -338,6 +342,7 @@ impl From<Ending> for Status {
 fn schema<G: Game>(format: Format) -> Envelope {
     let schema = match format {
         Format::Scene => schemars::schema_for!(Scene),
+        Format::Region => schemars::schema_for!(Region),
         Format::Input => schemars::schema_for!(InputLog),
         Format::Bindings => schemars::schema_for!(Bindings),
         Format::Sounds => schemars::schema_for!(Sounds),
@@ -390,7 +395,10 @@ fn check<G: Game>(
     }
     let models = describe_models(&art.models);
     let data = json!({ "entities": levels.first.entities.len(), "ticks": ticks, "models": models,
-        "levels": levels.names().collect::<Vec<_>>() });
+        "levels": levels.names().collect::<Vec<_>>(),
+        "regions": levels.scenes().filter_map(|(file, scene)| {
+            Some((file, describe_regions(scene.regions.as_ref()?)))
+        }).collect::<BTreeMap<_, _>>() });
     let envelope = Envelope::success("No mistakes found", data);
     let warnings = levels.scenes().flat_map(|(file, scene)| {
         let warnings = uneven_images(scene).into_iter().chain(lost_shadows(scene));
@@ -426,10 +434,7 @@ fn play<G: Game>(
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
     let mut replay = files.from.replay(game, &levels, &inputs)?;
-    let is_known = |id: &String| {
-        let mut placed = levels.scenes().flat_map(|(_, scene)| &scene.entities);
-        replay.world().bodies.contains_key(id) || placed.any(|it| it.id == *id)
-    };
+    let is_known = |id: &String| replay.world().bodies.contains_key(id) || levels.has_entity(id);
     if let Some(id) = shown.iter().find(|id| !is_known(id)) {
         return Err(Envelope::bad_input(format!("the scene has no entity `{id}`"), Value::Null));
     }
@@ -472,7 +477,9 @@ fn play<G: Game>(
     };
     let unused = watch.iter().flat_map(Watch::never_checked);
     let warnings = unused.chain(faults.and_then(|it| it.warning()));
-    Ok(with_warnings(warnings.fold(envelope, Envelope::with_warning), replay.world()))
+    let envelope = warnings.fold(envelope, Envelope::with_warning);
+    let envelope = warn_of_regions_away(envelope, replay.world(), shown);
+    Ok(with_warnings(envelope, replay.world()))
 }
 
 fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
@@ -552,7 +559,7 @@ pub(crate) mod tests {
     use forja_core::{Input, MenuControls, World};
     use forja_schema::Diagnostic;
 
-    const EMPTY_SCENE: &str = r#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera":
+    pub(crate) const EMPTY_SCENE: &str = r#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera":
         {"position": [0, 1, 1], "target": [0, 0, 0],
          "projection": {"kind": "orthographic", "height": 1}}, "entities": []}"#;
 
@@ -596,6 +603,7 @@ pub(crate) mod tests {
         std::fs::write(path("scene.json"), scene).unwrap();
         std::fs::write(path("inputs.json"), r#"{"format": 1, "ticks": 5, "spans": []}"#).unwrap();
         for (file, bytes) in files {
+            std::fs::create_dir_all(folder.join(file).parent().unwrap()).unwrap();
             std::fs::write(path(file), bytes).unwrap();
         }
         let (scene, inputs, out) = (path("scene.json"), path("inputs.json"), path("out.png"));
@@ -614,7 +622,7 @@ pub(crate) mod tests {
 
     pub(crate) struct Answer {
         pub(crate) json: Value,
-        picture: Vec<u8>,
+        pub(crate) picture: Vec<u8>,
     }
 
     #[test]

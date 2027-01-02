@@ -178,13 +178,8 @@ impl SoftThings {
         }
     }
 
-    /// Ends `tick`, which lasts `seconds`, once everything has moved.
-    pub(crate) fn advance(
-        &mut self,
-        (tick, seconds): (u64, f32),
-        bodies: &mut BTreeMap<String, Body>,
-        wind: Option<&Wind>,
-    ) {
+    /// Puts what is worn beside who wears it.
+    pub(crate) fn follow_wearers(&self, bodies: &mut BTreeMap<String, Body>) {
         for (id, (worn, beside)) in &self.worn {
             let Some(wearer) = bodies.get(&worn.by).map(Place::of) else { continue };
             if let Some(body) = bodies.get_mut(id) {
@@ -192,6 +187,16 @@ impl SoftThings {
                 (body.position, body.rotation) = (position, rotation);
             }
         }
+    }
+
+    /// Ends `tick`, which lasts `seconds`, once everything has moved.
+    pub(crate) fn advance(
+        &mut self,
+        (tick, seconds): (u64, f32),
+        bodies: &mut BTreeMap<String, Body>,
+        wind: Option<&Wind>,
+    ) {
+        self.follow_wearers(bodies);
         let air = Air::new(wind, tick as f64 * f64::from(seconds));
         let (gravity, bodies) = (self.gravity, &*bodies);
         // None of them pushes another one, so their order does not matter.

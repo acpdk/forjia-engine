@@ -18,6 +18,18 @@ pub fn parse_scene(text: &str) -> Result<Scene, Vec<Diagnostic>> {
     fail_on_any(scene.validate()).map(|()| scene)
 }
 
+/// Reads the file of a region of `scene` called `name`, and puts what it has in it.
+///
+/// # Errors
+/// As [`parse_scene`].
+pub fn parse_region(text: &str, name: &str, scene: &mut Scene) -> Result<(), Vec<Diagnostic>> {
+    let region = parse(text, &as_in_schema("region"))?;
+    scene.add_region(name, region).map_err(|mut found| {
+        limit(&mut found);
+        found
+    })
+}
+
 /// Reads an input log and validates it against the controls the game understands.
 ///
 /// # Errors

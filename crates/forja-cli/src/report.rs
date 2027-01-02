@@ -7,7 +7,7 @@ use forja_render::{
     PlacedPool, PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater, Quality,
     RenderError,
 };
-use forja_schema::{Forces, SoundLoop};
+use forja_schema::{Forces, Regions, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -35,6 +35,7 @@ pub(crate) fn describe<S: Serialize>(
         "tick": world.ticks_played(),
         "menu": world.open_menu_entry().map(|(name, entry)| describe_menu(world, name, entry)),
         "level": world.level(),
+        "regions": world.regions().collect::<Vec<_>>(),
         "hash": format!("{hash:016x}"),
         "state": state,
         "forces": forces,
@@ -79,7 +80,7 @@ pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Va
 /// An entity as the rules see it. One of cloth or hair also says how that is, and a puppet where its
 /// bones are.
 fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
-    let mut entity = json!(world.bodies.get(id));
+    let mut entity = json!(world.bodies.get(id).or_else(|| world.body_away(id)));
     if let (Some(fields), Some(soft)) = (entity.as_object_mut(), world.soft_thing(id)) {
         fields.insert("soft".into(), json!(soft.report()));
     }
@@ -123,6 +124,38 @@ pub(crate) fn with_warnings<S: Serialize>(envelope: Envelope, world: &World<S>) 
         0 => late,
         hidden => late.with_warning(format!("{hidden} earlier event(s) are not shown")),
     }
+}
+
+/// Says which of the entities asked for are in a region that is not in the game now.
+pub(crate) fn warn_of_regions_away<S: Serialize>(
+    envelope: Envelope,
+    world: &World<S>,
+    shown: &[String],
+) -> Envelope {
+    let here: Vec<String> = world.regions().collect();
+    let is_away = |id: &&String| {
+        let region = id.split_once('.').map(|(region, _)| region);
+        !world.bodies.contains_key(*id) && region.is_some_and(|it| here.iter().all(|at| at != it))
+    };
+    shown.iter().filter(is_away).fold(envelope, |envelope, id| {
+        envelope.with_warning(format!(
+            "`{id}` is far from the player, in a region that is not in the game now: it is shown as \
+             it was left, or `null` when it is as its file says or was removed"
+        ))
+    })
+}
+
+/// How large the map of a scene is.
+pub(crate) fn describe_regions(regions: &Regions) -> Value {
+    let (columns, rows) = regions.size();
+    let (most, cell) = regions.most_near(|entities| entities.len() as u64);
+    json!({
+        "columns": columns,
+        "rows": rows,
+        "files": regions.files().map(|(name, all)| (name, all.len())).collect::<BTreeMap<_, _>>(),
+        "most_entities_at_once": most,
+        "most_entities_around": cell,
+    })
 }
 
 /// What the camera sees now.

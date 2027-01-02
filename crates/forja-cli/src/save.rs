@@ -106,7 +106,7 @@ pub(crate) fn refuse_to_replace<'a>(
 ) -> Result<(), Envelope> {
     let Ok(out) = out.canonicalize() else { return Ok(()) };
     let same = |path: &String| Path::new(path).canonicalize().is_ok_and(|path| path == out);
-    let mut read = levels.scenes().map(|(file, _)| file).chain(others.into_iter().cloned());
+    let mut read = levels.files().chain(others.into_iter().cloned());
     match read.find(same) {
         None => Ok(()),
         Some(path) => {

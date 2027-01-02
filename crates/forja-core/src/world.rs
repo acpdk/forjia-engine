@@ -20,6 +20,7 @@ use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
 use crate::pools::Pools;
 use crate::puppets::Puppets;
+use crate::regions::RegionState;
 use crate::ripples::{Ripple, Ripples};
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
 use crate::soft::{SoftThing, SoftThings};
@@ -106,6 +107,9 @@ pub struct World<S> {
     /// A game without smoke has the hash that it had before there was any.
     #[serde(default, skip_serializing_if = "Smokes::is_empty")]
     smokes: Smokes,
+    /// Which regions of the map are there, and how the others were left.
+    #[serde(default, skip_serializing_if = "RegionState::is_empty")]
+    regions: RegionState,
     /// The cloth and the hair.
     #[serde(default, skip_serializing_if = "SoftThings::is_empty")]
     pub(crate) soft: SoftThings,
@@ -264,6 +268,7 @@ impl<S: Clone + Serialize> World<S> {
             level: self.level.clone(),
             entering: self.entering.clone(),
             smokes: self.smokes.clone(),
+            regions: self.regions.clone(),
             soft: self.soft.clone(),
             pools: self.pools.clone(),
             events: self.new_events().cloned().collect(),
@@ -274,6 +279,7 @@ impl<S: Clone + Serialize> World<S> {
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
         let mut world = Self::without_physics(scene, state);
+        world.follow_regions(scene, true);
         world.start_physics(scene);
         world.trails.record(0, 0.0, &world.bodies);
         world
@@ -319,6 +325,7 @@ impl<S: Serialize> World<S> {
             level: None,
             entering: None,
             smokes: Smokes::default(),
+            regions: RegionState::default(),
             soft: SoftThings::new(gravity_of(scene)),
             pools: Pools::new(scene),
         }
@@ -360,6 +367,7 @@ impl<S: Serialize> World<S> {
             menu: _,
             physics,
             smokes,
+            regions: _,
             soft,
             pools,
             trails,
@@ -390,6 +398,9 @@ impl<S: Serialize> World<S> {
         let before = std::mem::replace(&mut self.bodies, bodies);
         let start = self.tick.saturating_add(1);
         self.bodies.values_mut().for_each(|body| body.start_at(start));
+        let state = |_| RegionState::starting_at(start);
+        self.regions = scene.regions.as_ref().map(state).unwrap_or_default();
+        self.follow_regions(scene, true);
         before
     }
 
@@ -531,6 +542,29 @@ impl<S: Serialize> World<S> {
     /// The holes in the smoke, as large as they are now.
     pub fn smoke_holes(&self) -> impl Iterator<Item = SmokeHole> {
         self.smokes.holes()
+    }
+
+    /// Names of the regions of the map that are there now, such as `3_5` for column 3 and row 5. Their
+    /// entities are in `bodies` with the name before their id, such as `3_5.door`.
+    ///
+    /// An entity that the rules add with such an id goes away and comes back as the others, so its id
+    /// has to be new in the whole game: look for it in [`body_away`](Self::body_away) too.
+    pub fn regions(&self) -> impl Iterator<Item = String> {
+        self.regions.here()
+    }
+
+    /// An entity of a region that is not there now, if it is not as its file says.
+    pub fn body_away(&self, id: &str) -> Option<&Body> {
+        self.regions.body_away(id)
+    }
+
+    /// Changes which regions of the map are there, before anything moves, so that who arrives finds
+    /// the floor. `all` that are near come at once, instead of little by little.
+    pub(crate) fn follow_regions(&mut self, scene: &Scene, all: bool) {
+        if let Some(regions) = &scene.regions {
+            self.soft.follow_wearers(&mut self.bodies);
+            self.regions.follow(regions, &self.camera, &mut self.bodies, all);
+        }
     }
 
     /// How the cloth or the hair of an entity is now.
@@ -719,7 +753,7 @@ impl Default for Body {
 
 impl Body {
     /// Counts what its scene says that starts at a tick from `tick`, when the level is entered.
-    fn start_at(&mut self, tick: u64) {
+    pub(crate) fn start_at(&mut self, tick: u64) {
         let starts = [
             self.animation.as_mut().map(|it| &mut it.start),
             self.sprite.as_mut().map(|it| &mut it.start),

@@ -4,8 +4,9 @@ use forja_schema::{Entity, Scene};
 
 /// Why the lamps with `flat_shadows` and the entities with `blocks_light` of a scene change nothing.
 pub(crate) fn lost_shadows(scene: &Scene) -> Option<String> {
-    let lamp = scene.entities.iter().find(|it| it.lamp.as_ref().is_some_and(|it| it.flat_shadows));
-    let blocker = scene.entities.iter().find(|it| it.blocks_light);
+    let entities = || scene.all_entities().map(|(_, entity)| entity);
+    let lamp = entities().find(|it| it.lamp.as_ref().is_some_and(|it| it.flat_shadows));
+    let blocker = entities().find(|it| it.blocks_light);
     let bounces = scene.look.as_ref().is_some_and(|it| it.bounced_light);
     match (lamp, blocker) {
         (None, None) => None,
@@ -22,7 +23,7 @@ pub(crate) fn lost_shadows(scene: &Scene) -> Option<String> {
             blocker.id
         )),
         (Some(lamp), Some(_)) => {
-            let is_seen = scene.entities.iter().any(|it| receives_light(scene, it));
+            let is_seen = entities().any(|it| receives_light(scene, it));
             (!is_seen).then(|| {
                 format!(
                     "`{}`: its shadows are not seen, because no sheet receives light; `\"lit\": true`, \

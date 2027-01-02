@@ -8,7 +8,7 @@ use crate::{Diagnostic, Scene, Space};
 const MIN_VOLUME: f32 = 0.5;
 const MAX_VOLUME: f32 = 1_000.0;
 /// Most space that all the smoke of a scene fills together.
-const MAX_SCENE_VOLUME: f32 = 4_000.0;
+pub(crate) const MAX_SCENE_VOLUME: f32 = 4_000.0;
 /// Shortest and longest time, in seconds.
 const MIN_SECONDS: f32 = 0.1;
 const MAX_SECONDS: f32 = 3_600.0;

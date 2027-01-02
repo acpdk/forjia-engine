@@ -12,6 +12,7 @@ mod looks;
 mod menu;
 mod pools;
 mod puppets;
+mod regions;
 mod ripples;
 mod save;
 mod share;
