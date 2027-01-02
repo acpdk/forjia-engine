@@ -9,7 +9,7 @@ use clap::ValueEnum;
 use forja_render::MOST_SPREAD;
 
 use crate::pace::{Rate, USUAL};
-use crate::resolution::{LEAST, Resolution};
+use crate::resolution::{Fit, LEAST, Resolution};
 
 /// Pictures in a second that a mode may go down to or up to, besides those that the game asks for. A
 /// screen shows them evenly, or the nearest even rate over them: 40 is 48 on one of 144.
@@ -152,12 +152,12 @@ impl Regulator {
         let can_spread = has_work && self.spread < most_spread;
         // Pixels wait until sharing out more is not enough.
         let least = if can_spread { self.share(most_share) } else { least };
-        let is_stuck = self.resolution.note(time, rate.budget(), (least, most_share));
-        if is_stuck && can_spread {
+        let fit = self.resolution.note(time, rate.budget(), (least, most_share));
+        if fit != Fit::InTime && can_spread {
             self.patience = self.patience.saturating_mul(2).min(LONGEST_PATIENCE);
             return self.change_spread(self.spread.saturating_mul(2));
         }
-        if let Some(slower) = slower.filter(|_| is_stuck) {
+        if let Some(slower) = slower.filter(|_| fit == Fit::Late) {
             self.patience = self.patience.saturating_mul(2).min(LONGEST_PATIENCE);
             return self.change((slower, slower), self.share(most_share));
         }
@@ -293,9 +293,9 @@ mod tests {
         for mode in [QualityMode::Performance, QualityMode::Balanced] {
             let mut play = Play::new(mode, 60, 60.0);
             play.kept = 12.0;
-            assert_eq!(play.draw(600, 2.0, 7.0).0, 60);
+            assert_eq!(play.draw(600, 2.0, 6.0).0, 60);
             assert_eq!((play.it.spread(), play.share()), (2, 1.0), "{mode:?}");
-            assert_eq!(play.draw(3_000, 2.0, 7.0), (60, 1.0, 0), "and it stays there");
+            assert_eq!(play.draw(3_000, 2.0, 6.0), (60, 1.0, 0), "and it stays there");
             play.kept = 1.0;
             assert_eq!(play.draw(3_000, 2.0, 5.0), (60, 1.0, 0));
             assert_eq!(play.it.spread(), 1, "{mode:?} does it all again when there is time");
@@ -307,9 +307,9 @@ mod tests {
         let mut play = Play::new(QualityMode::Balanced, 60, 60.0);
         play.most = None;
         play.kept = 12.0;
-        assert_eq!(play.draw(600, 2.0, 7.0).0, 60);
+        assert_eq!(play.draw(600, 2.0, 6.0).0, 60);
         assert_eq!(play.it.spread(), 2);
-        assert_eq!(play.draw(3_000, 2.0, 7.0), (60, 1.0, 0), "and it stays there");
+        assert_eq!(play.draw(3_000, 2.0, 6.0), (60, 1.0, 0), "and it stays there");
     }
 
     #[test]
@@ -328,7 +328,7 @@ mod tests {
         quality.kept = 12.0;
         assert_eq!(quality.draw(600, 2.0, 7.0).0, 30);
         assert_eq!((quality.it.spread(), quality.share()), (1, 1.0));
-        quality.kept = 40.0;
+        quality.kept = 36.0;
         assert_eq!(quality.draw(600, 2.0, 7.0).0, 30);
         assert_eq!((quality.it.spread(), quality.share()), (2, 1.0));
         quality.kept = 0.0;

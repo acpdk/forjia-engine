@@ -100,8 +100,8 @@ and the `longest`. A game that feels smooth has them all near the middle one:
   ticks per second all but a few are 2; other numbers make what moves shake.
 - `pictures.resolution`: the share of the width and height that was drawn before enlarging it: the `least`
   of the play, the `last` and how many `changes` there were. `play` lowers it, down to 0.5 at the lowest
-  rate of the quality mode, when pictures take too long, and raises it when there is time. Null in pixel art and with
-  `smooth_edges` off, which keep their pixels.
+  rate of the quality mode, when the last pictures say that the next one will be late, and raises it as soon as a third
+  of a second leaves time for more. Null in pixel art and with `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
 - `pictures.presses`: [how long a press takes](#how-long-a-press-takes) until it is seen.
@@ -434,7 +434,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   it had in the plays. What moved in the plays is not in it, but the 128 things nearest to the camera that
   were not there, or are elsewhere now, take away from what is near them the light that they stop, and send
   it their own. They count as a box or, models too, as a ball as long and wide as they are. Cloth, sprites
-  and what broke only receive this light. Where something was before it left, its shade stays. A lamp that
+  and what broke only receive this light. Where something was before it left, its shade stays,
+  unless it is named with `--opens`: `prepare-light SCENE --inputs FILE... --opens door gate` also computes
+  the light with each of those doors as open as some play had them, up to 8, and the light goes in and out
+  with them. Each one takes up to twice as long again, and two doors count as if each opened alone. A lamp that
   moves lights only what it reaches. Run it again when something still changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
