@@ -7,9 +7,10 @@ use glam::{Mat4, Vec3};
 
 use crate::kept::Map;
 use crate::sight::{Ball, Places, Sight};
+use crate::touched::{Place, join, place_of};
 
 /// Pictures between one time and the next that things become still. All that stopped does it at
-/// once, because each time their maps are drawn again.
+/// once, because each time the parts of the maps around them are drawn again.
 const PICTURES: u32 = 30;
 /// With less work than this in what is still, a map is drawn whole instead of copied. It is a guess:
 /// no card has measured it.
@@ -31,8 +32,15 @@ impl StillThings {
     pub(crate) fn update(&self, all: &mut [&mut Places]) -> Vec<Ball> {
         let mut still = self.still.borrow_mut();
         let pictures = self.pictures.get().saturating_add(1);
-        let is_time = pictures >= PICTURES;
-        self.pictures.set(if is_time { 0 } else { pictures });
+        // Nothing was seen before the first picture, and what is in the second too is taken as still, so that
+        // a level does not begin with every map whole.
+        let is_first = self.last.borrow().is_empty();
+        let is_time = pictures >= PICTURES || is_first;
+        self.pictures.set(match (is_time, is_first) {
+            (true, true) => PICTURES.saturating_sub(1),
+            (true, false) => 0,
+            _ => pictures,
+        });
 
         let mut are_here = vec![false; still.len()];
         for (_, mark) in all.iter().flat_map(|it| it.things()) {
@@ -88,8 +96,10 @@ pub(crate) struct StillMaps {
 /// A map that was wanted, by its corner.
 struct Held {
     map: Map,
-    /// Whether the texture has it.
+    /// Whether the texture has it, but for `old`.
     is_drawn: bool,
+    /// Where what is still changed since it was drawn.
+    old: Vec<Part>,
 }
 
 /// How to draw a map.
@@ -109,6 +119,12 @@ pub(crate) struct Part {
     pub(crate) down: (u32, u32),
 }
 
+impl Part {
+    pub(crate) fn whole(map: &Map) -> Self {
+        Self { across: (0, map.side), down: (0, map.side) }
+    }
+}
+
 impl StillMaps {
     /// Both a place to draw and what reads it. `new` makes them.
     pub(crate) fn texture(
@@ -118,15 +134,22 @@ impl StillMaps {
         self.texture.get_or_init(new)
     }
 
-    /// Leaves out those that see a place where what is still changed.
+    /// Notes where each map sees that what is still changed. Only that is drawn again, so that no picture
+    /// takes much longer because something stops or goes.
     pub(crate) fn update(&self, changed: &[Ball]) {
         if changed.is_empty() {
             return;
         }
-        self.held.borrow_mut().retain(|_, held| {
+        for held in self.held.borrow_mut().values_mut().filter(|it| it.is_drawn) {
             let sight = Sight::new(held.map.matrix, held.map.side);
-            !changed.iter().any(|ball| sight.sees(*ball))
-        });
+            for ball in changed.iter().filter(|ball| sight.sees(**ball)) {
+                match place_of(&held.map, *ball) {
+                    Place::Out => {}
+                    Place::In(part) => join(&mut held.old, part),
+                    Place::Unknown => join(&mut held.old, Part::whole(&held.map)),
+                }
+            }
+        }
     }
 
     /// How to draw a map that has changed, with this much work in what is still in it. One that was
@@ -136,8 +159,8 @@ impl StillMaps {
             return Way::Whole;
         }
         let mut held = self.held.borrow_mut();
-        let before = held.insert(map.corner, Held { map: *map, is_drawn: false });
-        let new = before.as_ref().and_then(|before| parts_new_in(map, &before.map));
+        let before = held.insert(map.corner, Held { map: *map, is_drawn: false, old: Vec::new() });
+        let new = before.as_ref().and_then(|before| parts_new_in(map, before));
         let (Some(before), Some(new)) = (before, new) else {
             let square = |map: &Map| (map.corner, map.side);
             held.retain(|corner, it| {
@@ -145,9 +168,8 @@ impl StillMaps {
             });
             return Way::Whole;
         };
-        held.insert(map.corner, Held { map: *map, is_drawn: true });
-        let whole = Part { across: (0, map.side), down: (0, map.side) };
-        Way::Copied(if before.is_drawn { new } else { vec![whole] })
+        held.insert(map.corner, Held { map: *map, is_drawn: true, old: Vec::new() });
+        Way::Copied(if before.is_drawn { new } else { vec![Part::whole(map)] })
     }
 
     pub(crate) fn forget(&self) {
@@ -155,8 +177,10 @@ impl StillMaps {
     }
 }
 
-/// What `map` sees that `before` did not, when it is less than half of it and the rest is the same.
-fn parts_new_in(map: &Map, before: &Map) -> Option<Vec<Part>> {
+/// What `map` sees that the texture does not have, when it moved less than half of its side and is the same
+/// but for that.
+fn parts_new_in(map: &Map, held: &Held) -> Option<Vec<Part>> {
+    let before = &held.map;
     let ((x, y), (old_x, old_y)) = (map.origin?, before.origin?);
     // Without where they are, which is the last number of the first rows.
     let shape = |map: &Map| {
@@ -185,7 +209,16 @@ fn parts_new_in(map: &Map, before: &Map) -> Option<Vec<Part>> {
         Part { across: (0, side), down: strip(down) },
     ];
     let is_some = |(start, end): (u32, u32)| start < end;
-    Some(parts.into_iter().filter(|it| is_some(it.across) && is_some(it.down)).collect())
+    // What was there before is now as much to the other side.
+    let moved = |(from, to): (u32, u32), by: i64| {
+        let within = |it: u32| i64::from(it).saturating_sub(by).clamp(0, i64::from(side));
+        let within = |it: u32| u32::try_from(within(it)).unwrap_or(0);
+        (within(from), within(to))
+    };
+    let old = held.old.iter();
+    let old = old.map(|it| Part { across: moved(it.across, right), down: moved(it.down, down) });
+    let parts = parts.into_iter().chain(old);
+    Some(parts.filter(|it| is_some(it.across) && is_some(it.down)).collect())
 }
 
 /// Where the corner of a map is in the texture of what is still, from the corner of its place. What
@@ -206,6 +239,8 @@ pub(crate) struct Piece {
     pub(crate) corner: (f32, f32),
     /// Left, top, width and height of the piece in the texture.
     pub(crate) square: [u32; 4],
+    /// What it is of the map.
+    pub(crate) part: Part,
 }
 
 /// Where a part of a map is in the texture, in up to four pieces.
@@ -220,15 +255,16 @@ pub(crate) fn pieces_of(map: &Map, part: Part) -> impl Iterator<Item = Piece> {
                 let size = to.checked_sub(from).filter(|it| *it > 0)?;
                 let first = start.saturating_add(from).saturating_sub(back);
                 let whole = corner as f32 + start as f32 - back as f32;
-                Some((whole, corner.saturating_add(first), size))
+                Some((whole, corner.saturating_add(first), size, (from, to)))
             },
         )
     };
     let (column, row) = map.corner;
-    cut(left, part.across, column).flat_map(move |(x, left, width)| {
-        cut(top, part.down, row).map(move |(y, top, height)| Piece {
+    cut(left, part.across, column).flat_map(move |(x, left, width, across)| {
+        cut(top, part.down, row).map(move |(y, top, height, down)| Piece {
             corner: (x, y),
             square: [left, top, width, height],
+            part: Part { across, down },
         })
     })
 }
@@ -289,8 +325,11 @@ mod tests {
     #[test]
     fn what_stays_becomes_still_and_what_moves_stops_being_it_at_once() {
         let things = StillThings::default();
-        assert_eq!(show(&things, 2 * PICTURES - 1, &[1.0, 2.0]), (vec![], vec![false; 2]));
-        assert_eq!(show(&things, 1, &[1.0, 2.0]), (vec![1.0, 2.0], vec![true; 2]));
+        // At the beginning two pictures are enough.
+        assert_eq!(show(&things, 1, &[1.0]), (vec![], vec![false]));
+        assert_eq!(show(&things, 1, &[1.0, 2.0]), (vec![1.0], vec![true, false]));
+        assert_eq!(show(&things, PICTURES - 1, &[1.0, 2.0]), (vec![], vec![true, false]));
+        assert_eq!(show(&things, 1, &[1.0, 2.0]), (vec![2.0], vec![true; 2]));
         assert_eq!(show(&things, 9, &[1.0, 2.0]), (vec![], vec![true; 2]));
         // Another order or a new thing does not change the others.
         assert_eq!(show(&things, 1, &[5.0, 2.0, 1.0]), (vec![], vec![false, true, true]));
@@ -333,12 +372,29 @@ mod tests {
         // Out of what it sees, and then in it.
         maps.update(&[Ball { middle: Vec3::X * 9.0, radius: 1.0 }]);
         assert_eq!(way(&right), copied(&[]));
-        maps.update(&[Ball { middle: Vec3::ZERO, radius: 1.0 }]);
-        assert_eq!(way(&right), Way::Whole);
-        assert_eq!(way(&right), whole);
+        maps.update(&[Ball { middle: Vec3::new(0.5, 0.5, 0.0), radius: 0.2 }]);
+        assert_eq!(way(&right), copied(&[[4, 8, 0, 4]]));
+        assert_eq!(way(&right), copied(&[]));
+        // It waits while the map moves.
+        maps.update(&[Ball { middle: Vec3::ZERO, radius: 0.1 }]);
         // A larger one takes the place of both.
         assert_eq!(way(&map((0, 0), 16, 0.0)), Way::Whole);
         assert_eq!(way(&right), Way::Whole);
+    }
+
+    #[test]
+    fn what_changes_in_a_map_is_drawn_once_and_only_where_it_is() {
+        let part = |[left, right, top, bottom]: [u32; 4]| Part {
+            across: (left, right),
+            down: (top, bottom),
+        };
+        let mut parts = Vec::new();
+        for it in [[0, 2, 0, 2], [6, 8, 0, 2], [1, 3, 1, 3]] {
+            join(&mut parts, part(it));
+        }
+        assert_eq!(parts, [part([6, 8, 0, 2]), part([0, 3, 0, 3])]);
+        join(&mut parts, part([3, 6, 0, 1]));
+        assert_eq!(parts, [part([0, 8, 0, 3])], "one that joins the others");
     }
 
     #[test]
@@ -357,13 +413,25 @@ mod tests {
         assert_eq!(way(5, 3), copied(&[[0, 8, 0, 3]]));
         assert_eq!(way(9, 3), Way::Whole, "half of it is new");
         assert_eq!(way(9, 3), copied(&[[0, 8, 0, 8]]));
+        // What changed goes with the rest, and what leaves the map is forgotten.
+        let middle = at(9, 3).matrix.inverse().transform_point3(Vec3::new(0.0, 0.0, 0.0));
+        maps.update(&[Ball { middle, radius: 0.1 }]);
+        assert_eq!(way(10, 3), copied(&[[7, 8, 0, 8], [1, 5, 2, 6]]));
 
         assert_eq!(start_of(&at(-3, 9)), (5, 1));
         let part = Part { across: (2, 6), down: (0, 8) };
         let pieces: Vec<Piece> = pieces_of(&at(-3, 8), part).collect();
         let expected = [
-            Piece { corner: (13.0, 0.0), square: [15, 0, 1, 8] },
-            Piece { corner: (5.0, 0.0), square: [8, 0, 3, 8] },
+            Piece {
+                corner: (13.0, 0.0),
+                square: [15, 0, 1, 8],
+                part: Part { across: (2, 3), down: (0, 8) },
+            },
+            Piece {
+                corner: (5.0, 0.0),
+                square: [8, 0, 3, 8],
+                part: Part { across: (3, 6), down: (0, 8) },
+            },
         ];
         assert_eq!(pieces, expected);
     }
