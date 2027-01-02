@@ -604,7 +604,8 @@ fn surface(at: At, plain: Surface) -> Surface {
 
   `grid_at(at.own / at.size + 0.5)` reads it in both functions, little by little from one cell to the next,
   `cell_at(vec3i(10, 0, 32))` reads one, or the nearest beyond its ends, and `grid_size()` says how many
-  there are. Without a grid all is 0. Grids are saved with the game. Only a `shape` can have it.
+  there are. Without a grid all is 0. Grids are saved with the game. Only a `shape` can have it. Where all
+  of it changes in each tick, `set_all` is much faster than `set` for each cell.
 - `"fills": true` is for what fills a box, such as smoke, a cloud, dust or a flame. Its file has `inside`
   in place of `surface`, which says what there is at each place, and the engine adds what each pixel
   crosses, with the light of the sun, the sky and the lamps that gets there and their shadows:

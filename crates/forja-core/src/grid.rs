@@ -68,6 +68,14 @@ impl Grid {
         }
     }
 
+    /// Changes the cells from the first on, in the order of [`cells`](Self::cells), which for all of them
+    /// is much faster than one by one. Those that `numbers` does not reach stay as they are.
+    pub fn set_all(&mut self, numbers: impl IntoIterator<Item = [f32; 4]>) {
+        for (cell, numbers) in self.cells.iter_mut().zip(numbers) {
+            *cell = numbers.map(kept);
+        }
+    }
+
     fn index(&self, [x, y, z]: [u32; 3]) -> Option<usize> {
         let [width, height, depth] = self.size;
         if x >= width || y >= height || z >= depth {
@@ -96,6 +104,15 @@ mod tests {
         assert_eq!(grid.get([4, 0, 0]), None);
         assert_eq!(grid.cells().iter().filter(|it| **it != [0.0; 4]).count(), 1);
         assert_eq!(grid.cells().get(21), grid.get([1, 2, 1]).as_ref());
+    }
+
+    #[test]
+    fn all_cells_change_at_once_and_none_is_added() {
+        let mut grid = Grid::new([2, 2, 1]).unwrap();
+        grid.set_all([[1.0; 4], [f32::NAN; 4], [2.0; 4]]);
+        assert_eq!(grid.cells(), [[1.0; 4], [0.0; 4], [2.0; 4], [0.0; 4]]);
+        grid.set_all([[3.0; 4]; 9]);
+        assert_eq!(grid.cells(), [[3.0; 4]; 4]);
     }
 
     #[test]

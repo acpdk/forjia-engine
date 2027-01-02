@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
@@ -14,15 +13,14 @@ use crate::coat_images::CoatImages;
 use crate::device::{Device, Known};
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::{eye_of, to_bytes};
+use crate::grids::{self, Grids};
 use crate::items::{self, create_pipeline};
 use crate::painter::LIGHT;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{
-    Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, cull, grids,
-};
+use crate::{Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, cull};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -133,8 +131,7 @@ pub(crate) struct Coats {
     pipeline_layout: wgpu::PipelineLayout,
     through: Through,
     fills: Fills,
-    /// For what has no grid.
-    no_grid: OnceCell<wgpu::TextureView>,
+    grids: Grids,
     /// Of the shapes that bend.
     orders: Orders,
     loaded: BTreeMap<String, Loaded>,
@@ -363,8 +360,8 @@ impl Coats {
         });
         let through = Through::new(device, views, &layout);
         let fills = Fills::new(device, views, &layout);
-        let (no_grid, loaded) = (OnceCell::new(), BTreeMap::new());
-        Self { layout, pipeline_layout, through, fills, no_grid, orders: Orders::default(), loaded }
+        let (grids, loaded) = (Grids::default(), BTreeMap::new());
+        Self { layout, pipeline_layout, through, fills, grids, orders: Orders::default(), loaded }
     }
 
     pub(crate) fn load(
@@ -492,6 +489,7 @@ impl Coats {
         past: Option<&Past>,
     ) -> Prepared<'_> {
         self.orders.begin();
+        self.grids.begin();
         let groups = self.loaded.iter().filter(|(_, it)| !it.sees_behind);
         let groups = groups.flat_map(|(name, loaded)| {
             let mut placed: Vec<_> =
@@ -657,11 +655,9 @@ impl Coats {
         loaded: &Loaded,
         grid: Option<&PlacedGrid>,
     ) -> wgpu::BindGroup {
-        let own = grid.map(|it| grids::upload(gpu, Some(it)));
-        let grid =
-            own.as_ref().unwrap_or_else(|| self.no_grid.get_or_init(|| grids::upload(gpu, None)));
+        let grid = self.grids.upload(gpu, grid);
         let resources = [coats.as_entire_binding()].into_iter().chain(loaded.images.resources());
-        let grid = [wgpu::BindingResource::TextureView(grid)];
+        let grid = [wgpu::BindingResource::TextureView(&grid)];
         bind(gpu.0, &self.layout, resources.chain(grid))
     }
 }
