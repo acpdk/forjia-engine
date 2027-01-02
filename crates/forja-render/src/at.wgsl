@@ -84,6 +84,17 @@ fn numbers_at_level(image: ImageOfNumbers, how: sampler, uv: vec2f, level: f32) 
     return textureSampleLevel(images_of_numbers, how, uv, image.layer, level);
 }
 
+// As sharp as `image_at`, also inside an `if` or where `uv` jumps. `across` and `down` are how the `uv` of
+// the read changes to the next pixel, `dpdx(uv)` and `dpdy(uv)` taken outside.
+fn image_at_gradient(image: ImageOfColors, how: sampler, uv: vec2f, across: vec2f, down: vec2f) -> vec4f {
+    let scale = exp2(sharpness());
+    return textureSampleGrad(images_of_colors, how, uv, image.layer, across * scale, down * scale);
+}
+fn numbers_at_gradient(image: ImageOfNumbers, how: sampler, uv: vec2f, across: vec2f, down: vec2f) -> vec4f {
+    let scale = exp2(sharpness());
+    return textureSampleGrad(images_of_numbers, how, uv, image.layer, across * scale, down * scale);
+}
+
 // Where the surface looks with the `relief` that an image has there.
 fn relief_at(at: At, relief: vec4f) -> vec3f {
     return add_relief(at.normal, relief.xyz * 2 - 1, at.world, at.uv);

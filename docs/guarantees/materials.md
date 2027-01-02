@@ -20,4 +20,6 @@
 | The water of `examples/water` shows its ground, loses light with its depth and moves | `the_water_of_the_examples_shows_its_ground_loses_light_and_moves` |
 | A cloth takes a material, with holes and its size, and that of `examples/cloth` makes satin, velvet and a thin curtain | `a_material_makes_holes_in_a_cloth_and_knows_its_size`, `the_cloth_of_the_examples_looks_like_satin_velvet_and_a_thin_curtain` |
 | The examples of `examples/` have no mistakes | `the_examples_have_no_mistakes` |
+| An image read with its gradient, also inside an `if`, is as sharp as without | `an_image_read_with_its_gradient_is_as_sharp_as_without` |
+| The material of `examples/untiled` hides that an image repeats, and whole steps keep tiles in line | `an_image_of_the_untiled_example_is_not_seen_to_repeat`, `whole_steps_of_the_untiled_example_keep_tiles_in_line` |
 | The rules make a hairstyle of locks: each one goes where it is combed and falls where it is not tied, hairs grow around them, and those of `examples/hair` fall as they should | `a_lock_of_the_game_goes_where_it_is_combed_and_falls_where_it_is_not_tied`, `hairs_grow_around_the_locks_of_the_game_and_follow_those_of_one_group`, `the_parted_one_falls_to_both_sides_and_not_on_the_face`, `a_ponytail_goes_through_its_band_and_hangs_behind` |
