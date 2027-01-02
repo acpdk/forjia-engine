@@ -137,6 +137,9 @@ impl Scene {
         for name in self.copies.keys() {
             check_name("copies", name, found);
         }
+    }
+
+    pub(crate) fn check_copies_of_entities(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().enumerate() {
             let Some(copies) = &entity.copies else { continue };
             let path = format!("entities[{index}]");
@@ -190,6 +193,9 @@ impl Scene {
         for name in self.lands.keys() {
             check_name("lands", name, found);
         }
+    }
+
+    pub(crate) fn check_lands_of_entities(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().enumerate() {
             let Some(land) = &entity.land else { continue };
             let path = format!("entities[{index}]");

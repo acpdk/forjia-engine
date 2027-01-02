@@ -382,6 +382,9 @@ impl Scene {
         if let Some(look) = &self.look {
             look.validate("look", &mut found);
         }
+        if let Some(wind) = &self.wind {
+            wind.validate(&mut found);
+        }
         if self.other_looks.len() > MAX_OTHER_LOOKS {
             found.push(Diagnostic::new(
                 "too_many_looks",
@@ -414,6 +417,24 @@ impl Scene {
                 ));
             }
         }
+        self.check_lands(&mut found);
+        self.check_copies(&mut found);
+        self.check_materials(&mut found);
+        self.check_sprites(&mut found);
+        self.check_screen(&mut found);
+        self.check_puppets(&mut found);
+        self.check_effects(&mut found);
+        self.check_texts(&mut found);
+        self.check_menus(&mut found);
+        self.check_physics(&mut found);
+        self.check_pools(&mut found);
+        self.check_levels(&mut found);
+        self.check_entities(&mut found);
+        found
+    }
+
+    /// Checks `entities` with what they name of the scene.
+    fn check_entities(&self, found: &mut Vec<Diagnostic>) {
         if self.entities.len() > MAX_ENTITIES {
             found.push(Diagnostic::new(
                 "too_many_entities",
@@ -421,11 +442,11 @@ impl Scene {
                 format!("{} entities, the limit is {MAX_ENTITIES}", self.entities.len()),
                 "Remove entities or split the level into several scenes.",
             ));
-            return found;
+            return;
         }
         let mut ids = BTreeSet::new();
         for (index, entity) in self.entities.iter().enumerate() {
-            entity.validate(&format!("entities[{index}]"), &mut found);
+            entity.validate(&format!("entities[{index}]"), found);
             if let Some(model) = entity.model.as_ref().filter(|it| !self.models.contains_key(*it)) {
                 found.push(Diagnostic::new(
                     "unknown_model",
@@ -443,25 +464,21 @@ impl Scene {
                 ));
             }
         }
-        self.check_lands(&mut found);
-        self.check_copies(&mut found);
-        self.check_materials(&mut found);
-        self.check_sprites(&mut found);
-        self.check_screen(&mut found);
-        self.check_puppets(&mut found);
-        self.check_paint(&mut found);
-        self.check_animations(&mut found);
-        self.check_expressions(&mut found);
-        self.check_effects(&mut found);
-        self.check_texts(&mut found);
-        self.check_menus(&mut found);
-        self.check_physics(&mut found);
-        self.check_smoke(&mut found);
-        self.check_breaks(&mut found);
-        self.check_soft(&mut found);
-        self.check_pools(&mut found);
-        self.check_levels(&mut found);
-        found
+        self.check_lands_of_entities(found);
+        self.check_copies_of_entities(found);
+        self.check_coats(found);
+        self.check_sprites_of_entities(found);
+        self.check_actors(found);
+        self.check_paint(found);
+        self.check_animations(found);
+        self.check_expressions(found);
+        self.check_emitters(found);
+        self.check_labels(found);
+        self.check_physics_of_entities(found);
+        self.check_smoke(found);
+        self.check_breaks(found);
+        self.check_soft(found);
+        self.check_pools_of_entities(found);
     }
 }
 

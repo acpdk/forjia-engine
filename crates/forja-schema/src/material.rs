@@ -274,6 +274,9 @@ impl Scene {
             check_name("materials", name, found);
             material.check(&format!("materials.{name}"), found);
         }
+    }
+
+    pub(crate) fn check_coats(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().enumerate() {
             let Some(coat) = &entity.material else { continue };
             let at = format!("entities[{index}].material");

@@ -137,17 +137,18 @@ impl Substance {
     }
 }
 
+fn unknown(path: String, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        "unknown_substance",
+        path,
+        format!("`substances` has no `{name}`"),
+        "Add it to `substances`, or use a name from there.",
+    )
+}
+
 impl Scene {
-    /// Checks the substances and the pools that have them.
+    /// Checks the substances.
     pub(crate) fn check_pools(&self, found: &mut Vec<Diagnostic>) {
-        let unknown = |path: String, name: &str| {
-            Diagnostic::new(
-                "unknown_substance",
-                path,
-                format!("`substances` has no `{name}`"),
-                "Add it to `substances`, or use a name from there.",
-            )
-        };
         if self.substances.len() > MAX_SUBSTANCES {
             found.push(Diagnostic::new(
                 "too_many_substances",
@@ -167,6 +168,9 @@ impl Scene {
                 }
             }
         }
+    }
+
+    pub(crate) fn check_pools_of_entities(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().enumerate() {
             let Some(pool) = &entity.pool else { continue };
             let path = format!("entities[{index}].pool");

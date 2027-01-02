@@ -304,6 +304,9 @@ impl Scene {
                 }
             }
         }
+    }
+
+    pub(crate) fn check_emitters(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().take(MAX_ENTITIES).enumerate() {
             let Some(emitter) = &entity.emitter else { continue };
             if !self.effects.contains_key(&emitter.effect) {

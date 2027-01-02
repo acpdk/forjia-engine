@@ -252,6 +252,9 @@ impl Scene {
         if let Some(physics) = &self.physics {
             physics.validate(found);
         }
+    }
+
+    pub(crate) fn check_physics_of_entities(&self, found: &mut Vec<Diagnostic>) {
         let space = self.physics.as_ref().map(|physics| physics.space);
         for (index, entity) in self.entities.iter().enumerate() {
             let Some(physics) = &entity.physics else { continue };
@@ -290,14 +293,22 @@ impl Scene {
         }
     }
 
-    fn check_solid_tiles(&self, found: &mut Vec<Diagnostic>) {
-        let sizes: BTreeMap<&str, (usize, usize)> =
-            self.maps.iter().map(|(name, map)| (name.as_str(), map.size())).collect();
-        let solid = self.entities.iter().filter(|entity| entity.physics.is_some());
-        let tiles = solid.filter_map(|entity| sizes.get(entity.map.as_deref()?));
-        let total = tiles.fold(0_usize, |total, (columns, rows)| {
-            total.saturating_add(columns.saturating_mul(*rows))
+    /// How many tiles the maps of `entities` that collide have.
+    pub(crate) fn solid_tiles(&self, entities: &[Entity]) -> usize {
+        let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
+        let solid = entities.iter().filter(|entity| entity.physics.is_some());
+        let tiles = solid.filter_map(|entity| {
+            let (name, map) = self.maps.get_key_value(entity.map.as_deref()?)?;
+            Some(*sizes.entry(name).or_insert_with(|| {
+                let (columns, rows) = map.size();
+                columns.saturating_mul(rows)
+            }))
         });
+        tiles.fold(0, usize::saturating_add)
+    }
+
+    fn check_solid_tiles(&self, found: &mut Vec<Diagnostic>) {
+        let total = self.solid_tiles(&self.entities);
         if total > MAX_SOLID_TILES {
             found.push(Diagnostic::new(
                 "too_many_solid_tiles",

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::scene::check_format;
 use crate::unique::unique_names;
-use crate::{Diagnostic, Scene};
+use crate::{Diagnostic, Entity, Scene};
 
 /// Longest simulation, in ticks.
 pub const MAX_TICKS: u64 = 1_000_000;
@@ -156,7 +156,7 @@ impl InputLog {
 
     /// Whether playing this log in `scene` would take too long.
     pub fn check_work(&self, scene: &Scene) -> Option<Diagnostic> {
-        let (entities, most) = (entities_to_play(scene), Self::most_ticks(scene));
+        let (entities, most) = (work_of(&scene.entities), Self::most_ticks(scene));
         (self.ticks.min(MAX_TICKS) > most).then(|| {
             Diagnostic::new(
                 "too_much_work",
@@ -173,7 +173,7 @@ impl InputLog {
 
     /// The most ticks of `scene` that a log may play.
     pub fn most_ticks(scene: &Scene) -> u64 {
-        MAX_ENTITY_TICKS.checked_div(entities_to_play(scene)).unwrap_or(MAX_TICKS).min(MAX_TICKS)
+        MAX_ENTITY_TICKS.checked_div(work_of(&scene.entities)).unwrap_or(MAX_TICKS).min(MAX_TICKS)
     }
 
     /// The most spans that are held in one tick.
@@ -204,13 +204,13 @@ impl InputLog {
     }
 }
 
-/// The entities of `scene`, where those that take more work count as more.
-fn entities_to_play(scene: &Scene) -> u64 {
-    let solids = scene.entities.iter().filter(|entity| entity.physics.is_some()).count() as u64;
+/// How many entities these count as, where those that take more work count as more.
+fn work_of(entities: &[Entity]) -> u64 {
+    let solids = entities.iter().filter(|entity| entity.physics.is_some()).count() as u64;
     let extra = solids.saturating_mul(PHYSICS_WORK.saturating_sub(1));
-    let soft = scene.entities.iter().filter(|it| it.cloth.is_some() || it.hair.is_some());
-    let extra = extra.saturating_add((soft.count() as u64).saturating_mul(SOFT_WORK));
-    (scene.entities.len() as u64).saturating_add(extra)
+    let soft = entities.iter().filter(|it| it.is_soft()).count() as u64;
+    let extra = extra.saturating_add(soft.saturating_mul(SOFT_WORK));
+    (entities.len() as u64).saturating_add(extra)
 }
 
 /// Reads a log from its start to its end, without looking at every span in every tick.

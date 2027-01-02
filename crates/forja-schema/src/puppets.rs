@@ -428,6 +428,9 @@ impl Scene {
             check_name("puppets", name, found);
             puppet.validate(&format!("puppets.{name}"), &self.sheets, found);
         }
+    }
+
+    pub(crate) fn check_actors(&self, found: &mut Vec<Diagnostic>) {
         for (index, entity) in self.entities.iter().enumerate() {
             let Some(actor) = &entity.puppet else { continue };
             let path = format!("entities[{index}]");
