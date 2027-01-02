@@ -6,8 +6,8 @@ use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
     Actor, Breaks, Camera, Cloth, Coat, Copies, Emitter, Entity, EntityPhysics, Fog, Hair, Label,
-    Lamp, Land, Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text,
-    TileChanges, TileMap, Value, Water, Wind, Worn, unique_names,
+    Lamp, Land, Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, SlowThing, Smoke, Sprite,
+    Sun, Text, TileChanges, TileMap, Value, Water, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
@@ -397,6 +397,12 @@ impl<S: Serialize> World<S> {
     /// `other_looks` of the scene, with the first tick. A picture may have stopped for a moment then.
     pub fn late_effects(&self) -> &BTreeMap<&'static str, u64> {
         &self.looks.late
+    }
+
+    /// What the rules made appear that the level did not have when it started and its scene does not name
+    /// in `may_show`, with the first tick. A picture may have stopped for a moment then.
+    pub fn late_things(&self) -> &BTreeMap<SlowThing, u64> {
+        &self.looks.late_things
     }
 
     /// Ids of the entities with `tag`, in order.

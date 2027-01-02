@@ -1,6 +1,5 @@
 //! The pipelines of sprites and tile maps.
 
-use std::cell::LazyCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
@@ -147,7 +146,7 @@ impl Drawers {
     pub(crate) fn get_ready(&self, blends: &[Blend]) {
         // One of a rare look comes later.
         for stage in [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
-            self.solid(stage).map(LazyCell::force);
+            self.solid(stage).map(LatePipeline::force);
         }
         for blend in [Blend::Over].iter().chain(blends) {
             self.painters.get_ready(Mix::of(*blend));

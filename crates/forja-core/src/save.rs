@@ -100,7 +100,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         world.trails = Trails::resume(scene, trails, (world.tick(), &world.bodies));
         world.puppets = Puppets::from(scene);
         world.ripples = ripples.resume(world.tick());
-        world.looks.start(scene, world.look.as_ref());
+        world.start_looks(scene);
         world.soft.resume(gravity_of(scene));
         world.pools.resume(scene);
         world.maps = Arc::new(scene.maps.clone());

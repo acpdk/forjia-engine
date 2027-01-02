@@ -106,6 +106,13 @@ pub(crate) fn with_warnings<S: Serialize>(envelope: Envelope, world: &World<S>) 
              a moment, leave models out of the light, or leave all dry: add a look with it to `other_looks` of the scene"
         ))
     });
+    let late = world.late_things().iter().fold(late, |envelope, (thing, tick)| {
+        let thing = thing.name();
+        envelope.with_warning(format!(
+            "the rules made `{thing}` appear in tick {tick}, which may stop the picture for a moment: \
+             add \"{thing}\" to `may_show` of the scene"
+        ))
+    });
     let focus = world.look.as_ref().and_then(|look| look.focus.as_ref());
     let missing = focus.into_iter().flat_map(|focus| &focus.on);
     let missing = missing.filter(|id| !world.bodies.contains_key(*id));

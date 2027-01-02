@@ -68,6 +68,7 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             screen: scene.screen.clone(),
             looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
             prepared_light,
+            may_show: None,
             kept_in: kept_folder(),
             shapes: Shapes::default(),
         })

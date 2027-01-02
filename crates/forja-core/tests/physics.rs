@@ -73,6 +73,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         wind: None,
         look: None,
         other_looks: Vec::new(),
+        may_show: Default::default(),
         materials: Default::default(),
         sheets: Default::default(),
         maps: Default::default(),

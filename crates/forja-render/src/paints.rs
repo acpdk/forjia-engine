@@ -1,7 +1,5 @@
 //! What draws images mixed with what is behind them.
 
-use std::cell::LazyCell;
-
 use forja_schema::{Blend, Paint};
 
 use crate::view::{LatePipeline, Stage};
@@ -116,6 +114,6 @@ impl Painters {
 
     /// Makes one now, and not in the middle of a game.
     pub(crate) fn get_ready(&self, mix: Mix) {
-        LazyCell::force(self.get(Stage::Picture, mix));
+        LatePipeline::force(self.get(Stage::Picture, mix));
     }
 }
