@@ -2,7 +2,7 @@ use std::cell::{OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use forja_schema::Projection;
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::Frame;
@@ -12,6 +12,7 @@ use crate::painter::LIGHT;
 use crate::rounds::{Clock, Ramp, Round};
 use crate::summed::ALL_LEVELS;
 use crate::things::Thing;
+use crate::touched::only_in_one;
 use crate::view::{Stage, Views, WorldView};
 
 /// Boxes around the camera, each one twice as large as the one before, as in `around.wgsl`.
@@ -38,6 +39,10 @@ const MAX_THINGS: usize = 65_535;
 const CELLS_PER_LEVEL: u64 = 64 * 32 * 64;
 const BYTES_PER_CELL: u64 = 4;
 const BYTES_PER_LIT: u64 = 12;
+/// Two numbers for each ray of a probe and two for the probe, as in `world_gather.wgsl`.
+const BYTES_PER_PROBE: u64 = 129 * 8;
+/// Most places with changed things that each ray is compared with. With more, all rays go again.
+const MOST_TOUCHED: usize = 32;
 
 /// The light that arrives from all sides around the camera, in any scene: the sun, the sky and the
 /// lamps, as things stop it and send it to each other. What did not change is not computed again, and
@@ -47,6 +52,8 @@ pub(crate) struct World {
     /// Cells that know how far the nearest surface is, and the light that each one sends.
     cells: wgpu::Buffer,
     lit: wgpu::Buffer,
+    /// What each ray of the probes met. It stays while nothing in its way changes.
+    met: wgpu::Buffer,
     /// What the probes know: the light that is shown, and the one that is computed.
     probes: [wgpu::TextureView; 2],
     /// Between the light that was shown and the new one, for one picture and for the next. Made when
@@ -56,6 +63,7 @@ pub(crate) struct World {
     fill: Program,
     light_up: Program,
     bounce: Program,
+    send: Program,
     gather: Program,
     state: RefCell<State>,
 }
@@ -64,6 +72,8 @@ pub(crate) struct World {
 struct State {
     /// What each box had in the last work that began.
     levels: [Option<Marks>; LEVELS],
+    /// The boxes and the things of that work, by the numbers that say all of each thing.
+    sent: Option<([Level; LEVELS], Vec<Bounds>)>,
     clock: Clock,
     work: Option<Work>,
     shown: Option<Shown>,
@@ -73,6 +83,8 @@ struct State {
 #[derive(Clone, Copy, PartialEq)]
 struct Marks {
     things: u64,
+    /// With the things of the larger boxes, where its rays go on.
+    rays: u64,
     /// With all that its light depends on: the lamps, the sky and the larger boxes, where its rays go
     /// on. The smaller ones do not count, so they may change without it.
     light: u64,
@@ -90,7 +102,13 @@ struct Work {
     fields: wgpu::Buffer,
     /// The blocks to write of each box that changed, and how many there are.
     blocks: [Option<(wgpu::Buffer, u32)>; LEVELS],
+    /// The places that changed, and how many there are from each box on.
+    touched: wgpu::Buffer,
+    counts: [u32; LEVELS],
 }
+
+/// A thing by the number that says all of it, and the box around it.
+type Bounds = (u64, [Vec3; 2]);
 
 /// A job for a box, and which of the [`SLICES`] of its probes.
 type Step = (Job, usize, u32);
@@ -100,6 +118,8 @@ type Step = (Job, usize, u32);
 enum Job {
     Fill,
     LightUp,
+    /// Finds what the rays of the probes meet.
+    Send,
     /// After the light bounced once.
     GatherOnce,
     Bounce,
@@ -112,6 +132,8 @@ enum Job {
 enum Change {
     None,
     Light,
+    /// Its light, and what its rays meet in the larger ones.
+    Rays,
     /// Its things too.
     All,
 }
@@ -272,16 +294,29 @@ impl World {
                 mapped_at_creation: false,
             })
         };
+        let probes = PROBES.into_iter().map(u64::from).fold(LEVELS as u64, u64::saturating_mul);
+        let met = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rays"),
+            size: probes.saturating_mul(BYTES_PER_PROBE),
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         Self {
             cells: buffer(BYTES_PER_CELL),
             lit: buffer(BYTES_PER_LIT),
+            met,
             probes: [create_probes(device), create_probes(device)],
             between: OnceCell::new(),
             blend: OnceCell::new(),
             fill: step(&fill, "fill", &[(0, Write), (1, Read), (2, Read), (3, Read)]),
             light_up: step(&light, "light_up", &of_light),
             bounce: step(&light, "bounce", &of_light),
-            gather: step(&gather, "gather", &[(0, Read), (3, Read), (4, Picture), (5, Number)]),
+            send: step(
+                &gather,
+                "send",
+                &[(0, Read), (3, Read), (5, Number), (6, Write), (7, Read)],
+            ),
+            gather: step(&gather, "gather", &[(3, Read), (4, Picture), (5, Number), (6, Write)]),
             state: RefCell::default(),
         }
     }
@@ -323,6 +358,7 @@ impl World {
         if is_whole && state.work.take().is_some() {
             // Nobody knows how much of it was done.
             state.levels = Default::default();
+            state.sent = None;
         }
         if state.work.is_none() && state.levels != marks.map(Some) {
             let target =
@@ -332,17 +368,23 @@ impl World {
                 let (old, new) = (old.get(index).copied().flatten(), marks.get(index).copied());
                 match new {
                     _ if old == new => Change::None,
-                    _ if old.map(|it| it.things) == new.map(|it| it.things) => Change::Light,
+                    _ if old.map(|it| it.rays) == new.map(|it| it.rays) => Change::Light,
+                    _ if old.map(|it| it.things) == new.map(|it| it.things) => Change::Rays,
                     _ => Change::All,
                 }
             });
             self.keep(encoder, target, &changes);
+            let mut now: Vec<_> = things.iter().map(|it| (mark_of(it), it.bounds)).collect();
+            now.sort_unstable_by_key(|(mark, _)| *mark);
+            let touched = touched_since(state.sent.as_ref(), &levels, &now);
+            state.sent = Some((levels, now));
             state.work = Some(self.start(
                 (device, queue),
                 views,
                 (levels, view),
                 (&things, fields),
                 (&changes, target),
+                touched,
             ));
         }
         if let Some(work) = &mut state.work {
@@ -386,6 +428,7 @@ impl World {
         (levels, view): ([Level; LEVELS], WorldView),
         (things, fields): (&[Thing], &wgpu::Buffer),
         (changes, target): (&[Change; LEVELS], usize),
+        (touched, counts): (Vec<[Vec4; 2]>, [u32; LEVELS]),
     ) -> Work {
         let mut numbers: Vec<f32> =
             levels.iter().flat_map(|it| it.corner.extend(it.cell).to_array()).collect();
@@ -417,16 +460,24 @@ impl World {
         });
         let things: Vec<u8> = things.iter().flat_map(|it| it.bytes.iter().copied()).collect();
         let things = if things.is_empty() { vec![0; 112] } else { things };
-        let jobs = [Job::Fill, Job::LightUp, Job::GatherOnce, Job::Bounce, Job::Gather];
+        let touched = if touched.is_empty() { vec![[Vec4::ZERO; 2]] } else { touched };
+        let touched: Vec<f32> = touched.iter().flatten().flat_map(Vec4::to_array).collect();
+        let touched = to_bytes(&touched);
+        let jobs = [Job::Fill, Job::LightUp, Job::Send, Job::GatherOnce, Job::Bounce, Job::Gather];
         let steps = (0..LEVELS).rev().flat_map(|level| {
             jobs.into_iter().flat_map(move |job| {
-                let slices = if matches!(job, Job::GatherOnce | Job::Gather) { SLICES } else { 1 };
+                let slices = if matches!(job, Job::Send | Job::GatherOnce | Job::Gather) {
+                    SLICES
+                } else {
+                    1
+                };
                 (0..slices).map(move |slice| (job, level, slice))
             })
         });
         let is_needed = |(job, level, _): &Step| match changes.get(*level) {
             Some(Change::All) => true,
-            Some(Change::Light) => *job != Job::Fill,
+            Some(Change::Rays) => *job != Job::Fill,
+            Some(Change::Light) => !matches!(job, Job::Fill | Job::Send),
             _ => false,
         };
         Work {
@@ -438,6 +489,8 @@ impl World {
             things: buffer("things", &things, storage),
             fields: fields.clone(),
             blocks,
+            touched: buffer("touched", &touched, storage),
+            counts,
         }
     }
 
@@ -474,6 +527,7 @@ impl World {
             encoder.clear_buffer(&self.cells, bytes.saturating_mul(*level as u64), Some(bytes));
         }
         let (cells, lit) = (self.cells.as_entire_binding(), self.lit.as_entire_binding());
+        let met = self.met.as_entire_binding();
         let (things, fields) = (work.things.as_entire_binding(), work.fields.as_entire_binding());
         let Some(probes) = self.probes.get(work.target) else { return };
         let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -481,9 +535,10 @@ impl World {
         let deep = deep / SLICES;
         for (job, level, slice) in steps {
             let number = u32::try_from(level).unwrap_or(0);
+            let touched = work.counts.get(level).copied().unwrap_or(u32::MAX);
             let number = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("box"),
-                contents: &[number, slice.saturating_mul(deep), 0, 0]
+                contents: &[number, slice.saturating_mul(deep), touched, 0]
                     .map(u32::to_le_bytes)
                     .concat(),
                 usage: wgpu::BufferUsages::UNIFORM,
@@ -495,7 +550,11 @@ impl World {
             };
             let of_probes = || {
                 let written = wgpu::BindingResource::TextureView(probes);
-                [(0, cells.clone()), (3, lit.clone()), (4, written), number.clone()]
+                [(3, lit.clone()), (4, written), number.clone(), (6, met.clone())]
+            };
+            let of_rays = || {
+                let touched = (7, work.touched.as_entire_binding());
+                [(0, cells.clone()), (3, lit.clone()), number.clone(), (6, met.clone()), touched]
             };
             let pass = &mut pass;
             match job {
@@ -517,6 +576,9 @@ impl World {
                 Job::Bounce => {
                     let groups = CELLS.map(|it| it.div_ceil(4));
                     self.bounce.run(device, pass, &work.lit_once, &of_light(), groups);
+                }
+                Job::Send => {
+                    self.send.run(device, pass, &work.dark, &of_rays(), [across, up, deep]);
                 }
                 Job::GatherOnce | Job::Gather => {
                     self.gather.run(device, pass, &work.dark, &of_probes(), [across, up, deep]);
@@ -602,12 +664,53 @@ fn marks_of(
     mut light: DefaultHasher,
     things: &[Thing],
 ) -> [Marks; LEVELS] {
-    let mut marks = levels.map(|level| Marks { things: level.mark(things), light: 0 });
+    let mut marks = levels.map(|level| Marks { things: level.mark(things), rays: 0, light: 0 });
+    let mut rays = DefaultHasher::new();
     for mark in marks.iter_mut().rev() {
+        mark.things.hash(&mut rays);
+        mark.rays = rays.finish();
         mark.things.hash(&mut light);
         mark.light = light.finish();
     }
     marks
+}
+
+/// A number that says all of a thing.
+fn mark_of(thing: &Thing) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (&thing.bytes, thing.bounds.map(|it| it.to_array().map(f32::to_bits))).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The places in the scene where cells changed since what was `sent` before, each with its box, the
+/// largest first, and how many of them the rays of each box may meet. All rays go again when their
+/// number is `u32::MAX`.
+fn touched_since(
+    sent: Option<&([Level; LEVELS], Vec<Bounds>)>,
+    levels: &[Level; LEVELS],
+    now: &[Bounds],
+) -> (Vec<[Vec4; 2]>, [u32; LEVELS]) {
+    let mut counts = [u32::MAX; LEVELS];
+    let mut places = Vec::new();
+    let Some((before, things)) = sent else { return (places, counts) };
+    let changed = only_in_one(things, now);
+    let boxes = levels.iter().zip(before).zip(&mut counts).enumerate();
+    for (number, ((level, before), count)) in boxes.rev() {
+        let mut of_level: Vec<[Vec4; 2]> = Vec::new();
+        for bounds in &changed {
+            let Some(place) = level.place_of_blocks(*bounds) else { continue };
+            let place = place.map(|it| it.extend(number as f32));
+            if !of_level.contains(&place) {
+                of_level.push(place);
+            }
+        }
+        places.append(&mut of_level);
+        if level != before || places.len() > MOST_TOUCHED {
+            break;
+        }
+        *count = u32::try_from(places.len()).unwrap_or(u32::MAX);
+    }
+    (places, counts)
 }
 
 /// Whether the camera is still well inside the middle box. Farther than that nothing of the light
@@ -634,6 +737,18 @@ impl Level {
 
     fn middle(&self) -> Vec3 {
         self.corner + Vec3::from(CELLS.map(|it| it as f32)) * (self.cell / 2.0)
+    }
+
+    /// Where the cells of those blocks are in the scene.
+    fn place_of_blocks(&self, bounds: [Vec3; 2]) -> Option<[Vec3; 2]> {
+        let at = |block: u32| {
+            let [x, y, z] = [block & 7, block >> 3 & 3, block >> 5];
+            Vec3::from([x, y, z].map(|it| it as f32)) * BLOCK * self.cell + self.corner
+        };
+        let (first, last) = self
+            .blocks_of(bounds)
+            .fold(None, |range, block| Some((range.map_or(block, |(first, _)| first), block)))?;
+        Some([at(first), at(last) + BLOCK * self.cell])
     }
 
     /// The blocks that some cell near the box may need, or none when it is too small to matter.
@@ -735,5 +850,37 @@ mod tests {
         let step = start + Vec3::X * 0.1;
         assert_eq!(changed(start, step, 0.3), [true, true, false, false, false]);
         assert_eq!(changed(start, step, 3.0), [true; LEVELS]);
+    }
+
+    #[test]
+    fn rays_go_again_only_through_the_places_of_what_changed() {
+        let boxes = |x: f32| {
+            let projection = Projection::Perspective { fov_degrees: 60.0 };
+            let camera = Camera { position: [x, 0.0, 0.0], target: [x, 0.0, 1.0], projection };
+            levels_around(&Frame::new(camera, [0.0; 3]))
+        };
+        let thing = |x: f32| (x.to_bits().into(), [Vec3::splat(x), Vec3::splat(x + 0.6)]);
+        let levels = boxes(0.0);
+        let sent = (levels, vec![thing(1.0), thing(5.0)]);
+        let all = u32::MAX;
+        assert_eq!(touched_since(None, &levels, &sent.1), (Vec::new(), [all; LEVELS]));
+        assert_eq!(touched_since(Some(&sent), &levels, &sent.1), (Vec::new(), [0; LEVELS]));
+        // The two largest boxes do not see something so small, and the smallest one is not so high.
+        let (places, counts) = touched_since(Some(&sent), &levels, &[thing(1.0)]);
+        assert_eq!(counts, [2, 2, 1, 0, 0]);
+        for [low, high] in places {
+            let margin = BAND * levels[low.w as usize].cell;
+            assert!(low.truncate().max_element() <= 5.0 - margin, "{low}");
+            assert!(high.truncate().min_element() >= 5.6 + margin, "{high}");
+        }
+        // The smallest box moved with the camera, so its probes are in other places.
+        let (_, counts) = touched_since(Some(&sent), &boxes(0.6), &sent.1);
+        assert_eq!(counts, [all, 0, 0, 0, 0]);
+        let many = (0..64_u8).map(|it| {
+            let low = Vec3::new(f32::from(it % 8), 0.0, f32::from(it / 8)) * 2.0 - Vec3::splat(7.5);
+            (u64::from(it), [low, low + 6.0])
+        });
+        let many: Vec<_> = many.collect();
+        assert_eq!(touched_since(Some(&sent), &levels, &many).1[0], all);
     }
 }
