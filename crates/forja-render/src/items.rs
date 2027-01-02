@@ -3,10 +3,11 @@ use wgpu::util::DeviceExt;
 
 use crate::bends::Orders;
 use crate::coats::ago_of;
+use crate::device::Device;
 use crate::frame::item_bytes;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{LatePipeline, Stage, Views, get_ready};
 use crate::{Item, bends};
 
 /// Triangles of a shape that is as much work as a box.
@@ -18,13 +19,13 @@ const VERTICES_PER_ROUND_ITEM: u32 = 13 * 24 * 6;
 
 /// Draws boxes, balls and capsules.
 pub(crate) struct Items {
-    picture: wgpu::RenderPipeline,
+    picture: LatePipeline,
     around: LatePipeline,
     flat: LatePipeline,
     room: LatePipeline,
-    depth: wgpu::RenderPipeline,
-    shadows: wgpu::RenderPipeline,
-    moved: wgpu::RenderPipeline,
+    depth: LatePipeline,
+    shadows: LatePipeline,
+    moved: LatePipeline,
 }
 
 /// The items of one picture, ready to draw.
@@ -39,7 +40,7 @@ pub(crate) struct Prepared {
 }
 
 impl Items {
-    pub(crate) fn new(device: &wgpu::Device, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let shader = Stage::compile(
             device,
             "items",
@@ -54,22 +55,29 @@ impl Items {
             bind_group_layouts: &[Some(&views.layout)],
             immediate_size: 0,
         });
-        let pipeline = |stage| create_pipeline(device, &layout, &shader, stage, false);
         let late = |stage| {
             let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
             LatePipeline::new(Box::new(move || {
                 create_pipeline(&device, &layout, &shader, stage, false)
             }))
         };
-        Self {
-            picture: pipeline(Stage::Picture),
+        let new = Self {
+            picture: late(Stage::Picture),
             around: late(Stage::Around),
             flat: late(Stage::Flat),
             room: late(Stage::Room),
-            depth: pipeline(Stage::Depth),
-            shadows: pipeline(Stage::Shadows),
-            moved: pipeline(Stage::Moved),
-        }
+            depth: late(Stage::Depth),
+            shadows: late(Stage::Shadows),
+            moved: late(Stage::Moved),
+        };
+        get_ready(device, [&new.picture, &new.depth, &new.shadows, &new.moved]);
+        new
+    }
+
+    pub(crate) fn late(&self, stages: &[Stage]) -> Vec<&LatePipeline> {
+        let all =
+            [(Stage::Around, &self.around), (Stage::Flat, &self.flat), (Stage::Room, &self.room)];
+        all.into_iter().filter(|(it, _)| stages.contains(it)).map(|(_, it)| it).collect()
     }
 
     pub(crate) fn prepare(device: &wgpu::Device, items: &[Item], past: Option<&Past>) -> Prepared {
@@ -98,7 +106,7 @@ impl Items {
             Stage::Depth => &self.depth,
             Stage::Shadows => &self.shadows,
             Stage::Moved => &self.moved,
-            Stage::Shiny => return,
+            Stage::Shiny | Stage::Blockers | Stage::Backs => return,
         });
         prepared.draw(pass, stage, sight);
     }

@@ -1,15 +1,17 @@
 use std::time::Duration;
 
 use crate::error::gpu;
-use forja_schema::{Look, TouchMark};
+use forja_schema::TouchMark;
+use glam::Vec3;
 
 use crate::marks::Marks;
 use crate::mistakes::Watch;
 use crate::painter::{COLOR, Painter};
 use crate::screen::Enlarger;
+use crate::shadows::reach_of;
 use crate::stages::Stages;
 use crate::turns::{self, Closed, Closing, Turn};
-use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, RenderError};
+use crate::{Art, Frame, Image, MAX_IMAGE_SIDE, Quality, RenderError};
 
 const BYTES_PER_PIXEL: u32 = 4;
 
@@ -73,6 +75,11 @@ impl Renderer {
         self.painter.resolution_that_may_change(frame)
     }
 
+    /// Whether the last picture had work that [`Quality::spread`](crate::Quality::spread) shares out.
+    pub fn had_shared_work(&self) -> bool {
+        self.painter.has_shared.get()
+    }
+
     /// The same as [`WindowRenderer::limit_resolution`].
     ///
     /// [`WindowRenderer::limit_resolution`]: crate::WindowRenderer::limit_resolution
@@ -80,7 +87,7 @@ impl Renderer {
         self.painter.most_resolution = most;
     }
 
-    /// Draws `frame` after the last one, as a window does: with a steady look, it has something of
+    /// Draws `frame` after the last one, as a window does: with a steady quality, it has something of
     /// those before. [`Self::render`] always draws one alone.
     ///
     /// # Errors
@@ -150,8 +157,8 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<Vec<[f32; 3]>, RenderError> {
-        let look = frame.look.clone().map(|look| Look { resolution: 1.0, steady: false, ..look });
-        let frame = Frame { look, ..frame.clone() };
+        let quality = Quality { resolution: 1.0, steady: false, ..frame.quality };
+        let frame = Frame { quality, ..frame.clone() };
         self.painter.wanted_light.replace(Some(None));
         let bytes = self.record(&frame, (width, height), true, |encoder, _| {
             match self.painter.wanted_light.take().flatten() {
@@ -164,6 +171,13 @@ impl Renderer {
         let pixel =
             |[r, r2, g, g2, b, b2, _, _]: &[u8; 8]| [[*r, *r2], [*g, *g2], [*b, *b2]].map(number);
         Ok(bytes?.as_chunks::<8>().0.iter().map(pixel).collect())
+    }
+
+    /// The nearest and furthest that the shadows of the sun reach in `frame`.
+    pub(crate) fn sun_reach(&self, frame: &Frame) -> Option<(f32, f32)> {
+        let place = Vec3::from(frame.camera.position);
+        let forward = (Vec3::from(frame.camera.target) - place).normalize_or_zero();
+        reach_of(&frame.boxes(self.painter.models.boxes(frame)), place, forward)
     }
 
     /// Draws every shadow and reflection again in the next picture, as if all had changed.
@@ -301,7 +315,7 @@ mod tests {
     use super::*;
     use crate::letters_for_tests as letters;
     use crate::screen::Screen;
-    use forja_schema::{Camera, Pixels, Projection, TouchLabel};
+    use forja_schema::{Camera, Look, Pixels, Projection, TouchLabel};
     use wgpu::TextureFormat::{
         Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba8UnormSrgb, Rgba16Float,
     };
@@ -383,9 +397,11 @@ mod tests {
             color: [0.8, 0.2, 0.01],
         };
         let mut draw = |resolution: Option<f32>, most: f32, pixels: Option<Pixels>| {
-            let look = resolution.map(|resolution| Look { resolution, ..Look::default() });
+            let look = resolution.map(|_| Look::default());
+            let resolution = resolution.unwrap_or(1.0);
+            let quality = Quality { resolution, ..Quality::default() };
             let plain = Frame::new(camera.clone(), [0.02, 0.1, 0.5]);
-            let frame = Frame { items: vec![item], look, ..plain };
+            let frame = Frame { items: vec![item], look, quality, ..plain };
             renderer.load(&Art { pixels, ..Art::default() }).unwrap();
             renderer.painter.most_resolution = most;
             renderer.render(&frame, 64, 64).unwrap().rgba
@@ -520,24 +536,70 @@ mod tests {
             coat: None,
         });
         let models: Vec<_> = models.collect();
-        let mistake = |most: u64, target: [f32; 3]| {
+        let with = |fine_models: bool, most: u64, target: [f32; 3]| {
             let projection = Projection::Perspective { fov_degrees: 60.0 };
             let camera = Camera { position: [0.0; 3], target, projection };
             let matrix = crate::frame::view_projection(&camera, 1.0);
-            let frame = Frame { models: models.clone(), ..Frame::new(camera, [0.0; 3]) };
+            let quality = crate::Quality { fine_models, ..Default::default() };
+            let frame = Frame { models: models.clone(), quality, ..Frame::new(camera, [0.0; 3]) };
             renderer.painter.models.mistake_within(
                 most,
                 &frame,
                 &crate::sight::Sight::new(matrix, 1_000),
             )
         };
+        let mistake = |most, target| with(false, most, target);
         let ahead = [0.0, 0.0, -1.0];
         let whole = models.len() as u64 * 64 * 64 * 2;
         assert_eq!(mistake(whole, ahead).unwrap(), 0.5);
+        assert_eq!(with(true, whole, ahead).unwrap(), 0.125, "finer when asked");
         let (some, few) = (mistake(whole / 6, ahead).unwrap(), mistake(whole / 15, ahead).unwrap());
         assert!(0.5 < some && some < few, "{some} {few}");
         assert_eq!(mistake(whole / 15, [1.0, 0.0, -1.0]).unwrap(), few);
         assert!(matches!(mistake(20, ahead), Err(RenderError::TooMuch)));
+    }
+
+    #[test]
+    fn a_lamp_counts_only_the_models_that_each_of_its_maps_sees() {
+        let mut renderer = Renderer::new().unwrap();
+        let _turn = renderer.turn();
+        let models = [("ball".to_string(), crate::ball_for_tests::ball(64))].into();
+        renderer.load(&Art { models, ..Art::default() }).unwrap();
+        let item = |x: f32, side: f32| crate::Item {
+            id: 0,
+            shape: forja_schema::Shape::Box,
+            position: [x, 0.0, -4.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            size: [side; 3],
+            color: [1.0; 3],
+        };
+        let model = crate::PlacedModel {
+            model: "ball".to_string(),
+            item: item(0.0, 2.0),
+            animation: None,
+            expression: Default::default(),
+            coat: None,
+        };
+        let lamp = forja_schema::Lamp {
+            color: [1.0; 3],
+            reach: 9.0,
+            shadows: true,
+            flat_shadows: false,
+            softness: 0.0,
+        };
+        // So near that it needs all its triangles, but only one of the six maps sees it.
+        let lamp = crate::PlacedLamp { lamp, item: item(1.6, 0.01) };
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0; 3], target: [0.0, 0.0, -4.0], projection };
+        let matrix = crate::frame::view_projection(&camera, 1.0);
+        let sight = crate::sight::Sight::new(matrix, 1_000);
+        let frame =
+            Frame { models: vec![model], lamps: vec![lamp], ..Frame::new(camera, [0.0; 3]) };
+        let mistake = |most| renderer.painter.models.mistake_within(most, &frame, &sight).unwrap();
+        // Once for the camera and once for the lamp.
+        let whole = 64 * 64 * 2;
+        assert_eq!(mistake(2 * whole), 0.5);
+        assert!(mistake(whole) > 0.5);
     }
 
     /// The clusters that the last picture drew first, and those that it missed at first.
@@ -561,10 +623,33 @@ mod tests {
 
     #[test]
     fn what_something_hides_is_not_drawn_and_what_appears_is() {
+        check_what_is_drawn(None);
+        let coat = forja_schema::Coat { name: "own".to_string(), numbers: Default::default() };
+        check_what_is_drawn(Some(coat));
+    }
+
+    /// With a ball that has that material of the game.
+    fn check_what_is_drawn(coat: Option<forja_schema::Coat>) {
+        let material = crate::MaterialArt {
+            source: "fn corner(at: At) -> vec3f { return at.own * 1.05; }
+                fn surface(at: At, plain: Surface) -> Surface { return plain; }"
+                .to_string(),
+            numbers: Default::default(),
+            images: Default::default(),
+            corners: Some(forja_schema::MaterialCorners {
+                cells: 1,
+                reach: 0.1,
+                near_camera: false,
+            }),
+            sees_behind: false,
+            reads_grid: false,
+            fills: false,
+        };
         let mut renderer = Renderer::new().unwrap();
         let _turn = renderer.turn();
         let models = [("ball".to_string(), crate::ball_for_tests::ball(64))].into();
-        renderer.load(&Art { models, ..Art::default() }).unwrap();
+        let materials = [("own".to_string(), material)].into();
+        renderer.load(&Art { models, materials, ..Art::default() }).unwrap();
         let projection = Projection::Perspective { fov_degrees: 60.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let item = |position, side| crate::Item {
@@ -577,21 +662,28 @@ mod tests {
         };
         let ball = crate::PlacedModel {
             model: "ball".to_string(),
-            coat: None,
+            coat,
             animation: None,
             expression: Default::default(),
             item: item([0.0; 3], 2.0),
         };
         let frame = |has_wall: bool, contact_shade, skip_hidden| {
-            let look = forja_schema::Look { contact_shade, skip_hidden, ..Default::default() };
+            let look = forja_schema::Look { contact_shade, ..Default::default() };
+            let quality = Quality { skip_hidden, ..Quality::default() };
             let items = if has_wall { vec![item([0.0, 0.0, 2.5], 3.0)] } else { Vec::new() };
             let models = vec![ball.clone()];
-            Frame { items, models, look: Some(look), ..Frame::new(camera.clone(), [0.0; 3]) }
+            Frame {
+                items,
+                models,
+                look: Some(look),
+                quality,
+                ..Frame::new(camera.clone(), [0.0; 3])
+            }
         };
         let next = |has_wall, contact_shade| {
             let draw = |skip_hidden| {
                 let frame = frame(has_wall, contact_shade, skip_hidden);
-                renderer.render_next(&frame, 160, 120).unwrap()
+                renderer.render_next(&frame, 640, 480).unwrap()
             };
             assert!(draw(true) == draw(false), "{has_wall} {contact_shade}");
             clusters_drawn(&renderer)
@@ -615,7 +707,7 @@ mod tests {
         let projection = Projection::Perspective { fov_degrees: 60.0 };
         let camera = Camera { position: [0.0, 1.0, 5.0], target: [0.0; 3], projection };
         let mut frame = Frame::new(camera, [0.5; 3]);
-        frame.look = Some(Look { contact_shade: true, drawn: true, ..Look::default() });
+        frame.look = Some(Look { contact_shade: true, mirrors: true, ..Look::default() });
         let before = renderer.render(&frame, 64, 64).unwrap();
         let times = renderer.draw_in_stages(&frame, 64, 64).unwrap();
         let can_say = renderer.painter.device.features().contains(crate::stages::FEATURES);
@@ -624,7 +716,7 @@ mod tests {
         let expected = [
             "contact shade",
             "things",
-            "drawn lines",
+            "mirrors",
             "smoke, particles and labels",
             "finish",
             "texts",
@@ -639,7 +731,7 @@ mod tests {
         let projection = Projection::Orthographic { height: 4.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let plain = Frame::new(camera, [0.5; 3]);
-        let look = forja_schema::Look { contact_shade: true, drawn: true, ..Default::default() };
+        let look = forja_schema::Look { contact_shade: true, mirrors: true, ..Default::default() };
         let asks = Frame { look: Some(look.clone()), ..plain.clone() };
         let draw = |looks: Vec<forja_schema::Look>, frame: &Frame| {
             let mut renderer = Renderer::new().unwrap();
@@ -647,13 +739,185 @@ mod tests {
             renderer.load(&Art { looks, ..Art::default() }).unwrap();
             let image = renderer.render(frame, 64, 64).unwrap();
             let painter = &renderer.painter;
-            (image, [painter.contact.get().is_some(), painter.ink.get().is_some()])
+            (image, [painter.contact.get().is_some(), painter.mirrors.get().is_some()])
         };
         let (image, are_ready) = draw(Vec::new(), &plain);
         assert_eq!(are_ready, [false, false]);
         assert_eq!(draw(Vec::new(), &asks).1, [true, true]);
         let (same, are_ready) = draw(vec![look], &plain);
         assert_eq!(are_ready, [true, true]);
+        assert!(image == same, "nobody sees how they are prepared");
+    }
+
+    /// A level with something of each kind, one at a time.
+    fn levels_with_one_thing() -> (Art, Frame, Vec<(&'static str, Frame)>) {
+        use crate::*;
+        let material = MaterialArt {
+            source: "fn surface(at: At, plain: Surface) -> Surface { return plain; }".to_string(),
+            numbers: Default::default(),
+            images: Default::default(),
+            corners: None,
+            sees_behind: false,
+            reads_grid: false,
+            fills: false,
+        };
+        let art = Art {
+            models: [("ball".to_string(), crate::ball_for_tests::ball(16))].into(),
+            materials: [("own".to_string(), material)].into(),
+            fonts: [(
+                "plain".to_string(),
+                forja_assets::Font::read(crate::letters_for_tests::letters()).unwrap(),
+            )]
+            .into(),
+            ..Art::default()
+        };
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0, 1.0, 5.0], target: [0.0; 3], projection };
+        let item = |height| Item {
+            id: 1,
+            shape: forja_schema::Shape::Box,
+            position: [0.0, height, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            size: [1.0; 3],
+            color: [0.5; 3],
+        };
+        let mut plain = Frame::new(camera, [0.5; 3]);
+        plain.items.push(item(-1.0));
+        let hair: forja_schema::Hair = serde_json::from_str(r#"{"length": 0.3}"#).unwrap();
+        let locks = hair.roots();
+        let locks = locks.iter().flat_map(|[x, y, z]| [[*x, *y, *z], [*x, y - 0.3, *z]]).collect();
+        let lamp = |shadows, flat_shadows| {
+            let lamp = forja_schema::Lamp { shadows, flat_shadows, ..Default::default() };
+            PlacedLamp { lamp, item: item(2.0) }
+        };
+        let cloth = |coat| PlacedCloth {
+            cloth: Default::default(),
+            coat,
+            item: item(0.0),
+            points: vec![[0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0; 3], [1.0, 0.0, 0.0]],
+            row: 2,
+            on: None,
+        };
+        let coat = || forja_schema::Coat { name: "own".to_string(), numbers: Default::default() };
+        let model = PlacedModel {
+            model: "ball".to_string(),
+            item: item(0.0),
+            animation: None,
+            expression: Default::default(),
+            coat: None,
+        };
+        let label = forja_schema::Label {
+            text: "A".to_string(),
+            font: "plain".to_string(),
+            place: Default::default(),
+            size: 0.5,
+            color: [1.0; 3],
+            outline: None,
+        };
+        let smoke = PlacedSmoke {
+            corner: [-1.0; 3],
+            side: 0.5,
+            size: [4; 3],
+            amounts: vec![200; 64],
+            strength: 1.0,
+            visibility: 1.0,
+            color: [0.5; 3],
+        };
+        let with = |change: &dyn Fn(&mut Frame)| {
+            let mut frame = plain.clone();
+            change(&mut frame);
+            frame
+        };
+        let levels = vec![
+            ("a model", with(&|it| it.models.push(model.clone()))),
+            (
+                "a material",
+                with(&|it| {
+                    it.coats.push(PlacedCoat { coat: coat(), item: item(0.0), grid: None });
+                }),
+            ),
+            (
+                "water",
+                with(&|it| {
+                    let water = serde_json::from_str("{}").unwrap();
+                    it.waters.push(PlacedWater { water, item: item(0.0) });
+                }),
+            ),
+            ("smoke", with(&|it| it.smokes.push(smoke.clone()))),
+            ("cloth", with(&|it| it.cloths.push(cloth(None)))),
+            (
+                "hair",
+                with(&|it| {
+                    let (hair, points) = (hair.clone(), Vec::clone(&locks));
+                    it.hairs.push(PlacedHair { hair, item: item(0.0), points, row: 2, on: None });
+                }),
+            ),
+            (
+                "a label",
+                with(&|it| {
+                    it.labels.push(PlacedLabel { label: label.clone(), item: item(0.0), layer: 0 });
+                }),
+            ),
+            ("a room", with(&|it| it.rooms.push(Item { size: [9.0; 3], ..item(0.0) }))),
+            ("a lamp", with(&|it| it.lamps.push(lamp(false, false)))),
+            ("a lamp with shadows", with(&|it| it.lamps.push(lamp(true, false)))),
+            ("a lamp with flat shadows", with(&|it| it.lamps.push(lamp(false, true)))),
+            ("shadows of the sun", with(&|it| it.sun.shadows = true)),
+            (
+                "fog",
+                with(&|it| {
+                    it.fog =
+                        Some(serde_json::from_str(r#"{"visibility": 20, "lit": true}"#).unwrap())
+                }),
+            ),
+        ];
+        (art, plain, levels)
+    }
+
+    #[test]
+    fn what_a_level_may_show_makes_nothing_when_it_comes() {
+        use forja_schema::SlowThing::{
+            Cloth, FlatShadows, Fog, Hair, Labels, LampShadows, Lamps, Pools, Rooms, Smoke,
+            SunShadows, Water,
+        };
+        let all = [
+            Cloth,
+            FlatShadows,
+            Fog,
+            Hair,
+            Labels,
+            LampShadows,
+            Lamps,
+            Pools,
+            Rooms,
+            Smoke,
+            SunShadows,
+            Water,
+        ];
+        let (art, plain, levels) = levels_with_one_thing();
+        let play = |may_show| {
+            let mut renderer = Renderer::new().unwrap();
+            let _turn = renderer.turn();
+            renderer.load(&Art { may_show, ..art.clone() }).unwrap();
+            let image = renderer.render_next(&plain, 80, 80).unwrap();
+            let count = || {
+                let made = renderer.painter.device.get_internal_counters().hal;
+                made.render_pipelines.read().saturating_add(made.compute_pipelines.read())
+            };
+            let mut late = Vec::new();
+            for (name, level) in &levels {
+                let before = count();
+                // Only the second one knows what moved.
+                renderer.render_next(level, 80, 80).unwrap();
+                renderer.render_next(level, 80, 80).unwrap();
+                late.extend((count() > before).then_some(*name));
+            }
+            (image, late)
+        };
+        let (image, late) = play(None);
+        assert!(late.len() > 6, "{late:?}");
+        let (same, late) = play(Some(all.into()));
+        assert_eq!(late, Vec::<&str>::new());
         assert!(image == same, "nobody sees how they are prepared");
     }
 }

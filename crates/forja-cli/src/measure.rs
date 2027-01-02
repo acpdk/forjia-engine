@@ -18,7 +18,7 @@ const WARM_UP: u32 = 5;
 /// A thing that a scene may do without, its name, and how to leave it out.
 type Part = (&'static str, fn(&mut Frame));
 
-const PARTS: [Part; 20] = [
+const PARTS: [Part; 23] = [
     ("sun shadows", |frame| frame.sun.shadows = false),
     ("lamp shadows", |frame| frame.lamps.iter_mut().for_each(|it| it.lamp.shadows = false)),
     ("flat shadows", |frame| {
@@ -30,11 +30,8 @@ const PARTS: [Part; 20] = [
             look.auto_exposure = None;
         }
     }),
-    ("many lamps", |frame| {
-        if let Some(look) = &mut frame.look {
-            look.many_lamps = false;
-        }
-    }),
+    ("many lamps", |frame| frame.quality.many_lamps = false),
+    ("steady", |frame| frame.quality.steady = false),
     ("rooms", |frame| frame.rooms.clear()),
     ("contact shade", |frame| {
         if let Some(look) = &mut frame.look {
@@ -46,14 +43,20 @@ const PARTS: [Part; 20] = [
             look.bounced_light = false;
         }
     }),
-    ("skip hidden", |frame| {
-        if let Some(look) = &mut frame.look {
-            look.skip_hidden = false;
-        }
-    }),
     ("mirrors", |frame| {
         if let Some(look) = &mut frame.look {
             look.mirrors = false;
+        }
+    }),
+    ("focus", |frame| {
+        frame.focused.clear();
+        if let Some(look) = &mut frame.look {
+            look.focus = None;
+        }
+    }),
+    ("rain", |frame| {
+        if let Some(look) = &mut frame.look {
+            look.rain = None;
         }
     }),
     ("look", |frame| frame.look = None),
@@ -64,6 +67,7 @@ const PARTS: [Part; 20] = [
     ("effects", |frame| frame.effects.clear()),
     ("smoke", |frame| frame.smokes.clear()),
     ("water", |frame| frame.waters.clear()),
+    ("pools", |frame| frame.pools.clear()),
     ("models", |frame| frame.models.clear()),
     ("pieces", |frame| frame.pieces.clear()),
     ("cloth", |frame| frame.cloths.clear()),
@@ -71,7 +75,8 @@ const PARTS: [Part; 20] = [
 ];
 
 /// Plays the whole log as fast as possible and draws the pictures that a screen would show, each of
-/// them once. So it also finds those that take long only the first time, or in one moment of the game.
+/// them once. So it also finds those that take long only the first time, or in one moment of the game. The
+/// first one of each level is drawn before too, as `play` does while it loads.
 pub(crate) fn measure_play<G: Game>(
     game: &G,
     files: &Files,
@@ -94,7 +99,11 @@ pub(crate) fn measure_play<G: Game>(
         }
         let now = replay.world().level().map(str::to_string);
         if level.as_ref() != Some(&now) {
-            load::<G>(&mut renderer, &levels, replay.world())?;
+            let world = replay.world();
+            let art = levels.load_art_to_play(world.level(), world.look.as_ref())?;
+            renderer.load(&art).map_err(render_failure)?;
+            // A player waits for this one before the level goes on.
+            renderer.draw(&frame_of::<G>(world), size.0, size.1).map_err(render_failure)?;
             level = Some(now);
         }
         let start = Clock::start();
@@ -166,6 +175,9 @@ pub(crate) fn measure<G: Game>(
         leave_out(&mut less);
         without.insert(name.to_owned(), milliseconds(time(&less)?.0));
     }
+    let mut skips = frame.clone();
+    skips.quality.skip_hidden = true;
+    let skips_hidden = milliseconds(time(&skips)?.0);
     let data = json!({
         "adapter": renderer.adapter_name(), "tick": replay.world().ticks_played(),
         "width": size.0, "height": size.1, "pictures": pictures,
@@ -176,6 +188,7 @@ pub(crate) fn measure<G: Game>(
         "milliseconds_on_card": moved,
         "milliseconds_on_card_nothing_moved": kept,
         "milliseconds_without": without,
+        "milliseconds_skipping_hidden": skips_hidden,
     });
     let summary = format!("A picture takes {:.2} ms", middle.as_secs_f64() * 1000.0);
     Ok(Envelope::success(summary, data))

@@ -3,7 +3,7 @@
 
 use forja_assets::Texture;
 use forja_render::{
-    Art, Frame, Image, Item, PlacedLamp, PlacedPuppet, PlacedSprite, Renderer, SheetArt,
+    Art, Frame, Image, Item, PlacedLamp, PlacedPuppet, PlacedSprite, Quality, Renderer, SheetArt,
 };
 use forja_schema::{
     Actor, Animation, Blend, Camera, Lamp, Look, ModelAnimation, Paint, Projection, Puppet, Shape,
@@ -40,6 +40,8 @@ fn sheet(smooth: bool, relief: Option<[u8; 3]>) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth,
+            thick: false,
+            volume: 0.0,
             lit: false,
             cell: [8, 8],
             animations: drawings.map(|(name, cell)| (name.to_string(), drawing(cell))).into(),
@@ -233,8 +235,13 @@ fn a_puppet_goes_in_its_layer_and_with_its_opacity() {
 #[test]
 fn a_puppet_has_a_shadow_with_its_holes() {
     let shade = |name: &str, opacity, x| {
-        let sun =
-            Sun { direction: [1.0, 0.0, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+        let sun = Sun {
+            direction: [1.0, 0.0, 1.0],
+            color: [1.0; 3],
+            ambient: [0.0; 3],
+            shadows: true,
+            ..Sun::default()
+        };
         // The wall has its shadow a metre and a half to the left.
         let mut puppet = placed(name, [0.75, 0.0, 1.0], 1.0);
         puppet.paint.opacity = opacity;
@@ -269,7 +276,8 @@ fn relief_turns_with_its_bone_and_in_a_mirror() {
         puppet.actor.flipped = flipped;
         // Around its feet: it is then above, to the left or below them.
         puppet.actor.turn = [("root".to_string(), turn)].into();
-        let sun = Sun { direction, color: [0.8; 3], ambient: [0.1; 3], shadows: false };
+        let sun =
+            Sun { direction, color: [0.8; 3], ambient: [0.1; 3], shadows: false, ..Sun::default() };
         let image = renderer.render(&Frame { sun, ..frame(vec![puppet]) }, SIDE, SIDE).unwrap();
         let place = if turn == 90.0 { (24, 48) } else { (32, 32) };
         pixel(&image, place.0, place.1)[0]
@@ -294,8 +302,9 @@ fn a_puppet_that_moves_is_as_sharp_as_a_still_one() {
         arm.item.id = 7;
         arm.actor.turn = [("elbow".to_string(), f32::from(step) * 4.0)].into();
         let sun = Sun { color: [0.0; 3], ambient: [1.0; 3], ..Sun::default() };
-        let look = Some(Look { steady: true, contact_shade: false, ..Look::default() });
-        Frame { sun, look, ..frame(vec![arm]) }
+        let look = Some(Look { contact_shade: false, ..Look::default() });
+        let quality = Quality { steady: true, ..Quality::default() };
+        Frame { sun, look, quality, ..frame(vec![arm]) }
     };
     let difference = |a: &Image, b: &Image| {
         let sum: f64 = a.rgba.iter().zip(&b.rgba).map(|(a, b)| f64::from(a.abs_diff(*b))).sum();

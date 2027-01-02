@@ -1,47 +1,94 @@
-//! Draws fewer pixels when the computer cannot draw them all in time, and more again when it can.
+//! Draws fewer pixels when the next picture would be late, and more again as soon as they fit.
+//!
+//! What the last pictures took says what one with every pixel would take now, and from it how many pixels
+//! fit. What each change of size did says how much of the time goes with the pixels.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
-use forja_render::Art;
-use forja_schema::Look;
+pub(crate) use forja_render::LEAST_RESOLUTION as LEAST;
 
-/// Smallest share of the width and height of the window that is drawn: a quarter of its pixels.
-pub(crate) const LEAST: f32 = 0.5;
 const STEP: f32 = 0.05;
-/// Share of the time of a picture that drawing should take. The rest is for those that take longer.
-const WANTED: f64 = 0.8;
-/// Pictures that are looked at together.
-const WINDOW: usize = 60;
-/// Pictures of one window that take too long before fewer pixels are drawn. One alone has another cause.
-const MOST_LATE: usize = 3;
-/// Pictures after which a change shows what it does.
-const TRIAL: usize = 6;
+/// Share of its time that a picture may take. It is not all of it, because the next one may take longer.
+const MOST: f64 = 0.97;
+/// How far under that a new size should leave it, so that the size does not change all the time.
+const SLACK: f64 = 0.04;
+/// How much more is left for each part by which pictures took longer than foreseen, and the most.
+const CAREFUL: f64 = 1.5;
+const MOST_CAREFUL: f64 = 0.2;
+/// How fast what was not foreseen is learned and forgotten, and the longest that counts of one picture.
+const SURPRISED: f64 = 0.03;
+const MOST_SURPRISED: f64 = 0.25;
+/// The last pictures, which say what the next one takes.
+const LAST: usize = 4;
+/// How many pictures ahead a scene that gets heavier is followed.
+const AHEAD: f64 = 1.5;
+/// Pictures in a row that must leave time for more pixels before they are drawn.
+const WINDOW: usize = 20;
+/// The most that the share goes up at once.
+const MOST_RISE: f32 = 0.25;
+/// Pictures before and after a change that say how much of the time goes with the pixels.
+const PAIR: usize = 2;
+/// Pictures among which so many that are late are too many. One alone has another cause.
+const COUNTED: u32 = 60;
+const MOST_LATE: u32 = 3;
 /// The first pictures of a level, which wait for the driver to prepare its shaders.
 const WARM_UP: u32 = 30;
-/// Fewer pixels help if a picture then takes less than this share of what it took.
-const HELPS: f64 = 0.95;
-/// More pixels are drawn again at once if the first pictures take this many times what they took.
-const HOPELESS: f64 = 1.5;
-/// Windows to wait after more pixels were too many, which double each time in a level. After fewer pixels
-/// did not help, the longest, which doubles too.
-const SHORTEST_PATIENCE: u32 = 2;
-const LONGEST_PATIENCE: u32 = 64;
+/// Share of the time that does not go with the pixels, until changes tell it, and how sure that is.
+const USUAL_FIXED: f64 = 0.3;
+const SURE: f64 = 0.05;
+const UNTOLD: (f64, f64) = (USUAL_FIXED * SURE, SURE);
+/// How much of what older changes told is kept with each new one.
+const KEPT: f64 = 0.8;
+/// Fewer pixels do not help if more of the time than this does not go with them, once a large change told it.
+const HELPS: f64 = 0.93;
+const LARGE: f64 = 0.3;
+/// Windows to wait after more pixels were too many, which double each time until some are not. After fewer
+/// pixels did not help, the longest, which doubles too.
+const SHORTEST_PATIENCE: u32 = 1;
+const LONGEST_PATIENCE: u32 = 192;
+
+/// Whether pictures are in time with no fewer pixels than are possible and help.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fit {
+    InTime,
+    /// The next one will be late.
+    Foreseen,
+    /// Several were.
+    Late,
+}
 
 /// The share of the width and height of the window at which things are drawn.
 pub(crate) struct Resolution {
     share: f32,
     /// The smallest that it may be now.
     least: f32,
-    /// What each picture took since the last change or window.
-    times: Vec<Duration>,
+    /// The last pictures, up to a window: what each took, as a share of its time, and the share of its size.
+    drawn: VecDeque<(f64, f32)>,
+    /// Pictures since the last change or try of one.
+    since: usize,
+    /// Pictures that are counted since the last change, and those of them that were late.
+    counted: u32,
+    late: u32,
     warm_up: u32,
-    /// The share before fewer pixels were tried, and what a picture took then.
-    trial: Option<(f32, Duration)>,
+    /// What a whole picture was foreseen to take, and how much longer the last ones took, as a share.
+    foreseen: Option<f64>,
+    surprise: f64,
+    /// What the pictures before the last change took, and their share.
+    before: Option<(f64, f32)>,
+    /// What changes told of how much does not go with the pixels: the sums of least squares.
+    told: (f64, f64),
     /// Windows until a change up is tried, or one down after one that did not help.
     rest: Rest,
     patience: u32,
     down_patience: u32,
-    was_raised: bool,
+    /// The share before the last change, if it was up and not long ago.
+    raised_from: Option<f32>,
+    /// Whether the last change was back to every pixel, because fewer did not help.
+    gave_up: bool,
+    /// The last share that was too much soon after it was raised to it, and the one before it.
+    too_much: f32,
+    was_enough: f32,
 }
 
 #[derive(Default)]
@@ -55,13 +102,22 @@ impl Default for Resolution {
         Self {
             share: 1.0,
             least: LEAST,
-            times: Vec::with_capacity(WINDOW),
+            drawn: VecDeque::with_capacity(WINDOW),
+            since: 0,
+            counted: 0,
+            late: 0,
             warm_up: WARM_UP,
-            trial: None,
+            foreseen: None,
+            surprise: 0.0,
+            before: None,
+            told: UNTOLD,
             rest: Rest::default(),
             patience: SHORTEST_PATIENCE,
             down_patience: LONGEST_PATIENCE,
-            was_raised: false,
+            raised_from: None,
+            gave_up: false,
+            too_much: f32::MAX,
+            was_enough: LEAST,
         }
     }
 }
@@ -74,132 +130,203 @@ impl Resolution {
 
     /// The next pictures are of another level.
     pub(crate) fn start_level(&mut self) {
-        self.times.clear();
-        (self.warm_up, self.trial) = (WARM_UP, None);
-        (self.rest, self.patience) = (Rest::default(), SHORTEST_PATIENCE);
-        self.down_patience = LONGEST_PATIENCE;
+        *self = Self { share: self.share, ..Self::default() };
     }
 
     /// The next pictures have another budget, and the first is drawn at `share`.
     pub(crate) fn start_rate(&mut self, share: f32) {
-        self.change(share, false);
-        (self.trial, self.rest) = (None, Rest::default());
+        self.change(share);
+        self.forget_times();
+        self.rest = Rest::default();
+    }
+
+    /// The next pictures take another time with the same pixels.
+    pub(crate) fn forget_times(&mut self) {
+        self.drawn.clear();
+        (self.since, self.counted, self.late) = (0, 0, 0);
+        (self.before, self.foreseen) = (None, None);
     }
 
     /// Notes that a picture took `time` to draw, of the `budget` it had, when it may be drawn at the `least`
-    /// or at the `most` share. Says whether pictures are late and fewer pixels are not possible or no help.
+    /// or at the `most` share.
     pub(crate) fn note(
         &mut self,
         time: Duration,
         budget: Duration,
         (least, most): (f32, f32),
-    ) -> bool {
+    ) -> Fit {
         if self.warm_up > 0 {
             self.warm_up = self.warm_up.saturating_sub(1);
-            return false;
+            return Fit::InTime;
         }
         self.least = least;
         self.share = self.share.min(most);
-        self.times.push(time);
-        if self.trial.is_some() {
-            if self.times.len() >= TRIAL || self.is_hopeless() {
-                self.end_trial();
-            }
-            return false;
+        self.add(time.as_secs_f64() / budget.as_secs_f64());
+        if self.since == PAIR
+            && let Some(helps) = self.learn()
+            && self.goes_back(helps)
+        {
+            self.change(most);
+            self.gave_up = true;
+            return Fit::InTime;
         }
-        let late = self.times.iter().filter(|time| **time > budget).count();
-        let is_late = late >= MOST_LATE;
-        if is_late && self.rest.down == 0 && self.share > least {
-            self.lower(budget);
-            return false;
+        // Until the second picture after a change one alone would decide.
+        let whole = self.next();
+        let is_foreseen =
+            self.drawn.len() >= PAIR && whole * self.part(self.share) > self.wanted() + SLACK;
+        if is_foreseen && self.rest.down == 0 && self.share > least {
+            self.lower(whole);
+            return Fit::InTime;
         }
-        if self.times.len() >= WINDOW {
-            self.end_window(budget, most);
+        let is_late = self.late >= MOST_LATE;
+        if self.since >= WINDOW {
+            self.end_window(most);
         }
-        is_late
+        match (is_late, is_foreseen) {
+            (true, _) => Fit::Late,
+            (_, true) => Fit::Foreseen,
+            _ => Fit::InTime,
+        }
     }
 
-    fn lower(&mut self, budget: Duration) {
-        // Those in time may be from before the scene had so much.
-        self.times.retain(|time| *time > budget);
-        let middle = self.percentile(50);
-        // What takes time is mostly the pixels, which go with the square of the share.
-        let fits = (budget.as_secs_f64() * WANTED / middle.as_secs_f64()).sqrt() as f32;
-        if self.was_raised {
-            // The share before was in time.
-            self.patience = self.patience.saturating_mul(2).min(LONGEST_PATIENCE);
-            self.rest.up = self.patience;
-            return self.change((self.share - STEP).max(self.least), false);
+    /// Adds a picture that took this share of its time.
+    fn add(&mut self, took: f64) {
+        if let Some(foreseen) = self.foreseen {
+            let longer = took / (foreseen * self.part(self.share)).max(f64::EPSILON) - 1.0;
+            self.surprise += (longer.clamp(0.0, MOST_SURPRISED) - self.surprise) * SURPRISED;
         }
-        self.trial = Some((self.share, middle));
-        let next = down_to_a_step(self.share * fits).min(self.share - STEP).max(self.least);
-        self.change(next, false);
+        if self.drawn.len() >= WINDOW {
+            self.drawn.pop_front();
+        }
+        self.drawn.push_back((took, self.share));
+        self.foreseen = Some(self.whole(LAST));
+        self.since = self.since.saturating_add(1);
+        if self.counted >= COUNTED {
+            (self.counted, self.late) = (0, 0);
+        }
+        self.counted = self.counted.saturating_add(1);
+        self.late = self.late.saturating_add(u32::from(took > 1.0));
     }
 
-    fn end_trial(&mut self) {
-        let Some((share, before)) = self.trial.take() else { return };
-        let (now, before_seconds) = (self.percentile(50).as_secs_f64(), before.as_secs_f64());
-        let enough = before_seconds * HELPS;
-        if now <= enough {
-            return;
-        }
-        // To enlarge a picture takes time too, which a few pixels less may not make up for and many less may.
-        let more_pixels = f64::from(self.share * self.share - self.least * self.least);
-        if self.share > self.least && now - before_seconds * more_pixels <= enough {
-            self.trial = Some((share, before));
-            return self.change(self.least, false);
-        }
-        // Something else takes the time, and worse pictures would be for nothing. Each try is seen, so
-        // they are fewer and fewer.
-        self.rest.down = self.down_patience;
-        self.down_patience = self.down_patience.saturating_mul(2);
-        self.change(share, false);
+    /// Learns from the last change how much of the time goes with the pixels. Says whether it is enough for
+    /// fewer to help, if the change was large.
+    fn learn(&mut self) -> Option<bool> {
+        let (before, old) = self.before.take()?;
+        let after = self.middle();
+        let (old, new) = (f64::from(old * old), f64::from(self.share * self.share));
+        // More time with fewer pixels is what enlarging them takes; otherwise it is another scene.
+        let (least, longest) = if new < old { (new / old, f64::MAX) } else { (1.0, new / old) };
+        let ratio = (after / before.max(f64::EPSILON)).clamp(least, longest);
+        let (x, y) = (1.0 - new - ratio * (1.0 - old), ratio * old - new);
+        self.told = (self.told.0 * KEPT + x * y, self.told.1 * KEPT + x * x);
+        (x * x >= LARGE).then(|| y / x < HELPS)
     }
 
-    /// Whether every picture of a trial so far is much worse than before it.
-    fn is_hopeless(&self) -> bool {
-        let limit = self.trial.map_or(Duration::MAX, |(_, before)| before.mul_f64(HOPELESS));
-        self.times.len() >= MOST_LATE && self.times.iter().all(|time| *time > limit)
+    /// Whether to draw every pixel again, because something else takes the time and worse pictures would be
+    /// for nothing. Each try is seen, so they are fewer and fewer.
+    fn goes_back(&mut self, helps: bool) -> bool {
+        if self.gave_up && helps {
+            // It was the scene that got heavier just then.
+            (self.rest.down, self.down_patience) = (0, self.down_patience / 2);
+        }
+        let goes_back = !self.gave_up && !helps;
+        if goes_back {
+            self.rest.down = self.down_patience;
+            self.down_patience = self.down_patience.saturating_mul(2);
+            self.told = UNTOLD;
+        }
+        goes_back
     }
 
-    fn end_window(&mut self, budget: Duration, most: f32) {
+    /// Share of the time of a whole picture that does not go with the pixels.
+    fn fixed(&self) -> f64 {
+        (self.told.0 / self.told.1).clamp(0.0, HELPS)
+    }
+
+    /// Share of the time of a whole picture that one with this share of the width takes.
+    fn part(&self, share: f32) -> f64 {
+        let fixed = self.fixed();
+        fixed + (1.0 - fixed) * f64::from(share * share)
+    }
+
+    /// Share of its time that a picture should take: less while they take longer than foreseen.
+    fn wanted(&self) -> f64 {
+        MOST - SLACK - (CAREFUL * self.surprise).min(MOST_CAREFUL)
+    }
+
+    /// What a whole picture would take now: the second longest of the `last` ones. The longest alone may
+    /// have another cause.
+    fn whole(&self, last: usize) -> f64 {
+        let mut times: Vec<_> = self.wholes().take(last).collect();
+        times.sort_unstable_by(f64::total_cmp);
+        times.iter().rev().nth(1).copied().unwrap_or_default()
+    }
+
+    /// What whole pictures would have taken, the newest first.
+    fn wholes(&self) -> impl Iterator<Item = f64> + '_ {
+        self.drawn.iter().rev().map(|(took, share)| took / self.part(*share))
+    }
+
+    /// What a whole picture will take soon, if the scene goes on getting heavier as it does.
+    fn next(&self) -> f64 {
+        let now = self.whole(LAST);
+        // The middle of each three, because one alone may have another cause.
+        let middle = |skipped: usize| {
+            let mut times: Vec<_> = self.wholes().skip(skipped).take(3).collect();
+            times.sort_unstable_by(f64::total_cmp);
+            times.get(1).copied().filter(|_| times.len() == 3)
+        };
+        let (Some(new), Some(old)) = (middle(0), middle(3)) else { return now };
+        now.max(new + (new - old).clamp(0.0, new / 2.0) / 3.0 * AHEAD)
+    }
+
+    /// What the last pictures took.
+    fn middle(&self) -> f64 {
+        self.drawn.iter().rev().take(PAIR).map(|(took, _)| took).sum::<f64>() / PAIR as f64
+    }
+
+    /// The most pixels that fit in the time, if a whole picture takes `whole`.
+    fn fitting(&self, whole: f64) -> f32 {
+        let fixed = self.fixed();
+        let pixels = (self.wanted() / whole.max(f64::EPSILON) - fixed) / (1.0 - fixed);
+        down_to_a_step(pixels.clamp(0.0, 1.0).sqrt() as f32).max(self.least)
+    }
+
+    fn lower(&mut self, whole: f64) {
+        let fits = self.fitting(whole);
+        let Some(before) = self.raised_from else {
+            return self.change(fits.min(self.share - STEP).max(self.least));
+        };
+        self.patience = self.patience.saturating_mul(2).min(LONGEST_PATIENCE);
+        (self.rest.up, self.too_much, self.was_enough) = (self.patience, self.share, before);
+        self.change(before.min(fits).max(self.least));
+        // The share before was in time, whatever these took.
+        self.drawn.clear();
+    }
+
+    fn end_window(&mut self, most: f32) {
+        self.since = 0;
         self.rest.down = self.rest.down.saturating_sub(1);
-        if self.rest.up > 0 {
-            self.rest.up = self.rest.up.saturating_sub(1);
-        } else if self.share < most {
-            let next = down_to_a_step(self.share + STEP).min(most);
-            let more = f64::from(next / self.share);
-            let expected = self.percentile(90).as_secs_f64() * more * more;
-            if expected < budget.as_secs_f64() * WANTED {
-                return self.change(next, true);
-            }
+        self.rest.up = self.rest.up.saturating_sub(1);
+        if self.raised_from.take().is_some() && self.share >= self.too_much {
+            (self.patience, self.too_much) = (SHORTEST_PATIENCE, f32::MAX);
         }
-        self.was_raised = false;
-        self.times.clear();
+        let mut next = self.fitting(self.whole(WINDOW)).min(self.share + MOST_RISE).min(most);
+        if self.rest.up > 0 {
+            next = next.min(self.was_enough);
+        }
+        let (share, is_more) = (self.share, next > self.share + STEP / 2.0 || next >= most);
+        if is_more && next > share {
+            self.change(next);
+            self.raised_from = Some(share);
+        }
     }
 
-    fn change(&mut self, share: f32, is_raised: bool) {
-        (self.share, self.was_raised) = (share, is_raised);
-        self.times.clear();
+    fn change(&mut self, share: f32) {
+        self.before = (self.drawn.len() >= PAIR).then(|| (self.middle(), self.share));
+        (self.share, self.raised_from, self.since) = (share, None, 0);
+        (self.counted, self.late, self.gave_up) = (0, 0, false);
     }
-
-    /// The time that `percent` of the last pictures do not pass.
-    fn percentile(&self, percent: usize) -> Duration {
-        let mut times = self.times.clone();
-        times.sort_unstable();
-        let last = times.len().saturating_sub(1);
-        let at = last.saturating_mul(percent).checked_div(100).unwrap_or_default();
-        times.get(at).copied().unwrap_or_default()
-    }
-}
-
-/// `art` that also prepares, with the first picture, what enlarges the smaller ones. Otherwise the first
-/// smaller one would wait for it, just when the computer is late.
-pub(crate) fn ready_to_enlarge(mut art: Art) -> Art {
-    if art.pixels.is_none() {
-        art.looks.push(Look { resolution: LEAST, ..Look::default() });
-    }
-    art
 }
 
 /// `share` or the step under it, but for what rounding takes from it.
@@ -244,6 +371,50 @@ mod tests {
         assert_eq!(play(&mut it, 6_000, 2.0, 25.0).1, 0, "and it stays in time");
         let (share, ..) = play(&mut it, 600, 2.0, 200.0);
         assert_eq!(share, LEAST);
+    }
+
+    #[test]
+    fn a_scene_that_gets_heavier_little_by_little_is_never_late() {
+        let mut it = warm();
+        let late: u32 = (0..600_u32)
+            .map(|picture| play(&mut it, 1, 4.0, 8.0 + 20.0 * f64::from(picture) / 600.0).1)
+            .sum();
+        assert!(late == 0 && it.share(1.0) < 0.75, "{late} {}", it.share(1.0));
+    }
+
+    #[test]
+    fn a_scene_that_gets_heavier_at_once_does_not_look_as_if_fewer_pixels_did_not_help() {
+        for steps in [[6.0, 14.0, 20.0, 60.0, 90.0], [6.0, 20.0, 20.0, 60.0, 80.0]] {
+            let mut it = warm();
+            play(&mut it, 60, 0.0, steps[0]);
+            for pixels in steps {
+                play(&mut it, 1, 0.0, pixels);
+            }
+            play(&mut it, 30, 0.0, 40.0);
+            assert!(it.share(1.0) < 0.7, "{} {steps:?}", it.share(1.0));
+        }
+    }
+
+    #[test]
+    fn it_learns_how_much_of_the_time_goes_with_the_pixels() {
+        for (fixed, pixels) in [(2.0, 20.0), (8.0, 14.0), (10.0, 12.0)] {
+            let mut it = warm();
+            play(&mut it, 1_200, fixed, pixels);
+            assert_eq!(play(&mut it, 1_200, fixed, pixels).1, 0);
+            // Two steps more would leave too little time.
+            let more = f64::from(it.share(1.0) + 2.0 * STEP);
+            let time = (fixed + pixels * more * more) * 1.1;
+            assert!(time > 16.667 * MOST, "{fixed} {pixels} {}", it.share(1.0));
+        }
+    }
+
+    #[test]
+    fn the_pixels_are_back_half_a_second_after_a_hard_moment() {
+        let mut it = warm();
+        play(&mut it, 300, 2.0, 10.0);
+        let (share, late, _) = play(&mut it, 60, 2.0, 30.0);
+        assert!(share < 0.75 && late <= 3, "{share} {late}");
+        assert_eq!(play(&mut it, 45, 2.0, 10.0).0, 1.0);
     }
 
     #[test]
@@ -311,23 +482,13 @@ mod tests {
     }
 
     #[test]
-    fn what_enlarges_a_picture_is_prepared_before_it_is_needed_but_not_in_pixel_art() {
-        let resolutions = |art: Art| -> Vec<f32> {
-            ready_to_enlarge(art).looks.iter().map(|look| look.resolution).collect()
-        };
-        assert_eq!(resolutions(Art::default()), [LEAST]);
-        let pixels = serde_json::from_str(r#"{"width": 64, "height": 36}"#).unwrap();
-        assert!(resolutions(Art { pixels: Some(pixels), ..Art::default() }).is_empty());
-    }
-
-    #[test]
     fn a_scene_never_gets_more_than_it_asks_for() {
         let mut it = warm();
         for _ in 0..600 {
             it.note(BUDGET / 8, BUDGET, (LEAST, 0.67));
         }
         assert_eq!(it.share(0.67), 0.67);
-        for _ in 0..MOST_LATE {
+        for _ in 0..LAST {
             it.note(BUDGET * 2, BUDGET, (LEAST, 0.67));
         }
         assert!(it.share(0.67) < 0.63);

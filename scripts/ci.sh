@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates
+# The checks of each CI level. Usage: sh scripts/ci.sh fast|full|final|work|wheel|native|cross|android|ios|web|crates
 # `native`, `android` and `web` leave the scenes that `check_pictures.py` compares in `target/pictures/`.
 set -eu
 cd "$(dirname "$0")/.."
@@ -10,10 +10,12 @@ fast)
     python3 scripts/check_repository.py
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy -p forja-cli --features for_players --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
     cargo test --workspace --locked
     xvfb-run -a cargo test -p forja-cli --test drawing --locked -- --ignored
     xvfb-run -a cargo test -p minimal --test window --locked -- --ignored
+    xvfb-run -a cargo test -p together --test window --locked -- --ignored
     ;;
 full)
     # Everything without the slow link of a final build, and then every game as players get it.
@@ -25,8 +27,14 @@ full)
     cargo test "$@" --release --locked --test "*"
     ;;
 final)
-    # Every test in a final build: about 14 minutes of compiling, so only every night.
+    # Every test in a final build, and one as players get it: over 20 minutes of compiling, so only
+    # every night.
     cargo test --workspace --release --locked
+    python3 scripts/check_published.py
+    ;;
+work)
+    # Whether pictures are more work than in `main`. In a pull request on GitHub, HEAD is its merge with `main`.
+    python3 scripts/compare_work.py
     ;;
 wheel)
     # Needs Linux with the uinput module, and sudo.
@@ -47,7 +55,8 @@ cross)
     export DOCS_RS=1
     for target in aarch64-linux-android aarch64-apple-ios aarch64-pc-windows-msvc x86_64-apple-darwin; do
         rustup target add "$target"
-        cargo check --workspace --target "$target" --locked
+        # The encryption of forja-connect is C, and needs the tools of each system: `native` compiles it.
+        cargo check --workspace --exclude forja-connect --exclude together --exclude crowd --target "$target" --locked
     done
     ;;
 android)
@@ -71,7 +80,7 @@ ios)
     python3 scripts/play_ios.py "$package"
     package=$(mktemp -d)/starter.app
     python3 scripts/package_ios.py starter --id engine.forja.starter --out "$package" \
-        --target aarch64-apple-ios-sim -- --help
+        --target aarch64-apple-ios-sim --every-command -- --help
     python3 scripts/draw_ios.py "$package" target/pictures/iphone
     # Nothing plays the one for real phones.
     package=$(mktemp -d)/minimal.app
@@ -84,7 +93,7 @@ web)
     target=wasm32-unknown-unknown
     rustup target add "$target"
     cargo clippy -p minimal -p lift -p forja-cli -p forja-platform -p forja-render -p forja-files -p forja-station \
-        --target "$target" --locked -- -D warnings
+        -p forja-connect -p together --target "$target" --locked -- -D warnings
     # The driver that Chrome brings also reads the compressed textures of phones.
     # One test at a time: with several devices open at once it sometimes ends the program.
     chrome=${CHROME:-$(command -v google-chrome || command -v chromium)}
@@ -102,7 +111,7 @@ crates)
     cargo machete
     ;;
 *)
-    echo "usage: sh scripts/ci.sh fast|full|final|wheel|native|cross|android|ios|web|crates" >&2
+    echo "usage: sh scripts/ci.sh fast|full|final|work|wheel|native|cross|android|ios|web|crates" >&2
     exit 2
     ;;
 esac

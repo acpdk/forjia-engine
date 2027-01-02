@@ -68,7 +68,7 @@ impl LevelFiles {
     /// Reads everything that a level draws and prepares it for the graphics card.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_art(&self, level: &str) -> Result<Art, Envelope> {
-        let mut art = self.load_art(Some(level), None)?;
+        let mut art = self.load_art_to_play(Some(level), None)?;
         art.prepare();
         Ok(art)
     }
@@ -84,6 +84,16 @@ impl LevelFiles {
         Ok(art)
     }
 
+    /// The same to play it, when nothing that comes later may stop the picture.
+    pub(crate) fn load_art_to_play(
+        &self,
+        level: Option<&str>,
+        look: Option<&Look>,
+    ) -> Result<Art, Envelope> {
+        let may_show = Some(self.scene(level).slow_things());
+        Ok(Art { may_show, ..self.load_art(level, look)? })
+    }
+
     /// The first level in which the inputs are too much work.
     pub(crate) fn check_work(&self, inputs: &InputLog) -> Option<forja_schema::Diagnostic> {
         self.scenes().find_map(|(file, scene)| {
@@ -93,7 +103,13 @@ impl LevelFiles {
         })
     }
 
-    fn path_of(&self, level: Option<&str>) -> String {
+    /// The longest input log that is not too much work in any level.
+    pub(crate) fn most_ticks(&self) -> u64 {
+        self.scenes().map(|(_, scene)| InputLog::most_ticks(scene)).min().unwrap_or_default()
+    }
+
+    /// The file of a level, or of the first scene.
+    pub(crate) fn path_of(&self, level: Option<&str>) -> String {
         match level {
             None => self.path.clone(),
             Some(level) => {

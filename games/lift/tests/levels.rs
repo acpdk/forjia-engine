@@ -23,8 +23,9 @@ fn play(scene: &Scene, inputs: &InputLog) -> (Status, u64, Climb) {
 
 fn holding(ticks: u64, actions: &[&str], x: f32) -> InputLog {
     let actions = actions.iter().map(ToString::to_string).collect();
-    let span = InputSpan { from: 0, to: ticks, actions, axes: [("x".to_string(), x)].into() };
-    InputLog { format: 1, ticks, spans: vec![span] }
+    let span =
+        InputSpan { from: 0, to: ticks, player: 0, actions, axes: [("x".to_string(), x)].into() };
+    InputLog { format: 1, ticks, players: None, spans: vec![span] }
 }
 
 #[test]
@@ -69,7 +70,13 @@ fn a_jump_at_the_corner_of_the_lift_is_as_high_as_on_the_ground() {
         for jump in 10..90 {
             let mut inputs = holding(200, &[], 1.0);
             let actions = ["jump".to_string()].into();
-            inputs.spans.push(InputSpan { from: jump, to: jump + 1, actions, axes: [].into() });
+            inputs.spans.push(InputSpan {
+                from: jump,
+                to: jump + 1,
+                player: 0,
+                actions,
+                axes: [].into(),
+            });
             let mut replay = Replay::new(&Climber, &scene, &inputs);
             replay.run_until(jump);
             let start = replay.world().bodies["player"].position.y;

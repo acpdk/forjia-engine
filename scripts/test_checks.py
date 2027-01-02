@@ -2,15 +2,22 @@
 """Tests of the checks in this folder: `python3 scripts/test_checks.py`."""
 
 import json
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import check_crates
 import check_pictures
 import check_repository as repository
 import compare_speed
+import compare_work
+import play_android
+import published
+import slow_tests
 import test_together
+import windows_driver
 
 NOW = datetime(2026, 1, 31, tzinfo=timezone.utc)
 TABLE = "# T\n\n| Guarantee | Tests |\n|---|---|\n"
@@ -19,6 +26,23 @@ TABLE = "# T\n\n| Guarantee | Tests |\n|---|---|\n"
 def release(version, days, yanked=False):
     day = NOW - timedelta(days=days)
     return {"vers": version, "yanked": yanked, "pubtime": day.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+class WindowsDriver(unittest.TestCase):
+    def test_only_what_needs_it_runs_beside_it_and_another_package_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            driver = Path(folder) / "driver" / windows_driver.NAME
+            needs, other = (Path(folder) / it for it in ("prepared-1a2b.exe", "water-1a2b.exe"))
+            needs.write_bytes(b"program")
+            self.assertEqual(windows_driver.beside(needs, driver), needs)
+            driver.parent.mkdir()
+            driver.write_bytes(b"driver")
+            for _ in range(2):
+                there = windows_driver.beside(needs, driver)
+                self.assertEqual((there.parent, there.read_bytes()), (driver.parent, b"program"))
+            self.assertEqual(windows_driver.beside(other, driver), other)
+        with self.assertRaises(SystemExit):
+            windows_driver.driver_in(b"another")
 
 
 class Pictures(unittest.TestCase):
@@ -63,6 +87,87 @@ class Speed(unittest.TestCase):
         self.assertTrue(is_slower([11.0, 11.1, 15.2]))
         self.assertFalse(is_slower([8.0, 8.0, 8.0]))
         self.assertTrue(is_slower([10.0, 10.2, 14.0], longest=60.0), "a new stutter")
+
+
+class Work(unittest.TestCase):
+    BEFORE = compare_work.work_of([8_000_000, 6_000_000, 2_400_000, 2_000_000, 2_000_000], pictures=4)
+
+    def grew(self, **changed):
+        """`others` are three pictures, and what no change names stays as it was."""
+        return compare_work.compare(self.BEFORE, {**self.BEFORE, **changed})["grew"]
+
+    def test_what_comes_before_the_first_picture_is_apart(self):
+        self.assertEqual(self.BEFORE, {"prepare": 8_000_000, "first": 6_000_000,
+                                       "others": [2_400_000, 2_000_000, 2_000_000]})
+
+    def test_what_is_drawn_to_load_a_level_is_of_the_first_picture(self):
+        work = compare_work.work_of([8, 5, 2, 3, 4], pictures=3)
+        self.assertEqual(work, {"prepare": 8, "first": 7, "others": [3, 4]})
+
+    def test_only_what_grew_over_its_limit_is_told(self):
+        self.assertEqual(self.grew(), [])
+        self.assertEqual(self.grew(prepare=8_080_000, others=[2_000_000, 2_004_000, 2_004_000]), [])
+        self.assertEqual(self.grew(prepare=8_800_000), ["prepare"], "longer shaders")
+        self.assertEqual(self.grew(others=[2_424_000, 2_020_000, 2_020_000]), ["picture"])
+        self.assertEqual(self.grew(others=[2_400_000, 2_300_000, 2_000_000]), ["worst"],
+                         "a new stutter, smaller than the largest picture")
+
+    def test_a_known_cost_needs_its_reason(self):
+        self.assertEqual(compare_work.reasons_in("feat: rain\n\nCosts-more: wet ground\nSigned-off-by: A"),
+                         ["wet ground"])
+        self.assertEqual(compare_work.reasons_in("Costs-more:\nIt says Costs-more: nothing"), [])
+
+
+class SlowTests(unittest.TestCase):
+    def test_reads_the_seconds_of_each_program(self):
+        log = ("2027-01-01T12:54:14.9Z lights-99750431a67bfc16: ok in 72 s\r\n"
+               "2027-01-01T12:54:15.9Z lights-99750431a67bfc17: FAILED with -1 in 8 s\n"
+               "2027-01-01T12:54:16.9Z 2 programs with tests passed\n")
+        self.assertEqual(slow_tests.times_in(log), {"lights": 80})
+
+    def test_a_slow_computer_is_not_a_slow_test(self):
+        before = [{"still": 40, "quick": 1, "new": 90}] + [{"still": seconds, "quick": 1} for seconds in (45, 80, 300)]
+        self.assertEqual(slow_tests.slow_ones({"still": 160, "quick": 50, "new": 900}, before), [])
+        self.assertEqual(slow_tests.slow_ones({"still": 270}, before), [("still", 270, 80)])
+
+
+class SlowPhone:
+    """The Android of `play_android.py`, which shows what the finger does `delay` seconds later."""
+
+    def __init__(self, delay, draws_knob=True):
+        self.delay, self.draws_knob = delay, draws_knob
+        self.now, self.touches = 0.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def touch(self, action, _x, _y):
+        self.touches.append((self.now, action))
+
+    def screen(self):
+        self.now += 0.1
+        seen = [action for when, action in self.touches if when + self.delay <= self.now]
+        is_pushed = self.draws_knob and seen and seen[-1] != "UP"
+        # What moves in the game is in the first number of each picture.
+        return self.now, is_pushed
+
+    def pushes(self, count):
+        with patch.multiple(play_android, time=self, touch=self.touch, screen=self.screen,
+                            middle_of=lambda picture: picture[0], is_running=lambda: True,
+                            shows_knob=lambda picture: bool(picture[1])):
+            return [play_android.push_and_look(0, 0, 1) for _ in range(count)]
+
+
+class Android(unittest.TestCase):
+    def test_the_stick_is_seen_however_slow_the_phone_draws(self):
+        for delay in (0.0, 0.6, 1.2, 2.5):
+            self.assertEqual(SlowPhone(delay).pushes(3), [(True, True)] * 3, delay)
+
+    def test_a_stick_that_is_not_drawn_is_told(self):
+        self.assertEqual(SlowPhone(0.6, draws_knob=False).pushes(3), [(True, False)] * 3)
 
 
 class Repository(unittest.TestCase):
@@ -119,6 +224,52 @@ class Repository(unittest.TestCase):
     def test_a_register_is_its_document_and_its_folder(self):
         texts = {"docs/debt.md": "a", "docs/debt/E2.md": "b", "docs/debts.md": "c", "debt.md": "d"}
         self.assertEqual(list(repository.register(texts, "debt")), ["docs/debt.md", "docs/debt/E2.md"])
+
+    def test_a_link_leads_to_a_file_or_a_heading(self):
+        def problems(text):
+            documents = {"docs/a.md": f"# A `b`, c!\n\n## Twice\n\n## Twice\n\n{text}\n", "b.md": "# B\n"}
+            return repository.link_problems(documents, [*documents, "games/x/y.rs"])
+
+        for link in ["#a-b-c", "#twice-1", "../b.md", "../b.md#b", "../games/x", "../games/x/y.rs#L3", "https://a.b/c#d"]:
+            self.assertEqual(problems(f"[x]({link})"), [], link)
+        for link in ["#a", "#twice-2", "b.md", "../b.md#c", "../games/z", "../../b.md"]:
+            self.assertEqual(len(problems(f"[x]({link})")), 1, link)
+        self.assertEqual(problems("`[x](gone.md)`\n\n```sh\n# A\n[x](gone.md)\n```"), [])
+        self.assertEqual(len(problems("[x](#d)\n\n```sh\n# d\n```")), 1)
+
+    def test_the_manual_names_every_crate(self):
+        paths = ["crates/a/Cargo.toml", "crates/a/src/lib.rs", "games/b/Cargo.toml"]
+        self.assertEqual(repository.crate_problems("| `crates/a` | x |", paths), [])
+        self.assertEqual(len(repository.crate_problems("| `crates/ab` | x |", paths)), 1)
+
+
+class Published(unittest.TestCase):
+    SOURCE = """// The secret of the lava.
+fn cracks(place: vec3f) -> f32 { return place.x; } /* one /* inside */ other */
+  fn light(at: At, facing: f32) -> f32 {
+    let warmth = at.numbers.heat - -1.5e3; // hot
+    var max = 1;
+    return max(warmth, cracks(at.own)) * moss;
+}
+"""
+
+    def test_a_material_loses_its_comments_and_its_own_names_only(self):
+        known = {"at", "At", "light", "facing", "moss", "heat"}
+        quiet = published.quiet_material(self.SOURCE, known)
+        self.assertEqual(quiet, "fn n0(n1: vec3f) -> f32 { return n1.x; }\n"
+                                "fn light(at: At, facing: f32) -> f32 {\n"
+                                "let n2 = at.numbers.heat - -1.5e3;\n"
+                                "var max = 1;\nreturn max(n2, n0(at.own)) * moss;\n}\n")
+
+    def test_new_names_are_not_in_the_file_yet(self):
+        quiet = published.quiet_material("const long = 1; const n1 = long * n0;", {"n1"})
+        self.assertEqual(quiet, "const n2 = 1; const n1 = n2 * n0;\n")
+
+    def test_a_package_has_what_its_command_line_names_and_nothing_hidden(self):
+        names = [".env", "src", "inputs", "promises.json", "scenes"]
+        self.assertEqual(published.left_out(["play"])("game", names), set(names) - {"scenes"})
+        named = published.left_out(["run", "--inputs", "inputs/win.json"])("game", names)
+        self.assertEqual(named, {".env", "src", "promises.json"})
 
 
 class Crates(unittest.TestCase):

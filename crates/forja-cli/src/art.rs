@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use forja_assets::{Font, Texture, read_text};
-use forja_render::{Art, ImageArt, MaterialArt, Shapes, SheetArt};
+use forja_assets::{Font, Texture, read_file, read_text, volume_of};
+use forja_render::{Art, ImageArt, MaterialArt, PreparedLight, Shapes, SheetArt};
 use forja_schema::{Diagnostic, Entity, ImageContent, Projection, Scene, Sheet, limit};
 
 use crate::envelope::Envelope;
@@ -17,7 +18,7 @@ const NEARLY_WHOLE: f32 = 0.001;
 
 /// Reads everything that the scene at `path` draws.
 pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
-    let models = load_models(path, scene)?;
+    let mut models = load_models(path, scene)?;
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
     let mut found = Vec::new();
     let mut sheets = BTreeMap::new();
@@ -33,14 +34,23 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
         }
         sheets.insert(name.clone(), art);
     }
+    load_lands(folder, scene, &mut models, &mut found);
     let materials = load_materials(folder, scene, bytes, &mut found);
     let fonts = load_fonts(folder, scene, &mut found);
+    let prepared_light = load_light(folder, scene, &mut found);
     limit(&mut found);
     if found.is_empty() {
         Ok(Art {
+            enlarges: false,
             models,
+            lands: scene
+                .lands
+                .iter()
+                .filter_map(|(name, it)| Some((format!("land/{name}"), it.read.clone()?)))
+                .collect(),
             materials,
             coated_models: coated_models(scene),
+            coated_cloths: coated_cloths(scene),
             breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
             sheets,
             puppets: scene.puppets.clone(),
@@ -57,10 +67,45 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             pixels: scene.pixels.clone(),
             screen: scene.screen.clone(),
             looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
+            prepared_light,
+            may_show: None,
+            kept_in: kept_folder(),
             shapes: Shapes::default(),
         })
     } else {
         Err(Envelope::bad_file(path, &found))
+    }
+}
+
+/// Where the engine keeps what it found out of models. A page has no disk.
+fn kept_folder() -> Option<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return forja_files::kept_folder();
+    #[cfg(target_arch = "wasm32")]
+    None
+}
+
+/// Makes a model of each ground, as large as the first entity that shows it.
+fn load_lands(
+    folder: &Path,
+    scene: &Scene,
+    models: &mut BTreeMap<String, forja_assets::Model>,
+    found: &mut Vec<Diagnostic>,
+) {
+    for (name, land) in &scene.lands {
+        let shown = scene.entities.iter().find(|it| it.land.as_ref() == Some(name));
+        let Some(entity) = shown else { continue };
+        let colors = land.colors.as_ref().map(|file| Texture::load_png_or_jpeg(folder, file));
+        match colors.transpose() {
+            Ok(colors) => {
+                let model = forja_assets::Model::of_land(colors, entity.size.into());
+                models.insert(format!("land/{name}"), model);
+            }
+            Err(error) => {
+                let at = format!("lands.{name}.colors");
+                found.push(Diagnostic::new("bad_image", at, error.message, error.fix));
+            }
+        }
     }
 }
 
@@ -73,13 +118,20 @@ fn too_large(at: String) -> Diagnostic {
     )
 }
 
-/// Each model with the material that an entity gives it.
+/// Each model or ground with the material that an entity gives it.
 fn coated_models(scene: &Scene) -> BTreeSet<(String, String)> {
-    let pairs = scene
-        .entities
-        .iter()
-        .filter_map(|entity| Some((entity.model.clone()?, entity.material.as_ref()?.name.clone())));
+    let pairs = scene.entities.iter().filter_map(|entity| {
+        let land = || entity.land.as_ref().map(|name| format!("land/{name}"));
+        let model = entity.model.clone().or_else(land)?;
+        Some((model, entity.material.as_ref()?.name.clone()))
+    });
     pairs.collect()
+}
+
+/// The materials that an entity with cloth has.
+fn coated_cloths(scene: &Scene) -> BTreeSet<String> {
+    let cloths = scene.entities.iter().filter(|entity| entity.cloth.is_some());
+    cloths.filter_map(|entity| Some(entity.material.as_ref()?.name.clone())).collect()
 }
 
 /// Reads the materials and finds the mistakes in them, before anything is drawn.
@@ -151,6 +203,38 @@ fn load_materials(
         materials.insert(name.clone(), art);
     }
     materials
+}
+
+/// Reads the light that `prepare-light` wrote for each look.
+fn load_light(
+    folder: &Path,
+    scene: &Scene,
+    found: &mut Vec<Diagnostic>,
+) -> BTreeMap<String, Arc<PreparedLight>> {
+    let looks = scene.look.iter().map(|it| ("look".to_string(), it));
+    let others = scene.other_looks.iter().enumerate();
+    let looks = looks.chain(others.map(|(index, it)| (format!("other_looks[{index}]"), it)));
+    let mut read = BTreeMap::new();
+    for (at, look) in looks {
+        let Some(file) = look.prepared_light.as_ref().filter(|it| !read.contains_key(*it)) else {
+            continue;
+        };
+        let light = read_file(folder, file).map_err(|error| error.message);
+        let light = light.and_then(|bytes| {
+            PreparedLight::from_bytes(&bytes)
+                .ok_or_else(|| format!("`{file}` is damaged or of another version of the engine"))
+        });
+        match light {
+            Ok(light) => drop(read.insert(file.clone(), Arc::new(light))),
+            Err(message) => found.push(Diagnostic::new(
+                "bad_prepared_light",
+                format!("{at}.prepared_light"),
+                message,
+                "Run `prepare-light` with some plays, which writes it.",
+            )),
+        }
+    }
+    read
 }
 
 /// Reads the fonts, and checks that they have the letters of the texts of the scene.
@@ -225,7 +309,10 @@ fn load_sheet(
         ));
     }
     check_cells(at, sheet, &image, found);
-    (found.len() == before).then(|| SheetArt { sheet: sheet.clone(), image, relief })
+    (found.len() == before).then(|| {
+        let relief = relief.or_else(|| (sheet.volume > 0.0).then(|| volume_of(&image, sheet)));
+        SheetArt { sheet: sheet.clone(), image, relief }
+    })
 }
 
 fn check_cells(at: &str, sheet: &Sheet, image: &Texture, found: &mut Vec<Diagnostic>) {
@@ -317,7 +404,7 @@ mod tests {
 
     fn scene() -> Value {
         json!({
-            "format": 1, "seed": 1, "background": [0, 0, 0],
+            "format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "pixels": {"width": 64, "height": 32},
@@ -490,6 +577,8 @@ mod tests {
             with("/sheets/a", sheet)
         };
         let good = load(&sheet("relief", json!("a.png")));
+        let swollen = load(&sheet("volume", json!(1)));
+        let flat = load(&sheet("lit", json!(true)));
         let cases = [
             ("image", json!("none.png"), "bad_image", "sheets.a.image"),
             ("image", json!("../a.png"), "bad_image", "sheets.a.image"),
@@ -506,6 +595,8 @@ mod tests {
         });
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(good.ok().unwrap().sheets["a"].relief.is_some());
+        assert!(swollen.ok().unwrap().sheets["a"].relief.is_some(), "made from the drawing");
+        assert!(flat.ok().unwrap().sheets["a"].relief.is_none());
         for (answer, code, at) in answers {
             let found = &answer["data"]["diagnostics"];
             assert_eq!((&found[0]["code"], &found[0]["path"]), (&json!(code), &json!(at)));

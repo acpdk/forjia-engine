@@ -25,6 +25,12 @@ struct Coats {
     first: u32,
     // Seconds since the last picture.
     ago: f32,
+    // The share of their way that corners go: less far away, and 0 where nobody would see it.
+    bend: f32,
+    // 0 where nobody would see that the surface looks another way once it bends.
+    turns_normals: u32,
+    // The wind of the scene, in metres per second, and seconds to add to those of each thing.
+    wind: vec4f,
     all: array<Coat>,
 }
 
@@ -46,6 +52,8 @@ struct At {
     seconds: f32,
     // In `corner`, metres to the corners beside it: what is smaller cannot be seen in them. 0 in a model.
     apart: f32,
+    // Where the `wind` of the scene goes, in metres per second, in the axes of `own`.
+    wind: vec3f,
     // The numbers of its material, with those of its entity.
     numbers: Numbers,
 }
@@ -109,7 +117,8 @@ fn at_of(world: vec3f, normal: vec3f, uv: vec2f, index: u32) -> At {
     at.normal = normal;
     at.uv = uv;
     at.to_eye = toward_eye(world);
-    at.seconds = coats.all[index].middle.w;
+    at.seconds = coats.all[index].middle.w + coats.wind.w;
+    at.wind = turn(vec4f(-turned.xyz, turned.w), coats.wind.xyz);
     at.numbers = numbers_of(index);
     return at;
 }
@@ -135,7 +144,7 @@ struct Bent {
 // Takes a corner to where the material of the game moves it, `ago` seconds before now. `across` and
 // `down` are how `uv` changes in a metre along each axis of the thing, and `apart` how far the next corner is.
 fn bend(rest: Bent, uv: vec2f, across: vec3f, down: vec3f, apart: f32, thing: u32, ago: f32) -> Bent {
-    if !BENDS { return rest; }
+    if !BENDS || coats.bend <= 0 { return rest; }
     let index = thing - coats.first;
     let turned = coats.all[index].turn;
     let step = coats.all[index].cells.w;
@@ -147,6 +156,7 @@ fn bend(rest: Bent, uv: vec2f, across: vec3f, down: vec3f, apart: f32, thing: u3
     let up = cross(normal, right);
     // Where the places beside it go says where the surface looks.
     let place = moved_to(at);
+    if !SHOWS_NORMALS || coats.turns_normals == 0 { return Bent(coats.all[index].middle.xyz + turn(turned, place), rest.normal); }
     let beside = moved_to(at_beside(at, right * step, across, down, turned)) - place;
     let above = moved_to(at_beside(at, up * step, across, down, turned)) - place;
     let looks = cross(beside, above);
@@ -166,8 +176,7 @@ fn at_beside(at: At, step: vec3f, across: vec3f, down: vec3f, turned: vec4f) -> 
 fn moved_to(at: At) -> vec3f {
     let step = moved_corner(at) - at.own;
     let long = length(step);
-    if long <= REACH { return at.own + step; }
-    return at.own + step * (REACH / long);
+    return at.own + step * (coats.bend * select(1.0, REACH / long, long > REACH));
 }
 
 // Leaves out the holes of the surface.

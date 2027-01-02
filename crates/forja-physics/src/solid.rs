@@ -1,5 +1,5 @@
 use forja_pieces::Piece;
-use forja_schema::{EntityPhysics, Shape, TileChanges, TileMap};
+use forja_schema::{EntityPhysics, Heights, Shape, TileChanges, TileMap};
 use glam::{Quat, Vec3};
 use serde::Serialize;
 
@@ -15,6 +15,8 @@ pub struct Solid<'a> {
     pub piece: Option<&'a Piece>,
     /// Name of the tile map it collides with instead.
     pub map: Option<&'a str>,
+    /// The ground it collides with instead.
+    pub land: Option<&'a std::sync::Arc<Heights>>,
     /// The tiles of it that are not the ones of the scene.
     pub tiles: &'a TileChanges,
     /// Full width, height and depth, in metres.
@@ -37,6 +39,12 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    /// Where it is and how it is turned.
+    pub(crate) fn of_solid(&self) -> (Vec3, Quat) {
+        let position = self.others[0].map(f32::from_bits);
+        (position.into(), Quat::from_array(self.rotation.map(f32::from_bits)))
+    }
+
     pub(crate) fn of(solid: &Solid) -> Self {
         let others = [*solid.position, *solid.velocity, *solid.spin];
         Self {
@@ -124,7 +132,9 @@ impl Solid<'_> {
         }
         // A piece has any shape in its box.
         let shape = if self.piece.is_some() { Shape::Box } else { self.shape };
-        let found = self.settings.mistakes(self.id, shape, self.size.to_array(), map);
+        let mut found = self.settings.mistakes(self.id, shape, self.size.to_array(), map);
+        // Only a whole map, which the scene has, is too large to fall.
+        found.retain(|it| it.code != "map_is_dynamic" || self.tiles.window().is_none());
         if let Some(first) = found.first() {
             assert!(found.is_empty(), "the rules broke {}: {}", first.path, first.message);
         }

@@ -16,14 +16,30 @@
     reason = "nothing here changes a game, so the last bit may differ between systems"
 )]
 
+mod air;
+mod bent;
 mod chance;
 mod compare;
+mod compile;
+mod cubes;
 mod file;
+mod fit;
 mod geometry;
+mod land;
+mod machine;
+mod motion;
 mod paths;
+mod prepare;
+mod sight;
+mod skins;
+mod sources;
 mod surface;
 mod tree;
+mod zones;
 
-pub use compare::{Difference, Tile, compare, engine_light, shown};
-pub use paths::{Judge, Point, Reference};
+pub use compare::{Difference, Seen, Tile, compare, engine_light, shown};
+pub use motion::{Fault, FaultKind, Moment, Motion, motion};
+pub use paths::{Judge, Point, Reference, ray_of};
+pub use sources::Source;
 pub use surface::environment;
+pub use zones::Zones;

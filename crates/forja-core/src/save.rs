@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use forja_physics::Physics;
-use forja_schema::{Diagnostic, FORMAT_VERSION, MAX_FILE_BYTES, parse_save};
+use forja_schema::{Diagnostic, MAX_FILE_BYTES, SCENE_FORMAT, parse_save};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +53,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
     /// `Deserialize` loses, a number is not finite, or it is too large to be read again.
     pub fn save(&self) -> Result<String, SaveError> {
         let written = Written {
-            format: FORMAT_VERSION,
+            format: SCENE_FORMAT,
             began_touching: self.began_touching(),
             touching: self.physics.as_ref().map(Physics::touching_pairs).unwrap_or_default(),
             trails: &self.trails.of,
@@ -78,7 +78,7 @@ impl<S: Serialize + DeserializeOwned> World<S> {
     pub(crate) fn resume(text: &str, levels: &Levels) -> Result<Self, Vec<Diagnostic>> {
         let Read { format, began_touching, touching, trails, ripples, mut world } =
             parse_save(text)?;
-        if format != FORMAT_VERSION {
+        if format != SCENE_FORMAT {
             return Err(vec![Diagnostic::new(
                 "unknown_format",
                 "format",
@@ -100,17 +100,26 @@ impl<S: Serialize + DeserializeOwned> World<S> {
         world.trails = Trails::resume(scene, trails, (world.tick(), &world.bodies));
         world.puppets = Puppets::from(scene);
         world.ripples = ripples.resume(world.tick());
-        world.looks.start(scene, world.look.as_ref());
+        world.start_looks(scene);
         world.soft.resume(gravity_of(scene));
+        world.pools.resume(scene);
         world.maps = Arc::new(scene.maps.clone());
-        let maps = &world.maps;
+        world.lands = Arc::new(scene.lands.clone());
+        world.copies = Arc::new(scene.copies.clone());
+        let (maps, lands) = (&world.maps, &world.lands);
         world.physics = scene.physics.as_ref().map(|settings| {
             // Finding what touches may change the last bit of a place, which is already right.
             let mut bodies = world.bodies.clone();
-            let solids = &mut solids_of(&mut bodies);
+            let solids = &mut solids_of(lands, &mut bodies);
             Physics::resume(settings, maps.clone(), solids, began_touching, touching)
         });
         Ok(world)
+    }
+}
+
+impl SaveError {
+    pub(crate) fn of(found: &[Diagnostic]) -> Self {
+        Self(first_of(found))
     }
 }
 

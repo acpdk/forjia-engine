@@ -29,6 +29,8 @@ pub const MAX_MAPS: usize = 64;
 pub const MAX_MAP_SIDE: usize = 1_024;
 /// Longest time an animation stays in one cell, in ticks.
 const MAX_TICKS_PER_CELL: u32 = 1_000_000;
+/// Most volume of a sheet.
+pub const MAX_VOLUME: f32 = 4.0;
 /// The characters of a tile map that draw nothing.
 const EMPTY: [char; 2] = [' ', '.'];
 
@@ -51,7 +53,7 @@ pub struct Pixels {
 }
 
 /// A PNG image cut in cells of the same size, and the animations made with them.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
     /// The PNG file, relative to the scene and with `/`. Without `smooth`, a pixel less
@@ -62,6 +64,12 @@ pub struct Sheet {
     /// colours are the ones of `image`, unless it is `lit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relief: Option<String>,
+    /// How much volume the engine gives to a flat drawing without a `relief`, 1 for the natural one: it
+    /// works out the relief from the outline, the colours and the lines of each cell. The sheet then
+    /// receives light as with `lit`, a lamp may have the same z, and what looks at a lamp is brighter.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = MAX_VOLUME))]
+    pub volume: f32,
     /// Whether it receives light without a `relief`: the sun and the lamps light every pixel as if it
     /// looked at them, so a lamp may have the same z. In the dark it is black.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -71,6 +79,13 @@ pub struct Sheet {
     /// a clear pixel around each drawing, or its sides are cut straight.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth: bool,
+    /// Whether its sprites have a front, a back and a side around the drawing, as something cut out of
+    /// a board: the third number of the `size` of the entity is how thick it is. Shadows, fog and
+    /// what `look` does with depth then work as with 3D things. Pixels less than half opaque are
+    /// left out, also when it is `smooth`. Give it `lit` or a `relief`. Tile maps, characters with
+    /// bones and sprites with a `paint` stay flat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thick: bool,
     /// Width and height of a cell, in pixels. Cells have numbers from 0, left to right and then
     /// top to bottom.
     #[schemars(inner(range(min = 1, max = MAX_CELL_SIDE)))]
@@ -114,7 +129,7 @@ pub struct Sprite {
 }
 
 /// A rectangle of tiles, written as text.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TileMap {
     /// Name of the sheet, from `sheets`.
@@ -130,6 +145,26 @@ pub struct TileMap {
     /// stand on their top and cross them from below and from the sides.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub platforms: String,
+    /// How the ground looks along the edge of what was dug out of it, such as burnt or loose earth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rim: Option<Rim>,
+}
+
+/// The edge of what was dug.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Rim {
+    /// What multiplies the colours of the tiles there: red, green and blue, up to 4.
+    #[schemars(inner(range(min = 0, max = 4)))]
+    pub color: [f32; 3],
+    /// How far it goes into the ground, as a share of a tile, up to a quarter.
+    #[schemars(range(min = 0, max = 0.25))]
+    pub width: f32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
+fn is_zero(number: &f32) -> bool {
+    *number == 0.0
 }
 
 fn one() -> u32 {
@@ -198,6 +233,21 @@ impl Sheet {
                 format!("{path}.cell"),
                 format!("each side must be between 1 and {MAX_CELL_SIDE} pixels"),
                 "Use the size of one drawing of the sheet, such as [16, 16].",
+            ));
+        }
+        if !(0.0..=MAX_VOLUME).contains(&self.volume) {
+            found.push(Diagnostic::new(
+                "bad_volume",
+                format!("{path}.volume"),
+                format!("{} is outside 0 to {MAX_VOLUME}", self.volume),
+                "Use 1 for the natural volume, or leave it out for a flat drawing.",
+            ));
+        } else if self.volume > 0.0 && self.relief.is_some() {
+            found.push(Diagnostic::new(
+                "two_reliefs",
+                format!("{path}.volume"),
+                "the sheet already has a `relief`",
+                "Keep only one of them: `volume` makes the relief from the drawing.",
             ));
         }
         if self.animations.len() > MAX_ANIMATIONS {
@@ -328,6 +378,20 @@ impl TileMap {
                 "Write only characters of `legend`, one after another, such as `=`.",
             ));
         }
+        if let Some(rim) = &self.rim {
+            let mut check = |name: &str, value: f32, high: f32| {
+                if !(0.0..=high).contains(&value) {
+                    found.push(Diagnostic::new(
+                        "out_of_range",
+                        format!("{path}.rim.{name}"),
+                        format!("{value} is outside 0 to {high}"),
+                        "Use a value inside the limits.",
+                    ));
+                }
+            };
+            rim.color.iter().for_each(|it| check("color", *it, 4.0));
+            check("width", rim.width, 0.25);
+        }
         check_sheet(path, sheets, &self.sheet, found);
         self.check_rows(path, found);
     }
@@ -402,12 +466,13 @@ impl Scene {
                 entity.sprite.is_some(),
                 entity.puppet.is_some(),
                 entity.map.is_some(),
+                entity.land.is_some(),
             ];
             if looks.iter().filter(|is_there| **is_there).count() > 1 {
                 found.push(Diagnostic::new(
                     "several_looks",
                     &path,
-                    "it has more than one of `model`, `sprite`, `puppet` and `map`",
+                    "it has more than one of `model`, `sprite`, `puppet`, `map` and `land`",
                     "Keep one, or use one entity for each.",
                 ));
             }
@@ -500,6 +565,7 @@ mod tests {
             legend: [("ñ".to_string(), "wall".to_string())].into(),
             rows: vec![".ñ".to_string(), "ñ ".to_string()],
             platforms: String::new(),
+            rim: None,
         };
         assert_eq!(map.size(), (2, 2));
         assert_eq!(map.tiles().collect::<Vec<_>>(), [(1, 0, "wall"), (0, 1, "wall")]);

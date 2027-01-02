@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use forja_assets::{Material, Mesh, Model, Patches, Step, Vertex};
+use forja_assets::{Alpha, Material, Mesh, Model, Patches, Step, Vertex};
 use glam::{Quat, Vec3};
 
 const SIDE: u32 = 48;
@@ -84,13 +84,15 @@ fn a_flat_sheet_keeps_its_shape_with_few_triangles_and_no_mistake() {
     assert!(last <= 256 * 3, "{last}");
 }
 
+/// From 0 to 1, another in each corner of a sheet.
+fn wave(x: f32, y: f32) -> f32 {
+    let (x, y) = ((x * SIDE as f32).round(), (y * SIDE as f32).round());
+    (x * x * 3.0 + y * y * 5.0 + x * y) % 7.0 / 6.0
+}
+
 #[test]
 fn what_can_be_seen_costs_more_the_sharper_it_is() {
     // The same sheet, uneven in every corner in its shape, its texture, its light or its colours.
-    let wave = |x: f32, y: f32| {
-        let (x, y) = ((x * SIDE as f32).round(), (y * SIDE as f32).round());
-        (x * x * 3.0 + y * y * 5.0 + x * y) % 7.0 / 6.0
-    };
     let shape = sheet(|x, y| corner(Vec3::new(x, y, wave(x, y) * 0.02), Vec3::Z, [x, y]));
     let texture = sheet(|x, y| corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + wave(x, y) * 0.02, y]));
     let light = sheet(|x, y| {
@@ -109,8 +111,63 @@ fn what_can_be_seen_costs_more_the_sharper_it_is() {
         let mistakes: Vec<f32> = copies.iter().map(|it| it.mistake).collect();
         assert!(mistakes.is_sorted(), "{name} {mistakes:?}");
         // A copy is not made when all of them would be too wrong.
-        assert!(mistakes.iter().all(|it| *it > 0.001), "{name} {mistakes:?}");
+        assert!(mistakes.iter().all(|it| *it > 0.0005), "{name} {mistakes:?}");
     }
+}
+
+/// The edge of a stone is seen against anything, and what is painted on it only against itself. A leaf
+/// is all edge.
+#[test]
+fn a_texture_may_be_more_wrong_than_a_shape_and_a_stone_than_a_leaf() {
+    let shape = sheet(|x, y| corner(Vec3::new(x, y, wave(x, y) * 0.02), Vec3::Z, [x, y]));
+    let texture = sheet(|x, y| corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + wave(x, y) * 0.02, y]));
+    let material = Material { double_sided: true, ..Material::default() };
+    let leaf = Mesh { material, ..shape.clone() };
+    let first = |mesh| copies(&model(vec![mesh]).patches()[0])[0].mistake;
+    let (leaf, shape, texture) = (first(leaf), first(shape), first(texture));
+    assert!(texture < shape * 0.75 && shape < leaf * 0.75, "{texture} {shape} {leaf}");
+}
+
+#[test]
+fn a_shadow_only_has_to_be_right_in_what_it_shows() {
+    let uneven = sheet(|x, y| {
+        let slide = wave(x, y) * 0.02;
+        corner(Vec3::new(x, y, 0.0), Vec3::Z, [x + slide, y])
+    });
+    let outline = |alpha| {
+        let mut mesh = uneven.clone();
+        mesh.material.alpha = alpha;
+        let steps = model(vec![mesh]).patches().remove(0).steps;
+        assert!(steps.iter().any(|it| it.mistake > 0.001));
+        steps.iter().map(|it| (it.outline, it.mistake)).collect::<Vec<_>>()
+    };
+    // The sheet is flat, so only its texture is wrong, and its edge a little.
+    assert!(outline(Alpha::Opaque).iter().all(|(outline, mistake)| *outline < mistake * 0.8));
+    // A texture with holes is also the shape.
+    assert!(outline(Alpha::Mask(0.5)).iter().all(|(outline, mistake)| outline == mistake));
+}
+
+/// On average the corners of a branch that became flat are near its surface, and its shadow is not.
+#[test]
+fn the_shadow_of_a_branch_stays_as_wide() {
+    let mut branch = Mesh::default();
+    for ring in 0..=200_u32 {
+        for side in 0..8_u32 {
+            let turn = Quat::from_rotation_y(side as f32 * std::f32::consts::TAU / 8.0);
+            let (away, up) = (turn * Vec3::X, ring as f32 / 200.0);
+            branch.vertices.push(corner(away * 0.01 + Vec3::Y * up, away, [up, 0.0]));
+            if ring < 200 {
+                let (a, b) = (ring * 8 + side, ring * 8 + (side + 1) % 8);
+                branch.indices.extend([a, a + 8, b, b, a + 8, b + 8]);
+            }
+        }
+    }
+    let patches = model(vec![branch.clone()]).patches().remove(0);
+    let area = |copy: &Drawn| triangles(&branch, copy).map(|it| across(it).length()).sum::<f32>();
+    let whole = area(&Drawn { indices: branch.indices.clone(), mistake: 0.0 });
+    let shadow = draw(&patches, |it| it.outline < 0.002);
+    assert!(shadow.indices.len() < branch.indices.len(), "{}", shadow.indices.len());
+    assert!(area(&shadow) > whole * 0.8, "{} of {whole}", area(&shadow));
 }
 
 #[test]

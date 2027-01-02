@@ -2,7 +2,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_pieces::{Cell, Cut, Piece};
-use forja_render::{Art, Frame, Image, Item, PlacedPiece, Renderer};
+use forja_render::{Art, Frame, Image, Item, PlacedPiece, Quality, Renderer};
 use forja_schema::{Camera, Look, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
@@ -44,7 +44,8 @@ fn frame(pieces: Vec<PlacedPiece>, items: Vec<Item>) -> Frame {
     let camera = Camera { position: [0.0, 3.0, 5.0], target: [0.0; 3], projection };
     let mut frame = Frame::new(camera, [0.0, 0.0, 1.0]);
     let direction = [0.5, 0.8, 0.3];
-    frame.sun = Sun { direction, shadows: true, color: [0.7; 3], ambient: [0.2; 3] };
+    frame.sun =
+        Sun { direction, shadows: true, color: [0.7; 3], ambient: [0.2; 3], ..Sun::default() };
     let floor = Item {
         id: 0,
         shape: Shape::Box,
@@ -113,10 +114,14 @@ fn pieces_that_move_are_as_sharp_as_when_they_are_still() {
     let mut renderer = Renderer::new().unwrap();
     renderer.load(&Art { breaks: true, ..Art::default() }).unwrap();
     let cut = cut(Shape::Box);
-    let look = Look { steady: true, ..Look::default() };
+    let look = Look::default();
     let at = |x: f32| {
         let pieces = pieces(cut, Vec3::X * x, 0.3);
-        Frame { look: Some(look.clone()), ..frame(pieces, Vec::new()) }
+        Frame {
+            look: Some(look.clone()),
+            quality: Quality { steady: true, ..Quality::default() },
+            ..frame(pieces, Vec::new())
+        }
     };
     for step in 0..20 {
         renderer.render_next(&at(step as f32 * 0.05 - 1.0), SIDE, SIDE).unwrap();

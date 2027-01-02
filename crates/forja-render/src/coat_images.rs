@@ -100,7 +100,9 @@ fn load_those(
     let holds =
         if is_color { (Kind::Color, Content::Color) } else { (Kind::Data, Content::Numbers) };
     let those = images.values().filter(|it| it.is_color == is_color);
-    let images = those.map(|it| materials.upload_image((device, queue), &it.image, holds, true));
+    let images = those.map(|it| {
+        materials.upload_image((device, queue), &it.image, (holds.0, holds.1, None), true)
+    });
     join(device, queue, &images.collect::<Vec<_>>())
 }
 

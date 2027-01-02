@@ -183,7 +183,13 @@ fn a_long_puff_goes_along_its_way() {
 fn light_falls_on_a_lit_puff() {
     let smoke = Effect { lit: true, ..puff([0.5; 3], false) };
     let from = |direction: [f32; 3], color: f32| {
-        let sun = Sun { direction, color: [color; 3], ambient: [0.0; 3], shadows: false };
+        let sun = Sun {
+            direction,
+            color: [color; 3],
+            ambient: [0.0; 3],
+            shadows: false,
+            ..Sun::default()
+        };
         picture(smoke.clone(), |frame| {
             frame.sun = sun.clone();
             frame.background = [0.0; 3];
@@ -250,6 +256,8 @@ fn a_particle_shows_each_cell_of_its_image_in_its_life() {
         image: String::new(),
         relief: None,
         smooth: false,
+        thick: false,
+        volume: 0.0,
         lit: false,
         cell: [2, 2],
         animations,

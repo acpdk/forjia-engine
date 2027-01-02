@@ -6,6 +6,11 @@ fn bent_corner(rest: Bent, uv: vec2f, place: u32, is_last: bool) -> Bent {
     return bend(rest, uv, vec3f(0), vec3f(0), 0, place, select(0.0, coats.ago, is_last));
 }
 
+// Whether what the material of the game does moves it now.
+fn is_bending() -> bool {
+    return BENDS && coats.ago != 0;
+}
+
 fn surface_of(in: Corner, is_front: bool) -> Surface {
     var plain = plain_surface(in, is_front);
     // A model without holes begins as a shape does, whatever its images have in their opacity.
@@ -14,9 +19,4 @@ fn surface_of(in: Corner, is_front: bool) -> Surface {
         plain.cutoff = 0.5;
     }
     return coated(plain, in.world, in.uv, in.kind.y);
-}
-
-// Turns `v` by the unit quaternion `q`.
-fn turn(q: vec4f, v: vec3f) -> vec3f {
-    return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }

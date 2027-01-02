@@ -1,6 +1,6 @@
 //! Collisions with the tiles of a map.
 
-use forja_schema::{Animation, Sheet, TileMap};
+use forja_schema::{Animation, Dig, Sheet, TileMap};
 
 use super::*;
 
@@ -18,6 +18,8 @@ pub(crate) fn level(
         image: "rock.png".to_string(),
         relief: None,
         smooth: false,
+        thick: false,
+        volume: 0.0,
         lit: false,
         cell: [8, 8],
         animations: [("wall".to_string(), wall)].into(),
@@ -26,7 +28,13 @@ pub(crate) fn level(
     let legend = ["#", "="].map(|it| (it.to_string(), "wall".to_string())).into();
     // Without them nothing in a level looks ahead, unless it asks for it.
     let platforms = if rows.iter().any(|row| row.contains('=')) { "=" } else { "" };
-    let map = TileMap { sheet: "rock".to_string(), legend, rows, platforms: platforms.to_string() };
+    let map = TileMap {
+        sheet: "rock".to_string(),
+        legend,
+        rows,
+        platforms: platforms.to_string(),
+        rim: None,
+    };
     let level = Entity { size, map: Some("m".to_string()), ..cube("level", [0.0; 3], level) };
     let scene = Scene {
         sheets: [("rock".to_string(), sheet)].into(),
@@ -495,6 +503,156 @@ fn a_tile_that_cannot_change_says_why() {
             |world| world.set_tile("level", 0, 0, 'z'),
             "`level`: the `legend` of the map `m` has no `z`",
         ),
+    ];
+    for (rule, complaint) in cases {
+        let level =
+            level(Space::Flat, rows(&["#"]), fixed(), vec![cube("thing", [9.0; 3], fixed())]);
+        let play = || after(&level, 1, rule, "level");
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(play)).unwrap_err();
+        let message = panic.downcast_ref::<String>().unwrap();
+        assert!(message.contains(complaint), "{message}");
+    }
+}
+
+#[test]
+fn rules_dig_and_fill_in_metres_of_the_level_however_the_map_is_turned() {
+    fn rule(world: &mut World<()>) {
+        let level = &world.bodies["level"];
+        let place = |x: f32, y: f32| level.position + level.rotation * Vec3::new(x, y, 0.0);
+        let [hole, beside, sky] = [place(1.0, -1.0), place(-3.0, -1.0), place(1.0, 2.0)];
+        let ball = |at: Vec3| Dig::Ball { middle: [at.x, at.y], radius: 0.9 };
+        assert!([hole, beside].iter().all(|it| world.is_solid_at("level", *it)));
+        let taken = world.dig("level", &ball(hole))[&'#'];
+        assert!((taken - 2.54).abs() < 0.1, "{taken} of a circle");
+        assert!(!world.is_solid_at("level", hole) && world.is_solid_at("level", beside));
+        assert!(!world.is_solid_at("level", sky));
+        let put = world.fill("level", &ball(sky), '#')[&'#'];
+        assert!((put - 2.54).abs() < 0.1 && world.is_solid_at("level", sky), "{put}");
+        assert!(!world.is_solid_at("moon", sky), "it does not exist");
+    }
+    let mut turned = level(Space::Flat, rows(&["....", "####", "####"]), fixed(), Vec::new());
+    turned.entities[0].position = [10.0, 5.0, 0.0];
+    turned.entities[0].size = [8.0, 6.0, 1.0];
+    for angle in [0.0, 90.0, 180.0] {
+        turned.entities[0].rotation = [0.0, 0.0, angle];
+        after(&turned, 1, rule, "level");
+    }
+}
+
+#[test]
+fn what_is_dug_stops_things_where_its_edge_is() {
+    fn dig(world: &mut World<()>) {
+        // Long enough for what rests to sleep.
+        if world.tick() == 600 {
+            world.dig("level", &Dig::Ball { middle: [0.3, 1.0], radius: 1.5 });
+        }
+    }
+    let ground = rows(&["......", "######", "######", "######"]);
+    for space in SPACES {
+        for x in [-0.6, 0.3] {
+            let things = vec![thing(Shape::Ball, 0.8, [x, 1.5, 0.0], dynamic())];
+            let level = level(space, ground.clone(), fixed(), things);
+            let before = after(&level, 590, dig, "thing").position;
+            assert!((before.y - 1.4).abs() < 0.01, "{space:?} {before}");
+            let mut lowest = f32::INFINITY;
+            play(&level, 600 + 8 * SECOND, dig, |world| {
+                let at = world.bodies["thing"].position;
+                let from_middle = at.distance(Vec3::new(0.3, 1.0, 0.0));
+                let is_inside = at.y > 1.4 || from_middle < 1.12;
+                assert!(world.tick() < 600 || is_inside, "{space:?} {x}: {at} in {}", world.tick());
+                lowest = lowest.min(at.y);
+            });
+            assert!((lowest + 0.1).abs() < 0.02, "{space:?} {x}: the bottom, not {lowest}");
+        }
+    }
+}
+
+#[test]
+fn nothing_trips_on_ground_that_is_dug_under_its_surface() {
+    fn dig(world: &mut World<()>) {
+        if world.tick() == 1 {
+            world.dig("level", &Dig::Line { from: [-9.0, -1.0], to: [9.0, -0.8], radius: 0.6 });
+            world.bodies.get_mut("thing").unwrap().velocity.x = 8.0;
+        }
+    }
+    let ground =
+        rows(&[".", ".", "#", "#", "#"].map(|it| it.repeat(20)).each_ref().map(String::as_str));
+    for space in SPACES {
+        for shape in SHAPES {
+            let still = EntityPhysics { friction: 0.0, turns: false, ..dynamic() };
+            let slippery = EntityPhysics { friction: 0.0, ..fixed() };
+            let half = if shape == Shape::Capsule { 0.8 } else { 0.4 };
+            let things = vec![thing(shape, 0.8, [-8.0, 0.5 + half, 0.0], still)];
+            let level = level(space, ground.clone(), slippery, things);
+            let end = after(&level, 2 * SECOND, dig, "thing");
+            assert!((end.velocity.x - 8.0).abs() < 0.05, "{space:?} {shape:?} {end:?}");
+            assert!((end.position.y - 0.5 - half).abs() < 0.01, "{space:?} {shape:?} {end:?}");
+        }
+    }
+}
+
+#[test]
+fn the_front_of_a_dug_map_holds_things_too() {
+    fn dig(world: &mut World<()>) {
+        world.dig("level", &Dig::Ball { middle: [1.0, 0.0], radius: 0.9 });
+    }
+    let end = |x: f32| {
+        let things = vec![thing(Shape::Box, 0.6, [x, 0.0, 2.5], dynamic())];
+        let wall = level(Space::Full, rows(&["####", "####", "####"]), fixed(), things);
+        let physics = Some(ScenePhysics { space: Space::Full, gravity: [0.0, 0.0, -10.0] });
+        after(&Scene { physics, ..wall }, 2 * SECOND, dig, "thing").position.z
+    };
+    assert!((end(-0.35) - 2.3).abs() < 0.01, "beside the hole: {}", end(-0.35));
+    assert!(end(1.0) < 0.0, "through the hole: {}", end(1.0));
+}
+
+/// Cuts a post in the first tick, and what fell in two parts later.
+fn cut(world: &mut World<()>) {
+    fn cut(world: &mut World<()>, id: &str, from: [f32; 2], to: [f32; 2]) -> Vec<String> {
+        let hole = Dig::Line { from, to, radius: 0.1 };
+        world.dig(id, &hole);
+        world.drop_loose(id, &hole)
+    }
+    match world.tick() {
+        1 => assert_eq!(cut(world, "level", [-2.0, -0.5], [2.0, -0.5]), ["level.1.0"]),
+        400 => {
+            let pieces = cut(world, "level.1.0", [0.0, -2.0], [0.0, 3.0]);
+            assert_eq!(pieces, ["level.1.0.400.0", "level.1.0.400.1"]);
+            assert!(!world.bodies.contains_key("level.1.0"), "nothing is left of it");
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn what_nothing_holds_falls_rests_and_breaks_again() {
+    let post = rows(&["........", "...##...", "...##...", "...##...", "########"]);
+    for space in SPACES {
+        let level = level(space, post.clone(), fixed(), Vec::new());
+        let piece = after(&level, 390, cut, "level.1.0");
+        assert!(piece.tags.contains("loose") && piece.map.as_deref() == Some("m"), "{piece:?}");
+        // The cut took 0.1 of it and as much of the part of the post that stays.
+        let bottom = piece.position.y - piece.size.y / 2.0;
+        assert_eq!(piece.size.truncate(), Vec3::new(2.0, 2.0, 0.0).truncate(), "{piece:?}");
+        assert!((bottom + 0.7).abs() < 0.01, "{space:?} {bottom}");
+        assert!(piece.position.x.abs() < 0.02 && piece.velocity.length() < 0.02, "{piece:?}");
+        for (id, side) in [("level.1.0.400.0", -1.0), ("level.1.0.400.1", 1.0)] {
+            let half = after(&level, 500, cut, id);
+            assert!(half.position.x * side > 0.4, "{space:?} {half:?}");
+            assert!((half.position.y - piece.position.y).abs() < 0.1, "{space:?} {half:?}");
+        }
+    }
+}
+
+#[test]
+fn a_hole_that_cannot_be_dug_says_why() {
+    const HOLE: Dig = Dig::Ball { middle: [0.0; 2], radius: 1.0 };
+    let cases: [(Rule, &str); 5] = [
+        (|world| drop(world.dig("moon", &HOLE)), "`moon`, which does not exist"),
+        (|world| drop(world.dig("thing", &HOLE)), "`thing`, which has no `map`"),
+        (|world| drop(world.fill("level", &HOLE, 'z')), "`z`, which the `legend` of `m`"),
+        (|world| drop(world.drop_loose("moon", &HOLE)), "`moon`, which does not exist"),
+        (|world| drop(world.drop_loose("thing", &HOLE)), "`thing`, which has no `map`"),
     ];
     for (rule, complaint) in cases {
         let level =

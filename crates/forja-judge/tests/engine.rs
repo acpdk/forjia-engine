@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use forja_judge::{Judge, compare, shown};
-use forja_render::{Frame, Item, PlacedLamp, Renderer};
+use forja_render::{Frame, Item, PlacedLamp, Renderer, used_to_light_of};
 use forja_schema::{Camera, Colors, Lamp, Look, Projection, Shape, Sun};
 use glam::{Quat, Vec3};
 
@@ -23,7 +23,7 @@ fn lit_things() -> Frame {
     let camera = Camera { position: [2.0, 4.0, 8.0], target: [0.0, 0.5, 0.0], projection };
     let color = [0.9, 0.8, 0.6];
     let direction = [0.5, 1.0, 0.3];
-    let sun = Sun { direction, color, ambient: [0.0; 3], shadows: true };
+    let sun = Sun { direction, color, ambient: [0.0; 3], shadows: true, ..Sun::default() };
     let lamp = Lamp { color: [2.0, 1.0, 0.5], reach: 6.0, shadows: true, ..Lamp::default() };
     let bulb = thing(Shape::Box, [-2.0, 1.5, 1.0], [0.1; 3], [1.0; 3], 0.0);
     Frame {
@@ -60,22 +60,20 @@ fn the_engine_and_the_judge_agree_on_light_that_does_not_bounce() {
 fn the_judge_shows_light_with_the_colours_of_the_engine() {
     let (width, height) = (96, 54);
     let renderer = Renderer::new().unwrap();
-    for (colors, drawn) in
-        [(None, false), (None, true), (Some(Colors::Vivid), false), (Some(Colors::Natural), true)]
-    {
+    for colors in [None, Some(Colors::Vivid), Some(Colors::Natural)] {
         // Strong enough for the whole tone curve.
-        let look =
-            Look { exposure: 3.0, contrast: 1.2, glow: 0.0, colors, drawn, ..Look::default() };
+        let look = Look { exposure: 3.0, contrast: 1.2, glow: 0.0, colors, ..Look::default() };
         let frame = Frame { look: Some(look), ..lit_things() };
         let light = renderer.light(&frame, width, height).unwrap();
         let picture = renderer.render(&frame, width, height).unwrap();
         let pixels = light.into_iter().zip(picture.rgba.as_chunks::<4>().0);
+        let seen = frame.look.as_ref().map(|look| (look, used_to_light_of(&frame)));
         let is_like = |(light, [red, green, blue, _]): (_, &[u8; 4])| {
             let asked = Vec3::from([*red, *green, *blue].map(f32::from));
-            (shown(Vec3::from(light), frame.look.as_ref()) - asked).abs().max_element() < 2.0
+            (shown(Vec3::from(light), seen) - asked).abs().max_element() < 2.0
         };
         let alike = pixels.filter(|it| is_like(*it)).count();
         // The picture has smooth edges, and its light does not.
-        assert!(alike > 96 * 54 * 85 / 100, "{colors:?}, drawn: {drawn}, {alike}");
+        assert!(alike > 96 * 54 * 85 / 100, "{colors:?}, {alike}");
     }
 }

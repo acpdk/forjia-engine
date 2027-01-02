@@ -16,10 +16,10 @@ const MAX_ADAPT_SECONDS: f32 = 60.0;
 const MAX_SATURATION: f32 = 2.0;
 const MIN_CONTRAST: f32 = 0.5;
 const MAX_CONTRAST: f32 = 2.0;
-/// Least share of the width and height that is drawn before it is enlarged.
-const MIN_RESOLUTION: f32 = 0.5;
 /// Shortest distance that a fog may let see, and least height it may have, in metres.
 const MIN_FOG_METRES: f32 = 0.1;
+/// Most entities that matter at once.
+const MAX_FOCUSED: usize = 16;
 
 /// Air that hides what is far.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -70,6 +70,47 @@ pub struct AutoExposure {
     pub darken_seconds: f32,
 }
 
+/// What the player looks at, such as the two that talk. The sun and the lamps give it the shadows of real
+/// light: fine where two things touch, and softer the further they fall. It costs a little in each pixel
+/// near it, so it is for close views and talks.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Focus {
+    /// Ids of the entities that matter, such as the two that talk. One that is not in the level counts
+    /// for nothing.
+    #[schemars(length(min = 1, max = MAX_FOCUSED))]
+    pub on: Vec<String>,
+}
+
+/// Rain. What the open sky reaches gets wet: porous things darken, a film of water shines, and puddles stay
+/// where a flat ground is a little lower, as at the foot of a kerb. What has a roof stays dry.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Rain {
+    /// How wet things are, from 0, dry, to 1, soaked and with puddles. It stays after the rain.
+    #[schemars(range(min = 0, max = 1))]
+    pub wet: f32,
+    /// How much rain falls now, from 0 to 1: its drops leave rings in the water.
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 1))]
+    pub falling: f32,
+}
+
+impl Rain {
+    fn validate(self, at: &str, found: &mut Vec<Diagnostic>) {
+        for (name, value) in [("wet", self.wet), ("falling", self.falling)] {
+            if !(0.0..=1.0).contains(&value) {
+                found.push(Diagnostic::new(
+                    "bad_look",
+                    format!("{at}.{name}"),
+                    format!("{value} is outside 0 to 1"),
+                    "Use 0 for none of it and 1 for the most.",
+                ));
+            }
+        }
+    }
+}
+
 /// How strong light becomes a colour of the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -103,17 +144,8 @@ pub struct Look {
     /// Smooths the steps at the edges of things. Pixel art keeps them in any case.
     #[serde(default = "yes")]
     pub smooth_edges: bool,
-    /// Joins each picture with the ones before, so that edges and thin things do not shake when the
-    /// camera moves, and a picture with a low `resolution` gets back its detail. Pixel art goes
-    /// without it.
-    #[serde(default)]
-    pub steady: bool,
-    /// Lights each point with a few lamps chosen by chance, so that hundreds of them cost the same,
-    /// and up to 128 cast shadows instead of 16. It needs `steady`, which cleans the noise. With
-    /// few lamps the picture is better without it.
-    #[serde(default)]
-    pub many_lamps: bool,
-    /// Darkens corners and what is under things, where less light arrives. Pixel art goes without it.
+    /// Darkens corners and what is under things, where less light arrives. When the sun has `shadows`,
+    /// thin things such as blades of grass also cast theirs on what is close. Pixel art goes without it.
     #[serde(default = "yes")]
     pub contact_shade: bool,
     /// Follows the light around the camera, up to about 100 metres away, as things stop it and send it
@@ -122,14 +154,33 @@ pub struct Look {
     /// with bones receive this light but do not change it. It needs a capable graphics card.
     #[serde(default)]
     pub bounced_light: bool,
-    /// Shiny surfaces of models, such as a polished floor, a puddle or a metal, reflect what the
-    /// picture shows near them. What it does not show comes from the room or the sky, as without
-    /// it. Pixel art goes without it.
+    /// A file next to the scene with the `bounced_light` of the things that do not move, computed before
+    /// the game is played: it looks better and takes less of the graphics card. `forja prepare-light`
+    /// writes it, and has to run again when those things change. The sun, the sky and the lamps may
+    /// change their colour during the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_light: Option<String>,
+    /// Shiny surfaces of models, such as a polished floor, a puddle or a metal, reflect the whole
+    /// scene, also what is hidden or behind the camera. Pixel art goes without it.
     #[serde(default)]
     pub mirrors: bool,
-    /// Without it, `vivid` in pixel art and with `drawn`, and `natural` in the rest.
+    /// Gives what matters finer and more natural shadows. Pixel art goes without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Focus>,
+    /// Wets what is under the open sky. Use it with `mirrors`. Pixel art goes without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rain: Option<Rain>,
+    /// Without it, `vivid` in pixel art, and `natural` in the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Colors>,
+    /// How much the picture gets used to the colour of its lights, as an eye does, from 0 to 1: white
+    /// paper looks white in the evening sun and beside a lamp. The engine finds that colour from the
+    /// sun, the sky and the lamps near the camera, so write them as they really are. 0 keeps the
+    /// colour of the light, as a film does: an evening is orange and a night is blue. Without it, 0.7,
+    /// and 0 in pixel art, with `vivid` colours and with a camera without perspective.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(inner(range(min = 0, max = 1)))]
+    pub used_to_light: Option<f32>,
     /// Multiplies the red, green and blue of all the light, as a filter in front of the camera:
     /// `[1, 0.85, 0.7]` is warm and `[0.7, 0.85, 1]` is cold.
     #[serde(default = "white")]
@@ -144,27 +195,12 @@ pub struct Look {
     #[serde(default = "one")]
     #[schemars(range(min = MIN_CONTRAST, max = MAX_CONTRAST))]
     pub contrast: f32,
-    /// Makes things look drawn: light falls in steps, shadows end in a line, a dark line goes
-    /// around what is in front, and models with bones have a bright edge. It looks best with plain colours.
-    #[serde(default)]
-    pub drawn: bool,
     /// Materials with `sees_behind` laid over the whole picture, one after another, before the texts, the
     /// particles and the smoke: lines around things, a wave of hot air or the view under water. Their
     /// `color` takes the place of the picture, which is the one that they get.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_FILMS))]
     pub films: Vec<Coat>,
-    /// The share of the width and height at which the scene is drawn before it is enlarged and
-    /// sharpened: 0.5 draws a quarter of the pixels, for slow devices. Texts over the picture keep
-    /// every pixel. Pixel art goes without it.
-    #[serde(default = "one")]
-    #[schemars(range(min = MIN_RESOLUTION, max = 1))]
-    pub resolution: f32,
-    /// Lets the graphics card choose which triangles of the models to draw, and leaves out what
-    /// something hides. The picture is the same. It is a test: nobody has measured yet when it is
-    /// faster. Models with bones, expressions or see-through parts are drawn as always.
-    #[serde(default)]
-    pub skip_hidden: bool,
 }
 
 impl Default for AutoExposure {
@@ -180,19 +216,18 @@ impl Default for Look {
             auto_exposure: None,
             glow: 0.0,
             smooth_edges: yes(),
-            steady: false,
-            many_lamps: false,
             contact_shade: yes(),
             bounced_light: false,
+            prepared_light: None,
             mirrors: false,
+            focus: None,
+            rain: None,
             colors: None,
+            used_to_light: None,
             tint: white(),
             saturation: one(),
             contrast: one(),
-            drawn: false,
             films: Vec::new(),
-            resolution: one(),
-            skip_hidden: false,
         }
     }
 }
@@ -269,19 +304,30 @@ impl AutoExposure {
     }
 }
 
+impl Focus {
+    /// `at` is its place in the scene.
+    fn validate(&self, at: &str, found: &mut Vec<Diagnostic>) {
+        if !(1..=MAX_FOCUSED).contains(&self.on.len()) {
+            found.push(Diagnostic::new(
+                "bad_look",
+                format!("{at}.on"),
+                format!("{} ids, and it needs 1 to {MAX_FOCUSED}", self.on.len()),
+                "Write the ids of what the player looks at, such as `[\"hero\"]`.",
+            ));
+        }
+    }
+}
+
 impl Look {
     /// Names of what it turns on that takes a while to prepare the first time.
     pub fn slow_to_start(&self) -> impl Iterator<Item = &'static str> + use<> {
         let effects = [
             ("auto_exposure", self.auto_exposure.is_some()),
-            ("steady", self.steady),
-            ("many_lamps", self.many_lamps),
             ("contact_shade", self.contact_shade),
             ("bounced_light", self.bounced_light),
             ("mirrors", self.mirrors),
-            ("drawn", self.drawn),
-            ("resolution", self.resolution < 1.0),
-            ("skip_hidden", self.skip_hidden),
+            ("focus", self.focus.is_some()),
+            ("rain", self.rain.is_some()),
         ];
         effects.into_iter().filter(|(_, is_on)| *is_on).map(|(name, _)| name)
     }
@@ -289,23 +335,31 @@ impl Look {
     /// `at` is its place in the scene.
     pub(crate) fn validate(&self, at: &str, found: &mut Vec<Diagnostic>) {
         check_color(&format!("{at}.tint"), self.tint, found);
+        if let Some(file) = &self.prepared_light
+            && !(self.bounced_light && file.ends_with(".light"))
+        {
+            found.push(Diagnostic::new(
+                "bad_look",
+                format!("{at}.prepared_light"),
+                "it needs `bounced_light`, and the name of a file that ends in `.light`",
+                "Write `\"bounced_light\": true` beside it, and a name such as `level.light`.",
+            ));
+        }
         if let Some(auto) = &self.auto_exposure {
             auto.validate(&format!("{at}.auto_exposure"), found);
         }
-        if self.many_lamps && !self.steady {
-            found.push(Diagnostic::new(
-                "bad_look",
-                format!("{at}.many_lamps"),
-                "it only works with `steady`",
-                "Add `\"steady\": true` beside it, or leave `many_lamps` out.",
-            ));
+        if let Some(focus) = &self.focus {
+            focus.validate(&format!("{at}.focus"), found);
+        }
+        if let Some(rain) = self.rain {
+            rain.validate(&format!("{at}.rain"), found);
         }
         for (name, value, range) in [
             ("exposure", self.exposure, 0.0..=MAX_EXPOSURE),
             ("glow", self.glow, 0.0..=1.0),
+            ("used_to_light", self.used_to_light.unwrap_or(0.0), 0.0..=1.0),
             ("saturation", self.saturation, 0.0..=MAX_SATURATION),
             ("contrast", self.contrast, MIN_CONTRAST..=MAX_CONTRAST),
-            ("resolution", self.resolution, MIN_RESOLUTION..=1.0),
         ] {
             if !range.contains(&value) {
                 found.push(Diagnostic::new(

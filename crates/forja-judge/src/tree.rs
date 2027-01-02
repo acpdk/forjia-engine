@@ -13,10 +13,16 @@ pub(crate) struct Triangle {
 
 /// Boxes inside boxes, to find soon what a ray touches.
 pub(crate) struct Tree {
-    boxes: Vec<Node>,
+    boxes: Boxes,
+    /// In the order of `boxes`.
     triangles: Vec<Triangle>,
-    /// The number of each of `triangles` before they were sorted.
-    pub(crate) order: Vec<u32>,
+}
+
+/// Boxes inside boxes around things of any kind.
+pub(crate) struct Boxes {
+    nodes: Vec<Node>,
+    /// The number of each thing, those of a last box together.
+    order: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -32,6 +38,8 @@ struct Node {
 /// Where a ray touches a triangle.
 #[derive(Clone, Copy)]
 pub(crate) struct Touch {
+    /// Which part of the `Geometry` has the triangle.
+    pub(crate) part: u32,
     pub(crate) triangle: u32,
     pub(crate) distance: f32,
     /// How near the second and the third corner are, from 0 to 1.
@@ -39,12 +47,12 @@ pub(crate) struct Touch {
 }
 
 #[derive(Clone, Copy)]
-struct Bounds(Vec3, Vec3);
+pub(crate) struct Bounds(pub(crate) Vec3, pub(crate) Vec3);
 
 impl Bounds {
-    const NONE: Self = Self(Vec3::INFINITY, Vec3::NEG_INFINITY);
+    pub(crate) const NONE: Self = Self(Vec3::INFINITY, Vec3::NEG_INFINITY);
 
-    fn with(self, other: Self) -> Self {
+    pub(crate) fn with(self, other: Self) -> Self {
         Self(self.0.min(other.0), self.1.max(other.1))
     }
 
@@ -63,13 +71,9 @@ impl Tree {
                 Bounds(ends[0].min(ends[1]).min(ends[2]), ends[0].max(ends[1]).max(ends[2]))
             })
             .collect();
-        let mut order: Vec<u32> = (0..triangles.len() as u32).collect();
-        let mut boxes = Vec::new();
-        if !order.is_empty() {
-            split(&mut boxes, &bounds, &mut order, 0);
-        }
-        let sorted = order.iter().map(|index| triangles[*index as usize]).collect();
-        Self { boxes, triangles: sorted, order }
+        let boxes = Boxes::new(&bounds);
+        let sorted = boxes.order.iter().map(|index| triangles[*index as usize]).collect();
+        Self { boxes, triangles: sorted }
     }
 
     /// The nearest triangle that a ray touches before `far` and that `accepts` takes, or with `ANY` the
@@ -82,9 +86,45 @@ impl Tree {
         mut accepts: impl FnMut(&Touch) -> bool,
     ) -> Option<Touch> {
         let mut found = None;
-        let mut far = far;
-        if self.boxes.is_empty() {
-            return found;
+        self.boxes.visit(start, toward, far, |at, number, far| {
+            let touch = self.triangles[at].touch(start, toward, far)?;
+            let touch = Touch { triangle: number, ..touch };
+            accepts(&touch).then(|| {
+                found = Some(touch);
+                if ANY { f32::NEG_INFINITY } else { touch.distance }
+            })
+        });
+        found
+    }
+
+    /// The box around all.
+    pub(crate) fn bounds(&self) -> Bounds {
+        self.boxes.nodes.first().map_or(Bounds::NONE, |it| Bounds(it.low, it.high))
+    }
+}
+
+impl Boxes {
+    pub(crate) fn new(bounds: &[Bounds]) -> Self {
+        let mut order: Vec<u32> = (0..bounds.len() as u32).collect();
+        let mut nodes = Vec::new();
+        if !order.is_empty() {
+            split(&mut nodes, bounds, &mut order, 0);
+        }
+        Self { nodes, order }
+    }
+
+    /// Asks `look` for each thing whose box a ray meets before `far`, the nearest boxes first. It gets the
+    /// place of the thing in the order, its number and how far to look, and answers with how far to look from
+    /// then on, if that changes.
+    pub(crate) fn visit(
+        &self,
+        start: Vec3,
+        toward: Vec3,
+        mut far: f32,
+        mut look: impl FnMut(usize, u32, f32) -> Option<f32>,
+    ) {
+        if self.nodes.is_empty() {
+            return;
         }
         let inverse = toward.recip();
         let mut waiting = [(0_u32, 0.0_f32); 64];
@@ -95,25 +135,16 @@ impl Tree {
             if entry > far {
                 continue;
             }
-            let node = &self.boxes[index as usize];
+            let node = &self.nodes[index as usize];
             if node.count > 0 {
-                for at in node.first..node.first + node.count {
-                    let Some(touch) = self.triangles[at as usize].touch(start, toward, far) else {
-                        continue;
-                    };
-                    let touch = Touch { triangle: self.order[at as usize], ..touch };
-                    if accepts(&touch) {
-                        far = touch.distance;
-                        found = Some(touch);
-                        if ANY {
-                            return found;
-                        }
-                    }
+                let first = node.first as usize;
+                for (at, number) in (first..first + node.count as usize).zip(&self.order[first..]) {
+                    far = look(at, *number, far).unwrap_or(far);
                 }
                 continue;
             }
             let children = [index + 1, node.first];
-            let [a, b] = children.map(|it| self.boxes[it as usize].entry(start, inverse, far));
+            let [a, b] = children.map(|it| self.nodes[it as usize].entry(start, inverse, far));
             let near_first = if a <= b { [(1, b), (0, a)] } else { [(0, a), (1, b)] };
             for (child, entry) in near_first {
                 if entry < f32::INFINITY {
@@ -122,7 +153,6 @@ impl Tree {
                 }
             }
         }
-        found
     }
 }
 
@@ -137,7 +167,7 @@ impl Node {
 }
 
 impl Triangle {
-    fn touch(&self, start: Vec3, toward: Vec3, far: f32) -> Option<Touch> {
+    pub(crate) fn touch(&self, start: Vec3, toward: Vec3, far: f32) -> Option<Touch> {
         let across = toward.cross(self.sides[1]);
         let size = self.sides[0].dot(across);
         if size == 0.0 {
@@ -155,7 +185,7 @@ impl Triangle {
         }
         let distance = self.sides[1].dot(turned) / size;
         let is_ahead = distance > 0.0 && distance < far;
-        is_ahead.then_some(Touch { triangle: 0, distance, near: [second, third] })
+        is_ahead.then_some(Touch { part: 0, triangle: 0, distance, near: [second, third] })
     }
 }
 

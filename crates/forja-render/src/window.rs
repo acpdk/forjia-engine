@@ -97,6 +97,25 @@ impl WindowRenderer {
         self.painter.load(art)
     }
 
+    /// Draws `frame` for a window of `size` where nobody sees it, and waits for it, so that the game does not
+    /// begin before the first picture is ready.
+    ///
+    /// # Errors
+    /// The same as [`Self::show`].
+    pub fn get_ready(&mut self, frame: &Frame, size: (u32, u32)) -> Result<(), RenderError> {
+        let largest = self.painter.device.limits().max_texture_dimension_2d;
+        let size = (size.0.clamp(1, largest), size.1.clamp(1, largest));
+        self.painter.check_work(frame, size)?;
+        let watch = Watch::start(&self.painter.device, wgpu::ErrorFilter::Validation);
+        let mut encoder = self.painter.device.create_command_encoder(&Default::default());
+        self.screen.draw(&self.painter, &mut encoder, (frame, false), size);
+        self.drawing = self.painter.queue.submit([encoder.finish()]);
+        self.painter.end(watch, Ok(()))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.wait()?;
+        Ok(())
+    }
+
     /// The share of the width and height at which `frame` asks to be drawn. Nothing if its pixels should
     /// stay as they are: in pixel art, and in a look without smooth edges.
     pub fn resolution(&self, frame: &Frame) -> Option<f32> {
@@ -107,6 +126,11 @@ impl WindowRenderer {
     /// enlarges them. Texts and pixel art keep every pixel.
     pub fn limit_resolution(&mut self, most: f32) {
         self.painter.most_resolution = most;
+    }
+
+    /// Whether the last picture had work that [`Quality::spread`](crate::Quality::spread) shares out.
+    pub fn had_shared_work(&self) -> bool {
+        self.painter.has_shared.get()
     }
 
     /// Waits until the window has a place for another picture, which without tearing is when the screen

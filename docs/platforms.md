@@ -9,11 +9,11 @@ card. These rules decide what `forja-render` may use. Every change to it follows
   give the same result.
 - **Different**: the resolution in pixels, the pictures per second, and how much of the level fits at
   the sides, which depends on the shape of the screen unless the scene fixes it with `screen`. A slow
-  device never turns an effect off. Rules can lower the resolution (`look.resolution`), and `play`
-  lowers it by itself down to half the width and height, or the pictures per second, as the quality mode of
-  the player says, but not in a browser ([debt](debt.md) E34).
+  device never turns an effect off. `play` shares out some light and shadows between pictures, and lowers
+  the resolution by itself down to half the width and height, or the pictures per second, as the quality
+  mode of the player says, but not in a browser ([debt](debt.md) E34).
 - **Not promised**: equal pixels. Graphics cards round differently, so a comparison between two devices
-  needs a small tolerance. `scripts/check_pictures.py` makes it with five scenes, from pixel art to
+  needs a small tolerance. `scripts/check_pictures.py` makes it with six scenes, from pixel art to
   realistic, between Linux, Windows, macOS, an emulated Android, a simulated iPhone and Chrome,
   with the drivers of CI (E2).
 - **Not promised**: which of two surfaces is seen when they are almost in the same place, such as a
@@ -63,7 +63,7 @@ Windows x86-64 and macOS ARM64 run on `main` after each merge, not on pull reque
 |---|---|---|
 | Linux x86-64 | Vulkan | Tests, window and wheel, with Mesa's software driver |
 | Linux ARM64 | Vulkan | Tests, with Mesa's software driver |
-| Windows x86-64 | DirectX 12 or Vulkan | Tests |
+| Windows x86-64 | DirectX 12 or Vulkan | Tests, one of them with a [software driver](../scripts/windows_driver.py) newer than the one of Windows |
 | macOS ARM64 | Metal | Tests |
 | Windows ARM64 | DirectX 12 or Vulkan | Code checked |
 | macOS x86-64 | Metal | Code checked |

@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use forja_core::Game;
-use forja_judge::{Difference, Judge, Reference, Tile, compare, engine_light, shown};
-use forja_render::{Image, Renderer};
-use forja_schema::{Colors, Look};
+use forja_judge::{Difference, Judge, Reference, Seen, Tile, compare, engine_light, shown};
+use forja_render::{Image, Renderer, used_to_light_of};
+use forja_schema::Colors;
 use serde_json::{Value, json};
 
 use crate::commands::{Files, warn_of_early_end};
@@ -64,13 +64,13 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
     let world = replay.world();
     let art = levels.load_art(world.level(), world.look.as_ref())?;
     let whole = frame_of::<G>(world);
-    let left_out = Judge::leaves_out(&whole);
-    let mut frame = Judge::seen_part(&whole);
+    let left_out = Judge::leaves_out(&whole, &art);
+    let mut frame = Judge::seen_part(&whole, &art);
     if let Some(look) = frame.look.as_mut().filter(|_| art.pixels.is_some()) {
         look.colors.get_or_insert(Colors::Vivid);
     }
 
-    let judge = Judge::new(&frame, &art.models).with_bounces(bounces.unwrap_or(u32::MAX));
+    let judge = Judge::of_art(&frame, &art).with_bounces(bounces.unwrap_or(u32::MAX));
     let kept = reference.as_ref().and_then(|path| kept_reference(&judge, path, size));
     let is_kept = kept.is_some();
     let right = kept.unwrap_or_else(|| judge.picture(*width, *height, *paths));
@@ -82,9 +82,10 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
     renderer.load(&art).map_err(render_failure)?;
     let fast = engine_light(&renderer, &frame, size).map_err(render_failure)?;
     let look = frame.look.as_ref();
-    let found = compare(&right, [&fast[0], &fast[1]], look, ZONE);
+    let seen = look.map(|look| (look, used_to_light_of(&frame)));
+    let found = compare(&right, [&fast[0], &fast[1]], seen, ZONE);
     if let Some(out) = out {
-        write_png(out, &three_pictures(&right, &fast[0], look))?;
+        write_png(out, &three_pictures(&right, &fast[0], seen))?;
     }
     let names: BTreeMap<u64, &str> =
         world.bodies.keys().map(|name| (number_of(name), &**name)).collect();
@@ -111,19 +112,10 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
             left_out.join(", ")
         ));
     }
-    let off = [
-        ("steady", look.is_some_and(|it| it.steady)),
-        ("many_lamps", look.is_some_and(|it| it.many_lamps)),
-        ("auto_exposure", look.is_some_and(|it| it.auto_exposure.is_some())),
-    ];
+    let off = [("auto_exposure", look.is_some_and(|it| it.auto_exposure.is_some()))];
     for (name, _) in off.into_iter().filter(|(_, is_on)| *is_on) {
         envelope =
             envelope.with_warning(format!("the engine is judged without `{name}` of `look`"));
-    }
-    if look.is_some_and(|it| it.drawn) {
-        let text =
-            "`drawn` of `look` changes the light on purpose, and here it counts as a mistake";
-        envelope = envelope.with_warning(text.to_string());
     }
     if found.noise > found.tiles / 3.0 {
         envelope = envelope
@@ -171,7 +163,7 @@ fn describe(tile: &Tile, names: &BTreeMap<u64, &str>) -> Value {
 }
 
 /// The right picture, the fast one, and how they differ.
-fn three_pictures(right: &Reference, fast: &[glam::Vec3], look: Option<&Look>) -> Image {
+fn three_pictures(right: &Reference, fast: &[glam::Vec3], look: Seen<'_>) -> Image {
     let shown = |light: &glam::Vec3| shown(*light, look);
     let difference = |(a, b): (&glam::Vec3, &glam::Vec3)| (shown(a) - shown(b)).abs() * STRONGER;
     let pictures = right.light.iter().map(shown).chain(fast.iter().map(shown));

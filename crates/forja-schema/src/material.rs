@@ -55,7 +55,8 @@ pub struct Material {
     ))]
     pub images: BTreeMap<String, MaterialImage>,
     /// For a file that moves the corners of things, such as waves or grass, with its function
-    /// `fn corner(at: At) -> vec3f`, which says where the corner at `at.own` goes.
+    /// `fn corner(at: At) -> vec3f`, which says where the corner at `at.own` goes. `at.wind` is the wind of the
+    /// scene in metres per second, turned as `at.own`, so leaves and grass follow the same wind as cloth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corners: Option<MaterialCorners>,
     /// Whether it reads what the picture has behind it, as glass, water and hot air do, with
@@ -279,18 +280,18 @@ impl Scene {
             let can_have_one = entity.sprite.is_none()
                 && entity.map.is_none()
                 && entity.water.is_none()
-                && entity.cloth.is_none()
                 && entity.breaks.is_none();
             if !can_have_one {
                 found.push(Diagnostic::new(
                     "material_without_shape",
                     &at,
-                    "only a `shape` or a `model` that does not break can have a material yet",
+                    "only a `shape`, a `model` or a `land` that does not break, or a `cloth`, can have a material yet",
                     "Remove `material`, or what takes the place of the shape or the model.",
                 ));
             }
             let Some(material) = self.check_coat(coat, &at, found) else { continue };
-            if material.sees_behind && entity.model.is_some() {
+            let is_mesh = entity.model.is_some() || entity.land.is_some() || entity.cloth.is_some();
+            if material.sees_behind && is_mesh {
                 found.push(Diagnostic::new(
                     "model_that_sees_behind",
                     &at,
@@ -298,7 +299,7 @@ impl Scene {
                     "Give the material to a `shape` in the place of the glass or the water.",
                 ));
             }
-            if material.fills && (entity.model.is_some() || entity.shape != Shape::Box) {
+            if material.fills && (is_mesh || entity.shape != Shape::Box) {
                 found.push(Diagnostic::new(
                     "fill_without_box",
                     &at,
@@ -306,7 +307,7 @@ impl Scene {
                     "Give the material to a `shape` that is a box, as large as what fills it.",
                 ));
             }
-            if material.reads_grid && entity.model.is_some() {
+            if material.reads_grid && is_mesh {
                 found.push(Diagnostic::new(
                     "model_that_reads_a_grid",
                     &at,

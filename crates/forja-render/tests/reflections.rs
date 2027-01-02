@@ -182,6 +182,22 @@ fn the_sky_does_not_light_a_closed_room() {
 }
 
 #[test]
+fn the_sun_does_not_light_a_closed_room() {
+    // Two metres high, so its floor and its walls are far for its height.
+    let slab =
+        |height: f32| thing(Vec3::Y * height, Quat::IDENTITY, Vec3::new(12.0, 1.0, 12.0), [1.0; 3]);
+    let light = |color: f32| {
+        let mut frame = closed(Vec::new());
+        frame.items.extend([slab(1.5), slab(-1.5)]);
+        let direction = [0.4, 1.0, 0.3];
+        frame.sun = Sun { direction, color: [color; 3], shadows: true, ..frame.sun };
+        Renderer::new().unwrap().render(&frame, SIDE, SIDE).unwrap()
+    };
+    let image = light(3.0);
+    assert!(image == light(0.0), "{:?}", [10, 50, 90].map(|y| pixel(&image, 50, y)));
+}
+
+#[test]
 fn light_takes_the_colour_of_a_wall_to_what_is_near_it() {
     // It lights the middle of the red wall alone, two metres away from it.
     let item = thing(Vec3::new(-3.0, 0.0, 0.0), Quat::IDENTITY, Vec3::splat(0.1), [1.0; 3]);
@@ -239,4 +255,37 @@ fn a_mirror_shows_the_flames_unless_they_burn_in_the_middle_of_the_room() {
     let in_the_mirror = |(x, y): &(u32, u32)| (35..65).contains(x) && (35..65).contains(y);
     let reflected = spots(&frame).into_iter().filter(in_the_mirror).count();
     assert_eq!(reflected, 0, "it would hide everything");
+}
+
+#[test]
+fn a_mirror_is_the_same_when_only_the_flames_are_drawn_again() {
+    let (kept, alone) = (mirror(), mirror());
+    let mut frame = scene(Vec3::X);
+    let square = frame.items.pop().unwrap();
+    frame.tick = 5;
+    let mut before = None;
+    let mut same = |frame: &Frame, what: &str| {
+        alone.forget();
+        let draw = |it: &Renderer| it.render(frame, SIDE, SIDE).unwrap();
+        let image = draw(&kept);
+        assert!(image == draw(&alone), "{what}");
+        assert!(before.replace(image.clone()) != Some(image), "{what}: nothing changed");
+    };
+    same(&frame, "no flames");
+    let place = Vec3::from(square.position);
+    for step in 0..4_u8 {
+        let item = thing(
+            place + Vec3::Y * 0.1 * f32::from(step),
+            Quat::IDENTITY,
+            Vec3::splat(0.001),
+            [1.0; 3],
+        );
+        let emitter = Emitter { effect: "spot".to_string(), start: 5 };
+        frame.effects = vec![PlacedEffect { layer: 0, emitter, item, seed: 1, trail: Vec::new() }];
+        same(&frame, "the flames move, and leave nothing where they were");
+    }
+    frame.items.push(Item { color: [0.0, 1.0, 0.0], ..square });
+    same(&frame, "something comes behind them");
+    frame.effects.clear();
+    same(&frame, "they go out");
 }

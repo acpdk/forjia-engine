@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "seed": 1,
   "background": [0.6, 0.72, 0.85],
   "camera": {"position": [0, 4, 9], "target": [0, 0, -3], "projection": {"kind": "perspective", "fov_degrees": 50}},

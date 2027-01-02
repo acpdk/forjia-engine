@@ -1,6 +1,7 @@
 use serde::de::DeserializeOwned;
 
 use crate::diagnostic::limit;
+use crate::scene::check_scene_format;
 use crate::{Bindings, Controls, Diagnostic, InputLog, Promises, Scene, Sounds};
 
 /// Largest file the engine reads, in bytes.
@@ -12,7 +13,8 @@ pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// The first [`MAX_DIAGNOSTICS`](crate::MAX_DIAGNOSTICS) mistakes, or only the first one when the
 /// text does not have the shape of a scene.
 pub fn parse_scene(text: &str) -> Result<Scene, Vec<Diagnostic>> {
-    let scene: Scene = parse(text, &as_in_schema("scene"))?;
+    let scene: Scene =
+        parse(text, &as_in_schema("scene")).map_err(|found| with_old_format(text, found))?;
     fail_on_any(scene.validate()).map(|()| scene)
 }
 
@@ -63,6 +65,25 @@ pub fn parse_save<T: DeserializeOwned>(text: &str) -> Result<T, Vec<Diagnostic>>
     )
 }
 
+/// Puts first what a scene of an older format has to change: a field that went away is also a mistake
+/// in its shape, which alone does not say why.
+fn with_old_format(text: &str, mut found: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        format: u32,
+        // Other files also say format 1, and only a scene has this.
+        #[serde(rename = "entities")]
+        _entities: serde::de::IgnoredAny,
+    }
+    if let Ok(Head { format: 1, .. }) = serde_json::from_str(text) {
+        let mut all = Vec::new();
+        check_scene_format(1, &mut all);
+        all.append(&mut found);
+        return all;
+    }
+    found
+}
+
 fn fail_on_any(mut found: Vec<Diagnostic>) -> Result<(), Vec<Diagnostic>> {
     limit(&mut found);
     if found.is_empty() { Ok(()) } else { Err(found) }
@@ -93,14 +114,14 @@ mod tests {
     use super::*;
     use crate::{
         AutoExposure, EntityPhysics, InputSpan, Look, MAX_CONTROLS, MAX_DIAGNOSTICS, MAX_ENTITIES,
-        MAX_MODELS, MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_TICKS, MAX_TOUCH_AREAS, Motion,
-        Shape,
+        MAX_MODELS, MAX_PIECES, MAX_SCENE_PIECES, MAX_SHEETS, MAX_SPANS, MAX_TICKS,
+        MAX_TOUCH_AREAS, Motion, Shape,
     };
     use serde_json::{Value, json};
 
     fn scene() -> Value {
         json!({
-            "format": 1, "seed": 7, "background": [0, 0, 0],
+            "format": 2, "seed": 7, "background": [0, 0, 0],
             "camera": {"position": [0, 5, 5], "target": [0, 0, 0],
                        "projection": {"kind": "perspective", "fov_degrees": 60}},
             "entities": [{"id": "a", "tags": [], "position": [0, 0, 0],
@@ -121,9 +142,26 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_of_the_first_format_with_a_field_that_went_away_says_what_to_do() {
+        for field in ["resolution", "steady", "many_lamps", "skip_hidden", "drawn"] {
+            let mut old = scene();
+            old["look"] = json!({ field: 1 });
+            let one = |old: &Value| parse_scene(&old.to_string()).unwrap_err();
+            assert_eq!(one(&old).len(), 1, "{field}");
+            assert_eq!(one(&old)[0].code, "bad_shape", "{field}");
+            old["format"] = json!(1);
+            let found = one(&old);
+            assert_eq!((found[0].code, found[1].code), ("unknown_format", "bad_shape"), "{field}");
+            assert!(found[0].fix.contains(field), "{field}: {}", found[0].fix);
+        }
+        let other = parse_scene(r#"{"format": 1, "ticks": 9, "spans": []}"#).unwrap_err();
+        assert_eq!((other.len(), other[0].code), (1, "bad_shape"));
+    }
+
+    #[test]
     fn says_where_each_mistake_is() {
         let cases = [
-            ("/format", json!(2), "unknown_format", "format"),
+            ("/format", json!(1), "unknown_format", "format"),
             ("/seed", json!("x"), "bad_shape", "seed"),
             ("/background", json!([0, 0, 255]), "bad_color", "background"),
             ("/camera/position", json!([0, 9, 0]), "vertical_camera", "camera.target"),
@@ -201,9 +239,9 @@ mod tests {
     fn says_where_each_mistake_of_a_sprite_or_a_map_is() {
         let mut good = scene();
         good["pixels"] = json!({"width": 320, "height": 180, "palette": ["#000000", "#ffFFff"]});
-        good["sheets"] = json!({"a": {"image": "a.png", "cell": [8, 8],
+        good["sheets"] = json!({"a": {"image": "a.png", "relief": null, "volume": 1, "cell": [8, 8],
             "animations": {"still": {"cells": [0]}, "walk": {"cells": [1, 2], "ticks": 9}}}});
-        good["maps"] = json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"], "platforms": "#"}});
+        good["maps"] = json!({"m": {"sheet": "a", "legend": {"#": "still"}, "rows": ["#. ", ".##"], "platforms": "#", "rim": {"color": [0.5, 0.4, 0.3], "width": 0.1}}});
         good["entities"][0]["sprite"] = json!({"sheet": "a", "animation": "walk"});
         let read = parse_scene(&good.to_string()).unwrap();
         assert_eq!(read.sheets["a"].animations["still"].ticks, 1);
@@ -216,6 +254,8 @@ mod tests {
             ("/pixels/palette/1", json!("red"), "bad_palette_color", "pixels.palette[1]"),
             ("/pixels/palette", json!(vec!["#000000"; 257]), "too_many_colors", "pixels.palette"),
             ("/sheets/a/cell", json!([0, 8]), "bad_cell", "sheets.a.cell"),
+            ("/sheets/a/volume", json!(5), "bad_volume", "sheets.a.volume"),
+            ("/sheets/a/relief", json!("b.png"), "two_reliefs", "sheets.a.volume"),
             (
                 "/sheets/a/animations/walk/cells",
                 json!([]),
@@ -233,6 +273,8 @@ mod tests {
             ("/maps/m/legend", json!({"#": "still", "ab": "still"}), "bad_legend", "maps.m.legend"),
             ("/maps/m/legend", json!({"#": "still", ".": "still"}), "bad_legend", "maps.m.legend"),
             ("/maps/m/platforms", json!("="), "unknown_tile", "maps.m.platforms"),
+            ("/maps/m/rim/width", json!(0.5), "out_of_range", "maps.m.rim.width"),
+            ("/maps/m/rim/color", json!([1, -1, 1]), "out_of_range", "maps.m.rim.color"),
             ("/maps/m/rows/1", json!("#"), "uneven_rows", "maps.m.rows[1]"),
             ("/maps/m/rows/1", json!("#?."), "unknown_tile", "maps.m.rows[1]"),
             ("/maps/m/rows", json!([]), "bad_map_size", "maps.m.rows"),
@@ -371,11 +413,16 @@ mod tests {
             parse_scene(&scene.to_string())
         };
         assert!(read("shadows", json!(true)).unwrap().sun.unwrap().shadows);
+        let ends = read("shadow_ends", json!([2, 8.5, 40])).unwrap().sun.unwrap().shadow_ends;
+        assert_eq!(ends, Some([2.0, 8.5, 40.0]));
         for (field, value, code) in [
             ("direction", json!([0, 0, 0]), "bad_sun_direction"),
             ("direction", json!([0, 1e30, 0]), "out_of_range"),
             ("color", json!([200, 0, 0]), "bad_light"),
             ("ambient", json!([0, -1, 0]), "bad_light"),
+            ("shadow_ends", json!([2, 2, 40]), "bad_shadow_ends"),
+            ("shadow_ends", json!([0, 8, 40]), "bad_shadow_ends"),
+            ("shadow_ends", json!([2, 8, 1e9]), "bad_shadow_ends"),
         ] {
             let found = read(field, value).unwrap_err();
             assert_eq!((found[0].code, &found[0].path), (code, &format!("sun.{field}")));
@@ -595,13 +642,14 @@ mod tests {
                 "look.auto_exposure.darken_seconds",
             ),
             ("look", json!({"glow": 1.5}), "bad_look", "look.glow"),
+            ("look", json!({"focus": {"on": []}}), "bad_look", "look.focus.on"),
+            ("look", json!({"focus": {"on": vec!["a"; 17]}}), "bad_look", "look.focus.on"),
+            ("look", json!({"rain": {"wet": 1.5}}), "bad_look", "look.rain.wet"),
+            ("look", json!({"rain": {"wet": 1, "falling": -1}}), "bad_look", "look.rain.falling"),
             ("other_looks", json!([{}, {"glow": 1.5}]), "bad_look", "other_looks[1].glow"),
-            ("other_looks", json!([{"many_lamps": true}]), "bad_look", "other_looks[0].many_lamps"),
             ("other_looks", json!(vec![json!({}); 9]), "too_many_looks", "other_looks"),
             ("look", json!({"saturation": 2.5}), "bad_look", "look.saturation"),
-            ("look", json!({"resolution": 0.4}), "bad_look", "look.resolution"),
             ("look", json!({"contrast": 0}), "bad_look", "look.contrast"),
-            ("look", json!({"many_lamps": true}), "bad_look", "look.many_lamps"),
             ("look", json!({"tint": [1, 1, 2]}), "bad_color", "look.tint"),
         ] {
             let found = read(field, value).unwrap_err();
@@ -1143,7 +1191,7 @@ mod tests {
     #[test]
     fn refuses_a_log_that_would_take_too_long() {
         let mut scene = parse_scene(&scene().to_string()).unwrap();
-        let log = |ticks| InputLog { format: 1, ticks, spans: Vec::new() };
+        let log = |ticks| InputLog { format: 1, ticks, players: None, spans: Vec::new() };
         assert_eq!(log(MAX_TICKS).check_work(&scene), None);
         scene.entities = vec![scene.entities[0].clone(); MAX_ENTITIES];
         assert_eq!(log(10_000).check_work(&scene), None);
@@ -1156,16 +1204,16 @@ mod tests {
     }
 
     fn controls() -> Controls {
-        Controls { actions: vec!["jump"], axes: vec!["steer"] }
+        Controls { actions: vec!["jump"], axes: vec!["steer"], players: 1 }
     }
 
     fn span(from: u64, to: u64, action: &str, axes: &[(&str, f32)]) -> InputSpan {
         let axes = axes.iter().map(|(name, value)| (name.to_string(), *value)).collect();
-        InputSpan { from, to, actions: [action.to_string()].into(), axes }
+        InputSpan { from, to, player: 0, actions: [action.to_string()].into(), axes }
     }
 
     fn log(ticks: u64, spans: Vec<InputSpan>) -> InputLog {
-        InputLog { format: 1, ticks, spans }
+        InputLog { format: 1, ticks, players: None, spans }
     }
 
     #[test]
@@ -1182,7 +1230,61 @@ mod tests {
         assert_eq!(codes(log(5, vec![span(0, 5, "fly", &[])])), ["unknown_action"]);
         assert_eq!(codes(log(5, vec![span(0, 5, "jump", &[("fly", 1.0)])])), ["unknown_axis"]);
         assert_eq!(codes(log(5, vec![span(0, 5, "jump", &[("steer", 1e9)])])), ["bad_axis_value"]);
-        assert_eq!(codes(log(5, vec![span(0, 1, "jump", &[]); 1_001])), ["too_many_spans"]);
+        assert_eq!(codes(log(5, vec![span(0, 1, "jump", &[]); MAX_SPANS + 1])), ["too_many_spans"]);
+    }
+
+    #[test]
+    fn a_log_read_in_order_says_the_same_as_each_of_its_ticks() {
+        // Spans of every length that overlap, in no order, of two players.
+        let mut log = log(300, Vec::new());
+        for index in 0..200_u64 {
+            let from = index * 7919 % 290;
+            let mut span = span(from, from + 1 + index % 10, "jump", &[("steer", index as f32)]);
+            span.player = (index % 2) as usize;
+            log.spans.push(span);
+        }
+        let mut reader = crate::InputReader::new(&log);
+        let mut change = 0;
+        for tick in 0..300 {
+            let before: Vec<_> = [0, 1].map(|player| reader.of_player(player)).into();
+            let next = reader.go_to(tick);
+            let now: Vec<_> = [0, 1].map(|player| reader.of_player(player)).into();
+            assert_eq!(now, [0, 1].map(|player| Some(log.of_player(player, tick))), "tick {tick}");
+            assert!(tick >= change || before == now, "tick {tick}");
+            change = next;
+        }
+    }
+
+    #[test]
+    fn a_log_says_which_places_are_taken() {
+        let controls = Controls { players: 3, ..Controls::default() };
+        let there = |players| InputLog { players, ..log(9, Vec::new()) };
+        for (players, taken) in [(None, 3), (Some(1), 1), (Some(3), 3)] {
+            let log = there(players);
+            assert!(log.validate(&controls).is_empty(), "{players:?}");
+            let reader = crate::InputReader::new(&log);
+            let found = (0..3).filter(|player| reader.of_player(*player).is_some()).count();
+            assert_eq!(found, taken, "{players:?}");
+        }
+        for players in [0, 4] {
+            assert_eq!(there(Some(players)).validate(&controls)[0].code, "bad_players");
+        }
+        let mut second = log(9, vec![InputSpan { player: 1, ..span(0, 9, "jump", &[]) }]);
+        second.players = Some(1);
+        let controls = Controls { actions: vec!["jump"], ..controls };
+        assert_eq!(second.validate(&controls)[0].code, "unknown_player");
+    }
+
+    #[test]
+    fn many_spans_cannot_all_be_held_at_once() {
+        let controls = Controls { actions: vec!["jump"], ..Controls::default() };
+        let held = |count: u64, length| {
+            let spans = (0..count).map(|from| span(from, from + length, "jump", &[])).collect();
+            log(count + length, spans).validate(&controls)
+        };
+        assert_eq!(held(MAX_SPANS as u64, 10), []);
+        assert_eq!(held(MAX_SPANS as u64, 11)[0].code, "too_many_spans_at_once");
+        assert_eq!(held(1_000, 1_000), []);
     }
 
     #[test]

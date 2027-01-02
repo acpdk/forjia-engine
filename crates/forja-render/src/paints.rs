@@ -1,7 +1,5 @@
 //! What draws images mixed with what is behind them.
 
-use std::cell::LazyCell;
-
 use forja_schema::{Blend, Paint};
 
 use crate::view::{LatePipeline, Stage};
@@ -68,6 +66,7 @@ pub(crate) struct Painters {
     picture: [LatePipeline; 3],
     around: [LatePipeline; 3],
     flat: [LatePipeline; 3],
+    bounces: Option<[LatePipeline; 2]>,
 }
 
 impl Painters {
@@ -78,10 +77,29 @@ impl Painters {
     {
         let all =
             |stage| [Mix::Over, Mix::Multiply, Mix::Screen].map(|mix| create(stage, mix.state()));
-        Self { picture: all(Stage::Picture), around: all(Stage::Around), flat: all(Stage::Flat) }
+        Self {
+            picture: all(Stage::Picture),
+            around: all(Stage::Around),
+            flat: all(Stage::Flat),
+            bounces: None,
+        }
+    }
+
+    /// The same with what draws a flat level for the light that bounces.
+    pub(crate) fn with_bounces(
+        self,
+        create: impl Fn(Stage, wgpu::BlendState) -> LatePipeline,
+    ) -> Self {
+        let bounces = [Stage::Blockers, Stage::Backs].map(|stage| create(stage, Mix::Over.state()));
+        Self { bounces: Some(bounces), ..self }
     }
 
     pub(crate) fn get(&self, stage: Stage, mix: Mix) -> &LatePipeline {
+        match (&self.bounces, stage) {
+            (Some([blockers, _]), Stage::Blockers) => return blockers,
+            (Some([_, backs]), Stage::Backs) => return backs,
+            _ => {}
+        }
         let [over, multiply, screen] = match stage {
             Stage::Around => &self.around,
             Stage::Flat => &self.flat,
@@ -96,6 +114,6 @@ impl Painters {
 
     /// Makes one now, and not in the middle of a game.
     pub(crate) fn get_ready(&self, mix: Mix) {
-        LazyCell::force(self.get(Stage::Picture, mix));
+        LatePipeline::force(self.get(Stage::Picture, mix));
     }
 }

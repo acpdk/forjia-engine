@@ -23,7 +23,30 @@ use crate::envelope::Envelope;
 
 /// The scene that `text`, read from `path`, says.
 pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scene, Envelope> {
-    let scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
+    let mut scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
+    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+    for (name, land) in &mut scene.lands {
+        let read = forja_assets::load_heights(folder, &land.heights).map_err(|error| {
+            let at = format!("lands.{name}.heights");
+            let found = Diagnostic::new("bad_heights", at, error.message, error.fix);
+            Envelope::bad_file(path, &[found])
+        })?;
+        land.read = Some(std::sync::Arc::new(read));
+    }
+    for (name, copies) in &mut scene.copies {
+        let refuse = |message: String| {
+            let at = format!("copies.{name}.file");
+            let fix = "Write a JSON list of `[x, y, z, turn, size]`.";
+            Envelope::bad_file(path, &[Diagnostic::new("bad_copies", at, message, fix)])
+        };
+        let text = read_text(&folder.join(&copies.file).display().to_string())?;
+        let read = serde_json::from_str(&text).map_err(|error| refuse(error.to_string()))?;
+        copies.read = Some(std::sync::Arc::new(read));
+    }
+    let wrong = scene.check_places();
+    if !wrong.is_empty() {
+        return Err(Envelope::bad_file(path, &wrong));
+    }
     let mut missing = game.check_scene(&scene);
     if !scene.menus.is_empty() && G::MENU_CONTROLS.is_none() {
         missing.push(Diagnostic::new(
@@ -114,6 +137,18 @@ pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), Envelope> {
 
 pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), Envelope> {
     replace(path, |partial| fs::write(partial, text))
+}
+
+/// Writes text that nobody else in this computer may read, where that can be said.
+#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+pub(crate) fn write_secret(path: &Path, text: &str) -> Result<(), Envelope> {
+    replace(path, |partial| {
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(partial)?.write_all(text.as_bytes())
+    })
 }
 
 /// Writes stereo sound without losing anything: 32-bit samples, left and right in turns.

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use forja_assets::Texture;
-use forja_render::{Art, Frame, Image, ImageArt, Item, MaterialArt, PlacedCoat, Renderer};
+use forja_render::{Art, Frame, Image, ImageArt, Item, MaterialArt, PlacedCoat, Quality, Renderer};
 use forja_schema::{Camera, Coat, Look, MaterialNumber, Projection, Shape, Sun};
 
 const SIDE: u32 = 60;
@@ -126,8 +126,13 @@ fn holes_are_seen_through_and_leave_light_in_the_shadow() {
     let body = "var out = plain; out.opacity = select(1.0, 0.0, at.own.x > 0); return out;";
     let screen = item(Shape::Box, [0.0, 0.0, 1.0], [2.0, 2.0, 0.1]);
     let wall = Item { color: [1.0; 3], ..item(Shape::Box, [0.0, 0.0, -1.0], [4.0, 4.0, 0.1]) };
-    let sun =
-        Sun { direction: [0.0, 0.01, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+    let sun = Sun {
+        direction: [0.0, 0.01, 1.0],
+        color: [1.0; 3],
+        ambient: [0.0; 3],
+        shadows: true,
+        ..Sun::default()
+    };
     let camera = Camera {
         position: [0.0, 3.0, 3.0],
         target: [0.0, 0.0, -0.95],
@@ -143,16 +148,18 @@ fn holes_are_seen_through_and_leave_light_in_the_shadow() {
 fn a_material_is_drawn_with_everything_that_a_scene_may_turn_on() {
     let body = "var out = plain; out.metallic = 1; out.roughness = 0.1; return out;";
     let look = Look {
-        steady: true,
         mirrors: true,
         contact_shade: true,
         bounced_light: true,
-        many_lamps: true,
         ..serde_json::from_str("{}").unwrap()
     };
     let ball = item(Shape::Ball, [0.0; 3], [1.0; 3]);
     let room = item(Shape::Box, [0.0; 3], [4.0; 3]);
-    let mut scene = Frame { look: Some(look), ..frame(&[(coat(&[]), ball)]) };
+    let mut scene = Frame {
+        look: Some(look),
+        quality: Quality { steady: true, many_lamps: true, ..Quality::default() },
+        ..frame(&[(coat(&[]), ball)])
+    };
     scene.rooms = vec![room];
     let art = Art {
         materials: [("own".to_string(), material(body))].into(),

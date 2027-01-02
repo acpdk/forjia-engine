@@ -7,11 +7,12 @@ use crate::CHANNELS;
 const BLOCK: usize = 128 * CHANNELS;
 
 fn sounds() -> SoundBank {
-    let list = r#"{"format": 1,
+    let list = r#"{"format": 1, "occlusion": true, "air_absorption": true,
         "events": {"hit": {"files": ["coin_1.flac", "coin_2.flac"], "volume_db": 3},
                    "far": {"files": ["caught.flac"], "fade": {"from": 1, "to": 30}}},
         "loops": {"engine": {"layers": [{"file": "coin_1.flac", "at": 1}, {"file": "caught.flac", "at": 3}]}},
         "echoes": {"hall": {"walls": "stone"}},
+        "music_ducking_db": 8,
         "music": {"file": "music.flac", "volume_db": -12},
         "tracks": {"battle": {"file": "caught.flac"}}}"#;
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/minimal/sounds");
@@ -49,10 +50,13 @@ fn compare_mixes(in_headphones: bool) {
         let value = if tick == 300 { f32::NAN } else { 1.0 + f32::from(tick % 50) / 20.0 };
         let engine = SoundLoop { sound: "engine", entity: "car".to_string(), strength: 0.7, value };
         let loops = if tick % 90 < 60 { vec![engine] } else { Vec::new() };
-        let position_of = |id: &str| (id == "car").then_some([x, 0.0, -2.0]);
+        let position_of = |id: &str| {
+            (id == "car").then_some(SoundSource { position: [x, 0.0, -2.0], occlusion: 0.2 })
+        };
         for (kind, every) in [("hit", 7), ("far", 31), ("unknown", 5)] {
             if tick.is_multiple_of(every) {
-                let position = (tick % 2 == 0).then_some([x, 0.0, 1.0]);
+                let position = (tick % 2 == 0)
+                    .then_some(SoundSource { position: [x, 0.0, 1.0], occlusion: 0.4 });
                 near.play(kind, position, &camera);
                 far.play(kind, position, &camera);
             }

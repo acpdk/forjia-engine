@@ -31,12 +31,25 @@ use {
     crate::judge::{JudgeOptions, judge},
     crate::listen::listen,
     crate::measure::{measure, measure_play},
+    crate::motion::{MotionOptions, motion},
+    crate::network::{NetworkOptions, network},
     crate::play::watch_devices,
+    crate::prepare_light::{PrepareLightOptions, outdated, prepare_light},
     crate::pretend::measure_presses,
+    crate::rehearse::{RehearseOptions, rehearse},
     crate::report::{describe_effects, frame_of, render_failure},
     crate::save::save,
+    forja_core::{Levels, Simulation},
     forja_render::Renderer,
     std::panic::{AssertUnwindSafe, catch_unwind},
+};
+
+#[cfg(all(feature = "online", not(feature = "for_players")))]
+use crate::online::{JoinOptions, join};
+#[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+use {
+    crate::serve::{ServeOptions, serve},
+    crate::world_file::{WorldOptions, world},
 };
 
 #[derive(Parser)]
@@ -49,6 +62,7 @@ pub(crate) struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Print the JSON Schema of a file format and the controls of this game
+    #[cfg(not(feature = "for_players"))]
     Schema { format: Format },
     /// Check a scene with its models and images and, when given, an input log, control bindings and sounds
     Check {
@@ -62,6 +76,7 @@ enum Command {
         sounds: Option<String>,
     },
     /// Play an input log and report how the game ended
+    #[cfg(not(feature = "for_players"))]
     Run {
         #[command(flatten)]
         files: Files,
@@ -80,11 +95,13 @@ enum Command {
         entity: Vec<String>,
     },
     /// Play an input log twice and find the first tick that differs
+    #[cfg(not(feature = "for_players"))]
     Verify {
         #[command(flatten)]
         files: Files,
     },
     /// Play until a tick and save what the camera sees
+    #[cfg(not(feature = "for_players"))]
     Capture {
         #[command(flatten)]
         files: Files,
@@ -97,18 +114,48 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 540)]
         height: u32,
+        /// What this player sees, in a game for several: 0 is the first
+        #[arg(long)]
+        player: Option<usize>,
         /// Also draw the touch buttons and sticks of this file, as a phone does
         #[arg(long)]
         bindings: Option<String>,
     },
     /// Compute slowly the right light of a tick, and tell which things the picture of the engine shows
     /// wrong, how much and because of which light
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Judge(JudgeOptions),
+    /// Draw some pictures that follow each other, and tell which things flicker, jump or leave a trail, how
+    /// much and where
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+    Motion(MotionOptions),
+    /// Play some logs without a window and find where the maps of the shadows of the sun should end, for
+    /// `sun.shadow_ends` of the scene
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+    Rehearse(RehearseOptions),
+    /// Play a log for several players over an invented bad network, and tell how each one saw the game
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+    Network(NetworkOptions),
+    /// Play the game that counts for players on other computers. It writes its address and its fingerprint in a
+    /// first line, and how the game ended in the last
+    #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+    Serve(ServeOptions),
+    /// Write the file that several servers of one world share, in a game that says how far its players see
+    #[cfg(all(feature = "online", not(any(target_arch = "wasm32", feature = "for_players"))))]
+    World(WorldOptions),
+    /// Play an input log at its real pace as one more player of a game that `serve` serves, without a window
+    #[cfg(all(feature = "online", not(feature = "for_players")))]
+    Join(JoinOptions),
+    /// Play some logs without a window and compute the light that arrives from all sides at what does not
+    /// move, for the file that the scene names in `look.prepared_light`. It takes some minutes
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+    PrepareLight(PrepareLightOptions),
     /// Play until a tick and save the game, to go on from there with `--from`
+    #[cfg(not(feature = "for_players"))]
     Save(SaveOptions),
     /// Measure how long each picture of a play takes on this computer or, with `--tick`, the one of a
     /// tick, whole and without each part
+    #[cfg(not(feature = "for_players"))]
     Measure {
         #[command(flatten)]
         files: Files,
@@ -131,6 +178,7 @@ enum Command {
         fps: Option<u32>,
     },
     /// Play an input log and save what the player hears, without speakers
+    #[cfg(not(feature = "for_players"))]
     Listen {
         #[command(flatten)]
         files: Files,
@@ -147,9 +195,10 @@ enum Command {
     /// Open a window for a person to play, and report the game when it closes
     Play(PlayOptions),
     /// Let the bot of ForjIA play, step by step and without a window: `forjia play run` starts it
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
     Bot(BotOptions),
     /// List the controllers, wheels and joysticks connected, with the names of their controls
+    #[cfg(not(feature = "for_players"))]
     Devices {
         /// Also report which controls move during this many seconds, to find out their names
         #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(..=600))]
@@ -193,27 +242,51 @@ impl Cli {
 
     pub(crate) async fn answer<G: Game>(self, game: &G) -> Envelope {
         let answer = match self.command {
+            #[cfg(not(feature = "for_players"))]
             Command::Schema { format } => Ok(schema::<G>(format)),
             Command::Check { scene, inputs, bindings, sounds } => {
                 check(game, &scene, inputs.as_deref(), bindings.as_deref(), sounds.as_deref())
             }
+            #[cfg(not(feature = "for_players"))]
             Command::Run { files, expect, promises, physics, entity } => {
                 play(game, &files, expect, (promises.as_deref(), physics), &entity)
             }
+            #[cfg(not(feature = "for_players"))]
             Command::Verify { files } => verify(game, &files),
-            #[cfg(not(target_arch = "wasm32"))]
-            Command::Capture { files, tick, out, width, height, bindings } => {
-                capture(game, &files, tick, &out, (width, height), bindings.as_deref())
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+            Command::Capture { files, tick, out, width, height, player, bindings } => {
+                let who = (player, bindings.as_deref());
+                capture(game, &files, tick, &out, (width, height), who)
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "for_players")))]
             Command::Capture { files, tick, bindings, .. } => {
                 capture(game, &files, tick, bindings.as_deref()).await
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Save(options) => save(game, &options),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Judge(options) => judge(game, &options),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+            Command::Motion(options) => motion(game, &options),
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+            Command::Rehearse(options) => rehearse(game, &options),
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+            Command::Network(options) => network(game, &options),
+            #[cfg(all(
+                feature = "online",
+                not(any(target_arch = "wasm32", feature = "for_players"))
+            ))]
+            Command::Serve(options) => serve(game, &options),
+            #[cfg(all(
+                feature = "online",
+                not(any(target_arch = "wasm32", feature = "for_players"))
+            ))]
+            Command::World(options) => world::<G>(&options),
+            #[cfg(all(feature = "online", not(feature = "for_players")))]
+            Command::Join(options) => join(game, &options).await,
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
+            Command::PrepareLight(options) => prepare_light(game, &options),
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Measure { files, tick, width, height, pictures, screen, fps } => {
                 let size = (width, height);
                 match (tick, screen) {
@@ -222,16 +295,16 @@ impl Cli {
                     (None, None) => measure_play(game, &files, size),
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Listen { files, sounds, out, headphones } => {
                 listen(game, &files, &sounds, &out, headphones)
             }
             Command::Play(options) => live(game, &options).await,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Devices { watch } => watch_devices(watch).await,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(any(target_arch = "wasm32", feature = "for_players")))]
             Command::Bot(options) => bot(game, &options),
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "for_players")))]
             _ => Err(Envelope::tool_missing(
                 "a browser only does `schema`, `check`, `run`, `verify`, `capture` and `play`",
                 "Run this command with the program of the game on a computer.",
@@ -275,6 +348,7 @@ fn schema<G: Game>(format: Format) -> Envelope {
         "schema": schema,
         "actions": controls.actions,
         "axes": controls.axes,
+        "players": controls.players,
         "ticks_per_second": G::TICKS_PER_SECOND,
     });
     Envelope::success("JSON Schema of the format", data)
@@ -307,8 +381,9 @@ fn check<G: Game>(
         Ok::<_, Envelope>(art)
     };
     let art = load(None)?;
+    let mut old = Vec::from_iter(old_light(game, &levels, None, &art));
     for level in levels.names() {
-        load(Some(level))?;
+        old.extend(old_light(game, &levels, Some(level), &load(Some(level))?));
     }
     if let Some(sounds) = sounds {
         read_sounds(sounds)?;
@@ -321,7 +396,25 @@ fn check<G: Game>(
         let warnings = uneven_images(scene).into_iter().chain(lost_shadows(scene));
         warnings.map(move |warning| format!("{file}: {warning}"))
     });
+    let warnings = warnings.chain(old);
     Ok(warnings.fold(envelope, Envelope::with_warning))
+}
+
+/// Whether the light that was computed for a level is no longer its own.
+#[cfg(not(target_arch = "wasm32"))]
+fn old_light<G: Game>(
+    game: &G,
+    levels: &LevelFiles,
+    level: Option<&str>,
+    art: &Art,
+) -> Option<String> {
+    let level = Levels { first: levels.scene(level), ..levels.levels() };
+    outdated(art, &frame_of::<G>(Simulation::new(game, level).world()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn old_light<G: Game>(_: &G, _: &LevelFiles, _: Option<&str>, _: &Art) -> Option<String> {
+    None
 }
 
 fn play<G: Game>(
@@ -390,7 +483,7 @@ fn verify<G: Game>(game: &G, files: &Files) -> Result<Envelope, Envelope> {
             format!("The two plays differ after {} ticks", divergence.tick),
             json!(divergence),
         )
-        .with_next("Look in `Game::step` for state kept outside `World` or a random source other than `World::random_u32`.")),
+        .with_next("Look in `Game::step` for state kept outside `World` or a random source other than `World::random_u32`, or in `Game::State` for a `Clone` that leaves something out.")),
     }
 }
 
@@ -401,17 +494,25 @@ fn capture<G: Game>(
     tick: u64,
     out: &std::path::Path,
     (width, height): (u32, u32),
-    bindings: Option<&str>,
+    (player, bindings): (Option<usize>, Option<&str>),
 ) -> Result<Envelope, Envelope> {
     check_output_path(out, "png")?;
     let (levels, inputs) = files.read(game)?;
-    let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
+    if player.is_some_and(|player| player >= G::PLAYERS) {
+        let summary = format!("--player must be less than {}", G::PLAYERS);
+        return Err(Envelope::bad_input(summary, Value::Null)
+            .with_next("`Game::PLAYERS` says how many players the game can have."));
+    }
+    let mut replay = files.from.replay_until(game, &levels, &inputs, tick)?;
     let art = levels.load_art(replay.world().level(), replay.world().look.as_ref())?;
     let marks = marks_of::<G>(bindings, &art, (width, height))?;
     let reached = replay.world().ticks_played();
     let mut renderer = Renderer::new().map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
-    let frame = frame_of::<G>(replay.world());
+    let frame = match player {
+        Some(player) => replay.as_seen_by(player, |seen| frame_of::<G>(seen.world())),
+        None => frame_of::<G>(replay.world()),
+    };
     let image = renderer.render_with(&frame, &marks, width, height).map_err(render_failure)?;
     write_png(out, &image)?;
     let shown = renderer.count_particles(&frame, width, height);
@@ -451,7 +552,7 @@ pub(crate) mod tests {
     use forja_core::{Input, MenuControls, World};
     use forja_schema::Diagnostic;
 
-    const EMPTY_SCENE: &str = r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera":
+    const EMPTY_SCENE: &str = r#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera":
         {"position": [0, 1, 1], "target": [0, 0, 0],
          "projection": {"kind": "orthographic", "height": 1}}, "entities": []}"#;
 
@@ -480,7 +581,12 @@ pub(crate) mod tests {
 
     /// Runs a command of `game` with `scene.json`, `inputs.json` and `files` in a folder.
     #[allow(clippy::disallowed_methods)]
-    fn answer<G: Game>(game: &G, scene: &str, files: &[(&str, &[u8])], tail: &[&str]) -> Answer {
+    pub(crate) fn answer<G: Game>(
+        game: &G,
+        scene: &str,
+        files: &[(&str, &[u8])],
+        tail: &[&str],
+    ) -> Answer {
         // Tests run at the same time, each in its thread.
         let test = std::thread::current().name().unwrap().replace("::", "-");
         let folder = format!("forja-cli-{}-{test}", std::process::id());
@@ -506,8 +612,8 @@ pub(crate) mod tests {
         Answer { json, picture }
     }
 
-    struct Answer {
-        json: Value,
+    pub(crate) struct Answer {
+        pub(crate) json: Value,
         picture: Vec<u8>,
     }
 
@@ -566,8 +672,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn rehearse_finds_ends_that_the_scene_takes_and_only_with_perspective() {
+        let with = |projection: &str, ends: &str| {
+            format!(
+                r#"{{"format": 2, "seed": 1, "background": [0, 0, 0],
+                "camera": {{"position": [0, 1.7, 0], "target": [0, 0.5, -4], "projection": {projection}}},
+                "sun": {{"direction": [1, 2, 0], "color": [1, 1, 1], "ambient": [0, 0, 0]{ends}}},
+                "entities": [{{"id": "floor", "position": [0, -0.5, 0], "size": [600, 1, 600],
+                               "color": [1, 1, 1]}}]}}"#
+            )
+        };
+        let perspective = r#"{"kind": "perspective", "fov_degrees": 60}"#;
+        let found = answer(&Jumper, &with(perspective, ""), &[], &["rehearse"]).json;
+        let data = &found["data"];
+        let coarser = &data["times_coarser_than_the_picture"];
+        assert!(coarser["with"].as_f64() < coarser["without"].as_f64(), "{found}");
+        // The scene that has them is a good one, and they come out the same.
+        let ends = format!(r#", "shadow_ends": {}"#, data["shadow_ends"]);
+        let again = answer(&Jumper, &with(perspective, &ends), &[], &["rehearse"]).json;
+        assert_eq!(&again["data"], data);
+        let flat = with(r#"{"kind": "orthographic", "height": 4}"#, "");
+        assert_eq!(answer(&Jumper, &flat, &[], &["rehearse"]).json["ok"], false);
+    }
+
+    #[test]
     fn capture_says_how_many_particles_each_entity_shows() {
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "effects": {"fire": {"count": 30, "life": 1, "size": [0.5, 0.5], "begun": true,
@@ -594,7 +724,7 @@ pub(crate) mod tests {
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&[250, 0, 0, 0, 250, 0, 0, 0, 250]).unwrap();
         writer.finish().unwrap();
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 16}},
             "pixels": {"width": 16, "height": 16},
@@ -655,7 +785,7 @@ pub(crate) mod tests {
 
     #[test]
     fn check_lists_the_animations_and_capture_shows_the_one_the_rules_play() {
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "models": {"arm": "arm.glb"},
@@ -691,7 +821,7 @@ pub(crate) mod tests {
         // Both are white and cover the middle; without them the hero is out of the picture.
         let scene = |soft: &str| {
             format!(
-                r#"{{"format": 1, "seed": 1, "background": [0, 0, 0],
+                r#"{{"format": 2, "seed": 1, "background": [0, 0, 0],
                 "sun": {{"direction": [0, 0, 1], "color": [2, 2, 2], "ambient": [1, 1, 1]}},
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 4}}}},
@@ -706,7 +836,7 @@ pub(crate) mod tests {
         glb.document["nodes"][1]["name"] = serde_json::json!("Shoulder");
         let model = glb.finish();
         let files = [("arm.glb", &model[..])];
-        for soft in [r#", "cloth": {}"#, r#", "hair": {"length": 0.2, "cover": "all"}"#] {
+        for soft in [r#", "cloth": {}"#, r#", "hair": {"length": 0.2}"#] {
             let options = ["capture", "--width", "41", "--height", "41", "--tick", "1"];
             let answer = answer(&Jumper, &scene(soft), &files, &options);
             assert_eq!(answer.json["ok"], true, "{}", answer.json);
@@ -735,7 +865,7 @@ pub(crate) mod tests {
 
     #[test]
     fn check_lists_the_shapes_and_capture_shows_the_expression_of_the_rules() {
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "models": {"face": "face.glb"},
@@ -776,7 +906,7 @@ pub(crate) mod tests {
         assert!(times["nothing_moved"].as_f64().unwrap() > 0.0, "{answer}");
         let on_card = &of["milliseconds_on_card"];
         assert!(on_card.is_null() || on_card[0]["part"] == "all", "{answer}");
-        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 20, "{answer}");
+        assert_eq!(of["milliseconds_without"].as_object().unwrap().len(), 23, "{answer}");
     }
 
     #[test]
@@ -934,7 +1064,7 @@ pub(crate) mod tests {
 
     #[test]
     fn capture_shows_the_letters_of_a_thing() {
-        let scene = r#"{"format": 1, "seed": 1, "background": [0, 0, 0],
+        let scene = r#"{"format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 2}},
             "fonts": {"f": "f.ttf"},
@@ -958,7 +1088,7 @@ pub(crate) mod tests {
     fn capture_shows_the_smoke_that_the_rules_have() {
         for (start, is_seen) in [(0, true), (1, false)] {
             let scene = format!(
-                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], "physics": {{"space": "3d"}},
+                r#"{{"format": 2, "seed": 1, "background": [1, 1, 1], "physics": {{"space": "3d"}},
                 "sun": {{"direction": [0, 0, 1], "color": [0, 0, 0], "ambient": [0, 0, 0]}},
                 "camera": {{"position": [0.25, 0.25, 5], "target": [0.25, 0.25, 0],
                            "projection": {{"kind": "orthographic", "height": 8}}}},
@@ -984,7 +1114,7 @@ pub(crate) mod tests {
         // The hero falls a metre in five ticks, and its smoke stays still.
         let scene = |trail: bool| {
             format!(
-                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
+                r#"{{"format": 2, "seed": 1, "background": [1, 1, 1],
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 1}}}},
                 "physics": {{"space": "2d", "gravity": [0, -1000, 0]}},
@@ -1012,7 +1142,7 @@ pub(crate) mod tests {
         // The hero falls five centimetres in four ticks.
         let scene = |lasts: f32| {
             format!(
-                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1],
+                r#"{{"format": 2, "seed": 1, "background": [1, 1, 1],
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 0.5}}}},
                 "physics": {{"space": "3d", "gravity": [0, -120, 0]}},
@@ -1040,7 +1170,7 @@ pub(crate) mod tests {
     fn capture_shows_what_is_around_the_things_of_the_scene() {
         let scene = |extra: &str, of_hero: &str| {
             format!(
-                r#"{{"format": 1, "seed": 1, "background": [1, 1, 1], {extra},
+                r#"{{"format": 2, "seed": 1, "background": [1, 1, 1], {extra},
                 "sun": {{"direction": [0, 0, 1], "color": [0, 0, 0], "ambient": [0, 0, 0]}},
                 "camera": {{"position": [0, 0, 5], "target": [0, 0, 0],
                            "projection": {{"kind": "orthographic", "height": 2}}}},
@@ -1078,6 +1208,22 @@ pub(crate) mod tests {
             reader.next_frame(&mut rgba).unwrap();
             assert!(expected.contains(&u32::from(rgba[0])), "{extra}: {}", rgba[0]);
         }
+    }
+
+    #[test]
+    fn what_matters_is_found_by_its_name_and_one_that_is_missing_is_said() {
+        let warnings = |on: &str| {
+            let mut scene: Value = serde_json::from_str(EMPTY_SCENE).unwrap();
+            scene["look"] = json!({"focus": {"on": [on]}});
+            scene["entities"] = json!([{"id": "hero", "position": [0, 0, 0], "size": [1, 1, 1],
+                "color": [1, 1, 1]}]);
+            let found = answer(&Bender, &scene.to_string(), &[], &["run"]).json;
+            assert_eq!(found["ok"], true, "{found}");
+            found["warnings"].as_array().cloned().unwrap_or_default()
+        };
+        assert!(warnings("hero").is_empty());
+        let missing = warnings("nobody");
+        assert!(missing[0].as_str().unwrap().contains("`nobody`"), "{missing:?}");
     }
 
     #[test]

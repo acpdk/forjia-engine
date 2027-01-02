@@ -138,6 +138,8 @@ fn fog_covers_models_and_sprites_too() {
         image: "a.png".to_string(),
         relief: None,
         smooth: false,
+        thick: false,
+        volume: 0.0,
         lit: false,
         cell: [1, 1],
         animations: [("still".to_string(), animation)].into(),
@@ -282,7 +284,7 @@ fn a_look_shows_smooth_changes_of_colour_without_bands() {
     frame.look = Some(Look { smooth_edges: false, contact_shade: false, ..Look::default() });
     let step = largest_step(&frame);
     assert!(step < 0.5, "{step}");
-    frame.look.as_mut().unwrap().resolution = 0.5;
+    frame.quality.resolution = 0.5;
     let step = largest_step(&frame);
     assert!(step < 0.6, "enlarged: {step}");
 }
@@ -396,7 +398,7 @@ fn strong_natural_light_gets_white_little_by_little_and_the_sky_stays_blue() {
         shown(color.map(|it| it * strength), |look| look.colors = Some(Colors::Natural))
     };
     for color in [[1.0, 0.24, 0.012], [0.35, 0.6, 1.0], [1.0, 0.68, 0.5], [1.0; 3]] {
-        let steps = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 32.0].map(|it| natural(color, it));
+        let steps = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 32.0].map(|it| natural(color, it));
         let light =
             |[red, green, blue]: [u8; 3]| [red, green, blue].map(u32::from).iter().sum::<u32>();
         assert!(steps.windows(2).all(|it| light(it[0]) < light(it[1])), "{color:?}: {steps:?}");
@@ -412,25 +414,21 @@ fn strong_natural_light_gets_white_little_by_little_and_the_sky_stays_blue() {
 }
 
 #[test]
-fn pixel_art_and_drawings_have_vivid_colours_and_the_rest_natural_ones() {
+fn pixel_art_has_vivid_colours_and_the_rest_natural_ones() {
     let light = [0.5, 0.2, 0.06];
     let art = Art {
         pixels: Some(Pixels { width: SIDE, height: SIDE, palette: Vec::new() }),
         ..Art::default()
     };
-    let draw = |art: &Art, drawn: bool, colors: Option<Colors>| {
+    let draw = |art: &Art, colors: Option<Colors>| {
         let mut frame = ahead(vec![wall([0.0, 0.0, -2.0], 9.0)], light);
-        frame.look = Some(Look { drawn, colors, contact_shade: false, ..Look::default() });
+        frame.look = Some(Look { colors, contact_shade: false, ..Look::default() });
         pixel(&draw_with(art, &frame, SIDE), SIDE / 2, SIDE / 2)
     };
     let (natural, vivid) = (Some(Colors::Natural), Some(Colors::Vivid));
     let plain = Art::default();
-    for (art, drawn, usual, other) in [
-        (&plain, false, natural, vivid),
-        (&plain, true, vivid, natural),
-        (&art, false, vivid, natural),
-    ] {
-        assert_eq!(draw(art, drawn, None), draw(art, drawn, usual));
-        assert_ne!(draw(art, drawn, None), draw(art, drawn, other));
+    for (art, usual, other) in [(&plain, natural, vivid), (&art, vivid, natural)] {
+        assert_eq!(draw(art, None), draw(art, usual));
+        assert_ne!(draw(art, None), draw(art, other));
     }
 }

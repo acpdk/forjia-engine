@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use common::{arm, face};
 use forja_assets::{Model, Texture};
 use forja_render::{
-    Art, Frame, Image, Item, PlacedEffect, PlacedModel, PlacedSprite, Renderer, SheetArt,
+    Art, Frame, Image, Item, PlacedEffect, PlacedModel, PlacedSprite, Quality, Renderer, SheetArt,
 };
 use forja_schema::{
     Animation, Camera, Emitter, Look, ModelAnimation, Pixels, Projection, Shape, Sheet, Sprite,
@@ -26,8 +26,9 @@ fn frame(steady: bool) -> Frame {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let sun = Sun { color: [0.0; 3], ambient: [1.0; 3], ..Sun::default() };
-    let look = Some(Look { steady, contact_shade: false, ..Look::default() });
-    Frame { sun, look, ..Frame::new(camera, [0.1; 3]) }
+    let look = Some(Look { contact_shade: false, ..Look::default() });
+    let quality = Quality { steady, ..Quality::default() };
+    Frame { sun, look, quality, ..Frame::new(camera, [0.1; 3]) }
 }
 
 fn item(id: u64, x: f32, size: [f32; 3]) -> Item {
@@ -44,6 +45,8 @@ fn renderer() -> Renderer {
         image: "a.png".to_string(),
         relief: None,
         smooth: false,
+        thick: false,
+        volume: 0.0,
         lit: false,
         cell: [4, 4],
         animations,
@@ -147,6 +150,34 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
     ] {
         assert!(known * 1.5 < unknown, "{name}: {known} {unknown}");
     }
+}
+
+#[test]
+fn fine_detail_stays_while_the_camera_moves() {
+    let renderer = renderer();
+    // Bars of two pixels, with as much between them.
+    let bars: Vec<Item> = (0..48_u8)
+        .map(|at| item(at.into(), f32::from(at) * 0.125 - 2.9, [0.0625, 9.0, 0.1]))
+        .collect();
+    let contrast = |image: &Image| {
+        let rows = image.rgba.chunks(SIDE as usize * 4);
+        let row = |row: &[u8]| {
+            let steps = row.chunks(4).zip(row.chunks(4).skip(1));
+            steps.map(|(a, b)| f64::from(a[0].abs_diff(b[0]))).sum::<f64>()
+        };
+        rows.map(row).sum::<f64>()
+    };
+    // Four tenths of a pixel each time.
+    let seen_from = |step: u16| {
+        let mut frame = Frame { items: bars.clone(), ..frame(true) };
+        let x = f32::from(step) * 0.0125;
+        (frame.camera.position[0], frame.camera.target[0]) = (x, x);
+        frame
+    };
+    let last = (0..20).map(|step| next(&renderer, &seen_from(step))).last().unwrap();
+    let alone = renderer.render(&seen_from(19), SIDE, SIDE).unwrap();
+    let kept = contrast(&last) / contrast(&alone);
+    assert!((0.65..1.1).contains(&kept), "{kept}");
 }
 
 #[test]

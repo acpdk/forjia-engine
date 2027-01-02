@@ -5,21 +5,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use forja_pieces::{Cell, Cut, Piece};
-use forja_schema::{EntityPhysics, Motion, Shape, TileMap};
+use forja_schema::{EntityPhysics, Heights, Motion, Shape, TileMap};
 use glam::{Quat, Vec3};
 
 use super::calm::{Ballot, Calm};
 use super::rapier::{
     ActiveCollisionTypes, ActiveEvents, ActiveHooks, CoefficientCombineRule, Collider,
-    ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, ContactModificationContext,
-    ContactPair, EventHandler, Group, InteractionGroups, InteractionTestMode, PairFilterContext,
-    PhysicsHooks, PhysicsWorld, Pose, QueryFilter, QueryPipeline, Real, RigidBody,
-    RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SharedShape, SoftBodySet, SoftBodyTearEvent,
-    SolverFlags, Vector,
+    ColliderBuilder, ColliderHandle, ColliderSet, CollisionEvent, CollisionPipeline,
+    ContactModificationContext, ContactPair, EventHandler, Group, InteractionGroups,
+    InteractionTestMode, PairFilterContext, PhysicsHooks, PhysicsPipeline, PhysicsWorld, Pose,
+    QueryFilter, QueryPipeline, Real, RigidBody, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
+    SharedShape, SoftBodySet, SoftBodyTearEvent, SolverFlags, Vector,
 };
 use super::surroundings::SKIN;
 use super::walker::{Bump, Walker};
-use super::{collider, hull, moved, rapier, rotation, spin, spun, turned, vector, weighed};
+use super::{
+    collider, hull, land_collider, moved, rapier, rotation, slab, spin, spun, turned, vector,
+    weighed,
+};
 use crate::in_order::InOrder;
 use crate::solid::Place;
 use crate::tiles::{Kind, Tiles, Visitor, looks_up};
@@ -42,12 +45,17 @@ pub(crate) struct Engine {
     has_moved: bool,
     /// Which bodies were awake after the last step, by their place in Rapier.
     awake: Vec<bool>,
+    /// Bodies that move from which several threads share the work, which has the same bits with any number
+    /// of them. To wake them for fewer takes longer than what they save.
+    #[cfg(not(target_arch = "wasm32"))]
+    many: usize,
 }
 
 /// Rapier lets nothing go faster, in metres per second.
 const MAX_SPEED: Real = 400.0;
 
 /// What Rapier knows of a solid, to notice what the rules change.
+#[derive(Clone)]
 struct Member {
     body: RigidBodyHandle,
     /// The only one, or the first of a map.
@@ -58,6 +66,7 @@ struct Member {
     shape: Shape,
     piece: Option<(Cut, u32)>,
     map: Option<String>,
+    land: Option<Arc<Heights>>,
     size: Vec3,
     settings: EntityPhysics,
     /// Before the last step.
@@ -70,6 +79,42 @@ struct Member {
     /// Whether it was fixed or asleep when the game was told, and the rules did not change it since.
     rests: bool,
     calm: Calm,
+}
+
+/// The copy goes on exactly as the original.
+impl Clone for Engine {
+    fn clone(&self) -> Self {
+        Self {
+            world: PhysicsWorld {
+                gravity: self.world.gravity,
+                integration_parameters: self.world.integration_parameters,
+                // Only the room to work in of a step: Rapier cannot copy them and fills them again.
+                physics_pipeline: PhysicsPipeline::default(),
+                collision_pipeline: CollisionPipeline::default(),
+                islands: self.world.islands.clone(),
+                broad_phase: self.world.broad_phase.clone(),
+                narrow_phase: self.world.narrow_phase.clone(),
+                bodies: self.world.bodies.clone(),
+                colliders: self.world.colliders.clone(),
+                impulse_joints: self.world.impulse_joints.clone(),
+                multibody_joints: self.world.multibody_joints.clone(),
+                soft_bodies: self.world.soft_bodies.clone(),
+                ccd_solver: self.world.ccd_solver.clone(),
+            },
+            gravity: self.gravity,
+            maps: Arc::clone(&self.maps),
+            members: self.members.clone(),
+            names: self.names.clone(),
+            tiles: self.tiles.clone(),
+            began_touching: self.began_touching.clone(),
+            cells: self.cells.clone(),
+            touched_before: self.touched_before.clone(),
+            has_moved: self.has_moved,
+            awake: self.awake.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            many: self.many,
+        }
+    }
 }
 
 impl Engine {
@@ -94,6 +139,8 @@ impl Engine {
             touched_before: None,
             has_moved: false,
             awake: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            many: super::MANY,
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
@@ -136,6 +183,11 @@ impl Engine {
         }
         self.tiles.seconds = seconds;
         let began = Began::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let moving = self.awake.iter().filter(|is_awake| **is_awake).count();
+            self.world.set_thread_pool(forja_work::crew(moving >= self.many));
+        }
         self.world.step_with_events(&self.tiles, &began);
         self.assert_finite();
         let mut began = self.named(began);
@@ -472,17 +524,25 @@ impl Engine {
 
     /// Makes again the parts of a map in which the rules changed some tile.
     fn follow_tiles(&mut self, solid: &Solid, name: &str) {
-        let Some(member) = self.members.get(solid.id) else { return };
+        let Some(member) = self.members.get_mut(solid.id) else { return };
         let (first, _) = member.collider.into_raw_parts();
-        let tiles = self.tiles.maps.get_mut(&first).zip(self.maps.get(name));
-        let Some((tiles, map)) = tiles else { return };
-        let changed = tiles.follow(name, map, solid.tiles);
+        let Some(tiles) = self.tiles.maps.get_mut(&first) else { return };
+        let changed = tiles.follow(name, solid.tiles);
         if changed.is_empty() {
             return;
         }
         let handles: Vec<_> = member.colliders().collect();
+        for new in kinds_of(tiles).skip(handles.len()) {
+            let collider = finished(tiles_collider(tiles, new, solid), solid.settings);
+            let handle = self.world.insert_collider(collider, Some(member.body));
+            member.more.push(handle);
+            let (number, _) = handle.into_raw_parts();
+            self.names.insert(number, solid.id.to_string());
+            let (part, kind) = new;
+            self.tiles.parts.insert(number, PartOf { first, part, kind });
+        }
         for ((part, kind), handle) in kinds_of(tiles).zip(handles) {
-            if !changed.contains(&part) {
+            if !changed.has(part, kind) {
                 continue;
             }
             // What rested on a tile sleeps, and would stay in the air.
@@ -502,6 +562,8 @@ impl Engine {
 
     fn add(&mut self, solid: &Solid) {
         let map = solid.map.and_then(|name| self.maps.get(name));
+        let map = map.map(|it| solid.tiles.seen(it)).as_deref().cloned();
+        let map = map.as_ref();
         solid.assert_collides(map);
         let settings = solid.settings;
         let body = match settings.motion {
@@ -529,23 +591,11 @@ impl Engine {
         });
         let piece = solid.piece.and_then(|it| piece_collider(self.cell_of(it)?, settings.density));
         let piece = piece.map(|it| it.collision_groups(groups_of(settings)));
-        let collider = piece.unwrap_or(collider);
+        let land = solid.land.map(|it| land_collider(it, solid.size));
+        let land = land.map(|it| it.collision_groups(groups_of(settings)));
+        let collider = land.or(piece).unwrap_or(collider);
         let piece_or_whole = collider;
-        let is_character = settings.motion == Motion::Character;
-        let finish = |collider: ColliderBuilder| {
-            collider
-                // It touches what it leaves a gap with.
-                .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
-                .sensor(settings.sensor)
-                .friction(settings.friction)
-                .restitution(settings.bounce)
-                .restitution_combine_rule(CoefficientCombineRule::Max)
-                .active_events(ActiveEvents::COLLISION_EVENTS)
-                // Without this a kinematic player would never notice a fixed coin.
-                .active_collision_types(
-                    ActiveCollisionTypes::all().difference(ActiveCollisionTypes::FIXED_FIXED),
-                )
-        };
+        let finish = |collider| finished(collider, settings);
         let more: Vec<_> = parts.map(finish).collect();
         let (body, collider) = self.world.insert(body, finish(piece_or_whole));
         let more: Vec<_> =
@@ -568,6 +618,7 @@ impl Engine {
             shape: solid.shape,
             piece: solid.piece.map(name_of_piece),
             map: solid.map.map(str::to_string),
+            land: solid.land.cloned(),
             size: solid.size,
             settings: settings.clone(),
             velocity: *solid.velocity,
@@ -604,6 +655,7 @@ impl Engine {
             }
         }
         let mut ballot = Ballot::default();
+        let lands: Vec<_> = self.members.values().filter_map(Hills::of).collect();
         let mut members = InOrder::of(&mut self.members);
         for solid in solids {
             let Some(member) = members.find(solid.id) else { continue };
@@ -612,8 +664,14 @@ impl Engine {
                 continue;
             }
             let Some(body) = self.world.bodies.get(member.body) else { continue };
+            let before = *solid.position;
             tell(solid, body, member);
             member.told = Place::of(solid);
+            // The ground is as thin as paper, and something fast may go through it. The next step
+            // sees that it is in another place.
+            for land in &lands {
+                land.lift(solid, before);
+            }
             member.rests = body.is_fixed() || body.is_sleeping();
             if !member.rests {
                 let (place, reach) =
@@ -622,6 +680,46 @@ impl Engine {
             }
         }
         ballot.count(&mut self.world.bodies);
+    }
+}
+
+/// A ground made of heights, with nothing under it.
+struct Hills {
+    heights: Arc<Heights>,
+    place: HillPlace,
+    size: Vec3,
+}
+
+type HillPlace = (Vec3, Quat);
+
+impl Hills {
+    fn of(member: &Member) -> Option<Self> {
+        let place = member.told.of_solid();
+        Some(Self { heights: member.land.clone()?, place, size: member.size })
+    }
+
+    /// How far above the ground a place is, and the way that the ground faces there.
+    fn above(&self, at: Vec3) -> Option<(f32, Vec3)> {
+        let (middle, turn) = self.place;
+        let local = turn.conjugate() * (at - middle);
+        let share = local / self.size;
+        let [height, east, south] = self.heights.under(share.x, share.z)?;
+        let slope =
+            Vec3::new(-east * self.size.y / self.size.x, 1.0, -south * self.size.y / self.size.z);
+        Some((local.y - height * self.size.y, turn * slope.normalize()))
+    }
+
+    /// Puts back over the ground what went through it since it was at `before`.
+    fn lift(&self, solid: &mut Solid, before: Vec3) {
+        if solid.land.is_some() || solid.settings.motion == Motion::Fixed {
+            return;
+        }
+        let Some((now, normal)) = self.above(*solid.position) else { return };
+        if now >= 0.0 || self.above(before).is_none_or(|(before, _)| before < 0.0) {
+            return;
+        }
+        *solid.position += self.place.1 * Vec3::Y * (solid.size.y / 2.0 - now);
+        *solid.velocity -= normal * solid.velocity.dot(normal).min(0.0);
     }
 }
 
@@ -655,21 +753,45 @@ fn groups_of(settings: &EntityPhysics) -> InteractionGroups {
     InteractionGroups::new(Group::ALL, with, InteractionTestMode::And)
 }
 
-/// Each collider of a map, in order.
-fn kinds_of(tiles: &Tiles) -> impl Iterator<Item = (usize, Kind)> + use<> {
+/// What every collider of a solid has.
+fn finished(collider: ColliderBuilder, settings: &EntityPhysics) -> ColliderBuilder {
+    let is_character = settings.motion == Motion::Character;
+    collider
+        // It touches what it leaves a gap with.
+        .contact_skin(if is_character { SKIN * 0.7 } else { 0.0 })
+        .sensor(settings.sensor)
+        .friction(settings.friction)
+        .restitution(settings.bounce)
+        .restitution_combine_rule(CoefficientCombineRule::Max)
+        .active_events(ActiveEvents::COLLISION_EVENTS)
+        // Without this a kinematic player would never notice a fixed coin.
+        .active_collision_types(
+            ActiveCollisionTypes::all().difference(ActiveCollisionTypes::FIXED_FIXED),
+        )
+}
+
+/// Each collider of a map, in order. The squares with dug tiles go last, so that a new one goes after
+/// all of them.
+fn kinds_of(tiles: &Tiles) -> impl Iterator<Item = (usize, Kind)> + '_ {
     let platforms = tiles.has_platforms().then_some(Kind::Platform);
-    tiles.parts().flat_map(move |part| {
+    let kinds = tiles.parts().flat_map(move |part| {
         std::iter::once(Kind::Solid).chain(platforms).map(move |kind| (part, kind))
-    })
+    });
+    kinds.chain(tiles.squares().iter().map(|square| (*square, Kind::Dug)))
 }
 
 /// The tiles of one kind in a part of a map; nothing when it has none.
 fn shape_of(tiles: &Tiles, part: usize, kind: Kind) -> Option<SharedShape> {
-    let boxes = tiles.boxes(part, kind).map(|(centre, size)| {
-        let place = Pose::from_parts(vector(centre), rotation(Quat::IDENTITY));
-        (place, collider(Shape::Box, size).shape)
-    });
-    let boxes: Vec<_> = boxes.collect();
+    let boxes: Vec<_> = if kind == Kind::Dug {
+        let here = Pose::from_parts(vector(Vec3::ZERO), rotation(Quat::IDENTITY));
+        tiles.pieces(part).map(|it| (here, slab(it, tiles.depth()))).collect()
+    } else {
+        let boxes = tiles.boxes(part, kind).map(|(centre, size)| {
+            let place = Pose::from_parts(vector(centre), rotation(Quat::IDENTITY));
+            (place, collider(Shape::Box, size).shape)
+        });
+        boxes.collect()
+    };
     (!boxes.is_empty()).then(|| SharedShape::compound(boxes))
 }
 
@@ -682,6 +804,15 @@ fn tiles_collider(tiles: &Tiles, (part, kind): (usize, Kind), solid: &Solid) -> 
         (MAPS, ActiveHooks::MODIFY_SOLVER_CONTACTS)
     };
     let whole = collider(Shape::Box, solid.size);
+    if solid.settings.motion == Motion::Dynamic {
+        // A piece that fell is one more thing among the others.
+        return shape
+            .map_or(whole, ColliderBuilder::new)
+            .density(solid.settings.density)
+            .enabled(is_there)
+            .collision_groups(groups_of(solid.settings))
+            .active_hooks(hooks);
+    }
     // Nothing pushes a map. Adding up all its tiles takes 40 ms in the largest one, and Rapier does it
     // again when one changes.
     let mass = whole.shape.mass_properties(solid.settings.density);
@@ -703,7 +834,7 @@ fn up_of(map: &Collider) -> Vector {
 }
 
 /// The tiles of every solid that has a map.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct AllTiles {
     /// By the number of the first collider of each one.
     maps: BTreeMap<u32, Tiles>,
@@ -785,12 +916,19 @@ impl PhysicsHooks for AllTiles {
     /// Forgets the contacts that [`Tiles::hides`] says are false, and those with a platform that does
     /// not hold.
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
-        let (one, two) = (self.of(context.collider1), self.of(context.collider2));
-        let is_first = one.is_some();
+        // A piece that fell may lie on its map: then both are made of tiles.
+        self.forget_false(context, true);
+        self.forget_false(context, false);
+    }
+}
+
+impl AllTiles {
+    /// The same for the first or the second of what touches, if it is made of tiles.
+    fn forget_false(&self, context: &mut ContactModificationContext, is_first: bool) {
         let (map, other) = (context.collider1, context.collider2);
         let (map, other) = if is_first { (map, other) } else { (other, map) };
+        let Some((tiles, part)) = self.of(map) else { return };
         let Some(place) = context.colliders.get(map).map(|map| *map.position()) else { return };
-        let Some((tiles, part)) = one.or(two) else { return };
         let visitor = if tiles.has_platforms() {
             Self::visitor((context.bodies, context.colliders), (other, map))
         } else {
@@ -808,6 +946,8 @@ impl PhysicsHooks for AllTiles {
             let point = moved(Vec3::ZERO, place.inverse_transform_point(point));
             if part.kind == Kind::Platform {
                 visitor.is_some_and(|it| tiles.holds(block, point, normal, &it))
+            } else if part.kind == Kind::Dug {
+                !tiles.is_inside(point, normal).unwrap_or_default()
             } else {
                 !tiles.hides(block, point, normal, visitor.as_ref())
             }
@@ -833,6 +973,7 @@ impl Member {
         self.shape == solid.shape
             && self.piece == solid.piece.map(name_of_piece)
             && self.map.as_deref() == solid.map
+            && self.land.as_ref().map(Arc::as_ptr) == solid.land.map(Arc::as_ptr)
             && self.size == solid.size
             && self.settings == *solid.settings
     }
@@ -898,4 +1039,72 @@ impl EventHandler for Began {
     }
 
     fn handle_soft_body_tear_event(&self, _: &SoftBodySet, _: &SoftBodyTearEvent) {}
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
+
+    use forja_schema::TileChanges;
+
+    use super::*;
+
+    /// Where a heap of boxes and balls is after two seconds, bit by bit.
+    fn heap_after(many: usize) -> Vec<[u32; 7]> {
+        let settings = |motion| EntityPhysics::new(motion);
+        let (fixed, dynamic) = (settings(Motion::Fixed), settings(Motion::Dynamic));
+        let tiles = TileChanges::default();
+        let ids: Vec<String> = (0..500).map(|index| format!("{index:03}")).collect();
+        let mut places: Vec<[Vec3; 3]> = (0_u16..500)
+            .map(|index| {
+                let [x, y] = [index % 20, index / 20].map(f32::from);
+                let lean = f32::from(index % 7) * 0.05;
+                [Vec3::new(x * 1.05 + lean, 1.0 + y * 1.1, lean), Vec3::ZERO, Vec3::ZERO]
+            })
+            .collect();
+        places[0][0] = Vec3::NEG_Y;
+        let mut turns = vec![Quat::IDENTITY; places.len()];
+        let mut play = |engine: Option<&mut Engine>| {
+            let all = ids.iter().zip(&mut places).zip(&mut turns).enumerate();
+            let mut solids: Vec<Solid> = all
+                .map(|(index, ((id, [position, velocity, spin]), rotation))| Solid {
+                    id,
+                    settings: if index == 0 { &fixed } else { &dynamic },
+                    shape: if index % 2 == 0 { Shape::Box } else { Shape::Ball },
+                    piece: None,
+                    map: None,
+                    land: None,
+                    tiles: &tiles,
+                    size: if index == 0 { Vec3::new(90.0, 1.0, 90.0) } else { Vec3::ONE },
+                    position,
+                    rotation,
+                    velocity,
+                    spin,
+                })
+                .collect();
+            let Some(engine) = engine else {
+                return Some(Engine::new(Vec3::NEG_Y * 10.0, Arc::default(), &mut solids));
+            };
+            engine.step(1.0 / 120.0, &mut solids);
+            None
+        };
+        let mut engine = play(None).unwrap();
+        engine.many = many;
+        for _ in 0..240 {
+            play(Some(&mut engine));
+        }
+        let numbers = places.iter().zip(&turns);
+        let bits = numbers.map(|([at, ..], turn)| {
+            let ([x, y, z], [a, b, c, d]) = (at.to_array(), turn.to_array());
+            [x, y, z, a, b, c, d].map(f32::to_bits)
+        });
+        bits.collect()
+    }
+
+    #[test]
+    fn several_threads_give_the_same_bits_as_one() {
+        let alone = heap_after(usize::MAX);
+        assert!(alone == heap_after(0), "with several threads in every step");
+        assert!(alone == heap_after(300), "with one thread in some steps and several in others");
+    }
 }

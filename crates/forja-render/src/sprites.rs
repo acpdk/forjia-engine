@@ -1,13 +1,16 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use forja_schema::{Animation, Paint};
 use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::device::Device;
+use crate::flat_bounces::Region;
 use crate::flat_shadows::number_of_map;
-use crate::frame::to_bytes;
+use crate::frame::{item_bytes, to_bytes};
 use crate::grid::Grid;
 use crate::order::Turn;
 use crate::paints::{Mix, casts_shadow, paint_numbers};
@@ -17,10 +20,10 @@ use crate::sprite_drawers::{AllDrawers, Kind};
 use crate::sprite_sheets::{LoadedSheet, SheetLayouts, create_layout, upload};
 use crate::tile_maps::{LoadedMap, Tiles};
 use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedMap, PlacedSprite, SheetArt};
+use crate::{Art, Frame, Item, PlacedLamp, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;
-pub(crate) const NUMBERS: usize = 20;
+pub(crate) const NUMBERS: usize = 21;
 /// The cell of a map, whose tiles say their own.
 const EACH_TILE: f32 = -1.0;
 /// Places of `cells` in the shader, one for each animation of a sheet.
@@ -49,6 +52,8 @@ pub(crate) struct Prepared<'a> {
     /// What `places` has.
     pub(crate) things: Places,
     pub(crate) moves: Option<Moves>,
+    /// Of the tiles of each map of the picture, in the same order.
+    versions: Vec<Option<u64>>,
 }
 
 /// Images of the same sheet, drawn together.
@@ -57,12 +62,14 @@ struct Batch<'a> {
     /// Nothing for sprites.
     tiles: Option<wgpu::BindGroup>,
     places: Range<u32>,
+    is_smooth: bool,
+    /// The body that each place has, in [`Bodies::corners`](crate::bodies::Bodies). Nothing when it is flat.
+    body: Option<(&'a wgpu::Buffer, Range<u32>)>,
 }
 
 /// One thing that is mixed with what is behind.
 struct Painted<'a> {
     batch: Batch<'a>,
-    is_smooth: bool,
     mix: Mix,
     has_shadow: bool,
 }
@@ -75,10 +82,12 @@ struct Placed<'a> {
     item: &'a Item,
     paint: Paint,
     mark: u64,
+    /// The number in its image of the cell that it shows, when it has thickness.
+    thick: Option<u32>,
 }
 
 impl Sprites {
-    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &Views) -> Self {
+    pub(crate) fn new(device: &Device, queue: &wgpu::Queue, views: &Views) -> Self {
         let layouts = SheetLayouts::new(device);
         let numbers = wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
@@ -90,10 +99,16 @@ impl Sprites {
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
         };
-        let tiles = create_layout(device, "tiles", &[places, numbers]);
+        let depths = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let tiles = create_layout(device, "tiles", &[places, numbers, depths]);
         let drawers = AllDrawers::new(device, &views.layout, &layouts, &tiles);
-        let tile = upload(device, queue, wgpu::TextureFormat::R16Uint, (1, 1), &[0; 2]);
-        let one_tile = bind_tiles(device, &tiles, &tile, &[]);
+        let tile = upload(device, queue, wgpu::TextureFormat::Rg16Uint, (1, 1), &[0; 4]);
+        let whole = upload(device, queue, wgpu::TextureFormat::R8Unorm, (1, 1), &[255]);
+        let one_tile = bind_tiles(device, &tiles, (&tile, &whole), (&[], [0.0; 4]));
         Self { drawers, layouts, tiles, sheets: BTreeMap::new(), maps: BTreeMap::new(), one_tile }
     }
 
@@ -123,6 +138,12 @@ impl Sprites {
         for kind in sprites.chain(maps) {
             self.drawers.of(kind).get_ready(&art.blends);
         }
+        for it in art.sheets.values().filter(|it| it.sheet.thick) {
+            let drawers = self.drawers.thick(it.sheet.smooth);
+            for stage in [Stage::Picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
+                drawers.get(&stage).map(LatePipeline::force);
+            }
+        }
         let mipmaps = OnceCell::new();
         let sheets = art.sheets.iter();
         let load = |sheet| self.layouts.load((device, queue), sheet, &mipmaps);
@@ -142,13 +163,13 @@ impl Sprites {
         sprites.map(|it| it.item).chain(maps.map(|it| it.item))
     }
 
-    /// The sheet of a sprite and the cell that it shows.
+    /// The sheet of a sprite and the cell that it shows, by its number in the image.
     fn cell_of(&self, placed: &PlacedSprite, tick: u64) -> Option<(&LoadedSheet, u32)> {
         let sprite = &placed.sprite;
         let sheet = self.sheets.get(&sprite.sheet)?;
         let animation = sheet.sheet.animations.get(&sprite.animation)?;
         let cell = animation.cell_after(tick.saturating_sub(sprite.start))?;
-        Some((sheet, sheet.number_of(cell)))
+        Some((sheet, cell))
     }
 
     /// With a grid, each image starts at a whole pixel.
@@ -164,21 +185,26 @@ impl Sprites {
             let PlacedSprite { sprite, item, paint, blocks_light } = placed;
             // Its own edges leave all of it in the light.
             let blocks = if *blocks_light { [number as f32, f32::MAX] } else { [0.0; 2] };
-            let place = Place::new(item, grid, cell as f32, sprite.flipped, blocks, paint);
+            let number = sheet.number_of(cell) as f32;
+            let place = Place::new(item, grid, number, sprite.flipped, blocks, paint);
             let mark = mark_of(&sprite.sheet);
-            let placed = Placed { sheet, tiles: None, place, item, paint: *paint, mark };
+            let thick = sheet.bodies.as_ref().filter(|_| paint.is_default()).map(|_| cell);
+            let placed = Placed { sheet, tiles: None, place, item, paint: *paint, mark, thick };
             Some((sprite.sheet.as_str(), placed))
         });
-        let mut by_sheet: BTreeMap<&str, Vec<Placed<'_>>> = BTreeMap::new();
+        // Those with thickness also by their cell, because each has its own body.
+        let mut by_sheet: BTreeMap<(&str, Option<u32>), Vec<Placed<'_>>> = BTreeMap::new();
         let mut painted = Vec::new();
         for (name, placed) in sprites {
             if placed.is_solid() {
-                by_sheet.entry(name).or_default().push(placed);
+                by_sheet.entry((name, placed.thick)).or_default().push(placed);
             } else {
                 painted.push(placed);
             }
         }
-        let maps = self.tiles_of((device, queue), frame).into_iter().enumerate();
+        let tiles = self.tiles_of((device, queue), frame);
+        let versions = tiles.iter().map(|it| it.as_ref().map(|it| it.version)).collect();
+        let maps = tiles.into_iter().enumerate();
         let maps =
             maps.filter_map(|(index, tiles)| self.place_map(device, (frame, index), tiles?, grid));
         let (maps, painted_maps): (Vec<_>, Vec<_>) = maps.partition(Placed::is_solid);
@@ -212,7 +238,6 @@ impl Sprites {
             let places = add(&placed);
             Painted {
                 batch: placed.batch(places),
-                is_smooth: placed.sheet.sheet.smooth,
                 mix: Mix::of(placed.paint.blend),
                 has_shadow: casts_shadow(&placed.paint),
             }
@@ -223,7 +248,8 @@ impl Sprites {
             contents: &things.bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Prepared { places, solid, painted, turns, things, moves: steps.finish(device) }
+        let moves = steps.finish(device);
+        Prepared { places, solid, painted, turns, things, moves, versions }
     }
 
     /// The tiles of each map of a picture as they are now; nothing for one that was not loaded.
@@ -244,7 +270,7 @@ impl Sprites {
         &'a self,
         device: &wgpu::Device,
         (frame, index): (&'a Frame, usize),
-        Tiles { view, version }: Tiles,
+        Tiles { view, dug, rim, version }: Tiles,
         grid: Option<&Grid>,
     ) -> Option<Placed<'a>> {
         let PlacedMap { map: name, item, paint, blocks_light, .. } = frame.maps.get(index)?;
@@ -254,7 +280,7 @@ impl Sprites {
         let animations = sheet.sheet.animations.values();
         let cells: Vec<u32> = animations.map(|it| sheet.number_of(cell(it))).collect();
         let mark = mark_of((name, &cells, version));
-        let tiles = Some(bind_tiles(device, &self.tiles, &view, &cells));
+        let tiles = Some(bind_tiles(device, &self.tiles, (&view, &dug), (&cells, rim)));
         // The light goes a tile into the ground.
         let [width, height, _] = item.size;
         let (columns, rows) = (view.texture().width(), view.texture().height());
@@ -262,7 +288,7 @@ impl Sprites {
         let number = number_of_map(frame, index) as f32;
         let blocks = if *blocks_light { [number, deep] } else { [0.0; 2] };
         let place = Place::new(item, grid, EACH_TILE, false, blocks, paint);
-        Some(Placed { sheet, tiles, place, item, paint: *paint, mark })
+        Some(Placed { sheet, tiles, place, item, paint: *paint, mark, thick: None })
     }
 
     /// Draws what hides everything behind it, or the shadows of all. The first group of bindings is
@@ -282,7 +308,7 @@ impl Sprites {
             pass.set_vertex_buffer(1, moves.buffer.slice(..));
         }
         let mut has_tiles = None;
-        for batch in &prepared.solid {
+        for batch in prepared.solid.iter().filter(|it| it.body.is_none()) {
             if has_tiles != Some(batch.tiles.is_some()) {
                 let kind = Kind { is_smooth: false, has_tiles: batch.tiles.is_some() };
                 let Some(pipeline) = self.drawers.of(kind).solid(stage) else { return };
@@ -293,6 +319,18 @@ impl Sprites {
             let places = vec![batch.places.clone()];
             for places in moves.map_or(places.clone(), |moves| moves.among(places)) {
                 pass.draw(0..VERTICES, places);
+            }
+        }
+        for batch in &prepared.solid {
+            let Some((corners, body)) = &batch.body else { continue };
+            let drawers = self.drawers.thick(batch.is_smooth);
+            let Some(pipeline) = drawers.get(&stage) else { return };
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(2, corners.slice(..));
+            self.bind(pass, batch);
+            let places = vec![batch.places.clone()];
+            for places in moves.map_or(places.clone(), |moves| moves.among(places)) {
+                pass.draw(body.clone(), places);
             }
         }
         if stage == Stage::Shadows {
@@ -313,6 +351,71 @@ impl Sprites {
         let some = prepared.painted.get(some).unwrap_or_default();
         let pipeline = |it: &Painted<'_>| Some(self.drawers.of(it.kind()).painted(stage, it.mix));
         self.draw_runs(pass, some.iter(), pipeline);
+    }
+
+    /// A number that changes with the light that bounces in a region of a flat level.
+    pub(crate) fn mark_flat(
+        &self,
+        (frame, prepared): (&Frame, &Prepared<'_>),
+        region: &Region,
+    ) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        region.mark(&mut hasher);
+        let Frame { sun, sky, .. } = frame;
+        let sky =
+            sky.as_ref().map(|it| [it.top, it.horizon, it.ground].map(|it| it.map(f32::to_bits)));
+        let sun = [sun.direction, sun.color, sun.ambient].map(|it| it.map(f32::to_bits));
+        (sun, sky).hash(&mut hasher);
+        let outer = region.outer();
+        let place = |item: &Item| Vec3::from(item.position).truncate();
+        let lamps = frame.lamps.iter();
+        let lamps: Vec<_> =
+            lamps.filter(|it| outer.touches(place(&it.item), it.lamp.reach)).collect();
+        for it in &lamps {
+            let numbers = [it.lamp.reach, it.lamp.softness].map(f32::to_bits);
+            (item_bytes(&it.item), it.lamp.color.map(f32::to_bits), numbers).hash(&mut hasher);
+            it.lamp.flat_shadows.hash(&mut hasher);
+        }
+        // What stops the light counts where it is seen and where it shades, and the rest if it is lit.
+        let counts = |item: &Item, blocks: bool, sheet: &LoadedSheet| {
+            let (at, half) = (place(item), Vec3::from(item.size).truncate().length() / 2.0);
+            let shades = |it: &&PlacedLamp| at.distance(place(&it.item)) <= it.lamp.reach + half;
+            if blocks {
+                return outer.touches(at, half) || lamps.iter().any(shades);
+            }
+            (sheet.sheet.lit || sheet.sheet.volume > 0.0 || sheet.sheet.relief.is_some())
+                && region.touches(at, half)
+        };
+        for it in &frame.sprites {
+            let Some((sheet, cell)) = self.cell_of(it, frame.tick) else { continue };
+            if counts(&it.item, it.blocks_light, sheet) {
+                (&it.sprite.sheet, cell, it.sprite.flipped, it.blocks_light).hash(&mut hasher);
+                (item_bytes(&it.item), paint_mark(&it.paint)).hash(&mut hasher);
+            }
+        }
+        for (it, version) in frame.maps.iter().zip(&prepared.versions) {
+            let map = self.maps.get(&it.map);
+            let Some(sheet) = map.and_then(|map| self.sheets.get(&map.sheet)) else { continue };
+            if counts(&it.item, it.blocks_light, sheet) {
+                let cells = sheet.sheet.animations.values().map(|it| it.cell_after(frame.tick));
+                (&it.map, cells.collect::<Vec<_>>(), it.blocks_light).hash(&mut hasher);
+                (item_bytes(&it.item), paint_mark(&it.paint)).hash(&mut hasher);
+                version.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// Draws all of a flat level that `stage` wants, for the light that bounces in it. The first group of
+    /// bindings is already there.
+    pub(crate) fn draw_all(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        prepared: &Prepared<'_>,
+    ) {
+        self.draw(pass, stage, prepared);
+        self.draw_painted(pass, stage, (prepared, 0..prepared.painted.len()));
     }
 
     /// Draws things in their order, those that follow each other and bind the same at once.
@@ -357,13 +460,13 @@ impl Prepared<'_> {
 
 impl Painted<'_> {
     fn kind(&self) -> Kind {
-        Kind { is_smooth: self.is_smooth, has_tiles: self.batch.tiles.is_some() }
+        Kind { is_smooth: self.batch.is_smooth, has_tiles: self.batch.tiles.is_some() }
     }
 
     /// Whether both can be drawn at once.
     fn goes_with(&self, other: &Self) -> bool {
         self.mix == other.mix
-            && self.is_smooth == other.is_smooth
+            && self.batch.is_smooth == other.batch.is_smooth
             && std::ptr::eq(self.batch.sheet, other.batch.sheet)
             && self.batch.tiles.is_none()
             && other.batch.tiles.is_none()
@@ -373,12 +476,15 @@ impl Painted<'_> {
 impl<'a> Placed<'a> {
     /// Whether it hides everything behind it and goes in any order.
     fn is_solid(&self) -> bool {
-        !self.sheet.sheet.smooth && self.paint.is_default()
+        self.thick.is_some() || !self.sheet.sheet.smooth && self.paint.is_default()
     }
 
     /// Takes its tiles.
     fn batch(&mut self, places: Range<u32>) -> Batch<'a> {
-        Batch { sheet: &self.sheet.bindings, tiles: self.tiles.take(), places }
+        let is_smooth = self.sheet.sheet.smooth;
+        let bodies = self.sheet.bodies.as_ref().zip(self.thick);
+        let body = bodies.map(|(bodies, cell)| (&bodies.corners, bodies.of_cell(cell)));
+        Batch { sheet: &self.sheet.bindings, tiles: self.tiles.take(), places, is_smooth, body }
     }
 }
 
@@ -412,7 +518,7 @@ impl Place {
         paint: &Paint,
     ) -> Self {
         let turn = Quat::from_array(item.rotation);
-        let [width, height, _] = item.size;
+        let [width, height, thickness] = item.size;
         let [x, y, z] = item.position;
         let [right_x, right_y, right_z] = (turn * Vec3::X * width).to_array();
         let [up_x, up_y, up_z] = (turn * Vec3::Y * height).to_array();
@@ -422,21 +528,28 @@ impl Place {
         let [opacity, mix] = paint_numbers(paint);
         Self([
             x, y, z, right_x, right_y, right_z, up_x, up_y, up_z, red, green, blue, cell, offset.x,
-            offset.y, flip, number, deep, opacity, mix,
+            offset.y, flip, number, deep, opacity, mix, thickness,
         ])
     }
+}
+
+fn paint_mark(paint: &Paint) -> ([u32; 2], i64) {
+    (paint_numbers(paint).map(f32::to_bits), i64::from(paint.layer))
 }
 
 fn bind_tiles(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    tiles: &wgpu::TextureView,
-    cells: &[u32],
+    (tiles, dug): (&wgpu::TextureView, &wgpu::TextureView),
+    (cells, rim): (&[u32], [f32; 4]),
 ) -> wgpu::BindGroup {
     let cells = cells.iter().copied().chain(std::iter::repeat(0)).take(CELLS);
     let cells = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("cells"),
-        contents: &cells.flat_map(u32::to_le_bytes).collect::<Vec<_>>(),
+        contents: &cells
+            .chain(rim.map(f32::to_bits))
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>(),
         usage: wgpu::BufferUsages::UNIFORM,
     });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -448,6 +561,7 @@ fn bind_tiles(
                 resource: wgpu::BindingResource::TextureView(tiles),
             },
             wgpu::BindGroupEntry { binding: 1, resource: cells.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(dug) },
         ],
     })
 }

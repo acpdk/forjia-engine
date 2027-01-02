@@ -10,6 +10,7 @@
 mod flat;
 mod full;
 mod in_order;
+mod pieces;
 mod solid;
 mod tiles;
 
@@ -22,9 +23,11 @@ use glam::Vec3;
 pub use solid::{Ground, Hit, Ray, RayHit, Solid};
 
 /// Everything the physics remember between steps.
+#[derive(Clone)]
 pub struct Physics(Engine);
 
 /// 2D and 3D are two libraries with the same shape, and `engine.rs` is compiled once for each.
+#[derive(Clone)]
 enum Engine {
     Flat(Box<flat::Engine>),
     Full(Box<full::Engine>),

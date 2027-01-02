@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use common::{Glb, arm, face};
 use forja_assets::Model;
 use forja_render::{Art, Frame, Image, Item, PlacedModel, RenderError, Renderer};
-use forja_schema::{Camera, Colors, Look, ModelAnimation, Projection, Shape, Sun};
+use forja_schema::{Camera, ModelAnimation, Projection, Shape};
 use serde_json::json;
 
 const SIDE: u32 = 100;
@@ -104,6 +104,26 @@ fn each_entity_has_its_own_pose_beside_models_without_bones() {
     {
         let found = [pixel(&image, x, y - 10), pixel(&image, x - 10, y)];
         assert_eq!(found, if is_bent { [BLUE, WHITE] } else { [WHITE, BLUE] }, "{x} {y}");
+    }
+}
+
+#[test]
+fn each_of_a_crowd_has_its_own_pose() {
+    let renderer = renderer(&[("arm", &arm())]);
+    // Seven rows of seven, 100 pixels from one to the next. Who bends does not repeat by rows.
+    let is_bent = |index: u32| index * index % 11 < 5;
+    let crowd = (0..49).map(|index| {
+        let bend = ModelAnimation { once: true, ..ModelAnimation::new("arm_bend", 0) };
+        let mut one = placed("arm", is_bent(index).then_some(bend));
+        let [x, y] = [index % 7, index / 7].map(|it| (it as f32 - 3.0) * 4.0 / 7.0);
+        (one.item.position, one.item.size) = ([x, -y, 0.0], [0.5; 3]);
+        one
+    });
+    let image = renderer.render(&frame(crowd.collect(), 50), 700, 700).unwrap();
+    for index in 0..49 {
+        let (x, y) = (index % 7 * 100 + 50, index / 7 * 100 + 50);
+        let found = [pixel(&image, x, y - 35), pixel(&image, x - 35, y)];
+        assert_eq!(found, if is_bent(index) { [BLUE, WHITE] } else { [WHITE, BLUE] }, "{index}");
     }
 }
 
@@ -273,31 +293,4 @@ fn a_model_is_seen_where_its_animation_takes_it() {
     let away = || Some(ModelAnimation::new("away", 0));
     assert_eq!([look(0.0, None), look(7.0, None)], [WHITE, BLUE]);
     assert_eq!([look(0.0, away()), look(7.0, away())], [BLUE, WHITE]);
-}
-
-#[test]
-fn in_a_drawing_a_figure_has_a_bright_edge_where_it_turns_away() {
-    let mut figure = arm();
-    figure.document["materials"] = json!([{"doubleSided": true}]);
-    let mut thing = arm();
-    thing.document["materials"] = json!([{"doubleSided": true}]);
-    thing.document["nodes"][0].as_object_mut().unwrap().remove("skin");
-    thing.document["animations"] = json!([]);
-    let renderer = renderer(&[("figure", &figure), ("thing", &thing)]);
-    let shown = |model: &str, rotation, drawn| {
-        let mut placed = placed(model, None);
-        placed.item.rotation = rotation;
-        let mut frame = frame(vec![placed], 0);
-        frame.sun = Sun { color: [0.0; 3], ambient: [0.3; 3], ..Sun::default() };
-        let colors = Some(Colors::Vivid);
-        frame.look = Some(Look { drawn, colors, contact_shade: false, ..Look::default() });
-        pixel(&renderer.render(&frame, SIDE, SIDE).unwrap(), 50, 49)[1]
-    };
-    let facing = [0.0, 0.0, 0.0, 1.0];
-    // Leaned back 75 degrees.
-    let turned = [-0.608_761, 0.0, 0.0, 0.793_353];
-    assert!(shown("figure", turned, true) > shown("figure", turned, false) + 10);
-    for (model, rotation) in [("figure", facing), ("thing", turned)] {
-        assert_eq!(shown(model, rotation, true), shown(model, rotation, false), "{model}");
-    }
 }

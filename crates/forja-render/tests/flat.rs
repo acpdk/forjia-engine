@@ -6,7 +6,8 @@ use forja_render::{
     Art, Frame, Image, Item, PlacedLamp, PlacedMap, PlacedSprite, Renderer, SheetArt,
 };
 use forja_schema::{
-    Animation, Camera, Lamp, Paint, Pixels, Projection, Shape, Sheet, Sprite, Sun, TileMap,
+    Animation, Camera, Dig, Lamp, Paint, Pixels, Projection, Shape, Sheet, Sprite, Sun,
+    TileChanges, TileMap,
 };
 
 /// Pixels of a side of the picture, which shows 8 metres.
@@ -22,6 +23,8 @@ fn sheet(lit: bool, is_opaque: impl Fn(usize) -> bool) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth: false,
+            thick: false,
+            volume: 0.0,
             lit,
             cell: [8, 8],
             animations: [("still".to_string(), still)].into(),
@@ -31,27 +34,34 @@ fn sheet(lit: bool, is_opaque: impl Fn(usize) -> bool) -> SheetArt {
     }
 }
 
-fn renderer(pixels: Option<Pixels>) -> Renderer {
-    let map = TileMap {
+fn steps() -> TileMap {
+    TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "full".to_string(),
         legend: [("#".to_string(), "still".to_string())].into(),
         rows: vec!["#.".to_string(), "##".to_string()],
-    };
+    }
+}
+
+fn renderer(pixels: Option<Pixels>) -> Renderer {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art(pixels)).unwrap();
+    renderer
+}
+
+fn art(pixels: Option<Pixels>) -> Art {
     let sheets = [
         ("full", sheet(true, |_| true)),
         ("left", sheet(true, |x| x < 4)),
         ("plain", sheet(false, |_| true)),
     ];
-    let art = Art {
+    Art {
         sheets: sheets.map(|(name, it)| (name.to_string(), it)).into(),
-        maps: [("steps".to_string(), map)].into(),
+        maps: [("steps".to_string(), steps())].into(),
         pixels,
         ..Art::default()
-    };
-    let mut renderer = Renderer::new().unwrap();
-    renderer.load(&art).unwrap();
-    renderer
+    }
 }
 
 fn item(position: [f32; 3], side: f32) -> Item {
@@ -158,6 +168,26 @@ fn the_tiles_of_a_map_stop_the_light_and_its_holes_do_not() {
 }
 
 #[test]
+fn the_light_goes_through_what_was_dug_and_no_further() {
+    let mut frame = frame(Vec::new());
+    let mut changes = TileChanges::default();
+    let map = steps();
+    // A tunnel through the two tiles below, 0.4 metres high.
+    let tunnel = Dig::Line { from: [-1.0, 1.5], to: [3.0, 1.5], radius: 0.2 };
+    changes.dig(("steps", &map), [1.0, 1.0], &tunnel);
+    frame.maps = vec![PlacedMap {
+        changes,
+        map: "steps".to_string(),
+        item: item([0.0; 3], 2.0),
+        paint: Paint::default(),
+        blocks_light: true,
+    }];
+    frame.lamps[0].item.position = [3.0, -0.5, 0.0];
+    let places = [[0.0, -0.5], [-3.0, -0.5], [-3.0, -0.65], [-3.0, 0.1], [-3.0, -1.1]];
+    assert_eq!(are_lit(&frame, &places), [true, true, true, false, false]);
+}
+
+#[test]
 fn the_edge_of_a_shadow_is_softer_the_farther_it_is_from_what_casts_it() {
     let mut frame = frame(vec![sprite("full", [-0.5, -2.0, 0.0], 4.0, true)]);
     frame.lamps[0].item.position = [-3.5, 0.0, 0.0];
@@ -177,6 +207,31 @@ fn the_edge_of_a_shadow_is_softer_the_farther_it_is_from_what_casts_it() {
 }
 
 #[test]
+fn a_soft_shadow_has_no_line_of_light_where_near_things_hide_the_start_of_far_ones() {
+    // Seen from the lamp, each one starts well behind the one before.
+    let steps = [([-1.0, -0.8, 0.0], 1.2), ([0.6, 0.5, 0.0], 1.6), ([1.7, -1.4, 0.0], 2.0)];
+    let before = steps.map(|(place, side)| sprite("full", place, side, true));
+    let mut frame = frame(before.to_vec());
+    frame.lamps[0].item.position = [-3.5, 0.0, 0.0];
+    frame.lamps[0].lamp.softness = 1.0;
+    let image = draw(&frame);
+    // From where the first one hides the whole lamp to where the edge of the last one begins.
+    let behind = (30..115).map(|y| green(&image, [3.7, 3.97 - y as f32 / 16.0]));
+    assert_eq!(behind.max(), Some(0));
+}
+
+#[test]
+fn a_soft_shadow_leaves_all_of_an_opening_in_the_light() {
+    // Seen from the middle, the walls are out of the lamp, but not so far that nobody looks at them.
+    let walls = [2.5, -2.5].map(|y| sprite("full", [0.0, y, 0.0], 3.0, true));
+    let mut frame = frame(walls.to_vec());
+    frame.lamps[0].item.position = [-3.5, 0.0, 0.0];
+    frame.lamps[0].lamp.softness = 1.0;
+    let places: Vec<_> = (-17..=17).map(|y| [3.7, y as f32 / 16.0]).collect();
+    assert_eq!(are_lit(&frame, &places), vec![true; places.len()]);
+}
+
+#[test]
 fn a_lit_sheet_receives_light_and_another_keeps_its_colours() {
     let mut frame = frame(vec![sprite("plain", [2.0, 0.0, 0.0], 1.0, false)]);
     frame.lamps[0].lamp.color = [0.5; 3];
@@ -188,4 +243,103 @@ fn a_lit_sheet_receives_light_and_another_keeps_its_colours() {
     assert_eq!(green(&draw(&frame), [-1.0, 0.0]), 0, "without any light");
     frame.sun = Sun::default();
     assert_eq!(green(&draw(&frame), [-1.0, 0.0]), 255, "the sun of a scene without one");
+}
+
+#[test]
+fn no_line_of_light_goes_between_two_drawings_that_touch_in_the_eyes_of_the_lamp() {
+    // One near the lamp hides what is above its height, and one far from it what is below.
+    let near = sprite("full", [0.0, 1.0, 0.0], 2.0, true);
+    let far = sprite("full", [2.0, -1.0, 0.0], 2.0, true);
+    let mut frame = frame(vec![near, far]);
+    for softness in [0.1, 0.25, 0.5] {
+        frame.lamps[0].lamp.softness = softness;
+        let image = draw(&frame);
+        for step in -8_i16..=8 {
+            let at = [3.6, f32::from(step) / 16.0];
+            assert!(green(&image, at) <= 2, "{at:?}: {} with {softness}", green(&image, at));
+        }
+    }
+}
+
+#[test]
+fn a_drawing_with_volume_is_as_light_as_a_lit_one_and_more_where_it_turns_to_the_light() {
+    // Its columns look to the front, to the left and to the right.
+    let art = |volume| {
+        let lit = sheet(volume == 0.0, |_| true);
+        let looks = |x| match x {
+            0..4 => [128, 128, 255, 255],
+            4 | 5 => [38, 128, 218, 255],
+            _ => [218, 128, 218, 255],
+        };
+        let rgba = (0..64).flat_map(|it| looks(it % 8)).collect();
+        let relief = (volume > 0.0).then_some(Texture { width: 8, height: 8, rgba });
+        let sheet = SheetArt { sheet: Sheet { volume, ..lit.sheet }, relief, ..lit };
+        Art { sheets: [("full".to_string(), sheet)].into(), ..Art::default() }
+    };
+    let draw = |volume, frame: &Frame| {
+        let mut renderer = Renderer::new().unwrap();
+        renderer.load(&art(volume)).unwrap();
+        let image = renderer.render(frame, SIDE, SIDE).unwrap();
+        [-2.0, 1.0, 3.0].map(|x| green(&image, [x, -2.0]))
+    };
+    let mut frame = frame(Vec::new());
+    frame.lamps[0].lamp.color = [1.5; 3];
+    let from_the_lamp = |frame: &Frame| {
+        let (even, raised) = (draw(0.0, frame), draw(1.0, frame));
+        assert!(even[0].abs_diff(raised[0]) <= 2, "the front: {even:?} {raised:?}");
+        assert!(raised[1] > even[1] + 10 && raised[2] < even[2] / 2, "{even:?} {raised:?}");
+    };
+    from_the_lamp(&frame);
+    // Also at the depth of the drawing, where nothing that looks to the front would have light.
+    frame.lamps[0].item.position[2] = -1.0;
+    from_the_lamp(&frame);
+    frame.lamps.clear();
+    frame.sun = Sun { direction: [-1.0, 0.0, 0.5], color: [0.3; 3], ..frame.sun };
+    from_the_lamp(&frame);
+}
+
+#[test]
+fn a_drawing_with_thickness_and_volume_keeps_its_relief() {
+    // The left half looks to the left, away from the lamp, and the right one to the front.
+    let lit = sheet(false, |_| true);
+    let looks = |x| if x < 4 { [38, 128, 218, 255] } else { [128, 128, 255, 255] };
+    let rgba = (0..64).flat_map(|it| looks(it % 8)).collect();
+    let relief = Some(Texture { width: 8, height: 8, rgba });
+    let sheet = Sheet { volume: 1.0, thick: true, ..lit.sheet };
+    let sheets = [("full".to_string(), SheetArt { sheet, relief, ..lit })].into();
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&Art { sheets, ..Art::default() }).unwrap();
+    let mut frame = frame(Vec::new());
+    frame.sprites[0].item.size = [8.0, 8.0, 0.2];
+    frame.lamps[0].lamp.color = [1.0; 3];
+    frame.lamps[0].item.position = [0.0, 0.0, 1.0];
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    let [left, right] = [-1.0, 1.0].map(|x| green(&image, [x, 0.0]));
+    assert!(left < right.saturating_sub(15), "{left} {right}");
+}
+
+#[test]
+fn a_piece_that_was_cut_off_stops_the_light_where_it_is() {
+    let mut frame = frame(Vec::new());
+    let map = TileMap { rows: ["...", ".#.", "...", "###"].map(str::to_string).into(), ..steps() };
+    let mut changes = TileChanges::default();
+    let hole = Dig::Ball { middle: [1.5, 1.0], radius: 0.2 };
+    changes.dig(("steps", &map), [1.0, 1.0], &hole);
+    let pieces = changes.take_loose(("steps", &map), [1.0, 1.0], &hole);
+    let mut art = art(None);
+    art.maps.insert("steps".to_string(), map);
+    let mut renderer = Renderer::new().unwrap();
+    renderer.load(&art).unwrap();
+    // It fell on the right, one metre wide around x = 1.
+    frame.maps = vec![PlacedMap {
+        changes: pieces[0].clone(),
+        map: "steps".to_string(),
+        item: item([1.0, 0.0, 0.0], 1.0),
+        paint: Paint::default(),
+        blocks_light: true,
+    }];
+    let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+    let light = |at| green(&image, at);
+    assert_eq!([light([3.5, 0.0]), light([3.0, -0.5])], [0, 0], "behind it");
+    assert!(light([3.5, 2.5]) > 60 && light([0.0, 0.0]) > 60, "beside it and before it");
 }

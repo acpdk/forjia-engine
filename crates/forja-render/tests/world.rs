@@ -211,10 +211,45 @@ fn the_light_goes_little_by_little_to_the_one_of_a_picture_alone() {
     assert!(next(&away, 1) == draw(&away), "another place has all its light at once");
 }
 
-/// A cube of one metre that gives light, whose sides look outwards.
+#[test]
+fn the_light_does_not_jump_when_the_camera_walks() {
+    // Lamps between a wall and the ground, whose light larger cells know worse.
+    let wall = thing(Vec3::new(0.0, 5.0, -5.0), Vec3::new(200.0, 10.0, 1.0), [0.8; 3]);
+    let ground = thing(Vec3::new(0.0, -0.5, 0.0), Vec3::new(200.0, 1.0, 200.0), [0.8; 3]);
+    let lamps = (0..20_u8).map(|index| {
+        let place = Vec3::new(f32::from(index) * 2.0 - 10.0, 0.4, -4.1);
+        let lamp = Lamp { color: [2.0; 3], reach: 6.0, ..Lamp::default() };
+        PlacedLamp { lamp, item: thing(place, Vec3::splat(0.05), [1.0; 3]) }
+    });
+    let lamps: Vec<_> = lamps.collect();
+    let at = |right: f32| {
+        let eye = Vec3::new(right, 2.0, 0.0);
+        let mut frame = frame(eye, eye + Vec3::new(9.0, 0.0, -4.5), vec![wall, ground]);
+        frame.lamps = lamps.clone();
+        draw(&frame)
+    };
+    // The smallest box goes one probe to the right at half a metre, the second at one metre, and so on.
+    for place in [0.5, 1.0, 2.0, 4.0] {
+        let [last, next] = [-0.001, 0.001].map(|step| at(place + step));
+        let places = (1..16_u8).flat_map(|y| (1..16_u8).map(move |x| (x, y)));
+        let jumps = places.map(|(x, y)| {
+            let [last, next] =
+                [&last, &next].map(|it| color(it, f32::from(x) / 16.0, f32::from(y) / 16.0)[0]);
+            (last - next).abs()
+        });
+        let most = jumps.fold(0.0, f32::max);
+        assert!(most <= 4.0, "{place}: {most}");
+    }
+}
+
+/// A cube of one metre that gives light.
 fn cube(emissive: [f32; 3], looks: Vec<Look>) -> Renderer {
-    let mut mesh =
-        Mesh { material: Material { emissive, ..Material::default() }, ..Mesh::default() };
+    cube_of(Material { emissive, ..Material::default() }, looks)
+}
+
+/// A cube of one metre, whose sides look outwards.
+fn cube_of(material: Material, looks: Vec<Look>) -> Renderer {
+    let mut mesh = Mesh { material, ..Mesh::default() };
     for normal in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
         let across = normal.any_orthonormal_vector();
         let up = normal.cross(across);
@@ -240,6 +275,11 @@ fn cube(emissive: [f32; 3], looks: Vec<Look>) -> Renderer {
     renderer
 }
 
+fn placed(item: Item) -> PlacedModel {
+    let model = "cube".to_string();
+    PlacedModel { model, coat: None, animation: None, expression: BTreeMap::new(), item }
+}
+
 #[test]
 fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     let floor = thing(Vec3::new(0.0, -0.5, 0.0), Vec3::new(60.0, 1.0, 60.0), [0.8; 3]);
@@ -248,13 +288,7 @@ fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     shape.sky = Some(EVEN);
     let mut model = shape.clone();
     let item = model.items.pop().unwrap();
-    model.models = vec![PlacedModel {
-        model: "cube".to_string(),
-        coat: None,
-        animation: None,
-        expression: BTreeMap::new(),
-        item,
-    }];
+    model.models = vec![placed(item)];
     // On the floor, beside the block and far from it.
     let floor_of = |image: &Image| [0.5, 0.9].map(|down| color(image, 0.5, down)[1]);
     let bounces = vec![Look { bounced_light: true, ..Look::default() }];
@@ -271,4 +305,54 @@ fn a_model_stops_the_light_as_its_shape_does_and_gives_its_own() {
     let image = cube([0.0, 1.0, 0.0], bounces).render(&model, SIDE, SIDE).unwrap();
     let [red, green, _] = color(&image, 0.5, 0.5);
     assert!(red < green / 4.0 && green > 60.0, "{red} {green}");
+}
+
+#[test]
+fn metal_reflects_an_even_sky_in_the_open_and_not_inside_a_closed_house() {
+    let bounces = Look { bounced_light: true, contact_shade: false, ..Look::default() };
+    for roughness in [0.1, 0.5, 1.0] {
+        let metal = Material { metallic: 1.0, roughness, ..Material::default() };
+        let renderer = cube_of(metal, vec![bounces.clone()]);
+        let middle =
+            |frame: &Frame| color(&renderer.render(frame, SIDE, SIDE).unwrap(), 0.5, 0.5)[1];
+        let place = Vec3::new(0.0, 1.5, 0.0);
+        let mut open = frame(Vec3::new(1.5, 2.5, 2.5), place, Vec::new());
+        open.sky = Some(EVEN);
+        open.models = vec![placed(thing(place, Vec3::ONE, [1.0; 3]))];
+        let mut inside = open.clone();
+        inside.items = closed(0.5);
+        let mut alone = open.clone();
+        alone.look = Some(Look { bounced_light: false, ..bounces.clone() });
+        let [open, inside, alone] = [&open, &inside, &alone].map(middle);
+        assert!((open - alone).abs() <= 6.0, "{roughness}: {open} {alone}");
+        assert!(alone > 100.0 && inside < 40.0, "{roughness}: {inside} {alone}");
+    }
+}
+
+#[test]
+fn the_light_goes_evenly_along_a_model_that_crosses_many_probes() {
+    for metallic in [0.0, 1.0] {
+        let material = Material { metallic, ..Material::default() };
+        let renderer = cube_of(material, vec![Look { bounced_light: true, ..Look::default() }]);
+        // A side of 3.6 metres, in the shade of a house whose walls have other colours.
+        let mut frame = frame(Vec3::new(0.0, 2.0, 3.9), Vec3::new(0.0, 2.0, 0.0), house(0.5));
+        frame.items[1].color = [0.9, 0.1, 0.1];
+        frame.items[2].color = [0.1, 0.9, 0.1];
+        frame.sky = Some(EVEN);
+        // Behind the side, so that it only gets what bounces.
+        let lamp = Lamp { color: [30.0; 3], reach: 3.0, ..Lamp::default() };
+        let item = thing(Vec3::new(-3.0, 2.0, 0.7), Vec3::splat(0.05), [1.0; 3]);
+        frame.lamps = vec![PlacedLamp { lamp, item }];
+        let block = thing(Vec3::new(0.0, 2.0, -1.0), Vec3::splat(3.6), [1.0; 3]);
+        frame.models = vec![placed(block)];
+        let image = renderer.render(&frame, SIDE, SIDE).unwrap();
+        for channel in 0..2 {
+            let row: Vec<_> = (6..58_u8)
+                .map(|x| color(&image, f32::from(x) / SIDE as f32, 0.4)[channel])
+                .collect();
+            let most = row.windows(2).map(|it| (it[0] - it[1]).abs()).fold(0.0, f32::max);
+            let whole = row[0] - row[row.len() - 1];
+            assert!(whole > 30.0 && most <= whole / 15.0, "{metallic} {channel}: {most} {whole}");
+        }
+    }
 }

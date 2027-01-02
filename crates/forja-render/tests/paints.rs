@@ -37,6 +37,8 @@ fn sheet(side: u32, smooth: bool, alpha: impl Fn(u32, u32) -> u8) -> SheetArt {
             image: "a.png".to_string(),
             relief: None,
             smooth,
+            thick: false,
+            volume: 0.0,
             lit: false,
             cell: [side, side],
             animations: [("still".to_string(), still)].into(),
@@ -49,6 +51,7 @@ fn sheet(side: u32, smooth: bool, alpha: impl Fn(u32, u32) -> u8) -> SheetArt {
 fn art() -> Art {
     let map = TileMap {
         platforms: String::new(),
+        rim: None,
         sheet: "smooth".to_string(),
         legend: [("#".to_string(), "still".to_string())].into(),
         rows: vec!["###".to_string(); 3],
@@ -234,8 +237,13 @@ fn what_is_farther_goes_first_whatever_the_order_they_come_in() {
 #[test]
 fn what_hides_most_of_the_light_has_a_shadow() {
     let shade = |sheet: &str, paint| {
-        let sun =
-            Sun { direction: [1.0, 0.0, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+        let sun = Sun {
+            direction: [1.0, 0.0, 1.0],
+            color: [1.0; 3],
+            ambient: [0.0; 3],
+            shadows: true,
+            ..Sun::default()
+        };
         // The wall has its shadow to the left, where the sprite does not hide it.
         let sprites = vec![sprite(sheet, item([0.5, 0.0, 1.0], 0.8, RED), paint)];
         let wall = item([0.0, 0.0, -0.5], 6.0, WHITE);

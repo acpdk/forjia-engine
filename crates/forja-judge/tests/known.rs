@@ -6,8 +6,8 @@ use std::f32::consts::PI;
 
 use forja_assets::{Material, Mesh, Model, Vertex};
 use forja_judge::Judge;
-use forja_render::{Frame, Item, PlacedCoat, PlacedLamp, PlacedModel};
-use forja_schema::{Camera, Coat, Lamp, Projection, Shape, Sky, Sun};
+use forja_render::{Art, Frame, Item, PlacedCoat, PlacedLamp, PlacedModel};
+use forja_schema::{Camera, Coat, Fog, Lamp, Projection, Shape, Sky, Sun};
 use glam::{Quat, Vec3};
 
 type Models = BTreeMap<String, Model>;
@@ -299,7 +299,7 @@ fn light_that_may_not_bounce_is_the_one_straight_from_the_lights() {
 }
 
 #[test]
-fn what_has_a_material_of_the_game_is_judged_without_it() {
+fn what_has_a_material_that_is_not_there_is_judged_without_it() {
     let coat = Coat { name: "own".to_string(), numbers: BTreeMap::new() };
     let (_, mut placed) = model(ball(2, false, matt(0.5, 0.0)));
     placed.coat = Some(coat.clone());
@@ -307,9 +307,108 @@ fn what_has_a_material_of_the_game_is_judged_without_it() {
     let mut frame = frame(Vec3::Z * 5.0, Vec3::ZERO);
     frame.coats.push(PlacedCoat { coat, item, grid: None });
     frame.models.push(placed);
-    assert_eq!(Judge::leaves_out(&frame), ["materials of the game"]);
+    let art = Art::default();
+    assert_eq!(Judge::leaves_out(&frame, &art), ["the material own"]);
 
-    let seen = Judge::seen_part(&frame);
+    let seen = Judge::seen_part(&frame, &art);
     assert_eq!((seen.items.len(), seen.coats.len(), seen.models.len()), (1, 0, 1));
-    assert!(Judge::leaves_out(&seen).is_empty());
+    assert!(Judge::leaves_out(&seen, &art).is_empty());
+}
+
+#[test]
+fn a_leaf_that_looks_away_from_its_triangles_takes_light_where_it_looks() {
+    let corners =
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let light = |looks: f32, sun: f32| {
+        let material = Material { metallic: 0.0, double_sided: true, ..matt(0.5, 0.0) };
+        let mut mesh = Mesh { material, ..Mesh::default() };
+        quad(&mut mesh, corners, [Vec3::Z * looks; 4]);
+        let (models, mut leaf) = model(mesh);
+        leaf.item.size[2] = 0.0;
+        let mut frame = frame(Vec3::Z * 3.0, Vec3::ZERO);
+        frame.models.push(leaf);
+        (frame.sun.direction, frame.sun.color) = ([0.0, 0.0, sun], [1.0; 3]);
+        mean(&frame, &models, 2, 4).x
+    };
+    // Its shine is seen only from where it looks.
+    assert!(light(1.0, 1.0) > 0.5);
+    near(light(-1.0, -1.0), 0.5, 1e-3);
+    assert!(light(1.0, -1.0) < 1e-3 && light(-1.0, 1.0) < 1e-3);
+}
+
+/// The share of the light that crosses so many metres of a fog with this visibility.
+fn crossed(metres: f32, visibility: f32) -> f32 {
+    (-3.0 * metres / visibility).exp()
+}
+
+#[test]
+fn a_fog_without_light_has_its_colour_and_leaves_the_background() {
+    let mut frame = frame(Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
+    let fog = Fog { visibility: 10.0, color: Some([0.2; 3]), height: None, lit: false };
+    (frame.fog, frame.background) = (Some(fog), [0.7; 3]);
+    near(mean(&frame, &Models::new(), 4, 4).x, 0.7, 1e-4);
+    // A ball that shines by itself, 4.9 metres from where the camera starts to see.
+    let (models, mut lamp) = model(ball(16, false, matt(0.0, 3.0)));
+    lamp.item.size = [2.0; 3];
+    frame.models = vec![lamp];
+    frame.camera.projection = Projection::Perspective { fov_degrees: 0.1 };
+    let through = crossed(4.9, 10.0);
+    near(mean(&frame, &models, 4, 4).x, 3.0 * through + 0.2 * (1.0 - through), 0.005);
+}
+
+#[test]
+fn a_fog_with_light_sends_that_of_the_sun_and_of_all_sides_to_the_camera() {
+    // It looks at the horizon, where there is nothing.
+    let mut frame = frame(Vec3::ZERO, Vec3::NEG_Z);
+    frame.camera.projection = Projection::Perspective { fov_degrees: 0.1 };
+    let fog = Fog { visibility: 1000.0, color: Some([0.8; 3]), height: None, lit: true };
+    (frame.fog, frame.background) = (Some(fog), [0.5; 3]);
+    frame.sun.ambient = [0.6; 3];
+    let through = crossed(1000.0, 1000.0);
+    let around = 0.5 * through + 0.8 * 0.6 * (1.0 - through);
+    near(mean(&frame, &Models::new(), 4, 4).x, around, 0.005);
+    // The sun is behind the camera, so that its light turns back: 0.75 / 1.5^3 of what is usual.
+    (frame.sun.color, frame.sun.direction) = ([2.0; 3], [0.0, 0.0, 1.0]);
+    let of_sun = 0.8 * 2.0 * 0.25 * (0.75 / 3.375) * (1.0 - through);
+    near(mean(&frame, &Models::new(), 4, 4).x, around + of_sun, 0.005);
+    // It turns no more than its bounces, and the first turn is one.
+    let models = Models::new();
+    let straight = Judge::new(&frame, &models).with_bounces(0).picture(4, 4, 4).light[0].x;
+    near(straight, around + of_sun, 0.005);
+}
+
+#[test]
+fn a_fog_that_sends_on_all_its_light_loses_none() {
+    // Inside a ball that shines the same everywhere, there is the same light everywhere.
+    let (models, mut whole) = model(ball(16, true, matt(0.0, 1.0)));
+    whole.item.size = [20.0; 3];
+    let mut frame = frame(Vec3::new(3.0, 1.0, 0.0), Vec3::ZERO);
+    frame.models = vec![whole];
+    let fog = Fog { visibility: 15.0, color: None, height: Some(4.0), lit: true };
+    frame.fog = Some(fog);
+    near(mean(&frame, &models, 8, 256).x, 1.0, 0.01);
+}
+
+#[test]
+fn a_fog_takes_light_from_a_lamp_and_sends_it_beside() {
+    let floor = thing(Shape::Box, Vec3::new(0.0, -0.5, 0.0), Vec3::new(99.0, 1.0, 99.0), [0.5; 3]);
+    let mut frame = frame(Vec3::new(0.0, 0.2, 0.0), Vec3::new(0.0, 0.0, 0.01));
+    frame.camera.projection = Projection::Perspective { fov_degrees: 1.0 };
+    frame.items = vec![floor];
+    let lamp = Lamp { color: [4.0; 3], reach: 100.0, shadows: true, ..Lamp::default() };
+    let bulb = thing(Shape::Box, Vec3::new(0.0, 2.0, 0.0), Vec3::splat(0.1), [1.0; 3]);
+    frame.lamps = vec![PlacedLamp { lamp, item: bulb }];
+    let models = Models::new();
+    let light = |frame: &Frame, bounces: u32| {
+        let picture = Judge::new(frame, &models).with_bounces(bounces).picture(8, 8, 64);
+        picture.light.iter().sum::<Vec3>().x / 64.0
+    };
+    near(light(&frame, 0), 0.5, 0.01);
+    // A black fog only takes light: on the 2 metres to the floor, and the 0.2 to the camera.
+    let fog = |color| Fog { visibility: 6.0, color: Some([color; 3]), height: None, lit: true };
+    frame.fog = Some(fog(0.0));
+    near(light(&frame, 0), 0.5 * crossed(2.1, 6.0), 0.02);
+    frame.fog = Some(fog(1.0));
+    let white = light(&frame, 9);
+    assert!(white > 0.5 * crossed(2.1, 6.0) * 1.02, "{white}");
 }

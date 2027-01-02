@@ -4,17 +4,21 @@ use std::sync::Arc;
 
 use forja_schema::{Camera, MusicTrack, SILENCE_DB, SOUND_RATE, SoundLoop};
 use kira::backend::{Backend, Renderer};
+use kira::effect::Effect;
+use kira::info::Info;
 use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
-use kira::{AudioManager, AudioManagerSettings, Capacities, Decibels};
+use kira::{AudioManager, AudioManagerSettings, Capacities, Decibels, Frame};
 use serde::{Deserialize, Serialize};
 
 use crate::SoundBank;
 use crate::ahead::Coming;
 use crate::bank::Cue;
+use crate::ducking::ducking;
 use crate::limiter::{Limiter, LowestGain};
 use crate::loops::{Loops, PlacedLoop};
 use crate::music::{Music, count};
-use crate::place::{Placement, place};
+use crate::path_filter::PathModel;
+use crate::place::{Placement, SoundSource};
 use crate::rooms::{RoomBox, Rooms};
 use crate::voice::{Bus, Ready};
 
@@ -36,6 +40,7 @@ pub struct Mixer {
     played: BTreeMap<String, u64>,
     dropped: u64,
     group: Bus,
+    path_model: PathModel,
     music: Music,
     music_heard: BTreeMap<String, u64>,
     lowest_gain: Arc<LowestGain>,
@@ -97,7 +102,7 @@ impl Mixer {
             },
             Err(never) => match never {},
         };
-        let music_track = TrackBuilder::new().sound_capacity(1).volume(decibels(volumes.music));
+        let mut music_track = TrackBuilder::new().sound_capacity(1).volume(decibels(volumes.music));
         let mut effects_track = TrackBuilder::new()
             .sound_capacity(KIRA_CAPACITY)
             .sub_track_capacity(1)
@@ -107,16 +112,29 @@ impl Mixer {
             effects_track.add_built_effect(Box::new(echo));
             rooms
         });
+        let strength = |volume| Decibels(decibels(volume)).as_amplitude();
+        // What nobody hears must not make the rest quieter.
+        let heard = if bank.is_only_music { 0.0 } else { 1.0 };
+        let group =
+            Bus { coming, volume: heard * strength(volumes.effects), for_headphones: false };
+        let music_strength = strength(volumes.music);
+        if bank.music_ducking_db > 0.0 {
+            let (sidechain, ducker) =
+                ducking(strength(volumes.effects), music_strength, bank.music_ducking_db);
+            effects_track.add_built_effect(Box::new(sidechain));
+            music_track.add_built_effect(Box::new(ducker));
+        }
+        if bank.is_only_music {
+            effects_track.add_built_effect(Box::new(Silent));
+        }
         let tracks = (manager.add_sub_track(music_track), manager.add_sub_track(effects_track));
         let (Ok(mut music_track), Ok(mut effects)) = tracks else {
             unreachable!("the capacity is enough for both tracks")
         };
         let music_heard = bank.music.keys().map(|name| (name.clone(), 0)).collect();
-        let strength = |volume| Decibels(decibels(volume)).as_amplitude();
-        let (music, players) = Music::new(bank.music, coming.clone(), strength(volumes.music));
+        let (music, players) = Music::new(bank.music, group.coming.clone(), music_strength);
         let Ok(()) = music_track.play(players) else { unreachable!("the track has room for it") };
-        let group = Bus { coming, volume: strength(volumes.effects), for_headphones: false };
-        let loops = Loops::new(bank.loops, &mut effects, group.clone());
+        let loops = Loops::new(bank.loops, &mut effects, group.clone(), bank.path_model);
         let played = bank.cues.keys().map(|kind| (kind.clone(), 0)).collect();
         let mixer = Self {
             effects,
@@ -124,8 +142,9 @@ impl Mixer {
             rooms,
             cues: bank.cues,
             played,
-            group,
             dropped: 0,
+            group,
+            path_model: bank.path_model,
             music,
             music_heard,
             lowest_gain,
@@ -143,37 +162,37 @@ impl Mixer {
     }
 
     /// Plays the sound of an event of this `kind`, if it has one, as heard from `camera`. Without
-    /// a `position` it comes from the centre.
-    pub fn play(&mut self, kind: &str, position: Option<[f32; 3]>, camera: &Camera) {
+    /// a `source` it comes from the centre.
+    pub fn play(&mut self, kind: &str, source: Option<SoundSource>, camera: &Camera) {
         let (Some(cue), Some(times)) = (self.cues.get(kind), self.played.get_mut(kind)) else {
             return;
         };
         let turn = times.checked_rem(cue.variants.len() as u64).unwrap_or(0) as usize;
         *times = times.saturating_add(1);
-        let Placement { volume_db, pan } = position
-            .map_or(Placement { volume_db: 0.0, pan: 0.0 }, |at| place(camera, at, cue.fade));
+        let Placement { volume_db, pan, way } =
+            Placement::of(source, camera, cue.fade, self.path_model);
         let volume_db = cue.volume_db + volume_db;
         let Some(sound) = cue.variants.get(turn).filter(|_| volume_db > SILENCE_DB) else {
             return;
         };
         let is_full = self.effects.num_sounds() >= MAX_VOICES;
         let data = sound.volume(volume_db);
-        let ready = Ready::recording(data, pan, &self.group).filter(|_| !is_full);
+        let ready = Ready::recording(data, pan, way, &self.group).filter(|_| !is_full);
         if ready.is_none_or(|ready| self.effects.play(ready).is_err()) {
             self.dropped = self.dropped.saturating_add(1);
         }
     }
 
     /// Makes `loops` the sounds that last, from now on. Each comes from the place of its entity,
-    /// which `position_of` gives. It takes the `seconds` of a tick to reach what is new.
+    /// which `source_of` gives. It takes the `seconds` of a tick to reach what is new.
     pub fn set_loops(
         &mut self,
         loops: &[SoundLoop],
-        position_of: impl Fn(&str) -> Option<[f32; 3]>,
+        source_of: impl Fn(&str) -> Option<SoundSource>,
         camera: &Camera,
         seconds: f32,
     ) {
-        self.loops.set(&PlacedLoop::all(loops, position_of), camera, seconds);
+        self.loops.set(&PlacedLoop::all(loops, source_of), camera, seconds);
     }
 
     /// Lets the events and the loops sound as in the smallest of `rooms` around the player that has an
@@ -203,6 +222,11 @@ impl Mixer {
     /// For how many ticks each track of music has been heard.
     pub fn music_heard(&self) -> &BTreeMap<String, u64> {
         &self.music_heard
+    }
+
+    /// Whether [`SoundSource::occlusion`] is heard, so that a game does not look for it in vain.
+    pub fn has_occlusion(&self) -> bool {
+        self.path_model.occlusion
     }
 
     /// For how many ticks each loop has been heard.
@@ -239,6 +263,15 @@ const FAINTEST_DB: f32 = SILENCE_DB + 1.0;
 fn decibels(volume: f32) -> f32 {
     let volume = volume.clamp(0.0, 1.0);
     if volume > 0.0 { (10.0 * volume.log2()).max(FAINTEST_DB) } else { SILENCE_DB }
+}
+
+/// Lets nothing through.
+struct Silent;
+
+impl Effect for Silent {
+    fn process(&mut self, frames: &mut [Frame], _: f64, _: &Info) {
+        frames.fill(Frame::ZERO);
+    }
 }
 
 /// Keeps what Kira made for a sound card, so that any thread or file can ask for the mix.

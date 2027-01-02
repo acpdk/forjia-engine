@@ -9,7 +9,9 @@ use glam::Mat4;
 use wgpu::util::DeviceExt;
 
 use crate::clusters::Clusters;
+use crate::coat_images::CoatImages;
 use crate::detail::UNSEEN;
+use crate::device::Device;
 use crate::frame::to_bytes;
 use crate::pyramid::{Builder, Pyramid};
 use crate::sight::Sight;
@@ -24,17 +26,25 @@ const MOST_PAIRS: u32 = 16_000_000;
 /// Bytes from one `Batch` to the next, as the default limits ask.
 const BATCH_STEP: usize = 256;
 /// Numbers of a `Batch`.
-const BATCH_NUMBERS: usize = 6;
+const BATCH_NUMBERS: usize = 7;
 const BATCH_BYTES: usize = size_of::<[u32; BATCH_NUMBERS]>();
 /// Numbers of a draw.
 const DRAW_NUMBERS: u32 = 4;
 const NUMBER: u32 = size_of::<u32>() as u32;
+
+/// Where a material of the game finds its numbers in the group of bindings of a draw.
+pub(crate) const BINDING_OF_COATS: u32 = 4;
+
+/// How they are drawn, by whether they are double sided.
+pub(crate) type Pipelines = BTreeMap<(Stage, bool), LatePipeline>;
 
 /// The clusters of a mesh in the graphics card.
 pub(crate) struct Cut {
     clusters: wgpu::Buffer,
     count: u32,
     most_corners: u32,
+    /// As in [`Clusters`].
+    replaced: Vec<f32>,
     /// Made when it is first drawn like this.
     group: OnceCell<wgpu::BindGroup>,
 }
@@ -42,7 +52,17 @@ pub(crate) struct Cut {
 impl Cut {
     pub(crate) fn new(clusters: &Clusters, clusters_buffer: wgpu::Buffer) -> Self {
         let (count, most_corners) = (clusters.count(), clusters.most_corners);
-        Self { clusters: clusters_buffer, count, most_corners, group: OnceCell::new() }
+        let replaced = clusters.replaced.clone();
+        Self { clusters: clusters_buffer, count, most_corners, replaced, group: OnceCell::new() }
+    }
+
+    /// How many clusters, from the first, may be drawn where a mistake of `most` metres is not seen.
+    pub(crate) fn count_with(&self, most: f32) -> u32 {
+        u32::try_from(self.replaced.partition_point(|it| *it > most)).unwrap_or(u32::MAX)
+    }
+
+    pub(crate) fn count(&self) -> u32 {
+        self.count
     }
 }
 
@@ -53,15 +73,42 @@ pub(crate) struct Mesh<'a> {
     pub(crate) indices: &'a wgpu::Buffer,
     pub(crate) material: &'a wgpu::BindGroup,
     pub(crate) is_double_sided: bool,
+    /// How many of its clusters to look at.
+    pub(crate) count: u32,
     /// Its places in the buffer.
     pub(crate) places: Range<u32>,
+}
+
+/// The material of the game that some meshes have.
+pub(crate) struct Coated<'a> {
+    pub(crate) pipelines: &'a Pipelines,
+    /// The numbers of each of their places.
+    pub(crate) numbers: wgpu::Buffer,
+    pub(crate) images: &'a CoatImages,
+    /// Metres that it may take a corner from its place.
+    pub(crate) reach: f32,
+}
+
+/// The meshes of a model, and their material when it is one of the game.
+pub(crate) struct Group<'a, M> {
+    pub(crate) meshes: M,
+    pub(crate) coated: Option<Coated<'a>>,
 }
 
 /// A mesh in as many places as one dispatch looks at.
 struct Batch<'a> {
     mesh: Mesh<'a>,
+    /// Its place in the materials of the picture.
+    look: usize,
     first_pair: u32,
     pairs: u32,
+}
+
+/// How the meshes of a group are drawn.
+struct Drawing<'a> {
+    /// Those of a material of the game.
+    pipelines: Option<&'a Pipelines>,
+    group: wgpu::BindGroup,
 }
 
 /// What to choose from in a picture.
@@ -77,7 +124,7 @@ pub(crate) struct Choices<'a> {
     /// How much each draw draws, and the same before anything is chosen.
     draws: wgpu::Buffer,
     no_draws: wgpu::Buffer,
-    group: wgpu::BindGroup,
+    drawings: Vec<Drawing<'a>>,
 }
 
 /// The batches of a picture with something in sight.
@@ -107,10 +154,12 @@ pub(crate) struct Cull {
     of_choice: wgpu::BindGroupLayout,
     of_draw: wgpu::BindGroupLayout,
     of_mesh: wgpu::BindGroupLayout,
+    /// `of_draw` with what a material of the game reads.
+    of_coated: wgpu::BindGroupLayout,
+    for_coated: wgpu::PipelineLayout,
     first: wgpu::ComputePipeline,
     second: wgpu::ComputePipeline,
-    /// By whether they are double sided.
-    pipelines: BTreeMap<(Stage, bool), LatePipeline>,
+    pipelines: Pipelines,
     builder: Builder,
     pyramids: RefCell<BTreeMap<Target, Pyramid>>,
     /// How much was drawn last.
@@ -119,11 +168,7 @@ pub(crate) struct Cull {
 }
 
 impl Cull {
-    pub(crate) fn new(
-        device: &wgpu::Device,
-        views: &Views,
-        materials: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub(crate) fn new(device: &Device, views: &Views, materials: &wgpu::BindGroupLayout) -> Self {
         let (compute, vertex) = (wgpu::ShaderStages::COMPUTE, wgpu::ShaderStages::VERTEX);
         let (read, write) = (storage(true), storage(false));
         let depths = wgpu::BindingType::Texture {
@@ -136,7 +181,16 @@ impl Cull {
             compute,
             &[uniform(true), uniform(false), read, write, write, write, depths],
         );
-        let of_draw = layout_of(device, vertex, &[uniform(true), read, read, read]);
+        let entries = entries_of(vertex, &[uniform(true), read, read, read]);
+        let numbers = wgpu::BindGroupLayoutEntry {
+            binding: BINDING_OF_COATS,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: read,
+            count: None,
+        };
+        let images = CoatImages::layout(BINDING_OF_COATS + 1);
+        let with_coat: Vec<_> = entries.iter().copied().chain([numbers]).chain(images).collect();
+        let [of_draw, of_coated] = [&entries, &with_coat].map(|it| create_layout(device, it));
         let of_mesh = layout_of(device, compute | vertex, &[read; 3]);
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -165,6 +219,7 @@ impl Cull {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
+            include_str!("sheen.wgsl"),
             include_str!("surface.wgsl"),
             include_str!("model.wgsl"),
             include_str!("plain.wgsl"),
@@ -172,22 +227,18 @@ impl Cull {
             include_str!("chosen.wgsl")
         );
         let shader = Stage::compile(device, "clusters", source);
-        let for_draw =
-            layout(&[Some(&views.layout), Some(materials), Some(&of_draw), Some(&of_mesh)]);
-        let looks = Self::STAGES.into_iter().flat_map(|stage| [(stage, false), (stage, true)]);
-        let pipelines = looks.map(|look| {
-            let (device, layout, shader) = (device.clone(), for_draw.clone(), shader.clone());
-            let create = move || create_pipeline(&device, &layout, &shader, look);
-            (look, LatePipeline::new(Box::new(create)))
+        let [for_draw, for_coated] = [&of_draw, &of_coated].map(|of_draw| {
+            layout(&[Some(&views.layout), Some(materials), Some(of_draw), Some(&of_mesh)])
         });
-        let pipelines = pipelines.collect();
         Self {
             first: choose("first"),
             second: choose("second"),
             of_choice,
             of_draw,
             of_mesh,
-            pipelines,
+            of_coated,
+            pipelines: pipelines_of(device, &for_draw, &shader),
+            for_coated,
             builder: Builder::new(device),
             pyramids: RefCell::default(),
             #[cfg(test)]
@@ -200,14 +251,22 @@ impl Cull {
     pub(crate) const STAGES: [Stage; 6] =
         [Stage::Picture, Stage::Around, Stage::Flat, Stage::Depth, Stage::Moved, Stage::Shiny];
 
-    /// Gets ready to choose from `meshes`, that may be `mistake` pixels wrong, or nothing when there are none or too many. `moves` has
-    /// how each place moved, if any did.
-    pub(crate) fn prepare<'a>(
+    /// Those of a material of the game with that `shader`.
+    pub(crate) fn pipelines_of_coat(&self, device: &Device, shader: &str) -> Pipelines {
+        let shader = Stage::compile_whole(device, "clusters", shader.to_string());
+        pipelines_of(device, &self.for_coated, &shader)
+    }
+
+    /// Gets ready to choose from `groups`, that may be `mistake` pixels wrong, or nothing when there
+    /// are none or too many. `moves` has how each place moved, if any did.
+    pub(crate) fn prepare<'a, M: Iterator<Item = Mesh<'a>>>(
         &self,
         device: &wgpu::Device,
-        (meshes, mistake): (impl Iterator<Item = Mesh<'a>>, f32),
+        (groups, mistake): (impl Iterator<Item = Group<'a, M>>, f32),
         (places, moves): (&wgpu::Buffer, Option<&wgpu::Buffer>),
     ) -> Option<Choices<'a>> {
+        let (meshes, coats): (Vec<_>, Vec<_>) =
+            groups.map(|group| (group.meshes, group.coated)).unzip();
         let batches = in_batches(meshes)?;
         let last = batches.last()?;
         let pairs = last.first_pair.saturating_add(last.pairs);
@@ -215,9 +274,18 @@ impl Cull {
         for (index, batch) in (0_u32..).zip(&batches) {
             let draws = index.saturating_mul(2 * DRAW_NUMBERS);
             let Mesh { places, cut, .. } = &batch.mesh;
+            let reach = coats.get(batch.look).and_then(Option::as_ref).map_or(0.0, |it| it.reach);
             for is_second in [0, 1] {
-                let of_batch: [u32; BATCH_NUMBERS] =
-                    [places.start, cut.count, batch.first_pair, batch.pairs, draws, is_second];
+                let (first, pairs) = (batch.first_pair, batch.pairs);
+                let of_batch: [u32; BATCH_NUMBERS] = [
+                    places.start,
+                    batch.mesh.count,
+                    first,
+                    pairs,
+                    draws,
+                    is_second,
+                    reach.to_bits(),
+                ];
                 numbers.extend(of_batch.iter().flat_map(|it| it.to_le_bytes()));
                 numbers.resize(numbers.len().next_multiple_of(BATCH_STEP), 0);
                 no_draws.extend([cut.most_corners, 0, 0, 0].iter().flat_map(|it| it.to_le_bytes()));
@@ -249,8 +317,18 @@ impl Cull {
             // Nobody reads them when nothing moved.
             moves.unwrap_or(places).as_entire_binding(),
         ];
+        let plain = bind(device, &self.of_draw, resources.clone());
+        let drawing = |coated: Option<Coated<'a>>| {
+            let Some(Coated { pipelines, numbers, images, .. }) = coated else {
+                return Drawing { pipelines: None, group: plain.clone() };
+            };
+            let resources = resources.iter().cloned().chain([numbers.as_entire_binding()]);
+            let resources = resources.chain(images.resources());
+            let group = bind(device, &self.of_coated, resources);
+            Drawing { pipelines: Some(pipelines), group }
+        };
         Some(Choices {
-            group: bind(device, &self.of_draw, resources),
+            drawings: coats.into_iter().map(drawing).collect(),
             places: places.clone(),
             states: empty(of_pairs, wgpu::BufferUsages::empty()),
             draws: empty(no_draws.len() as u64, usage),
@@ -361,12 +439,14 @@ impl Cull {
     ) {
         for (index, batch) in seen.batches() {
             let mesh = &batch.mesh;
-            let Some(pipeline) = self.pipelines.get(&(stage, mesh.is_double_sided)) else {
+            let Some(drawing) = seen.choices.drawings.get(batch.look) else { continue };
+            let pipelines = drawing.pipelines.unwrap_or(&self.pipelines);
+            let Some(pipeline) = pipelines.get(&(stage, mesh.is_double_sided)) else {
                 continue;
             };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(1, mesh.material, &[]);
-            pass.set_bind_group(2, &seen.choices.group, &[offset_of(index, is_rest)]);
+            pass.set_bind_group(2, &drawing.group, &[offset_of(index, is_rest)]);
             pass.set_bind_group(3, self.group_of(device, mesh), &[]);
             let draw = index.saturating_mul(2).saturating_add(is_rest.into()) as u64;
             let bytes = u64::from(DRAW_NUMBERS.saturating_mul(NUMBER));
@@ -397,18 +477,22 @@ impl Seen<'_> {
 }
 
 /// Nothing when they have too many pairs.
-fn in_batches<'a>(meshes: impl Iterator<Item = Mesh<'a>>) -> Option<Vec<Batch<'a>>> {
+fn in_batches<'a>(
+    groups: impl IntoIterator<Item = impl Iterator<Item = Mesh<'a>>>,
+) -> Option<Vec<Batch<'a>>> {
+    let groups = groups.into_iter().enumerate();
+    let meshes = groups.flat_map(|(look, meshes)| meshes.map(move |mesh| (look, mesh)));
     let mut batches = Vec::new();
     let mut first_pair = 0_u32;
-    for mesh in meshes.filter(|mesh| mesh.cut.count > 0) {
-        let count = mesh.cut.count;
+    for (look, mesh) in meshes.filter(|(_, mesh)| mesh.count > 0) {
+        let count = mesh.count;
         let most_places = BATCH_PAIRS.checked_div(count).filter(|it| *it > 0)?;
         let mut start = mesh.places.start;
         while start < mesh.places.end {
             let end = start.saturating_add(most_places).min(mesh.places.end);
             let pairs = end.saturating_sub(start).saturating_mul(count);
             let mesh = Mesh { places: start..end, ..mesh };
-            batches.push(Batch { mesh, first_pair, pairs });
+            batches.push(Batch { mesh, look, first_pair, pairs });
             first_pair = first_pair.saturating_add(pairs);
             start = end;
         }
@@ -448,22 +532,36 @@ fn layout_of(
     visibility: wgpu::ShaderStages,
     kinds: &[wgpu::BindingType],
 ) -> wgpu::BindGroupLayout {
+    create_layout(device, &entries_of(visibility, kinds))
+}
+
+fn entries_of(
+    visibility: wgpu::ShaderStages,
+    kinds: &[wgpu::BindingType],
+) -> Vec<wgpu::BindGroupLayoutEntry> {
     let entry = |(binding, ty): (u32, &wgpu::BindingType)| wgpu::BindGroupLayoutEntry {
         binding,
         visibility,
         ty: *ty,
         count: None,
     };
+    (0..).zip(kinds).map(entry).collect()
+}
+
+fn create_layout(
+    device: &wgpu::Device,
+    entries: &[wgpu::BindGroupLayoutEntry],
+) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("clusters"),
-        entries: &(0..).zip(kinds).map(entry).collect::<Vec<_>>(),
+        entries,
     })
 }
 
-fn bind<const COUNT: usize>(
+fn bind<'a>(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    resources: [wgpu::BindingResource<'_>; COUNT],
+    resources: impl IntoIterator<Item = wgpu::BindingResource<'a>>,
 ) -> wgpu::BindGroup {
     let entry = |(binding, resource)| wgpu::BindGroupEntry { binding, resource };
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -471,6 +569,21 @@ fn bind<const COUNT: usize>(
         layout,
         entries: &(0..).zip(resources).map(entry).collect::<Vec<_>>(),
     })
+}
+
+/// All wait until they are used.
+fn pipelines_of(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+) -> Pipelines {
+    let looks = Cull::STAGES.into_iter().flat_map(|stage| [(stage, false), (stage, true)]);
+    let pipelines = looks.map(|look| {
+        let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+        let create = move || create_pipeline(&device, &layout, &shader, look);
+        (look, LatePipeline::new(Box::new(create)))
+    });
+    pipelines.collect()
 }
 
 fn create_pipeline(

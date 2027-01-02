@@ -8,9 +8,13 @@
 @group(2) @binding(3) var smoothing: sampler;
 
 // The picture is there already, so what it reflects is looked for in it.
-fn from_picture(clip: vec4f, place: vec3f, normal: vec3f, mirror: vec3f, roughness: f32) -> vec4f {
+override IS_WAITING: bool = false;
+fn from_picture(clip: vec4f, place: vec3f, normal: vec3f, mirror: vec3f, roughness: f32, share: vec3f) -> vec4f {
+    let counts = counts_in_picture(max(share.r, max(share.g, share.b)));
+    if counts <= 0 { return vec4f(0); }
     let to_eye = max(dot(normal, toward_eye(place)), 0.02);
-    return found_in_picture(clip, place, metres_away(clip.z), normal, mirror, roughness, to_eye);
+    let found = found_in_picture(clip, place, metres_away(clip.z), normal, mirror, roughness, to_eye);
+    return vec4f(found.rgb, found.a * counts);
 }
 
 // Metres in front of the camera of what the picture has there.

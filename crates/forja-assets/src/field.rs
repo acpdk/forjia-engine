@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use glam::{BVec3, UVec3, Vec2, Vec3};
 
@@ -6,8 +7,10 @@ use crate::{Alpha, Material, Mesh, Model, Texture, TextureUse, Wrap};
 
 /// Metres of a side of a cell, unless the model is too small or too large for it.
 const CELL_METRES: f32 = 0.25;
-/// Fewest and most cells along the longest side of a model.
+/// Fewest cells along the longest side of a model, and most of them unless it is low or thin.
 const CELLS: [f32; 2] = [24.0, 96.0];
+/// How much smaller the cells of a wide model get each time that there is room for more of them.
+const FINER: f32 = 1.1;
 /// Empty cells around the model.
 const MARGIN: f32 = 1.0;
 /// Points looked at along a cell of each triangle, and most of them in a model.
@@ -76,7 +79,15 @@ impl Model {
             return None;
         }
         let [fewest, most] = CELLS;
-        let cell = longest / (longest / CELL_METRES).clamp(fewest, most);
+        let mut cell = longest / (longest / CELL_METRES).clamp(fewest, most);
+        // One that is wide and low, as a ground, has smaller cells without having too many.
+        let count =
+            |cell: f32| ((extent / cell).ceil().max(Vec3::ONE) + 2.0 * MARGIN).element_product();
+        // As many as a model that is as wide as it is high and deep.
+        let room = Vec3::splat(most + 2.0 * MARGIN).element_product();
+        while cell > CELL_METRES && count(cell / FINER) <= room {
+            cell = (cell / FINER).max(CELL_METRES);
+        }
         let size = (extent / cell).ceil().max(Vec3::ONE) + 2.0 * MARGIN;
         // The model stays in the middle.
         let corner = low.midpoint(high) - size * cell / 2.0;
@@ -98,7 +109,7 @@ impl Model {
 
 impl Grid {
     /// Adds the surface of the triangles, as points about `step` away from each other.
-    fn add(&mut self, mesh: &Mesh, textures: &[Texture], step: f32) {
+    fn add(&mut self, mesh: &Mesh, textures: &[Arc<Texture>], step: f32) {
         let material = &mesh.material;
         for corners in triangles(mesh) {
             let places = corners.map(|it| it.0);
@@ -127,7 +138,7 @@ impl Grid {
         corners: [Corner; 3],
         weights: [f32; 3],
         normal: Vec3,
-        (material, textures): (&Material, &[Texture]),
+        (material, textures): (&Material, &[Arc<Texture>]),
     ) {
         let (mut place, mut uv) = (Vec3::ZERO, Vec2::ZERO);
         let (mut tint, mut opacity) = (Vec3::ZERO, 0.0);
@@ -290,7 +301,7 @@ fn area_of([a, b, c]: [Vec3; 3]) -> f32 {
 }
 
 /// The colour of the pixel of a texture, linear, and its opacity; white without it.
-fn color_at(texture: Option<TextureUse>, textures: &[Texture], uv: Vec2) -> (Vec3, f32) {
+fn color_at(texture: Option<TextureUse>, textures: &[Arc<Texture>], uv: Vec2) -> (Vec3, f32) {
     let white = (Vec3::ONE, 1.0);
     let Some(texture) = texture else { return white };
     let Some(image) = textures.get(texture.index) else { return white };

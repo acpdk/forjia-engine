@@ -6,6 +6,7 @@ use wgpu::util::DeviceExt;
 
 use crate::coats::seconds_of;
 use crate::frame::to_bytes;
+use crate::sight::together;
 use crate::{Frame, Item};
 
 /// The rows that take a point to where it was.
@@ -81,6 +82,13 @@ impl Steps {
         self.rows.extend([0, 1, 2].iter().flat_map(|row| step.row(*row).to_array()));
     }
 
+    /// Adds places whose things stay there, and bend or not.
+    pub(crate) fn push_all(&mut self, count: usize, bend: bool) {
+        self.moved.resize(self.moved.len().saturating_add(count), bend);
+        let row = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        self.rows.extend(std::iter::repeat_n(row, count).flatten());
+    }
+
     pub(crate) fn finish(self, device: &wgpu::Device) -> Option<Moves> {
         self.moved.contains(&true).then(|| Moves {
             buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -97,8 +105,7 @@ impl Moves {
     /// The places among `places` that moved.
     pub(crate) fn among(&self, places: Vec<Range<u32>>) -> Vec<Range<u32>> {
         let has_moved = |place: &u32| self.moved.get(*place as usize) == Some(&true);
-        let moved = places.into_iter().flatten().filter(has_moved);
-        moved.map(|place| place..place.saturating_add(1)).collect()
+        together(places.into_iter().flatten().filter(has_moved))
     }
 
     /// How the shader reads the buffer.

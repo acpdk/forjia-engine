@@ -5,18 +5,20 @@ use std::sync::Arc;
 use forja_physics::{Ground, Physics, Ray, RayHit, Solid};
 use forja_pieces::Piece;
 use forja_schema::{
-    Actor, Breaks, Camera, Cloth, Coat, Emitter, Entity, EntityPhysics, Fog, Hair, Label, Lamp,
-    Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, Smoke, Sprite, Sun, Text, TileChanges,
-    TileMap, Value, Water, Wind, Worn, unique_names,
+    Actor, Breaks, Camera, Cloth, Coat, Copies, Emitter, Entity, EntityPhysics, Fog, Hair, Label,
+    Lamp, Land, Look, Menu, ModelAnimation, Paint, Scene, Shape, Sky, SlowThing, Smoke, Sprite,
+    Sun, Text, TileChanges, TileMap, Value, Water, Wind, Worn, unique_names,
 };
 use glam::{EulerRot, Quat, Vec3};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
+use crate::View;
 use crate::grid::Grid;
 use crate::looks::Looks;
 use crate::menu::{MenuChoice, MenuState};
+use crate::pools::Pools;
 use crate::puppets::Puppets;
 use crate::ripples::{Ripple, Ripples};
 use crate::smoke::{SmokeCloud, SmokeHole, Smokes};
@@ -32,7 +34,7 @@ const EARTH: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct World<S> {
-    tick: u64,
+    pub(crate) tick: u64,
     /// Every entity by id, always visited in the same order.
     #[serde(deserialize_with = "unique_names")]
     pub bodies: BTreeMap<String, Body>,
@@ -73,6 +75,12 @@ pub struct World<S> {
     /// The tile maps of the scene. Left out of the hash because nothing changes them.
     #[serde(skip)]
     pub(crate) maps: Arc<BTreeMap<String, TileMap>>,
+    /// The grounds of the scene. Left out of the hash because nothing changes them.
+    #[serde(skip)]
+    pub(crate) lands: Arc<BTreeMap<String, Land>>,
+    /// Where the copies of the scene are, for the same reason.
+    #[serde(skip)]
+    pub(crate) copies: Arc<BTreeMap<String, Copies>>,
     /// Left out of the hash because no rule changes it.
     #[serde(skip)]
     pub(crate) puppets: Puppets,
@@ -101,6 +109,9 @@ pub struct World<S> {
     /// The cloth and the hair.
     #[serde(default, skip_serializing_if = "SoftThings::is_empty")]
     pub(crate) soft: SoftThings,
+    /// What the pools have.
+    #[serde(default, skip_serializing_if = "Pools::is_empty")]
+    pub(crate) pools: Pools,
 }
 
 /// One entity during the game.
@@ -148,6 +159,12 @@ pub struct Body {
     pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from the scene.
     pub map: Option<String>,
+    /// Name of the places, from the scene, in which its model is drawn instead of here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<String>,
+    /// Name of the ground to draw instead of the shape, from the scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub land: Option<String>,
     /// The tiles of its map that [`World::set_tile`] changed.
     #[serde(default, skip_serializing_if = "TileChanges::is_empty")]
     pub changed_tiles: TileChanges,
@@ -168,6 +185,9 @@ pub struct Body {
     /// Water that fills its box up to the top, instead of its shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<Water>,
+    /// Its box is a pool where substances move. [`World::pour`] adds more of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<forja_schema::Pool>,
     /// Whether its box is a room, in which light bounces and what shines reflects the things.
     pub room: bool,
     /// The smoke that comes out of it. To start it, give it the tick of the world.
@@ -177,7 +197,7 @@ pub struct Body {
     /// `fullness` hangs it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloth: Option<Cloth>,
-    /// Hair that grows from it. The rules may change it; another size, `length` or `cover` combs it
+    /// Hair that grows from it. The rules may change it; another size, `length` or `guides` combs it
     /// again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hair: Option<Hair>,
@@ -213,6 +233,44 @@ pub struct Event {
     pub position: Option<Vec3>,
 }
 
+impl<S: Clone + Serialize> World<S> {
+    /// The same world, with only the events of the last tick.
+    pub(crate) fn fork(&self) -> Self {
+        Self {
+            tick: self.tick,
+            bodies: self.bodies.clone(),
+            state: self.state.clone(),
+            camera: self.camera.clone(),
+            background: self.background,
+            sun: self.sun.clone(),
+            sky: self.sky.clone(),
+            fog: self.fog.clone(),
+            wind: self.wind.clone(),
+            look: self.look.clone(),
+            texts: self.texts.clone(),
+            random: self.random.clone(),
+            physics: self.physics.clone(),
+            trails: self.trails.clone(),
+            ripples: self.ripples.clone(),
+            looks: self.looks.clone(),
+            maps: self.maps.clone(),
+            lands: self.lands.clone(),
+            copies: self.copies.clone(),
+            puppets: self.puppets.clone(),
+            events_total: self.events_total,
+            events_hash: self.events_hash,
+            menus: self.menus.clone(),
+            menu: self.menu.clone(),
+            level: self.level.clone(),
+            entering: self.entering.clone(),
+            smokes: self.smokes.clone(),
+            soft: self.soft.clone(),
+            pools: self.pools.clone(),
+            events: self.new_events().cloned().collect(),
+        }
+    }
+}
+
 impl<S: Serialize> World<S> {
     pub(crate) fn new(scene: &Scene, state: S) -> Self {
         let mut world = Self::without_physics(scene, state);
@@ -224,9 +282,10 @@ impl<S: Serialize> World<S> {
     /// Finds what touches where the bodies are now, and hangs the cloth and the hair there.
     pub(crate) fn start_physics(&mut self, scene: &Scene) {
         self.physics = scene.physics.as_ref().map(|settings| {
-            Physics::new(settings, self.maps.clone(), &mut solids_of(&mut self.bodies))
+            Physics::new(settings, self.maps.clone(), &mut solids_of(&self.lands, &mut self.bodies))
         });
         self.soft.start(&self.bodies);
+        self.pools.start(&self.bodies);
     }
 
     fn without_physics(scene: &Scene, state: S) -> Self {
@@ -250,6 +309,8 @@ impl<S: Serialize> World<S> {
             random: Pcg32::seed_from_u64(scene.seed),
             physics: None,
             maps: Arc::new(scene.maps.clone()),
+            lands: Arc::new(scene.lands.clone()),
+            copies: Arc::new(scene.copies.clone()),
             events: VecDeque::new(),
             events_total: 0,
             events_hash: Fnv1a::default().0,
@@ -259,6 +320,7 @@ impl<S: Serialize> World<S> {
             entering: None,
             smokes: Smokes::default(),
             soft: SoftThings::new(gravity_of(scene)),
+            pools: Pools::new(scene),
         }
     }
 
@@ -268,6 +330,11 @@ impl<S: Serialize> World<S> {
     /// may bring more.
     pub fn enter(&mut self, level: &str) {
         self.entering = Some(level.to_string());
+    }
+
+    /// Where the copies `name` of the scene are.
+    pub fn copies(&self, name: &str) -> Option<&Arc<Vec<[f32; 5]>>> {
+        self.copies.get(name)?.read.as_ref()
     }
 
     /// The level entered last with [`enter`](Self::enter); nothing in the scene where the game started.
@@ -294,8 +361,11 @@ impl<S: Serialize> World<S> {
             physics,
             smokes,
             soft,
+            pools,
             trails,
             maps,
+            lands,
+            copies,
             ripples,
             looks: _,
             puppets,
@@ -312,7 +382,8 @@ impl<S: Serialize> World<S> {
         (self.sky, self.fog, self.wind, self.look, self.texts) = (sky, fog, wind, look, texts);
         (self.physics, self.smokes, self.soft, self.trails) = (physics, smokes, soft, trails);
         (self.menus, self.maps, self.puppets) = (menus, maps, puppets);
-        self.ripples = ripples;
+        (self.ripples, self.lands, self.copies) = (ripples, lands, copies);
+        self.pools = pools;
         // It was of the level left.
         self.menu.open = None;
         self.level = Some(level);
@@ -326,6 +397,12 @@ impl<S: Serialize> World<S> {
     /// `other_looks` of the scene, with the first tick. A picture may have stopped for a moment then.
     pub fn late_effects(&self) -> &BTreeMap<&'static str, u64> {
         &self.looks.late
+    }
+
+    /// What the rules made appear that the level did not have when it started and its scene does not name
+    /// in `may_show`, with the first tick. A picture may have stopped for a moment then.
+    pub fn late_things(&self) -> &BTreeMap<SlowThing, u64> {
+        &self.looks.late_things
     }
 
     /// Ids of the entities with `tag`, in order.
@@ -359,6 +436,23 @@ impl<S: Serialize> World<S> {
     /// How the last menu was closed, only in the first tick after it.
     pub fn menu_choice(&self) -> Option<&MenuChoice> {
         self.menu.choice.as_ref()
+    }
+
+    /// Exchanges what a player sees for `view`.
+    pub(crate) fn swap_view(&mut self, view: &mut View) {
+        std::mem::swap(&mut self.camera, &mut view.camera);
+        std::mem::swap(&mut self.look, &mut view.look);
+        std::mem::swap(&mut self.texts, &mut view.texts);
+    }
+
+    /// Exchanges where some things are for `places`.
+    pub(crate) fn swap_places(&mut self, places: &mut BTreeMap<String, (Vec3, Quat)>) {
+        for (id, (position, rotation)) in places {
+            if let Some(body) = self.bodies.get_mut(id) {
+                std::mem::swap(&mut body.position, position);
+                std::mem::swap(&mut body.rotation, rotation);
+            }
+        }
     }
 
     /// Ticks played so far, those of the menus included: the count of the input logs, the events and
@@ -448,8 +542,11 @@ impl<S: Serialize> World<S> {
     /// cloth and the hair move.
     pub(crate) fn advance(&mut self, seconds: f32) {
         self.soft.start(&self.bodies);
+        if let Some(gravity) = self.gravity() {
+            self.pools.advance(seconds, gravity, &mut self.bodies, &self.maps);
+        }
         if let Some(physics) = &mut self.physics {
-            physics.step(seconds, &mut solids_of(&mut self.bodies));
+            physics.step(seconds, &mut solids_of(&self.lands, &mut self.bodies));
         }
         self.remove_old_pieces(seconds);
         self.break_what_was_hit();
@@ -542,7 +639,10 @@ pub(crate) fn gravity_of(scene: &Scene) -> Vec3 {
     scene.physics.as_ref().map_or(EARTH, |physics| physics.gravity.into())
 }
 
-pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
+pub(crate) fn solids_of<'a>(
+    lands: &'a BTreeMap<String, Land>,
+    bodies: &'a mut BTreeMap<String, Body>,
+) -> Vec<Solid<'a>> {
     let solids = bodies.iter_mut().filter_map(|(id, body)| {
         Some(Solid {
             id,
@@ -550,6 +650,7 @@ pub(crate) fn solids_of(bodies: &mut BTreeMap<String, Body>) -> Vec<Solid<'_>> {
             shape: body.shape,
             piece: body.piece.as_ref(),
             map: body.map.as_deref(),
+            land: body.land.as_ref().and_then(|name| lands.get(name)?.read.as_ref()),
             tiles: &body.changed_tiles,
             size: body.size,
             position: &mut body.position,
@@ -594,6 +695,8 @@ impl Default for Body {
             sprite: None,
             puppet: None,
             map: None,
+            land: None,
+            copies: None,
             changed_tiles: TileChanges::default(),
             paint: Paint::default(),
             blocks_light: false,
@@ -601,6 +704,7 @@ impl Default for Body {
             label: None,
             lamp: None,
             water: None,
+            pool: None,
             room: false,
             smoke: None,
             cloth: None,
@@ -647,6 +751,8 @@ impl From<&Entity> for Body {
             sprite: entity.sprite.clone(),
             puppet: entity.puppet.clone(),
             map: entity.map.clone(),
+            land: entity.land.clone(),
+            copies: entity.copies.clone(),
             changed_tiles: TileChanges::default(),
             paint: entity.paint,
             blocks_light: entity.blocks_light,
@@ -654,6 +760,7 @@ impl From<&Entity> for Body {
             label: entity.label.clone(),
             lamp: entity.lamp.clone(),
             water: entity.water.clone(),
+            pool: entity.pool.clone(),
             room: entity.room,
             smoke: entity.smoke.clone(),
             cloth: entity.cloth.clone(),
@@ -736,7 +843,7 @@ mod tests {
 
     fn world_with_a_coin() -> World<()> {
         let scene = forja_schema::parse_scene(
-            r#"{"format": 1, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
+            r#"{"format": 2, "seed": 1, "background": [0, 0, 0], "camera": {"position": [0, 1, 1],
             "target": [0, 0, 0], "projection": {"kind": "orthographic", "height": 1}}, "entities":
             [{"id": "coin", "position": [3, 0, 0], "size": [1, 1, 1], "color": [1, 1, 0],
             "values": {"worth": 5}}]}"#,
@@ -803,12 +910,15 @@ mod tests {
                 sprite: None,
                 puppet: None,
                 map: None,
+                land: None,
+                copies: None,
                 paint: Paint::default(),
                 blocks_light: false,
                 emitter: None,
                 label: None,
                 lamp: None,
                 water: None,
+                pool: None,
                 room: false,
                 smoke: None,
                 cloth: None,

@@ -23,6 +23,8 @@ pub(crate) trait Easel: Send + 'static {
     /// The share of the width and height at which `frame` asks to be drawn, if it may change.
     fn resolution(&self, frame: &Frame) -> Option<f32>;
     fn limit_resolution(&mut self, most: f32);
+    /// Whether the last picture had work that can be shared out.
+    fn had_shared_work(&self) -> bool;
     /// Draws `picture` and waits for it. False if it cannot be shown now.
     fn draw(&mut self, picture: &Picture) -> Result<bool, RenderError>;
     /// Gives the last picture to the screen.
@@ -46,6 +48,10 @@ impl Easel for WindowRenderer {
 
     fn limit_resolution(&mut self, most: f32) {
         self.limit_resolution(most);
+    }
+
+    fn had_shared_work(&self) -> bool {
+        self.had_shared_work()
     }
 
     fn draw(&mut self, picture: &Picture) -> Result<bool, RenderError> {
@@ -95,18 +101,19 @@ struct Slot {
     /// Whether the player could not see the game before the next picture.
     was_hidden: bool,
     is_closed: bool,
+    /// Whether no picture was drawn since the last art came.
+    is_loading: bool,
     /// When the last picture began, if nobody has asked yet.
     begun: Option<Duration>,
 }
 
 impl Screen {
-    /// `easel` draws in `window`, if there is one, as `mode` says, and always every pixel if it
-    /// `keeps_resolution`.
+    /// `easel` draws in `window`, if there is one, as `mode` says.
     pub(crate) fn start(
         mut easel: impl Easel,
         mut window: Option<SurfaceHandle>,
         clock: Clock,
-        (mode, keeps_resolution): (QualityMode, bool),
+        mode: QualityMode,
     ) -> Self {
         let next = Arc::new(Next::default());
         let source = Arc::clone(&next);
@@ -115,14 +122,17 @@ impl Screen {
             let mut regulator = Regulator::new(mode);
             loop {
                 let asked = clock.now();
-                let Some((art, picture, was_hidden)) = source.take(asked) else { break };
+                let Some((art, mut picture, was_hidden)) = source.take(asked) else { break };
                 let rate = regulator.rate(picture.rate);
                 pace.begun(clock.now(), rate);
                 if was_hidden {
                     times.stopped();
                 }
+                let has_loaded = art.is_some();
                 if let Some(art) = art {
                     easel.load(&art)?;
+                    drop(art);
+                    forja_platform::give_back_memory();
                     regulator.start_level();
                 }
                 if picture.window != window {
@@ -131,20 +141,25 @@ impl Screen {
                         easel.move_to(window);
                     }
                 }
-                let most = easel.resolution(&picture.frame).filter(|_| !keeps_resolution);
+                let most = easel.resolution(&picture.frame);
                 let share = most.map(|most| regulator.share(most));
                 easel.limit_resolution(share.unwrap_or(1.0));
+                picture.frame.quality.spread = regulator.spread();
                 let begun = clock.now();
                 let is_drawn = easel.draw(&picture)?;
                 let ended = clock.now();
                 easel.present()?;
+                if has_loaded {
+                    source.lock().is_loading = false;
+                }
                 let given_at = clock.now();
                 // The next picture is chosen as late as possible, so that its input is new.
                 easel.begin()?;
                 let at = clock.now();
                 pace.drawn(ended, at);
                 if is_drawn {
-                    regulator.note(ended.saturating_sub(begun), picture.rate, most);
+                    let had_work = easel.had_shared_work();
+                    regulator.note((ended.saturating_sub(begun), had_work), picture.rate, most);
                     let (tick, input_at) = (picture.frame.tick, picture.input_at);
                     times.note(&Shown {
                         tick,
@@ -179,6 +194,13 @@ impl Screen {
     pub(crate) fn load(&self, art: Art) {
         let mut slot = self.next.lock();
         (slot.art, slot.picture) = (Some(art), None);
+        slot.is_loading = true;
+    }
+
+    /// Whether the level that came last was not drawn yet.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_loading(&self) -> bool {
+        self.next.lock().is_loading
     }
 
     /// Notes that the player could not see the game until now.

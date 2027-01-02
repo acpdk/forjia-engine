@@ -93,6 +93,12 @@ fn blurred(at: vec2f, radius: vec2f, turn: f32) -> vec3f {
     return sum.rgb / sum.a;
 }
 
+// How much what the picture shows counts for a surface that reflects that share of the light. So little is
+// not looked for: water seen from above looks the same with the sky alone.
+fn counts_in_picture(share: f32) -> f32 {
+    return smoothstep(0.022, 0.035, share);
+}
+
 // What a ray from a surface finds in the picture, and how much it counts. `normal` is where the
 // surface looks, and `away` how many metres in front of the camera it is. What is blurred is `wide`
 // for each part that it is high.

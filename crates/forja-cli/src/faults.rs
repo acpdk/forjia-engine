@@ -261,13 +261,13 @@ mod tests {
         extra: Value,
         rule: fn(&mut World<()>),
     ) -> Vec<(Kind, String, u64)> {
-        let mut scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "camera":
+        let mut scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "camera":
             {"position": [0, 5, 20], "target": [0, 0, 0],
              "projection": {"kind": "orthographic", "height": 10}},
             "physics": {"space": "3d"}, "entities": entities});
         scene.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         let scene = parse_scene(&scene.to_string()).unwrap();
-        let inputs = InputLog { format: 1, ticks: 960, spans: Vec::new() };
+        let inputs = InputLog { format: 1, ticks: 960, players: None, spans: Vec::new() };
         let game = Rule(rule);
         let mut replay = Replay::new(&game, &scene, &inputs);
         let mut faults = Faults::new(Rule::TICK_SECONDS);

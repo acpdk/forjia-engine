@@ -73,6 +73,7 @@ impl Entity {
             ("sprite", self.sprite.is_some()),
             ("puppet", self.puppet.is_some()),
             ("map", self.map.is_some()),
+            ("land", self.land.is_some()),
             ("emitter", self.emitter.is_some()),
             ("lamp", self.lamp.is_some()),
             ("smoke", self.smoke.is_some()),

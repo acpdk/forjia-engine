@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 use forja_assets::Texture;
 use forja_schema::{Coat, MaterialCorners, MaterialNumber, Shape};
@@ -8,7 +9,9 @@ use wgpu::util::DeviceExt;
 
 use crate::bends::Orders;
 use crate::budget::MAX_PICTURE_TRIANGLES;
+use crate::cloths::{self, Coated};
 use crate::coat_images::CoatImages;
+use crate::device::{Device, Known};
 use crate::fills::{self, Filled, Filling, Fills};
 use crate::frame::{eye_of, to_bytes};
 use crate::items::{self, create_pipeline};
@@ -16,8 +19,10 @@ use crate::painter::LIGHT;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
-use crate::view::{LatePipeline, Stage, Views};
-use crate::{Art, Frame, Item, PlacedCoat, PlacedGrid, RenderError, bends, grids};
+use crate::view::{LatePipeline, Stage, Views, get_ready};
+use crate::{
+    Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, cull, grids,
+};
 
 /// A material of the game, ready to be prepared by the graphics card.
 #[derive(Clone, Debug)]
@@ -61,6 +66,7 @@ const BEFORE: &str = concat!(
     include_str!("moved.wgsl"),
     include_str!("noise.wgsl"),
     include_str!("shape.wgsl"),
+    include_str!("sheen.wgsl"),
     include_str!("surface.wgsl"),
     include_str!("at.wgsl"),
     include_str!("coat.wgsl")
@@ -77,11 +83,38 @@ const BEFORE_OF_MODELS: &str = concat!(
     include_str!("moved.wgsl"),
     include_str!("noise.wgsl"),
     include_str!("place.wgsl"),
+    include_str!("sheen.wgsl"),
     include_str!("surface.wgsl"),
     include_str!("model.wgsl"),
     include_str!("at.wgsl"),
+    include_str!("turn.wgsl"),
     include_str!("coat_model.wgsl")
 );
+/// The same for the ground.
+const BEFORE_OF_LANDS: &str = concat!(
+    include_str!("moved.wgsl"),
+    include_str!("noise.wgsl"),
+    include_str!("place.wgsl"),
+    include_str!("sheen.wgsl"),
+    include_str!("surface.wgsl"),
+    include_str!("model.wgsl"),
+    include_str!("land.wgsl"),
+    include_str!("at.wgsl"),
+    include_str!("turn.wgsl"),
+    include_str!("land_coat.wgsl")
+);
+/// The same for cloth.
+const BEFORE_OF_CLOTHS: &str = concat!(
+    include_str!("moved.wgsl"),
+    include_str!("noise.wgsl"),
+    include_str!("sheen.wgsl"),
+    include_str!("surface.wgsl"),
+    include_str!("at.wgsl"),
+    include_str!("sheet.wgsl"),
+    include_str!("coat_cloth.wgsl")
+);
+/// What goes after them when the graphics card chooses what to draw.
+const CHOSEN: &str = concat!(include_str!("cluster.wgsl"), include_str!("chosen.wgsl"));
 /// How a function that says how a surface takes light begins.
 const LIGHT_FUNCTION: &str = "fn light(";
 /// In place of `share.wgsl` for a material that has it.
@@ -118,6 +151,8 @@ pub(crate) struct Loaded {
     reads_grid: bool,
     /// For one that fills things.
     filling: Option<Filling>,
+    /// For cloth.
+    cloth: Option<BTreeMap<Stage, LatePipeline>>,
     /// To lay it over the whole picture.
     film: Option<LatePipeline>,
 }
@@ -158,8 +193,13 @@ const NO_ITEM: Item = Item {
 };
 
 impl MaterialArt {
-    /// What the graphics card runs for shapes.
-    fn shader(&self) -> String {
+    /// What the graphics card runs for shapes, for who reads it without one.
+    pub fn shader(&self) -> String {
+        [self.shader_of_shapes(), Known::default().source()].concat()
+    }
+
+    /// The same with the file of the game at the end.
+    fn shader_of_shapes(&self) -> String {
         let through = if self.sees_behind { THROUGH } else { "" };
         let grid = if self.reads_grid { include_str!("grid.wgsl") } else { "" };
         let filled = if self.fills { fills::SHADER } else { "" };
@@ -171,14 +211,34 @@ impl MaterialArt {
         self.after(BEFORE_OF_MODELS, (2, BINDING_OF_MODELS))
     }
 
-    /// Whether models may have it.
+    /// The same for the ground, where the heights are in place of the bones.
+    pub(crate) fn shader_of_lands(&self) -> String {
+        self.after(BEFORE_OF_LANDS, (2, BINDING_OF_MODELS))
+    }
+
+    /// The same when the graphics card chooses what to draw of them.
+    pub(crate) fn shader_of_chosen(&self) -> String {
+        self.after(&[BEFORE_OF_MODELS, CHOSEN].concat(), (2, cull::BINDING_OF_COATS))
+    }
+
+    /// The same for cloth.
+    fn shader_of_cloths(&self) -> String {
+        self.after(BEFORE_OF_CLOTHS, (1, 0))
+    }
+
+    /// Whether models and cloth may have it.
     pub(crate) fn goes_on_models(&self) -> bool {
         !self.sees_behind && !self.reads_grid && !self.fills
     }
 
-    /// Whether its shadow may change without the thing.
-    pub(crate) fn has_holes(&self) -> bool {
+    /// Whether its surface may have holes, so that its shadow may change without the thing.
+    pub fn has_holes(&self) -> bool {
         ["opacity", "cutoff"].iter().any(|it| self.source.contains(it))
+    }
+
+    /// Whether what it bends may move while its numbers stay the same.
+    pub(crate) fn moves_with_time(&self) -> bool {
+        ["seconds", "wind"].iter().any(|it| self.source.contains(it))
     }
 
     /// The file goes last, after what says its numbers and where they are.
@@ -229,8 +289,13 @@ impl MaterialArt {
                 return Err(MaterialMistake { line: Some(line), message: message.to_string() });
             }
         }
-        self.check_in(&self.shader())?;
-        if self.goes_on_models() { self.check_in(&self.shader_of_models()) } else { Ok(()) }
+        self.check_in(&self.shader_of_shapes())?;
+        if self.goes_on_models() {
+            self.check_in(&self.shader_of_models())?;
+            self.check_in(&self.shader_of_chosen())?;
+            self.check_in(&self.shader_of_cloths())?;
+        }
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -238,7 +303,10 @@ impl MaterialArt {
         use wgpu::naga::front::wgsl;
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
-        let before = whole.len().saturating_sub(self.source.len());
+        // With what the shaders of any game have at their end.
+        let whole = &[whole, &Known::default().source()].concat();
+        let after = Known::default().source().len();
+        let before = whole.len().saturating_sub(after).saturating_sub(self.source.len());
         let first = whole.get(..before).unwrap_or_default().matches('\n').count();
         let mistake = |at: Option<wgpu::naga::SourceLocation>, message: String| {
             let line = at.and_then(|at| at.line_number.checked_sub(u32::try_from(first).ok()?));
@@ -301,13 +369,14 @@ impl Coats {
 
     pub(crate) fn load(
         &mut self,
-        device: &wgpu::Device,
+        device: &Device,
         art: &Art,
         images: &BTreeMap<String, CoatImages>,
     ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
         let load = |name: &String, material: &MaterialArt, images: &CoatImages| {
-            let shader = Stage::compile_whole(device, "material of the game", material.shader());
+            let shader =
+                Stage::compile_whole(device, "material of the game", material.shader_of_shapes());
             let filling = material.fills.then(|| self.fills.prepare(device, &shader));
             let has_holes = material.has_holes();
             let sees_behind = material.sees_behind;
@@ -322,11 +391,10 @@ impl Coats {
                 let is_common = stage == Stage::Picture
                     || (!sees_behind && matches!(stage, Stage::Depth | Stage::Shadows));
                 let is_common = is_common || (stage == Stage::Around && bounces);
-                if is_common && !material.fills {
-                    LatePipeline::force(&pipeline);
-                }
-                (stage, pipeline)
+                (is_common && !material.fills, stage, pipeline)
             });
+            get_ready(device, pipelines.iter().filter(|it| it.0).map(|it| &it.2));
+            let pipelines = pipelines.map(|(_, stage, pipeline)| (stage, pipeline));
             let film = sees_behind.then(|| {
                 let (device, layout) = (device.clone(), layout.clone());
                 LatePipeline::new(Box::new(move || create_film(&device, &layout, &shader)))
@@ -335,7 +403,12 @@ impl Coats {
             if let Some(film) = film.as_ref().filter(|_| is_film) {
                 LatePipeline::force(film);
             }
+            let cloth = material.goes_on_models().then(|| {
+                let is_used = art.coated_cloths.contains(name);
+                self.load_cloth(device, material, (has_holes, is_used))
+            });
             Loaded {
+                cloth,
                 film,
                 filling,
                 pipelines: pipelines.into(),
@@ -351,6 +424,50 @@ impl Coats {
             Some((name.clone(), load(name, material, images.get(name)?)))
         });
         self.loaded = loaded.collect();
+    }
+
+    /// What draws a cloth with `material`, ready before the game starts when it `is_used`.
+    fn load_cloth(
+        &self,
+        device: &Device,
+        material: &MaterialArt,
+        (has_holes, is_used): (bool, bool),
+    ) -> BTreeMap<Stage, LatePipeline> {
+        // Without a cloth that has it, not even its shader is compiled.
+        let shader = Arc::new(OnceLock::new());
+        let source: Arc<str> = material.shader_of_cloths().into();
+        let pipelines = Stage::ALL.map(|stage| {
+            let (device, layout) = (device.clone(), self.pipeline_layout.clone());
+            let (shader, source) = (Arc::clone(&shader), Arc::clone(&source));
+            let pipeline = LatePipeline::new(Box::new(move || {
+                let compile =
+                    || Stage::compile_whole(&device, "material of the game", source.to_string());
+                cloths::create_pipeline(
+                    &device,
+                    &layout,
+                    shader.get_or_init(compile),
+                    stage,
+                    has_holes,
+                )
+            }));
+            if is_used && matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows) {
+                LatePipeline::force(&pipeline);
+            }
+            (stage, pipeline)
+        });
+        pipelines.into()
+    }
+
+    /// What draws shapes and cloths with the materials of the game in `stages`.
+    pub(crate) fn late(&self, stages: &[Stage], has_cloth: bool) -> Vec<&LatePipeline> {
+        let shapes = self.loaded.values().filter(|it| it.filling.is_none()).map(|it| &it.pipelines);
+        let cloths = self.loaded.values().filter_map(|it| it.cloth.as_ref()).filter(|_| has_cloth);
+        shapes
+            .chain(cloths)
+            .flatten()
+            .filter(|(it, _)| stages.contains(it))
+            .map(|(_, it)| it)
+            .collect()
     }
 
     /// Refuses a picture that would keep the graphics card busy for too long.
@@ -393,9 +510,7 @@ impl Coats {
             placed.sort_by_key(|it| it.item.shape != Shape::Box);
             // Each one with its own grid is drawn by itself.
             let together = if loaded.reads_grid { 1 } else { placed.len().max(1) };
-            let group = |it: &[_]| {
-                self.group(gpu, loaded, it, (seconds_of(frame), eye_of(&frame.camera), past))
-            };
+            let group = |it: &[_]| self.group(gpu, loaded, it, (frame, past));
             placed.chunks(together).map(group).collect::<Vec<_>>()
         });
         Prepared(groups.collect())
@@ -421,12 +536,7 @@ impl Coats {
             .collect();
         things.sort_by(|a, b| b.0.total_cmp(&a.0));
         let prepare = |(_, ball, loaded, placed)| {
-            let group = self.group(
-                gpu,
-                loaded,
-                &[placed],
-                (seconds_of(frame), eye_of(&frame.camera), None),
-            );
+            let group = self.group(gpu, loaded, &[placed], (frame, None));
             Behind { group, ball }
         };
         things.into_iter().map(prepare).collect()
@@ -443,7 +553,12 @@ impl Coats {
             let loaded = self.loaded.get(&coat.name)?;
             let bytes =
                 coat_bytes((coat, &NO_ITEM), (&loaded.numbers, None), (seconds_of(frame), NO_EYE));
-            let coats = self.bind(gpu, &create_coats(gpu.0, (0, 0.0), &bytes), loaded, None);
+            let coats = self.bind(
+                gpu,
+                &create_coats(gpu.0, (0, (0.0, Bends::WHOLE), wind_of(frame, 0.0)), &bytes),
+                loaded,
+                None,
+            );
             Some(Film { pipeline: loaded.film.as_ref()?, coats })
         };
         films.filter_map(prepare).collect()
@@ -479,6 +594,27 @@ impl Coats {
         Cow::Owned(frame)
     }
 
+    /// What draws the cloth that is at `place` among those drawn. `None` without a material that can.
+    pub(crate) fn of_cloth(
+        &self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        frame: &Frame,
+        cloth: &PlacedCloth,
+        place: u32,
+    ) -> Option<Coated<'_>> {
+        let coat = cloth.coat.as_ref()?;
+        let loaded = self.loaded.get(&coat.name)?;
+        let pipelines = loaded.cloth.as_ref()?;
+        // What the sheet measures, with its folds.
+        let [width, height, depth] = cloth.item.size;
+        let item = Item { size: [width * cloth.cloth.fullness, height, depth], ..cloth.item };
+        let numbers = (&loaded.numbers, None);
+        let bytes = coat_bytes((coat, &item), numbers, (seconds_of(frame), NO_EYE));
+        let mark = if loaded.has_holes { mark_of(&bytes) } else { 0 };
+        let coats = create_coats(gpu.0, (place, (0.0, Bends::WHOLE), wind_of(frame, 0.0)), &bytes);
+        Some(Coated { pipelines, coats: self.bind(gpu, &coats, loaded, None), mark })
+    }
+
     /// Lights and draws them.
     pub(crate) fn fills(&self) -> &Fills {
         &self.fills
@@ -495,21 +631,26 @@ impl Coats {
         gpu: (&wgpu::Device, &wgpu::Queue),
         loaded: &'a Loaded,
         placed: &[&PlacedCoat],
-        (seconds, eye, past): (f32, [f32; 4], Option<&Past>),
+        (frame, past): (&Frame, Option<&Past>),
     ) -> Group<'a> {
+        let (seconds, eye) = (seconds_of(frame), eye_of(&frame.camera));
+        let wind = wind_of(frame, 0.0);
         let boxes = placed.iter().filter(|it| it.item.shape == Shape::Box).count();
         let corners = loaded.corners.as_ref();
         let changes = loaded.has_holes || corners.is_some();
         let grid = placed.first().and_then(|it| it.grid.as_ref()).filter(|_| loaded.reads_grid);
         let of_grid = grid.filter(|_| changes).map(grids::mark);
-        let mark = |bytes: &[u8]| if changes { mark_of((bytes, &of_grid)) } else { 0 };
+        let mark = |bytes: &[u8]| {
+            if changes { mark_of((bytes, &of_grid, wind.map(f32::to_bits))) } else { 0 }
+        };
         let numbers = (&loaded.numbers, corners);
         let bytes: Vec<_> = placed
             .iter()
             .map(|it| coat_bytes((&it.coat, &it.item), numbers, (seconds, eye)))
             .collect();
         let things = placed.iter().zip(&bytes).map(|(it, bytes)| (&it.item, mark(bytes)));
-        let coats = create_coats(gpu.0, (0, ago_of(past, seconds)), &bytes.concat());
+        let coats =
+            create_coats(gpu.0, (0, (ago_of(past, seconds), Bends::WHOLE), wind), &bytes.concat());
         let coats = self.bind(gpu, &coats, loaded, grid);
         let items = items::Prepared::new(
             gpu.0,
@@ -633,14 +774,44 @@ pub(crate) fn ago_of(past: Option<&Past>, seconds: f32) -> f32 {
     past.map_or(0.0, |past| seconds - past.seconds)
 }
 
+/// The wind of the scene as `at.wgsl` reads it, with `seconds` for things whose bytes have none.
+pub(crate) fn wind_of(frame: &Frame, seconds: f32) -> [f32; 4] {
+    let wind = frame.wind.as_ref();
+    let wind = wind.map(|it| glam::Vec3::from(it.direction).normalize_or_zero() * it.speed);
+    wind.unwrap_or_default().extend(seconds).to_array()
+}
+
+/// How much of what a material of the game bends is drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct Bends {
+    /// The share of their way that the corners go.
+    pub(crate) share: f32,
+    /// Whether the surface looks another way too, which needs three times as many corners.
+    pub(crate) turns: bool,
+}
+
+impl Bends {
+    pub(crate) const WHOLE: Self = Self { share: 1.0, turns: true };
+
+    /// For things whose corners go up to `far`. The largest has that `radius`, and its corners go up to
+    /// `far_there`. All are in pixels. It ends little by little where nobody sees it.
+    pub(crate) fn seen_as(far: f32, (far_there, radius): (f32, f32)) -> Self {
+        // The surface turns as much as the way is long beside the thing.
+        let turned = far_there * far_there / (2.0 * radius);
+        Self { share: ((far - 2.0) / 2.0).clamp(0.0, 1.0), turns: turned > 1.0 }
+    }
+}
+
 /// The `Coats` of `at.wgsl`, from the thing with the number `first`.
 pub(crate) fn create_coats(
     device: &wgpu::Device,
-    (first, ago): (u32, f32),
+    (first, (ago, bends), wind): (u32, (f32, Bends), [f32; 4]),
     coats: &[u8],
 ) -> wgpu::Buffer {
-    // The list begins where four numbers end.
-    let start = [first, ago.to_bits(), 0, 0].into_iter().flat_map(u32::to_le_bytes);
+    let [x, y, z, seconds] = wind.map(f32::to_bits);
+    // The list begins where eight numbers end.
+    let start = [first, ago.to_bits(), bends.share.to_bits(), bends.turns.into(), x, y, z, seconds];
+    let start = start.into_iter().flat_map(u32::to_le_bytes);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("coats"),
         contents: &start.chain(coats.iter().copied()).collect::<Vec<u8>>(),

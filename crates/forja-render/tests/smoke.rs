@@ -2,7 +2,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_render::{
-    Art, Frame, Image, Item, PlacedEffect, PlacedHole, PlacedLamp, PlacedSmoke, Renderer,
+    Art, Frame, Image, Item, PlacedEffect, PlacedHole, PlacedLamp, PlacedSmoke, Quality, Renderer,
 };
 use forja_schema::{Camera, Effect, Emitter, Lamp, Look, Projection, Shape, Sun};
 use glam::Quat;
@@ -39,7 +39,13 @@ fn smoke() -> PlacedSmoke {
 /// From 10 metres before the middle, in front of a red wall, with the same light on every side.
 fn frame(projection: Projection, smokes: Vec<PlacedSmoke>) -> Frame {
     let camera = Camera { position: [0.0, 0.0, 10.0], target: [0.0; 3], projection };
-    let sun = Sun { direction: [0.0, 1.0, 0.0], color: BLACK, ambient: [1.0; 3], shadows: true };
+    let sun = Sun {
+        direction: [0.0, 1.0, 0.0],
+        color: BLACK,
+        ambient: [1.0; 3],
+        shadows: true,
+        ..Sun::default()
+    };
     let items = vec![cuboid([0.0, 0.0, -5.0], [40.0, 40.0, 0.1], [1.0, 0.0, 0.0])];
     Frame { items, sun, smokes, ..Frame::new(camera, BLACK) }
 }
@@ -138,8 +144,12 @@ fn a_lamp_lights_the_smoke_alike_when_lamps_are_many() {
     // Between the lamp and the lower half of the smoke.
     frame.items.push(cuboid([3.0, -2.0, 1.5], [0.2, 4.0, 8.0], BLACK));
     let [few, many] = [false, true].map(|many_lamps| {
-        let look = Look { steady: true, many_lamps, contact_shade: false, ..Look::default() };
-        let image = draw(&Frame { look: Some(look), ..frame.clone() });
+        let look = Look { contact_shade: false, ..Look::default() };
+        let image = draw(&Frame {
+            look: Some(look),
+            quality: Quality { steady: true, many_lamps, ..Quality::default() },
+            ..frame.clone()
+        });
         [0.4, 0.6].map(|down| at(&image, 0.5, down)[1])
     });
     assert!(few[0] > few[1] + 20, "the shadow is seen in it: {few:?}");
@@ -191,7 +201,8 @@ fn particles_are_seen_before_the_smoke_but_not_behind_it() {
 fn smoke_is_always_the_same_and_a_steady_look_keeps_it() {
     let mut frame = frame(DEEP, vec![smoke()]);
     let greens = [false, true].map(|steady| {
-        frame.look = Some(Look { steady, ..Look::default() });
+        frame.look = Some(Look::default());
+        frame.quality.steady = steady;
         let image = draw(&frame);
         assert!(draw(&frame) == image);
         at(&image, 0.5, 0.5)[1]

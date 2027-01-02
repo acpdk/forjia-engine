@@ -7,13 +7,14 @@ use kira::Decibels;
 use kira::sound::static_sound::StaticSoundData;
 
 use crate::music::Recorded;
+use crate::path_filter::PathModel;
 
 /// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
 pub const MAX_SOUND_SECONDS: usize = 1_200;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Every sound of a game in memory, ready to play.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SoundBank {
     pub(crate) cues: BTreeMap<String, Cue>,
     pub(crate) loops: BTreeMap<String, LoopCue>,
@@ -22,9 +23,14 @@ pub struct SoundBank {
     pub(crate) recordings: BTreeMap<String, StaticSoundData>,
     pub(crate) list: Option<Sounds>,
     pub(crate) echoes: BTreeMap<String, RoomEcho>,
+    pub(crate) path_model: PathModel,
+    /// Whether the effects only make the music give way.
+    pub(crate) is_only_music: bool,
+    pub(crate) music_ducking_db: f32,
 }
 
 /// What is heard when an event happens.
+#[derive(Clone)]
 pub(crate) struct Cue {
     pub variants: Vec<StaticSoundData>,
     pub volume_db: f32,
@@ -32,12 +38,14 @@ pub(crate) struct Cue {
 }
 
 /// A sound that lasts, with its recordings by rising `at`.
+#[derive(Clone)]
 pub(crate) struct LoopCue {
     pub layers: Vec<LoopLayer>,
     pub volume_db: f32,
     pub fade: Option<Fade>,
 }
 
+#[derive(Clone)]
 pub(crate) struct LoopLayer {
     pub data: StaticSoundData,
     pub at: f32,
@@ -88,7 +96,18 @@ impl SoundBank {
         });
         let music = music.collect();
         let echoes = sounds.echoes.clone();
-        Self { cues, loops, music, echoes, ..Self::default() }
+        Self {
+            cues,
+            loops,
+            music,
+            echoes,
+            path_model: PathModel {
+                occlusion: sounds.occlusion,
+                air_absorption: sounds.air_absorption,
+            },
+            music_ducking_db: sounds.music_ducking_db,
+            ..Self::default()
+        }
     }
 }
 

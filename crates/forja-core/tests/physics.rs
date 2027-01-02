@@ -7,6 +7,8 @@ mod breaks;
 mod character_limits;
 #[path = "physics/characters.rs"]
 mod characters;
+#[path = "physics/lands.rs"]
+mod lands;
 #[path = "physics/platforms.rs"]
 mod platforms;
 #[path = "physics/tiles.rs"]
@@ -56,7 +58,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
     let physics = Some(ScenePhysics { space, gravity: [0.0, -10.0, 0.0] });
     let models = Default::default();
     let scene = Scene {
-        format: 1,
+        format: 2,
         seed: 1,
         background: [0.0; 3],
         camera,
@@ -71,10 +73,14 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         wind: None,
         look: None,
         other_looks: Vec::new(),
+        may_show: Default::default(),
         materials: Default::default(),
         sheets: Default::default(),
         maps: Default::default(),
+        lands: Default::default(),
+        copies: Default::default(),
         puppets: Default::default(),
+        substances: Default::default(),
         effects: Default::default(),
         fonts: Default::default(),
         texts: Default::default(),
@@ -107,12 +113,15 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         sprite: None,
         puppet: None,
         map: None,
+        land: None,
+        copies: None,
         paint: Default::default(),
         blocks_light: false,
         emitter: None,
         label: None,
         lamp: None,
         water: None,
+        pool: None,
         room: false,
         smoke: None,
         cloth: None,
@@ -137,7 +146,7 @@ fn floor() -> Entity {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, ticks, players: None, spans: Vec::new() }
 }
 
 /// Plays `ticks` and hands over the world after each one.

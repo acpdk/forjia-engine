@@ -1,10 +1,15 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_assets::Texture;
-use forja_render::{Art, Frame, Image, Item, PlacedSprite, Renderer, SheetArt};
-use forja_schema::{Animation, Camera, Projection, Shape, Sheet, Sprite, Sun};
-use glam::Quat;
+mod ball;
+
+use std::collections::BTreeMap;
+
+use ball::ball;
+use forja_assets::{Model, Texture};
+use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
+use forja_schema::{Animation, Camera, Look, Projection, Shape, Sheet, Sprite, Sun};
+use glam::{Quat, Vec3};
 
 const SIDE: u32 = 200;
 
@@ -18,7 +23,7 @@ fn floor(side: f32) -> Item {
 }
 
 fn sun(direction: [f32; 3]) -> Sun {
-    Sun { direction, color: [0.8; 3], ambient: [0.1; 3], shadows: true }
+    Sun { direction, color: [0.8; 3], ambient: [0.1; 3], shadows: true, ..Sun::default() }
 }
 
 /// A picture from above of 10 metres a side, where up is -z: 20 pixels a metre.
@@ -84,6 +89,78 @@ fn a_surface_does_not_shade_itself() {
     }
 }
 
+/// A ball with lumps, as a face has, of many more triangles than its pixels from far.
+#[allow(clippy::disallowed_methods, reason = "only the picture depends on it")]
+fn lumps() -> Model {
+    let mut ball = ball(240);
+    let mesh = &mut ball.meshes[0];
+    for vertex in &mut mesh.vertices {
+        let lump = (vertex.position * 17.0).to_array().map(f32::sin).iter().product::<f32>();
+        vertex.position *= 1.0 + 0.05 * lump;
+        vertex.normal = Vec3::ZERO;
+    }
+    for corners in mesh.indices.chunks(3) {
+        let [a, b, c] = [0, 1, 2].map(|it| mesh.vertices[corners[it] as usize].position);
+        for corner in corners {
+            mesh.vertices[*corner as usize].normal += (b - a).cross(c - a);
+        }
+    }
+    for vertex in &mut mesh.vertices {
+        vertex.normal = vertex.normal.normalize_or(vertex.position.normalize());
+    }
+    ball
+}
+
+#[test]
+fn what_matters_does_not_shade_itself_however_far_it_is() {
+    let art = Art { models: [("lumps".to_string(), lumps())].into(), ..Art::default() };
+    let item = item(Shape::Box, [0.0; 3], [0.3; 3]);
+    let (animation, expression) = (None, BTreeMap::new());
+    let lumps = PlacedModel { model: "lumps".to_string(), coat: None, animation, expression, item };
+    for away in [2.0, 4.0, 8.0, 16.0] {
+        let projection = Projection::Perspective { fov_degrees: 8.0 };
+        let camera = Camera { position: [0.0, 0.0, away], target: [0.0; 3], projection };
+        let mut frame = Frame {
+            focused: vec![lumps.item],
+            models: vec![lumps.clone()],
+            sun: sun([1.0, 0.5, 0.6]),
+            look: Some(Look { contact_shade: false, ..Look::default() }),
+            ..Frame::new(camera, [0.0; 3])
+        };
+        let shaded = draw(&art, &frame);
+        frame.sun.shadows = false;
+        let open = draw(&art, &frame);
+        let bright = open.rgba.chunks(4).zip(shaded.rgba.chunks(4)).filter(|(it, _)| it[0] > 150);
+        let (all, lost) = bright.fold((0, 0), |(all, lost), (open, shaded)| {
+            (all + 1, lost + u32::from(shaded[0] < open[0] - 25))
+        });
+        assert!(all > 30 && lost * 50 <= all, "{away}: {lost} of {all}");
+    }
+}
+
+#[test]
+fn the_sun_does_not_come_in_where_the_thin_walls_of_a_closed_house_meet() {
+    let wall = |position, size| item(Shape::Box, position, size);
+    let items = vec![
+        floor(300.0),
+        wall([-4.0, 2.0, 0.0], [0.1, 4.0, 8.0]),
+        wall([4.0, 2.0, 0.0], [0.1, 4.0, 8.0]),
+        wall([0.0, 2.0, -4.0], [8.0, 4.0, 0.1]),
+        wall([0.0, 2.0, 4.0], [8.0, 4.0, 0.1]),
+        wall([0.0, 4.0, 0.0], [8.1, 0.1, 8.1]),
+    ];
+    for target in [[4.0, 0.0, 0.0], [4.0, 1.0, -4.0], [-1.0, 1.0, -4.0]] {
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [1.0, 2.0, 2.0], target, projection };
+        let sun = Sun { color: [3.0; 3], ambient: [0.0; 3], ..sun([0.5, 1.0, 0.3]) };
+        let look = Some(Look { contact_shade: false, ..Look::default() });
+        let frame = Frame { items: items.clone(), sun, look, ..Frame::new(camera, [0.0; 3]) };
+        let image = draw(&Art::default(), &frame);
+        let lit = image.rgba.chunks(4).filter(|it| it[0] > 40).count();
+        assert!(lit <= 4, "{target:?}: {lit}");
+    }
+}
+
 #[test]
 fn the_sun_has_a_colour_and_the_rest_of_the_light_too() {
     let cube = item(Shape::Box, [0.0, 2.0, 0.0], [1.0; 3]);
@@ -107,6 +184,8 @@ fn a_sprite_casts_the_shadow_of_its_drawing() {
         image: "a.png".to_string(),
         relief: None,
         smooth: false,
+        thick: false,
+        volume: 0.0,
         lit: false,
         cell: [2, 1],
         animations: [("still".to_string(), animation)].into(),
