@@ -105,7 +105,7 @@ fn flat_along(pixel: vec2f, start: vec3f, toward: vec3f) -> vec4f {
     let edges = (select(vec2f(-1), vec2f(1), way.xy >= vec2f(0)) - first.xy)
         / select(way.xy, vec2f(0.000001), abs(way.xy) < vec2f(0.000001));
     let last = first + way * clamp(min(edges.x, edges.y), 0, 1);
-    let along = hit(first, last, grain(pixel)).x;
+    let along = hit(first, last, grain(pixel), steps_of(first, last)).x;
     if along < 0 { return nothing; }
     let seen = mix(first, last, along);
     if is_mirror_at(seen.xy) { return nothing; }

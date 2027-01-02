@@ -37,15 +37,47 @@ fn grain(at: vec2f) -> f32 {
 
 // How much what hides a ray counts for what the ray finds behind it, which is not in the picture.
 const HIDDEN = 0.6;
+// Further along a ray than its end, which is at 1.
+const NOWHERE = 2.0;
+
+// Where a ray arrives, looked for between `before`, where it was in front of everything, and `behind`, where it
+// was behind something, and whether it really arrives there or goes by behind its edge.
+struct Arrival {
+    along: f32,
+    is_there: bool,
+}
+
+fn arrival(start: vec3f, end: vec3f, before: f32, behind: f32) -> Arrival {
+    var out = before;
+    var inside = behind;
+    for (var half = 0; half < HALVES; half++) {
+        let middle = (out + inside) / 2;
+        let place = mix(start, end, middle);
+        if place.z > depth_at(place.xy) { inside = middle; } else { out = middle; }
+    }
+    let place = mix(start, end, inside);
+    let front = metres_away(depth_at(place.xy));
+    // One pixel shows several metres of a floor seen from its side.
+    let pixel = vec2f(0, 2 / f32(textureDimensions(depths).y));
+    let above = abs(metres_away(depth_at(place.xy + pixel)) - front);
+    let below = abs(metres_away(depth_at(place.xy - pixel)) - front);
+    let halved = metres_away(place.z) - metres_away(mix(start, end, out).z);
+    let margin = NEAR_SURFACE + front * 0.002 + min(above, below) + abs(halved);
+    return Arrival(inside, metres_away(place.z) - front < margin);
+}
+
+// How many places a ray looks at: fewer when it is short in the picture.
+fn steps_of(start: vec3f, end: vec3f) -> f32 {
+    let size = vec2f(textureDimensions(depths));
+    let long = length((end.xy - start.xy) * size) / (2 * size.y);
+    return ceil(clamp(long * STEPS, FEWEST, STEPS));
+}
 
 // How far along the ray from `start` to `end`, in the picture, something is, and how far it first goes
 // behind something else; less than 0 when nothing.
-fn hit(start: vec3f, end: vec3f, first: f32) -> vec2f {
+fn hit(start: vec3f, end: vec3f, first: f32, steps: f32) -> vec2f {
     var last = 0.0;
     var hidden = -1.0;
-    let size = vec2f(textureDimensions(depths));
-    let long = length((end.xy - start.xy) * size) / (2 * size.y);
-    let steps = ceil(clamp(long * STEPS, FEWEST, STEPS));
     for (var step = 0.0; step < steps; step += 1) {
         // More steps near the surface.
         let part = (step + first) / steps;
@@ -54,27 +86,47 @@ fn hit(start: vec3f, end: vec3f, first: f32) -> vec2f {
         let depth = depth_at(at.xy);
         if at.z > depth && depth < 1 {
             // Between both places the ray went behind what is seen here, or it was already there.
-            var out = last;
-            var inside = along;
-            for (var half = 0; half < HALVES; half++) {
-                let middle = (out + inside) / 2;
-                let place = mix(start, end, middle);
-                if place.z > depth_at(place.xy) { inside = middle; } else { out = middle; }
-            }
-            let place = mix(start, end, inside);
-            let front = metres_away(depth_at(place.xy));
-            // One pixel shows several metres of a floor seen from its side.
-            let pixel = vec2f(0, 2 / f32(textureDimensions(depths).y));
-            let above = abs(metres_away(depth_at(place.xy + pixel)) - front);
-            let below = abs(metres_away(depth_at(place.xy - pixel)) - front);
-            let halved = metres_away(place.z) - metres_away(mix(start, end, out).z);
-            let margin = NEAR_SURFACE + front * 0.002 + min(above, below) + abs(halved);
-            if metres_away(place.z) - front < margin { return vec2f(inside, hidden); }
-            if hidden < 0 { hidden = inside; }
+            let found = arrival(start, end, last, along);
+            if found.is_there { return vec2f(found.along, hidden); }
+            if hidden < 0 { hidden = found.along; }
         }
         last = along;
     }
     return vec2f(-1, hidden);
+}
+
+// The same with half the places, for the four pixels of a square whose rays are almost the same. Each pixel looks at
+// other places, and tries on its own ray what the others found before it. What another pixel says may be any number,
+// because it may have no ray, so it only counts if this ray arrives there as well.
+@diagnostic(off, derivative_uniformity)
+fn hit_together(start: vec3f, end: vec3f, pixel: vec2f) -> vec2f {
+    let steps = ceil(steps_of(start, end) / 2);
+    let odd = vec2i(pixel) & vec2i(1);
+    let first = (f32((odd.x ^ odd.y) * 2 + odd.y) + grain(floor(pixel / 2))) / 4;
+    var found = hit(start, end, first, steps);
+    let side = vec2f(1 - 2 * odd);
+    let own = select(NOWHERE, found.x, found.x >= 0);
+    let beside = own + side.x * dpdxFine(own);
+    let both = min(own, select(NOWHERE, beside, beside > 0));
+    let over = both + side.y * dpdyFine(both);
+    let soonest = min(both, select(NOWHERE, over, over > 0));
+    if soonest < own - 0.0005 && soonest < 1 {
+        // At the same place, where what is thin is, and then a little further, because this ray may not be behind it yet.
+        let step = soonest / max(pow(soonest, 0.6667) * steps, 1) * 0.4;
+        var further = 0.0;
+        for (var tries = 0; tries < 2; tries++) {
+            let place = mix(start, end, soonest + further);
+            if place.z > depth_at(place.xy) {
+                let tried = arrival(start, end, max(soonest - step * 3, 0), soonest + further);
+                if tried.is_there {
+                    found.x = tried.along;
+                    break;
+                }
+            }
+            further = step;
+        }
+    }
+    return found;
 }
 
 // The light of the picture around a place of it, as far as `radius` to each side and up.
@@ -123,7 +175,7 @@ fn found_in_picture(pixel: vec4f, place: vec3f, away: f32, normal: vec3f, ray: v
     last = first + way * clamp(min(edges.x, edges.y), 0, 1);
 
     let turn = grain(pixel.xy);
-    let ends_at = hit(first, last, turn);
+    let ends_at = hit_together(first, last, pixel.xy);
     var along = ends_at.x;
     var found = vec3f(0);
     var counts = 1.0;

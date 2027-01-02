@@ -74,6 +74,25 @@ fn water_reflects_what_is_over_it() {
 }
 
 #[test]
+fn what_is_thin_is_reflected_too() {
+    // Each pixel looks at few places of its ray, and goes by a bar as thin as this one between two of them. Without
+    // what the pixels beside it found, it would be in about 320 pixels.
+    let mut scene = frame([0.0, 1.0, 8.0], [0.0; 3]);
+    scene.items.push(item([0.0, 1.0, 1.0], [20.0, 0.1, 0.1], [0.9, 0.0, 0.0]));
+    scene.waters = vec![water(0.0, 0.0)];
+    let wet = draw(&scene);
+    let is_red = |x: u32, y: u32| {
+        let [red, _, blue] = pixel(&wet, [x, y]).map(i32::from);
+        red > blue + 25
+    };
+    let count = (50..100)
+        .flat_map(|y| (0..100).map(move |x| (x, y)))
+        .filter(|(x, y)| is_red(*x, *y))
+        .count();
+    assert!(count > 450, "{count}");
+}
+
+#[test]
 fn waves_move_with_the_tick_and_nothing_else() {
     let at =
         |tick| Frame { waters: vec![water(0.3, 0.0)], tick, tick_seconds: 0.1, ..from_above() };
