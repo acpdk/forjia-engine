@@ -10,10 +10,11 @@ use crate::Frame;
 use crate::device::Device;
 use crate::frame::{PlacedLabel, to_bytes};
 use crate::grid::Grid;
+use crate::late::{LatePipeline, Shader};
 use crate::letters::{Letters, OUTLINE, Square};
 use crate::order::Turn;
 use crate::sight::{Ball, Sight, mark_of};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 
 const NUMBERS: usize = 19;
 const LAYOUT: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
@@ -54,7 +55,7 @@ struct Sheet {
 impl Labels {
     pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let source = concat!(include_str!("letters.wgsl"), include_str!("label.wgsl"));
-        let shader = Stage::compile(device, "labels", source);
+        let shader = Shader::new(device, "labels", Stage::source(source));
         let pictures = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("labels"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -74,8 +75,10 @@ impl Labels {
             immediate_size: 0,
         });
         let late = |stage| {
-            let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+            let (device, layout) = (device.clone(), layout.clone());
+            LatePipeline::new(&shader, move |shader| {
+                create_pipeline(&device, &layout, shader, stage)
+            })
         };
         Self {
             picture: late(Stage::Picture),

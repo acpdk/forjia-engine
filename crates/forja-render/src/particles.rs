@@ -14,11 +14,12 @@ use crate::device::Device;
 use crate::flames;
 use crate::frame::{item_bytes, to_bytes};
 use crate::images::{Image, Images};
+use crate::late::{LatePipeline, Shader};
 use crate::layers::{Layers, layers};
 use crate::order::Turn;
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 use crate::{Art, Frame, Item, PlacedEffect, RenderError};
 
 const VERTICES: u32 = 4;
@@ -126,10 +127,14 @@ impl Particles {
             }],
         });
         let images = Images::new(device);
+        let source = concat!(include_str!("noise.wgsl"), include_str!("particle.wgsl"));
+        let shader = Shader::new(device, "particles", Stage::source(source));
         let late = |stage| {
             let layouts = [&views.layout, &depths, &images.layout].map(Clone::clone);
             let device = device.clone();
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layouts, stage)))
+            LatePipeline::new(&shader, move |shader| {
+                create_pipeline(&device, &layouts, shader, stage)
+            })
         };
         let (pipeline, flat) = (late(Stage::Around), late(Stage::Flat));
         let coarse = OnceCell::new();
@@ -776,13 +781,9 @@ impl Random {
 fn create_pipeline(
     device: &Device,
     layouts: &[wgpu::BindGroupLayout; 3],
+    shader: &wgpu::ShaderModule,
     stage: Stage,
 ) -> wgpu::RenderPipeline {
-    let shader = Stage::compile(
-        device,
-        "particles",
-        concat!(include_str!("noise.wgsl"), include_str!("particle.wgsl")),
-    );
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("particles"),
         bind_group_layouts: &layouts.each_ref().map(Some),
@@ -792,7 +793,7 @@ fn create_pipeline(
         label: Some("particles"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: None,
             compilation_options: stage.options(),
             buffers: &[Some(wgpu::VertexBufferLayout {
@@ -811,7 +812,7 @@ fn create_pipeline(
         depth_stencil: stage.depth(false),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
+            module: shader,
             entry_point: Some(stage.entry_point()),
             compilation_options: stage.options(),
             targets: &stage.targets(Some(LEAVES)),

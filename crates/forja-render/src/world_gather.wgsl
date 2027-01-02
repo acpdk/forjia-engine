@@ -1,5 +1,6 @@
 // What each probe sees: rays to all sides find how far things are and the light that they send, and
-// both are kept for each side it may be asked about.
+// both are kept for each side it may be asked about. What the rays met stays, so that they go again
+// only where something changed.
 struct Lit {
     normal: u32,
     front: u32,
@@ -7,8 +8,25 @@ struct Lit {
 }
 @group(1) @binding(3) var<storage, read> lit: array<Lit>;
 @group(1) @binding(4) var written: texture_storage_2d<rgba16float, write>;
-// The box of the probes, and the first ones along Z.
+// The box of the probes, the first ones along Z, and how many of `touched` their rays may meet.
 @group(1) @binding(5) var<uniform> box: vec4u;
+
+struct Met {
+    // Its place in `cells`, or -1 for the sky. For a probe, `moved`.
+    cell: i32,
+    // How far the probe sees there. For a probe, `sent`.
+    sight: f32,
+}
+// The rays of each probe, and then the probe.
+@group(1) @binding(6) var<storage, read_write> met: array<Met>;
+struct Touched {
+    // The corners of a place where cells changed, and the box that has them.
+    low: vec3f,
+    level: f32,
+    high: vec3f,
+}
+@group(1) @binding(7) var<storage, read> touched: array<Touched>;
+const EVERYTHING = 0xffffffffu;
 
 // Rays of each probe, two for each pixel of its square, and those of one that lights no surface.
 const RAYS = 128;
@@ -24,6 +42,7 @@ const ROOM_LEFT = 0.95;
 // How many sizes it may have to each side, from none.
 const ROOMS = 8;
 const LAST_STEP = ROOMS - 1;
+const PROBES_OF_LEVEL = 2048;
 // What each one found: its light and how far it went.
 var<workgroup> found: array<vec4f, RAYS>;
 // Where each one goes.
@@ -36,6 +55,11 @@ var<workgroup> lost: array<atomic<i32>, ROOMS>;
 var<workgroup> empty: vec2i;
 // How many rays it sends.
 var<workgroup> sent: i32;
+// Whether all of them go again.
+var<workgroup> again: u32;
+// Those that do, and how many.
+var<workgroup> due: array<i32, RAYS>;
+var<workgroup> dues: atomic<u32>;
 
 // One of `count` directions spread evenly, each turned by the golden angle from the one before.
 fn ray_of(index: i32, count: i32) -> vec3f {
@@ -96,11 +120,11 @@ fn surface_along(hit: Hit, start: vec3f, toward: vec3f) -> f32 {
     return clamp(dot(place - start, normal) / falls, hit.away - side, hit.away + side * 1.5);
 }
 
-fn light_from(hit: Hit, toward: vec3f) -> vec3f {
-    if hit.cell < 0 {
+fn light_from(cell: i32, toward: vec3f) -> vec3f {
+    if cell < 0 {
         return select(view.ambient.rgb, sky_from(toward, 0.2), view.ambient.w > 0);
     }
-    let surface = lit[hit.cell];
+    let surface = lit[cell];
     let is_back = dot(unpack4x8snorm(surface.normal).xyz, toward) > 0;
     return unpack_light(select(surface.front, surface.back, is_back));
 }
@@ -132,6 +156,82 @@ fn empty_box() -> vec2i {
     return room;
 }
 
+// Whether a ray that ended in `cell` read some cell that changed. It reads those of a box only after
+// it leaves the smaller ones.
+fn is_touched(start: vec3f, toward: vec3f, cell: i32) -> bool {
+    var away = 1e9;
+    if cell >= 0 {
+        let level = cell / CELLS_OF_LEVEL;
+        let index = cell % CELLS_OF_LEVEL;
+        let at = vec3i(index, index / WORLD_CELLS.x, index / (WORLD_CELLS.x * WORLD_CELLS.y)) % WORLD_CELLS;
+        away = distance(cell_middle(at, level), start) + levels[level].w;
+    }
+    let inverse = 1 / select(toward, vec3f(1e-9), abs(toward) < vec3f(1e-9));
+    for (var index = 0u; index < box.z; index++) {
+        let place = touched[index];
+        let level = i32(place.level);
+        let a = (place.low - start) * inverse;
+        let b = (place.high - start) * inverse;
+        let near = min(a, b);
+        let far = max(a, b);
+        var enters = max(max(near.x, near.y), max(near.z, 0));
+        let leaves = min(min(far.x, far.y), min(far.z, away));
+        if level > i32(box.x) {
+            let smaller = levels[level - 1];
+            let ends = (select(smaller.xyz, smaller.xyz + vec3f(WORLD_CELLS) * smaller.w, toward > vec3f(0)) - start) * inverse;
+            enters = max(enters, min(ends.x, min(ends.y, ends.z)));
+        }
+        // Rounding may not hide one.
+        if enters <= leaves + levels[level].w * 0.01 { return true; }
+    }
+    return false;
+}
+
+fn probe_of(group: vec3u) -> vec3i {
+    return vec3i(group + vec3u(0, 0, box.y));
+}
+
+// Where a probe is in `met`.
+fn first_of(probe: vec3i) -> i32 {
+    return (probe.x + 16 * (probe.y + 8 * probe.z) + i32(box.x) * PROBES_OF_LEVEL) * (RAYS + 1);
+}
+
+@compute @workgroup_size(8, 8)
+fn send(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) index: u32) {
+    let level = i32(box.x);
+    let probe = probe_of(group);
+    let first = first_of(probe);
+    let gap = levels[level].w * CELLS_PER_PROBE;
+    let middle = levels[level].xyz + (vec3f(probe) + 0.5) * gap;
+    if index == 0 {
+        moved = free_place(middle, level);
+        sent = select(FEW_RAYS, RAYS, lights_surface(middle, level));
+        let before = met[first + RAYS];
+        again = u32(box.z == EVERYTHING || before.cell != moved || before.sight != f32(sent));
+        met[first + RAYS] = Met(moved, f32(sent));
+    }
+    let place = workgroupUniformLoad(&moved);
+    let count = workgroupUniformLoad(&sent);
+    let all = workgroupUniformLoad(&again) > 0;
+    if place < 0 { return; }
+    let start = middle + step_to(place) * gap;
+    for (var ray = i32(index); ray < count; ray += 64) {
+        if all || is_touched(start, ray_of(ray, count), met[first + ray].cell) {
+            due[atomicAdd(&dues, 1)] = ray;
+        }
+    }
+    // Shared out again, so that none waits for the long ones of others.
+    workgroupBarrier();
+    let last = atomicLoad(&dues);
+    for (var next = index; next < last; next += 64) {
+        let ray = due[next];
+        let toward = ray_of(ray, count);
+        let hit = trace(start, toward, level, 10000);
+        let sight = min(surface_along(hit, start, toward) / gap + TOLERANCE, PROBE_SIGHT);
+        met[first + ray] = Met(hit.cell, sight);
+    }
+}
+
 @compute @workgroup_size(8, 8)
 fn gather(
     @builtin(workgroup_id) group: vec3u,
@@ -139,22 +239,16 @@ fn gather(
     @builtin(local_invocation_index) index: u32,
 ) {
     let level = i32(box.x);
-    let probe = vec3i(group + vec3u(0, 0, box.y));
-    let gap = levels[level].w * CELLS_PER_PROBE;
-    let middle = levels[level].xyz + (vec3f(probe) + 0.5) * gap;
-    if index == 0 {
-        moved = free_place(middle, level);
-        sent = select(FEW_RAYS, RAYS, lights_surface(middle, level));
-    }
-    let place = workgroupUniformLoad(&moved);
-    let count = workgroupUniformLoad(&sent);
-    let start = middle + step_to(max(place, 0)) * gap;
-    if place >= 0 {
+    let probe = probe_of(group);
+    let first = first_of(probe);
+    let own = met[first + RAYS];
+    let count = i32(own.sight);
+    if own.cell >= 0 {
         for (var ray = i32(index); ray < count; ray += 64) {
+            let one = met[first + ray];
             let toward = ray_of(ray, count);
-            let hit = trace(start, toward, level, 10000);
             rays[ray] = toward;
-            found[ray] = vec4f(light_from(hit, toward), min(surface_along(hit, start, toward) / gap + TOLERANCE, PROBE_SIGHT));
+            found[ray] = vec4f(light_from(one.cell, toward), one.sight);
         }
     }
     workgroupBarrier();
@@ -175,7 +269,7 @@ fn gather(
     workgroupBarrier();
     if index == 0 { empty = empty_box(); }
     let room = workgroupUniformLoad(&empty);
-    let told = select(-1, place + ((room.x + (room.y << ROOM_BITS)) << PLACE_BITS), place >= 0);
+    let told = select(-1, own.cell + ((room.x + (room.y << ROOM_BITS)) << PLACE_BITS), own.cell >= 0);
     // The probe beside it may read a little of this one, so even without rays these are numbers.
     let known = vec4f(light.rgb / max(light.a, 0.0001), f32(told));
     textureStore(written, probe_square(probe, level, 0) + corner, known);

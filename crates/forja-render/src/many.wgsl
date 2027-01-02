@@ -29,7 +29,7 @@ const ALWAYS = 8u;
 const CHOSEN = 4.0;
 
 fn are_many() -> bool {
-    return cells_of_lamps.is_on > 0;
+    return HAS_LAMPS && cells_of_lamps.is_on > 0;
 }
 
 // The first lamp of the cell where a place is, and how many there are.

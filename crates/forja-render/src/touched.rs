@@ -25,28 +25,33 @@ impl Movers {
         let mut now: Vec<_> =
             all.flat_map(Places::moving).map(|(ball, mark)| (mark, ball)).collect();
         now.sort_unstable_by_key(|(mark, _)| *mark);
-        let mut last = self.0.borrow_mut();
-        let mut changed = Vec::new();
-        let (mut before, mut after) = (last.iter().peekable(), now.iter().peekable());
-        loop {
-            let (a, b) = match (before.peek(), after.peek()) {
-                (Some((a, _)), Some((b, _))) => (a <= b, b <= a),
-                (None, None) => break,
-                (a, b) => (a.is_some(), b.is_some()),
-            };
-            let gone = a.then(|| before.next()).flatten();
-            let come = b.then(|| after.next()).flatten();
-            if gone.is_none() || come.is_none() {
-                changed.extend(gone.or(come).map(|(_, ball)| *ball));
-            }
-        }
-        *last = now;
+        let changed = only_in_one(&self.0.borrow(), &now);
+        self.0.replace(now);
         changed
     }
 
     pub(crate) fn forget(&self) {
         self.0.take();
     }
+}
+
+/// What is in only one of two lists, each in the order of its numbers.
+pub(crate) fn only_in_one<T: Copy>(last: &[(u64, T)], now: &[(u64, T)]) -> Vec<T> {
+    let mut changed = Vec::new();
+    let (mut before, mut after) = (last.iter().peekable(), now.iter().peekable());
+    loop {
+        let (a, b) = match (before.peek(), after.peek()) {
+            (Some((a, _)), Some((b, _))) => (a <= b, b <= a),
+            (None, None) => break,
+            (a, b) => (a.is_some(), b.is_some()),
+        };
+        let gone = a.then(|| before.next()).flatten();
+        let come = b.then(|| after.next()).flatten();
+        if gone.is_none() || come.is_none() {
+            changed.extend(gone.or(come).map(|(_, it)| *it));
+        }
+    }
+    changed
 }
 
 /// What changed in a map since it was drawn.

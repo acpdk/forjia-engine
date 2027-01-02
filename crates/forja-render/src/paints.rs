@@ -2,7 +2,8 @@
 
 use forja_schema::{Blend, Paint};
 
-use crate::view::{LatePipeline, Stage};
+use crate::late::LatePipeline;
+use crate::view::Stage;
 
 /// The numbers that the shaders read for each image: how much is seen, and its mix.
 pub(crate) fn paint_numbers(paint: &Paint) -> [f32; 2] {

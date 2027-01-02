@@ -13,9 +13,10 @@ use crate::coat_images::CoatImages;
 use crate::detail::UNSEEN;
 use crate::device::Device;
 use crate::frame::to_bytes;
+use crate::late::{LatePipeline, Shader};
 use crate::pyramid::{Builder, Pyramid};
 use crate::sight::Sight;
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 
 /// Pairs of a cluster and a place that one dispatch looks at: 65,535 groups of 64.
 const BATCH_PAIRS: u32 = 65_535 * GROUP;
@@ -226,7 +227,7 @@ impl Cull {
             include_str!("cluster.wgsl"),
             include_str!("chosen.wgsl")
         );
-        let shader = Stage::compile(device, "clusters", source);
+        let shader = Shader::new(device, "clusters", Stage::source(source));
         let [for_draw, for_coated] = [&of_draw, &of_coated].map(|of_draw| {
             layout(&[Some(&views.layout), Some(materials), Some(of_draw), Some(&of_mesh)])
         });
@@ -253,7 +254,7 @@ impl Cull {
 
     /// Those of a material of the game with that `shader`.
     pub(crate) fn pipelines_of_coat(&self, device: &Device, shader: &str) -> Pipelines {
-        let shader = Stage::compile_whole(device, "clusters", shader.to_string());
+        let shader = Shader::new(device, "clusters", shader.to_string());
         pipelines_of(device, &self.for_coated, &shader)
     }
 
@@ -575,13 +576,13 @@ fn bind<'a>(
 fn pipelines_of(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    shader: &Shader,
 ) -> Pipelines {
     let looks = Cull::STAGES.into_iter().flat_map(|stage| [(stage, false), (stage, true)]);
     let pipelines = looks.map(|look| {
-        let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
-        let create = move || create_pipeline(&device, &layout, &shader, look);
-        (look, LatePipeline::new(Box::new(create)))
+        let (device, layout) = (device.clone(), layout.clone());
+        let create = move |shader: &_| create_pipeline(&device, &layout, shader, look);
+        (look, LatePipeline::new(shader, create))
     });
     pipelines.collect()
 }

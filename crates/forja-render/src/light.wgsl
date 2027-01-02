@@ -225,6 +225,7 @@ fn pixel_at(place: vec3f) -> f32 {
 // How much of the sun reaches a place whose surface looks at `normal`: 0 in the shadow, 1 outside.
 // The edge of the shadow is softer with more pixels of its map around.
 fn sun_at(place: vec3f, normal: vec3f, around: i32) -> f32 {
+    if !HAS_SUN_SHADOWS { return 1.0; }
     let pixel = pixel_at(place);
     for (var index = 0u; index < u32(view.sun_color.w); index++) {
         // Away from the surface, so that it does not shade itself.
@@ -305,7 +306,7 @@ fn seen_through(place: vec3f, ray: vec3f) -> f32 {
 // The fog between `place` and the camera: the light that it adds, and how much of what is behind it
 // is seen.
 fn fog_before(place: vec3f) -> vec4f {
-    if view.place.w == 0 { return vec4f(0, 0, 0, 1); }
+    if !HAS_FOG || view.place.w == 0 { return vec4f(0, 0, 0, 1); }
     let toward = view.place.xyz - place;
     // Without perspective the camera is a plane.
     let ray = select(view.eye.xyz * dot(toward, view.eye.xyz), toward, view.eye.w > 0);
@@ -347,6 +348,7 @@ const ROOM_EDGE = 0.1;
 const BOUNCES = 8.0;
 
 fn room_count() -> i32 {
+    if !HAS_ROOMS { return 0; }
     return i32(abs(view.sky_ground.w));
 }
 
@@ -827,7 +829,7 @@ fn next_lamp(left: ptr<function, vec4u>) -> u32 {
 }
 
 fn lamps_near(pixel: vec4f) -> vec4u {
-    if view.sky_top.w == 0 { return vec4u(0); }
+    if !HAS_LAMPS || view.sky_top.w == 0 { return vec4u(0); }
     return textureLoad(lamp_tiles, vec2u(pixel.xy) / LAMP_TILE, 0);
 }
 
