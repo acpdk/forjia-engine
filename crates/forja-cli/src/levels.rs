@@ -68,7 +68,7 @@ impl LevelFiles {
     /// Reads everything that a level draws and prepares it for the graphics card.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_art(&self, level: &str) -> Result<Art, Envelope> {
-        let mut art = self.load_art(Some(level), None)?;
+        let mut art = self.load_art_to_play(Some(level), None)?;
         art.prepare();
         Ok(art)
     }
@@ -82,6 +82,16 @@ impl LevelFiles {
         let mut art = load_art(&self.path_of(level), self.scene(level))?;
         art.looks.extend(look.cloned());
         Ok(art)
+    }
+
+    /// The same to play it, when nothing that comes later may stop the picture.
+    pub(crate) fn load_art_to_play(
+        &self,
+        level: Option<&str>,
+        look: Option<&Look>,
+    ) -> Result<Art, Envelope> {
+        let may_show = Some(self.scene(level).slow_things());
+        Ok(Art { may_show, ..self.load_art(level, look)? })
     }
 
     /// The first level in which the inputs are too much work.

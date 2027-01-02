@@ -1,4 +1,6 @@
-use std::cell::{LazyCell, OnceCell};
+#[cfg(target_arch = "wasm32")]
+use std::cell::LazyCell;
+use std::cell::OnceCell;
 use std::hash::{DefaultHasher, Hash};
 
 use forja_schema::{Camera, FAR_METRES, Projection};
@@ -49,11 +51,31 @@ pub(crate) enum Stage {
 /// A pipeline made when it is first used, because a game without rooms should not wait for theirs.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type LatePipeline =
-    LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
+    std::sync::LazyLock<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
 /// Nothing of a browser may go to another thread.
 #[cfg(target_arch = "wasm32")]
 pub(crate) type LatePipeline =
     LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline>>;
+
+/// Makes them now with every core, and not when they are first used.
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a browser says it to all"))]
+pub(crate) fn get_ready<'a>(
+    device: &wgpu::Device,
+    pipelines: impl IntoIterator<Item = &'a LatePipeline>,
+) {
+    let all: Vec<_> = pipelines.into_iter().collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::mistakes::bring(forja_assets::in_parallel(&all, |it| {
+        // Each thread has its own mistakes.
+        let watch = crate::mistakes::Watch::start(device, wgpu::ErrorFilter::Validation);
+        LatePipeline::force(it);
+        watch.end()
+    }));
+    #[cfg(target_arch = "wasm32")]
+    for it in all {
+        LatePipeline::force(it);
+    }
+}
 
 /// The first group of bindings of every shader that draws things: the camera, the sun and the
 /// shadows.

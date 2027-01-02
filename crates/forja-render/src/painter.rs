@@ -1,5 +1,6 @@
 mod around;
 mod flat;
+mod hidden;
 mod maps;
 mod passes;
 mod rain_map;
@@ -24,6 +25,7 @@ use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
 use crate::finish::{self, Finish, create_step};
+use crate::first_time::FirstTime;
 use crate::flat_bounces::FlatBounces;
 use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
@@ -63,10 +65,7 @@ use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
 use crate::world::{Around, World};
-use crate::{
-    Art, Frame, Item, LEAST_RESOLUTION, PreparedLight, Quality, RenderError, items, models,
-    sprites, view,
-};
+use crate::{Art, Frame, Item, PreparedLight, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Lowest picture where large particles may have a quarter of the pixels. In a lower one that is too few.
@@ -82,10 +81,6 @@ pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Where each pixel of what moved was in the last picture.
 pub(crate) const MOVES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-
-/// Width and height of the pictures that only prepare a look. Not a power of two, as those of most
-/// windows are not, because the software driver prepares each kind apart.
-const HIDDEN_SIDE: u32 = 60;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
@@ -150,6 +145,8 @@ pub(crate) struct Painter {
     shapes: Option<Screen>,
     /// Those that the next picture prepares.
     looks: RefCell<Vec<Look>>,
+    /// What else the next picture prepares.
+    first_time: RefCell<Option<FirstTime>>,
     /// Whether some may have fewer pixels.
     enlarges: Cell<bool>,
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
@@ -362,6 +359,7 @@ impl Painter {
             small_size: None,
             shapes: None,
             looks: RefCell::default(),
+            first_time: RefCell::default(),
             enlarges: Cell::new(false),
             most_resolution: 1.0,
             palette: None,
@@ -399,6 +397,7 @@ impl Painter {
             self.labels.get_ready();
         }
         self.looks.replace(art.looks.clone());
+        self.first_time.replace(FirstTime::of(art, self.models.one_of_each(art)));
         self.enlarges.set(art.enlarges && art.pixels.is_none());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         self.shapes.clone_from(&art.screen);
@@ -522,32 +521,6 @@ impl Painter {
         if let Some(stages) = self.stages.borrow_mut().as_mut() {
             stages.end(encoder, part);
         }
-    }
-
-    /// Draws `frame` with each look that it may have later where nobody sees it, because what draws them is
-    /// made with the first picture that needs it, and the graphics card may finish it when it is used.
-    fn prepare_looks(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) {
-        let mut looks = self.looks.take();
-        looks.retain(|look| frame.look.as_ref() != Some(look));
-        let mut later: Vec<Frame> = looks
-            .into_iter()
-            .map(|look| {
-                let frame = Frame { look: Some(look), ..frame.clone() };
-                Frame { quality: frame.quality.with(Quality::of(&frame)), ..frame }
-            })
-            .collect();
-        if self.enlarges.take() {
-            let quality = Quality { resolution: LEAST_RESOLUTION, ..frame.quality };
-            later.push(Frame { quality, ..frame.clone() });
-        }
-        if later.is_empty() {
-            return;
-        }
-        let hidden = self.create_picture(HIDDEN_SIDE, HIDDEN_SIDE);
-        for frame in later {
-            self.draw_things(encoder, &frame, &hidden, true);
-        }
-        self.forget_last();
     }
 
     fn draw_texts(

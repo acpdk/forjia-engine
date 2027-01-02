@@ -7,6 +7,8 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::io::Read;
+use std::ops::Range;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use common::{Program, SCENE, answer, first_line, join, serve, start_with};
@@ -33,10 +35,13 @@ fn players_far_apart_play_in_one_server_and_come_when_they_want() {
     }
 }
 
-/// Ports that nobody has now.
+/// Ports that nobody has now, and that no system gives to a program that asks for any: another test
+/// could take one of those before its server opens it.
 fn free_ports<const N: usize>() -> [u16; N] {
-    let sockets = [(); N].map(|()| std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
-    sockets.map(|socket| socket.local_addr().unwrap().port())
+    static PORTS: Mutex<Range<u16>> = Mutex::new(20_000..30_000);
+    let is_free = |port: &u16| std::net::UdpSocket::bind(("127.0.0.1", *port)).is_ok();
+    let mut ports = PORTS.lock().unwrap();
+    [(); N].map(|()| ports.find(is_free).unwrap())
 }
 
 /// Three servers that share the world, which `file` says, and play so many `ticks`.
@@ -59,9 +64,8 @@ fn serve_world(file: &str, ticks: &str) -> Vec<(Program, impl Read, Value)> {
         let arguments = ["serve", SCENE, "--world", file, "--server", number, "--ticks", ticks];
         let mut server = start_with(&arguments, &[]);
         let (output, mut open) = first_line(&mut server);
-        open["address"] =
-            written["data"]["servers"][open["server"].as_u64().unwrap() as usize]["address"]
-                .clone();
+        let place = open["server"].as_u64().unwrap_or_else(|| panic!("it did not open: {open}"));
+        open["address"] = written["data"]["servers"][place as usize]["address"].clone();
         (server, output, open)
     };
     ["0", "1", "2"].into_iter().map(serve).collect()
