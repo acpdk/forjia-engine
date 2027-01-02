@@ -274,7 +274,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         }
     }
     frame.quality = Quality::of(&frame);
-    frame
+    frame.measured_from_near()
 }
 
 /// The number of an entity by its name: FNV-1a.
