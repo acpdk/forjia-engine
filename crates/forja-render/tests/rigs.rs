@@ -108,6 +108,26 @@ fn each_entity_has_its_own_pose_beside_models_without_bones() {
 }
 
 #[test]
+fn each_of_a_crowd_has_its_own_pose() {
+    let renderer = renderer(&[("arm", &arm())]);
+    // Seven rows of seven, 100 pixels from one to the next. Who bends does not repeat by rows.
+    let is_bent = |index: u32| index * index % 11 < 5;
+    let crowd = (0..49).map(|index| {
+        let bend = ModelAnimation { once: true, ..ModelAnimation::new("arm_bend", 0) };
+        let mut one = placed("arm", is_bent(index).then_some(bend));
+        let [x, y] = [index % 7, index / 7].map(|it| (it as f32 - 3.0) * 4.0 / 7.0);
+        (one.item.position, one.item.size) = ([x, -y, 0.0], [0.5; 3]);
+        one
+    });
+    let image = renderer.render(&frame(crowd.collect(), 50), 700, 700).unwrap();
+    for index in 0..49 {
+        let (x, y) = (index % 7 * 100 + 50, index / 7 * 100 + 50);
+        let found = [pixel(&image, x, y - 35), pixel(&image, x - 35, y)];
+        assert_eq!(found, if is_bent(index) { [BLUE, WHITE] } else { [WHITE, BLUE] }, "{index}");
+    }
+}
+
+#[test]
 fn a_model_that_moves_has_the_height_of_its_entity_whatever_its_width() {
     let renderer = renderer(&[("arm", &arm())]);
     let mut narrow = placed("arm", None);

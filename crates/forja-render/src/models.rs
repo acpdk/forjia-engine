@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::DefaultHasher;
 use std::ops::Range;
 
-use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig};
+use forja_assets::{Alpha, Field, Layer, Mesh, Model, Patch, Patches, Rig, in_parallel};
 use forja_schema::{MaterialCorners, MaterialNumber, Shape};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
@@ -642,6 +642,7 @@ impl Models {
         let mut next = 0_u32;
         for ((name, coat), places) in by_model {
             let Some(loaded) = self.loaded.get(name) else { continue };
+            let mut posed = loaded.posed(name, &places, frame).into_iter();
             let first = next;
             let loaded_coat = coat.and_then(|it| self.coats.get(it));
             let mut numbers = Vec::new();
@@ -651,12 +652,10 @@ impl Models {
                 let mut ball = loaded.ball_at_rest(placed);
                 let mut mark = mark_of(name);
                 let mut bends = false;
-                if let Some(rig) = &loaded.rig {
-                    let (pose, weights) = pose_of(rig, placed, frame);
-                    let pose_bytes = pose_bytes(&pose, &weights);
+                if let Some(Posed { bytes: pose_bytes, bounds, mark: of_bytes }) = posed.next() {
                     let count = u32::try_from(pose_bytes.len() / BYTES_PER_BONE);
                     bone_count = bone_count.saturating_add(count.unwrap_or(u32::MAX));
-                    mark = mark_of((name, &pose_bytes));
+                    (ball, mark) = (loaded.ball_around(placed, bounds), of_bytes);
                     let id = placed.item.id;
                     let last = past.and_then(|past| past.pose(id, &pose_bytes));
                     let last = last.unwrap_or(&pose_bytes);
@@ -666,7 +665,6 @@ impl Models {
                     if id != 0 {
                         poses.push((id, pose_bytes));
                     }
-                    ball = loaded.ball_of_pose(placed, &pose, &weights);
                 }
                 if let (Some(of_coat), Some(coat)) = (loaded_coat, &placed.coat) {
                     let corners = of_coat.corners.as_ref();
@@ -1057,18 +1055,26 @@ impl Loaded {
         Ball { middle: placed.item.position.into(), radius }
     }
 
-    /// The ball around everything that the bones move. A corner that follows several is between the
-    /// places where each one alone would put it.
-    fn ball_of_pose(&self, placed: &PlacedModel, pose: &[Mat4], weights: &[f32]) -> Ball {
-        let reaches = self.reaches.iter().zip(weights);
-        let reach: f32 = reaches.map(|(reach, weight)| reach * weight.abs()).sum();
-        let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        for (bone, held) in pose.iter().zip(&self.held) {
-            let Some([middle, half]) = held else { continue };
-            let middle = bone.transform_point3(*middle);
-            let half = [0, 1, 2].map(|row| bone.row(row).truncate().abs().dot(*half + reach));
-            (low, high) = (low.min(middle - Vec3::from(half)), high.max(middle + Vec3::from(half)));
+    /// How each of `places` is posed, in their order. Nothing for a model without bones or shapes.
+    fn posed(&self, name: &str, places: &[&PlacedModel], frame: &Frame) -> Vec<Posed> {
+        let Some(rig) = &self.rig else { return Vec::new() };
+        let (reaches, held) = (&self.reaches, &self.held);
+        let posed = |placed: &&PlacedModel| {
+            let (pose, weights) = pose_of(rig, placed, frame);
+            let bytes = pose_bytes(&pose, &weights);
+            let mark = mark_of((name, &bytes));
+            Posed { bounds: bounds_of_pose((reaches, held), &pose, &weights), bytes, mark }
+        };
+        if places.len() <= POSED_TOGETHER {
+            return places.iter().map(posed).collect();
         }
+        let groups: Vec<_> = places.chunks(POSED_TOGETHER).collect();
+        let found = in_parallel(&groups, |group| group.iter().map(posed).collect::<Vec<_>>());
+        found.into_iter().flatten().collect()
+    }
+
+    /// The one around `placed`, whose pose has these bounds.
+    fn ball_around(&self, placed: &PlacedModel, [low, high]: [Vec3; 2]) -> Ball {
         let radius = low.distance(high) / 2.0 * self.scale_in(placed.item.size);
         Ball { middle: place_of(placed, self).transform_point3(low.midpoint(high)), radius }
     }
@@ -1168,6 +1174,37 @@ fn row_bytes(place: Mat4, [r, g, b]: [f32; 3]) -> Vec<u8> {
     let rows = [place.row(0), place.row(1), place.row(2)].map(|row| row.to_array());
     to_bytes(&[rows.as_flattened(), &[r, g, b, 1.0]].concat())
 }
+
+/// A model in the pose of one picture.
+struct Posed {
+    /// Its bones and the weights of its shapes as the shader reads them.
+    bytes: Vec<u8>,
+    /// The lowest and highest corner of the box around it, as in its file.
+    bounds: [Vec3; 2],
+    /// Changes with its pose.
+    mark: u64,
+}
+
+/// The box around everything that the bones of a pose move, as far as its shapes reach. A corner that follows
+/// several bones is between the places where each one alone would put it.
+fn bounds_of_pose(
+    (reaches, held): (&[f32], &[Option<[Vec3; 2]>]),
+    pose: &[Mat4],
+    weights: &[f32],
+) -> [Vec3; 2] {
+    let reach: f32 = reaches.iter().zip(weights).map(|(reach, weight)| reach * weight.abs()).sum();
+    let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    for (bone, held) in pose.iter().zip(held) {
+        let Some([middle, half]) = held else { continue };
+        let middle = bone.transform_point3(*middle);
+        let half = [0, 1, 2].map(|row| bone.row(row).truncate().abs().dot(*half + reach));
+        (low, high) = (low.min(middle - Vec3::from(half)), high.max(middle + Vec3::from(half)));
+    }
+    [low, high]
+}
+
+/// Models that one thread poses at a time. To share out fewer takes longer than to pose them.
+const POSED_TOGETHER: usize = 24;
 
 /// Moves a point of the model to its place.
 pub(crate) fn place_of(placed: &PlacedModel, loaded: &Loaded) -> Mat4 {
