@@ -45,6 +45,19 @@ fn a_stick_follows_its_finger_from_the_free_part_of_the_screen() {
 }
 
 #[test]
+fn a_thumb_that_lands_beside_a_stick_takes_it_and_beside_a_button_does_not() {
+    let (mut pad, mut state) = pad();
+    // Both have a radius of 200: the stick is at 400, 700 and the button at 1700, 700.
+    pad.land(FIRST, at(690.0, 700.0), PHONE, &mut state);
+    assert!((value(&state, "move.x") - 1.0).abs() < 1e-3);
+    pad.lift(FIRST, &mut state);
+    pad.land(FIRST, at(710.0, 700.0), PHONE, &mut state);
+    assert!(value(&state, "move.x").abs() < 1e-3);
+    pad.land(SECOND, at(1_490.0, 700.0), PHONE, &mut state);
+    assert!(!state.is_down(&Control::touch("jump")));
+}
+
+#[test]
 fn a_second_finger_neither_moves_a_stick_nor_lets_go_a_button() {
     let (mut pad, mut state) = pad();
     pad.land(FIRST, at(600.0, 700.0), PHONE, &mut state);

@@ -7,6 +7,10 @@ use crate::{Control, ControlState};
 /// The touch screens, all as one. SDL counts its devices up from 1 and never gets here.
 pub(crate) const TOUCH: u32 = u32::MAX;
 
+/// How far from the middle of a stick a finger still takes it, in radii. A thumb lands without looking, and
+/// would otherwise miss a small stick.
+const STICK_REACH: f32 = 1.5;
+
 /// SDL's numbers for a touch screen and for a finger on it.
 pub(crate) type FingerId = (u64, u64);
 
@@ -66,7 +70,8 @@ impl TouchPad {
             .filter(|(index, area, _, distance)| {
                 // A second finger on a stick would fight with the first.
                 let is_taken = self.fingers.values().any(|it| it == index);
-                *distance <= 1.0 && !(is_taken && area.kind == TouchKind::Stick)
+                let reach = if area.kind == TouchKind::Stick { STICK_REACH } else { 1.0 };
+                *distance <= reach && !(is_taken && area.kind == TouchKind::Stick)
             })
             .min_by(|a, b| a.3.total_cmp(&b.3));
         let Some((index, area, controls, _)) = nearest else {

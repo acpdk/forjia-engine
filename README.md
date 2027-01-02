@@ -1211,6 +1211,7 @@ other axis, so a log plays again. `"hides_mouse": true` in the bindings hides th
 that draws its own, and a `status` of `Status::Left` closes the window at once, for a way out in its menus. `mouse:x` and `mouse:y` capture the mouse, and then it has no place.
 
 `touch` in the bindings puts round buttons and sticks on a touch screen, measured from its corners.
+A finger that lands up to half a radius outside a stick also takes it.
 `play` draws them as light circles, and no real touch screen has been tried. A `label` says what each
 one does, with a font of the scene: `"label": {"text": "\ue5cd", "font": "icons"}` puts an icon in the
 middle of a button or on the knob of a stick, as large as fits. `capture --bindings FILE` draws them in

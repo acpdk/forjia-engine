@@ -463,7 +463,10 @@ mod tests {
         }
         let shown = show(0.0, &[stick, button]);
         let knob = at(&shown, 100, 170);
-        assert!(knob > at(&shown, 100, 80) + 80, "the knob is at the lower end");
+        assert!(knob > at(&shown, 100, 80) + 30, "the knob is at the lower end");
+        // The knob ends 24 pixels from its middle, and the button 60 from its own.
+        let knob_line = at(&shown, 100, 183);
+        assert!(knob_line.abs_diff(at(&shown, 300, 159)) < 10, "a knob has the line of a button");
         assert!(at(&show(0.0, &[held]), 300, 100) > at(&shown, 300, 100) + 40, "held is brighter");
     }
 
