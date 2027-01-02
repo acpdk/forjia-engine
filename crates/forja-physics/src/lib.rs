@@ -11,6 +11,7 @@ mod flat;
 mod full;
 mod in_order;
 mod pieces;
+mod route;
 mod solid;
 mod tiles;
 
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
 
+pub use route::{Path, Trip};
 pub use solid::{Ground, Hit, Ray, RayHit, Solid};
 
 /// Everything the physics remember between steps.
@@ -123,5 +125,16 @@ impl Physics {
     /// What `id` stands on: nothing when it is in the air or on a slope too steep for it.
     pub fn ground_under(&self, id: &str) -> Option<Ground> {
         in_either_space!(&self.0, engine => engine.ground_under(id))
+    }
+
+    /// The way of the character `id`, which is at `from`, without the solids `ignored`: nothing when
+    /// it is not a character or it has no ground that stays under it.
+    pub fn find_path(
+        &self,
+        (id, from): (&str, Vec3),
+        trip: Trip,
+        ignored: &dyn Fn(&str) -> bool,
+    ) -> Option<Path> {
+        in_either_space!(&self.0, engine => engine.find_path((id, from), trip, ignored))
     }
 }

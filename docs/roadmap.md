@@ -67,7 +67,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: animated models, with bones or by parts, that change from one animation to another little by little,
   and faces with expressions.
 - Models that break into pieces.
-- Done: characters that climb steps and slopes.
+- Done: characters that climb steps and slopes, and find their way.
 - Done: cloth and hair that move with the wind and with who wears them.
 - More physics: joints, layers that ignore each other, and collisions with the shape of a model. The ones with
   the shape of the ground are done.

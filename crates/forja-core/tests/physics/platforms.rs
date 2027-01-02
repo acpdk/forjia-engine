@@ -3,7 +3,7 @@
 use super::tiles::{SHAPES, level, rows, thing};
 use super::*;
 
-const PLATFORM: [&str; 4] = [".....", ".===.", ".....", "#####"];
+pub(super) const PLATFORM: [&str; 4] = [".....", ".===.", ".....", "#####"];
 /// The top of the platform is there, and the floor 2 metres lower.
 const TOP: f32 = 1.0;
 

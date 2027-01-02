@@ -8,7 +8,7 @@ use forja_schema::{Entity, Heights, Land, Scene, Shape, Space};
 use super::characters::{person, walk_right};
 use super::{SECOND, cube, dynamic, fixed, nothing, play, scene};
 
-fn with_land(heights: Heights, size: [f32; 3], others: Vec<Entity>) -> Scene {
+pub(super) fn with_land(heights: Heights, size: [f32; 3], others: Vec<Entity>) -> Scene {
     let mut scene = scene(Space::Full, others);
     let land = Land { heights: String::new(), colors: None, read: Some(Arc::new(heights)) };
     scene.lands.insert("hills".to_string(), land);
@@ -22,7 +22,7 @@ fn with_land(heights: Heights, size: [f32; 3], others: Vec<Entity>) -> Scene {
 }
 
 /// The height of the ground at a place, between its heights.
-fn height(heights: &Heights, size: [f32; 3], at: Vec3) -> f32 {
+pub(super) fn height(heights: &Heights, size: [f32; 3], at: Vec3) -> f32 {
     let last = [heights.columns - 1, heights.rows() - 1].map(|it| it as f32);
     let (x, z) = ((at.x / size[0] + 0.5) * last[0], (at.z / size[2] + 0.5) * last[1]);
     let (column, row) = (x.floor(), z.floor());
@@ -37,7 +37,7 @@ fn height(heights: &Heights, size: [f32; 3], at: Vec3) -> f32 {
 }
 
 /// 129 heights a side, a metre from each other when the ground is 128 metres wide.
-fn hills() -> Heights {
+pub(super) fn hills() -> Heights {
     let hill = |place: u32| {
         let (x, z) = ((place % 129) as f32, (place / 129) as f32);
         let high = glam::Vec2::from_angle(x * 0.2).y * glam::Vec2::from_angle(z * 0.17).x;

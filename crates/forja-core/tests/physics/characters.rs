@@ -56,7 +56,7 @@ pub(super) fn walk_right(world: &mut World<()>) {
     body(world).velocity.x = 3.0;
 }
 
-fn feet(body: &Body) -> f32 {
+pub(super) fn feet(body: &Body) -> f32 {
     body.position.y - body.size.y / 2.0
 }
 
@@ -470,7 +470,7 @@ fn a_character_walks_through_a_hollow_that_was_dug() {
 }
 
 /// Characters that wander at random over boxes that are turned at random.
-fn rubble(space: Space, seed: u64) -> forja_schema::Scene {
+pub(super) fn rubble(space: Space, seed: u64) -> forja_schema::Scene {
     let mut state = seed;
     let mut random = |low: f32, high: f32| {
         state =

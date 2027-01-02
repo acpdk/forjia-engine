@@ -9,6 +9,8 @@ mod character_limits;
 mod characters;
 #[path = "physics/lands.rs"]
 mod lands;
+#[path = "physics/paths.rs"]
+mod paths;
 #[path = "physics/platforms.rs"]
 mod platforms;
 #[path = "physics/tiles.rs"]
