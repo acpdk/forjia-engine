@@ -13,6 +13,8 @@ mod error;
 mod field;
 mod font;
 mod geometry;
+#[cfg(not(target_arch = "wasm32"))]
+mod kept;
 mod land;
 mod layers;
 mod material;
@@ -30,6 +32,8 @@ pub use error::AssetError;
 pub use field::{Field, FieldCell};
 pub use font::{Font, LETTER_SIDE, Letter, LetterPicture};
 pub use forja_work::{in_parallel, in_the_background};
+#[cfg(not(target_arch = "wasm32"))]
+pub use kept::Found;
 pub use land::load_heights;
 pub use model::{
     Alpha, Content, HeldTextures, MAX_TEXTURE_SIDE, MAX_TRIANGLES, MAX_VERTICES, Material, Mesh,

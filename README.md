@@ -292,6 +292,9 @@ A scene names its models and an entity uses one by its name:
   versions of each part of a model, and draws the simplest ones that look the same from where they are
   seen. A whole castle may be one model. There is nothing to prepare or adjust, and loading takes about
   3 seconds more for each million triangles on a computer with 4 processors.
+- A computer works that out the first time that it loads each model, and reads it from its disk after that, in the
+  `forja-engine` folder among the cache files of the user, which takes 1 GB at most and may be deleted at any time.
+  It is done again by itself when the model or the engine changes. Nothing of it goes with the game.
 - A graphics card of a computer compresses the textures as it loads them, to a quarter of the memory.
   It does so with those of 512 pixels or more a side, if both sides are a multiple of 4. Those that ask
   for square pixels, as pixel art does, keep their exact colours.
@@ -485,7 +488,8 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 - A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
   of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
-  with `bounced_light` models send no light back, and with `mirrors` they are not reflected.
+  with `bounced_light` models send no light back, with `mirrors` they are not reflected, and with `rain`
+  nothing gets wet. A game without `rain` in any of them does not wait for its shaders.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
 
 ## Materials of the game
@@ -1662,7 +1666,7 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 |---|---|
 | `crates/forja-schema` | Scene, input, bindings, sounds and promises formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
-| `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
+| `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought, and keeps on the disk what the engine would work out again |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
 | `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D |
