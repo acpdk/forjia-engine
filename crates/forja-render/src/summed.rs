@@ -4,6 +4,7 @@
 )]
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use glam::Vec3;
 use wgpu::util::DeviceExt;
@@ -12,7 +13,7 @@ use crate::arrived::Arrivals;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
 use crate::world::{Around, LEVELS};
-use crate::{Frame, MOST_LEVELS, PreparedKind, PreparedLight};
+use crate::{Frame, MOST_LEVELS, PreparedKind, PreparedLight, PreparedThing};
 
 /// Numbers of the shader's `levels`: the boxes around the camera, and the levels of cubes after them.
 pub(crate) const ALL_LEVELS: usize = LEVELS + MOST_LEVELS;
@@ -35,6 +36,8 @@ const SAME_SUN: f32 = 0.0001;
 pub(crate) struct Summed {
     around: Around,
     sources: Vec<Source>,
+    /// The places of each thing that it follows, with the number of each one and first the usual one.
+    poses: BTreeMap<u64, Vec<(usize, PreparedThing)>>,
     /// For each cube, a bit for every source that lights it, where many share the same one.
     lit_by: Vec<u64>,
     sums: wgpu::Buffer,
@@ -46,6 +49,7 @@ pub(crate) struct Summed {
 
 struct Source {
     kind: PreparedKind,
+    pose: u32,
     places: wgpu::Buffer,
     light: wgpu::Buffer,
     count: u32,
@@ -115,6 +119,7 @@ impl Summed {
         };
         let sources = light.sources.iter().map(|it| Source {
             kind: it.kind,
+            pose: it.pose,
             places: storage(&words(&it.places)),
             light: storage(&words(it.light.as_flattened())),
             count: it.places.len() as u32,
@@ -128,6 +133,19 @@ impl Summed {
                 }
             }
         }
+        let mut poses: BTreeMap<u64, Vec<(usize, PreparedThing)>> = BTreeMap::new();
+        for (number, pose) in (1..).zip(&light.poses) {
+            let all = poses.entry(pose.id).or_insert_with(|| {
+                light
+                    .things
+                    .iter()
+                    .find(|it| it.id == pose.id)
+                    .map(|it| (0, *it))
+                    .into_iter()
+                    .collect()
+            });
+            all.push((number, *pose));
+        }
         let bits = |place: &u32| lit_by.get(*place as usize).copied().unwrap_or(0);
         let lit_by = light.cubes.iter().map(|it| it.iter().map(bits).fold(0, |a, b| a | b));
         Self {
@@ -139,6 +157,7 @@ impl Summed {
             cubes: storage(&words(light.cubes.as_flattened())),
             colors: RefCell::new(vec![Vec3::ZERO; sources.len()]),
             sources,
+            poses,
         }
     }
 
@@ -152,13 +171,16 @@ impl Summed {
     ) -> &Around {
         let mut colors = self.colors.borrow_mut();
         let suns = share_of_suns(self.sources.iter().map(|it| it.kind), frame);
+        let poses = self.share_of_poses(frame);
         let is_sun = |it: &Source| matches!(it.kind, PreparedKind::Sun(_));
         let shares = self.sources.iter().zip(&suns);
-        let sunny: Vec<f32> = shares.filter(|it| is_sun(it.0)).map(|it| *it.1).collect();
+        let usual = shares.filter(|it| is_sun(it.0) && it.0.pose == 0);
+        let sunny: Vec<f32> = usual.map(|it| *it.1).collect();
         let mut steps = Vec::new();
         let mut bits = 0_u64;
         for (index, (source, old)) in self.sources.iter().zip(colors.iter_mut()).enumerate() {
             let now = color_of(source.kind, frame) * suns.get(index).copied().unwrap_or(1.0);
+            let now = now * poses.get(source.pose as usize).copied().unwrap_or(0.0);
             let change = now - std::mem::replace(old, now);
             if change == Vec3::ZERO || source.count == 0 {
                 continue;
@@ -202,6 +224,36 @@ impl Summed {
         }
         &self.around
     }
+
+    /// How much the light of each place of the things that it follows counts: that of the two nearest to
+    /// where each thing is. The first one is the light of the usual places, which always counts.
+    fn share_of_poses(&self, frame: &Frame) -> Vec<f32> {
+        let count = self.poses.values().map(Vec::len).sum::<usize>();
+        let mut shares = vec![0.0; count.max(1)];
+        let mut give = |number: usize, share| {
+            if let Some(it) = shares.get_mut(number) {
+                *it = share;
+            }
+        };
+        if !self.poses.is_empty() {
+            let models = frame.models.iter().map(|it| &it.item);
+            let coats = frame.coats.iter().map(|it| &it.item);
+            for item in frame.items.iter().chain(models).chain(coats) {
+                let Some(poses) = self.poses.get(&item.id) else { continue };
+                let far = |it: &PreparedThing| it.far_from(item.position, item.rotation);
+                let mut near: Vec<(f32, usize)> =
+                    poses.iter().map(|(number, it)| (far(it), *number)).collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if let [(first, a), (second, b), ..] = near[..] {
+                    let part = first / (first + second).max(f32::MIN_POSITIVE);
+                    give(a, 1.0 - part);
+                    give(b, part);
+                }
+            }
+        }
+        give(0, 1.0);
+        shares
+    }
 }
 
 /// The colour that a source has now, as in `Source::color` of the judge.
@@ -228,32 +280,36 @@ fn color_of(kind: PreparedKind, frame: &Frame) -> Vec3 {
 /// nearest to the one of now give.
 fn share_of_suns(kinds: impl Iterator<Item = PreparedKind>, frame: &Frame) -> Vec<f32> {
     let now = Vec3::from(frame.sun.direction).normalize_or(Vec3::Y);
-    let mut shares = Vec::new();
-    let mut near = Vec::new();
-    for (index, kind) in kinds.enumerate() {
-        let PreparedKind::Sun(toward) = kind else {
-            shares.push(1.0);
-            continue;
-        };
-        shares.push(0.0);
-        near.push((Vec3::from(toward).normalize_or(Vec3::Y).angle_between(now), index));
+    let kinds: Vec<PreparedKind> = kinds.collect();
+    let mut near: Vec<(f32, [f32; 3])> = Vec::new();
+    for kind in &kinds {
+        // Each place of a door has the same directions again.
+        if let PreparedKind::Sun(toward) = *kind
+            && near.iter().all(|it| it.1 != toward)
+        {
+            near.push((Vec3::from(toward).normalize_or(Vec3::Y).angle_between(now), toward));
+        }
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut give = |index: usize, share| {
-        if let Some(it) = shares.get_mut(index) {
-            *it = share;
-        }
-    };
-    match near[..] {
+    let share = |toward: [f32; 3]| match near[..] {
         [(first, a), (second, b), ..] if first > SAME_SUN => {
             let part = first / (first + second);
-            give(a, 1.0 - part);
-            give(b, part);
+            if toward == a {
+                1.0 - part
+            } else if toward == b {
+                part
+            } else {
+                0.0
+            }
         }
-        [(_, a), ..] => give(a, 1.0),
-        [] => {}
-    }
-    shares
+        [(_, a), ..] => f32::from(u8::from(toward == a)),
+        [] => 0.0,
+    };
+    let of_kind = |kind: &PreparedKind| match kind {
+        PreparedKind::Sun(toward) => share(*toward),
+        _ => 1.0,
+    };
+    kinds.iter().map(of_kind).collect()
 }
 
 /// The texture of the shaders, with where each cube is and without any light yet.

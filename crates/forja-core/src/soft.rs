@@ -12,6 +12,7 @@ mod threads;
 use std::collections::BTreeMap;
 
 use forja_schema::{Wind, Worn};
+use forja_work::each_in_parallel;
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -192,10 +193,12 @@ impl SoftThings {
             }
         }
         let air = Air::new(wind, tick as f64 * f64::from(seconds));
-        for (id, soft) in &mut self.things {
-            let Some(body) = bodies.get(id) else { continue };
-            soft.advance((id, body), seconds, (self.gravity, &air), bodies);
-        }
+        let (gravity, bodies) = (self.gravity, &*bodies);
+        // None of them pushes another one, so their order does not matter.
+        each_in_parallel(self.things.iter_mut().collect(), |(id, soft)| {
+            let Some(body) = bodies.get(id) else { return };
+            soft.advance((id, body), seconds, (gravity, &air), bodies);
+        });
     }
 }
 

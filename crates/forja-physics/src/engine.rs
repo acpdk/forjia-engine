@@ -45,6 +45,10 @@ pub(crate) struct Engine {
     has_moved: bool,
     /// Which bodies were awake after the last step, by their place in Rapier.
     awake: Vec<bool>,
+    /// Bodies that move from which several threads share the work, which has the same bits with any number
+    /// of them. To wake them for fewer takes longer than what they save.
+    #[cfg(not(target_arch = "wasm32"))]
+    many: usize,
 }
 
 /// Rapier lets nothing go faster, in metres per second.
@@ -107,6 +111,8 @@ impl Clone for Engine {
             touched_before: self.touched_before.clone(),
             has_moved: self.has_moved,
             awake: self.awake.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            many: self.many,
         }
     }
 }
@@ -133,6 +139,8 @@ impl Engine {
             touched_before: None,
             has_moved: false,
             awake: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            many: super::MANY,
         };
         // Moves nothing, but finds what touches, so that the first tick can ask.
         engine.step(0.0, solids);
@@ -175,6 +183,11 @@ impl Engine {
         }
         self.tiles.seconds = seconds;
         let began = Began::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let moving = self.awake.iter().filter(|is_awake| **is_awake).count();
+            self.world.set_thread_pool(forja_work::crew(moving >= self.many));
+        }
         self.world.step_with_events(&self.tiles, &began);
         self.assert_finite();
         let mut began = self.named(began);
@@ -1026,4 +1039,72 @@ impl EventHandler for Began {
     }
 
     fn handle_soft_body_tear_event(&self, _: &SoftBodySet, _: &SoftBodyTearEvent) {}
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
+
+    use forja_schema::TileChanges;
+
+    use super::*;
+
+    /// Where a heap of boxes and balls is after two seconds, bit by bit.
+    fn heap_after(many: usize) -> Vec<[u32; 7]> {
+        let settings = |motion| EntityPhysics::new(motion);
+        let (fixed, dynamic) = (settings(Motion::Fixed), settings(Motion::Dynamic));
+        let tiles = TileChanges::default();
+        let ids: Vec<String> = (0..500).map(|index| format!("{index:03}")).collect();
+        let mut places: Vec<[Vec3; 3]> = (0_u16..500)
+            .map(|index| {
+                let [x, y] = [index % 20, index / 20].map(f32::from);
+                let lean = f32::from(index % 7) * 0.05;
+                [Vec3::new(x * 1.05 + lean, 1.0 + y * 1.1, lean), Vec3::ZERO, Vec3::ZERO]
+            })
+            .collect();
+        places[0][0] = Vec3::NEG_Y;
+        let mut turns = vec![Quat::IDENTITY; places.len()];
+        let mut play = |engine: Option<&mut Engine>| {
+            let all = ids.iter().zip(&mut places).zip(&mut turns).enumerate();
+            let mut solids: Vec<Solid> = all
+                .map(|(index, ((id, [position, velocity, spin]), rotation))| Solid {
+                    id,
+                    settings: if index == 0 { &fixed } else { &dynamic },
+                    shape: if index % 2 == 0 { Shape::Box } else { Shape::Ball },
+                    piece: None,
+                    map: None,
+                    land: None,
+                    tiles: &tiles,
+                    size: if index == 0 { Vec3::new(90.0, 1.0, 90.0) } else { Vec3::ONE },
+                    position,
+                    rotation,
+                    velocity,
+                    spin,
+                })
+                .collect();
+            let Some(engine) = engine else {
+                return Some(Engine::new(Vec3::NEG_Y * 10.0, Arc::default(), &mut solids));
+            };
+            engine.step(1.0 / 120.0, &mut solids);
+            None
+        };
+        let mut engine = play(None).unwrap();
+        engine.many = many;
+        for _ in 0..240 {
+            play(Some(&mut engine));
+        }
+        let numbers = places.iter().zip(&turns);
+        let bits = numbers.map(|([at, ..], turn)| {
+            let ([x, y, z], [a, b, c, d]) = (at.to_array(), turn.to_array());
+            [x, y, z, a, b, c, d].map(f32::to_bits)
+        });
+        bits.collect()
+    }
+
+    #[test]
+    fn several_threads_give_the_same_bits_as_one() {
+        let alone = heap_after(usize::MAX);
+        assert!(alone == heap_after(0), "with several threads in every step");
+        assert!(alone == heap_after(300), "with one thread in some steps and several in others");
+    }
 }

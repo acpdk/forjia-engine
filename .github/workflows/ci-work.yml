@@ -1,0 +1,30 @@
+name: ci-work
+
+on:
+  pull_request:
+    paths: ["crates/**", "games/starter/**", "scripts/pictures/**", "scripts/compare_work.py", "Cargo.*", "rust-toolchain.toml",
+            ".github/workflows/ci-work.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-work-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-work:
+    name: ci-work
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The base, and the messages of every commit.
+          fetch-depth: 0
+      - name: Packages for SDL, a software graphics driver and Valgrind
+        run: sudo sh scripts/install-linux-packages.sh
+      - name: Same as `sh scripts/ci.sh work`
+        run: sh scripts/ci.sh work
