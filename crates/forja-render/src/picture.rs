@@ -748,4 +748,176 @@ mod tests {
         assert_eq!(are_ready, [true, true]);
         assert!(image == same, "nobody sees how they are prepared");
     }
+
+    /// A level with something of each kind, one at a time.
+    fn levels_with_one_thing() -> (Art, Frame, Vec<(&'static str, Frame)>) {
+        use crate::*;
+        let material = MaterialArt {
+            source: "fn surface(at: At, plain: Surface) -> Surface { return plain; }".to_string(),
+            numbers: Default::default(),
+            images: Default::default(),
+            corners: None,
+            sees_behind: false,
+            reads_grid: false,
+            fills: false,
+        };
+        let art = Art {
+            models: [("ball".to_string(), crate::ball_for_tests::ball(16))].into(),
+            materials: [("own".to_string(), material)].into(),
+            fonts: [(
+                "plain".to_string(),
+                forja_assets::Font::read(crate::letters_for_tests::letters()).unwrap(),
+            )]
+            .into(),
+            ..Art::default()
+        };
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0, 1.0, 5.0], target: [0.0; 3], projection };
+        let item = |height| Item {
+            id: 1,
+            shape: forja_schema::Shape::Box,
+            position: [0.0, height, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            size: [1.0; 3],
+            color: [0.5; 3],
+        };
+        let mut plain = Frame::new(camera, [0.5; 3]);
+        plain.items.push(item(-1.0));
+        let hair: forja_schema::Hair = serde_json::from_str(r#"{"length": 0.3}"#).unwrap();
+        let locks = hair.roots();
+        let locks = locks.iter().flat_map(|[x, y, z]| [[*x, *y, *z], [*x, y - 0.3, *z]]).collect();
+        let lamp = |shadows, flat_shadows| {
+            let lamp = forja_schema::Lamp { shadows, flat_shadows, ..Default::default() };
+            PlacedLamp { lamp, item: item(2.0) }
+        };
+        let cloth = |coat| PlacedCloth {
+            cloth: Default::default(),
+            coat,
+            item: item(0.0),
+            points: vec![[0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0; 3], [1.0, 0.0, 0.0]],
+            row: 2,
+            on: None,
+        };
+        let coat = || forja_schema::Coat { name: "own".to_string(), numbers: Default::default() };
+        let model = PlacedModel {
+            model: "ball".to_string(),
+            item: item(0.0),
+            animation: None,
+            expression: Default::default(),
+            coat: None,
+        };
+        let label = forja_schema::Label {
+            text: "A".to_string(),
+            font: "plain".to_string(),
+            place: Default::default(),
+            size: 0.5,
+            color: [1.0; 3],
+            outline: None,
+        };
+        let smoke = PlacedSmoke {
+            corner: [-1.0; 3],
+            side: 0.5,
+            size: [4; 3],
+            amounts: vec![200; 64],
+            strength: 1.0,
+            visibility: 1.0,
+            color: [0.5; 3],
+        };
+        let with = |change: &dyn Fn(&mut Frame)| {
+            let mut frame = plain.clone();
+            change(&mut frame);
+            frame
+        };
+        let levels = vec![
+            ("a model", with(&|it| it.models.push(model.clone()))),
+            (
+                "a material",
+                with(&|it| {
+                    it.coats.push(PlacedCoat { coat: coat(), item: item(0.0), grid: None });
+                }),
+            ),
+            (
+                "water",
+                with(&|it| {
+                    let water = serde_json::from_str("{}").unwrap();
+                    it.waters.push(PlacedWater { water, item: item(0.0) });
+                }),
+            ),
+            ("smoke", with(&|it| it.smokes.push(smoke.clone()))),
+            ("cloth", with(&|it| it.cloths.push(cloth(None)))),
+            (
+                "hair",
+                with(&|it| {
+                    let (hair, points) = (hair.clone(), Vec::clone(&locks));
+                    it.hairs.push(PlacedHair { hair, item: item(0.0), points, row: 2, on: None });
+                }),
+            ),
+            (
+                "a label",
+                with(&|it| {
+                    it.labels.push(PlacedLabel { label: label.clone(), item: item(0.0), layer: 0 });
+                }),
+            ),
+            ("a room", with(&|it| it.rooms.push(Item { size: [9.0; 3], ..item(0.0) }))),
+            ("a lamp", with(&|it| it.lamps.push(lamp(false, false)))),
+            ("a lamp with shadows", with(&|it| it.lamps.push(lamp(true, false)))),
+            ("a lamp with flat shadows", with(&|it| it.lamps.push(lamp(false, true)))),
+            ("shadows of the sun", with(&|it| it.sun.shadows = true)),
+            (
+                "fog",
+                with(&|it| {
+                    it.fog =
+                        Some(serde_json::from_str(r#"{"visibility": 20, "lit": true}"#).unwrap())
+                }),
+            ),
+        ];
+        (art, plain, levels)
+    }
+
+    #[test]
+    fn what_a_level_may_show_makes_nothing_when_it_comes() {
+        use forja_schema::SlowThing::{
+            Cloth, FlatShadows, Fog, Hair, Labels, LampShadows, Lamps, Pools, Rooms, Smoke,
+            SunShadows, Water,
+        };
+        let all = [
+            Cloth,
+            FlatShadows,
+            Fog,
+            Hair,
+            Labels,
+            LampShadows,
+            Lamps,
+            Pools,
+            Rooms,
+            Smoke,
+            SunShadows,
+            Water,
+        ];
+        let (art, plain, levels) = levels_with_one_thing();
+        let play = |may_show| {
+            let mut renderer = Renderer::new().unwrap();
+            let _turn = renderer.turn();
+            renderer.load(&Art { may_show, ..art.clone() }).unwrap();
+            let image = renderer.render_next(&plain, 80, 80).unwrap();
+            let count = || {
+                let made = renderer.painter.device.get_internal_counters().hal;
+                made.render_pipelines.read().saturating_add(made.compute_pipelines.read())
+            };
+            let mut late = Vec::new();
+            for (name, level) in &levels {
+                let before = count();
+                // Only the second one knows what moved.
+                renderer.render_next(level, 80, 80).unwrap();
+                renderer.render_next(level, 80, 80).unwrap();
+                late.extend((count() > before).then_some(*name));
+            }
+            (image, late)
+        };
+        let (image, late) = play(None);
+        assert!(late.len() > 6, "{late:?}");
+        let (same, late) = play(Some(all.into()));
+        assert_eq!(late, Vec::<&str>::new());
+        assert!(image == same, "nobody sees how they are prepared");
+    }
 }

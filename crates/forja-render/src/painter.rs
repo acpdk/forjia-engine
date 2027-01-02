@@ -1,5 +1,7 @@
 mod around;
 mod flat;
+mod hidden;
+mod maps;
 mod passes;
 mod rain_map;
 mod rooms;
@@ -12,7 +14,7 @@ use forja_schema::{Camera, Look, Screen};
 use glam::Mat4;
 
 pub(crate) use self::passes::begin_again;
-use self::passes::{begin_maps, begin_over, enter};
+use self::passes::{begin_maps, begin_over, enter, sight_in};
 use crate::adapt::Adapt;
 use crate::cloths::{self, Cloths};
 use crate::coats::{self, Coats};
@@ -23,13 +25,14 @@ use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
 use crate::finish::{self, Finish, create_step};
+use crate::first_time::FirstTime;
 use crate::flat_bounces::FlatBounces;
 use crate::flat_shadows::{FlatMaps, FlatShadows};
 use crate::frame::view_projection;
 use crate::grid::Grid;
 use crate::hairs::{self, Hairs};
 use crate::items::Items;
-use crate::kept::{Copier, Emptier, KeptMaps, Map};
+use crate::kept::{Change, Copier, Emptier, KeptMaps, Map};
 use crate::labels::{self, Labels};
 use crate::lamp_shadows::LampShadow;
 use crate::letters::Letters;
@@ -45,9 +48,9 @@ use crate::puppets::{self, Puppets};
 use crate::rain::{self, FromAbove, RainMap};
 use crate::reflections::{self, Reflections};
 use crate::shadows::{self, ShadowMap};
-use crate::sight::Sight;
+use crate::sight::{Places, Sight};
 use crate::sky::SkyPainter;
-use crate::slots::{KeptLamps, Slots};
+use crate::slots::Slots;
 use crate::smoke::{self, SmokePainter};
 use crate::spread::{SunMaps, SunTurns};
 use crate::sprites::Sprites;
@@ -57,14 +60,12 @@ use crate::steady::{self, Fresh, Steady};
 use crate::still::{self, StillMaps, StillThings, Way};
 use crate::summed::{Adder, Summed};
 use crate::texts::Texts;
+use crate::touched::Movers;
 use crate::view::{Eye, RoomView, ShadowViews, Stage, Views, create_map};
 use crate::volume::Volume;
 use crate::water::WaterPainter;
 use crate::world::{Around, World};
-use crate::{
-    Art, Frame, Item, LEAST_RESOLUTION, PreparedLight, Quality, RenderError, items, models,
-    sprites, view,
-};
+use crate::{Art, Frame, Item, PreparedLight, RenderError, items, models, sprites, view};
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Lowest picture where large particles may have a quarter of the pixels. In a lower one that is too few.
@@ -80,10 +81,6 @@ pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Where each pixel of what moved was in the last picture.
 pub(crate) const MOVES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-
-/// Width and height of the pictures that only prepare a look. Not a power of two, as those of most
-/// windows are not, because the software driver prepares each kind apart.
-const HIDDEN_SIDE: u32 = 60;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
@@ -128,6 +125,7 @@ pub(crate) struct Painter {
     sun_turns: SunTurns,
     lamp_maps: KeptMaps,
     still: StillThings,
+    movers: Movers,
     /// The same maps with only what is still.
     still_sun_maps: StillMaps,
     rain: RainMap,
@@ -147,6 +145,8 @@ pub(crate) struct Painter {
     shapes: Option<Screen>,
     /// Those that the next picture prepares.
     looks: RefCell<Vec<Look>>,
+    /// What else the next picture prepares.
+    first_time: RefCell<Option<FirstTime>>,
     /// Whether some may have fewer pixels.
     enlarges: Cell<bool>,
     /// Most of the width and height at which things are drawn, whatever the scene asks for.
@@ -214,6 +214,13 @@ impl Things<'_> {
             &self.labels.turns,
             &self.particles.turns,
         )
+    }
+
+    /// Everything that casts a shadow.
+    fn all(&self) -> impl Iterator<Item = &Places> {
+        let first = [&self.items.things, &self.sprites.things, &self.puppets.things];
+        let last = [&self.models.things, &self.cloths.things, &self.hairs.things];
+        first.into_iter().chain(last).chain(self.coats.things())
     }
 
     /// How much work is all that is still in a map.
@@ -347,6 +354,7 @@ impl Painter {
             sun_turns: SunTurns::default(),
             lamp_maps: KeptMaps::default(),
             still: StillThings::default(),
+            movers: Movers::default(),
             still_sun_maps: StillMaps::default(),
             rain: RainMap::default(),
             still_lamp_maps: StillMaps::default(),
@@ -358,6 +366,7 @@ impl Painter {
             small_size: None,
             shapes: None,
             looks: RefCell::default(),
+            first_time: RefCell::default(),
             enlarges: Cell::new(false),
             most_resolution: 1.0,
             palette: None,
@@ -395,6 +404,7 @@ impl Painter {
             self.labels.get_ready();
         }
         self.looks.replace(art.looks.clone());
+        self.first_time.replace(FirstTime::of(art, self.models.one_of_each(art)));
         self.enlarges.set(art.enlarges && art.pixels.is_none());
         self.small_size = art.pixels.as_ref().map(|it| (it.width, it.height));
         self.shapes.clone_from(&art.screen);
@@ -413,6 +423,7 @@ impl Painter {
         self.sun_turns.forget();
         self.lamp_maps.forget();
         self.still.forget();
+        self.movers.forget();
         self.still_sun_maps.forget();
         self.rain.still.forget();
         self.still_lamp_maps.forget();
@@ -517,32 +528,6 @@ impl Painter {
         if let Some(stages) = self.stages.borrow_mut().as_mut() {
             stages.end(encoder, part);
         }
-    }
-
-    /// Draws `frame` with each look that it may have later where nobody sees it, because what draws them is
-    /// made with the first picture that needs it, and the graphics card may finish it when it is used.
-    fn prepare_looks(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) {
-        let mut looks = self.looks.take();
-        looks.retain(|look| frame.look.as_ref() != Some(look));
-        let mut later: Vec<Frame> = looks
-            .into_iter()
-            .map(|look| {
-                let frame = Frame { look: Some(look), ..frame.clone() };
-                Frame { quality: frame.quality.with(Quality::of(&frame)), ..frame }
-            })
-            .collect();
-        if self.enlarges.take() {
-            let quality = Quality { resolution: LEAST_RESOLUTION, ..frame.quality };
-            later.push(Frame { quality, ..frame.clone() });
-        }
-        if later.is_empty() {
-            return;
-        }
-        let hidden = self.create_picture(HIDDEN_SIDE, HIDDEN_SIDE);
-        for frame in later {
-            self.draw_things(encoder, &frame, &hidden, true);
-        }
-        self.forget_last();
     }
 
     fn draw_texts(
@@ -1280,56 +1265,19 @@ impl Painter {
         self.draw_maps(encoder, things, kept, (maps, of_maps, true));
     }
 
-    /// Draws in `target` the maps that show something else than what `kept` has, each with its view. They
-    /// may be all that the texture has, or only some. Returns whether one was not in the first corner.
-    fn draw_maps(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        things: &Things<'_>,
-        (kept, target, side): (Maps<'_>, &wgpu::TextureView, u32),
-        (maps, views, are_all): (Vec<Map>, Vec<&wgpu::BindGroup>, bool),
-    ) -> bool {
-        let mark = |map: &Map| things.mark(map.matrix, map.side);
-        let (are_new, are_all) = kept.all.changed(side, &maps, are_all, mark);
-        let changed = maps.into_iter().zip(views).zip(are_new).filter(|(_, is_new)| *is_new);
-        let changed: Vec<_> = changed.map(|(it, _)| it).collect();
-        let is_after_first = changed.iter().any(|(map, _): &(Map, _)| map.corner != (0, 0));
-        self.draw_changed(encoder, things, (target, kept.still, are_all), changed);
-        is_after_first
-    }
-
-    /// Draws the maps of the lamps whose turn it is, when they are many, if they show something else.
-    fn draw_kept_lamps(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &Frame,
-        things: &Things<'_>,
-        lamps: &KeptLamps,
-    ) {
-        let maps: Vec<Map> = lamps.due.iter().flat_map(maps_of_lamp).collect();
-        let mark = |map: &Map| things.mark(map.matrix, map.side);
-        let (are_new, are_all) = self.lamp_maps.changed(0, &maps, lamps.is_first, mark);
-        let changed = maps.into_iter().zip(are_new).filter(|(_, is_new)| *is_new);
-        let changed: Vec<Map> = changed.map(|(map, _)| map).collect();
-        let views = self.views.prepare_kept(&self.device, &self.queue, frame, &changed);
-        let target = self.views.lamp_shadows(&self.device);
-        let changed = changed.into_iter().zip(&views).collect();
-        self.draw_changed(encoder, things, (target, &self.still_lamp_maps, are_all), changed);
-    }
-
     /// Draws in `target` some maps, or all that it has.
     fn draw_changed(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         things: &Things<'_>,
         (target, still, are_all): (&wgpu::TextureView, &StillMaps, bool),
-        changed: Vec<(Map, &wgpu::BindGroup)>,
+        changed: Vec<(Map, &wgpu::BindGroup, Change)>,
     ) {
         if changed.is_empty() {
             return;
         }
         let ways: Vec<Way> =
-            changed.iter().map(|(map, _)| still.way(map, things.still_work(map))).collect();
+            changed.iter().map(|(map, ..)| still.way(map, things.still_work(map))).collect();
         let size = target.texture().size();
         let new = || {
             let texture = create_map(&self.device, (size.width, size.height));
@@ -1340,11 +1288,11 @@ impl Painter {
         let has_new = |way: &Way| matches!(way, Way::Copied(parts) if !parts.is_empty());
         if ways.iter().any(has_new) {
             let mut pass = begin_maps(encoder, &still.texture(new).0, wgpu::LoadOp::Load);
-            for ((map, view), way) in maps() {
+            for ((map, view, _), way) in maps() {
                 let Way::Copied(parts) = way else { continue };
                 for part in parts {
-                    let sight = still::sight_of(map, *part).only(true);
                     for piece in still::pieces_of(map, *part) {
+                        let sight = still::sight_of(map, piece.part).only(true);
                         let ((left, top), side) = (piece.corner, map.side as f32);
                         let [x, y, width, height] = piece.square;
                         pass.set_viewport(left, top, side, side, 0.0, 1.0);
@@ -1358,16 +1306,29 @@ impl Painter {
         }
         let load = if are_all { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
         let mut pass = begin_maps(encoder, target, load);
-        for ((map, view), way) in maps() {
-            let mut sight = enter(&mut pass, map);
-            if *way != Way::Whole {
-                self.copier().draw(&mut pass, &still.texture(new).1, still::start_of(map));
-                sight = sight.only(false);
-            } else if !are_all {
-                self.emptier.draw(&mut pass);
+        for ((map, view, change), way) in maps() {
+            let whole = [still::Part::whole(map)];
+            let parts = match change {
+                // What sways goes on everywhere.
+                Change::Parts(parts) if !things.models.things.has_sway_in(&sight_in(map)) => parts,
+                _ => &whole[..],
+            };
+            enter(&mut pass, map);
+            for part in parts {
+                let ((left, top), (x, x_end), (y, y_end)) = (map.corner, part.across, part.down);
+                let (width, height) = (x_end.saturating_sub(x), y_end.saturating_sub(y));
+                pass.set_scissor_rect(left.saturating_add(x), top.saturating_add(y), width, height);
+                let mut sight =
+                    if parts == whole { sight_in(map) } else { still::sight_of(map, *part) };
+                if *way != Way::Whole {
+                    self.copier().draw(&mut pass, &still.texture(new).1, still::start_of(map));
+                    sight = sight.only(false);
+                } else if !are_all {
+                    self.emptier.draw(&mut pass);
+                }
+                pass.set_bind_group(0, *view, &[]);
+                self.draw_solid(&mut pass, Stage::Shadows, things, &sight);
             }
-            pass.set_bind_group(0, *view, &[]);
-            self.draw_solid(&mut pass, Stage::Shadows, things, &sight);
         }
     }
 
@@ -1380,6 +1341,10 @@ impl Painter {
         if !frame.sun.shadows && !rain::wets(frame) && !frame.lamps.iter().any(|it| it.lamp.shadows)
         {
             self.still.forget();
+            self.movers.forget();
+            self.lamp_maps.forget();
+            self.sun_maps.forget();
+            self.rain.all.forget();
             return;
         }
         let all = &mut [&mut things.items.things, &mut things.models.things];
@@ -1387,6 +1352,11 @@ impl Painter {
         self.still_sun_maps.update(&changed);
         self.rain.still.update(&changed);
         self.still_lamp_maps.update(&changed);
+        let mut touched = self.movers.update(things.all());
+        touched.extend(changed);
+        for maps in [&self.sun_maps, &self.rain.all, &self.lamp_maps] {
+            maps.touch(&touched);
+        }
     }
 
     /// Draws all but see-through models and what the graphics card chooses. What is out of `sight` is

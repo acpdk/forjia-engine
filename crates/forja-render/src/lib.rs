@@ -27,6 +27,7 @@ mod error;
 mod eye;
 mod fills;
 mod finish;
+mod first_time;
 mod flames;
 mod flat_bounces;
 mod flat_shadows;
@@ -44,6 +45,7 @@ mod lamps;
 mod land;
 mod layers;
 mod letters;
+#[allow(warnings, clippy::all)]
 #[cfg(test)]
 #[path = "../../forja-assets/tests/letters/mod.rs"]
 mod letters_for_tests;
@@ -100,6 +102,7 @@ mod texts;
 mod things;
 mod through;
 mod tile_maps;
+mod touched;
 #[cfg(not(target_arch = "wasm32"))]
 mod turns;
 mod view;

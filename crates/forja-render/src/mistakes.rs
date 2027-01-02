@@ -8,12 +8,31 @@ use std::{
     task::{Poll, Waker},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::RefCell;
+
 use crate::RenderError;
 use crate::error::gpu;
 
 /// The first mistake that nobody has asked for. A page has one graphics device.
 #[cfg(target_arch = "wasm32")]
 static KEPT: Mutex<Option<String>> = Mutex::new(None);
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    /// The first mistake of the threads that worked for this one.
+    static BROUGHT: RefCell<Option<RenderError>> = const { RefCell::new(None) };
+}
+
+/// Keeps for the next [`Watch`] of this thread that ends the first mistake that others found for it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn bring(found: impl IntoIterator<Item = Result<(), RenderError>>) {
+    if let Some(mistake) = found.into_iter().find_map(Result::err) {
+        BROUGHT.with_borrow_mut(|it| {
+            it.get_or_insert(mistake);
+        });
+    }
+}
 
 /// Everything asked to a device between its start and its end.
 #[must_use]
@@ -36,7 +55,8 @@ impl Watch {
     /// The mistake, if there was one.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn end(self) -> Result<(), RenderError> {
-        pollster::block_on(self.scope.pop()).map_or(Ok(()), |error| Err(gpu(error)))
+        let own = pollster::block_on(self.scope.pop()).map(gpu);
+        BROUGHT.take().or(own).map_or(Ok(()), Err)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -95,4 +115,35 @@ pub(crate) fn all_done(queue: &wgpu::Queue) -> impl Future<Output = ()> + use<> 
         state.waker = Some(context.waker().clone());
         if state.is_done { Poll::Ready(()) } else { Poll::Pending }
     })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::view::{LatePipeline, get_ready};
+
+    #[test]
+    fn what_goes_wrong_in_another_thread_is_told_to_who_asked() {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let late = |entry: &'static str| {
+            let device = device.clone();
+            LatePipeline::new(Box::new(move || {
+                let shader = device.create_shader_module(wgpu::include_wgsl!("depth.wgsl"));
+                crate::finish::create_pipeline(
+                    &device,
+                    (&shader, entry, &[]),
+                    crate::painter::COLOR,
+                    None,
+                )
+            }))
+        };
+        let watch = Watch::start(&device, wgpu::ErrorFilter::Validation);
+        get_ready(&device, &["none", "nothing", "no", "never"].map(late));
+        assert!(watch.end().is_err());
+        let watch = Watch::start(&device, wgpu::ErrorFilter::Validation);
+        assert!(watch.end().is_ok(), "a mistake is told once");
+    }
 }

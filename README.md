@@ -100,8 +100,8 @@ and the `longest`. A game that feels smooth has them all near the middle one:
   ticks per second all but a few are 2; other numbers make what moves shake.
 - `pictures.resolution`: the share of the width and height that was drawn before enlarging it: the `least`
   of the play, the `last` and how many `changes` there were. `play` lowers it, down to 0.5 at the lowest
-  rate of the quality mode, when pictures take too long, and raises it when there is time. Null in pixel art and with
-  `smooth_edges` off, which keep their pixels.
+  rate of the quality mode, when the last pictures say that the next one will be late, and raises it as soon as a third
+  of a second leaves time for more. Null in pixel art and with `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
 - `pictures.presses`: [how long a press takes](#how-long-a-press-takes) until it is seen.
@@ -109,6 +109,7 @@ and the `longest`. A game that feels smooth has them all near the middle one:
 
 `measure` without `--tick` gives `draw_ms` and `rules_ms` of a play that nobody watches, as fast as the
 computer can. There `late` counts the pictures that took longer than there is for each, 1/60 of a second.
+What a level prepares while it loads does not count, because a player waits for it before the level begins.
 
 ### How long a press takes
 
@@ -434,7 +435,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   it had in the plays. What moved in the plays is not in it, but the 128 things nearest to the camera that
   were not there, or are elsewhere now, take away from what is near them the light that they stop, and send
   it their own. They count as a box or, models too, as a ball as long and wide as they are. Cloth, sprites
-  and what broke only receive this light. Where something was before it left, its shade stays. A lamp that
+  and what broke only receive this light. Where something was before it left, its shade stays,
+  unless it is named with `--opens`: `prepare-light SCENE --inputs FILE... --opens door gate` also computes
+  the light with each of those doors as open as some play had them, up to 8, and the light goes in and out
+  with them. Each one takes up to twice as long again, and two doors count as if each opened alone. A lamp that
   moves lights only what it reaches. Run it again when something still changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
@@ -491,6 +495,13 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   with `bounced_light` models send no light back, with `mirrors` they are not reflected, and with `rain`
   nothing gets wet. A game without `rain` in any of them does not wait for its shaders.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
+- The same goes for things. `play` prepares while a level loads everything that its files name and what its
+  entities have. What only the rules make appear goes in `"may_show": ["water", "lamps"]`: `water`, `pools`,
+  `smoke`, `cloth`, `hair`, `labels`, `rooms`, `lamps`, `lamp_shadows`, `flat_shadows`, `sun_shadows` and
+  `fog`. Without it the picture stops for a moment the first time, and commands that play warn of it.
+- The game waits for the first picture of each level, so nothing happens in it before it is seen. The more a
+  level has or may show, the longer that takes, above all the first time on a computer: drivers keep what they
+  prepared for the next one. So say only what may really come.
 
 ## Materials of the game
 
@@ -1125,8 +1136,8 @@ resolution.
 - Rules change `body.blocks_light`, for a door that opens, and `body.lamp`.
 - `shadows` is another thing: it is for 3D levels, and costs more. Shapes and models receive these shadows but cast
   none. Water, smoke, fog and reflections do not receive them.
-- A game without `flat_shadows` spends nothing on them. The first picture with one prepares them, so put it in the scene
-  from the start and not in a rule later.
+- A game without `flat_shadows` spends nothing on them. If only a rule makes such a lamp, put `flat_shadows` in
+  `may_show` of the scene, or the picture stops for a moment when it comes.
 
 ### Light that bounces in a flat level
 

@@ -75,7 +75,8 @@ const PARTS: [Part; 23] = [
 ];
 
 /// Plays the whole log as fast as possible and draws the pictures that a screen would show, each of
-/// them once. So it also finds those that take long only the first time, or in one moment of the game.
+/// them once. So it also finds those that take long only the first time, or in one moment of the game. The
+/// first one of each level is drawn before too, as `play` does while it loads.
 pub(crate) fn measure_play<G: Game>(
     game: &G,
     files: &Files,
@@ -98,7 +99,11 @@ pub(crate) fn measure_play<G: Game>(
         }
         let now = replay.world().level().map(str::to_string);
         if level.as_ref() != Some(&now) {
-            load::<G>(&mut renderer, &levels, replay.world())?;
+            let world = replay.world();
+            let art = levels.load_art_to_play(world.level(), world.look.as_ref())?;
+            renderer.load(&art).map_err(render_failure)?;
+            // A player waits for this one before the level goes on.
+            renderer.draw(&frame_of::<G>(world), size.0, size.1).map_err(render_failure)?;
             level = Some(now);
         }
         let start = Clock::start();

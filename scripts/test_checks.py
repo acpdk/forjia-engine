@@ -90,7 +90,7 @@ class Speed(unittest.TestCase):
 
 
 class Work(unittest.TestCase):
-    BEFORE = compare_work.work_of([8_000_000, 6_000_000, 2_400_000, 2_000_000, 2_000_000])
+    BEFORE = compare_work.work_of([8_000_000, 6_000_000, 2_400_000, 2_000_000, 2_000_000], pictures=4)
 
     def grew(self, **changed):
         """`others` are three pictures, and what no change names stays as it was."""
@@ -99,6 +99,10 @@ class Work(unittest.TestCase):
     def test_what_comes_before_the_first_picture_is_apart(self):
         self.assertEqual(self.BEFORE, {"prepare": 8_000_000, "first": 6_000_000,
                                        "others": [2_400_000, 2_000_000, 2_000_000]})
+
+    def test_what_is_drawn_to_load_a_level_is_of_the_first_picture(self):
+        work = compare_work.work_of([8, 5, 2, 3, 4], pictures=3)
+        self.assertEqual(work, {"prepare": 8, "first": 7, "others": [3, 4]})
 
     def test_only_what_grew_over_its_limit_is_told(self):
         self.assertEqual(self.grew(), [])

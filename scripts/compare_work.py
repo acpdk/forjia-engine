@@ -10,7 +10,7 @@ It prints one JSON object. For each scene of `scripts/pictures/`, in millions of
 more there are now, in percent:
 
 - `prepare`: from the start of the program to the first picture, which grows with the length of the shaders.
-- `first`: the first picture, when the driver compiles the shaders.
+- `first`: until the first picture is there, when the driver compiles the shaders.
 - `picture`: the `others`, each with its ticks and compared with itself. This is the middle growth.
 - `worst`: the largest growth of those. If it grows alone, it is a new stutter.
 
@@ -55,10 +55,12 @@ def build(folder, target, program):
     return program
 
 
-def work_of(parts):
-    """From the instructions between one picture and the next, in order."""
-    prepare, first, *others = parts
-    return {"prepare": prepare, "first": first, "others": others}
+def work_of(parts, pictures):
+    """From the instructions between one picture and the next, in order. Those drawn before the `pictures` that
+    `measure` takes the time of, to load the level, are of the first one."""
+    prepare, *drawn = parts
+    last = len(drawn) - pictures + 1
+    return {"prepare": prepare, "first": sum(drawn[:last]), "others": drawn[last:]}
 
 
 def count(program, scene, scenes):
@@ -74,8 +76,9 @@ def count(program, scene, scenes):
             sys.exit(f"{scene}: {done.stdout.decode()}{done.stderr.decode()[-2000:]}")
         pictures = json.loads(done.stdout)["data"]["pictures"]
         # Those before each picture have a number, and what is left has none.
-        files = [Path(f"{out}.{number}") for number in range(1, pictures + 1)] + [out]
-        return work_of([int(re.search(r"^summary: (\d+)", it.read_text(), re.M)[1]) for it in files])
+        before = sorted(Path(folder).glob(f"{out.name}.*"), key=lambda it: int(it.suffix[1:]))
+        parts = [int(re.search(r"^summary: (\d+)", it.read_text(), re.M)[1]) for it in [*before, out]]
+        return work_of(parts, pictures)
 
 
 def compare(before, now):

@@ -18,12 +18,22 @@ const LIGHTS = 4.5;
 // How much farther than what it found a probe sees, as a part of the distance between two probes, so
 // that rounding does not hide the surface itself.
 const TOLERANCE = 0.02;
+// The part of the distance to things that the empty box of a probe takes, because between two sides that it
+// knows they may be nearer.
+const ROOM_LEFT = 0.95;
+// How many sizes it may have to each side, from none.
+const ROOMS = 8;
+const LAST_STEP = ROOMS - 1;
 // What each one found: its light and how far it went.
 var<workgroup> found: array<vec4f, RAYS>;
 // Where each one goes.
 var<workgroup> rays: array<vec3f, RAYS>;
 // Which of the 27 places near its own the probe took, or -1 when none is out of things.
 var<workgroup> moved: i32;
+// What the height of the empty box of the probe loses for each width, in steps.
+var<workgroup> lost: array<atomic<i32>, ROOMS>;
+// How wide and how high that box is, in steps.
+var<workgroup> empty: vec2i;
 // How many rays it sends.
 var<workgroup> sent: i32;
 
@@ -95,6 +105,33 @@ fn light_from(hit: Hit, toward: vec3f) -> vec3f {
     return unpack_light(select(surface.front, surface.back, is_back));
 }
 
+// Takes from the height of each box around the probe what does not fit, with things `away` in one direction.
+// The boxes are as wide to each side.
+fn fit_boxes(toward: vec3f, away: f32) {
+    let side = abs(toward);
+    // In steps.
+    let free = away * ROOM_LEFT / ROOM_STEP;
+    for (var wide = 1; wide <= LAST_STEP; wide++) {
+        // What is beyond the side of the box does not matter.
+        if free * max(side.x, side.z) >= f32(wide) { continue; }
+        atomicMax(&lost[wide], LAST_STEP - min(i32(free * side.y), LAST_STEP));
+    }
+}
+
+// The one with the most room.
+fn empty_box() -> vec2i {
+    var most = -1;
+    var room = vec2i(0);
+    for (var wide = 1; wide <= LAST_STEP; wide++) {
+        let high = LAST_STEP - atomicLoad(&lost[wide]);
+        if wide * wide * high > most {
+            most = wide * wide * high;
+            room = vec2i(wide, high);
+        }
+    }
+    return room;
+}
+
 @compute @workgroup_size(8, 8)
 fn gather(
     @builtin(workgroup_id) group: vec3u,
@@ -132,8 +169,15 @@ fn gather(
         far += vec3f(found[ray].a, found[ray].a * found[ray].a, 1) * nearer * nearer;
     }
     let corner = vec2i(pixel.xy);
+    let away = far.x / max(far.z, 1e-20);
+    // One that lights no surface is not asked.
+    if count == RAYS { fit_boxes(toward, away); }
+    workgroupBarrier();
+    if index == 0 { empty = empty_box(); }
+    let room = workgroupUniformLoad(&empty);
+    let told = select(-1, place + ((room.x + (room.y << ROOM_BITS)) << PLACE_BITS), place >= 0);
     // The probe beside it may read a little of this one, so even without rays these are numbers.
-    let known = vec4f(light.rgb / max(light.a, 0.0001), f32(place));
+    let known = vec4f(light.rgb / max(light.a, 0.0001), f32(told));
     textureStore(written, probe_square(probe, level, 0) + corner, known);
-    textureStore(written, probe_square(probe, level, 1) + corner, vec4f(far.xy / max(far.z, 1e-20), 0, 0));
+    textureStore(written, probe_square(probe, level, 1) + corner, vec4f(away, far.y / max(far.z, 1e-20), 0, 0));
 }

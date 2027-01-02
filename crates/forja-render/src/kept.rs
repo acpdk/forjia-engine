@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 use glam::Mat4;
 
 use crate::painter::DEPTH;
+use crate::sight::Ball;
+use crate::still::Part;
+use crate::touched::Touched;
 
 /// The shadow maps of one texture, which stay from one picture to the next while what they see is
 /// the same.
@@ -11,8 +14,25 @@ use crate::painter::DEPTH;
 pub(crate) struct KeptMaps {
     /// Pixels of a side of each map now.
     side: Cell<u32>,
-    /// What each map shows, by its corner.
-    marks: RefCell<BTreeMap<(u32, u32), u64>>,
+    /// By the corner of each map.
+    maps: RefCell<BTreeMap<(u32, u32), Kept>>,
+}
+
+struct Kept {
+    map: Map,
+    /// Changes with what it shows.
+    mark: u64,
+    /// Where that is not what it was when the map was drawn.
+    touched: Touched,
+}
+
+/// What to draw again of a map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    None,
+    /// All that it shows is the same but in some parts.
+    Parts(Vec<Part>),
+    Whole,
 }
 
 /// A map to draw.
@@ -30,7 +50,7 @@ pub(crate) struct Map {
 }
 
 impl KeptMaps {
-    /// Which of `maps` are not in the texture yet, which the caller must draw, and whether they are
+    /// What `maps` show that is not in the texture yet, which the caller must draw, and whether it is
     /// all. Then nothing else stays in the texture. `mark` gives a number that changes with what a
     /// map shows. `side` is that of every map, or 0 when each has its own; when it changes, nothing
     /// stays. Without `is_whole` there are more maps, so they are never all.
@@ -40,29 +60,47 @@ impl KeptMaps {
         maps: &[Map],
         is_whole: bool,
         mark: impl Fn(&Map) -> u64,
-    ) -> (Vec<bool>, bool) {
+    ) -> (Vec<Change>, bool) {
         if self.side.replace(side) != side {
             self.forget();
         }
-        let mut marks = self.marks.borrow_mut();
-        let now: Vec<_> = maps.iter().map(|map| (map.corner, mark(map))).collect();
-        let is_new = |(corner, mark): &(_, u64)| marks.get(corner) != Some(mark);
-        let are_new: Vec<bool> = now.iter().map(is_new).collect();
-        let are_all = is_whole && are_new.iter().all(|is_new| *is_new);
+        let mut kept = self.maps.borrow_mut();
+        let now: Vec<_> = maps.iter().map(|map| (map, mark(map))).collect();
+        let change = |(map, mark): &(&Map, u64)| match kept.get(&map.corner) {
+            Some(before) if before.mark == *mark => Change::None,
+            Some(Kept { map: before, touched: Touched::Parts(parts), .. })
+                if before.matrix == map.matrix && before.side == map.side && !parts.is_empty() =>
+            {
+                Change::Parts(parts.clone())
+            }
+            _ => Change::Whole,
+        };
+        let changes: Vec<Change> = now.iter().map(change).collect();
+        let are_all = is_whole && changes.iter().all(|it| *it == Change::Whole);
         if are_all && !now.is_empty() {
-            marks.clear();
+            kept.clear();
         }
-        marks.extend(now);
-        (are_new, are_all)
+        let now = now
+            .into_iter()
+            .map(|(map, mark)| (map.corner, Kept { map: *map, mark, touched: Touched::NOTHING }));
+        kept.extend(now);
+        (changes, are_all)
+    }
+
+    /// To call once for each picture, before the maps are drawn, with the places where something changed.
+    pub(crate) fn touch(&self, changed: &[Ball]) {
+        for Kept { map, touched, .. } in self.maps.borrow_mut().values_mut() {
+            touched.add(map, changed);
+        }
     }
 
     /// What the map in a corner shows, if it is known.
     pub(crate) fn mark_at(&self, corner: (u32, u32)) -> Option<u64> {
-        self.marks.borrow().get(&corner).copied()
+        self.maps.borrow().get(&corner).map(|it| it.mark)
     }
 
     pub(crate) fn forget(&self) {
-        self.marks.borrow_mut().clear();
+        self.maps.borrow_mut().clear();
     }
 }
 

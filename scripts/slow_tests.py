@@ -9,6 +9,7 @@ do not count as those before. The exit code is 1 if there is one, or if the run 
 knows then what was left.
 """
 
+import functools
 import json
 import re
 import subprocess
@@ -44,8 +45,17 @@ def slow_ones(now, before):
     return sorted(found, key=lambda it: it[2] / it[1])
 
 
+@functools.cache
+def asking():
+    """The command that asks GitHub. A log has colours, which a newer `gh` only gives with an option that older ones
+    do not know."""
+    command, option = ["gh", "api"], "--allow-escape-sequences"
+    known = subprocess.run([*command, "--help"], capture_output=True, text=True, check=True).stdout
+    return [*command, option] if option in known else command
+
+
 def ask(path):
-    return subprocess.run(["gh", "api", path], stdout=subprocess.PIPE, check=True).stdout.decode(errors="replace")
+    return subprocess.run([*asking(), path], stdout=subprocess.PIPE, check=True).stdout.decode(errors="replace")
 
 
 def windows_of(repository, run):
