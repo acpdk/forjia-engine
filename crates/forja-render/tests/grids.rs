@@ -22,6 +22,10 @@ fn frame(grids: [Option<PlacedGrid>; 2]) -> Frame {
 }
 
 fn draw(color: &str, grids: [Option<PlacedGrid>; 2], sees_behind: bool) -> Image {
+    renderer(color, sees_behind).render(&frame(grids), SIDE, SIDE).unwrap()
+}
+
+fn renderer(color: &str, sees_behind: bool) -> Renderer {
     let source = format!(
         "fn surface(at: At, plain: Surface) -> Surface {{
             let place = at.own / at.size + 0.5;
@@ -40,7 +44,7 @@ fn draw(color: &str, grids: [Option<PlacedGrid>; 2], sees_behind: bool) -> Image
     let art = Art { materials: [("own".to_string(), own)].into(), ..Art::default() };
     let mut renderer = Renderer::new().unwrap();
     renderer.load(&art).unwrap();
-    renderer.render(&frame(grids), SIDE, SIDE).unwrap()
+    renderer
 }
 
 fn pixel(image: &Image, [x, y]: [usize; 2]) -> [u8; 3] {
@@ -64,6 +68,25 @@ fn each_thing_shows_its_own_grid() {
         assert_eq!(pixel(&image, [5, 40]), [0, 0, 255]);
         assert_eq!(pixel(&image, [45, 30]), [0, 0, 255], "the right one");
     }
+}
+
+#[test]
+fn a_grid_may_be_another_one_in_each_picture() {
+    let plain = |color: [f32; 3], width| {
+        let [r, g, b] = color;
+        Some(PlacedGrid { size: [width, 1, 1], cells: vec![[r, g, b, 0.0]; width as usize] })
+    };
+    let (red, green, blue) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let renderer = renderer("cell_at(vec3i(0)).rgb", false);
+    let colors = |grids| {
+        let image = renderer.render(&frame(grids), SIDE, SIDE).unwrap();
+        [[15, 30], [45, 30]].map(|place| pixel(&image, place))
+    };
+    let (red_seen, green_seen, blue_seen) = ([255, 0, 0], [0, 255, 0], [0, 0, 255]);
+    assert_eq!(colors([plain(red, 2), plain(green, 2)]), [red_seen, green_seen]);
+    assert_eq!(colors([plain(green, 2), plain(blue, 2)]), [green_seen, blue_seen]);
+    assert_eq!(colors([plain(blue, 3), plain(red, 2)]), [blue_seen, red_seen], "another size");
+    assert_eq!(colors([None, plain(green, 3)]), [[0; 3], green_seen]);
 }
 
 #[test]
