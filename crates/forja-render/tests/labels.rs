@@ -47,7 +47,7 @@ fn board(text: &str, place: LabelPlace) -> (Item, PlacedLabel) {
         color: [1.0, 0.0, 0.0],
         outline: None,
     };
-    (item, PlacedLabel { label, item })
+    (item, PlacedLabel { label, item, layer: 0 })
 }
 
 /// Two metres of the scene in 200 pixels, on blue, with the same light everywhere.
@@ -128,6 +128,9 @@ fn what_is_in_front_hides_the_letters() {
     hidden.items.push(wall);
     let half = count(&draw(&art(), &hidden), RED);
     assert!(half.abs_diff(whole / 2) < whole / 10, "{half} of {whole}");
+
+    hidden.labels[0].layer = 1;
+    assert_eq!(count(&draw(&art(), &hidden), RED), whole, "in a layer over all");
 }
 
 #[test]
@@ -191,6 +194,7 @@ fn before_a_mirror(place: LabelPlace) -> (Art, Frame) {
     let room = Item { position: [0.0, 0.0, 2.0], size: [10.0; 3], ..item };
     frame.models = vec![PlacedModel {
         model: "mirror".to_string(),
+        coat: None,
         animation: None,
         expression: BTreeMap::new(),
         item,

@@ -21,7 +21,7 @@ const SETTLED_TURN: f32 = 0.999;
 const STILL: f32 = 0.1;
 
 /// Which regions are there, and how the others were left.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RegionState {
     /// The tick from which the times of the files count.
@@ -31,7 +31,7 @@ pub(crate) struct RegionState {
 }
 
 /// How a region that is not there differs from its file.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Left {
     /// Ids of its file that are not in it any more: removed, or gone to another region.
@@ -176,14 +176,15 @@ impl RegionState {
         let is_stray = |(id, body): (&String, &Body)| {
             let place = body.position.to_array();
             let cell = grid.cell_at(place);
-            if last == Some(cell) || !id.contains(SEPARATOR) {
+            if last == Some(cell) {
                 return None;
             }
+            let home = home_of(id)?;
             if self.here.contains(&cell) {
                 last = Some(cell);
                 return None;
             }
-            let owner = home_of(id).filter(|home| grid.is_in(place, *home)).unwrap_or(cell);
+            let owner = if grid.is_in(place, home) { home } else { cell };
             (!self.here.contains(&owner)).then(|| (id.clone(), owner))
         };
         let strays: Vec<(String, Cell)> = bodies.iter().filter_map(is_stray).collect();

@@ -12,7 +12,8 @@ const MAX_FULLNESS: f32 = 4.0;
 
 /// A sheet of cloth instead of the shape, such as a flag, a curtain or a cape. It fills the width
 /// and height of the `size` of its entity and looks at +z before it turns. It hangs from what holds
-/// it, moves with the wind of the scene and rests on what has `physics`.
+/// it, moves with the wind of the scene and rests on what has `physics`. It is matt and has one colour; the
+/// `material` of its entity makes it satin, velvet or whatever the game wants.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Cloth {
@@ -28,18 +29,6 @@ pub struct Cloth {
     #[serde(default = "a_little")]
     #[schemars(range(min = 0, max = 1))]
     pub stiffness: f32,
-    /// How much it shines: 0 is wool and 1 satin.
-    #[serde(default)]
-    #[schemars(range(min = 0, max = 1))]
-    pub shine: f32,
-    /// How bright its folds are at their edges, where short hairs take the light: 1 is velvet.
-    #[serde(default)]
-    #[schemars(range(min = 0, max = 1))]
-    pub fuzz: f32,
-    /// The share of the light behind it that goes through: 0 is leather and 0.6 a thin curtain.
-    #[serde(default = "a_little")]
-    #[schemars(range(min = 0, max = 1))]
-    pub thinness: f32,
 }
 
 /// What holds a cloth, seen from the front.
@@ -69,26 +58,15 @@ fn a_little() -> f32 {
 
 impl Default for Cloth {
     fn default() -> Self {
-        Self {
-            held: Held::default(),
-            fullness: one(),
-            stiffness: a_little(),
-            shine: 0.0,
-            fuzz: 0.0,
-            thinness: a_little(),
-        }
+        Self { held: Held::default(), fullness: one(), stiffness: a_little() }
     }
 }
 
 impl Cloth {
     pub(crate) fn validate(&self, path: &str, size: [f32; 3], found: &mut Vec<Diagnostic>) {
-        let share = 0.0..=1.0;
         for (field, value, range) in [
             ("fullness", self.fullness, 1.0..=MAX_FULLNESS),
-            ("stiffness", self.stiffness, share.clone()),
-            ("shine", self.shine, share.clone()),
-            ("fuzz", self.fuzz, share.clone()),
-            ("thinness", self.thinness, share),
+            ("stiffness", self.stiffness, 0.0..=1.0),
         ] {
             if !range.contains(&value) {
                 found.push(Diagnostic::new(

@@ -1,16 +1,24 @@
 //! What the rules see of the physics, in 2D and in 3D.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "physics/breaks.rs"]
+mod breaks;
 #[path = "physics/character_limits.rs"]
 mod character_limits;
 #[path = "physics/characters.rs"]
 mod characters;
+#[path = "physics/lands.rs"]
+mod lands;
+#[path = "physics/platforms.rs"]
+mod platforms;
 #[path = "physics/tiles.rs"]
 mod tiles;
 
 use std::collections::BTreeSet;
 
-use forja_core::{Body, Game, Input, Quat, Ray, Replay, Status, Vec3, World, first_divergence};
+use forja_core::{
+    Body, Game, Input, Quat, Ray, Replay, Simulation, Status, Vec3, World, first_divergence,
+};
 use forja_schema::{
     Camera, Diagnostic, Entity, EntityPhysics, InputLog, MAX_DENSITY, MAX_DYNAMIC_SIZE,
     MAX_GRAVITY, MAX_SOLID_SIZE, Motion, Projection, Scene, ScenePhysics, Shape, Space,
@@ -50,7 +58,7 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
     let physics = Some(ScenePhysics { space, gravity: [0.0, -10.0, 0.0] });
     let models = Default::default();
     let scene = Scene {
-        format: 1,
+        format: 2,
         seed: 1,
         background: [0.0; 3],
         camera,
@@ -58,13 +66,21 @@ fn scene(space: Space, entities: Vec<Entity>) -> Scene {
         physics,
         entities,
         pixels: None,
+        screen: None,
         sun: None,
         sky: None,
         fog: None,
         wind: None,
         look: None,
+        other_looks: Vec::new(),
+        may_show: Default::default(),
+        materials: Default::default(),
         sheets: Default::default(),
         maps: Default::default(),
+        lands: Default::default(),
+        copies: Default::default(),
+        puppets: Default::default(),
+        substances: Default::default(),
         effects: Default::default(),
         fonts: Default::default(),
         texts: Default::default(),
@@ -91,21 +107,29 @@ fn cube(id: &str, position: [f32; 3], physics: EntityPhysics) -> Entity {
         shape: Shape::Box,
         size: [1.0; 3],
         color: [1.0; 3],
+        material: None,
         model: None,
         animation: None,
         expression: Default::default(),
         sprite: None,
+        puppet: None,
         map: None,
+        land: None,
+        copies: None,
+        paint: Default::default(),
+        blocks_light: false,
         emitter: None,
         label: None,
         lamp: None,
         water: None,
+        pool: None,
         room: false,
         smoke: None,
         cloth: None,
         hair: None,
         worn: None,
         physics: Some(physics),
+        breaks: None,
     }
 }
 
@@ -123,7 +147,7 @@ fn floor() -> Entity {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, ticks, players: None, spans: Vec::new() }
 }
 
 /// Plays `ticks` and hands over the world after each one.
@@ -468,6 +492,84 @@ fn what_sleeps_wakes_up_when_its_support_moves_away() {
 }
 
 #[test]
+fn what_sleeps_follows_what_the_rules_change() {
+    /// Late enough for the boxes to be asleep.
+    const LATE: u64 = 600;
+    let rule = |world: &mut World<()>| {
+        if world.tick() == LATE {
+            world.bodies.get_mut("moved").unwrap().position.y = 5.0;
+            world.bodies.get_mut("pushed").unwrap().velocity.x = 5.0;
+            let light = world.bodies.get_mut("released").unwrap().physics.as_mut().unwrap();
+            light.motion = Motion::Fixed;
+        }
+        if world.tick() == LATE + 10 {
+            let light = world.bodies.get_mut("released").unwrap();
+            light.position.y = 5.0;
+            light.physics.as_mut().unwrap().motion = Motion::Dynamic;
+        }
+    };
+    for space in SPACES {
+        let names = ["moved", "pushed", "released", "still"];
+        let places = [-12.0, -6.0, 6.0, 12.0];
+        let boxes = names.iter().zip(places).map(|(id, x)| cube(id, [x, 0.5, 0.0], dynamic()));
+        let scene = scene(space, boxes.chain([floor()]).collect());
+        let mut before = Vec::new();
+        play(&scene, LATE + 20, rule, |world| {
+            let now = names.map(|id| world.bodies[id].clone());
+            if world.tick() == LATE {
+                before = now.to_vec();
+            } else if world.tick() == LATE + 20 {
+                assert!((4.0..5.0).contains(&now[0].position.y), "{space:?} {:?}", now[0]);
+                assert!(now[1].position.x > before[1].position.x + 0.3, "{space:?} {:?}", now[1]);
+                assert!((4.0..5.0).contains(&now[2].position.y), "{space:?} {:?}", now[2]);
+                assert_eq!(now[3], before[3], "{space:?}");
+            }
+        });
+    }
+}
+
+#[test]
+fn what_sleeps_moves_when_something_hits_it() {
+    let rule = |world: &mut World<()>| {
+        if world.tick() == 600 {
+            let ball = world.bodies.get_mut("ball").unwrap();
+            ball.position = Vec3::new(-3.0, 0.5, 0.0);
+            ball.velocity = Vec3::X * 10.0;
+        }
+    };
+    for space in SPACES {
+        let ball = Entity { shape: Shape::Ball, ..cube("ball", [-20.0, 0.5, 0.0], dynamic()) };
+        let hit = cube("hit", [0.0, 0.5, 0.0], dynamic());
+        let scene = scene(space, vec![floor(), ball, hit]);
+        let found = after(&scene, 700, rule, "hit").position.x;
+        assert!(found > 0.3, "{space:?}: {found}");
+    }
+}
+
+#[test]
+fn what_goes_slowly_among_things_that_rest_is_not_stopped() {
+    /// Late enough for the boxes to be asleep.
+    const LATE: u64 = 2 * SECOND;
+    let rule = |world: &mut World<()>| {
+        if world.tick() == LATE {
+            world.bodies.get_mut("ball").unwrap().velocity.x = 0.2;
+        }
+    };
+    let boxes = (0..60_u8).map(|n| {
+        let place = [f32::from(n % 20), 0.5, f32::from(n / 20)];
+        cube(&format!("box{n:02}"), place, dynamic())
+    });
+    let smooth = EntityPhysics { friction: 0.0, ..dynamic() };
+    let ball = cube("ball", [2.0, 1.25, 1.0], smooth);
+    let ball = Entity { shape: Shape::Ball, size: [0.5; 3], ..ball };
+    let scene = scene(Space::Full, boxes.chain([floor(), ball]).collect());
+    let from = after(&scene, LATE, rule, "ball").position.x;
+    let to = after(&scene, LATE + 5 * SECOND, rule, "ball").position.x;
+    // It loses some speed where two boxes meet, also when nothing may sleep.
+    assert!(to - from > 0.6, "{}", to - from);
+}
+
+#[test]
 fn a_ball_spins_as_fast_as_the_rules_say() {
     let rule = |world: &mut World<()>| world.bodies.get_mut("ball").unwrap().spin = Vec3::Z * 300.0;
     for space in SPACES {
@@ -480,13 +582,16 @@ fn a_ball_spins_as_fast_as_the_rules_say() {
 #[test]
 fn a_fixed_thing_has_no_speed() {
     let rule = |world: &mut World<()>| {
+        // Also nothing with the other sign, which would make another hash.
+        let speed = if world.tick() < 5 { 1.0 } else { -0.0 };
         let wall = world.bodies.get_mut("wall").unwrap();
-        (wall.velocity, wall.spin) = (Vec3::X, Vec3::Z);
+        (wall.velocity, wall.spin) = (Vec3::X * speed, Vec3::Z * speed);
     };
     for space in SPACES {
         let wall = cube("wall", [0.0; 3], fixed());
         let found = after(&scene(space, vec![wall.clone()]), 10, rule, "wall");
         assert_eq!(found, Body::from(&wall), "{space:?}");
+        assert!(found.velocity.x.is_sign_positive() && found.spin.z.is_sign_positive());
     }
 }
 
@@ -549,6 +654,55 @@ fn pile(space: Space) -> Scene {
         Entity { shape, rotation: [0.0, 0.0, column * 11.0], ..item }
     });
     scene(space, std::iter::once(floor()).chain(items).collect())
+}
+
+#[test]
+fn things_disappear_or_stop_moving_in_the_first_tick() {
+    fn remove(world: &mut World<()>, ids: &[&str]) {
+        ids.iter().for_each(|id| drop(world.bodies.remove(*id)));
+    }
+    let rules: [Rule; 4] = [
+        |world| remove(world, &["box_0"]),
+        |world| remove(world, &["box_3"]),
+        |world| remove(world, &["box_0", "box_2", "floor"]),
+        |world| {
+            let stopped = world.bodies.get_mut("box_0").unwrap();
+            stopped.physics = Some(fixed());
+        },
+    ];
+    for (space, rule) in SPACES.into_iter().flat_map(|space| rules.map(|rule| (space, rule))) {
+        let boxes = (0..4_u8).map(|index| {
+            cube(&format!("box_{index}"), [f32::from(index) * 3.0, 0.5, 0.0], dynamic())
+        });
+        let scene = scene(space, std::iter::once(floor()).chain(boxes).collect());
+        assert_eq!(first_divergence(&OneRule(rule), &scene, &idle(60)).unwrap(), None);
+
+        // The first tick after a saved game is the first one for the physics too.
+        let mut start = String::new();
+        play(&scene, 30, nothing, |world| start = world.save().unwrap());
+        let (game, inputs) = (OneRule(rule), idle(60));
+        let resumed = Simulation::resume(&game, &scene, &start).unwrap();
+        let mut replay = Replay::of(resumed, &inputs);
+        replay.run_until(u64::MAX);
+        assert_eq!(replay.world().tick(), 90, "{space:?}");
+    }
+}
+
+#[test]
+fn what_already_touched_does_not_begin_when_something_else_disappears_in_the_first_tick() {
+    let rule = |world: &mut World<()>| {
+        let removed = world.bodies.remove("a").is_some();
+        assert_eq!(removed, world.tick() == 0);
+    };
+    for space in SPACES {
+        let at = |id: &str, x: f32| cube(id, [x, 0.5, 0.0], dynamic());
+        let scene = scene(space, vec![floor(), at("a", -5.0), at("b", 0.0), at("c", 5.0)]);
+        play(&scene, 60, rule, |world| {
+            let began = world.began_touching();
+            assert!(world.tick() == 0 || began.is_empty(), "{space:?}: {began:?}");
+            assert_eq!(world.touching("b"), ["floor"], "{space:?} after {}", world.tick());
+        });
+    }
 }
 
 /// Changes only when the physics or Rapier change. Equal in development and final builds.

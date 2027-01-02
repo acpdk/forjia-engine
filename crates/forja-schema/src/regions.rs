@@ -6,8 +6,11 @@ use std::str::FromStr;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::breaks::MAX_SCENE_PIECES;
+use crate::lands::MAX_COPIES;
 use crate::physics::MAX_SOLID_TILES;
 use crate::scene::{MAX_COORDINATE, MAX_ENTITIES, check_format, check_name};
+use crate::smoke::MAX_SCENE_VOLUME;
 use crate::soft::MAX_SOFT;
 use crate::sprites::{MAX_MAP_SIDE, check_legend, check_rows};
 use crate::unique::unique_names;
@@ -69,12 +72,12 @@ pub enum RegionPlane {
     Wall,
 }
 
-/// The file of a region: what is in it, measured from its middle. The names of models, sheets, maps,
-/// effects and fonts are the ones of the scene.
+/// The file of a region: what is in it, measured from its middle. The names of models, sheets, maps
+/// and all the rest are the ones of the scene.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Region {
-    /// Format version; this engine reads 1.
+    /// Format version, the one of the scenes: 2.
     pub format: u32,
     /// Everything in the region. During the game `door` is `3_5.door` in the region of column 3 and
     /// row 5, both counted from 0.
@@ -331,6 +334,10 @@ fn index(at: f64, count: usize) -> u16 {
     place
 }
 
+fn sum(entities: &[Entity], count: impl Fn(&Entity) -> u64) -> u64 {
+    entities.iter().map(count).fold(0, u64::saturating_add)
+}
+
 impl Scene {
     pub(crate) fn check_regions(&self, found: &mut Vec<Diagnostic>) {
         if let Some(regions) = &self.regions {
@@ -351,7 +358,7 @@ impl Scene {
     /// Its mistakes.
     pub(crate) fn add_region(&mut self, name: &str, region: Region) -> Result<(), Vec<Diagnostic>> {
         let mut found = Vec::new();
-        check_format(region.format, &mut found);
+        check_format(region.format, crate::SCENE_FORMAT, &mut found);
         let Some(mut regions) = self.regions.take() else { return Ok(()) };
         let own = std::mem::replace(&mut self.entities, region.entities);
         self.check_entities(&mut found);
@@ -368,6 +375,14 @@ impl Scene {
                 ));
             }
         }
+        for (index, _) in self.entities.iter().enumerate().filter(|(_, it)| it.pool.is_some()) {
+            found.push(Diagnostic::new(
+                "pool_in_region",
+                format!("entities[{index}].pool"),
+                "what a pool has would be lost each time that its region goes away",
+                "Put the pool in `entities` of the scene.",
+            ));
+        }
         let entities = std::mem::replace(&mut self.entities, own);
         if found.is_empty() {
             regions.files.insert(name.to_string(), entities);
@@ -376,42 +391,42 @@ impl Scene {
         if found.is_empty() { Ok(()) } else { Err(found) }
     }
 
-    /// Whether too many entities, tiles that collide, or cloths and hairs may be there at once, now
-    /// that every region is read.
+    /// Whether too much of something may be there at once, now that every region is read.
     pub fn check_crowds(&self) -> Option<Diagnostic> {
-        let soft = |entities: &[Entity]| entities.iter().filter(|it| it.is_soft()).count();
-        self.check_crowd("too_many_entities", "entities", MAX_ENTITIES, <[Entity]>::len)
-            .or_else(|| {
-                let tiles = |entities: &[Entity]| self.solid_tiles(entities);
-                self.check_crowd(
-                    "too_many_solid_tiles",
-                    "tiles that collide",
-                    MAX_SOLID_TILES,
-                    tiles,
-                )
-            })
-            .or_else(|| self.check_crowd("too_much_cloth", "cloths and hairs", MAX_SOFT, soft))
-    }
-
-    fn check_crowd(
-        &self,
-        code: &'static str,
-        what: &str,
-        limit: usize,
-        count: impl Fn(&[Entity]) -> usize,
-    ) -> Option<Diagnostic> {
-        let (most, cell) = self.regions.as_ref()?.most_near(|entities| count(entities) as u64);
-        let all = most.saturating_add(count(&self.entities) as u64);
-        (all > limit as u64).then(|| {
-            Diagnostic::new(
-                code,
-                "regions.distance",
-                format!(
+        let soft = |it: &Entity| u64::from(it.is_soft());
+        let pieces = |it: &Entity| it.breaks.as_ref().map_or(0, |breaks| breaks.pieces.into());
+        // Whole cubic metres are enough for a limit of thousands.
+        let smoke = |it: &Entity| it.smoke.as_ref().map_or(0, |smoke| smoke.volume.ceil() as u64);
+        let copies = |it: &Entity| {
+            let read = it.copies.as_ref().and_then(|name| self.copies.get(name)?.read.as_ref());
+            read.map_or(0, |read| read.len() as u64)
+        };
+        let tiles = |all: &[Entity]| self.solid_tiles(all) as u64;
+        type Count<'a> = &'a dyn Fn(&[Entity]) -> u64;
+        let limits: [(_, _, _, Count<'_>); 6] = [
+            ("too_many_entities", "entities", MAX_ENTITIES as u64, &|all| all.len() as u64),
+            ("too_many_solid_tiles", "tiles that collide", MAX_SOLID_TILES as u64, &tiles),
+            ("too_much_cloth", "cloths and hairs", MAX_SOFT as u64, &|all| sum(all, soft)),
+            ("too_many_pieces", "pieces of what breaks", MAX_SCENE_PIECES.into(), &|all| {
+                sum(all, pieces)
+            }),
+            ("too_much_smoke", "cubic metres of smoke", MAX_SCENE_VOLUME as u64, &|all| {
+                sum(all, smoke)
+            }),
+            ("too_many_copies", "copies", MAX_COPIES as u64, &|all| sum(all, copies)),
+        ];
+        let regions = self.regions.as_ref()?;
+        limits.into_iter().find_map(|(code, what, limit, count)| {
+            let (most, cell) = regions.most_near(count);
+            let all = most.saturating_add(count(&self.entities));
+            (all > limit).then(|| {
+                let message = format!(
                     "{all} {what} may be there when the player is in the region {cell}; the limit \
                      is {limit}"
-                ),
-                "Use a smaller `distance`, or fewer in the regions around that one.",
-            )
+                );
+                let fix = "Use a smaller `distance`, or fewer in the regions around that one.";
+                Diagnostic::new(code, "regions.distance", message, fix)
+            })
         })
     }
 
@@ -439,7 +454,7 @@ mod tests {
 
     fn scene(change: impl Fn(&mut Value)) -> Result<Scene, Vec<Diagnostic>> {
         let mut scene = json!({
-            "format": 1, "seed": 7, "background": [0, 0, 0],
+            "format": 2, "seed": 7, "background": [0, 0, 0],
             "camera": {"position": [0, 5, 5], "target": [0, 0, 0],
                        "projection": {"kind": "perspective", "fov_degrees": 60}},
             "regions": {"side": 100, "distance": 150, "around": "hero",
@@ -452,7 +467,7 @@ mod tests {
 
     fn region(things: &[(&str, [f32; 3])]) -> String {
         let thing = |(id, position): &(&str, [f32; 3])| json!({"id": id, "position": position, "size": [1, 1, 1], "color": [1, 1, 1]});
-        json!({"format": 1, "entities": things.iter().map(thing).collect::<Vec<_>>()}).to_string()
+        json!({"format": 2, "entities": things.iter().map(thing).collect::<Vec<_>>()}).to_string()
     }
 
     #[test]
@@ -499,6 +514,11 @@ mod tests {
         assert_eq!(codes(&unknown.to_string())[0].0, "unknown_model");
         unknown["seed"] = json!(3);
         assert_eq!(codes(&unknown.to_string())[0].0, "bad_shape");
+        unknown["entities"][0]["model"] = json!(null);
+        unknown["entities"][0]["pool"] = json!({"cell": 0.1});
+        unknown.as_object_mut().unwrap().remove("seed");
+        let pool = ("pool_in_region", "entities[0].pool".to_string());
+        assert!(codes(&unknown.to_string()).contains(&pool), "its water would be lost");
         assert_eq!(scene, before, "a mistake leaves the scene as it was");
 
         let hero = region(&[("hero", [0.0; 3])]);
@@ -562,7 +582,7 @@ mod tests {
         .unwrap();
         scene.physics = serde_json::from_value(json!({"space": "3d"})).unwrap();
         let ground = |motion: Value| {
-            json!({"format": 1, "entities": [{"id": "ground", "position": [0, 0, 0],
+            json!({"format": 2, "entities": [{"id": "ground", "position": [0, 0, 0],
                 "size": [100, 100, 1], "color": [1, 1, 1], "map": "m", "physics": motion}]})
             .to_string()
         };
@@ -577,11 +597,36 @@ mod tests {
             json!({"id": format!("f{index}"), "position": [0, 0, 0], "size": [1, 1, 1],
                 "color": [1, 1, 1], "cloth": {}})
         };
-        let flags = json!({"format": 1, "entities": (0..6).map(flag).collect::<Vec<_>>()});
+        let flags = json!({"format": 2, "entities": (0..6).map(flag).collect::<Vec<_>>()});
         parse_region(&flags.to_string(), "village", &mut scene).unwrap();
         let found = scene.check_crowds().map(|it| (it.code, it.message)).unwrap();
         assert_eq!(found.0, "too_much_cloth");
         assert!(found.1.starts_with("18 cloths and hairs"), "{}", found.1);
+
+        let thing = |more: Value| {
+            let mut thing = json!({"id": "thing", "position": [0, 0, 0], "size": [9, 9, 9],
+                "color": [1, 1, 1]});
+            thing.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            json!({"format": 2, "entities": [thing]}).to_string()
+        };
+        scene.models.insert("tree".to_string(), "tree.glb".to_string());
+        let read = Some(std::sync::Arc::new(vec![[0.0, 0.0, 0.0, 0.0, 1.0]; 70_000]));
+        scene.copies.insert("wood".to_string(), crate::Copies { file: "w.json".into(), read });
+        let smoke = json!({"volume": 1000, "life": 9, "visibility": 1});
+        for (more, code, all) in [
+            (json!({"model": "tree", "copies": "wood"}), "too_many_copies", "210000 copies"),
+            (json!({"smoke": smoke}), "too_much_smoke", "5000 cubic metres"),
+        ] {
+            parse_region(&thing(more), "village", &mut scene).unwrap();
+            if code == "too_much_smoke" {
+                let cell = "2_0".parse().unwrap();
+                let own = scene.regions.as_ref().unwrap().entities_of(cell)[0].clone();
+                scene.entities.extend([own.clone(), own]);
+            }
+            let found = scene.check_crowds().map(|it| (it.code, it.message)).unwrap();
+            assert_eq!(found.0, code);
+            assert!(found.1.starts_with(all), "{}", found.1);
+        }
     }
 
     #[test]

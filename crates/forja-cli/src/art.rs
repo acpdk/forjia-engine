@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use forja_assets::{Font, Texture};
-use forja_render::{Art, SheetArt};
-use forja_schema::{Diagnostic, Entity, Projection, Scene, Sheet, limit};
+use forja_assets::{Font, Texture, read_file, read_text, volume_of};
+use forja_render::{Art, ImageArt, MaterialArt, PreparedLight, Shapes, SheetArt};
+use forja_schema::{Diagnostic, Entity, ImageContent, Projection, Scene, Sheet, limit};
 
 use crate::envelope::Envelope;
 use crate::models::load_models;
@@ -17,7 +18,7 @@ const NEARLY_WHOLE: f32 = 0.001;
 
 /// Reads everything that the scene at `path` draws.
 pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
-    let models = load_models(path, scene)?;
+    let mut models = load_models(path, scene)?;
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
     let mut found = Vec::new();
     let mut sheets = BTreeMap::new();
@@ -28,30 +29,211 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
         let sizes = [Some(&art.image), art.relief.as_ref()].into_iter().flatten();
         bytes = sizes.map(|it| it.rgba.len()).fold(bytes, usize::saturating_add);
         if bytes > MAX_IMAGE_BYTES {
-            found.push(Diagnostic::new(
-                "images_too_large",
-                at,
-                format!("up to this one, the images take more than {MAX_IMAGE_BYTES} bytes"),
-                "Use fewer or smaller images; each pixel takes 4 bytes.",
-            ));
+            found.push(too_large(at));
             break;
         }
         sheets.insert(name.clone(), art);
     }
+    load_lands(folder, scene, &mut models, &mut found);
+    let materials = load_materials(folder, scene, bytes, &mut found);
     let fonts = load_fonts(folder, scene, &mut found);
+    let prepared_light = load_light(folder, scene, &mut found);
     limit(&mut found);
     if found.is_empty() {
         Ok(Art {
+            enlarges: false,
             models,
+            lands: scene
+                .lands
+                .iter()
+                .filter_map(|(name, it)| Some((format!("land/{name}"), it.read.clone()?)))
+                .collect(),
+            materials,
+            coated_models: coated_models(scene),
+            coated_cloths: coated_cloths(scene),
+            breaks: scene.all_entities().any(|(_, entity)| entity.breaks.is_some()),
             sheets,
+            puppets: scene.puppets.clone(),
             maps: scene.maps.clone(),
+            blends: scene
+                .all_entities()
+                .map(|(_, entity)| entity.paint.blend)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             effects: scene.effects.clone(),
             fonts,
             pixels: scene.pixels.clone(),
+            screen: scene.screen.clone(),
+            looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
+            prepared_light,
+            may_show: None,
+            kept_in: kept_folder(),
+            shapes: Shapes::default(),
         })
     } else {
         Err(Envelope::bad_file(path, &found))
     }
+}
+
+/// Where the engine keeps what it found out of models. A page has no disk.
+fn kept_folder() -> Option<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return forja_files::kept_folder();
+    #[cfg(target_arch = "wasm32")]
+    None
+}
+
+/// Makes a model of each ground, as large as the first entity that shows it.
+fn load_lands(
+    folder: &Path,
+    scene: &Scene,
+    models: &mut BTreeMap<String, forja_assets::Model>,
+    found: &mut Vec<Diagnostic>,
+) {
+    for (name, land) in &scene.lands {
+        let shown = scene.all_entities().find(|(_, it)| it.land.as_ref() == Some(name));
+        let Some((_, entity)) = shown else { continue };
+        let colors = land.colors.as_ref().map(|file| Texture::load_png_or_jpeg(folder, file));
+        match colors.transpose() {
+            Ok(colors) => {
+                let model = forja_assets::Model::of_land(colors, entity.size.into());
+                models.insert(format!("land/{name}"), model);
+            }
+            Err(error) => {
+                let at = format!("lands.{name}.colors");
+                found.push(Diagnostic::new("bad_image", at, error.message, error.fix));
+            }
+        }
+    }
+}
+
+fn too_large(at: String) -> Diagnostic {
+    Diagnostic::new(
+        "images_too_large",
+        at,
+        format!("up to this one, the images take more than {MAX_IMAGE_BYTES} bytes"),
+        "Use fewer or smaller images; each pixel takes 4 bytes.",
+    )
+}
+
+/// Each model or ground with the material that an entity gives it.
+fn coated_models(scene: &Scene) -> BTreeSet<(String, String)> {
+    let pairs = scene.all_entities().filter_map(|(_, entity)| {
+        let land = || entity.land.as_ref().map(|name| format!("land/{name}"));
+        let model = entity.model.clone().or_else(land)?;
+        Some((model, entity.material.as_ref()?.name.clone()))
+    });
+    pairs.collect()
+}
+
+/// The materials that an entity with cloth has.
+fn coated_cloths(scene: &Scene) -> BTreeSet<String> {
+    let cloths = scene.all_entities().filter(|(_, entity)| entity.cloth.is_some());
+    cloths.filter_map(|(_, entity)| Some(entity.material.as_ref()?.name.clone())).collect()
+}
+
+/// Reads the materials and finds the mistakes in them, before anything is drawn.
+fn load_materials(
+    folder: &Path,
+    scene: &Scene,
+    mut bytes: usize,
+    found: &mut Vec<Diagnostic>,
+) -> BTreeMap<String, MaterialArt> {
+    let mut materials = BTreeMap::new();
+    for (name, material) in &scene.materials {
+        let at = format!("materials.{name}");
+        let source = match read_text(folder, &material.file) {
+            Ok(source) => source,
+            Err(error) => {
+                found.push(Diagnostic::new("bad_material", at, error.message, error.fix));
+                continue;
+            }
+        };
+        let mut images = BTreeMap::new();
+        for (name, image) in &material.images {
+            let at = format!("{at}.images.{name}");
+            let is_color = image.holds == ImageContent::Color;
+            match Texture::load_png_or_jpeg(folder, &image.file) {
+                Ok(image) => {
+                    let first = images.values().next();
+                    let size = first.map(|ImageArt { image, .. }| (image.width, image.height));
+                    let other = size.filter(|size| *size != (image.width, image.height));
+                    if let Some((width, height)) = other {
+                        found.push(Diagnostic::new(
+                            "images_of_other_sizes",
+                            &at,
+                            format!(
+                                "another image of the material measures {width} x {height} pixels"
+                            ),
+                            "Give all the images of a material the same size.",
+                        ));
+                    }
+                    bytes = bytes.saturating_add(image.rgba.len());
+                    images.insert(name.clone(), ImageArt { image, is_color });
+                }
+                Err(error) => {
+                    found.push(Diagnostic::new("bad_image", &at, error.message, error.fix));
+                    // Without it, the file would seem wrong too.
+                    let image = Texture { width: 1, height: 1, rgba: vec![u8::MAX; 4] };
+                    images.insert(name.clone(), ImageArt { image, is_color });
+                }
+            }
+            if bytes > MAX_IMAGE_BYTES {
+                found.push(too_large(at));
+                return materials;
+            }
+        }
+        let (numbers, corners) = (material.numbers.clone(), material.corners);
+        let (sees_behind, reads_grid) = (material.sees_behind, material.reads_grid);
+        let fills = material.fills;
+        let art = MaterialArt { source, numbers, images, corners, sees_behind, reads_grid, fills };
+        // A browser has no reader of its own, and says the mistake when it draws.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(mistake) = art.check() {
+            let line = mistake.line.map(|line| format!(" line {line}:")).unwrap_or_default();
+            found.push(Diagnostic::new(
+                "bad_material",
+                at,
+                format!("{}:{line} {}", material.file, mistake.message),
+                "Correct the file: WGSL with `fn surface(at: At, plain: Surface) -> Surface`.",
+            ));
+        }
+        materials.insert(name.clone(), art);
+    }
+    materials
+}
+
+/// Reads the light that `prepare-light` wrote for each look.
+fn load_light(
+    folder: &Path,
+    scene: &Scene,
+    found: &mut Vec<Diagnostic>,
+) -> BTreeMap<String, Arc<PreparedLight>> {
+    let looks = scene.look.iter().map(|it| ("look".to_string(), it));
+    let others = scene.other_looks.iter().enumerate();
+    let looks = looks.chain(others.map(|(index, it)| (format!("other_looks[{index}]"), it)));
+    let mut read = BTreeMap::new();
+    for (at, look) in looks {
+        let Some(file) = look.prepared_light.as_ref().filter(|it| !read.contains_key(*it)) else {
+            continue;
+        };
+        let light = read_file(folder, file).map_err(|error| error.message);
+        let light = light.and_then(|bytes| {
+            PreparedLight::from_bytes(&bytes)
+                .ok_or_else(|| format!("`{file}` is damaged or of another version of the engine"))
+        });
+        match light {
+            Ok(light) => drop(read.insert(file.clone(), Arc::new(light))),
+            Err(message) => found.push(Diagnostic::new(
+                "bad_prepared_light",
+                format!("{at}.prepared_light"),
+                message,
+                "Run `prepare-light` with some plays, which writes it.",
+            )),
+        }
+    }
+    read
 }
 
 /// Reads the fonts, and checks that they have the letters of the texts of the scene.
@@ -126,7 +308,10 @@ fn load_sheet(
         ));
     }
     check_cells(at, sheet, &image, found);
-    (found.len() == before).then(|| SheetArt { sheet: sheet.clone(), image, relief })
+    (found.len() == before).then(|| {
+        let relief = relief.or_else(|| (sheet.volume > 0.0).then(|| volume_of(&image, sheet)));
+        SheetArt { sheet: sheet.clone(), image, relief }
+    })
 }
 
 fn check_cells(at: &str, sheet: &Sheet, image: &Texture, found: &mut Vec<Diagnostic>) {
@@ -218,7 +403,7 @@ mod tests {
 
     fn scene() -> Value {
         json!({
-            "format": 1, "seed": 1, "background": [0, 0, 0],
+            "format": 2, "seed": 1, "background": [0, 0, 0],
             "camera": {"position": [0, 0, 5], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 4}},
             "pixels": {"width": 64, "height": 32},
@@ -281,6 +466,99 @@ mod tests {
 
     #[test]
     #[allow(clippy::disallowed_methods)]
+    fn says_which_material_is_wrong_and_in_which_line() {
+        let folder = std::env::temp_dir().join(format!("forja-materials-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let begin = "fn surface(at: At, plain: Surface) -> Surface {\n";
+        std::fs::write(folder.join("good.wgsl"), format!("{begin}return plain; }}")).unwrap();
+        std::fs::write(folder.join("bad.wgsl"), format!("{begin}return plane; }}")).unwrap();
+        let path = folder.join("scene.json");
+        let answers = ["good.wgsl", "bad.wgsl", "none.wgsl", "../good.wgsl"].map(|file| {
+            let scene = with("/seed", json!(1));
+            let materials = serde_json::from_value(json!({"m": {"file": file}})).unwrap();
+            let scene = Scene {
+                materials,
+                sheets: BTreeMap::new(),
+                maps: BTreeMap::new(),
+                entities: Vec::new(),
+                ..scene
+            };
+            let answer = load_art(path.to_str().unwrap(), &scene).err()?.to_json();
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            Some(answer["data"]["diagnostics"][0].clone())
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+        let [good, bad, none, outside] = answers;
+        assert_eq!(good, None);
+        assert!(bad.unwrap()["message"].as_str().unwrap().starts_with("bad.wgsl: line 2: "));
+        for found in [none, outside] {
+            let found = found.unwrap();
+            assert_eq!(
+                (&found["code"], &found["path"]),
+                (&json!("bad_material"), &json!("materials.m"))
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn the_examples_have_no_mistakes() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut count = 0;
+        for example in std::fs::read_dir(folder).unwrap() {
+            let path = example.unwrap().path().join("scene.json");
+            let Ok(scene) = std::fs::read_to_string(&path) else { continue };
+            let scene = forja_schema::parse_scene(&scene).unwrap();
+            let mistake = load_art(path.to_str().unwrap(), &scene).err();
+            assert_eq!(mistake.map(|it| it.to_json()), None);
+            count += 1;
+        }
+        assert!(count > 0);
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn says_which_image_of_a_material_is_wrong() {
+        let folder =
+            std::env::temp_dir().join(format!("forja-material-images-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (file, width) in [("a.png", 16), ("b.png", 16), ("wide.png", 32)] {
+            std::fs::write(folder.join(file), image(width, 8)).unwrap();
+        }
+        let photo = include_bytes!("../../forja-assets/tests/images/red.jpg");
+        std::fs::write(folder.join("photo.jpg"), photo).unwrap();
+        let source = "fn surface(at: At, plain: Surface) -> Surface {
+            var out = plain;
+            out.color = image_at(one, soft, at.uv).rgb * numbers_at(two, soft, at.uv).r;
+            return out; }";
+        std::fs::write(folder.join("m.wgsl"), source).unwrap();
+        let path = folder.join("scene.json");
+        let answers = ["b.png", "photo.jpg", "wide.png", "none.png"].map(|file| {
+            let two = json!({"file": file, "holds": "numbers"});
+            let images = json!({"one": {"file": "a.png"}, "two": two});
+            let materials = json!({"m": {"file": "m.wgsl", "images": images}});
+            let scene = Scene {
+                materials: serde_json::from_value(materials).unwrap(),
+                sheets: BTreeMap::new(),
+                maps: BTreeMap::new(),
+                entities: Vec::new(),
+                ..with("/seed", json!(1))
+            };
+            let answer = load_art(path.to_str().unwrap(), &scene).err()?.to_json();
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            let found = &answer["data"]["diagnostics"];
+            assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+            assert_eq!(found[0]["path"], "materials.m.images.two");
+            Some(found[0]["code"].clone())
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+        let wrong = ["images_of_other_sizes", "bad_image"].map(|code| Some(json!(code)));
+        assert_eq!(answers[..2], [None, None]);
+        assert_eq!(answers[2..], wrong);
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
     fn says_which_image_is_wrong_and_why() {
         let folder = std::env::temp_dir().join(format!("forja-art-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -298,6 +576,8 @@ mod tests {
             with("/sheets/a", sheet)
         };
         let good = load(&sheet("relief", json!("a.png")));
+        let swollen = load(&sheet("volume", json!(1)));
+        let flat = load(&sheet("lit", json!(true)));
         let cases = [
             ("image", json!("none.png"), "bad_image", "sheets.a.image"),
             ("image", json!("../a.png"), "bad_image", "sheets.a.image"),
@@ -314,6 +594,8 @@ mod tests {
         });
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(good.ok().unwrap().sheets["a"].relief.is_some());
+        assert!(swollen.ok().unwrap().sheets["a"].relief.is_some(), "made from the drawing");
+        assert!(flat.ok().unwrap().sheets["a"].relief.is_none());
         for (answer, code, at) in answers {
             let found = &answer["data"]["diagnostics"];
             assert_eq!((&found[0]["code"], &found[0]["path"]), (&json!(code), &json!(at)));

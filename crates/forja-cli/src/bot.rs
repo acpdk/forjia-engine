@@ -5,7 +5,6 @@
 //! fast the computer or the bot are.
 
 mod heard;
-mod recorder;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,14 +20,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::envelope::Envelope;
-use crate::files::{check_output_path, write_png, write_text};
+use crate::files::{check_output_path, write_png};
 use crate::levels::LevelFiles;
+use crate::recorder::Recorder;
 use crate::report::{
-    describe, describe_menu, frame_of, render_failure, status_name, unwritable_state,
-    warn_of_hidden_events,
+    describe, describe_menu, frame_of, render_failure, status_name, unwritable_state, with_warnings,
 };
 use heard::Heard;
-use recorder::Recorder;
 
 const MAX_LINE_BYTES: u64 = 1 << 20;
 /// Longest step that the bot may ask for, in seconds.
@@ -213,18 +211,18 @@ impl<G: Game> Table<'_, G> {
         let mut events = Vec::new();
         while self.ticks < due {
             self.ticks = self.ticks.saturating_add(1);
-            let tick = self.simulation.world().ticks_played();
             let goes_on = self.simulation.step(&input);
             let world = self.simulation.world();
             if goes_on {
-                self.recorder.note(tick, &frame);
+                self.recorder.note(&frame);
                 events.extend(world.new_events().map(|event| {
                     json!({"event": event.kind, "entity": event.entity, "at": event.position})
                 }));
             }
             if let Some(heard) = &mut self.heard {
                 let loops = self.simulation.sound_loops();
-                heard.tick(self.ticks, goes_on, world, &loops, G::TICKS_PER_SECOND);
+                let lasting = (&*loops, &*self.simulation.music());
+                heard.tick(self.ticks, goes_on, world, lasting, G::TICKS_PER_SECOND);
             }
         }
         let captured = step.capture.as_deref().filter(|path| self.capture(path));
@@ -256,11 +254,12 @@ impl<G: Game> Table<'_, G> {
 
     fn draw(&mut self, path: &Path) -> Result<(), Envelope> {
         check_output_path(path, "png")?;
-        let level = self.simulation.world().level();
+        let world = self.simulation.world();
+        let level = world.level();
         let renderer = match &mut self.renderer {
             Some((renderer, loaded)) if loaded.as_deref() == level => renderer,
             other => {
-                let art = self.levels.load_art(level)?;
+                let art = self.levels.load_art(level, world.look.as_ref())?;
                 let mut renderer = match other.take() {
                     Some((renderer, _)) => renderer,
                     None => Renderer::new().map_err(render_failure)?,
@@ -281,24 +280,11 @@ impl<G: Game> Table<'_, G> {
         let mut data = describe(world, status, &forces, &loops, &[])?;
         let mut warnings = self.warnings;
         if let Some(path) = &self.options.save_inputs {
-            let log = self.recorder.finish(world.ticks_played());
-            let mistakes = log.validate(&controls_of::<G>());
-            // A log that no command would read is no use to anybody.
-            match mistakes.first().or(self.levels.check_work(&log).as_ref()) {
-                Some(found) => {
-                    warnings.push(format!("what the bot did was not saved: {}", found.message));
-                }
-                None => {
-                    write_text(path, &json!(log).to_string())?;
-                    if let Value::Object(fields) = &mut data {
-                        fields.insert("inputs".to_string(), json!(path.display().to_string()));
-                    }
-                }
-            }
+            warnings.extend(self.recorder.save::<G>(path, self.levels, &mut data)?);
         }
         let summary =
             format!("{} after {} ticks with the bot", status_name(status), world.ticks_played());
-        let envelope = warn_of_hidden_events(Envelope::success(summary, data), world);
+        let envelope = with_warnings(Envelope::success(summary, data), world);
         Ok(warnings.into_iter().fold(envelope, Envelope::with_warning))
     }
 }
@@ -399,7 +385,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("f.ttf"), crate::letters::letters()).unwrap();
         let entry = |name: &str| json!({"name": name, "text": "o"});
-        let scene = json!({"format": 1, "seed": 1, "background": [0, 0, 0], "entities": [],
+        let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0], "entities": [],
             "camera": {"position": [0, 1, 1], "target": [0, 0, 0],
                 "projection": {"kind": "orthographic", "height": 1}},
             "fonts": {"f": "f.ttf"}, "menus": {"start": {"font": "f", "size": 0.1,

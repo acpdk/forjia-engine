@@ -1,5 +1,8 @@
 //! 2D: x and y, and turns around z. The `z` of a solid is never touched.
 
+#[path = "calm.rs"]
+#[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
+mod calm;
 #[path = "engine.rs"]
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod engine;
@@ -10,12 +13,17 @@ mod surroundings;
 #[allow(clippy::duplicate_mod, reason = "one source for the two libraries keeps them equal")]
 mod walker;
 
-use forja_schema::Shape;
-use glam::{Quat, Vec3};
-use rapier::{AngVector, ColliderBuilder, Rotation, Vector};
+use forja_pieces::Cell;
+use forja_schema::{Heights, Shape};
+use glam::{Quat, Vec2, Vec3};
+use rapier::{AngVector, ColliderBuilder, Rotation, SharedShape, Vector};
 use rapier2d::{parry, prelude as rapier};
 
 pub(crate) use engine::Engine;
+
+/// Measured with 4 cores: with fewer, one thread is faster.
+#[cfg(not(target_arch = "wasm32"))]
+const MANY: usize = 2_500;
 
 fn vector(from: Vec3) -> Vector {
     Vector::new(from.x, from.y)
@@ -57,6 +65,15 @@ fn crease(_: Vec3, _: Vec3) -> Vec3 {
     Vec3::ZERO
 }
 
+/// Without depth there is no ground of heights, only its box.
+fn land_collider(_: &Heights, size: Vec3) -> ColliderBuilder {
+    collider(Shape::Box, size)
+}
+
+fn face_of(_: &dyn parry::shape::Shape, _: u32) -> Option<parry::shape::Segment> {
+    None
+}
+
 fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {
     let half = size / 2.0;
     match shape {
@@ -64,4 +81,23 @@ fn collider(shape: Shape, size: Vec3) -> ColliderBuilder {
         Shape::Ball => ColliderBuilder::ball(half.x),
         Shape::Capsule => ColliderBuilder::capsule_y((half.y - half.x).max(0.0), half.x),
     }
+}
+
+/// The shape of a piece, seen along z.
+fn hull(cell: &Cell, place: impl Fn(&[Vec3]) -> Vec<Vector>) -> Option<ColliderBuilder> {
+    let hull = ColliderBuilder::convex_hull(&place(&cell.points()))?;
+    let [low, high] = cell.bounds()?;
+    let space = cell.volume() / (high.z - low.z);
+    (hull.shape.mass_properties(1.0).mass() * 2.0 > space).then_some(hull)
+}
+
+fn weighed(hull: ColliderBuilder, _: &Cell, _: Vec3, density: f32) -> ColliderBuilder {
+    hull.density(density)
+}
+
+/// A convex piece of ground, whose corners go clockwise.
+fn slab(corners: &[Vec2], _: f32) -> SharedShape {
+    let points = corners.iter().rev().map(|it| Vector::new(it.x, it.y)).collect();
+    // Two corners may be so near that it has no normal between them.
+    SharedShape::convex_polyline(points).unwrap_or_else(|| SharedShape::ball(1e-3))
 }

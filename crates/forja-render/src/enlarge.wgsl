@@ -12,6 +12,9 @@ const SHARPNESS = 0.87;
 // Most that each of the four neighbours takes away from a pixel.
 const MOST_TAKEN = 0.1875;
 
+// Colours closer than this look the same: one step of a screen.
+const PLAIN = 1.0 / 255;
+
 struct Corner {
     @builtin(position) clip: vec4f,
     // Where it is in `picture`, in its pixels.
@@ -65,6 +68,16 @@ fn enlarge(in: Corner) -> @location(0) vec4f {
     let at = in.at - 0.5;
     let start = vec2i(floor(at));
     let inside = fract(at);
+    // Between four pixels that are nearly the same there is no edge to look for.
+    let first = sqrt(read(start));
+    let second = sqrt(read(start + vec2i(1, 0)));
+    let third = sqrt(read(start + vec2i(0, 1)));
+    let fourth = sqrt(read(start + vec2i(1, 1)));
+    let low = min(min(first, second), min(third, fourth));
+    let high = max(max(first, second), max(third, fourth));
+    if all(high - low < vec3f(PLAIN)) {
+        return vec4f(mix(mix(first, second, inside.x), mix(third, fourth, inside.x), inside.y), 1);
+    }
     var colors: array<vec3f, 12>;
     var bright: array<f32, 12>;
     for (var index = 0; index < 12; index++) {
@@ -101,8 +114,6 @@ fn enlarge(in: Corner) -> @location(0) vec4f {
         sum += vec4f(colors[index], 1) * share;
     }
     // Never brighter or darker than the four nearest, which would be a ring.
-    let low = min(min(colors[3], colors[4]), min(colors[7], colors[8]));
-    let high = max(max(colors[3], colors[4]), max(colors[7], colors[8]));
     return vec4f(clamp(sum.rgb / sum.a, low, high), 1);
 }
 
@@ -121,6 +132,9 @@ fn sharpen(in: Corner) -> @location(0) vec4f {
     let down = root_at(pixel + vec2i(0, 1));
     let low = min(min(up, down), min(left, right));
     let high = max(max(up, down), max(left, right));
+    if all(max(high, center) - min(low, center) < vec3f(PLAIN)) {
+        return vec4f(without_bands(center * center, in.clip.xy), 1);
+    }
     // How much may be taken from each colour before it goes under 0 or over 1.
     let to_black = min(low, center) / max(4 * high, vec3f(0.0001));
     let to_white = (1 - max(high, center)) / max(4 - 4 * low, vec3f(0.0001));

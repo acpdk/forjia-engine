@@ -9,9 +9,12 @@ use std::collections::BTreeMap;
 
 use common::{arm, face};
 use forja_assets::{Model, Texture};
-use forja_render::{Art, Frame, Image, Item, PlacedModel, PlacedSprite, Renderer, SheetArt};
+use forja_render::{
+    Art, Frame, Image, Item, PlacedEffect, PlacedModel, PlacedSprite, Quality, Renderer, SheetArt,
+};
 use forja_schema::{
-    Animation, Camera, Look, ModelAnimation, Pixels, Projection, Shape, Sheet, Sprite, Sun,
+    Animation, Camera, Emitter, Look, ModelAnimation, Pixels, Projection, Shape, Sheet, Sprite,
+    Sun, parse_scene,
 };
 use glam::Quat;
 
@@ -23,8 +26,9 @@ fn frame(steady: bool) -> Frame {
     let projection = Projection::Orthographic { height: 4.0 };
     let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
     let sun = Sun { color: [0.0; 3], ambient: [1.0; 3], ..Sun::default() };
-    let look = Some(Look { steady, contact_shade: false, ..Look::default() });
-    Frame { sun, look, ..Frame::new(camera, [0.1; 3]) }
+    let look = Some(Look { contact_shade: false, ..Look::default() });
+    let quality = Quality { steady, ..Quality::default() };
+    Frame { sun, look, quality, ..Frame::new(camera, [0.1; 3]) }
 }
 
 fn item(id: u64, x: f32, size: [f32; 3]) -> Item {
@@ -37,7 +41,16 @@ fn renderer() -> Renderer {
     let square = |at: u32| [[255, 255, 255, 255], [0, 0, 0, 255]][((at + at / 4) % 2) as usize];
     let image = Texture { width: 4, height: 4, rgba: (0..16).flat_map(square).collect() };
     let animations = [("still".to_string(), Animation { cells: vec![0], ..STILL })].into();
-    let sheet = Sheet { image: "a.png".to_string(), relief: None, cell: [4, 4], animations };
+    let sheet = Sheet {
+        image: "a.png".to_string(),
+        relief: None,
+        smooth: false,
+        thick: false,
+        volume: 0.0,
+        lit: false,
+        cell: [4, 4],
+        animations,
+    };
     let mut renderer = Renderer::new().unwrap();
     let art = Art {
         sheets: [("a".to_string(), SheetArt { sheet, image, relief: None })].into(),
@@ -82,7 +95,15 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
             let (sheet, animation) = ("a".to_string(), "still".to_string());
             let sprite = Sprite { sheet, animation, start: 0, flipped: false };
             let item = item(id, place(step), [2.0; 3]);
-            Frame { sprites: vec![PlacedSprite { sprite, item }], ..frame(true) }
+            Frame {
+                sprites: vec![PlacedSprite {
+                    sprite,
+                    item,
+                    paint: Default::default(),
+                    blocks_light: false,
+                }],
+                ..frame(true)
+            }
         })
     };
     let model = |id, moves: f32, animation: Option<ModelAnimation>| {
@@ -90,6 +111,7 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
             let item = item(id, place(step) * moves, [2.0; 3]);
             let model = PlacedModel {
                 model: "arm".to_string(),
+                coat: None,
                 animation: animation.clone(),
                 expression: BTreeMap::new(),
                 item,
@@ -101,8 +123,13 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
         lag(&renderer, |step| {
             let expression = [("shape_2".to_string(), f32::from(step) * 0.05)].into();
             let item = item(id, 0.0, [2.0; 3]);
-            let model =
-                PlacedModel { model: "face".to_string(), animation: None, expression, item };
+            let model = PlacedModel {
+                model: "face".to_string(),
+                coat: None,
+                animation: None,
+                expression,
+                item,
+            };
             Frame { models: vec![model], ..frame(true) }
         })
     };
@@ -126,6 +153,34 @@ fn whatever_moves_is_as_sharp_as_when_it_is_still() {
 }
 
 #[test]
+fn fine_detail_stays_while_the_camera_moves() {
+    let renderer = renderer();
+    // Bars of two pixels, with as much between them.
+    let bars: Vec<Item> = (0..48_u8)
+        .map(|at| item(at.into(), f32::from(at) * 0.125 - 2.9, [0.0625, 9.0, 0.1]))
+        .collect();
+    let contrast = |image: &Image| {
+        let rows = image.rgba.chunks(SIDE as usize * 4);
+        let row = |row: &[u8]| {
+            let steps = row.chunks(4).zip(row.chunks(4).skip(1));
+            steps.map(|(a, b)| f64::from(a[0].abs_diff(b[0]))).sum::<f64>()
+        };
+        rows.map(row).sum::<f64>()
+    };
+    // Four tenths of a pixel each time.
+    let seen_from = |step: u16| {
+        let mut frame = Frame { items: bars.clone(), ..frame(true) };
+        let x = f32::from(step) * 0.0125;
+        (frame.camera.position[0], frame.camera.target[0]) = (x, x);
+        frame
+    };
+    let last = (0..20).map(|step| next(&renderer, &seen_from(step))).last().unwrap();
+    let alone = renderer.render(&seen_from(19), SIDE, SIDE).unwrap();
+    let kept = contrast(&last) / contrast(&alone);
+    assert!((0.65..1.1).contains(&kept), "{kept}");
+}
+
+#[test]
 fn a_line_thinner_than_a_pixel_stays_whole() {
     let renderer = renderer();
     // The weakest row of the line, from 0 when it is missing there.
@@ -144,6 +199,30 @@ fn a_line_thinner_than_a_pixel_stays_whole() {
     assert!(weakest(false, 0.0) < 5);
     assert!(weakest(true, 0.0) > 20);
     assert!(weakest(true, 0.05) > 20);
+}
+
+#[test]
+fn flames_are_not_blurred_with_those_of_before() {
+    let mut renderer = renderer();
+    let scene = include_str!("../../../scripts/pictures/flames.json");
+    let effects = parse_scene(scene).unwrap().effects;
+    renderer.load(&Art { effects, ..Art::default() }).unwrap();
+    let emitter = Emitter { effect: "fire".to_string(), start: 0 };
+    let item = Item { position: [0.0, -1.5, 0.0], ..item(1, 0.0, [1.5, 0.1, 1.5]) };
+    let effects = vec![PlacedEffect { item, layer: 0, seed: 7, emitter, trail: Vec::new() }];
+    let fire = |step: u16| Frame {
+        tick: step.into(),
+        tick_seconds: 1.0 / 60.0,
+        effects: effects.clone(),
+        ..frame(true)
+    };
+    let changes = |a, b| {
+        let [a, b] = [a, b].map(|step| renderer.render(&fire(step), SIDE, SIDE).unwrap());
+        difference(&a, &b)
+    };
+    let (late, change) = (lag(&renderer, fire), changes(18, 19));
+    // Half more than what changes from one picture to the next, and not more than two.
+    assert!(late < change * 1.5, "{late} {change}");
 }
 
 #[test]

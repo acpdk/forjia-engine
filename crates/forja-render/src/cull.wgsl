@@ -37,7 +37,7 @@ const DRAWN = 1u;
 const HIDDEN = 2u;
 
 fn rows_at(place: u32) -> mat3x4f {
-    let at = place * PLACE;
+    let at = place * PLACE_NUMBERS;
     var rows: mat3x4f;
     for (var row = 0u; row < 3; row++) {
         let start = at + row * 4;
@@ -65,7 +65,9 @@ fn has_right_detail(cluster: Cluster, rows: mat3x4f) -> bool {
 
 fn corner_of(cluster: Cluster, rows: mat3x4f, index: u32) -> vec4f {
     let side = vec3f(vec3u(index, index >> 1, index >> 2) & vec3u(1)) * 2 - 1;
-    return vec4f(vec4f(cluster.middle + cluster.half * side, 1) * rows, 1);
+    let scale = length(vec3f(rows[0].x, rows[1].x, rows[2].x));
+    let half = cluster.half + batch.reach / max(scale, 0.000001);
+    return vec4f(vec4f(cluster.middle + half * side, 1) * rows, 1);
 }
 
 fn is_in_sight(cluster: Cluster, rows: mat3x4f) -> bool {
@@ -101,7 +103,10 @@ fn is_hidden(cluster: Cluster, rows: mat3x4f) -> bool {
     let last = vec2u(min(right_bottom, sight.size - 1)) / 2;
     // The level in which it takes 2 x 2 numbers at most.
     let wide = max(last.x - first.x, last.y - first.y);
-    let level = select(firstLeadingBit(wide * 2 - 1), 0, wide == 0);
+    let fitting = select(firstLeadingBit(wide * 2 - 1), 0, wide == 0);
+    // It always exists where this is computed. The SwiftShader of the Android emulator also reads the
+    // level of the clusters beside it that do not get here, and one that does not exist ends the emulator.
+    let level = min(fitting, textureNumLevels(depths) - 1);
     let a = first >> vec2u(level);
     let b = last >> vec2u(level);
     let farthest = max(

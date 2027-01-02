@@ -4,7 +4,7 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use forja_assets::Font;
-use forja_render::{Art, Frame, Image, Item, Renderer};
+use forja_render::{Art, Frame, Image, Item, Quality, Renderer};
 use forja_schema::{Camera, Look, Pixels, Projection, Shape, Sun, Text, TextPlace};
 use glam::Quat;
 
@@ -27,8 +27,9 @@ fn boxes(resolution: f32) -> Frame {
         color: [1.0, 0.8, 0.2],
     };
     let items = [(-1.0, 1.0, 0.1), (1.0, 1.0, 0.4), (-1.0, -1.0, 0.7), (1.0, -1.0, 1.2)].map(item);
-    let look = Some(Look { resolution, contact_shade: false, ..Look::default() });
-    Frame { items: items.into(), sun, look, ..Frame::new(camera, [0.02, 0.05, 0.3]) }
+    let look = Some(Look { contact_shade: false, ..Look::default() });
+    let quality = Quality { resolution, ..Quality::default() };
+    Frame { items: items.into(), sun, look, quality, ..Frame::new(camera, [0.02, 0.05, 0.3]) }
 }
 
 fn draw(art: &Art, frame: &Frame, side: u32) -> Image {

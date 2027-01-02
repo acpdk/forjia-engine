@@ -25,7 +25,8 @@ const TIERS: [Tier; 3] = [
 ];
 /// Most lamps that get other maps in one picture, besides the first one.
 const MAX_MOVES: usize = 4;
-/// Lamps of the tiers after the first one that are looked at in each picture, in turns.
+/// Lamps of the tiers after the first one that are looked at in each picture: those that got other maps, and
+/// the rest in turns. So a picture in which the camera jumps takes no longer.
 const TURNS: usize = 8;
 /// A lamp keeps its maps until another is this much nearer, for each tier.
 const STAYS: f32 = 0.9;
@@ -155,6 +156,7 @@ impl State {
     /// moved go before those that waited longer.
     fn take_turns(&mut self, asked: &[Asked<'_>], is_first: bool) -> Vec<LampShadow> {
         let picture = self.picture;
+        let mut turns = TURNS;
         let mut waiting = Vec::new();
         let mut due = Vec::new();
         for Asked { key, placed, .. } in asked {
@@ -167,11 +169,14 @@ impl State {
                     let has_moved = !is_same(&held.shown, placed);
                     waiting.push(((has_moved, waited.saturating_mul(weight)), *key, *placed));
                 }
-                _ => due.push((*key, *placed)),
+                _ => {
+                    turns = turns.saturating_sub(usize::from(tier > 0));
+                    due.push((*key, *placed));
+                }
             }
         }
         waiting.sort_by_key(|(waited, ..)| std::cmp::Reverse(*waited));
-        due.extend(waiting.into_iter().take(TURNS).map(|(_, key, placed)| (key, placed)));
+        due.extend(waiting.into_iter().take(turns).map(|(_, key, placed)| (key, placed)));
         let mut shadows = Vec::new();
         for (key, placed) in due {
             if let Some(held) = self.held.get_mut(&key) {
@@ -229,7 +234,7 @@ mod tests {
     fn lamp(id: u64, x: f32) -> PlacedLamp {
         let (rotation, size, color) = ([0.0, 0.0, 0.0, 1.0], [0.0; 3], [1.0; 3]);
         let item = Item { id, shape: Shape::Box, position: [x, 0.0, 0.0], rotation, size, color };
-        PlacedLamp { lamp: Lamp { color, reach: 5.0, shadows: true }, item }
+        PlacedLamp { lamp: Lamp { color, reach: 5.0, shadows: true, ..Lamp::default() }, item }
     }
 
     /// One each metre, from 1.
@@ -274,7 +279,7 @@ mod tests {
         loop {
             lamps.iter_mut().for_each(|it| it.item.position[1] += 0.001);
             let kept = slots.update(&lamps, far);
-            assert!(kept.due.len() <= 4 + TURNS + MAX_MOVES + 1, "{}", kept.due.len());
+            assert!(kept.due.len() <= 4 + TURNS, "{}", kept.due.len());
             let sides = sides(&kept);
             if sides[196..] == [256; 4] && sides[72..].iter().all(|it| *it > 0) {
                 break;

@@ -80,7 +80,7 @@ pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope,
     let SaveOptions { files, tick, out } = options;
     check_output_path(out, "json")?;
     let (levels, inputs) = files.read(game)?;
-    refuse_to_replace(&files.inputs, &levels, out)?;
+    refuse_to_replace([&files.inputs], &levels, out)?;
     let replay = files.from.replay_until(game, &levels, &inputs, tick.unwrap_or(u64::MAX))?;
     let text = replay
         .world()
@@ -98,11 +98,15 @@ pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope,
     })
 }
 
-/// The scenes and the inputs are JSON too, and losing them is easy.
-fn refuse_to_replace(inputs: &str, levels: &LevelFiles, out: &Path) -> Result<(), Envelope> {
+/// The scenes and the other files that a command reads are JSON too, and losing them is easy.
+pub(crate) fn refuse_to_replace<'a>(
+    others: impl IntoIterator<Item = &'a String>,
+    levels: &LevelFiles,
+    out: &Path,
+) -> Result<(), Envelope> {
     let Ok(out) = out.canonicalize() else { return Ok(()) };
     let same = |path: &String| Path::new(path).canonicalize().is_ok_and(|path| path == out);
-    let mut read = levels.files().chain([inputs.to_string()]);
+    let mut read = levels.files().chain(others.into_iter().cloned());
     match read.find(same) {
         None => Ok(()),
         Some(path) => {

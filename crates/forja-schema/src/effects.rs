@@ -17,6 +17,8 @@ const MAX_MOTION: f32 = 1_000.0;
 const MAX_STRETCH: f32 = 100.0;
 const MAX_DRAG: f32 = 100.0;
 const MAX_SPIN: f32 = 10_000.0;
+/// Most effects that one shows with it.
+const MAX_WITH: usize = 8;
 
 /// Many small lights or puffs that are born, move and disappear: fire, smoke, sparks, rain.
 /// They only change the picture, and the same tick always shows the same ones.
@@ -99,6 +101,78 @@ pub struct Effect {
     /// the dark, as flames.
     #[serde(default)]
     pub lit: bool,
+    /// What each particle looks like.
+    #[serde(default, skip_serializing_if = "is_puffs")]
+    pub made_of: Matter,
+    /// How much of the `wind` of the scene moves them, from 0 to 1. The larger `drag` is, the sooner
+    /// they go with it; without `drag` it does nothing, except to flames, which lean.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = 1))]
+    pub wind: f32,
+    /// Other effects of `effects` that are shown with this one, in the same box: the smoke and the embers
+    /// of a fire, or the sparks of an explosion. Those have no `with` of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_WITH))]
+    pub with: Vec<String>,
+    /// Metres over the box where they are born, as smoke over flames. The `wind` takes the place aside.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = MAX_MOTION))]
+    pub above: f32,
+    /// The share of the box where they are born, in its middle, from 0 to 1.
+    #[serde(default = "round", skip_serializing_if = "is_one")]
+    #[schemars(range(min = 0, max = 1))]
+    pub within: f32,
+    /// Seconds that they wait after the emitter starts.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(min = 0, max = LIFE_MAX))]
+    pub wait: f32,
+    /// Whether the numbers are those of a box a metre wide, and all grow with the box: the same fire is
+    /// then a candle or a house that burns. What is 4 times larger takes twice as long, as real fire,
+    /// smoke and water do.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub grows: bool,
+    /// Whether it was already there before the game, if it starts at tick 0: the first picture shows a fire
+    /// that burns and not one that starts. It is not for `once`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub begun: bool,
+}
+
+/// What each particle of an effect looks like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Matter {
+    /// A round puff: smoke, dust, sparks or drops.
+    #[default]
+    Puffs,
+    /// A whole flame, which stands on the place where it is born, goes towards `direction` and burns
+    /// as long as it lives. It is twice as high as `size`, times `stretch`. `color` is where it is
+    /// hottest and where it is coldest. A few are enough: 7 for a campfire. `ragged` gives it
+    /// small tongues and veins, as real fire has; with 0 it is smooth, as in a drawing. `spin` and `lit` do
+    /// nothing.
+    Flames,
+    /// A puff that burns when it is born and ends as smoke, for explosions. `color` is that of its fire
+    /// and that of its smoke. It needs `ragged`; `lit` puts light only on its smoke.
+    Blast,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
+fn is_puffs(matter: &Matter) -> bool {
+    *matter == Matter::Puffs
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
+fn is_zero(number: &f32) -> bool {
+    *number == 0.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
+fn is_one(number: &f32) -> bool {
+    *number == 1.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde asks for a reference")]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 const LIFE_MIN: f32 = *LIFE.start();
@@ -159,6 +233,17 @@ impl Effect {
             ("spin", are_within(&self.spin, 0.0, MAX_SPIN), "0 to 10000 degrees per second"),
             ("spin", self.spin[0] <= self.spin[1], "the slowest and then the fastest"),
             ("opacity", are_within(&self.opacity, 0.0, 1.0), "0 to 1"),
+            ("wind", (0.0..=1.0).contains(&self.wind), "0 to 1"),
+            ("with", self.with.len() <= MAX_WITH, "at most 8 names"),
+            ("above", (0.0..=MAX_MOTION).contains(&self.above), "0 to 1000 metres"),
+            ("within", (0.0..=1.0).contains(&self.within), "0 to 1"),
+            ("wait", (0.0..=LIFE_MAX).contains(&self.wait), "0 to 60 seconds"),
+            ("begun", !self.begun || !self.once, "left out with `once`"),
+            (
+                "image",
+                self.made_of == Matter::Puffs || self.image.is_none(),
+                "left out: only puffs show a picture",
+            ),
         ];
         for (field, is_right, expected) in numbers {
             if !is_right {
@@ -178,6 +263,7 @@ fn are_within(values: &[f32], least: f32, most: f32) -> bool {
 }
 
 impl Scene {
+    /// Checks the effects and what names them.
     pub(crate) fn check_effects(&self, found: &mut Vec<Diagnostic>) {
         if self.effects.len() > MAX_EFFECTS {
             found.push(Diagnostic::new(
@@ -196,6 +282,26 @@ impl Scene {
                 check_sheet(&path, &self.sheets, &image.sheet, found);
                 let path = format!("{path}.animation");
                 check_animation(&path, &self.sheets, &image.sheet, &image.animation, found);
+            }
+        }
+        for (name, effect) in &self.effects {
+            for (index, other) in effect.with.iter().take(MAX_WITH).enumerate() {
+                let path = format!("effects.{name}.with[{index}]");
+                match self.effects.get(other) {
+                    None => found.push(Diagnostic::new(
+                        "unknown_effect",
+                        path,
+                        format!("`effects` has no `{other}`"),
+                        "Add it to `effects`, or use a name from there.",
+                    )),
+                    Some(it) if !it.with.is_empty() => found.push(Diagnostic::new(
+                        "effect_with_others",
+                        path,
+                        format!("`{other}` has a `with` of its own"),
+                        format!("Name in `effects.{name}.with` all that it shows."),
+                    )),
+                    Some(_) => {}
+                }
             }
         }
     }

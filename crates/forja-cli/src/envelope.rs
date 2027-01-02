@@ -89,6 +89,10 @@ impl Envelope {
         &self.summary
     }
 
+    pub(crate) fn data(&self) -> &Value {
+        &self.data
+    }
+
     pub(crate) fn to_json(&self) -> String {
         json!(self).to_string()
     }

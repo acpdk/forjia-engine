@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 forja-assets.workspace = true
+forja-pieces.workspace = true
+forja-puppets.workspace = true
 forja-schema.workspace = true
 glam.workspace = true
 half.workspace = true
@@ -23,3 +25,5 @@ pollster.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# To count the pipelines that a picture makes.
+wgpu = { workspace = true, features = ["counters"] }

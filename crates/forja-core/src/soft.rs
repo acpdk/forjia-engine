@@ -12,6 +12,7 @@ mod threads;
 use std::collections::BTreeMap;
 
 use forja_schema::{Wind, Worn};
+use forja_work::each_in_parallel;
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +28,7 @@ use crate::Body;
 const JUMP: f32 = 100.0;
 
 /// All the cloth and hair of the world.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SoftThings {
     /// Left out of the hash: it comes from the scene and never changes.
@@ -60,7 +61,7 @@ enum Pattern {
 pub struct SoftThing<'a> {
     /// Where its points are, in metres. Those of a cloth go row by row from the upper left corner,
     /// and those of hair lock by lock from the root to the end. The locks grow where
-    /// [`Cover::roots`](forja_schema::Cover::roots) says for [`HAIR_LOCKS`](forja_schema::HAIR_LOCKS).
+    /// [`Hair::roots`](forja_schema::Hair::roots) says.
     pub points: &'a [Vec3],
     /// Points in each row of the cloth, or in each lock of hair.
     pub row: usize,
@@ -192,10 +193,12 @@ impl SoftThings {
             }
         }
         let air = Air::new(wind, tick as f64 * f64::from(seconds));
-        for (id, soft) in &mut self.things {
-            let Some(body) = bodies.get(id) else { continue };
-            soft.advance((id, body), seconds, (self.gravity, &air), bodies);
-        }
+        let (gravity, bodies) = (self.gravity, &*bodies);
+        // None of them pushes another one, so their order does not matter.
+        each_in_parallel(self.things.iter_mut().collect(), |(id, soft)| {
+            let Some(body) = bodies.get(id) else { return };
+            soft.advance((id, body), seconds, (gravity, &air), bodies);
+        });
     }
 }
 

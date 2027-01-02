@@ -5,24 +5,38 @@
 
 #![forbid(unsafe_code)]
 
+mod breaking;
+mod grid;
 mod levels;
+mod looks;
 mod menu;
+mod pools;
+mod puppets;
 mod regions;
+mod ripples;
 mod save;
+mod share;
 mod simulation;
 mod smoke;
 mod soft;
+mod tiles;
 mod trails;
 mod world;
 
 pub use forja_physics::{Ground, Ray, RayHit};
+pub use forja_pieces::{Cut, Piece};
 pub use glam::{EulerRot, Quat, Vec3};
+pub use grid::{Grid, MAX_GRID_CELLS};
 pub use levels::Levels;
 pub use menu::{MenuChoice, MenuControls};
+pub use pools::{PoolPoint, PoolView};
+pub use puppets::BonePlace;
+pub use ripples::Ripple;
 pub use save::SaveError;
+pub use share::Surroundings;
 pub use simulation::{
-    Divergence, Game, Input, LEVEL_ENTERED, Replay, Simulation, Status, controls_of,
-    first_difference, first_divergence,
+    Divergence, Game, Input, LEVEL_ENTERED, MAX_PLAYERS, MAX_PLAYERS_APART, Replay, Simulation,
+    Status, View, controls_of, first_difference, first_divergence,
 };
 pub use smoke::{MAX_SMOKE_HOLES, SmokeCloud, SmokeHole};
 pub use soft::{SoftReport, SoftThing};

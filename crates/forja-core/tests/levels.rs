@@ -45,7 +45,7 @@ impl Game for Traveller {
 }
 
 fn scene(x: f32, levels: &[&str]) -> Scene {
-    let text = json!({"format": 1, "seed": 7, "background": [x / 10.0, 0, 0], "levels": levels,
+    let text = json!({"format": 2, "seed": 7, "background": [x / 10.0, 0, 0], "levels": levels,
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "wind": {"direction": [1, 0, 0], "speed": x, "gusts": 0},
@@ -67,7 +67,7 @@ fn scenes() -> (Scene, BTreeMap<String, Scene>) {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, ticks, players: None, spans: Vec::new() }
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn what_enter_moves_touches_only_where_it_leaves_it() {
         };
         let mut hero = door("hero", x);
         hero["physics"] = json!({"motion": "kinematic"});
-        let text = json!({"format": 1, "seed": 7, "background": [0, 0, 0], "levels": levels,
+        let text = json!({"format": 2, "seed": 7, "background": [0, 0, 0], "levels": levels,
             "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
                 "projection": {"kind": "perspective", "fov_degrees": 60}},
             "physics": {"space": "3d"},

@@ -29,15 +29,20 @@ struct Steps {
 
 // Pictures that count in the result: with more, what changes takes longer to be seen.
 const MOST = 16.0;
-const MOST_MOVED = 6.0;
+// The same for what moves: each step to another place blurs the last result a little.
+const MOST_MOVED = 4.0;
 // The same just after something that moved leaves the place free.
 const MOST_FREE = 1.0;
+// How much sharper what is new goes in where it moves, to make up for the blur of each step.
+const SHARPER = 0.5;
 // What the first picture counts at least, so that the next ones are not lost in it.
 const LEAST = 0.1;
 // How far from the mean of its neighbours a colour of before may be, in standard deviations.
 const SPREAD = 1.25;
 // The part of what looks gone that stays for one more picture where nothing moves.
 const KEPT = 0.75;
+// Pictures that count behind a flame or a thick smoke: it is another in each one, and more blur it.
+const MOST_AIRY = 1.0;
 // A place that is this much farther than what was seen there was hidden.
 const HIDDEN = 0.03;
 // Two pixels are of things apart when one is at less than this part of the distance of the other.
@@ -137,11 +142,14 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     var low = vec3f(1);
     var high = vec3f(0);
     var depth = 1.0;
+    var left = 0.0;
     var seen = vec2i(0);
     for (var index = 0; index < 9; index++) {
         let beside = pixel + vec2i(index % 3 - 1, index / 3 - 1);
         let inside = clamp(beside, vec2i(0), size - 1);
-        let color = tame(textureLoad(light, inside, 0).rgb);
+        let found = textureLoad(light, inside, 0);
+        let color = tame(found.rgb);
+        left += saturate(found.a) / 9;
         let away = vec2f(beside) + 0.5 - place;
         // More the nearer it is, in pixels of the result. When there is nothing of before, in pixels
         // of the picture.
@@ -170,6 +178,8 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     }
     let clip = vec4f(in.at.x * 2 - 1, 1 - in.at.y * 2, depth, 1);
     let before = steps.to_last * clip;
+    // What lets half of the light through already counts as a thing of its own.
+    left = saturate(left * 2 - 1);
     let where_last = before.xyz / before.w;
     var at = vec2f(where_last.x + 1, 1 - where_last.y) / 2;
     var away = metres(where_last.z);
@@ -190,9 +200,12 @@ fn fragment(in: Corner) -> @location(0) vec4f {
     let likely = clamp(known.rgb, max(low, mean - spread), min(high, mean + spread));
     let moved = length((at - in.at) * vec2f(textureDimensions(last)));
     let is_still = select(saturate(1 - moved * 4), 0.0, step.a > 0 || is_free);
-    let color = mix(likely, known.rgb, max(is_still * KEPT, steps.is_same));
-    // Each step from one picture to the next blurs a little what moves.
-    let count = min(known.a + nearest, mix(MOST, MOST_MOVED, saturate(moved * 4)));
-    let fresh = near.rgb / max(near.a, 0.0001);
+    let color = mix(likely, known.rgb, max(is_still * KEPT * left, steps.is_same));
+    let most = mix(MOST_AIRY, mix(MOST, MOST_MOVED, saturate(moved * 4)), max(left, steps.is_same));
+    let count = min(known.a + nearest, most);
+    let plain = near.rgb / max(near.a, 0.0001);
+    let sharper = SHARPER * saturate(moved * 4) * (1 - steps.is_same);
+    // Within the colours around, so that no edge gets a line that is not there.
+    let fresh = clamp(plain + sharper * (plain - mean), low, high);
     return vec4f(untame(mix(color, fresh, nearest / count)), count);
 }

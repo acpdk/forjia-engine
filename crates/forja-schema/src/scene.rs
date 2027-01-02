@@ -5,16 +5,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::effects::MAX_EFFECTS;
 use crate::levels::MAX_LEVELS;
+use crate::material::MAX_MATERIALS;
 use crate::menu::MAX_MENUS;
+use crate::puppets::MAX_PUPPETS;
 use crate::shape::only_a_name;
 use crate::sprites::{MAX_MAPS, MAX_SHEETS};
 use crate::text::{MAX_FONTS, MAX_TEXTS};
 use crate::unique::unique_names;
 use crate::values::{MAX_VALUES, check_values};
 use crate::{
-    Cloth, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp, Look, Menu,
-    ModelAnimation, Pixels, Regions, ScenePhysics, Shape, Sheet, Sky, Smoke, Sprite, Sun, Text,
-    TileMap, Value, Water, Wind, Worn,
+    Actor, Breaks, Cloth, Coat, Diagnostic, Effect, Emitter, EntityPhysics, Fog, Hair, Label, Lamp,
+    Look, Material, Menu, ModelAnimation, Paint, Pixels, Puppet, ScenePhysics, Screen, Shape,
+    Sheet, Sky, SlowThing, Smoke, Sprite, Sun, Text, TileMap, Value, Water, Wind, Worn,
 };
 
 /// Most entities a scene may hold.
@@ -37,6 +39,8 @@ pub const NEAR_METRES: f32 = 0.1;
 pub const FAR_METRES: f32 = 1_000.0;
 /// Smallest visible height of an orthographic camera, in metres.
 const MIN_VIEW_HEIGHT: f32 = 0.01;
+/// Each one is drawn once when the level starts.
+const MAX_OTHER_LOOKS: usize = 8;
 /// How far from vertical a camera must look, as a share of its distance to the target.
 const MIN_TILT: f32 = 0.001;
 
@@ -44,7 +48,7 @@ const MIN_TILT: f32 = 0.001;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
-    /// Format version; this engine reads 1.
+    /// Format version; this engine reads 2.
     pub format: u32,
     /// Start of the random sequence; the same seed and inputs give the same game.
     pub seed: u64,
@@ -69,6 +73,17 @@ pub struct Scene {
     /// and what is brighter than white is cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<Look>,
+    /// Other looks that the rules may give to the level while it is played. They are prepared when it
+    /// starts, so that the picture does not stop for a moment when they come. Only what they turn on
+    /// matters, such as `mirrors`: `exposure`, `glow` and the colours need nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_OTHER_LOOKS))]
+    pub other_looks: Vec<Look>,
+    /// What the rules may make appear while the level is played and no entity has when it starts, such as
+    /// `["water", "lamps"]`. It is prepared while the level loads, so that the picture does not stop for
+    /// a moment when it comes. What the scene shows from the start is prepared without saying it here.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub may_show: BTreeSet<SlowThing>,
     /// The 3D models of the level: a name for each `.glb` file. Paths are relative to the
     /// scene and use `/`. The `check` command shows the proportions of each model.
     #[serde(
@@ -78,10 +93,23 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MODELS))]
     pub models: BTreeMap<String, String>,
+    /// How surfaces look when the game writes it itself, by name. An entity takes one with `material`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_MATERIALS))]
+    pub materials: BTreeMap<String, Material>,
     /// Makes the whole level pixel art: it is drawn in a small picture, and each of its pixels is
     /// then shown as a square of whole pixels, with black bars around.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixels: Option<Pixels>,
+    /// How narrow and how wide the picture may be, with black bars in the screens that are more. The
+    /// height that the camera sees does not change. Without it every screen is filled, and a wider
+    /// one shows more of the level at the sides. Not with `pixels`, which already has one shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Screen>,
     /// The images of the sprites and tiles, by name.
     #[serde(
         default,
@@ -98,6 +126,28 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MAPS))]
     pub maps: BTreeMap<String, TileMap>,
+    /// The grounds made of heights, by name. An entity shows one with `land`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub lands: BTreeMap<String, crate::Land>,
+    /// The places of many copies of a model, by name. An entity shows them with `copies`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub copies: BTreeMap<String, crate::Copies>,
+    /// The drawn characters that move with bones, by name. An entity shows one with `puppet`.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = MAX_PUPPETS))]
+    pub puppets: BTreeMap<String, Puppet>,
     /// Particles, by name. An entity shows them with `emitter`.
     #[serde(
         default,
@@ -132,6 +182,14 @@ pub struct Scene {
     )]
     #[schemars(extend("maxProperties" = MAX_MENUS))]
     pub menus: BTreeMap<String, Menu>,
+    /// What flows or piles up in the pools, by name.
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("maxProperties" = crate::MAX_SUBSTANCES))]
+    pub substances: BTreeMap<String, crate::Substance>,
     /// How the entities with `physics` collide and fall. Without it nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<ScenePhysics>,
@@ -142,7 +200,7 @@ pub struct Scene {
     pub levels: BTreeSet<String>,
     /// The rest of a map too large to be in the game at once: only the parts near the player are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub regions: Option<Regions>,
+    pub regions: Option<crate::Regions>,
     /// Everything in the level; each `id` is unique.
     #[schemars(length(max = MAX_ENTITIES))]
     pub entities: Vec<Entity>,
@@ -216,13 +274,16 @@ pub struct Entity {
     /// Its colour. It multiplies the colours of a model: `[1, 1, 1]` leaves them as they are.
     #[schemars(inner(range(min = 0, max = 1)))]
     pub color: [f32; 3],
+    /// How its shape looks, instead of a plain `color`. The material reads `color` too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Coat>,
     /// Name of the model to draw instead of the shape, from `models`. It is centred in the box of
     /// `size`, turned with it, and as large as fits without changing its proportions. One with bones
     /// or animations takes the height of `size` instead, whatever its width, which changes when it
     /// moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// The animation that `model` plays. Without it the model is at rest.
+    /// The animation that `model` or `puppet` plays. Without it, it is at rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<ModelAnimation>,
     /// How much of each shape of `model` is seen, from 0 to 1, whatever the animation says:
@@ -235,13 +296,33 @@ pub struct Entity {
     pub expression: BTreeMap<String, f32>,
     /// Image to draw instead of the shape. It fills the width and height of `size`, looks at +z
     /// before it turns, and `color` multiplies its colours. What is nearer to the camera hides
-    /// the rest, so give a different z to things that cross.
+    /// the rest, so give a different z to things that cross, or a layer with `paint`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite: Option<Sprite>,
+    /// Drawn character with bones to draw instead of the shape. It takes the height of `size`, stands
+    /// at the bottom of its box and looks at +z before it turns, and `color` multiplies its colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puppet: Option<Actor>,
     /// Name of the tile map to draw instead of the shape, from `maps`. It fills `size` as a sprite
     /// does. With `physics` its tiles collide; draw what only decorates with another map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<String>,
+    /// Name of the places, from `copies`, in which its `model` is drawn instead of here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<String>,
+    /// Name of the ground to draw instead of the shape, from `lands`. It fills `size`. With `physics`
+    /// things walk on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub land: Option<String>,
+    /// How its sprite, map, particles or label go over what is behind: their layer, how much of them
+    /// is seen and how their colours mix.
+    #[serde(default, skip_serializing_if = "Paint::is_default")]
+    pub paint: Paint,
+    /// Whether what is opaque of its `sprite` or `map` stops the light of the lamps with
+    /// `flat_shadows`, across x and y and whatever the z of each thing. Leave it out for
+    /// backgrounds and for what only decorates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks_light: bool,
     /// Particles that come out of its box. Its model, sprite or map is drawn too, but not its
     /// shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,6 +336,10 @@ pub struct Entity {
     /// Water that fills its box, drawn instead of its shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<Water>,
+    /// Its box is a pool in 2D where `substances` flow, pile up and push things. Its shape is not
+    /// drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<crate::Pool>,
     /// Whether its box is a room: inside, light bounces between things, and what shines reflects
     /// them and not only the sky. Its model, sprite or map is drawn too, but not its shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -275,13 +360,17 @@ pub struct Entity {
     /// How it collides. Without it, it passes through everything and only the rules move it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<EntityPhysics>,
+    /// How it breaks into pieces, when something hits it or when the rules say so. It needs
+    /// `physics`, and only a `shape` breaks: not a model, a sprite or a map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breaks: Option<Breaks>,
 }
 
 impl Scene {
     /// Every rule the types cannot express that this scene breaks.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
-        check_format(self.format, &mut found);
+        check_scene_format(self.format, &mut found);
         check_color("background", self.background, &mut found);
         self.camera.validate(&mut found);
         if let Some(sun) = &self.sun {
@@ -294,10 +383,21 @@ impl Scene {
             fog.validate(&mut found);
         }
         if let Some(look) = &self.look {
-            look.validate(&mut found);
+            look.validate("look", &mut found);
         }
         if let Some(wind) = &self.wind {
             wind.validate(&mut found);
+        }
+        if self.other_looks.len() > MAX_OTHER_LOOKS {
+            found.push(Diagnostic::new(
+                "too_many_looks",
+                "other_looks",
+                format!("{} looks, the limit is {MAX_OTHER_LOOKS}", self.other_looks.len()),
+                "Join them: one look with everything that they turn on prepares it all.",
+            ));
+        }
+        for (index, look) in self.other_looks.iter().take(MAX_OTHER_LOOKS).enumerate() {
+            look.validate(&format!("other_looks[{index}]"), &mut found);
         }
         if self.models.len() > MAX_MODELS {
             found.push(Diagnostic::new(
@@ -320,13 +420,19 @@ impl Scene {
                 ));
             }
         }
+        self.check_lands(&mut found);
+        self.check_copies(&mut found);
+        self.check_materials(&mut found);
         self.check_sprites(&mut found);
+        self.check_screen(&mut found);
+        self.check_puppets(&mut found);
         self.check_effects(&mut found);
         self.check_texts(&mut found);
         self.check_menus(&mut found);
         self.check_physics(&mut found);
-        self.check_entities(&mut found);
+        self.check_pools(&mut found);
         self.check_levels(&mut found);
+        self.check_entities(&mut found);
         self.check_regions(&mut found);
         found
     }
@@ -362,14 +468,21 @@ impl Scene {
                 ));
             }
         }
+        self.check_lands_of_entities(found);
+        self.check_copies_of_entities(found);
+        self.check_coats(found);
         self.check_sprites_of_entities(found);
+        self.check_actors(found);
+        self.check_paint(found);
         self.check_animations(found);
         self.check_expressions(found);
         self.check_emitters(found);
         self.check_labels(found);
         self.check_physics_of_entities(found);
         self.check_smoke(found);
+        self.check_breaks(found);
         self.check_soft(found);
+        self.check_pools_of_entities(found);
     }
 }
 
@@ -443,6 +556,14 @@ impl Entity {
             }
         }
         check_values(&format!("{path}.values"), &self.values, found);
+        if self.blocks_light && self.sprite.is_none() && self.map.is_none() {
+            found.push(Diagnostic::new(
+                "nothing_blocks_light",
+                format!("{path}.blocks_light"),
+                "this entity has no `sprite` and no `map`, and only they block light like this",
+                "Remove it: a shape or a model already stops the light of a lamp with `shadows`.",
+            ));
+        }
         check_coordinates(&format!("{path}.position"), &self.position, found);
         check_color(&format!("{path}.color"), self.color, found);
         if let Some(lamp) = &self.lamp {
@@ -472,14 +593,31 @@ impl Entity {
     }
 }
 
-pub(crate) fn check_format(format: u32, found: &mut Vec<Diagnostic>) {
-    if format != crate::FORMAT_VERSION {
+pub(crate) fn check_format(format: u32, expected: u32, found: &mut Vec<Diagnostic>) {
+    if format != expected {
         found.push(Diagnostic::new(
             "unknown_format",
             "format",
             format!("format {format} is not supported"),
-            format!("Write {}.", crate::FORMAT_VERSION),
+            format!("Write {expected}."),
         ));
+    }
+}
+
+/// Says what a scene of the first format has to change.
+pub(crate) fn check_scene_format(format: u32, found: &mut Vec<Diagnostic>) {
+    if format == 1 {
+        found.push(Diagnostic::new(
+            "unknown_format",
+            "format",
+            "format 1 had looks that are now materials and rules of each game, and settings that the engine \
+             now decides",
+            "Write 2. If it has `look.drawn`, `shine`, `fuzz` or `thinness` of a cloth, or `cover` of hair, \
+             copy what does the same from `examples/`. Delete `resolution`, `steady`, `many_lamps` and \
+             `skip_hidden` from every look: the engine decides them.",
+        ));
+    } else {
+        check_format(format, crate::SCENE_FORMAT, found);
     }
 }
 

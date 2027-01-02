@@ -1,11 +1,12 @@
 """Checks that the examples do in a browser the same as on this computer.
 
-    python3 scripts/check_web.py
+    python3 scripts/check_web.py [FOLDER]
 
 - The same scene and inputs give the same answer, with the hash of the world, also with physics.
 - A saved game goes on in the same way.
-- The picture of a tick is the same but for a few pixels at the edges, which each driver rounds.
+- The scenes of `check_pictures.py` look the same. Their pictures stay in FOLDER.
 - Keys and fingers move the game, and the sound goes out.
+- A page plays in the same game as a program, served by another.
 - A mistake gives the exit code of the program.
 
 It needs what `package_web.py` and `play_web.py` need, and a graphics driver for `capture`.
@@ -15,17 +16,15 @@ import json
 import subprocess
 import sys
 import tempfile
-import zlib
 from pathlib import Path
+
+import check_pictures
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNS = [("minimal", "arena", "win"), ("lift", "flat", "flat_win"), ("lift", "full", "full_win")]
+GAMES = ["minimal", "lift", "starter"]
 PLAY = ["play", "scenes/arena.json", "--bindings", "bindings.json"]
-WIDTH, HEIGHT = SIZE = 480, 270
-TICK = 60
-# Differences of a colour up to this one are not seen. More pixels than these are another picture.
-TOLERANCE = 8
-MOST_DIFFERENT = WIDTH * HEIGHT // 500
+WIDTH, HEIGHT = 480, 270
 
 
 def script(name, *arguments):
@@ -47,45 +46,18 @@ def on_this_computer(game, *arguments):
     return json.loads(done.stdout)
 
 
-def pixels(path):
-    """The rows of a PNG of 8 bits without alternate lines, with 3 numbers for each pixel."""
-    data, at, packed, head = path.read_bytes(), 8, b"", None
-    while at < len(data):
-        length, kind = int.from_bytes(data[at : at + 4]), data[at + 4 : at + 8]
-        body = data[at + 8 : at + 8 + length]
-        head = body if kind == b"IHDR" else head
-        packed += body if kind == b"IDAT" else b""
-        at += length + 12
-    width, channels = int.from_bytes(head[:4]), {2: 3, 6: 4}[head[9]]
-    raw, step = zlib.decompress(packed), width * channels
-    before, rows = bytearray(step), []
-    for start in range(0, len(raw), step + 1):
-        rule, row = raw[start], bytearray(raw[start + 1 : start + 1 + step])
-        for index in range(step):
-            left = row[index - channels] if index >= channels else 0
-            corner = before[index - channels] if index >= channels else 0
-            up = before[index]
-            nearest = min((left, up, corner), key=lambda it: abs(left + up - corner - it))
-            row[index] = (row[index] + (0, left, up, (left + up) // 2, nearest)[rule]) % 256
-        before = row
-        rows.append([row[index : index + 3] for index in range(0, step, channels)])
-    return rows
-
-
-def check_picture(package, folder):
-    idle = folder / "idle.json"
-    idle.write_text(json.dumps({"format": 1, "ticks": TICK, "spans": []}))
-    ours, theirs = folder / "computer.png", folder / "browser.png"
-    on_this_computer("minimal", "capture", "scenes/arena.json", "--inputs", idle, "--tick", str(TICK),
-                     "--width", str(WIDTH), "--height", str(HEIGHT), "--out", ours)
-    size = f"{WIDTH}x{HEIGHT}"
-    in_browser(package, "--size", size, "--picture", theirs, "--", *PLAY, "--ticks", str(TICK))
-    pairs = [pair for rows in zip(pixels(ours), pixels(theirs), strict=True)
-             for pair in zip(*rows, strict=True)]
-    different = sum(any(abs(a - b) > TOLERANCE for a, b in zip(*pair)) for pair in pairs)
-    if different > MOST_DIFFERENT:
-        sys.exit(f"{different} pixels of the browser are not those of the computer")
-    print(f"the picture is the same but for {different} pixels")
+def compare_pictures(package, folder):
+    """Leaves the pictures of the two in `folder`, as `check_pictures.py compare` expects them."""
+    check_pictures.draw(folder / "linux")
+    files = package / "files"
+    check_pictures.write_scenes(files)
+    (package / "files.json").write_text(json.dumps(sorted(it.name for it in files.iterdir() if it.is_file())))
+    (folder / "browser").mkdir(exist_ok=True)
+    for scene in check_pictures.SCENES:
+        out = folder / "browser" / f"{scene}.png"
+        command = check_pictures.capture(scene, out.name)
+        in_browser(package, "--size", f"{WIDTH}x{HEIGHT}", "--picture", out, "--", *command)
+    check_pictures.compare(folder)
 
 
 def check_saved(package):
@@ -110,17 +82,47 @@ def check_player(package):
         data = in_browser(package, *size, *push, "--", *PLAY, "--sounds", "sounds.json", *ticks)["data"]
         if not data["state"]["coins"]:
             sys.exit(f"{push} did not reach the first coin")
-        if not (data["sound"] and data["sound"]["slowest_mix_ms"] > 0):
+        if not data["pictures"]["presses"]["count"]:
+            sys.exit(f"nobody measured the press of {push}")
+        # It is there since the program of the speakers has mixed.
+        if not (data["sound"] and data["sound"]["delay_ms"]):
             sys.exit("the speakers never asked for sound")
     print("a key and a finger reach the first coin, with sound")
+
+
+def check_together(package):
+    """The server and a player are programs of this computer, and the other player is the page."""
+    program, folder = ROOT / "target/debug/together", ROOT / "examples/together"
+    subprocess.run(["cargo", "build", "-q", "--locked", "-p", "together"], cwd=ROOT, check=True)
+    serve = [program, "serve", "scene.json", "--address", "127.0.0.1:0", "--players", "2", "--ticks", "720"]
+    with subprocess.Popen(serve, cwd=folder, stdout=subprocess.PIPE, text=True) as server:
+        try:
+            place = json.loads(server.stdout.readline())
+            trust = ("--fingerprint", place["fingerprint"])
+            join = [program, "join", place["address"], "scene.json", *trust, "--inputs", "inputs.json"]
+            with subprocess.Popen(join, cwd=folder, stdout=subprocess.PIPE, text=True) as other:
+                try:
+                    seen = in_browser(package, "--size", f"{WIDTH}x{HEIGHT}", "--hold", "KeyD:0:2", "--",
+                                      "play", "scene.json", "--bindings", "bindings.json", "--join",
+                                      place["address"], *trust)["data"]
+                    joined = json.loads(other.stdout.read())
+                finally:
+                    other.kill()
+            served = json.loads(server.stdout.read())["data"]
+        finally:
+            server.kill()
+    if not joined["ok"] or seen["hash"] != served["hash"]:
+        sys.exit(f"the page did not play the game of the server: {seen}, {served}, {joined}")
+    print("a page and a program play the same game")
 
 
 def main():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        packages = {game: folder / game for game, *_ in RUNS}
+        packages = {game: folder / game for game in [*GAMES, "together"]}
         for game, package in packages.items():
-            built = script("package_web.py", ROOT / "games" / game, "--out", package, "--debug", "--", *PLAY)
+            place = ROOT / ("games" if game in GAMES else "examples") / game
+            built = script("package_web.py", place, "--out", package, "--debug", "--", *PLAY)
             if built.returncode != 0:
                 sys.exit(f"{game} was not packaged")
         for game, scene, inputs in RUNS:
@@ -130,8 +132,10 @@ def main():
             print(f"{game} {scene}: the same answer")
         in_browser(packages["minimal"], "--", "check", "scenes/nothing.json", code=2)
         check_saved(packages["minimal"])
-        check_picture(packages["minimal"], folder)
+        pictures = Path(sys.argv[1]) if len(sys.argv) > 1 else folder / "pictures"
+        compare_pictures(packages["starter"], pictures)
         check_player(packages["minimal"])
+        check_together(packages["together"])
 
 
 if __name__ == "__main__":

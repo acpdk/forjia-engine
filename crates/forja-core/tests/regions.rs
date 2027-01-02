@@ -68,7 +68,7 @@ impl Game for EnterFar {
 /// first one.
 fn scene(physics: bool) -> Scene {
     let motion = |motion: &str| if physics { json!({"motion": motion}) } else { json!(null) };
-    let text = json!({"format": 1, "seed": 7, "background": [0, 0, 0], "levels": ["again"],
+    let text = json!({"format": 2, "seed": 7, "background": [0, 0, 0], "levels": ["again"],
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "physics": {"space": "3d"},
@@ -81,7 +81,7 @@ fn scene(physics: bool) -> Scene {
         json!({"id": id, "tags": [id], "position": position, "size": size, "color": [1, 1, 1],
                "physics": motion(how)})
     };
-    let region = json!({"format": 1, "entities": [
+    let region = json!({"format": 2, "entities": [
         thing("floor", [0.0, 0.0, 0.0], [10.0, 1.0, 10.0], "fixed"),
         thing("crate", [2.0, 1.0, 2.0], [1.0; 3], "dynamic"),
         thing("door", [-2.0, 1.0, -2.0], [1.0; 3], "fixed"),
@@ -96,7 +96,7 @@ fn hero(world: &mut World<u32>) -> &mut Body {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, players: None, ticks, spans: Vec::new() }
 }
 
 fn step(simulation: &mut Simulation<Walk>, ticks: usize) {
@@ -245,7 +245,7 @@ fn a_thing_that_fell_into_place_is_not_kept_but_one_that_was_pushed_is() {
         json!({"id": id, "position": [x, y, 0], "size": [1, 1, 1], "color": [1, 1, 1],
                "physics": {"motion": "dynamic"}})
     };
-    let region = json!({"format": 1, "entities": [
+    let region = json!({"format": 2, "entities": [
         {"id": "floor", "position": [0, 0, 0], "size": [10, 1, 10], "color": [1, 1, 1],
          "physics": {"motion": "fixed"}},
         crate_at(-2.0, 1.02, "settled"), crate_at(2.0, 1.02, "pushed")]});
@@ -287,7 +287,7 @@ fn a_level_starts_with_its_regions_as_their_files_say() {
 fn what_is_on_the_edge_of_its_region_stays_in_it() {
     let mut scene = scene(false);
     let wall = |id: &str, position: [f32; 3]| json!({"id": id, "position": position, "size": [1, 1, 1], "color": [1, 1, 1]});
-    let region = json!({"format": 1, "entities": [
+    let region = json!({"format": 2, "entities": [
         wall("right", [5.0, 0.0, 0.0]), wall("near", [0.0, 0.0, 5.0]), wall("left", [-5.0, 0.0, 0.0])]});
     parse_region(&region.to_string(), "road", &mut scene).unwrap();
     let regions = scene.regions.as_mut().unwrap();
@@ -312,7 +312,7 @@ fn what_is_on_the_edge_of_its_region_stays_in_it() {
 fn a_save_made_where_no_region_is_keeps_when_the_level_started() {
     let mut scene = scene(false);
     scene.entities[0].position[0] = -900.0;
-    let region = json!({"format": 1, "entities": [{"id": "puff", "position": [0, 0, 0],
+    let region = json!({"format": 2, "entities": [{"id": "puff", "position": [0, 0, 0],
         "size": [1, 1, 1], "color": [1, 1, 1], "smoke": {"volume": 9, "life": 5, "start": 40}}]});
     parse_region(&region.to_string(), "road", &mut scene).unwrap();
     let others: BTreeMap<String, Scene> = [("again".to_string(), scene.clone())].into();
@@ -343,7 +343,7 @@ fn who_wears_a_cloth_is_in_the_same_region() {
         thing.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         thing
     };
-    let region = json!({"format": 1, "entities": [
+    let region = json!({"format": 2, "entities": [
         thing("guard", json!({})), thing("cape", json!({"cloth": {}, "worn": {"by": "guard"}}))]});
     parse_region(&region.to_string(), "road", &mut scene).unwrap();
     let game = Walk(|world| {
@@ -363,4 +363,24 @@ fn who_wears_a_cloth_is_in_the_same_region() {
         let low = world.soft_thing("1_0.cape").unwrap().report().low.x;
         assert!(low > 14.0, "it only hangs a little behind: {low}");
     }
+}
+
+#[test]
+fn a_thing_of_no_region_never_goes_away_and_a_copy_of_the_game_goes_on_as_it() {
+    let scene = scene(false);
+    let game = Walk(|world| {
+        if world.tick() == 0 {
+            // As the tiles that break away from the map `ground`.
+            let lump = Body { position: Vec3::new(5.0, 1.0, 5.0), ..Body::default() };
+            world.bodies.insert("ground.0.3".to_string(), lump);
+        }
+        there_and_back(world);
+    });
+    let mut simulation = Simulation::new(&game, &scene);
+    step(&mut simulation, 25);
+    assert!(simulation.world().bodies.contains_key("ground.0.3"));
+    let mut copy = simulation.fork();
+    step(&mut simulation, 20);
+    step(&mut copy, 20);
+    assert_eq!(copy.world().hash().unwrap(), simulation.world().hash().unwrap());
 }

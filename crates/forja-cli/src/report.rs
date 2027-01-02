@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
-use forja_core::{Game, SmokeCloud, SmokeHole, Status, Vec3, World};
+use forja_core::{Game, Ripple, SmokeCloud, SmokeHole, Status, World};
 use forja_render::{
-    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedEffect, PlacedHair, PlacedHole, PlacedLabel,
-    PlacedLamp, PlacedMap, PlacedModel, PlacedSmoke, PlacedSprite, PlacedWater, RenderError,
+    Frame, Item, OnBone, PastPlace, PlacedCloth, PlacedCoat, PlacedEffect, PlacedGrid, PlacedGroup,
+    PlacedHair, PlacedHole, PlacedLabel, PlacedLamp, PlacedMap, PlacedModel, PlacedPiece,
+    PlacedPool, PlacedPuppet, PlacedRipple, PlacedSmoke, PlacedSprite, PlacedWater, Quality,
+    RenderError,
 };
-use forja_schema::{Fog, Forces, Regions, SoundLoop};
+use forja_schema::{Forces, Regions, SoundLoop};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -14,8 +16,6 @@ use crate::menu::lines_of;
 
 const EVENTS_SHOWN: usize = 50;
 const LOOPS_SHOWN: usize = 50;
-/// The graphics card loses the millimetres farther than this from the origin.
-const ORIGIN_METRES: f32 = 4_096.0;
 
 /// The game as it is now: ending, state, forces, sounds that last, last events and the entities asked for.
 pub(crate) fn describe<S: Serialize>(
@@ -47,6 +47,29 @@ pub(crate) fn describe<S: Serialize>(
     }))
 }
 
+/// The particles of each entity in the order of [`frame_of`], to check them without looking at the
+/// picture, and a warning for each effect that nobody has.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn describe_effects<S>(
+    world: &World<S>,
+    shown: &[Option<(usize, f32)>],
+) -> (Vec<Value>, Vec<String>) {
+    let emitters = world.bodies.iter().filter_map(|(id, body)| Some((id, body.emitter.as_ref()?)));
+    let (mut described, mut unknown) = (Vec::new(), Vec::new());
+    for ((id, emitter), shown) in emitters.zip(shown) {
+        let effect = &emitter.effect;
+        match shown {
+            Some((particles, covers)) => described.push(json!({
+                "entity": id, "effect": effect, "particles": particles,
+                "covers": (f64::from(*covers) * 1000.0).round() / 1000.0,
+            })),
+            None => unknown
+                .push(format!("`{id}` shows nothing: `effects` of the scene has no `{effect}`")),
+        }
+    }
+    (described, unknown)
+}
+
 /// The menu that is open, to choose in it without a picture.
 pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Value {
     let entries = world.menus.get(name).map(|menu| &menu.entries);
@@ -54,22 +77,52 @@ pub(crate) fn describe_menu<S>(world: &World<S>, name: &str, entry: usize) -> Va
     json!({ "name": name, "chosen": names.get(entry), "entries": names })
 }
 
-/// An entity as the rules see it. One of cloth or hair also says how that is.
+/// An entity as the rules see it. One of cloth or hair also says how that is, and a puppet where its
+/// bones are.
 fn entity<S: Serialize>(world: &World<S>, id: &str) -> Value {
     let mut entity = json!(world.bodies.get(id).or_else(|| world.body_away(id)));
     if let (Some(fields), Some(soft)) = (entity.as_object_mut(), world.soft_thing(id)) {
         fields.insert("soft".into(), json!(soft.report()));
     }
+    // The depth of every point of what was dug would fill the report.
+    if let Some(dug) = entity.pointer_mut("/changed_tiles/dug")
+        && let Some(body) = world.bodies.get(id)
+    {
+        let shares = body.changed_tiles.shares(body.map.as_deref().unwrap_or_default());
+        *dug = shares
+            .map(|it| json!([it.0, it.1, f64::from((it.2 * 100.0).round()) / 100.0]))
+            .collect();
+    }
+    let bones = world.bones(id);
+    if let Some(fields) = entity.as_object_mut().filter(|_| !bones.is_empty()) {
+        fields.insert("bones".into(), json!(bones));
+    }
     entity
 }
 
-pub(crate) fn warn_of_hidden_events<S: Serialize>(
-    envelope: Envelope,
-    world: &World<S>,
-) -> Envelope {
+pub(crate) fn with_warnings<S: Serialize>(envelope: Envelope, world: &World<S>) -> Envelope {
+    let late = world.late_effects().iter().fold(envelope, |envelope, (effect, tick)| {
+        envelope.with_warning(format!(
+            "the rules turned on `{effect}` of `look` in tick {tick}, which may stop the picture for \
+             a moment, leave models out of the light, or leave all dry: add a look with it to `other_looks` of the scene"
+        ))
+    });
+    let late = world.late_things().iter().fold(late, |envelope, (thing, tick)| {
+        let thing = thing.name();
+        envelope.with_warning(format!(
+            "the rules made `{thing}` appear in tick {tick}, which may stop the picture for a moment: \
+             add \"{thing}\" to `may_show` of the scene"
+        ))
+    });
+    let focus = world.look.as_ref().and_then(|look| look.focus.as_ref());
+    let missing = focus.into_iter().flat_map(|focus| &focus.on);
+    let missing = missing.filter(|id| !world.bodies.contains_key(*id));
+    let late = missing.fold(late, |envelope, id| {
+        envelope.with_warning(format!("`focus` of `look` names `{id}`, which is not in the level"))
+    });
     match world.events_total().saturating_sub(world.events().len().min(EVENTS_SHOWN) as u64) {
-        0 => envelope,
-        hidden => envelope.with_warning(format!("{hidden} earlier event(s) are not shown")),
+        0 => late,
+        hidden => late.with_warning(format!("{hidden} earlier event(s) are not shown")),
     }
 }
 
@@ -105,25 +158,14 @@ pub(crate) fn describe_regions(regions: &Regions) -> Value {
     })
 }
 
-/// The middle of the picture, from which its places are measured: a multiple of [`ORIGIN_METRES`]
-/// near the camera, and 0 around the origin of the level.
-fn origin_of([x, y, z]: [f32; 3], fog: Option<&Fog>) -> Vec3 {
-    let nearest = |at: f32| (at / ORIGIN_METRES).round() * ORIGIN_METRES;
-    let has_heights = fog.is_some_and(|fog| fog.height.is_some());
-    Vec3::new(nearest(x), if has_heights { 0.0 } else { nearest(y) }, nearest(z))
-}
-
 /// What the camera sees now.
 pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
-    let mut camera = world.camera.clone();
-    let origin = origin_of(camera.position, world.fog.as_ref());
-    for place in [&mut camera.position, &mut camera.target] {
-        *place = (Vec3::from(*place) - origin).into();
-    }
-    let mut frame = Frame::new(camera, world.background);
+    let mut frame = Frame::new(world.camera.clone(), world.background);
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
     (frame.fog, frame.look) = (world.fog.clone(), world.look.clone());
+    frame.wind = world.wind.clone();
+    let focus = world.look.as_ref().and_then(|look| look.focus.as_ref());
     frame.texts = world.texts.values().cloned().collect();
     if let Some((name, entry)) = world.open_menu_entry() {
         frame
@@ -131,30 +173,50 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             .extend(world.menus.get(name).map(|menu| lines_of(menu, entry)).unwrap_or_default());
     }
     (frame.tick, frame.tick_seconds) = (world.tick(), G::TICK_SECONDS);
-    frame.smokes = world.smoke_clouds().map(|it| placed_smoke(it, origin)).collect();
+    frame.ripples =
+        world.ripples().map(|it| placed_ripple(it, world.tick(), G::TICK_SECONDS)).collect();
+    frame.smokes = world.smoke_clouds().map(placed_smoke).collect();
     let holes = world.smoke_holes();
-    let holes = holes.map(|SmokeHole { from, to, radius, .. }| {
-        ((from - origin).into(), (to - origin).into(), radius)
-    });
+    let holes = holes.map(|SmokeHole { from, to, radius, .. }| (from.into(), to.into(), radius));
     frame.smoke_holes = holes.map(|(from, to, radius)| PlacedHole { from, to, radius }).collect();
     for (name, body) in &world.bodies {
         let id = number_of(name);
         let item = Item {
             id,
             shape: body.shape,
-            position: (body.position - origin).into(),
+            position: body.position.into(),
             rotation: body.rotation.to_array(),
             size: body.size.into(),
             color: body.color,
         };
+        if focus.is_some_and(|focus| focus.on.contains(name)) {
+            frame.focused.push(item);
+        }
         if let Some(lamp) = body.lamp.clone() {
             frame.lamps.push(PlacedLamp { lamp, item });
         }
         if let Some(label) = body.label.clone() {
-            frame.labels.push(PlacedLabel { label, item });
+            frame.labels.push(PlacedLabel { label, item, layer: body.paint.layer });
         }
         if let Some(water) = body.water.clone() {
             frame.waters.push(PlacedWater { water, item });
+        }
+        if let Some((pool, view)) = body.pool.as_ref().zip(world.pool(name)) {
+            let points = view.points().map(|it| {
+                // Neighbours have marks in steps, which would be seen as stripes.
+                let mixed = (it.mark ^ (it.mark >> 7)).wrapping_mul(0x9E3B);
+                let mark = f32::from(mixed ^ (mixed >> 9)) / f32::from(u16::MAX);
+                [it.place.x, it.place.y, f32::from(it.substance), it.speed.length(), mark]
+            });
+            frame.pools.push(PlacedPool {
+                item,
+                cell: pool.cell,
+                cells: view.cells,
+                substances: view.substances.clone(),
+                points: points.collect(),
+                walls: view.walls().to_vec(),
+            });
+            continue;
         }
         if body.room {
             frame.rooms.push(item);
@@ -162,21 +224,33 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         if let Some(emitter) = body.emitter.clone() {
             let trail = world.trail(name).map(|past| PastPlace {
                 tick: past.tick,
-                position: (past.position - origin).into(),
+                position: past.position.into(),
                 rotation: past.rotation.to_array(),
             });
-            frame.effects.push(PlacedEffect { emitter, item, seed: id, trail: trail.collect() });
+            frame.effects.push(PlacedEffect {
+                emitter,
+                item,
+                layer: body.paint.layer,
+                seed: id,
+                trail: trail.collect(),
+            });
         }
         let soft = world.soft_thing(name).map(|soft| {
             let worn = body.worn.as_ref();
             let bone = worn.and_then(|worn| Some((number_of(&worn.by), worn.bone.clone()?)));
             let on = bone.map(|(model, bone)| OnBone { model, bone });
-            let points: Vec<[f32; 3]> =
-                soft.points.iter().map(|it| (*it - origin).into()).collect();
+            let points: Vec<[f32; 3]> = soft.points.iter().map(|it| it.to_array()).collect();
             (points, soft.row, on)
         });
         if let Some(((points, row, on), cloth)) = soft.clone().zip(body.cloth.clone()) {
-            frame.cloths.push(PlacedCloth { cloth, item, points, row, on });
+            frame.cloths.push(PlacedCloth {
+                cloth,
+                coat: body.material.clone(),
+                item,
+                points,
+                row,
+                on,
+            });
             continue;
         }
         let has_hair = body.hair.is_some();
@@ -185,11 +259,35 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         }
         if let Some(model) = body.model.clone() {
             let (animation, expression) = (body.animation.clone(), body.expression.clone());
-            frame.models.push(PlacedModel { model, animation, expression, item });
+            let coat = body.material.clone();
+            let placed = PlacedModel { model, animation, expression, coat, item };
+            match body.copies.as_ref().and_then(|it| world.copies(it)) {
+                Some(copies) => {
+                    frame.groups.push(PlacedGroup { model: placed, copies: copies.clone() });
+                }
+                None => frame.models.push(placed),
+            }
+        } else if let Some(land) = &body.land {
+            let model = format!("land/{land}");
+            let (animation, expression) = (None, BTreeMap::new());
+            let coat = body.material.clone();
+            frame.models.push(PlacedModel { model, animation, expression, coat, item });
+        } else if let Some(piece) = body.piece {
+            frame.pieces.push(PlacedPiece { piece, item });
         } else if let Some(sprite) = body.sprite.clone() {
-            frame.sprites.push(PlacedSprite { sprite, item });
+            let blocks_light = body.blocks_light;
+            frame.sprites.push(PlacedSprite { sprite, item, paint: body.paint, blocks_light });
+        } else if let Some(actor) = body.puppet.clone() {
+            let animation = body.animation.clone();
+            frame.puppets.push(PlacedPuppet { actor, animation, item, paint: body.paint });
         } else if let Some(map) = body.map.clone() {
-            frame.maps.push(PlacedMap { map, item });
+            frame.maps.push(PlacedMap {
+                map,
+                changes: body.changed_tiles.clone(),
+                item,
+                paint: body.paint,
+                blocks_light: body.blocks_light,
+            });
         } else if body.emitter.is_none()
             && body.lamp.is_none()
             && body.smoke.is_none()
@@ -197,31 +295,38 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
             && !body.room
             && !has_hair
         {
-            frame.items.push(item);
+            match body.material.clone() {
+                Some(coat) => {
+                    let grid = body.grid.as_ref();
+                    let grid =
+                        grid.map(|it| PlacedGrid { size: it.size(), cells: it.cells().to_vec() });
+                    frame.coats.push(PlacedCoat { coat, item, grid });
+                }
+                None => frame.items.push(item),
+            }
         }
     }
-    frame
+    frame.quality = Quality::of(&frame);
+    frame.measured_from_near()
 }
 
 /// The number of an entity by its name: FNV-1a.
-fn number_of(name: &str) -> u64 {
+pub(crate) fn number_of(name: &str) -> u64 {
     name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
 }
 
-fn placed_smoke(cloud: SmokeCloud, origin: Vec3) -> PlacedSmoke {
+fn placed_ripple(ripple: &Ripple, tick: u64, tick_seconds: f32) -> PlacedRipple {
+    let Ripple { tick: start, position, flow, radius, height } = *ripple;
+    let age = tick.saturating_sub(start) as f32 * tick_seconds;
+    PlacedRipple { position: (position + flow * age).into(), radius, height, age }
+}
+
+fn placed_smoke(cloud: SmokeCloud) -> PlacedSmoke {
     let SmokeCloud { corner, side, size, amounts, strength, visibility, color } = cloud;
     let size = size.map(|places| u32::try_from(places).unwrap_or(u32::MAX));
-    PlacedSmoke {
-        corner: (corner - origin).into(),
-        side,
-        size,
-        amounts,
-        strength,
-        visibility,
-        color,
-    }
+    PlacedSmoke { corner: corner.into(), side, size, amounts, strength, visibility, color }
 }
 
 pub(crate) fn status_name(status: Status) -> &'static str {

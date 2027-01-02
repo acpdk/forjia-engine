@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const SCENE: &str = "scenes/arena.json";
 const WIN: &str = "inputs/win.json";
@@ -32,6 +32,30 @@ fn run_reports_the_ending_and_checks_the_expected_one() {
     let (code, answer) = run(&["run", SCENE, "--inputs", WIN, "--expect", "lost"]);
     assert_eq!((code, &answer["ok"]), (1, &Value::Bool(false)));
     assert_eq!(answer["data"]["status"], "won");
+}
+
+#[test]
+fn run_checks_in_every_tick_what_the_game_promises() {
+    let play = |promises| run(&["run", SCENE, "--inputs", WIN, "--promises", promises]);
+    let (code, answer) = play("promises.json");
+    assert_eq!((code, &answer["warnings"]), (0, &json!([])), "{answer}");
+    let kept = answer["data"]["promises"].as_object().unwrap();
+    assert!(kept.values().all(|it| it["checked"].as_u64() > Some(300)), "{answer}");
+
+    // The guard walks at 2 metres per second, and the first step is the first mistake.
+    let slow = std::env::temp_dir().join(format!("forja-slow-{}.json", std::process::id()));
+    let promises = r#"{"format": 1, "promises": {
+        "guard_is_slow": {"entity": "guard", "value": "position", "changes": "never"}}}"#;
+    std::fs::write(&slow, promises).unwrap();
+    let (code, answer) = play(slow.to_str().unwrap());
+    std::fs::remove_file(&slow).unwrap();
+    assert_eq!((code, &answer["data"]["status"]), (1, &json!("won")), "{answer}");
+    let first = &answer["data"]["promises"]["guard_is_slow"]["first"];
+    assert_eq!((&first["tick"], &first["entity"]), (&json!(1), &json!("guard")));
+    assert!(answer["next"].as_str().unwrap().contains("--tick 1"));
+
+    assert_eq!(play(WIN).0, 2);
+    assert_eq!(run(&["schema", "promises"]).0, 0);
 }
 
 #[test]
@@ -92,11 +116,39 @@ fn capture_writes_a_picture_and_refuses_a_bad_size() {
     };
     let (code, answer) = capture("320");
     assert_eq!((code, &answer["data"]["tick"]), (0, &Value::from(343)));
+    let light = &answer["data"]["light"];
+    assert!(light["white"].as_f64() < Some(0.5) && light["bright"][1].as_f64() > Some(0.0));
     assert_eq!(answer["warnings"].as_array().unwrap().len(), 1);
     assert!(std::fs::read(&picture).unwrap().starts_with(b"\x89PNG"));
     std::fs::remove_file(&picture).unwrap();
     assert_eq!(capture("0").0, 2);
     assert!(!picture.exists());
+}
+
+#[test]
+fn motion_tells_what_fails_in_pictures_that_follow_each_other() {
+    let picture = std::env::temp_dir().join(format!("forja-motion-{}.png", std::process::id()));
+    let out = picture.to_str().unwrap();
+    let motion = |tick: &str, out: &str| {
+        let size = ["--width", "96", "--height", "64", "--pictures", "10"];
+        let command =
+            ["motion", SCENE, "--inputs", WIN, "--tick", tick, "--aside", "-1", "--out", out];
+        run(&[&command[..], &size].concat())
+    };
+    let (code, answer) = motion("60", out);
+    let data = &answer["data"];
+    assert_eq!((code, &data["pictures"], &data["ticks"]), (0, &json!(10), &json!([60, 78])));
+    for kind in ["flicker", "jump", "trail"] {
+        assert!(data["levels_off"][kind].is_number(), "{answer}");
+    }
+    for fault in data["faults"].as_array().unwrap() {
+        assert!(fault["levels"].as_f64() > Some(0.9) && fault["pixels"][3].is_u64(), "{fault}");
+    }
+    assert!(std::fs::read(&picture).unwrap().starts_with(b"\x89PNG"));
+    std::fs::remove_file(&picture).unwrap();
+    let (code, answer) = motion("9999", out);
+    assert_eq!(code, 2, "the inputs end before: {answer}");
+    assert_eq!(motion("60", "picture.txt").0, 2);
 }
 
 #[test]
@@ -179,6 +231,7 @@ fn check_describes_each_model_and_says_which_file_is_wrong() {
     let coin = &answer["data"]["models"]["coin"];
     assert_eq!((code, &coin["triangles"]), (0, &Value::from(124)));
     assert_eq!((&coin["textures"], &coin["largest_texture_side"]), (&1.into(), &64.into()));
+    assert_eq!(coin["colors"].as_array().map(Vec::len), Some(1));
 
     let folder = std::env::temp_dir().join(format!("forja-models-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

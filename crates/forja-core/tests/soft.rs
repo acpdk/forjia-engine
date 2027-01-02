@@ -33,7 +33,7 @@ fn nothing(_: &mut World<()>) {}
 
 fn scene(wind: Value, entities: Value) -> Scene {
     let mut scene = json!({
-        "format": 1, "seed": 1, "background": [0, 0, 0], "physics": {"space": "3d"},
+        "format": 2, "seed": 1, "background": [0, 0, 0], "physics": {"space": "3d"},
         "camera": {"position": [0, 0, 9], "target": [0, 0, 0],
                    "projection": {"kind": "orthographic", "height": 1}},
         "entities": entities
@@ -54,7 +54,7 @@ fn thing(position: [f32; 3], size: [f32; 3], extra: Value) -> Value {
 /// Plays `seconds` and hands over the world after each tick.
 fn watch(scene: &Scene, seconds: f32, rule: Rule, mut see: impl FnMut(&World<()>)) {
     let (game, ticks) = (OneRule::<120>(rule), (seconds * 120.0) as u64);
-    let inputs = InputLog { format: 1, ticks, spans: Vec::new() };
+    let inputs = InputLog { format: 1, ticks, players: None, spans: Vec::new() };
     let mut replay = Replay::new(&game, scene, &inputs);
     while replay.step() {
         see(replay.world());
@@ -165,7 +165,7 @@ fn a_flag_hangs_without_wind_and_flaps_with_it() {
 fn cloth_and_hair_are_the_same_in_every_play_and_part_of_the_hash() {
     let wind = json!({"direction": [1, 0, 0.3], "speed": 6, "gusts": 1});
     let with = |extra| scene(wind.clone(), json!([thing([0.0, 1.0, 0.0], [0.3; 3], extra)]));
-    let inputs = InputLog { format: 1, ticks: 60, spans: Vec::new() };
+    let inputs = InputLog { format: 1, ticks: 60, players: None, spans: Vec::new() };
     for extra in [json!({"cloth": {}}), json!({"hair": {"length": 0.2}})] {
         let scene = with(extra);
         let game = OneRule::<120>(nothing);
@@ -190,7 +190,8 @@ fn ticks_of_any_length_hang_a_cloth_alike() {
     fn low<const TICKS: u32>() -> SoftReport {
         let cloth = json!({"cloth": {"held": "top_corners"}});
         let scene = scene(Value::Null, json!([thing([0.0, 5.0, 0.0], [2.0, 2.0, 0.1], cloth)]));
-        let inputs = InputLog { format: 1, ticks: u64::from(TICKS) * 5, spans: Vec::new() };
+        let inputs =
+            InputLog { format: 1, ticks: u64::from(TICKS) * 5, players: None, spans: Vec::new() };
         let game = OneRule::<TICKS>(nothing);
         let mut replay = Replay::new(&game, &scene, &inputs);
         while replay.step() {}
@@ -285,7 +286,7 @@ fn hair_falls_around_the_head_and_never_inside() {
     let head = |hair| json!([thing([0.0, 1.7, 0.0], [0.17, 0.24, 0.2], json!({"hair": hair}))]);
     let is_out =
         |point: Vec3| ((point - Vec3::Y * 1.7) / Vec3::new(0.085, 0.12, 0.1)).length() > 1.0;
-    let mut lowest = Vec::new();
+    let mut heights = Vec::new();
     for (length, stiffness) in [(0.4, 0.0), (0.4, 0.3), (0.4, 1.0), (0.03, 0.8)] {
         let hair = json!({"length": length, "stiffness": stiffness});
         let (points, row, report) = after(&scene(Value::Null, head(hair)), 1.0, nothing);
@@ -296,10 +297,10 @@ fn hair_falls_around_the_head_and_never_inside() {
         let inside =
             points.iter().enumerate().filter(|(index, it)| index % row > 0 && !is_out(**it));
         assert_eq!(inside.count(), 0);
-        lowest.push(report.low.y);
+        heights.push(middle(&points).y);
     }
-    assert!(lowest[0] < 1.4, "long hair falls below the head: {lowest:?}");
-    assert!(lowest[0] < lowest[2] - 0.03, "stiff hair falls less: {lowest:?}");
+    assert!(heights[0] < 1.55, "long hair falls below the head: {heights:?}");
+    assert!(heights[0] < heights[2] - 0.03, "stiff hair falls less: {heights:?}");
 }
 
 #[test]
@@ -313,4 +314,24 @@ fn hair_moves_with_the_wind_and_with_who_wears_it() {
     let walk: Rule = |world| world.bodies.get_mut("thing").unwrap().position.x += 4.0 / 120.0;
     let walked = middle(&after(&scene(Value::Null, head), 2.0, walk).0) - Vec3::X * 8.0;
     assert!(walked.x < still.x - 0.03, "it stays behind: {still} {walked}");
+}
+
+#[test]
+fn a_lock_of_the_game_goes_where_it_is_combed_and_falls_where_it_is_not_tied() {
+    let lock = |x: f32, long: f32, tied: f32| {
+        json!({"root": [x, 0, 0], "points": [[x * 0.2, 0, 0], [x * 0.2, 0.2, 0]],
+            "length_scale": long, "pinned_fraction": tied})
+    };
+    let locks = json!([lock(1.0, 1.0, 1.0), lock(-1.0, 0.5, 0.0)]);
+    let hair = json!({"hair": {"length": 0.44, "stiffness": 0, "guides": locks}});
+    let head = json!([thing([0.0, 1.0, 0.0], [0.2, 0.2, 0.2], hair)]);
+    let (points, row, report) = after(&scene(Value::Null, head), 2.0, nothing);
+    assert_eq!(points.len(), row * 2);
+    let (tied, loose) = points.split_at(row);
+    let near = |point: Vec3, place: [f32; 3]| point.distance(place.into()) < 0.01;
+    // 0.1 metres out, 0.2 up, and on straight.
+    assert!(near(tied[row - 1], [0.2, 1.34, 0.0]), "{tied:?}");
+    assert!(loose[row - 1].y < 0.9 && loose[row - 1].x < -0.09, "{loose:?}");
+    let long: f32 = loose.windows(2).map(|it| it[0].distance(it[1])).sum();
+    assert!((long - 0.22).abs() < 0.02 && report.stretch < 0.06, "{long} {report:?}");
 }

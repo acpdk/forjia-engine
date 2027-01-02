@@ -10,10 +10,12 @@ use std::collections::BTreeMap;
 use common::arm;
 use forja_assets::Model;
 use forja_render::{
-    Art, Frame, Image, Item, OnBone, PlacedCloth, PlacedHair, PlacedLamp, PlacedModel, Renderer,
+    Art, Frame, Image, Item, MaterialArt, OnBone, PlacedCloth, PlacedHair, PlacedLamp, PlacedModel,
+    Quality, Renderer,
 };
 use forja_schema::{
-    Camera, Cloth, Cover, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape, Sun,
+    Camera, Cloth, Coat, HAIR_LOCKS, Hair, Lamp, Look, ModelAnimation, Projection, Shape, Sun,
+    even_directions,
 };
 use glam::Vec3;
 use serde_json::json;
@@ -40,7 +42,8 @@ fn sheet(at: Vec3) -> PlacedCloth {
         (at + Vec3::new(column, -row, 0.0)).to_array()
     };
     PlacedCloth {
-        cloth: Cloth { thinness: 0.0, ..Cloth::default() },
+        cloth: Cloth::default(),
+        coat: None,
         item: item(1, at, [1.0; 3]),
         points: (0..25).map(point).collect(),
         row: 5,
@@ -52,17 +55,17 @@ fn sheet(at: Vec3) -> PlacedCloth {
 fn fur(at: Vec3, strands: u32) -> PlacedHair {
     let hair = Hair {
         length: 0.3,
-        cover: Cover::All,
         strands,
         stiffness: 1.0,
         curl: 0.0,
         tip_color: None,
+        guides: Vec::new(),
     };
     let lock = |root: [f32; 3]| {
         let root = Vec3::from(root);
         (0..4).map(move |part| (at + root * (0.5 + part as f32 * 0.1)).to_array())
     };
-    let points = Cover::All.roots(HAIR_LOCKS).into_iter().flat_map(lock).collect();
+    let points = even_directions(HAIR_LOCKS).into_iter().flat_map(lock).collect();
     PlacedHair { hair, item: item(1, at, [1.0; 3]), points, row: 4, on: None }
 }
 
@@ -71,7 +74,8 @@ fn renderer() -> Renderer {
     let mut glb = arm();
     glb.document["nodes"][1]["name"] = json!("Shoulder");
     let models = [("arm".to_string(), Model::from_glb(&glb.finish()).unwrap())].into();
-    renderer.load(&Art { models, ..Art::default() }).unwrap();
+    let looks = vec![Look { bounced_light: true, ..Look::default() }];
+    renderer.load(&Art { models, looks, ..Art::default() }).unwrap();
     renderer
 }
 
@@ -93,20 +97,20 @@ fn mean(image: &Image, [x, y]: [f32; 2], half: f32) -> f32 {
 }
 
 #[test]
-fn a_cloth_is_drawn_where_its_points_are_and_light_goes_through_a_thin_one() {
+fn a_cloth_is_drawn_where_its_points_are_and_stops_the_light() {
     let renderer = renderer();
-    let of = |thinness, toward: f32| {
-        let mut cloth = sheet(Vec3::new(0.5, 0.0, 0.0));
-        cloth.cloth.thinness = thinness;
+    let of = |toward: f32| {
+        let cloth = sheet(Vec3::new(0.5, 0.0, 0.0));
         let sun = Sun {
             direction: [0.0, 0.0, toward],
             color: [1.0; 3],
             ambient: [0.0; 3],
             shadows: true,
+            ..Sun::default()
         };
         draw(&renderer, &Frame { sun, cloths: vec![cloth], ..frame() })
     };
-    let front = of(0.0, 1.0);
+    let front = of(1.0);
     for (x, y, is_cloth) in [(0.5, 0.0, true), (0.05, 0.45, true), (0.95, -0.45, true)]
         .into_iter()
         .chain([(-0.1, 0.0, false), (1.1, 0.0, false), (0.5, 0.6, false)])
@@ -114,8 +118,7 @@ fn a_cloth_is_drawn_where_its_points_are_and_light_goes_through_a_thin_one() {
         assert_eq!(red(&front, x, y) > 100, is_cloth, "{x} {y}: {}", red(&front, x, y));
     }
     // With the sun behind it.
-    assert_eq!(red(&of(0.0, -1.0), 0.5, 0.0), 0);
-    assert!(red(&of(0.6, -1.0), 0.5, 0.0) > 100);
+    assert_eq!(red(&of(-1.0), 0.5, 0.0), 0);
 }
 
 #[test]
@@ -124,11 +127,12 @@ fn hair_covers_what_is_under_it_from_near_and_from_far() {
     let seen = |strands, height: f32| {
         let projection = Projection::Orthographic { height };
         let camera = Camera { position: [0.0, 0.0, 9.0], target: [0.0; 3], projection };
-        let look = Some(Look { steady: true, ..Look::default() });
+        let look = Some(Look::default());
+        let quality = Quality { steady: true, ..Quality::default() };
         // What is under it is black, and would be seen in the gaps.
         let ball = Item { shape: Shape::Ball, color: [0.0; 3], ..item(2, Vec3::ZERO, [1.0; 3]) };
         let hairs = vec![fur(Vec3::ZERO, strands)];
-        let frame = Frame { camera, look, items: vec![ball], hairs, ..frame() };
+        let frame = Frame { camera, look, quality, items: vec![ball], hairs, ..frame() };
         // The same part of the ball.
         mean(&draw(&renderer, &frame), [0.0; 2], 0.2 * 4.0 / height)
     };
@@ -144,8 +148,13 @@ fn hair_covers_what_is_under_it_from_near_and_from_far() {
 fn cloth_and_hair_cast_a_shadow() {
     let renderer = renderer();
     // The light falls to the right and backwards, on a wall a metre behind.
-    let sun =
-        Sun { direction: [-1.0, 0.0, 1.0], color: [1.0; 3], ambient: [0.0; 3], shadows: true };
+    let sun = Sun {
+        direction: [-1.0, 0.0, 1.0],
+        color: [1.0; 3],
+        ambient: [0.0; 3],
+        shadows: true,
+        ..Sun::default()
+    };
     let wall = || item(0, Vec3::new(0.0, 0.0, -1.5), [4.0, 4.0, 0.1]);
     let empty = Frame { sun, items: vec![wall()], ..frame() };
     let at = Vec3::new(-0.7, 0.0, 0.0);
@@ -168,6 +177,7 @@ fn a_bone_carries_a_cloth_and_a_hair() {
     model.color = [0.0; 3];
     let model = PlacedModel {
         model: "arm".to_string(),
+        coat: None,
         animation: Some(slide),
         expression: BTreeMap::new(),
         item: model,
@@ -195,8 +205,9 @@ fn cloth_and_hair_that_move_are_as_sharp_as_when_they_are_still() {
     // The last picture of 20 that follow each other against the same one alone.
     let lag = |frame: &dyn Fn(f32) -> Frame| {
         let steady = |step: u16| {
-            let look = Look { steady: true, contact_shade: false, ..Look::default() };
-            Frame { look: Some(look), ..frame(f32::from(step) * 0.05 - 0.5) }
+            let look = Look { contact_shade: false, ..Look::default() };
+            let quality = Quality { steady: true, ..Quality::default() };
+            Frame { look: Some(look), quality, ..frame(f32::from(step) * 0.05 - 0.5) }
         };
         let last = (0..20).map(|step| renderer.render_next(&steady(step), SIDE, SIDE).unwrap());
         let (last, alone) = (last.last().unwrap(), draw(&renderer, &steady(19)));
@@ -229,14 +240,15 @@ fn cloth_and_hair_that_move_are_as_sharp_as_when_they_are_still() {
 fn cloth_and_hair_are_seen_with_any_look_and_in_rooms() {
     let renderer = renderer();
     let looks = [
-        Look { bounced_light: true, ..Look::default() },
-        Look { many_lamps: true, steady: true, ..Look::default() },
-        Look { mirrors: true, contact_shade: true, ..Look::default() },
+        (Look { bounced_light: true, ..Look::default() }, Quality::default()),
+        (Look::default(), Quality { steady: true, many_lamps: true, ..Quality::default() }),
+        (Look { mirrors: true, contact_shade: true, ..Look::default() }, Quality::default()),
     ];
-    for look in looks {
-        let lamp = Lamp { color: [9.0; 3], reach: 9.0, shadows: true };
+    for (look, quality) in looks {
+        let lamp = Lamp { color: [9.0; 3], reach: 9.0, shadows: true, ..Lamp::default() };
         let frame = Frame {
             look: Some(look.clone()),
+            quality,
             lamps: vec![PlacedLamp { lamp, item: item(3, Vec3::Z * 3.0, [0.1; 3]) }],
             rooms: vec![item(4, Vec3::ZERO, [8.0; 3])],
             cloths: vec![sheet(Vec3::X)],
@@ -247,4 +259,65 @@ fn cloth_and_hair_are_seen_with_any_look_and_in_rooms() {
         let [cloth, hair, nothing] = [1.0, -1.0, 0.0].map(|x| mean(&image, [x, 0.0], 0.1));
         assert!(cloth > 60.0 && hair > 40.0 && nothing < 5.0, "{cloth} {hair} {nothing} {look:?}");
     }
+}
+
+/// A renderer with one material, which has the numbers of the cloth of the examples.
+fn with_material(source: &str) -> Renderer {
+    let numbers = ["satin", "velvet", "thin"].map(|name| (name.to_string(), 0.0.into()));
+    let material = MaterialArt {
+        source: source.to_string(),
+        numbers: numbers.into(),
+        images: BTreeMap::new(),
+        corners: None,
+        sees_behind: false,
+        reads_grid: false,
+        fills: false,
+    };
+    material.check().unwrap();
+    let mut renderer = Renderer::new().unwrap();
+    let materials = [("own".to_string(), material)].into();
+    let coated_cloths = ["own".to_string()].into();
+    renderer.load(&Art { materials, coated_cloths, ..Art::default() }).unwrap();
+    renderer
+}
+
+#[test]
+fn the_cloth_of_the_examples_looks_like_satin_velvet_and_a_thin_curtain() {
+    let renderer = with_material(include_str!("../../../examples/cloth/cloth.wgsl"));
+    // How bright it is with the sun there, turned to the side by an angle with that
+    // cosine and sine.
+    let of = |name: &str, much: f32, toward: f32, [cosine, sine]: [f32; 2]| {
+        let direction = [0.0, 0.0, toward];
+        let sun = Sun { direction, color: [0.5; 3], ambient: [0.0; 3], ..Sun::default() };
+        let numbers = [(name.to_string(), much.into())].into();
+        let coat = Some(Coat { name: "own".to_string(), numbers });
+        let mut cloth = PlacedCloth { coat, ..sheet(Vec3::ZERO) };
+        cloth.points.iter_mut().for_each(|it| *it = [it[0] * cosine, it[1], it[0] * sine]);
+        mean(&draw(&renderer, &Frame { sun, cloths: vec![cloth], ..frame() }), [0.0; 2], 0.08)
+    };
+    // Satin shines from the front, velvet where it turns away, and a thin one with the light behind it.
+    for (name, toward, turned) in
+        [("satin", 1.0, [1.0, 0.0]), ("velvet", 1.0, [0.259, 0.966]), ("thin", -1.0, [1.0, 0.0])]
+    {
+        let [cotton, own] = [0.0, 0.8].map(|much| of(name, much, toward, turned));
+        assert!(own > cotton + 15.0, "{name}: {own} {cotton}");
+    }
+}
+
+#[test]
+fn a_material_makes_holes_in_a_cloth_and_knows_its_size() {
+    // The right half is not there, nor what is lower than half a metre.
+    let renderer = with_material(
+        "fn surface(at: At, plain: Surface) -> Surface {
+            var out = plain;
+            out.is_unlit = true;
+            if at.uv.x > 0.5 || at.uv.y * at.size.y > 0.5 { out.opacity = 0; }
+            return out;
+        }",
+    );
+    let coat = Some(Coat { name: "own".to_string(), numbers: BTreeMap::new() });
+    let cloth = PlacedCloth { coat, ..sheet(Vec3::ZERO) };
+    let image = draw(&renderer, &Frame { cloths: vec![cloth], ..frame() });
+    let seen = [(-0.25, 0.25), (0.25, 0.25), (-0.25, -0.25)].map(|(x, y)| red(&image, x, y) > 100);
+    assert_eq!(seen, [true, false, false]);
 }

@@ -9,20 +9,25 @@
 
 mod flat;
 mod full;
+mod in_order;
+mod pieces;
 mod solid;
 mod tiles;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use forja_schema::{ScenePhysics, Space, TileMap};
 use glam::Vec3;
 
-pub use solid::{Ground, Ray, RayHit, Solid};
+pub use solid::{Ground, Hit, Ray, RayHit, Solid};
 
 /// Everything the physics remember between steps.
+#[derive(Clone)]
 pub struct Physics(Engine);
 
 /// 2D and 3D are two libraries with the same shape, and `engine.rs` is compiled once for each.
+#[derive(Clone)]
 enum Engine {
     Flat(Box<flat::Engine>),
     Full(Box<full::Engine>),
@@ -42,7 +47,7 @@ impl Physics {
     /// they can name.
     pub fn new(
         settings: &ScenePhysics,
-        maps: BTreeMap<String, TileMap>,
+        maps: Arc<BTreeMap<String, TileMap>>,
         solids: &mut [Solid],
     ) -> Self {
         let gravity = Vec3::from(settings.gravity);
@@ -56,7 +61,7 @@ impl Physics {
     /// [`Physics::began_touching`] and [`Physics::touching_pairs`] said this.
     pub fn resume(
         settings: &ScenePhysics,
-        maps: BTreeMap<String, TileMap>,
+        maps: Arc<BTreeMap<String, TileMap>>,
         solids: &mut [Solid],
         began_touching: Vec<(String, String)>,
         touching: BTreeSet<(String, String)>,
@@ -66,7 +71,8 @@ impl Physics {
         physics
     }
 
-    /// Moves `solids`, which are all there are now, by one step of game time.
+    /// Moves `solids`, which are all there are now in the order of their names, by one step of game
+    /// time.
     ///
     /// # Panics
     /// When a solid has a size, position, rotation or velocity that cannot be simulated.
@@ -74,9 +80,29 @@ impl Physics {
         in_either_space!(&mut self.0, engine => engine.step(seconds, solids));
     }
 
+    /// Whether things only move in x and y.
+    pub fn is_flat(&self) -> bool {
+        matches!(self.0, Engine::Flat(_))
+    }
+
     /// Ids of the solids that touched `id` after the last step, in order.
     pub fn touching(&self, id: &str) -> Vec<&str> {
         in_either_space!(&self.0, engine => engine.touching(id))
+    }
+
+    /// The strongest hit that `id` got in the last step.
+    pub fn hit(&self, id: &str) -> Option<Hit> {
+        in_either_space!(&self.0, engine => engine.hit(id))
+    }
+
+    /// The solid that `id` is deepest inside of after the last step, and how deep, in metres.
+    pub fn overlap(&self, id: &str) -> Option<(f32, &str)> {
+        in_either_space!(&self.0, engine => engine.overlap(id))
+    }
+
+    /// Where things fall to, in metres per second squared.
+    pub fn gravity(&self) -> Vec3 {
+        in_either_space!(&self.0, engine => engine.gravity())
     }
 
     /// Pairs of solids that began to touch during the last step, in order.

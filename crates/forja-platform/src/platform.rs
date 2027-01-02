@@ -6,7 +6,7 @@ use forja_schema::{Forces, TouchMark};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::joystick::{HatState, JoystickId};
 use sdl3::keyboard::Scancode;
-use sdl3::mouse::MouseWheelDirection;
+use sdl3::mouse::{MouseButton, MouseWheelDirection};
 use sdl3::rect::Rect;
 use sdl3::video::{Window, WindowFlags};
 use sdl3::{EventPump, Sdl};
@@ -42,8 +42,17 @@ pub struct Platform {
     close_on_escape: bool,
     is_closing: bool,
     has_focus: bool,
+    /// When SDL knew of the oldest press that nobody asked for yet, by its own clock.
+    pressed_at: Option<u64>,
+    captures_mouse: bool,
+    /// Whether clicks point at something instead of playing.
+    can_point: bool,
+    /// Where the last of those clicks was, in shares of the window.
+    pointed_at: Option<[f32; 2]>,
 }
 
+/// Frames that the speakers ask for each time unless somebody chooses: 2.7 ms.
+const BUFFER_FRAMES: u32 = 128;
 /// SDL's name for the screen system of each platform.
 const DRIVERS_WITH_WINDOWS: &[&str] = if cfg!(target_os = "windows") {
     &["windows"]
@@ -83,6 +92,10 @@ impl Platform {
             window: None,
             close_on_escape: false,
             is_closing: false,
+            pressed_at: None,
+            captures_mouse: false,
+            can_point: false,
+            pointed_at: None,
         };
         platform.poll();
         Ok(platform)
@@ -105,7 +118,8 @@ impl Platform {
         }
         let mut builder = video.window(&options.title, options.size.0, options.size.1);
         builder.resizable().high_pixel_density();
-        if options.fullscreen {
+        // Without it iOS draws its clock over the game.
+        if options.fullscreen || cfg!(target_os = "ios") {
             builder.fullscreen();
         }
         if !cfg!(target_os = "android") {
@@ -113,6 +127,7 @@ impl Platform {
         }
         let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
         self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
+        self.captures_mouse = options.capture_mouse;
         self.close_on_escape = options.close_on_escape;
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
@@ -148,18 +163,28 @@ impl Platform {
         self.touch = touch;
     }
 
-    /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time if the system
-    /// allows it.
+    /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time, or 128,
+    /// if the system allows it.
     ///
     /// # Errors
     /// When the computer has no sound system.
-    pub fn speakers(&self, buffer_frames: u32) -> Result<Speakers, PlatformError> {
-        Speakers::find(&self.sdl, buffer_frames)
+    pub fn speakers(&self, buffer_frames: Option<u32>) -> Result<Speakers, PlatformError> {
+        Speakers::find(&self.sdl, buffer_frames.unwrap_or(BUFFER_FRAMES))
     }
 
     /// Width and height of the window in pixels, or 0 without one.
     pub fn window_pixels(&self) -> (u32, u32) {
         self.window.map_or((0, 0), Window::size_in_pixels)
+    }
+
+    /// How many pictures the screen of the window shows in a second, if the system knows.
+    pub fn screen_rate(&self) -> Option<f64> {
+        let mode = self.window?.get_display().ok()?.get_mode().ok()?;
+        let [above, below] =
+            [mode.refresh_rate_numerator, mode.refresh_rate_denominator].map(f64::from);
+        // The exact number, such as 60000 / 1001, or else the rounded one.
+        let rate = if below > 0.0 { above / below } else { mode.refresh_rate.into() };
+        (rate > 0.0).then_some(rate)
     }
 
     /// The touch buttons and sticks to draw in the window. A phone always shows them; a computer,
@@ -201,6 +226,27 @@ impl Platform {
         &mut self.controls
     }
 
+    /// How long ago the oldest key, button or finger was pressed of those since the last call.
+    pub fn take_press(&mut self) -> Option<Duration> {
+        let pressed_at = self.pressed_at.take()?;
+        Some(Duration::from_nanos(crate::time::nanoseconds().saturating_sub(pressed_at)))
+    }
+
+    /// Lets the player point at something with a click, or ends it. Meanwhile the mouse is free, and the
+    /// click that brings the window to the front counts too.
+    pub fn let_point(&mut self, can_point: bool) {
+        let Some(window) = self.window.filter(|_| can_point != self.can_point) else { return };
+        self.can_point = can_point;
+        self.pointed_at = None;
+        sdl3::hint::set("SDL_MOUSE_FOCUS_CLICKTHROUGH", if can_point { "1" } else { "0" });
+        self.sdl.mouse().set_relative_mouse_mode(window, self.captures_mouse && !can_point);
+    }
+
+    /// Where the player pointed at since the last call, in shares of the width and height of the window.
+    pub fn take_point(&mut self) -> Option<[f32; 2]> {
+        self.pointed_at.take()
+    }
+
     /// Makes the player feel `forces` on every device that can, until the next call. Without one
     /// a wheel stops by itself in half a second. They also stop while another window is in use.
     pub fn feel(&mut self, forces: &Forces) {
@@ -228,6 +274,9 @@ impl Platform {
     }
 
     fn handle(&mut self, event: Event) {
+        if is_press(&event) {
+            self.pressed_at.get_or_insert(event.get_timestamp());
+        }
         match event {
             Event::Window { win_event: WindowEvent::FocusLost, .. } => {
                 self.has_focus = false;
@@ -297,7 +346,12 @@ impl Platform {
                 let notches = integer_y as f32;
                 self.controls.push(scroll, if is_flipped { -notches } else { notches });
             }
-            Event::MouseButtonDown { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, true),
+            Event::MouseButtonDown { mouse_btn, x, y, .. } => {
+                if self.can_point && mouse_btn == MouseButton::Left {
+                    self.pointed_at = self.window.map(|window| share_of(window.size(), [x, y]));
+                }
+                self.press_mouse(mouse_btn as u8, true);
+            }
             Event::MouseButtonUp { mouse_btn, .. } => self.press_mouse(mouse_btn as u8, false),
             Event::JoyAxisMotion { which, axis_idx, value, .. } => {
                 if let Some(device) = self.numbered_device(which) {
@@ -346,6 +400,22 @@ impl Platform {
             self.controls.press(KEYBOARD_AND_MOUSE, control, is_down);
         }
     }
+}
+
+fn is_press(event: &Event) -> bool {
+    match event {
+        Event::KeyDown { repeat, .. } => !repeat,
+        Event::JoyHatMotion { state, .. } => *state != HatState::Centered,
+        Event::GamepadButtonDown { .. }
+        | Event::JoyButtonDown { .. }
+        | Event::MouseButtonDown { .. }
+        | Event::FingerDown { .. } => true,
+        _ => false,
+    }
+}
+
+fn share_of((width, height): (u32, u32), [x, y]: [f32; 2]) -> [f32; 2] {
+    [x / width.max(1) as f32, y / height.max(1) as f32]
 }
 
 /// The whole window when the system does not say which part is free.
