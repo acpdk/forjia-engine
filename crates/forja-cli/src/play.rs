@@ -233,6 +233,8 @@ async fn show<'a, G: Game>(
     {
         renderer.get_ready(&picture.frame, picture.size).map_err(render_failure)?;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    forja_platform::give_back_memory();
     let screen = Screen::start(renderer, Some(window), clock, options.quality_mode);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) =
