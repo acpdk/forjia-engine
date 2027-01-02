@@ -18,7 +18,7 @@ fn arena() -> Scene {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, ticks, players: None, spans: Vec::new() }
 }
 
 #[test]
@@ -79,7 +79,8 @@ fn a_stick_walks_as_fast_as_the_keys_and_half_a_stick_half_as_fast() {
     let walked = |actions: &[&str], x: f32| {
         let mut inputs = idle(60);
         let actions = actions.iter().map(ToString::to_string).collect();
-        inputs.spans = vec![InputSpan { from: 0, to: 60, actions, axes: [("x".into(), x)].into() }];
+        inputs.spans =
+            vec![InputSpan { from: 0, to: 60, player: 0, actions, axes: [("x".into(), x)].into() }];
         let arena = arena();
         let mut replay = Replay::new(&Collector, &arena, &inputs);
         let start = replay.world().bodies["player"].position.x;

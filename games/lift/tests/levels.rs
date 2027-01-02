@@ -11,8 +11,8 @@ const FLAT_WIN: &str = include_str!("../inputs/flat_win.json");
 const FULL_WIN: &str = include_str!("../inputs/full_win.json");
 /// Hashes change only when the rules, the example files, the physics or the simulation change.
 const WINS: [(&str, &str, u64, u64, Climb); 2] = [
-    (FLAT, FLAT_WIN, 637, 0xd446_a736_12d4_d5b2, Climb { jumps: 1, bumps: 3 }),
-    (FULL, FULL_WIN, 659, 0xc57f_d43f_920e_75a4, Climb { jumps: 1, bumps: 5 }),
+    (FLAT, FLAT_WIN, 646, 0x98c4_d176_ae43_d2c0, Climb { jumps: 1, bumps: 4 }),
+    (FULL, FULL_WIN, 667, 0x338f_4289_6720_4d29, Climb { jumps: 1, bumps: 7 }),
 ];
 
 fn play(scene: &Scene, inputs: &InputLog) -> (Status, u64, Climb) {
@@ -23,8 +23,9 @@ fn play(scene: &Scene, inputs: &InputLog) -> (Status, u64, Climb) {
 
 fn holding(ticks: u64, actions: &[&str], x: f32) -> InputLog {
     let actions = actions.iter().map(ToString::to_string).collect();
-    let span = InputSpan { from: 0, to: ticks, actions, axes: [("x".to_string(), x)].into() };
-    InputLog { format: 1, ticks, spans: vec![span] }
+    let span =
+        InputSpan { from: 0, to: ticks, player: 0, actions, axes: [("x".to_string(), x)].into() };
+    InputLog { format: 1, ticks, players: None, spans: vec![span] }
 }
 
 #[test]
@@ -57,6 +58,33 @@ fn holding_the_button_jumps_again_only_after_landing() {
         // A jump at 5 m/s lasts 1.02 s.
         let (status, _, state) = play(&scene, &holding(600, &["jump"], 0.0));
         assert_eq!((status, state.jumps), (Status::Playing, 5));
+    }
+}
+
+/// Walking against the corner of the lift added to the jump of a `dynamic` capsule: 1.96 metres in
+/// tick 38, and no jump at all from tick 46.
+#[test]
+fn a_jump_at_the_corner_of_the_lift_is_as_high_as_on_the_ground() {
+    for scene in [FLAT, FULL] {
+        let scene = parse_scene(scene).unwrap();
+        for jump in 10..90 {
+            let mut inputs = holding(200, &[], 1.0);
+            let actions = ["jump".to_string()].into();
+            inputs.spans.push(InputSpan {
+                from: jump,
+                to: jump + 1,
+                player: 0,
+                actions,
+                axes: [].into(),
+            });
+            let mut replay = Replay::new(&Climber, &scene, &inputs);
+            replay.run_until(jump);
+            let start = replay.world().bodies["player"].position.y;
+            replay.step();
+            while replay.world().bodies["player"].velocity.y > 0.0 && replay.step() {}
+            let height = replay.world().bodies["player"].position.y - start;
+            assert!((height - 1.25).abs() < 0.02, "{height} metres, jumping in tick {jump}");
+        }
     }
 }
 

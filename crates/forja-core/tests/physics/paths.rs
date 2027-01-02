@@ -4,6 +4,9 @@ use forja_core::{Path, Trip, Vec3, World};
 use forja_schema::{Character, Entity, EntityPhysics, Motion, Scene, Shape, Space};
 
 use super::characters::{SHAPES, block, person, ramp, rubble, stairs};
+use super::lands::{height, hills, with_land};
+use super::platforms::PLATFORM;
+use super::tiles::{level as tiled, rows};
 use super::{SECOND, SPACES, at_the_start, cube, dynamic, fixed, floor, play, scene, weightless};
 
 /// To a place at the height of the middle of a person that stands on `y`.
@@ -393,4 +396,29 @@ fn a_character_that_the_rules_removed_has_no_path() {
     }
     let level = scene(Space::Full, vec![floor(), person(Shape::Capsule, 0.0, 0.0)]);
     play(&level, 1, remove, |_| ());
+}
+
+#[test]
+fn a_path_goes_over_ground_made_of_heights() {
+    let (heights, size) = (hills(), [128.0, 6.0, 128.0]);
+    let high = |x: f32, z: f32| height(&heights, size, Vec3::new(x, 0.0, z));
+    let person = person(Shape::Capsule, -8.0, high(-8.0, 0.0) + 0.02);
+    let level = with_land(heights.clone(), size, vec![person]);
+    let path = path(&level, to(6.0, high(6.0, 5.0), 5.0));
+    assert!(path.arrives, "{path:?}");
+    assert!(left_after(&level, &path, 8) < 0.3);
+}
+
+#[test]
+fn a_path_goes_under_and_along_a_platform() {
+    for space in SPACES {
+        // Two metres over the floor, which is at -1.
+        for (feet, name) in [(-1.0, "under"), (1.0, "along")] {
+            let mut level = tiled(space, rows(&PLATFORM), fixed(), Vec::new());
+            level.entities.push(person(Shape::Capsule, -1.0, feet + 0.005));
+            let path = path(&level, to(1.0, feet, 0.0));
+            assert!(path.arrives, "{space:?} {name} {path:?}");
+            assert!(left_after(&level, &path, 4) < 0.1, "{space:?} {name}");
+        }
+    }
 }

@@ -20,30 +20,78 @@ pub(crate) struct ShadowMap {
     pub(crate) matrix: Mat4,
     /// Metres that one of its pixels measures.
     pub(crate) pixel: f32,
+    /// Whole pixels that it has moved to the right and down from the centre of the scene.
+    pub(crate) origin: (i32, i32),
+    /// Metres from its nearest to its furthest place, when its shadows are as soft as real ones, or 0.
+    pub(crate) soft: f32,
 }
 
-/// The maps that cover what the camera sees of `items`, the finest first.
+/// Room around what matters, so that its shadow is as fine where it meets the floor.
+const AROUND: f32 = 1.25;
+
+/// The ball around `items`: its middle and its radius.
+pub(crate) fn ball_of(items: &[Item]) -> Option<(Vec3, f32)> {
+    let middles = || items.iter().map(|it| Vec3::from(it.position));
+    let middle = middles().reduce(Vec3::min)?.midpoint(middles().reduce(Vec3::max)?);
+    let reach =
+        |it: &Item| middle.distance(it.position.into()) + Vec3::from(it.size).length() / 2.0;
+    let radius = items.iter().map(reach).fold(0.0, f32::max) * AROUND;
+    let is_known = middle.is_finite() && radius.is_finite() && radius > 0.0;
+    // It grows in steps, so that the shadows do not shake while what matters moves apart.
+    is_known.then(|| (middle, radius_step(radius)))
+}
+
+/// The nearest of eight steps between each power of 2 and the next that is not less than `radius`.
+fn radius_step(radius: f32) -> f32 {
+    let power = steady(radius, false);
+    let step = power / 8.0;
+    if power < radius { (radius / step).ceil() * step } else { radius }
+}
+
+/// Metres of a pixel of its map that are always enough for what matters. Very near it the usual maps are
+/// finer, but so fine that the edge of the real sun does not fit in what the shader reads.
+const FINE_ENOUGH: f32 = 0.004;
+
+/// The maps that cover what the camera sees of `items`, the finest first. When `matters` fits in a map
+/// finer than the second one, or fine enough, the first is of it, and the second begins where the first did.
 pub(crate) fn maps_of(
     sun: &Sun,
     camera: &Camera,
     aspect: f32,
     items: &[Item],
+    matters: Option<(Vec3, f32)>,
 ) -> Option<[ShadowMap; MAPS]> {
+    let ends = sun.shadow_ends;
     let sun = Vec3::from(sun.direction).normalize_or_zero();
     let eye = Eye::new(camera, aspect);
-    let (near, far) = range_of(items, eye.place, eye.forward)?;
-    let (near, far) = (steady(near.max(NEAR_METRES), false), steady(far, true).min(FAR_METRES));
+    let (near, far) = reach_of(items, eye.place, eye.forward)?;
     let (lowest, highest) = range_of(items, Vec3::ZERO, sun)?;
     if sun == Vec3::ZERO || near >= far || lowest >= highest {
         return None;
     }
+    // A picture that ends sooner than what was rehearsed has finer maps without it.
+    let ends = ends.filter(|[first, _, third]| {
+        near < *first && *third < far && matches!(camera.projection, Projection::Perspective { .. })
+    });
     let mut start = near;
-    Some(std::array::from_fn(|index| {
-        let end = end_of(index, near, far);
+    let mut maps: [ShadowMap; MAPS] = std::array::from_fn(|index| {
+        let rehearsed = ends.and_then(|ends| ends.get(index).copied());
+        let last = if ends.is_some() { far } else { end_of(index, near, far) };
+        let end = rehearsed.unwrap_or(last);
         let (middle, radius) = eye.ball_around(start, end);
         start = end;
         look_from(sun, middle, radius, (lowest, highest))
-    }))
+    });
+    if let ([first, second, ..], Some((middle, radius))) = (&mut maps, matters) {
+        let subject = look_from(sun, middle, radius, (lowest, highest));
+        if subject.pixel < second.pixel.max(FINE_ENOUGH) {
+            *first = ShadowMap { soft: highest - lowest, ..subject };
+            let end = ends.map_or(end_of(1, near, far), |[_, end, _]| end);
+            let (middle, radius) = eye.ball_around(near, end);
+            *second = look_from(sun, middle, radius, (lowest, highest));
+        }
+    }
+    Some(maps)
 }
 
 /// The map that covers a room, with the shadows that `items` out of it cast in it.
@@ -56,7 +104,7 @@ pub(crate) fn map_of_room(sun: &Sun, room: &Item, items: &[Item]) -> Option<Shad
 }
 
 /// Nearest and furthest that things are from `from` along `direction`.
-fn range_of(items: &[Item], from: Vec3, direction: Vec3) -> Option<(f32, f32)> {
+pub(crate) fn range_of(items: &[Item], from: Vec3, direction: Vec3) -> Option<(f32, f32)> {
     let mut range = (f32::INFINITY, f32::NEG_INFINITY);
     for item in items {
         let middle = (Vec3::from(item.position) - from).dot(direction);
@@ -77,7 +125,7 @@ fn steady(metres: f32, is_above: bool) -> f32 {
 }
 
 /// Where the part `index` of the depth ends.
-fn end_of(index: usize, near: f32, far: f32) -> f32 {
+pub(crate) fn end_of(index: usize, near: f32, far: f32) -> f32 {
     let step = index.saturating_add(1);
     let share = step as f32 / MAPS as f32;
     let first = near.max(far * NEAREST_PART);
@@ -126,21 +174,38 @@ impl Eye {
     }
 }
 
-/// Looks from the sun at a ball. Everything between `lowest` and `highest` towards the sun may cast
+/// The radius of the smallest ball around what a camera sees between two distances, with half the diagonal
+/// of its view at one metre.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn radius_of(near: f32, far: f32, half_diagonal: f32) -> f32 {
+    let eye = Eye { place: Vec3::ZERO, forward: Vec3::Z, half_diagonal: (0.0, half_diagonal) };
+    eye.ball_around(near, far).1
+}
+
+/// The nearest and furthest that the maps of a picture reach.
+pub(crate) fn reach_of(items: &[Item], place: Vec3, forward: Vec3) -> Option<(f32, f32)> {
+    let (near, far) = range_of(items, place, forward)?;
+    Some((steady(near.max(NEAR_METRES), false), steady(far, true).min(FAR_METRES)))
+}
+
+/// Looks from the sun, or from where the rain comes, at a ball. Everything between `lowest` and `highest` towards the sun may cast
 /// a shadow on it.
-fn look_from(sun: Vec3, middle: Vec3, radius: f32, (lowest, highest): (f32, f32)) -> ShadowMap {
+pub(crate) fn look_from(
+    sun: Vec3,
+    middle: Vec3,
+    radius: f32,
+    (lowest, highest): (f32, f32),
+) -> ShadowMap {
     let across = sun.any_orthonormal_vector();
     let up = sun.cross(across);
     let pixel = 2.0 * radius / SIDE as f32;
     // Moves by whole pixels, so that the edges of the shadows do not shake.
-    let row = |axis: Vec3| {
-        let start = (middle.dot(axis) / pixel).floor() * pixel;
-        (axis / radius).extend(-start / radius)
-    };
+    let start = |axis: Vec3| (middle.dot(axis) / pixel).floor();
+    let row = |axis: Vec3| (axis / radius).extend(-start(axis) * pixel / radius);
     let depth = highest - lowest;
     let away = (-sun / depth).extend(highest / depth);
     let matrix = Mat4::from_cols(row(across), row(up), away, Vec4::W).transpose();
-    ShadowMap { matrix, pixel }
+    ShadowMap { matrix, pixel, origin: (start(across) as i32, -start(up) as i32), soft: 0.0 }
 }
 
 #[cfg(test)]
@@ -153,7 +218,7 @@ mod tests {
         let projection = Projection::Perspective { fov_degrees: 60.0 };
         let target = (position + forward).into();
         let camera = Camera { position: position.into(), target, projection };
-        maps_of(&Sun::default(), &camera, 1.5, items).unwrap()
+        maps_of(&Sun::default(), &camera, 1.5, items, None).unwrap()
     }
 
     fn cube(position: [f32; 3], side: f32) -> Item {
@@ -214,16 +279,75 @@ mod tests {
     }
 
     #[test]
+    fn rehearsed_ends_make_near_shadows_finer_until_they_do_not_fit() {
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0, 1.0, 0.0], target: [0.0, 1.0, -1.0], projection };
+        let maps = |shadow_ends, far: f32| {
+            let sun = Sun { shadow_ends, ..Sun::default() };
+            let things = [cube([0.0, 0.0, -2.0], 1.0), cube([0.0, 0.0, -far], 1.0)];
+            let maps = maps_of(&sun, &camera, 1.5, &things, None).unwrap();
+            maps.map(|it| it.pixel)
+        };
+        let ends = Some([3.0, 9.0, 50.0]);
+        let (usual, rehearsed) = (maps(None, 300.0), maps(ends, 300.0));
+        assert!(rehearsed[0] * 3.0 < usual[0], "{usual:?} {rehearsed:?}");
+        assert!(rehearsed.is_sorted());
+        // The last map still reaches the furthest thing.
+        assert!(rehearsed[3] >= usual[3]);
+        assert_eq!(maps(ends, 20.0), maps(None, 20.0));
+    }
+
+    #[test]
+    fn what_matters_has_the_finest_map_and_the_second_one_begins_nearer() {
+        let projection = Projection::Perspective { fov_degrees: 60.0 };
+        let camera = Camera { position: [0.0, 1.0, 0.0], target: [0.0, 1.0, -1.0], projection };
+        let things = [cube([0.0, 0.0, -0.5], 0.1), cube([0.0, 0.0, -200.0], 1.0)];
+        let maps = |matters: &[Item]| {
+            maps_of(&Sun::default(), &camera, 1.5, &things, ball_of(matters)).unwrap()
+        };
+        let actor = cube([0.0, 0.0, -4.0], 1.0);
+        let [usual, focused] = [maps(&[]), maps(&[actor])];
+        assert!(focused[0].pixel < usual[1].pixel && focused[0].soft > 0.0);
+        let middle = focused[0].matrix.project_point3(Vec3::from(actor.position));
+        assert!(middle.truncate().length() < 0.01, "{middle}");
+        assert!(focused[1].pixel >= usual[1].pixel);
+        assert_eq!(focused.map(|it| it.soft)[1..], [0.0; 3]);
+        assert_eq!([focused[2].pixel, focused[3].pixel], [usual[2].pixel, usual[3].pixel]);
+        // A map of something so large would be coarser than those it has.
+        let large = maps(&[cube([0.0, 0.0, -100.0], 150.0)]);
+        assert_eq!(large.map(|it| it.pixel), usual.map(|it| it.pixel));
+        assert!(ball_of(&[cube([0.0, f32::NAN, 0.0], 1.0)]).is_none());
+        // Very near it the usual maps are finer, and its shadow stays as soft as it was.
+        let small = cube([0.0, 1.0, -0.3], 0.6);
+        let projection = Projection::Perspective { fov_degrees: 5.0 };
+        let camera = Camera { projection, ..camera };
+        let matters = ball_of(std::slice::from_ref(&small));
+        let near = maps_of(&Sun::default(), &camera, 1.5, &[small], matters).unwrap();
+        assert!(near[1].pixel < near[0].pixel && near[0].soft > 0.0);
+    }
+
+    #[test]
+    fn the_ball_around_what_matters_has_all_and_grows_in_steps() {
+        let pair = |away| [cube([0.0; 3], 1.0), cube([away, 0.0, 0.0], 1.0)];
+        let radius = |away| ball_of(&pair(away)).unwrap().1;
+        assert_eq!(radius(2.0), radius(2.01));
+        for away in [0.0, 0.3, 1.0, 5.0, 40.0] {
+            let least = (away / 2.0 + 3.0_f32.sqrt() / 2.0) * AROUND;
+            assert!((least..least * 1.13).contains(&radius(away)), "{away} {}", radius(away));
+        }
+    }
+
+    #[test]
     fn nothing_to_draw_or_no_direction_has_no_shadows() {
         let projection = Projection::Orthographic { height: 1.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
-        assert!(maps_of(&Sun::default(), &camera, 1.0, &[]).is_none());
+        assert!(maps_of(&Sun::default(), &camera, 1.0, &[], None).is_none());
         let sun = Sun { direction: [0.0; 3], ..Sun::default() };
         let thing = cube([0.0; 3], 1.0);
-        assert!(maps_of(&sun, &camera, 1.0, &[thing]).is_none());
+        assert!(maps_of(&sun, &camera, 1.0, &[thing], None).is_none());
         let broken = cube([f32::NAN, f32::INFINITY, 0.0], 1.0);
-        assert!(maps_of(&Sun::default(), &camera, 1.0, &[broken]).is_none());
+        assert!(maps_of(&Sun::default(), &camera, 1.0, &[broken], None).is_none());
         let behind = cube([0.0, 0.0, 50.0], 1.0);
-        assert!(maps_of(&Sun::default(), &camera, 1.0, &[behind]).is_none());
+        assert!(maps_of(&Sun::default(), &camera, 1.0, &[behind], None).is_none());
     }
 }

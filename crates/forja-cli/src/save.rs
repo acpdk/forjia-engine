@@ -1,3 +1,5 @@
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser writes no files"))]
+
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -37,7 +39,7 @@ impl SavedGame {
         tick: u64,
     ) -> Result<Replay<'a, G>, Envelope> {
         let mut replay = self.replay(game, levels, inputs)?;
-        let first = replay.world().tick();
+        let first = replay.world().ticks_played();
         if tick < first {
             let summary = format!("tick {tick} is before the saved game, which is at tick {first}");
             return Err(Envelope::bad_input(summary, Value::Null).with_next(
@@ -78,14 +80,14 @@ pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope,
     let SaveOptions { files, tick, out } = options;
     check_output_path(out, "json")?;
     let (levels, inputs) = files.read(game)?;
-    refuse_to_replace(&files.inputs, &levels, out)?;
+    refuse_to_replace([&files.inputs], &levels, out)?;
     let replay = files.from.replay_until(game, &levels, &inputs, tick.unwrap_or(u64::MAX))?;
     let text = replay
         .world()
         .save()
         .map_err(|error| Envelope::check_failed(error.to_string(), Value::Null))?;
     write_text(out, &text)?;
-    let reached = replay.world().tick();
+    let reached = replay.world().ticks_played();
     let data = json!({ "file": out.display().to_string(), "tick": reached, "bytes": text.len() });
     let envelope = Envelope::success(format!("Saved the game at tick {reached}"), data)
         .with_next("Give the file to --from, with inputs that start at the next tick.");
@@ -96,11 +98,15 @@ pub(crate) fn save<G: Game>(game: &G, options: &SaveOptions) -> Result<Envelope,
     })
 }
 
-/// The scenes and the inputs are JSON too, and losing them is easy.
-fn refuse_to_replace(inputs: &str, levels: &LevelFiles, out: &Path) -> Result<(), Envelope> {
+/// The scenes and the other files that a command reads are JSON too, and losing them is easy.
+pub(crate) fn refuse_to_replace<'a>(
+    others: impl IntoIterator<Item = &'a String>,
+    levels: &LevelFiles,
+    out: &Path,
+) -> Result<(), Envelope> {
     let Ok(out) = out.canonicalize() else { return Ok(()) };
     let same = |path: &String| Path::new(path).canonicalize().is_ok_and(|path| path == out);
-    let mut read = levels.scenes().map(|(file, _)| file).chain([inputs.to_string()]);
+    let mut read = levels.scenes().map(|(file, _)| file).chain(others.into_iter().cloned());
     match read.find(same) {
         None => Ok(()),
         Some(path) => {

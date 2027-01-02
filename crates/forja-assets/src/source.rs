@@ -1,5 +1,4 @@
-use std::fs::File;
-use std::io::Read;
+use std::io::ErrorKind;
 use std::path::{Component, Path};
 
 use gltf::json::validation::Checked;
@@ -10,6 +9,8 @@ use crate::AssetError;
 
 /// Largest model file.
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
+/// Largest text file.
+const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// Longest part of a path that is repeated in a message.
 const MAX_SHOWN: usize = 200;
 const GLB_MAGIC: &[u8] = b"glTF";
@@ -84,7 +85,10 @@ pub(crate) fn refuse_uri(uri: &str) -> AssetError {
 }
 
 /// Reads a file inside `folder`, so that a scene from elsewhere cannot name any other.
-pub(crate) fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
+///
+/// # Errors
+/// When it cannot be read, is too large or is outside the folder.
+pub fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
     let shown: String = file.chars().take(MAX_SHOWN).collect();
     let is_inside = Path::new(file).components().all(|part| matches!(part, Component::Normal(_)));
     if file.is_empty() || !is_inside || file.contains(['\\', ':']) {
@@ -101,27 +105,30 @@ pub(crate) fn read(folder: &Path, file: &str) -> Result<Vec<u8>, AssetError> {
     };
     let path = folder.join(file);
     // A link inside the folder may lead out of it.
-    let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
-    let real = |path: &Path| path.canonicalize().map_err(|error| fail(error.to_string()));
-    let path = real(&path)?;
-    if !path.starts_with(real(folder)?) {
+    if !forja_files::is_inside(folder, &path).map_err(|error| fail(error.to_string()))? {
         return Err(fail("a link that leads out of the folder of the scene".to_string()));
     }
-    if !std::fs::metadata(&path).map_err(|error| fail(error.to_string()))?.is_file() {
-        return Err(fail("not a regular file".to_string()));
-    }
-    let file = File::open(path).map_err(|error| fail(error.to_string()))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| fail(error.to_string()))?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(AssetError::new(
-            format!("{shown} is larger than the limit of {MAX_BYTES} bytes"),
+    forja_files::read(&path, MAX_BYTES).map_err(|error| match error.kind() {
+        ErrorKind::FileTooLarge => AssetError::new(
+            format!("{shown} is {error}"),
             "Export it with fewer triangles or smaller textures.",
-        ));
+        ),
+        _ => fail(error.to_string()),
+    })
+}
+
+/// Reads a text file inside `folder`, such as a material.
+///
+/// # Errors
+/// When it cannot be read, is too large or is not text.
+pub fn read_text(folder: &Path, file: &str) -> Result<String, AssetError> {
+    let bytes = read(folder, file)?;
+    if bytes.len() > MAX_TEXT_BYTES {
+        let message = format!("the file takes more than {MAX_TEXT_BYTES} bytes");
+        return Err(AssetError::new(message, "Split it, or remove what is not used."));
     }
-    Ok(bytes)
+    let fail = |_| AssetError::new("the file is not text", "Write it as UTF-8 text.");
+    String::from_utf8(bytes).map_err(fail)
 }
 
 /// Finds the mistakes that make the validation or the reader of the `gltf` crate panic or take

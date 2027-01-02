@@ -1,3 +1,4 @@
+use forja_schema::Lamp;
 use glam::{Mat4, Vec3, Vec4Swizzles};
 
 use crate::PlacedLamp;
@@ -28,10 +29,11 @@ pub(crate) struct LampTiles {
 impl LampTiles {
     /// When there are too many, the furthest from `eye` do not light. Without `matrix`, which goes
     /// from the scene to the picture, every lamp is in every tile. `kept` has the shadows of each one
-    /// when they are shared out before.
+    /// when they are shared out before, and `flat` says where the flat ones are.
     pub(crate) fn new(
         placed: &[PlacedLamp],
         kept: Option<&[Option<LampShadow>]>,
+        flat: &[f32],
         matrix: Option<Mat4>,
         eye: Vec3,
         (width, height): (u32, u32),
@@ -42,7 +44,10 @@ impl LampTiles {
             None => Some([0, 0, u32::MAX, u32::MAX]),
         };
         let shadow = |index| kept.and_then(|kept| *kept.get(index)?);
-        let seen = |(index, it): (usize, &PlacedLamp)| Some((area(it)?, it.clone(), shadow(index)));
+        let flat = |index| flat.get(index).copied().unwrap_or_default();
+        let seen = |(index, it): (usize, &PlacedLamp)| {
+            Some((area(it)?, it.clone(), (shadow(index), flat(index))))
+        };
         let mut lamps: Vec<_> = placed.iter().enumerate().filter_map(seen).collect();
         lamps.sort_by(|(_, a, _), (_, b, _)| reach_from(a, eye).total_cmp(&reach_from(b, eye)));
         lamps.truncate(MAX_LAMPS);
@@ -61,14 +66,14 @@ impl LampTiles {
         let shadow_side = side_of(placed.iter().filter(|it| it.lamp.shadows).count());
         let mut shadows = Vec::new();
         let mut numbers = Vec::new();
-        for (_, placed, shadow) in &lamps {
+        for (_, placed, (shadow, flat)) in &lamps {
             let asks = kept.is_none() && placed.lamp.shadows && shadows.len() < MAX_SHADOWS;
             let new = asks.then(|| LampShadow::new(placed, shadows.len(), shadow_side));
             let shadow = shadow.or(new);
-            numbers.extend(lamp_numbers(placed, shadow));
+            numbers.extend(lamp_numbers(placed, shadow, *flat));
             shadows.extend(shadow);
         }
-        numbers.resize(MAX_LAMPS.saturating_mul(12), 0.0);
+        numbers.resize(MAX_LAMPS.saturating_mul(LAMP_NUMBERS), 0.0);
         let lamps = to_bytes(&numbers);
         Self { lamps, size, tiles, shadows, shadow_side, are_kept: kept.is_some() }
     }
@@ -77,13 +82,38 @@ impl LampTiles {
 /// First and last tiles, left, top, right and bottom.
 type Area = [u32; 4];
 
-/// A lamp as `light.wgsl` reads it.
-pub(crate) fn lamp_numbers(placed: &PlacedLamp, shadow: Option<LampShadow>) -> [f32; 12] {
+/// Numbers of each lamp for `light.wgsl`.
+pub(crate) const LAMP_NUMBERS: usize = 16;
+
+/// A lamp as `light.wgsl` reads it. `flat` is 1 plus the row of its flat shadows, or 0.
+pub(crate) fn lamp_numbers(
+    placed: &PlacedLamp,
+    shadow: Option<LampShadow>,
+    flat: f32,
+) -> [f32; LAMP_NUMBERS] {
     let [red, green, blue] = placed.lamp.color;
     let [x, y, z] = placed.item.position;
     let side = shadow.map_or(0.0, |it| it.side as f32);
     let [across, up, deep, first] = shadow.map_or([0.0; 4], |it| it.numbers);
-    [x, y, z, placed.lamp.reach, red, green, blue, side, across, up, deep, first]
+    let Lamp { reach, softness, .. } = placed.lamp;
+    [
+        x,
+        y,
+        z,
+        reach,
+        red,
+        green,
+        blue,
+        side,
+        across,
+        up,
+        deep,
+        first,
+        flat,
+        softness / 2.0,
+        placed.width() / 2.0,
+        0.0,
+    ]
 }
 
 /// How far a place is from where a lamp ends; less than 0 inside.
@@ -119,7 +149,7 @@ fn area_of(
 
 #[cfg(test)]
 mod tests {
-    use forja_schema::{Camera, Lamp, Projection, Shape};
+    use forja_schema::{Camera, Projection, Shape};
 
     use super::*;
     use crate::Item;
@@ -129,7 +159,7 @@ mod tests {
         let rotation = [0.0, 0.0, 0.0, 1.0];
         let (shape, size, color) = (Shape::Box, [0.0; 3], [1.0; 3]);
         let item = Item { id: 0, shape, position, rotation, size, color };
-        PlacedLamp { lamp: Lamp { color, reach, shadows: false }, item }
+        PlacedLamp { lamp: Lamp { color, reach, ..Lamp::default() }, item }
     }
 
     /// The lamps of each tile of a picture of 128 x 64 pixels that shows 4 x 2 metres.
@@ -137,7 +167,8 @@ mod tests {
         let projection = Projection::Orthographic { height: 2.0 };
         let camera = Camera { position: [0.0, 0.0, 5.0], target: [0.0; 3], projection };
         let matrix = view_projection(&camera, 2.0);
-        let found = LampTiles::new(lamps, None, Some(matrix), Vec3::new(0.0, 0.0, 5.0), (128, 64));
+        let found =
+            LampTiles::new(lamps, None, &[], Some(matrix), Vec3::new(0.0, 0.0, 5.0), (128, 64));
         assert_eq!(found.size, (4, 2));
         let tile = |bytes: &[u8]| u128::from_le_bytes(bytes.try_into().unwrap());
         found.tiles.chunks(16).map(tile).collect()

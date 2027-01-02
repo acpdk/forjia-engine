@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
+use crate::Quality;
+use forja_pieces::Piece;
 use forja_schema::{
-    Camera, Cloth, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation, NEAR_METRES,
-    Projection, Shape, Sky, Sprite, Sun, Text, Water,
+    Actor, Camera, Cloth, Coat, Emitter, FAR_METRES, Fog, Hair, Label, Lamp, Look, ModelAnimation,
+    NEAR_METRES, Paint, Projection, Shape, Sky, Sprite, Sun, Text, TileChanges, Water, Wind,
 };
 use glam::camera::rh::{proj::directx, view};
 use glam::{Mat4, Vec3};
@@ -22,12 +24,26 @@ pub struct Frame {
     pub fog: Option<Fog>,
     /// How the light becomes a picture.
     pub look: Option<Look>,
+    /// What the engine decides about it.
+    pub quality: Quality,
+    /// The box of each thing that the `focus` of its look names.
+    pub focused: Vec<Item>,
     /// Everything to draw as a shape.
     pub items: Vec<Item>,
+    /// Everything to draw as a shape with a material of the game.
+    pub coats: Vec<PlacedCoat>,
+    /// Those whose material fills them. The renderer looks for them in `coats` and brings them here.
+    pub fills: Vec<PlacedCoat>,
     /// Everything to draw as a model.
     pub models: Vec<PlacedModel>,
+    /// Models that are in many places at once.
+    pub groups: Vec<PlacedGroup>,
+    /// Everything to draw as a piece of something that broke.
+    pub pieces: Vec<PlacedPiece>,
     /// Everything to draw as a sprite.
     pub sprites: Vec<PlacedSprite>,
+    /// Everything to draw as a puppet.
+    pub puppets: Vec<PlacedPuppet>,
     /// Every tile map to draw.
     pub maps: Vec<PlacedMap>,
     /// Every light besides the sun.
@@ -37,8 +53,14 @@ pub struct Frame {
     pub rooms: Vec<Item>,
     /// All the water to draw.
     pub waters: Vec<PlacedWater>,
+    /// What flows or piles up in the pools.
+    pub pools: Vec<PlacedPool>,
+    /// The rings on the water, from what moves in it.
+    pub ripples: Vec<PlacedRipple>,
     /// All the particles to draw.
     pub effects: Vec<PlacedEffect>,
+    /// The air that moves, for the particles that follow it.
+    pub wind: Option<Wind>,
     /// The smoke that fills rooms.
     pub smokes: Vec<PlacedSmoke>,
     /// The holes in it. Only the last [`MAX_PICTURE_HOLES`] are seen.
@@ -57,6 +79,26 @@ pub struct Frame {
     pub tick_seconds: f32,
 }
 
+/// A shape with a material of the game.
+#[derive(Clone, Debug)]
+pub struct PlacedCoat {
+    /// Its material. When it was not loaded the item is drawn.
+    pub coat: Coat,
+    /// Its shape, its place and the colour that the material reads.
+    pub item: Item,
+    /// What a material with `reads_grid` reads. Without it, all is 0.
+    pub grid: Option<PlacedGrid>,
+}
+
+/// Four numbers in each cell of a shape.
+#[derive(Clone, Debug)]
+pub struct PlacedGrid {
+    /// How many cells it has along x, y and z of the shape.
+    pub size: [u32; 3],
+    /// All of them, first along x, then y and then z. Those that are missing are 0.
+    pub cells: Vec<[f32; 4]>,
+}
+
 /// A sprite to draw, as wide and high as an item.
 #[derive(Clone, Debug)]
 pub struct PlacedSprite {
@@ -64,6 +106,24 @@ pub struct PlacedSprite {
     pub sprite: Sprite,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
+    /// Whether it stops the light of the lamps with `flat_shadows`.
+    pub blocks_light: bool,
+}
+
+/// A drawn character with bones, as high as an item and standing at its bottom.
+#[derive(Clone, Debug)]
+pub struct PlacedPuppet {
+    /// Its name when it was loaded and to where it looks. Without a puppet of that name the item is
+    /// drawn.
+    pub actor: Actor,
+    /// What it plays. Without it, or when the puppet has no animation of that name, it is at rest.
+    pub animation: Option<ModelAnimation>,
+    /// Where it goes. White leaves its colours as they are.
+    pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
 }
 
 /// A tile map to draw, as wide and high as an item.
@@ -71,8 +131,14 @@ pub struct PlacedSprite {
 pub struct PlacedMap {
     /// Its name when it was loaded. Without a map of that name the item is drawn.
     pub map: String,
+    /// Its tiles that are not the ones of the scene.
+    pub changes: TileChanges,
     /// Where it goes. White leaves its colours as they are.
     pub item: Item,
+    /// How it goes over what is behind.
+    pub paint: Paint,
+    /// Whether its tiles stop the light of the lamps with `flat_shadows`.
+    pub blocks_light: bool,
 }
 
 /// Water that fills an item up to its top.
@@ -84,6 +150,38 @@ pub struct PlacedWater {
     pub item: Item,
 }
 
+/// Substances in a box that looks at the camera.
+#[derive(Clone, Debug)]
+pub struct PlacedPool {
+    /// Its box. Its colour and shape say nothing here.
+    pub item: Item,
+    /// Metres of the side of a cell.
+    pub cell: f32,
+    /// How many cells it has to the right and up.
+    pub cells: [usize; 2],
+    /// What it may have, by name.
+    pub substances: std::sync::Arc<BTreeMap<String, forja_schema::Substance>>,
+    /// Of each point: metres to the right and up from the lower left corner, the place of its substance
+    /// in `substances`, its metres per second, and a number from 0 to 1 that tells it from the others.
+    pub points: Vec<[f32; 5]>,
+    /// How many cells each corner of a cell is from the nearest wall, less than 0 inside, row by row from
+    /// the bottom, with one more cell on each side.
+    pub walls: Vec<f32>,
+}
+
+/// A ring that spreads over the water around the place where something moved it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedRipple {
+    /// Its middle, at the surface of the water, in metres.
+    pub position: [f32; 3],
+    /// Radius of what made it, in metres.
+    pub radius: f32,
+    /// How high it was at the start, in metres.
+    pub height: f32,
+    /// Seconds since then.
+    pub age: f32,
+}
+
 /// A light, in the middle of an item.
 #[derive(Clone, Debug)]
 pub struct PlacedLamp {
@@ -93,6 +191,15 @@ pub struct PlacedLamp {
     pub item: Item,
 }
 
+impl PlacedLamp {
+    /// How wide its box is seen, in metres, as a mean of its sides.
+    #[must_use]
+    pub fn width(&self) -> f32 {
+        let [x, y, z] = self.item.size.map(|side| side.abs().min(self.lamp.reach));
+        ((x * y + y * z + z * x) / 3.0).sqrt()
+    }
+}
+
 /// Letters on the box of an item or above it.
 #[derive(Clone, Debug)]
 pub struct PlacedLabel {
@@ -100,6 +207,8 @@ pub struct PlacedLabel {
     pub label: Label,
     /// What has them. Its shape and colour say nothing here.
     pub item: Item,
+    /// Higher layers go over lower ones. Things that are not mixed with what is behind are in 0.
+    pub layer: i32,
 }
 
 /// Particles to draw, born in the box of an item.
@@ -109,6 +218,8 @@ pub struct PlacedEffect {
     pub emitter: Emitter,
     /// Where they come from. White leaves their colours as they are.
     pub item: Item,
+    /// Higher layers go over lower ones. Things that are not mixed with what is behind are in 0.
+    pub layer: i32,
     /// Makes the same effect look different in each place.
     pub seed: u64,
     /// Where the item was, oldest first, for particles that stay behind. It went straight from
@@ -166,6 +277,8 @@ pub struct PlacedHole {
 pub struct PlacedCloth {
     /// What it is made of.
     pub cloth: Cloth,
+    /// Its material, instead of what `cloth` says of its looks.
+    pub coat: Option<Coat>,
     /// Which thing it is, and its colour. Its place says nothing here.
     pub item: Item,
     /// Its points in metres, row by row from the upper left corner seen from the front. Nothing is
@@ -185,8 +298,7 @@ pub struct PlacedHair {
     /// The box around the ball where it grows, and its colour.
     pub item: Item,
     /// The points in metres of the locks that it follows, each one from the root to the end. They
-    /// grow where [`Cover::roots`](forja_schema::Cover::roots) says for
-    /// [`HAIR_LOCKS`](forja_schema::HAIR_LOCKS). Nothing is drawn if there are more or less.
+    /// grow where [`Hair::roots`](forja_schema::Hair::roots) says. Nothing is drawn if there are more or less.
     pub points: Vec<[f32; 3]>,
     /// Points in each lock.
     pub row: usize,
@@ -214,7 +326,30 @@ pub struct PlacedModel {
     pub animation: Option<ModelAnimation>,
     /// How much of each of its shapes is seen, from 0 to 1, whatever the animation says.
     pub expression: BTreeMap<String, f32>,
+    /// The material of the game that changes how it looks. Without one of that name it looks as its
+    /// file says.
+    pub coat: Option<Coat>,
     /// Where it goes. White leaves the colours of the model as they are.
+    pub item: Item,
+}
+
+/// Many copies of a model that do not move by themselves.
+#[derive(Clone, Debug)]
+pub struct PlacedGroup {
+    /// The model, where the whole group is and as large as a copy whose size is 1.
+    pub model: PlacedModel,
+    /// Of each copy, from the middle of the group: `x`, `y` and `z` of the middle of its bottom,
+    /// degrees that it is turned around y and its size.
+    pub copies: std::sync::Arc<Vec<[f32; 5]>>,
+}
+
+/// A piece of something that broke.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacedPiece {
+    /// Its shape.
+    pub piece: Piece,
+    /// Where the centre of the piece goes. Its size is the box around the piece, and its shape says
+    /// nothing here.
     pub item: Item,
 }
 
@@ -247,6 +382,11 @@ pub struct Image {
 }
 
 impl Frame {
+    /// Whether it has drawings without depth of their own.
+    pub(crate) fn has_flat(&self) -> bool {
+        !(self.sprites.is_empty() && self.puppets.is_empty() && self.maps.is_empty())
+    }
+
     /// A picture with nothing in it.
     pub fn new(camera: Camera, background: [f32; 3]) -> Self {
         Self {
@@ -256,14 +396,24 @@ impl Frame {
             sky: None,
             fog: None,
             look: None,
+            quality: Quality::default(),
+            focused: Vec::new(),
             items: Vec::new(),
+            coats: Vec::new(),
+            fills: Vec::new(),
             models: Vec::new(),
+            groups: Vec::new(),
+            pieces: Vec::new(),
             sprites: Vec::new(),
+            puppets: Vec::new(),
             maps: Vec::new(),
             lamps: Vec::new(),
             rooms: Vec::new(),
             waters: Vec::new(),
+            pools: Vec::new(),
+            ripples: Vec::new(),
             effects: Vec::new(),
+            wind: None,
             smokes: Vec::new(),
             smoke_holes: Vec::new(),
             cloths: Vec::new(),
@@ -281,7 +431,15 @@ impl Frame {
         let maps = self.maps.iter().map(|it| it.item);
         let cloths = self.cloths.iter().map(|it| box_around(&it.points, it.on.is_some()));
         let hairs = self.hairs.iter().map(|it| box_around(&it.points, it.on.is_some()));
-        let things = self.items.iter().copied().chain(models).chain(sprites).chain(maps);
+        let things = self
+            .items
+            .iter()
+            .copied()
+            .chain(self.coats.iter().map(|it| it.item))
+            .chain(self.boxes_of_pieces())
+            .chain(models)
+            .chain(sprites)
+            .chain(maps);
         things.chain(cloths).chain(hairs).collect()
     }
 
@@ -322,7 +480,7 @@ fn box_around(points: &[[f32; 3]], is_carried: bool) -> Item {
 }
 
 /// Where the camera is, then 1; or the direction towards it, then 0, when it has no place.
-pub(crate) fn eye_of(camera: &Camera) -> [f32; 4] {
+pub fn eye_of(camera: &Camera) -> [f32; 4] {
     let position = Vec3::from(camera.position);
     match camera.projection {
         Projection::Perspective { .. } => position.extend(1.0),
@@ -361,5 +519,6 @@ pub(crate) fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
 }
 
 pub(crate) fn to_bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+    // Its size is known before, so it never grows.
+    values.iter().map(|value| value.to_le_bytes()).collect::<Vec<_>>().into_flattened()
 }

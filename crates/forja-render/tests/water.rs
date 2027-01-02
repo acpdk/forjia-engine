@@ -1,8 +1,8 @@
 //! Needs a graphics driver; on a computer without a graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_render::{Frame, Image, Item, PlacedWater, Renderer};
-use forja_schema::{Camera, Projection, Shape, Sun, Water};
+use forja_render::{Frame, Image, Item, PlacedRipple, PlacedWater, Renderer};
+use forja_schema::{Camera, Fog, Projection, Shape, Sky, Sun, Water};
 
 const SIDE: u32 = 100;
 
@@ -12,7 +12,7 @@ fn item(position: [f32; 3], size: [f32; 3], color: [f32; 3]) -> Item {
 
 /// Two metres of green water, with its top at 0.
 fn water(waves: f32, foam: f32) -> PlacedWater {
-    let water = Water { waves, direction: [1.0, 0.0], flow: [0.0; 2], clarity: 2.0, foam };
+    let water = Water { waves, clarity: 2.0, foam, direction: [1.0, 0.0], flow: [0.0; 2] };
     PlacedWater { water, item: item([0.0, -1.0, 0.0], [20.0, 2.0, 20.0], [0.0, 0.2, 0.0]) }
 }
 
@@ -115,5 +115,45 @@ fn a_camera_in_the_water_or_beside_it_sees_through_it() {
         let wet = draw(&scene);
         let [dry, wet] = [dry, wet].map(|it| pixel(&it, [50, 55]));
         assert!(wet[0] + 40 < dry[0] && wet[1] > wet[0] + 30, "{name}: {dry:?} {wet:?}");
+    }
+}
+
+#[test]
+fn what_moves_in_the_water_leaves_rings_that_spread_and_end() {
+    let still = Frame { waters: vec![water(0.0, 0.0)], ..from_above() };
+    let ripple = PlacedRipple { position: [2.0, 0.0, 0.0], radius: 0.3, height: 0.3, age: 0.0 };
+    let with = |ripple| draw(&Frame { ripples: vec![ripple], ..still.clone() });
+    let calm = draw(&still);
+    // How far from the middle of the ring something changes, in pixels.
+    let reach = |image: &Image| {
+        let all = (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| [x, y]));
+        let changed = all.filter(|at| pixel(image, *at) != pixel(&calm, *at));
+        changed.map(|[x, _]| x.abs_diff(86)).max()
+    };
+    let [early, late] = [0.1, 0.8].map(|age| reach(&with(PlacedRipple { age, ..ripple })).unwrap());
+    assert!(early < late, "{early} {late}");
+    assert_eq!(reach(&with(PlacedRipple { age: 5.0, ..ripple })), None);
+    // Nor what is of other water, far under this one.
+    assert_eq!(reach(&with(PlacedRipple { position: [2.0, -5.0, 0.0], age: 0.3, ..ripple })), None);
+}
+
+#[test]
+fn the_sky_in_the_water_is_the_one_of_the_picture_with_its_fog() {
+    // A dark sky behind bright fog, which is seen in the water where it is clear and deep.
+    let mut scene = frame([0.0, 1.0, 8.0], [0.0, 1.0, 0.0]);
+    scene.sun = Sun { color: [6.0; 3], ambient: [1.0; 3], ..Sun::default() };
+    // Only the water in front of the camera and the sky.
+    scene.items.clear();
+    let dark = [0.0, 0.0, 0.2];
+    scene.sky = Some(Sky { top: dark, horizon: dark, ground: dark });
+    scene.fog = Some(Fog { visibility: 50.0, color: Some([1.0; 3]), height: None, lit: true });
+    scene.waters = vec![water(0.0, 0.0)];
+    let mirror = draw(&scene);
+    // The same where the picture does not show what is reflected.
+    scene.camera.target = [0.0, 0.0, 4.0];
+    let looked_down = draw(&scene);
+    for (image, at) in [(&mirror, [50, 54]), (&looked_down, [50, 8])] {
+        let [red, _, blue] = pixel(image, at);
+        assert!(red > 150 && blue.abs_diff(red) < 40, "{:?}", pixel(image, at));
     }
 }

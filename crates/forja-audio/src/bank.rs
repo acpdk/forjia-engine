@@ -1,24 +1,36 @@
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
-use forja_schema::{Diagnostic, Fade, SOUND_FIX, SOUND_RATE, Sounds};
+use forja_schema::{Diagnostic, Fade, RoomEcho, SOUND_FIX, SOUND_RATE, Sounds};
+use kira::Decibels;
 use kira::sound::static_sound::StaticSoundData;
+
+use crate::music::Recorded;
+use crate::path_filter::PathModel;
 
 /// Most sound a game may have, in seconds, music included: it takes 460 MB of memory.
 pub const MAX_SOUND_SECONDS: usize = 1_200;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Every sound of a game in memory, ready to play.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SoundBank {
     pub(crate) cues: BTreeMap<String, Cue>,
     pub(crate) loops: BTreeMap<String, LoopCue>,
-    pub(crate) music: Option<StaticSoundData>,
+    pub(crate) music: BTreeMap<String, Recorded>,
+    /// Each file once, and the list that says what it is for.
+    pub(crate) recordings: BTreeMap<String, StaticSoundData>,
+    pub(crate) list: Option<Sounds>,
+    pub(crate) echoes: BTreeMap<String, RoomEcho>,
+    pub(crate) path_model: PathModel,
+    /// Whether the effects only make the music give way.
+    pub(crate) is_only_music: bool,
+    pub(crate) music_ducking_db: f32,
 }
 
 /// What is heard when an event happens.
+#[derive(Clone)]
 pub(crate) struct Cue {
     pub variants: Vec<StaticSoundData>,
     pub volume_db: f32,
@@ -26,12 +38,14 @@ pub(crate) struct Cue {
 }
 
 /// A sound that lasts, with its recordings by rising `at`.
+#[derive(Clone)]
 pub(crate) struct LoopCue {
     pub layers: Vec<LoopLayer>,
     pub volume_db: f32,
     pub fade: Option<Fade>,
 }
 
+#[derive(Clone)]
 pub(crate) struct LoopLayer {
     pub data: StaticSoundData,
     pub at: f32,
@@ -45,30 +59,55 @@ impl SoundBank {
     /// Every file that cannot be played, with its place in the sounds file.
     pub fn load(sounds: &Sounds, folder: &Path) -> Result<Self, Vec<Diagnostic>> {
         let mut loader = Loader { folder, loaded: BTreeMap::new(), frames: 0, found: Vec::new() };
+        let bank = Self::assemble(sounds, |place, file| loader.load(place, file));
+        if !loader.found.is_empty() {
+            return Err(loader.found);
+        }
+        let loaded = loader.loaded.into_iter();
+        let recordings = loaded.filter_map(|(file, data)| Some((file.to_string(), data?)));
+        Ok(Self { recordings: recordings.collect(), list: Some(sounds.clone()), ..bank })
+    }
+
+    /// Gives each recording its use. `load` gets the place of a file in `sounds` and its path.
+    pub(crate) fn assemble<'a>(
+        sounds: &'a Sounds,
+        mut load: impl FnMut(&str, &'a str) -> Option<StaticSoundData>,
+    ) -> Self {
         let cues = sounds.events.iter().map(|(kind, cue)| {
             let files = cue.files.iter().enumerate();
-            let variants = files.filter_map(|(index, file)| {
-                loader.load(&format!("events.{kind}.files[{index}]"), file)
-            });
+            let variants = files
+                .filter_map(|(index, file)| load(&format!("events.{kind}.files[{index}]"), file));
             let variants = variants.collect();
             (kind.clone(), Cue { variants, volume_db: cue.volume_db, fade: cue.fade })
         });
         let cues = cues.collect();
         let loops = sounds.loops.iter().map(|(name, cue)| {
             let layers = cue.layers.iter().enumerate().filter_map(|(index, layer)| {
-                let data =
-                    loader.load(&format!("loops.{name}.layers[{index}].file"), &layer.file)?;
+                let data = load(&format!("loops.{name}.layers[{index}].file"), &layer.file)?;
                 Some(LoopLayer { data: data.loop_region(..), at: layer.at })
             });
             let layers = layers.collect();
             (name.clone(), LoopCue { layers, volume_db: cue.volume_db, fade: cue.fade })
         });
         let loops = loops.collect();
-        let music = sounds.music.as_ref().and_then(|music| {
-            let data = loader.load("music.file", &music.file)?;
-            Some(data.volume(music.volume_db).loop_region(..))
+        let music = sounds.all_music().filter_map(|(name, place, music)| {
+            let data = load(&format!("{place}.file"), &music.file)?;
+            Some((name.to_string(), (data.frames, Decibels(music.volume_db).as_amplitude())))
         });
-        if loader.found.is_empty() { Ok(Self { cues, loops, music }) } else { Err(loader.found) }
+        let music = music.collect();
+        let echoes = sounds.echoes.clone();
+        Self {
+            cues,
+            loops,
+            music,
+            echoes,
+            path_model: PathModel {
+                occlusion: sounds.occlusion,
+                air_absorption: sounds.air_absorption,
+            },
+            music_ducking_db: sounds.music_ducking_db,
+            ..Self::default()
+        }
     }
 }
 
@@ -117,20 +156,10 @@ impl<'a> Loader<'a> {
 /// The frames of a file, or what is wrong with it and how to solve it.
 fn read(path: &Path) -> Result<StaticSoundData, (String, &'static str)> {
     const PLACE: &str = "Check the path; it starts at the folder of the sounds file.";
-    let unreadable = |error: std::io::Error| (error.to_string(), PLACE);
-    if !path.metadata().map_err(unreadable)?.is_file() {
-        return Err(("not a regular file".to_string(), PLACE));
-    }
-    let mut bytes = Vec::new();
-    let limit = MAX_FILE_BYTES.saturating_add(1);
-    File::open(path)
-        .map_err(unreadable)?
-        .take(limit)
-        .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err((format!("larger than {MAX_FILE_BYTES} bytes"), "Cut it."));
-    }
+    let bytes = forja_files::read(path, MAX_FILE_BYTES).map_err(|error| {
+        let fix = if error.kind() == ErrorKind::FileTooLarge { "Cut it." } else { PLACE };
+        (error.to_string(), fix)
+    })?;
     let data = StaticSoundData::from_cursor(Cursor::new(bytes))
         .map_err(|error| (error.to_string(), SOUND_FIX))?;
     if data.sample_rate != SOUND_RATE {

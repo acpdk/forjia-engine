@@ -12,7 +12,7 @@ struct Letter {
 
 struct Pixel {
     @builtin(position) position: vec4f,
-    @location(0) at: vec2f,
+    @location(0) @interpolate(flat) square: vec3f,
     @location(1) @interpolate(flat) number: u32,
     @location(2) @interpolate(flat) color: vec3f,
     @location(3) @interpolate(flat) height: f32,
@@ -26,7 +26,7 @@ fn vertex(@builtin(vertex_index) index: u32, letter: Letter) -> Pixel {
     let place = (letter.square.xy + corner * letter.square.z) / letter.window;
     var out: Pixel;
     out.position = vec4f(place.x * 2 - 1, 1 - place.y * 2, 0, 1);
-    out.at = corner * f32(SIDE - 1);
+    out.square = letter.square;
     out.number = u32(letter.place.x);
     out.color = letter.color;
     out.height = letter.place.y;
@@ -37,8 +37,11 @@ fn vertex(@builtin(vertex_index) index: u32, letter: Letter) -> Pixel {
 
 @fragment
 fn fragment(pixel: Pixel) -> @location(0) vec4f {
+    // From the pixel itself: what goes from corner to corner is rounded more, and each graphics card would
+    // show or leave out other rows of the edge of a letter.
+    let at = (pixel.position.xy - pixel.square.xy) / pixel.square.z * f32(SIDE - 1);
     // Pixels from the edge, inwards.
-    let read = distance_at(pixel.number, pixel.at);
+    let read = distance_at(pixel.number, at);
     let inside = read * pixel.height + pixel.grown;
     let soft = saturate(inside + 0.5);
     // The furthest distance is not known: without this, tiny letters would show their square.

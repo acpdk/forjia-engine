@@ -2,11 +2,12 @@
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use forja_core::{
     Game, Input, Replay, Simulation, SmokeHole, Status, Vec3, World, first_difference,
 };
-use forja_schema::{Diagnostic, InputLog, Scene, parse_scene};
+use forja_schema::{Breaks, Diagnostic, InputLog, Scene, parse_scene};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -90,7 +91,7 @@ fn scene(physics: bool) -> Scene {
     let floor = thing("floor", 0.0, "fixed");
     let lake = json!({"id": "lake", "position": [9, 0, 0], "size": [5, 1, 5], "color": [0, 1, 1],
         "water": {}});
-    let scene = json!({"format": 1, "seed": 7, "physics": {"space": "3d"}, "background": [0, 0, 0],
+    let scene = json!({"format": 2, "seed": 7, "physics": {"space": "3d"}, "background": [0, 0, 0],
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "models": {"hero": "hero.glb"}, "fonts": {"sans": "sans.ttf"},
@@ -107,7 +108,7 @@ fn scene(physics: bool) -> Scene {
 }
 
 fn idle(ticks: u64) -> InputLog {
-    InputLog { format: 1, ticks, spans: Vec::new() }
+    InputLog { format: 1, ticks, players: None, spans: Vec::new() }
 }
 
 /// The game after `ticks`, saved.
@@ -145,6 +146,28 @@ fn without_physics_a_saved_game_goes_on_as_if_it_had_not_stopped() {
     assert_eq!((world.tick(), world.hash().unwrap()), (100, whole.hash().unwrap()));
     assert!(world.trail("hero").count() > 67, "what it left before is still seen");
     assert!(world.trail("hero").eq(whole.trail("hero")));
+}
+
+#[test]
+fn the_ripples_of_a_saved_game_go_on() {
+    fn swims(world: &mut World<Memory>) {
+        let tick = world.tick();
+        let hero = world.bodies.get_mut("hero").unwrap();
+        hero.position = Vec3::new(7.0 + tick as f32 * 0.03, 0.4, 0.0);
+        if tick == 5 {
+            world.stir_water(Vec3::new(9.0, 0.5, 1.0), 0.1, 0.02);
+            world.stir_water(Vec3::new(9.0, 0.5, 1.0), 0.1, f32::NAN);
+        }
+    }
+    let (game, scene) = (OneRule(swims), scene(false));
+    let (save, _) = saved(&game, &scene, 20);
+    let (long, rest) = (idle(60), idle(40));
+    let mut whole = Replay::new(&game, &scene, &long);
+    let mut replay = Replay::of(Simulation::resume(&game, &scene, &save).unwrap(), &rest);
+    whole.run_until(u64::MAX);
+    replay.run_until(u64::MAX);
+    assert!(whole.world().ripples().count() > 4);
+    assert!(whole.world().ripples().eq(replay.world().ripples()));
 }
 
 #[test]
@@ -224,7 +247,7 @@ fn a_damaged_save_is_refused_with_its_place_and_never_panics() {
     let (save, _) = saved(&game, &scene, 45);
     let resume = |text: &str| Simulation::resume(&game, &scene, text).map(|_| ());
     for (from, to, code, path) in [
-        ("\"format\":1", "\"format\":2", "unknown_format", "format"),
+        ("\"format\":2", "\"format\":1", "unknown_format", "format"),
         ("\"tick\":45", "\"tick\":-1", "bad_shape", "world.tick"),
         ("\"tick\":45", "\"tick\":18446744073709551615", "too_many_ticks", "world.tick"),
         ("\"place\":[", "\"place\":[9", "bad_shape", "world.smokes"),
@@ -235,18 +258,23 @@ fn a_damaged_save_is_refused_with_its_place_and_never_panics() {
         assert!(found[0].code == code && found[0].path.starts_with(path), "{found:?}");
         assert!(found[0].fix.contains("Save the game again"));
     }
+    never_panics_when_damaged(&save, resume);
+}
+
+/// Changes a letter of the text many times.
+fn never_panics_when_damaged<T>(save: &str, resume: impl Fn(&str) -> T) {
     let mut random = 42_u64;
     let mut below = |limit: usize| {
         random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         (random >> 33) as usize % limit
     };
     for _ in 0..2_000 {
-        let mut bytes = save.clone().into_bytes();
+        let mut bytes = save.as_bytes().to_vec();
         let at = below(bytes.len());
         bytes[at] = b"0123456789{}[]\",:-e"[below(19)];
         // A place too far for the physics says so, as when a rule writes it.
         let text = String::from_utf8_lossy(&bytes);
-        if let Err(panic) = std::panic::catch_unwind(|| drop(resume(&text))) {
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(resume(&text)))) {
             let text = panic.downcast_ref::<String>().unwrap();
             assert!(text.contains("the rules") || text.contains("a rule gave it"), "{text}");
         }
@@ -275,6 +303,24 @@ fn what_begins_to_touch_after_saving_is_noticed_once() {
 }
 
 #[test]
+fn the_pieces_of_what_broke_are_saved() {
+    let rule = |world: &mut World<Memory>| {
+        if world.tick() == 5 {
+            world.break_apart("crate", None);
+        }
+    };
+    let mut scene = scene(true);
+    let entity = scene.entities.iter_mut().find(|it| it.id == "crate").unwrap();
+    entity.breaks = Some(Breaks { lasts: Some(9.0), ..Breaks::default() });
+    let game = OneRule(rule);
+    let (save, hash) = saved(&game, &scene, 30);
+    let read = Simulation::resume(&game, &scene, &save).unwrap();
+    assert!(read.world().bodies.values().filter(|it| it.piece.is_some()).count() > 5);
+    assert_eq!(read.world().hash().unwrap(), hash);
+    never_panics_when_damaged(&save, |text| Simulation::resume(&game, &scene, text).map(|_| ()));
+}
+
+#[test]
 fn cloth_and_hair_go_on_as_they_were_and_damaged_ones_hang_again() {
     let entity = |id: &str, extra: serde_json::Value| {
         let mut entity = json!({"id": id, "position": [0, 5, 0], "size": [0.2, 0.2, 0.2],
@@ -282,13 +328,15 @@ fn cloth_and_hair_go_on_as_they_were_and_damaged_ones_hang_again() {
         entity.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         entity
     };
-    let scene = json!({"format": 1, "seed": 7, "background": [0, 0, 0],
+    let lock =
+        json!({"root": [0, 1, 0], "points": [[0, 0.2, 0], [0.1, 0.2, 0]], "pinned_fraction": 0.5});
+    let scene = json!({"format": 2, "seed": 7, "background": [0, 0, 0],
         "wind": {"direction": [1, 0, 0], "speed": 6},
         "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
             "projection": {"kind": "perspective", "fov_degrees": 60}},
         "entities": [entity("hero", json!({})),
             entity("cape", json!({"cloth": {}, "worn": {"by": "hero"}})),
-            entity("wig", json!({"hair": {"length": 0.3}, "worn": {"by": "hero"}}))]});
+            entity("wig", json!({"hair": {"length": 0.3, "guides": [lock]}, "worn": {"by": "hero"}}))]});
     let scene = parse_scene(&scene.to_string()).unwrap();
     let game = OneRule(|world| world.bodies.get_mut("hero").unwrap().position.x += 0.02);
     let (save, _) = saved(&game, &scene, 20);
@@ -308,4 +356,88 @@ fn cloth_and_hair_go_on_as_they_were_and_damaged_ones_hang_again() {
     let mut replay = Replay::of(read, &rest);
     replay.step();
     assert!(["cape", "wig"].iter().all(|id| replay.world().soft_thing(id).is_some()));
+}
+
+/// A level that the rules dig while things fall, jump and rest on it.
+fn mine() -> Scene {
+    let thing = |id: &str, x: f32, motion: &str| {
+        json!({"id": id, "position": [x, 1.5, 0], "size": [0.8, 0.8, 1], "color": [1, 1, 1],
+            "physics": {"motion": motion}})
+    };
+    let level = json!({"id": "level", "position": [0, 0, 0], "size": [8, 6, 1],
+        "color": [1, 1, 1], "map": "m", "physics": {"motion": "fixed"}});
+    let scene = json!({"format": 2, "seed": 7, "physics": {"space": "2d"}, "background": [0, 0, 0],
+        "camera": {"position": [0, 1, 9], "target": [0, 0, 0],
+            "projection": {"kind": "orthographic", "height": 9}},
+        "sheets": {"s": {"image": "a.png", "cell": [8, 8], "animations": {"a": {"cells": [0]}}}},
+        "maps": {"m": {"sheet": "s", "legend": {"#": "a", "=": "a"}, "platforms": "=",
+            "rows": ["........", "........", ".######.", "........", "========", "########"]}},
+        "entities": [level, thing("hero", -1.5, "character"), thing("crate", 1.5, "dynamic")]});
+    parse_scene(&scene.to_string()).unwrap_or_else(|found| panic!("{found:?}"))
+}
+
+fn dig(world: &mut World<Memory>) {
+    world.state.touches += world.began_touching().len() as u32;
+    let dice = world.random_u32() as usize;
+    if world.tick().is_multiple_of(5) {
+        let tile = ['.', '#', '=', '.'][dice % 4];
+        world.set_tile("level", dice / 4 % 8, 2 + dice / 32 % 3, tile);
+    }
+    for id in ["hero", "crate"] {
+        if world.tick().is_multiple_of(60) && world.ground_under(id).is_some() {
+            world.bodies.get_mut(id).unwrap().velocity.y = 7.0;
+        }
+    }
+}
+
+#[test]
+fn the_tiles_that_the_rules_change_are_saved() {
+    let (game, scene) = (OneRule(dig), mine());
+    let flat = Scene { physics: None, ..scene.clone() };
+    let (_, whole) = saved(&game, &flat, 400);
+    for ticks in [0, 6, 150] {
+        let (save, hash) = saved(&game, &scene, ticks);
+        let read = Simulation::resume(&game, &scene, &save).unwrap();
+        assert_eq!((read.world().hash().unwrap(), read.world().save().unwrap()), (hash, save));
+
+        let (save, _) = saved(&game, &flat, ticks);
+        let rest = idle(400 - ticks);
+        let mut replay = Replay::of(Simulation::resume(&game, &flat, &save).unwrap(), &rest);
+        replay.run_until(u64::MAX);
+        assert_eq!(replay.world().hash().unwrap(), whole, "saved at {ticks}");
+    }
+    let (save, _) = saved(&game, &scene, 150);
+    assert!(save.contains(r#""changed_tiles":{"map":"m","tiles":[["#));
+    let rest = idle(600);
+    let start = || {
+        let simulation = Simulation::resume(&game, &scene, &save).unwrap();
+        Ok::<_, forja_core::HashError>(Replay::of(simulation, &rest))
+    };
+    assert_eq!(first_difference(start).unwrap(), None);
+    let whole = idle(900);
+    let start = || Ok::<_, forja_core::HashError>(Replay::new(&game, &scene, &whole));
+    assert_eq!(first_difference(start).unwrap(), None);
+    never_panics_when_damaged(&save, |text| Simulation::resume(&game, &scene, text).map(|_| ()));
+}
+
+#[test]
+fn a_game_that_goes_on_stands_on_the_tiles_it_had() {
+    let bridge = |world: &mut World<Memory>| {
+        if world.tick() == 0 {
+            (1..7).for_each(|column| world.set_tile("level", column, 2, '.'));
+            world.set_tile("level", 2, 2, '=');
+            world.set_tile("level", 5, 2, '#');
+        }
+        world.state.touches += world.began_touching().len() as u32;
+    };
+    let (game, scene) = (OneRule(bridge), mine());
+    let (save, _) = saved(&game, &scene, 200);
+    let rest = idle(200);
+    let mut replay = Replay::of(Simulation::resume(&game, &scene, &save).unwrap(), &rest);
+    replay.run_until(u64::MAX);
+    for id in ["hero", "crate"] {
+        let feet = replay.world().bodies[id].position.y - 0.4;
+        assert!((feet - 1.0).abs() < 0.01, "{id} {feet}");
+    }
+    assert_eq!(replay.world().state.touches, 2, "nothing begins to touch again");
 }

@@ -11,7 +11,8 @@ pub const MAX_SOFT: usize = 16;
 /// Fastest wind, in metres per second.
 const MAX_WIND: f32 = 60.0;
 
-/// Air that moves, for cloth and hair. Nothing stops it, and smoke and particles do not follow it.
+/// Air that moves, for cloth, hair and the effects with `wind`. Nothing stops it, and the smoke
+/// that fills rooms does not follow it.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Wind {
@@ -144,7 +145,7 @@ mod tests {
 
     fn scene() -> Value {
         json!({
-            "format": 1, "seed": 1, "background": [0, 0, 0],
+            "format": 2, "seed": 1, "background": [0, 0, 0],
             "wind": {"direction": [1, 0, 0], "speed": 5},
             "camera": {"position": [0, 0, 9], "target": [0, 0, 0],
                        "projection": {"kind": "orthographic", "height": 1}},
@@ -176,6 +177,8 @@ mod tests {
 
     #[test]
     fn says_where_each_mistake_of_cloth_hair_and_wind_is() {
+        let lock =
+            |tied: f32| json!({"root": [0, 1, 0], "points": [[0, 1, 0]], "pinned_fraction": tied});
         let cases = [
             ("/wind/direction", json!([0, 0, 0]), "bad_wind", "wind.direction"),
             ("/wind/speed", json!(61), "bad_wind", "wind.speed"),
@@ -210,6 +213,12 @@ mod tests {
                 json!({"length": 1, "tip_color": [2, 0, 0]}),
                 "bad_color",
                 "entities[2].hair.tip_color",
+            ),
+            (
+                "/entities/2/hair",
+                json!({"length": 1, "guides": [lock(1.0), lock(1.5)]}),
+                "bad_hair",
+                "entities[2].hair.guides[1]",
             ),
             ("/entities/2/size", json!([11, 1, 1]), "bad_hair", "entities[2].size"),
             ("/entities/1/worn/by", json!("nobody"), "bad_worn", "entities[1].worn"),
@@ -250,7 +259,7 @@ mod tests {
         assert_eq!(codes(&many), [("too_much_cloth", "entities".to_string())]);
         many["entities"] = json!(wigs(MAX_SOFT));
         let scene = parse_scene(&many.to_string()).unwrap();
-        let log = |ticks| InputLog { format: 1, ticks, spans: Vec::new() };
+        let log = |ticks| InputLog { format: 1, ticks, players: None, spans: Vec::new() };
         assert!(log(6_000).check_work(&scene).is_none());
         assert_eq!(log(7_000).check_work(&scene).unwrap().code, "too_much_work");
     }

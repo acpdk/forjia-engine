@@ -4,7 +4,9 @@ use std::ops::Range;
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::coats::seconds_of;
 use crate::frame::to_bytes;
+use crate::sight::together;
 use crate::{Frame, Item};
 
 /// The rows that take a point to where it was.
@@ -19,6 +21,8 @@ pub(crate) struct Past {
     points: BTreeMap<u64, Vec<Vec3>>,
     /// From the scene to that picture, without its shift.
     pub(crate) matrix: Mat4,
+    /// Since the game began.
+    pub(crate) seconds: f32,
 }
 
 impl Past {
@@ -31,10 +35,17 @@ impl Past {
         let models = frame.models.iter().map(|it| it.item);
         let sprites = frame.sprites.iter().map(|it| it.item);
         let maps = frame.maps.iter().map(|it| it.item);
-        let all = frame.items.iter().copied().chain(models).chain(sprites).chain(maps);
+        let coats = frame.coats.iter().map(|it| it.item);
+        let all = frame.items.iter().copied().chain(coats).chain(models).chain(sprites).chain(maps);
         let named = all.filter(|it| it.id != 0).map(|it| (it.id, it));
         let points = points.into_iter().filter(|(id, _)| *id != 0).collect();
-        Self { items: named.collect(), poses: poses.into_iter().collect(), points, matrix }
+        Self {
+            items: named.collect(),
+            poses: poses.into_iter().collect(),
+            points,
+            matrix,
+            seconds: seconds_of(frame),
+        }
     }
 
     /// Where the points of the cloth or hair `id` were, if it has as many now.
@@ -71,6 +82,13 @@ impl Steps {
         self.rows.extend([0, 1, 2].iter().flat_map(|row| step.row(*row).to_array()));
     }
 
+    /// Adds places whose things stay there, and bend or not.
+    pub(crate) fn push_all(&mut self, count: usize, bend: bool) {
+        self.moved.resize(self.moved.len().saturating_add(count), bend);
+        let row = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        self.rows.extend(std::iter::repeat_n(row, count).flatten());
+    }
+
     pub(crate) fn finish(self, device: &wgpu::Device) -> Option<Moves> {
         self.moved.contains(&true).then(|| Moves {
             buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -87,8 +105,7 @@ impl Moves {
     /// The places among `places` that moved.
     pub(crate) fn among(&self, places: Vec<Range<u32>>) -> Vec<Range<u32>> {
         let has_moved = |place: &u32| self.moved.get(*place as usize) == Some(&true);
-        let moved = places.into_iter().flatten().filter(has_moved);
-        moved.map(|place| place..place.saturating_add(1)).collect()
+        together(places.into_iter().flatten().filter(has_moved))
     }
 
     /// How the shader reads the buffer.

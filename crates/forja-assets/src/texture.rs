@@ -37,6 +37,16 @@ impl Texture {
         let fix = "Save the image again as PNG, with at most 8192 pixels a side.";
         decode_png(&bytes, MAX_TOTAL_BYTES).map_err(|error| AssetError { fix, ..error })
     }
+
+    /// The same for an image that does not need every pixel as it was: a PNG or a JPEG.
+    ///
+    /// # Errors
+    /// Those of [`Self::load`].
+    pub fn load_png_or_jpeg(folder: &Path, file: &str) -> Result<Self, AssetError> {
+        let bytes = crate::source::read(folder, file)?;
+        let fix = "Save the image again as PNG or JPEG, with at most 8192 pixels a side.";
+        decode(&bytes, MAX_TOTAL_BYTES).map_err(|error| AssetError { fix, ..error })
+    }
 }
 
 /// Decodes every image of the file, in its order.

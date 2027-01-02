@@ -1,8 +1,10 @@
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "a browser writes no files"))]
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use forja_assets::Font;
@@ -11,8 +13,8 @@ use forja_core::{Game, controls_of};
 use forja_platform::ControlMap;
 use forja_render::Image;
 use forja_schema::{
-    Bindings, Diagnostic, InputLog, MAX_FILE_BYTES, SOUND_RATE, Scene, limit, parse_bindings,
-    parse_input_log, parse_scene, parse_sounds,
+    Bindings, Diagnostic, InputLog, MAX_FILE_BYTES, Promises, SOUND_RATE, Scene, limit,
+    parse_bindings, parse_input_log, parse_promises, parse_scene, parse_sounds,
 };
 use serde_json::Value;
 
@@ -21,14 +23,49 @@ use crate::envelope::Envelope;
 
 /// The scene that `text`, read from `path`, says.
 pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scene, Envelope> {
-    let scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
-    let missing = game.check_scene(&scene);
+    let mut scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
+    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+    for (name, land) in &mut scene.lands {
+        let read = forja_assets::load_heights(folder, &land.heights).map_err(|error| {
+            let at = format!("lands.{name}.heights");
+            let found = Diagnostic::new("bad_heights", at, error.message, error.fix);
+            Envelope::bad_file(path, &[found])
+        })?;
+        land.read = Some(std::sync::Arc::new(read));
+    }
+    for (name, copies) in &mut scene.copies {
+        let refuse = |message: String| {
+            let at = format!("copies.{name}.file");
+            let fix = "Write a JSON list of `[x, y, z, turn, size]`.";
+            Envelope::bad_file(path, &[Diagnostic::new("bad_copies", at, message, fix)])
+        };
+        let text = read_text(&folder.join(&copies.file).display().to_string())?;
+        let read = serde_json::from_str(&text).map_err(|error| refuse(error.to_string()))?;
+        copies.read = Some(std::sync::Arc::new(read));
+    }
+    let wrong = scene.check_places();
+    if !wrong.is_empty() {
+        return Err(Envelope::bad_file(path, &wrong));
+    }
+    let mut missing = game.check_scene(&scene);
+    if !scene.menus.is_empty() && G::MENU_CONTROLS.is_none() {
+        missing.push(Diagnostic::new(
+            "menus_without_controls",
+            "menus",
+            "the rules do not say which actions move in a menu",
+            "Set `Game::MENU_CONTROLS`, or remove the menus.",
+        ));
+    }
     if missing.is_empty() { Ok(scene) } else { Err(Envelope::bad_file(path, &missing)) }
 }
 
 pub(crate) fn read_inputs<G: Game>(path: &str) -> Result<InputLog, Envelope> {
     parse_input_log(&read_text(path)?, &controls_of::<G>())
         .map_err(|found| Envelope::bad_file(path, &found))
+}
+
+pub(crate) fn read_promises(path: &str) -> Result<Promises, Envelope> {
+    parse_promises(&read_text(path)?).map_err(|found| Envelope::bad_file(path, &found))
 }
 
 /// Reads bindings, and finds every control and every letter of `fonts` that they name.
@@ -50,7 +87,7 @@ fn check_labels(bindings: &Bindings, fonts: &BTreeMap<String, Font>) -> Vec<Diag
     let mistakes = labels.filter_map(|(name, label)| {
         let at = format!("touch.{name}.label");
         match fonts.get(&label.font) {
-            Some(font) => find_missing(font, (&at, &label.font, &label.text)),
+            Some(font) => find_missing(font, (&format!("{at}.text"), &label.font, &label.text)),
             None => Some(Diagnostic::new(
                 "unknown_font",
                 format!("{at}.font"),
@@ -75,19 +112,9 @@ pub(crate) fn read_sounds(path: &str) -> Result<SoundBank, Envelope> {
 
 pub(crate) fn read_text(path: &str) -> Result<String, Envelope> {
     let fail = |reason: String| Envelope::bad_input(format!("{path}: {reason}"), Value::Null);
-    if !fs::metadata(path).map_err(|error| fail(error.to_string()))?.is_file() {
-        return Err(fail("not a regular file".to_string()));
-    }
-    let file = File::open(path).map_err(|error| fail(error.to_string()))?;
-    let mut text = String::new();
-    let read = file
-        .take(MAX_FILE_BYTES.saturating_add(1))
-        .read_to_string(&mut text)
-        .map_err(|error| fail(error.to_string()))?;
-    if read as u64 > MAX_FILE_BYTES {
-        return Err(fail(format!("larger than the limit of {MAX_FILE_BYTES} bytes")));
-    }
-    Ok(text)
+    let bytes = forja_files::read(Path::new(path), MAX_FILE_BYTES);
+    let bytes = bytes.map_err(|error| fail(error.to_string()))?;
+    String::from_utf8(bytes).map_err(|error| fail(error.utf8_error().to_string()))
 }
 
 /// Refuses an output path that would destroy something else.
@@ -104,8 +131,24 @@ pub(crate) fn write_png(path: &Path, image: &Image) -> Result<(), Envelope> {
     replace(path, |partial| encode_png(partial, image))
 }
 
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), Envelope> {
+    replace(path, |partial| fs::write(partial, bytes))
+}
+
 pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), Envelope> {
     replace(path, |partial| fs::write(partial, text))
+}
+
+/// Writes text that nobody else in this computer may read, where that can be said.
+#[cfg(all(feature = "online", not(target_arch = "wasm32")))]
+pub(crate) fn write_secret(path: &Path, text: &str) -> Result<(), Envelope> {
+    replace(path, |partial| {
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(partial)?.write_all(text.as_bytes())
+    })
 }
 
 /// Writes stereo sound without losing anything: 32-bit samples, left and right in turns.

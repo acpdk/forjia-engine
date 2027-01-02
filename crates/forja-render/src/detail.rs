@@ -6,9 +6,15 @@ use glam::{Mat4, Vec3};
 use crate::clusters::Clusters;
 use crate::sight::{Ball, Sight};
 
-/// How far from its place a surface may be drawn, in pixels, to draw fewer triangles.
+/// How far from its place a surface may be drawn, in pixels, to draw fewer triangles, when
+/// they are not too many in all.
 /// `cull.wgsl` has the same.
-const UNSEEN: f32 = 0.5;
+pub(crate) const UNSEEN: f32 = 0.5;
+
+/// How many mistakes have their triangles counted.
+const COUNTS: usize = 30;
+/// What each one is of the one before.
+const FINER: f32 = 0.8;
 
 /// Which triangles of a mesh to draw, by how large each of its parts is seen.
 pub(crate) struct Detail {
@@ -16,6 +22,26 @@ pub(crate) struct Detail {
     patches: Patches,
     /// Where the indices of each patch are, and the ball around it.
     drawn: Vec<(Range<u32>, Ball)>,
+    /// Some mistakes, from the largest to none, and the triangles that are drawn with each one.
+    counts: Vec<(f32, u64)>,
+}
+
+/// What of a model is seen, and so has to be right.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shows {
+    /// Its shape, its texture and its light.
+    All,
+    /// Only its shape, as in a shadow.
+    Shape,
+}
+
+impl Shows {
+    fn mistake(self, step: &Step) -> f32 {
+        match self {
+            Self::All => step.mistake,
+            Self::Shape => step.outline,
+        }
+    }
 }
 
 /// A model in the scene.
@@ -52,15 +78,40 @@ impl Detail {
             bytes.extend(indices.iter().flat_map(|index| index.to_le_bytes()));
             start = end;
         }
-        (Self { patches, drawn }, bytes)
+        let counts = count(&patches, &drawn);
+        (Self { patches, drawn, counts }, bytes)
     }
 
-    /// For each place, the simplest patches whose mistakes are not seen, without those out of
+    /// The triangles of the whole mesh when it may be `mistake` metres wrong, or a few more.
+    pub(crate) fn triangles_with(&self, mistake: f32) -> u64 {
+        let found = self.counts.iter().find(|(it, _)| *it <= mistake);
+        found.or(self.counts.last()).map_or(0, |(_, triangles)| *triangles)
+    }
+
+    /// The simplest patches whose mistakes are at most `mistake` metres of the model.
+    pub(crate) fn choose_all(&self, mistake: f32, seen: Shows) -> Vec<Range<u32>> {
+        let mut found: Vec<Range<u32>> = Vec::new();
+        let chosen = self.patches.choose(|step| seen.mistake(step) <= mistake);
+        for ((indices, _), _) in self.drawn.iter().zip(chosen).filter(|(_, is_chosen)| *is_chosen) {
+            match found.last_mut() {
+                Some(last) if last.end == indices.start => last.end = indices.end,
+                _ => found.push(indices.clone()),
+            }
+        }
+        found
+    }
+
+    /// For each place, the simplest patches whose mistakes are at most `mistake` pixels, without those out of
     /// `sight`. Places that follow each other with the same patches are together.
-    pub(crate) fn choose(&self, places: &[Placed], sight: &Sight) -> Vec<Choice> {
+    pub(crate) fn choose(
+        &self,
+        places: &[Placed],
+        sight: &Sight,
+        (mistake, seen): (f32, Shows),
+    ) -> Vec<Choice> {
         let mut found: Vec<Choice> = Vec::new();
         for placed in places {
-            let indices = self.choose_one(placed, sight);
+            let indices = self.choose_one(placed, sight, (mistake, seen));
             let after = placed.place.saturating_add(1);
             match found.last_mut() {
                 Some((last, places)) if places.end == placed.place && *last == indices => {
@@ -72,7 +123,18 @@ impl Detail {
         found
     }
 
-    fn choose_one(&self, placed: &Placed, sight: &Sight) -> Vec<Range<u32>> {
+    /// How many triangles a lamp or the sun draws of it where its shape may be `mistake` pixels wrong.
+    pub(crate) fn triangles_of_shadow(&self, placed: &Placed, sight: &Sight, mistake: f32) -> u64 {
+        let found = self.choose_one(placed, sight, (mistake, Shows::Shape));
+        found.iter().map(|it| it.len() as u64 / 3).fold(0, u64::saturating_add)
+    }
+
+    fn choose_one(
+        &self,
+        placed: &Placed,
+        sight: &Sight,
+        (mistake, seen): (f32, Shows),
+    ) -> Vec<Range<u32>> {
         let scale = placed.matrix.x_axis.truncate().length();
         let place = |ball: Ball| {
             if placed.moves {
@@ -86,7 +148,8 @@ impl Detail {
         let is_unseen = |step: &Step| {
             let ball = place(Ball { middle: step.middle, radius: step.radius });
             // Without a mistake it does not matter that the camera is inside the ball.
-            step.mistake <= 0.0 || step.mistake * scale * sight.pixels_of_metre(ball) <= UNSEEN
+            let wrong = seen.mistake(step);
+            wrong <= 0.0 || wrong * scale * sight.pixels_of_metre(ball) <= mistake
         };
         let mut found: Vec<Range<u32>> = Vec::new();
         let chosen = self.patches.choose(is_unseen);
@@ -103,6 +166,18 @@ impl Detail {
         }
         found
     }
+}
+
+/// The triangles with each of some mistakes, and with none.
+fn count(patches: &Patches, drawn: &[(Range<u32>, Ball)]) -> Vec<(f32, u64)> {
+    let largest = patches.steps.iter().map(|it| it.mistake).fold(0.0, f32::max);
+    let mistakes = std::iter::successors(Some(largest), |it| Some(it * FINER)).take(COUNTS);
+    let triangles = |is_unseen: &dyn Fn(&Step) -> bool| {
+        let chosen = drawn.iter().zip(patches.choose(is_unseen)).filter(|(_, it)| *it);
+        chosen.map(|((indices, _), _)| indices.len() as u64 / 3).sum::<u64>()
+    };
+    let counts = mistakes.map(|most| (most, triangles(&|it| it.mistake <= most)));
+    counts.chain([(0.0, triangles(&|_| false))]).collect()
 }
 
 fn ball_around(mesh: &Mesh, indices: &[u32]) -> Ball {
@@ -143,8 +218,9 @@ mod tests {
             patch([3, 4, 5], None, Some(0)),
             patch([0, 3, 2], Some(0), None),
         ];
-        let steps = vec![Step { middle: Vec3::ZERO, radius: 0.5, mistake: 0.01 }];
-        let (detail, bytes) = Detail::new(&mesh, Patches { patches, steps }, None);
+        let steps = vec![Step { middle: Vec3::ZERO, radius: 0.5, mistake: 0.01, outline: 0.001 }];
+        let (detail, bytes) =
+            Detail::new(&mesh, Patches { patches, steps, ..Patches::default() }, None);
         assert_eq!(bytes.len(), 9 * 4);
 
         // 100 pixels for each metre that is one metre away, so 1 cm is half a pixel 2 metres away.
@@ -165,12 +241,15 @@ mod tests {
             at(5, 0.0, -9.0),
         ];
         let one = |indices: Range<u32>| Vec::from([indices]);
-        let found = detail.choose(&places, &sight);
+        let found = detail.choose(&places, &sight, (UNSEEN, Shows::All));
         let expected = [(6..9, 0..2), (0..6, 2..3), (0..3, 3..4), (6..9, 5..6)]
             .map(|(it, places)| (one(it), places));
         assert_eq!(found, expected);
+        // Its shape alone is only 1 mm wrong, so its shadow has the simple one from nearer.
+        let shadow = detail.choose(&places[2..3], &sight, (UNSEEN, Shows::Shape));
+        assert_eq!(shadow, [(one(6..9), 2..3)]);
         // With bones the whole model decides, and none of it is left out.
         let moves = Placed { moves: true, ..at(0, 1.6, -1.5) };
-        assert_eq!(detail.choose(&[moves], &sight), [(one(0..6), 0..1)]);
+        assert_eq!(detail.choose(&[moves], &sight, (UNSEEN, Shows::All)), [(one(0..6), 0..1)]);
     }
 }

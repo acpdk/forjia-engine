@@ -11,8 +11,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+forja-pieces.workspace = true
 forja-schema.workspace = true
+forja-work.workspace = true
 glam.workspace = true
 rapier2d.workspace = true
 rapier3d.workspace = true
 serde.workspace = true
+
+# A page of a browser has one thread. The bits are the same with and without it.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rapier2d = { workspace = true, features = ["parallel"] }
+rapier3d = { workspace = true, features = ["parallel"] }

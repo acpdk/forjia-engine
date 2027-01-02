@@ -1,15 +1,16 @@
-//! How long pictures take on this computer. It reads the clock, and no rule sees it.
-#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+//! How long pictures take on this computer. No rule sees them.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use forja_core::Game;
+use forja_core::{Game, Replay, World};
 use forja_render::{Frame, RenderError, Renderer};
 use serde_json::{Map, Value, json};
 
 use crate::commands::Files;
 use crate::envelope::Envelope;
+use crate::levels::LevelFiles;
 use crate::report::{frame_of, render_failure};
+use crate::times::{Clock, Spread, milliseconds};
 
 /// Pictures that are drawn before measuring, while the driver prepares its shaders.
 const WARM_UP: u32 = 5;
@@ -17,15 +18,20 @@ const WARM_UP: u32 = 5;
 /// A thing that a scene may do without, its name, and how to leave it out.
 type Part = (&'static str, fn(&mut Frame));
 
-const PARTS: [Part; 17] = [
+const PARTS: [Part; 23] = [
     ("sun shadows", |frame| frame.sun.shadows = false),
     ("lamp shadows", |frame| frame.lamps.iter_mut().for_each(|it| it.lamp.shadows = false)),
+    ("flat shadows", |frame| {
+        frame.lamps.iter_mut().for_each(|it| it.lamp.flat_shadows = false);
+    }),
     ("lamps", |frame| frame.lamps.clear()),
-    ("many lamps", |frame| {
+    ("auto exposure", |frame| {
         if let Some(look) = &mut frame.look {
-            look.many_lamps = false;
+            look.auto_exposure = None;
         }
     }),
+    ("many lamps", |frame| frame.quality.many_lamps = false),
+    ("steady", |frame| frame.quality.steady = false),
     ("rooms", |frame| frame.rooms.clear()),
     ("contact shade", |frame| {
         if let Some(look) = &mut frame.look {
@@ -37,14 +43,20 @@ const PARTS: [Part; 17] = [
             look.bounced_light = false;
         }
     }),
-    ("skip hidden", |frame| {
-        if let Some(look) = &mut frame.look {
-            look.skip_hidden = false;
-        }
-    }),
     ("mirrors", |frame| {
         if let Some(look) = &mut frame.look {
             look.mirrors = false;
+        }
+    }),
+    ("focus", |frame| {
+        frame.focused.clear();
+        if let Some(look) = &mut frame.look {
+            look.focus = None;
+        }
+    }),
+    ("rain", |frame| {
+        if let Some(look) = &mut frame.look {
+            look.rain = None;
         }
     }),
     ("look", |frame| frame.look = None),
@@ -55,10 +67,87 @@ const PARTS: [Part; 17] = [
     ("effects", |frame| frame.effects.clear()),
     ("smoke", |frame| frame.smokes.clear()),
     ("water", |frame| frame.waters.clear()),
+    ("pools", |frame| frame.pools.clear()),
     ("models", |frame| frame.models.clear()),
+    ("pieces", |frame| frame.pieces.clear()),
     ("cloth", |frame| frame.cloths.clear()),
     ("hair", |frame| frame.hairs.clear()),
 ];
+
+/// Plays the whole log as fast as possible and draws the pictures that a screen would show, each of
+/// them once. So it also finds those that take long only the first time, or in one moment of the game. The
+/// first one of each level is drawn before too, as `play` does while it loads.
+pub(crate) fn measure_play<G: Game>(
+    game: &G,
+    files: &Files,
+    size: (u32, u32),
+) -> Result<Envelope, Envelope> {
+    let (levels, inputs) = files.read(game)?;
+    let mut replay = files.from.replay(game, &levels, &inputs)?;
+    let mut renderer = Renderer::new().map_err(render_failure)?;
+    let (mut draw, mut rules) = (Spread::default(), Spread::default());
+    let (mut late, mut worst) = (0_u64, (Duration::ZERO, 0));
+    let limit = Duration::from_secs(1).checked_div(G::PICTURES_PER_SECOND).unwrap_or_default();
+    let first = replay.world().ticks_played();
+    let mut level = None;
+    for picture in 0_u64.. {
+        let ticks = picture.saturating_mul(G::TICKS_PER_SECOND.into());
+        let tick =
+            first.saturating_add(ticks.checked_div(G::PICTURES_PER_SECOND.into()).unwrap_or(0));
+        if !play_until(&mut replay, tick, &mut rules) {
+            break;
+        }
+        let now = replay.world().level().map(str::to_string);
+        if level.as_ref() != Some(&now) {
+            let world = replay.world();
+            let art = levels.load_art_to_play(world.level(), world.look.as_ref())?;
+            renderer.load(&art).map_err(render_failure)?;
+            // A player waits for this one before the level goes on.
+            renderer.draw(&frame_of::<G>(world), size.0, size.1).map_err(render_failure)?;
+            level = Some(now);
+        }
+        let start = Clock::start();
+        let frame = frame_of::<G>(replay.world());
+        renderer.draw(&frame, size.0, size.1).map_err(render_failure)?;
+        let time = start.now();
+        draw.note(time);
+        late = late.saturating_add(u64::from(time > limit));
+        worst = worst.max((time, replay.world().ticks_played()));
+    }
+    let data = json!({
+        "adapter": renderer.adapter_name(), "tick": replay.world().ticks_played(),
+        "width": size.0, "height": size.1, "pictures": draw.count(),
+        "draw_ms": draw.describe(), "rules_ms": rules.describe(),
+        "late": late, "worst": { "tick": worst.1, "ms": milliseconds(worst.0) },
+    });
+    let summary = format!(
+        "{late} of {} pictures take longer than {:.2} ms",
+        draw.count(),
+        limit.as_secs_f64() * 1000.0
+    );
+    Ok(Envelope::success(summary, data))
+}
+
+/// Returns false when the game or the log ends before `tick`.
+fn play_until<G: Game>(replay: &mut Replay<'_, G>, tick: u64, rules: &mut Spread) -> bool {
+    while replay.world().ticks_played() < tick {
+        let start = Clock::start();
+        if !replay.step() {
+            return false;
+        }
+        rules.note(start.now());
+    }
+    true
+}
+
+fn load<G: Game>(
+    renderer: &mut Renderer,
+    levels: &LevelFiles,
+    world: &World<G::State>,
+) -> Result<(), Envelope> {
+    let art = levels.load_art(world.level(), world.look.as_ref())?;
+    renderer.load(&art).map_err(render_failure)
+}
 
 /// Draws the same picture `pictures` times, whole and without each of its parts.
 pub(crate) fn measure<G: Game>(
@@ -70,31 +159,80 @@ pub(crate) fn measure<G: Game>(
 ) -> Result<Envelope, Envelope> {
     let (levels, inputs) = files.read(game)?;
     let replay = files.from.replay_until(game, &levels, &inputs, tick)?;
-    let art = levels.load_art(replay.world().level())?;
     let mut renderer = Renderer::new().map_err(render_failure)?;
-    renderer.load(&art).map_err(render_failure)?;
+    load::<G>(&mut renderer, &levels, replay.world())?;
     let frame = frame_of::<G>(replay.world());
     let time =
         |frame: &Frame| time_of(&renderer, frame, size, pictures, true).map_err(render_failure);
     let (middle, slowest) = time(&frame)?;
     let (still, _) = time_of(&renderer, &frame, size, pictures, false).map_err(render_failure)?;
+    let on_card = |moves| stages_of(&renderer, &frame, size, pictures, moves);
+    let (moved, kept) =
+        (on_card(true).map_err(render_failure)?, on_card(false).map_err(render_failure)?);
     let mut without = Map::new();
     for (name, leave_out) in PARTS {
         let mut less = frame.clone();
         leave_out(&mut less);
         without.insert(name.to_owned(), milliseconds(time(&less)?.0));
     }
+    let mut skips = frame.clone();
+    skips.quality.skip_hidden = true;
+    let skips_hidden = milliseconds(time(&skips)?.0);
     let data = json!({
-        "adapter": renderer.adapter_name(), "tick": replay.world().tick(),
+        "adapter": renderer.adapter_name(), "tick": replay.world().ticks_played(),
         "width": size.0, "height": size.1, "pictures": pictures,
         "milliseconds": {
             "middle": milliseconds(middle), "slowest": milliseconds(slowest),
             "nothing_moved": milliseconds(still),
         },
+        "milliseconds_on_card": moved,
+        "milliseconds_on_card_nothing_moved": kept,
         "milliseconds_without": without,
+        "milliseconds_skipping_hidden": skips_hidden,
     });
     let summary = format!("A picture takes {:.2} ms", middle.as_secs_f64() * 1000.0);
     Ok(Envelope::success(summary, data))
+}
+
+/// Middle time of the graphics card with each part of a picture and with all of it, in the order in which
+/// it draws them. Null if the card cannot say it.
+fn stages_of(
+    renderer: &Renderer,
+    frame: &Frame,
+    size: (u32, u32),
+    pictures: u32,
+    everything_moves: bool,
+) -> Result<Value, RenderError> {
+    warm_up(renderer, frame, size)?;
+    let mut parts: Vec<(&'static str, Vec<Duration>)> = vec![("all", Vec::new())];
+    for _ in 0..pictures {
+        if everything_moves {
+            renderer.forget();
+        }
+        let Some(times) = renderer.draw_in_stages(frame, size.0, size.1)? else {
+            return Ok(Value::Null);
+        };
+        let all = ("all", times.iter().map(|(_, time)| *time).sum());
+        for (name, time) in std::iter::once(all).chain(times) {
+            match parts.iter_mut().find(|(other, _)| *other == name) {
+                Some((_, times)) => times.push(time),
+                None => parts.push((name, vec![time])),
+            }
+        }
+    }
+    let middle = parts
+        .into_iter()
+        .map(|(name, times)| json!({ "part": name, "ms": milliseconds(middle_of(times)) }));
+    Ok(middle.collect())
+}
+
+fn warm_up(renderer: &Renderer, frame: &Frame, size: (u32, u32)) -> Result<(), RenderError> {
+    (0..WARM_UP).try_for_each(|_| renderer.draw(frame, size.0, size.1))
+}
+
+fn middle_of(mut times: Vec<Duration>) -> Duration {
+    times.sort_unstable();
+    times.get(times.len() / 2).copied().unwrap_or_default()
 }
 
 /// Middle and longest time of a picture, from asking for it until the graphics card ends.
@@ -106,24 +244,16 @@ fn time_of(
     pictures: u32,
     everything_moves: bool,
 ) -> Result<(Duration, Duration), RenderError> {
-    for _ in 0..WARM_UP {
-        renderer.draw(frame, size.0, size.1)?;
-    }
+    warm_up(renderer, frame, size)?;
     let mut times = Vec::new();
     for _ in 0..pictures {
         if everything_moves {
             renderer.forget();
         }
-        let start = Instant::now();
+        let start = Clock::start();
         renderer.draw(frame, size.0, size.1)?;
-        times.push(start.elapsed());
+        times.push(start.now());
     }
-    times.sort_unstable();
-    let middle = times.get(times.len() / 2).copied().unwrap_or_default();
-    Ok((middle, times.last().copied().unwrap_or_default()))
-}
-
-/// With two decimals.
-fn milliseconds(time: Duration) -> Value {
-    json!((time.as_secs_f64() * 100_000.0).round() / 100.0)
+    let longest = times.iter().max().copied().unwrap_or_default();
+    Ok((middle_of(times), longest))
 }

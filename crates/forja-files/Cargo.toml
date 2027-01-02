@@ -1,0 +1,11 @@
+[package]
+name = "forja-files"
+description = "Reads the files of a game, from the disk or from those that a page brought"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -2,7 +2,7 @@
 //! graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
-use forja_render::{Frame, Image, Item, PlacedLamp, Renderer};
+use forja_render::{Frame, Image, Item, PlacedLamp, Quality, Renderer};
 use forja_schema::{Camera, Fog, Lamp, Look, Projection, Shape, Sun};
 
 const SIDE: u32 = 96;
@@ -17,11 +17,12 @@ fn thing(position: [f32; 3], size: [f32; 3]) -> Item {
 fn yard(projection: Projection, lamps: Vec<PlacedLamp>, many_lamps: bool) -> Frame {
     let camera = Camera { position: [0.0, 9.0, 11.0], target: [0.0; 3], projection };
     let sun = Sun { color: [0.0; 3], ambient: [0.0; 3], ..Sun::default() };
-    let look = Look { steady: true, many_lamps, contact_shade: false, ..Look::default() };
+    let look = Look { contact_shade: false, ..Look::default() };
     let posts = [[-3.0, -2.0], [2.0, -3.0], [-2.0, 3.0], [3.0, 2.0]];
     let mut items = vec![thing([0.0, -0.5, 0.0], [24.0, 1.0, 24.0])];
     items.extend(posts.map(|[x, z]| thing([x, 1.0, z], [0.6, 2.0, 0.6])));
-    Frame { items, sun, lamps, look: Some(look), ..Frame::new(camera, [0.0; 3]) }
+    let quality = Quality { steady: true, many_lamps, ..Quality::default() };
+    Frame { items, sun, lamps, look: Some(look), quality, ..Frame::new(camera, [0.0; 3]) }
 }
 
 /// A square of lamps over the floor, each of a colour, with the light of one shared by all.
@@ -33,7 +34,7 @@ fn lamps(side: u8, reach: f32, shadows: bool) -> Vec<PlacedLamp> {
         let hues = [[1.0, 0.5, 0.2], [0.3, 0.6, 1.0], [0.6, 1.0, 0.4]];
         let color = hues[usize::from((x + z) % 3)].map(|it: f32| it * light);
         let item = thing([place(x), 2.5, place(z)], [0.0; 3]);
-        PlacedLamp { lamp: Lamp { color, reach, shadows }, item }
+        PlacedLamp { lamp: Lamp { color, reach, shadows, ..Lamp::default() }, item }
     };
     (0..side).flat_map(|x| (0..side).map(move |z| lamp(x, z))).collect()
 }

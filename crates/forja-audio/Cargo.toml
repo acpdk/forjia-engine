@@ -11,8 +11,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+forja-files.workspace = true
 forja-schema.workspace = true
 kira.workspace = true
+postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 assert_no_alloc.workspace = true

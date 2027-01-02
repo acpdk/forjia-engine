@@ -1,0 +1,34 @@
+name: retry-platforms
+
+# GitHub gives up a job when it finds no computer for it in 15 minutes, which happens with Macs at busy
+# hours. Such a job has no steps. Only then is the run started again, and only on main.
+on:
+  workflow_run:
+    workflows: [ci-platforms]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: retry-platforms
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+        run: |
+          jobs=$(gh api "$RUN/jobs?per_page=100")
+          count() { printf '%s' "$jobs" | jq "[.jobs[] | select($1)] | length"; }
+          lost=$(count '.conclusion == "cancelled" and (.steps | length) == 0')
+          failed=$(count '.conclusion == "failure"')
+          echo "$lost jobs without a computer, $failed that failed"
+          # A real failure stays as it is, to be seen.
+          if [ "$lost" -gt 0 ] && [ "$failed" -eq 0 ]; then
+            gh api -X POST "$RUN/rerun-failed-jobs"
+          fi
