@@ -50,6 +50,25 @@ impl Painter {
             self.has_shared.set(true);
             self.end_stage(encoder, "rooms");
         }
+        // Flames change in every picture, but not what is behind them.
+        let marks: Vec<_> = rooms.iter().map(|it| self.mark_of_flames(things, it)).collect();
+        for index in self.reflections().turns.flames(&marks) {
+            let Some(room) = rooms.get(index) else { continue };
+            let index = u32::try_from(index).unwrap_or(0);
+            self.draw_flames(encoder, frame, things, (index, room, view_of(room)), prepared);
+            self.end_stage(encoder, "rooms");
+        }
+    }
+
+    /// A number that changes with the flames that a room sees, and 0 when it sees none.
+    fn mark_of_flames(&self, things: &Things<'_>, room: &Item) -> u64 {
+        let sights = reflections::faces_of(room).map(|it| Sight::new(it, reflections::SIDE));
+        if !sights.iter().any(|it| things.particles.are_seen(it)) {
+            return 0;
+        }
+        let mut hasher = DefaultHasher::new();
+        sights.iter().for_each(|it| things.particles.mark(it, &mut hasher));
+        hasher.finish().max(1)
     }
 
     /// A number that changes with what a room shows.
@@ -65,7 +84,6 @@ impl Painter {
         for matrix in room.faces {
             let sight = Sight::new(matrix, reflections::SIDE);
             things.labels.mark(&sight, &mut hasher);
-            things.particles.mark(&sight, &mut hasher);
         }
         hasher.finish()
     }
@@ -92,7 +110,7 @@ impl Painter {
         }
         let sides = (0..).zip(&faces).zip(matrices);
         for ((face, view), matrix) in sides.skip(part.sides.start).take(part.sides.len()) {
-            let [light, share, depth] = reflections.side(&self.device, face);
+            let [light, share, depth] = reflections.side(&self.device, (index, face));
             let sight = Sight::new(matrix, reflections::SIDE);
             let targets = (&light, Some(&share), &depth);
             let mut pass =
@@ -102,22 +120,43 @@ impl Painter {
         // First bounces the light that comes straight, and then also what that leaves everywhere.
         if part.bounces {
             reflections.bounce(&self.device, encoder, (index, item, false));
-            reflections.relight(&self.device, encoder, &relight);
+            reflections.relight(&self.device, encoder, (index, &relight));
         }
-        if !part.is_last {
-            return;
+        if part.is_last {
+            reflections.bounce(&self.device, encoder, (index, item, true));
         }
-        reflections.bounce(&self.device, encoder, (index, item, true));
-        // Flames are seen in the reflections, but the light of a fire comes from its lamp.
-        for ((face, view), matrix) in (0..).zip(&faces).zip(matrices) {
-            if things.particles.are_seen(&Sight::new(matrix, reflections::SIDE)) {
-                let [light, depth] = reflections.relit_side(&self.device, face);
+    }
+
+    /// Joins what a room sees to all sides, with the flames over it. They are seen in the reflections, but the
+    /// light of a fire comes from its lamp.
+    fn draw_flames(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        things: &Things<'_>,
+        (index, item, room): (u32, &Item, RoomView),
+        prepared: Option<&Around>,
+    ) {
+        let reflections = self.reflections();
+        let sights = room.faces.map(|it| Sight::new(it, reflections::SIDE));
+        let has_flames = sights.iter().any(|it| things.particles.are_seen(it));
+        if has_flames {
+            let bounces = reflections.first_bounces(&self.device);
+            let of_room = (item, &bounces, prepared);
+            let (faces, ..) =
+                self.views.prepare_room(&self.device, &self.queue, frame, of_room, room);
+            reflections.begin_flames(&self.device, encoder, index);
+            for ((face, view), sight) in (0..).zip(&faces).zip(&sights) {
+                if !things.particles.are_seen(sight) {
+                    continue;
+                }
+                let [light, depth] = reflections.side_with_flames(&self.device, (index, face));
                 let mut pass = begin_again(encoder, &light, &depth);
                 pass.set_bind_group(0, view, &[]);
                 let all = (&things.particles, things.particles.all());
                 self.particles.draw(&self.device, (&mut pass, Stage::Room), all, &depth);
             }
         }
-        reflections.join(&self.device, encoder, index);
+        reflections.join(&self.device, encoder, (index, has_flames));
     }
 }

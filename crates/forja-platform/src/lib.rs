@@ -13,6 +13,8 @@ mod device;
 #[cfg(not(target_arch = "wasm32"))]
 mod haptics;
 mod map;
+#[cfg(not(target_arch = "wasm32"))]
+mod memory;
 mod names;
 #[cfg(target_os = "android")]
 mod native_window;
@@ -39,6 +41,8 @@ pub use control::Control;
 #[cfg(not(target_arch = "wasm32"))]
 pub use device::{Device, DeviceKind};
 pub use map::ControlMap;
+#[cfg(not(target_arch = "wasm32"))]
+pub use memory::give_back_memory;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::Platform;
 #[cfg(not(target_arch = "wasm32"))]

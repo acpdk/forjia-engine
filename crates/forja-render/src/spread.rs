@@ -121,6 +121,8 @@ pub(crate) struct RoomTurns {
     rooms: RefCell<Vec<(Item, Option<u64>)>>,
     half_done: Cell<Option<HalfDone>>,
     last: Cell<usize>,
+    /// The number of the flames that each room shows, or nothing while what is behind them is new.
+    flames: RefCell<Vec<Option<u64>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -191,11 +193,32 @@ impl RoomTurns {
             self.half_done.set((!part.is_last).then_some(half));
             due.push((half.room, part.clone()));
         }
+        let mut flames = self.flames.borrow_mut();
+        for (room, _) in due.iter().filter(|(_, part)| part.is_last) {
+            if let Some(shown) = flames.get_mut(*room) {
+                *shown = None;
+            }
+        }
         due
+    }
+
+    /// The rooms whose flames are to be drawn now, after what [`Self::next`] says. `marks` changes with
+    /// the flames of each one. Those of a room that is half done wait for the rest of it, because nobody
+    /// sees its new sides until then.
+    pub(crate) fn flames(&self, marks: &[u64]) -> Vec<usize> {
+        let mut shown = self.flames.borrow_mut();
+        shown.resize(marks.len(), None);
+        let half = self.half_done.get().map(|half| half.room);
+        let all = shown.iter_mut().zip(marks).enumerate().filter(|(index, _)| half != Some(*index));
+        let due = all.filter_map(|(index, (shown, mark))| {
+            (shown.replace(*mark) != Some(*mark)).then_some(index)
+        });
+        due.collect()
     }
 
     pub(crate) fn forget(&self) {
         self.rooms.take();
+        self.flames.take();
         self.half_done.set(None);
     }
 }
@@ -270,6 +293,26 @@ mod tests {
             }
             assert_eq!(shown, [last; 6], "{marks:?}");
             assert_eq!(turns.next(&[(room(0.0), last)], 4), [], "and it is not drawn again");
+        }
+    }
+
+    #[test]
+    fn flames_are_drawn_again_alone_and_after_what_is_behind_them() {
+        let turns = RoomTurns::default();
+        let rooms = |mark: u64| [(room(0.0), 1), (room(9.0), mark)];
+        turns.next(&rooms(1), 4);
+        assert_eq!(turns.flames(&[0, 5]), [0, 1], "what each room sees is new");
+        assert_eq!(turns.next(&rooms(1), 4), []);
+        assert!(turns.flames(&[0, 5]).is_empty());
+        assert_eq!(turns.flames(&[0, 6]), [1], "only they changed");
+        // While a room is half done nobody sees its new sides, so its flames wait for the last part.
+        loop {
+            let due = turns.next(&rooms(2), 4);
+            let is_last = due.iter().any(|(_, part)| part.is_last);
+            assert_eq!(turns.flames(&[0, 6]), if is_last { vec![1] } else { vec![] });
+            if is_last {
+                break;
+            }
         }
     }
 
