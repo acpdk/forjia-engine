@@ -31,6 +31,7 @@ by the commands.
 | Decision | Why |
 |---|---|
 | Scenes and inputs are JSON with a schema | Every model writes it, and each mistake has a place, a cause and a fix |
+| A huge map is a grid of characters, each one a file, and which regions are there depends only on where the player is | An agent sees the whole map in its text. Files are read before the game starts, so a slow disk changes nothing and every run is the same |
 | What a game promises is a text file with a few conditions, checked by `run` in every tick, not code | The end of a play hides most mistakes of the rules; a file needs no compiling, says what broke without running a debugger, and cannot repeat a mistake of the rules by calling them |
 | No editor | Nobody would use it; the commands do its work |
 | Fixed ticks, all state in `World`, ordered maps | The same files always give the same game, so a failure can be repeated and located |

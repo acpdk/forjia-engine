@@ -27,6 +27,7 @@ mod physics;
 mod pools;
 mod promises;
 mod puppets;
+mod regions;
 mod scene;
 mod screen;
 mod shape;
@@ -70,8 +71,8 @@ pub use movement::{AnimationMoment, MAX_SPEED, ModelAnimation, ReplacedAnimation
 pub use music_track::MusicTrack;
 pub use paint::{Blend, MAX_LAYER, Paint};
 pub use parse::{
-    MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_promises, parse_save, parse_scene,
-    parse_sounds,
+    MAX_FILE_BYTES, parse_bindings, parse_input_log, parse_promises, parse_region, parse_save,
+    parse_scene, parse_sounds,
 };
 pub use physics::{
     Character, EntityPhysics, MAX_DENSITY, MAX_DYNAMIC_SIZE, MAX_FRICTION, MAX_GRAVITY,
@@ -84,6 +85,7 @@ pub use puppets::{
     Actor, MAX_PART_BONES, MAX_PARTS, MAX_POSES, MAX_PUPPET_BONES, MAX_PUPPETS, Part, Pose, Puppet,
     PuppetAnimation, PuppetBone, Way,
 };
+pub use regions::{Cell, Grid, Region, RegionPlane, Regions};
 pub use scene::{
     Camera, Entity, FAR_METRES, MAX_COORDINATE, MAX_DEGREES, MAX_ENTITIES, MAX_MODELS,
     MAX_NAME_LENGTH, MAX_TAGS, NEAR_METRES, Projection, Scene,

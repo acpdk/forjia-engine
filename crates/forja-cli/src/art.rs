@@ -51,14 +51,13 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             materials,
             coated_models: coated_models(scene),
             coated_cloths: coated_cloths(scene),
-            breaks: scene.entities.iter().any(|entity| entity.breaks.is_some()),
+            breaks: scene.all_entities().any(|(_, entity)| entity.breaks.is_some()),
             sheets,
             puppets: scene.puppets.clone(),
             maps: scene.maps.clone(),
             blends: scene
-                .entities
-                .iter()
-                .map(|entity| entity.paint.blend)
+                .all_entities()
+                .map(|(_, entity)| entity.paint.blend)
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
@@ -93,8 +92,8 @@ fn load_lands(
     found: &mut Vec<Diagnostic>,
 ) {
     for (name, land) in &scene.lands {
-        let shown = scene.entities.iter().find(|it| it.land.as_ref() == Some(name));
-        let Some(entity) = shown else { continue };
+        let shown = scene.all_entities().find(|(_, it)| it.land.as_ref() == Some(name));
+        let Some((_, entity)) = shown else { continue };
         let colors = land.colors.as_ref().map(|file| Texture::load_png_or_jpeg(folder, file));
         match colors.transpose() {
             Ok(colors) => {
@@ -120,7 +119,7 @@ fn too_large(at: String) -> Diagnostic {
 
 /// Each model or ground with the material that an entity gives it.
 fn coated_models(scene: &Scene) -> BTreeSet<(String, String)> {
-    let pairs = scene.entities.iter().filter_map(|entity| {
+    let pairs = scene.all_entities().filter_map(|(_, entity)| {
         let land = || entity.land.as_ref().map(|name| format!("land/{name}"));
         let model = entity.model.clone().or_else(land)?;
         Some((model, entity.material.as_ref()?.name.clone()))
@@ -130,8 +129,8 @@ fn coated_models(scene: &Scene) -> BTreeSet<(String, String)> {
 
 /// The materials that an entity with cloth has.
 fn coated_cloths(scene: &Scene) -> BTreeSet<String> {
-    let cloths = scene.entities.iter().filter(|entity| entity.cloth.is_some());
-    cloths.filter_map(|entity| Some(entity.material.as_ref()?.name.clone())).collect()
+    let cloths = scene.all_entities().filter(|(_, entity)| entity.cloth.is_some());
+    cloths.filter_map(|(_, entity)| Some(entity.material.as_ref()?.name.clone())).collect()
 }
 
 /// Reads the materials and finds the mistakes in them, before anything is drawn.
@@ -251,9 +250,9 @@ fn load_fonts(folder: &Path, scene: &Scene, found: &mut Vec<Diagnostic>) -> BTre
     }
     let texts =
         scene.texts.iter().map(|(name, it)| (format!("texts.{name}.text"), &it.font, &it.text));
-    let labels = scene.entities.iter().enumerate().filter_map(|(index, entity)| {
+    let labels = scene.all_entities().filter_map(|(at, entity)| {
         let label = entity.label.as_ref()?;
-        Some((format!("entities[{index}].label.text"), &label.font, &label.text))
+        Some((format!("{at}.label.text"), &label.font, &label.text))
     });
     let menus = scene.menus.iter().flat_map(|(name, menu)| {
         let texts = menu.texts();
@@ -349,7 +348,7 @@ pub(crate) fn uneven_images(scene: &Scene) -> Vec<String> {
     let Some(pixels) = &scene.pixels else { return Vec::new() };
     let Projection::Orthographic { height } = scene.camera.projection else { return Vec::new() };
     let pixels_per_metre = pixels.height as f32 / height;
-    let uneven = scene.entities.iter().filter_map(|entity| {
+    let uneven = scene.all_entities().filter_map(|(at, entity)| {
         let image = image_size(scene, entity)?;
         let [width, height, _] = entity.size;
         let sides = [(width, image[0]), (height, image[1])];
@@ -360,7 +359,7 @@ pub(crate) fn uneven_images(scene: &Scene) -> Vec<String> {
         }
         let good = image.map(|side| side * scales[0].round().max(1.0) / pixels_per_metre);
         Some(format!(
-            "`{}`: a pixel of its image takes {:.2} x {:.2} pixels of the picture, so some look \
+            "`{}` in {at}: a pixel of its image takes {:.2} x {:.2} pixels of the picture, so some look \
              larger than others; a width and height of {} x {} in `size` solve it",
             entity.id, scales[0], scales[1], good[0], good[1]
         ))

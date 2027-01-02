@@ -86,7 +86,7 @@ pub struct Copies {
 /// Most lists of copies of a scene.
 const MAX_LISTS: usize = 64;
 /// Most copies of a scene.
-const MAX_COPIES: usize = 200_000;
+pub(crate) const MAX_COPIES: usize = 200_000;
 /// Smallest and largest size of a copy.
 const COPY_SIZES: std::ops::RangeInclusive<f32> = 0.01..=100.0;
 

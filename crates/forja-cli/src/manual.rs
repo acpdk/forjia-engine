@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use clap::CommandFactory;
-use forja_schema::{Bindings, InputLog, Promises, Scene, Sounds};
+use forja_schema::{Bindings, InputLog, Promises, Region, Scene, Sounds};
 use schemars::{Schema, schema_for};
 use serde_json::Value;
 
@@ -57,8 +57,9 @@ fn missing_options(manual: &str) -> Vec<String> {
 /// The fields of the formats that `manual` does not name in its code.
 fn missing_fields(manual: &str) -> Vec<String> {
     let known = words(manual);
-    let formats: [(&str, Schema); 5] = [
+    let formats: [(&str, Schema); 6] = [
         ("scene", schema_for!(Scene)),
+        ("region", schema_for!(Region)),
         ("input", schema_for!(InputLog)),
         ("bindings", schema_for!(Bindings)),
         ("sounds", schema_for!(Sounds)),

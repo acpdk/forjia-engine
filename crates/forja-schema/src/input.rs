@@ -173,7 +173,7 @@ impl InputLog {
 
     /// The most ticks of `scene` that a log may play.
     pub fn most_ticks(scene: &Scene) -> u64 {
-        MAX_ENTITY_TICKS.checked_div(work_of(&scene.entities)).unwrap_or(MAX_TICKS).min(MAX_TICKS)
+        MAX_ENTITY_TICKS.checked_div(work_in(scene)).unwrap_or(MAX_TICKS).min(MAX_TICKS)
     }
 
     /// The most spans that are held in one tick.
@@ -211,6 +211,12 @@ fn work_of(entities: &[Entity]) -> u64 {
     let soft = entities.iter().filter(|it| it.is_soft()).count() as u64;
     let extra = extra.saturating_add(soft.saturating_mul(SOFT_WORK));
     (entities.len() as u64).saturating_add(extra)
+}
+
+/// The same for `scene`, where the player has the most of its regions around.
+fn work_in(scene: &Scene) -> u64 {
+    let regions = scene.regions.as_ref().map_or(0, |regions| regions.most_near(work_of).0);
+    work_of(&scene.entities).saturating_add(regions)
 }
 
 /// Reads a log from its start to its end, without looking at every span in every tick.

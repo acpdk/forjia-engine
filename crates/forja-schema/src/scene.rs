@@ -198,6 +198,9 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[schemars(extend("maxItems" = MAX_LEVELS))]
     pub levels: BTreeSet<String>,
+    /// The rest of a map too large to be in the game at once: only the parts near the player are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regions: Option<crate::Regions>,
     /// Everything in the level; each `id` is unique.
     #[schemars(length(max = MAX_ENTITIES))]
     pub entities: Vec<Entity>,
@@ -430,17 +433,18 @@ impl Scene {
         self.check_pools(&mut found);
         self.check_levels(&mut found);
         self.check_entities(&mut found);
+        self.check_regions(&mut found);
         found
     }
 
     /// Checks `entities` with what they name of the scene.
-    fn check_entities(&self, found: &mut Vec<Diagnostic>) {
+    pub(crate) fn check_entities(&self, found: &mut Vec<Diagnostic>) {
         if self.entities.len() > MAX_ENTITIES {
             found.push(Diagnostic::new(
                 "too_many_entities",
                 "entities",
                 format!("{} entities, the limit is {MAX_ENTITIES}", self.entities.len()),
-                "Remove entities or split the level into several scenes.",
+                "Remove entities, or put them in `regions`, which are only there near the player.",
             ));
             return;
         }

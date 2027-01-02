@@ -18,6 +18,7 @@ Write a scene, check it, play it, compare it and see it, all without a window. D
 - Done: values of the game in each entity, such as the health.
 - Done: menus described in the scene.
 - Done: levels that lead to others.
+- Done: huge maps, of which only the regions near the player are in the game.
 - Done: saved games, from any tick, as text.
 - Done: the delay from input to picture, measured and reported.
 - Done: a ground of heights, things in many places, water, smoke that fills rooms, a lens that focuses and eyes that get used to the colour of the light.

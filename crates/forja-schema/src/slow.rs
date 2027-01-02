@@ -97,11 +97,11 @@ impl Entity {
 }
 
 impl Scene {
-    /// What it shows when it starts and what it says in `may_show`.
+    /// What it shows when it starts, what its regions have and what it says in `may_show`.
     pub fn slow_things(&self) -> BTreeSet<SlowThing> {
         let sun = self.sun.as_ref().is_some_and(|sun| sun.shadows);
         let level = [(SlowThing::SunShadows, sun), (SlowThing::Fog, self.fog.is_some())];
-        let entities = self.entities.iter().flat_map(Entity::slow_things);
+        let entities = self.all_entities().flat_map(|(_, entity)| entity.slow_things());
         self.may_show.iter().copied().chain(SlowThing::among(level)).chain(entities).collect()
     }
 }

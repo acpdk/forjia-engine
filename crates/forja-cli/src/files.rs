@@ -20,9 +20,15 @@ use serde_json::Value;
 
 use crate::art::find_missing;
 use crate::envelope::Envelope;
+use crate::levels::read_regions;
 
-/// The scene that `text`, read from `path`, says.
-pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scene, Envelope> {
+/// The scene that `text`, read from `path`, says, with its regions. It adds their size to `bytes`.
+pub(crate) fn scene_of<G: Game>(
+    game: &G,
+    path: &str,
+    text: &str,
+    bytes: &mut usize,
+) -> Result<Scene, Envelope> {
     let mut scene = parse_scene(text).map_err(|found| Envelope::bad_file(path, &found))?;
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
     for (name, land) in &mut scene.lands {
@@ -47,6 +53,7 @@ pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scen
     if !wrong.is_empty() {
         return Err(Envelope::bad_file(path, &wrong));
     }
+    read_regions(path, &mut scene, bytes)?;
     let mut missing = game.check_scene(&scene);
     if !scene.menus.is_empty() && G::MENU_CONTROLS.is_none() {
         missing.push(Diagnostic::new(
@@ -54,6 +61,14 @@ pub(crate) fn scene_of<G: Game>(game: &G, path: &str, text: &str) -> Result<Scen
             "menus",
             "the rules do not say which actions move in a menu",
             "Set `Game::MENU_CONTROLS`, or remove the menus.",
+        ));
+    }
+    if G::SIGHT.is_some() && scene.regions.is_some() {
+        missing.push(Diagnostic::new(
+            "regions_with_sight",
+            "regions",
+            "regions follow one place, and in a game with `Game::SIGHT` each player is in another",
+            "Put everything in `entities`: each player already has only what is near.",
         ));
     }
     if missing.is_empty() { Ok(scene) } else { Err(Envelope::bad_file(path, &missing)) }
