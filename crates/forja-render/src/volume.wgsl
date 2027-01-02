@@ -49,10 +49,8 @@ fn light_in_air(place: vec3f, around: vec3f, camera: vec3f, pixel: vec4f, width:
     }
     if are_many() {
         let cell = lamps_of_cell(place);
-        let chance = chances_at(pixel.xy).x;
-        for (var index = 0u; index < looked_at(cell); index++) {
-            let lamp = many_lamps[lamp_of_cell(cell, index, chance)];
-            one_way += lamp_in_air(lamp, place, camera, width) * select(1.0, counts_for(cell), index >= ALWAYS);
+        for (var index = 0u; index < cell.y; index++) {
+            one_way += lamp_in_air(lamp_of_cell(cell, index), place, camera, width);
         }
     }
     return view.fog.rgb * (around + one_way * TO_EACH_SIDE);

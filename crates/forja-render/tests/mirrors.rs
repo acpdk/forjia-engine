@@ -278,14 +278,25 @@ fn grain(one: &Image, other: &Image) -> f64 {
 #[test]
 fn what_a_rough_floor_shows_has_no_grain_while_the_camera_walks() {
     let renderer = renderer(None);
-    for (floor, most_flicker, most_wrong) in [("wet", 0.6, 1.25), ("bumpy", 1.3, 2.1)] {
+    // Each floor with what it may flicker and be wrong, and what a clean picture may, whose edges are not those of
+    // the joined ones that say what is right.
+    for (floor, clean, most_flicker, most_wrong) in [
+        ("wet", false, 0.6, 1.25),
+        ("bumpy", false, 1.3, 2.1),
+        ("wet", true, 0.6, 1.4),
+        ("bumpy", true, 1.7, 2.4),
+    ] {
         let at = |step| walk(floor, step, 1.0);
-        let next = |step| renderer.render_next(&at(step), SIDE, SIDE).unwrap();
+        let next = |step| {
+            let mut frame = at(step);
+            (frame.quality.clean, frame.quality.steady) = (clean, !clean);
+            renderer.render_next(&frame, SIDE, SIDE).unwrap()
+        };
         let before = (0..20).map(next).last().unwrap();
         let (walking, still) = (next(20), renderer.render(&at(20), SIDE, SIDE).unwrap());
         let (flicker, wrong) = (grain(&walking, &before), grain(&walking, &still));
-        assert!(flicker < most_flicker, "{floor}: {flicker}");
-        assert!(wrong < most_wrong, "{floor}: {wrong}");
+        assert!(flicker < most_flicker, "{floor}, clean: {clean}: {flicker}");
+        assert!(wrong < most_wrong, "{floor}, clean: {clean}: {wrong}");
         renderer.forget();
     }
 }

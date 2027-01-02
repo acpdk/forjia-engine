@@ -188,7 +188,7 @@ fn light_on(in: Corner, bump: vec3f, is_front: bool, contact: f32) -> vec3f {
     if facing > 0 {
         sum += view.sun_color.rgb * facing * sun_at(in.world, flat, 1) * select(1.0, past_near, way == 1);
     }
-    if way == 1 && are_many() { return sum + many_lamps_on(matt_side(normal), in.world, in.clip); }
+    if way == 1 && are_many() { return sum + many_lamps_on(matt_side(normal), in.world); }
     var left = lamps_near(in.clip);
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let lamp = lamps[index];

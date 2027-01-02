@@ -203,6 +203,16 @@ fn a_steady_picture_is_the_same_when_the_graphics_card_leaves_out_what_is_hidden
 }
 
 #[test]
+fn a_clean_picture_is_the_same_when_the_graphics_card_leaves_out_what_is_hidden() {
+    let perspective = Projection::Perspective { fov_degrees: 50.0 };
+    let clean = Quality { clean: true, ..Quality::default() };
+    compare_with(perspective.clone(), (Look::default(), clean), "clean", false);
+    let few = Quality { resolution: 0.7, ..clean };
+    let mirrors = Look { mirrors: true, ..Look::default() };
+    compare_with(perspective, (mirrors, few), "clean materials", true);
+}
+
+#[test]
 fn materials_of_the_game_are_the_same_when_the_graphics_card_leaves_out_what_is_hidden() {
     let perspective = Projection::Perspective { fov_degrees: 50.0 };
     let bare = Look { contact_shade: false, ..Look::default() };

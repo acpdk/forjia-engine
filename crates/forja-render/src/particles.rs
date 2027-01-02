@@ -17,6 +17,7 @@ use crate::images::{Image, Images};
 use crate::late::{LatePipeline, Shader};
 use crate::layers::{Layers, layers};
 use crate::order::Turn;
+use crate::picture_device::PictureDevice;
 use crate::shade::{Puff, shares_of_light};
 use crate::sight::{Ball, Sight, mark_of};
 use crate::view::{Stage, Views};
@@ -30,9 +31,9 @@ const CLIMBS: f32 = 2.2;
 /// Most particles of one picture.
 pub(crate) const MAX_PICTURE_PARTICLES: usize = 200_000;
 
-/// The alpha of the picture ends with the share of light that particles let through: `steady.wgsl` keeps
-/// less of the last picture where that is little.
-const LEAVES: wgpu::BlendState = wgpu::BlendState {
+/// The alpha of the picture ends with the share of light that what is drawn over things lets through:
+/// `steady.wgsl` keeps less of the last picture where that is little, and `clean.wgsl` less of the samples.
+pub(crate) const LEAVES: wgpu::BlendState = wgpu::BlendState {
     alpha: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::Zero,
         dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
@@ -324,7 +325,7 @@ impl Particles {
     /// Draws the large ones apart, if they cover much of a picture of `size`. `depth` has everything else.
     pub(crate) fn draw_coarse(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (view, stage): (&wgpu::BindGroup, Stage),
         prepared: &Prepared,

@@ -77,6 +77,15 @@ const RAISED_FROM_FAR = 1.0;
 override KNOWS_SOFT: bool = false;
 // Whether it matters where a surface looks. It does not for what only draws where things are.
 override SHOWS_NORMALS: bool = true;
+// Whether it draws samples whose depth `first_depth` already found, holes included.
+override IS_CLEAN: bool = false;
+
+// Always true, but a shader only finds it out while it runs. With several samples of each pixel, the software
+// driver of Linux runs the whole shader also where everything is hidden, and leaves out only what is inside
+// a condition.
+fn always() -> bool {
+    return view.sun_color.w >= 0;
+}
 
 // How wide the sun is seen, as a part of how far it is: 0.53 degrees.
 const SUN_WIDTH = 0.0093;
@@ -835,12 +844,12 @@ fn lamps_near(pixel: vec4f) -> vec4u {
 
 // Light of the lamps on a surface without shine that looks at `normal`.
 fn lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
-    if are_many() { return many_lamps_on(matt_side(normal), place, pixel); }
+    if are_many() { return many_lamps_on(matt_side(normal), place); }
     return near_lamps_on(pixel, place, normal);
 }
 
 // The same with the nearest lamps alone, also when they are many: for the corners of particles,
-// which nothing would clean of noise.
+// which cover each other many times.
 fn near_lamps_on(pixel: vec4f, place: vec3f, normal: vec3f) -> vec3f {
     var left = lamps_near(pixel);
     var sum = vec3f(0);

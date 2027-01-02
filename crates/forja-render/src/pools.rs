@@ -12,9 +12,10 @@ use crate::device::Device;
 use crate::frame::{PlacedPool, to_bytes};
 use crate::late::{LatePipeline, Shader};
 use crate::painter::{DEPTH, LIGHT, begin_again};
+use crate::picture_device::PictureDevice;
 use crate::sprite_sheets::create_layout;
 use crate::view::{Stage, Views};
-use crate::water::{copy, create_like, uniform};
+use crate::water::{copy, uniform};
 
 /// Fewest and most pixels of a side of a cell in the textures of a pool. More are not seen, because the
 /// spots are soft.
@@ -142,8 +143,7 @@ impl PoolPainter {
                         module: shader,
                         entry_point: Some("fragment"),
                         compilation_options: stage.options(),
-                        targets: &stage
-                            .targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
+                        targets: &stage.targets(Some(crate::particles::LEAVES)),
                     }),
                     multiview_mask: None,
                     cache: None,
@@ -168,7 +168,7 @@ impl PoolPainter {
     /// Draws every pool of `frame`, from far to near, over `light`, behind what is nearer in `depth`.
     pub(crate) fn draw(
         &self,
-        (device, queue): (&Device, &wgpu::Queue),
+        (device, queue): (&PictureDevice, &wgpu::Queue),
         encoder: &mut wgpu::CommandEncoder,
         (view, matrix, stage): (&wgpu::BindGroup, Mat4, Stage),
         frame: &Frame,
@@ -180,7 +180,7 @@ impl PoolPainter {
             let away = |it: &PlacedPool| frame.distance(it.item.position);
             away(other).total_cmp(&away(one))
         });
-        let behind = create_like(device, light);
+        let behind = device.take_like(light);
         for pool in pools {
             let [columns, rows] = pool.cells;
             // How many pixels of the picture a cell measures.

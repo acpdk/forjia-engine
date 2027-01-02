@@ -16,8 +16,8 @@ reference from outside.
   left, top, right and bottom in the picture, `around` its place in metres, and `at_ticks` when a jump or a
   trail is worst.
 - `--aside`, `--ahead` and `--turn` move the camera besides what the game does, in metres or degrees per
-  second. `--turn` and `--aside` bring out what the joining of pictures does wrong, and `--ahead` the changes
-  of detail.
+  second. `--turn` and `--aside` bring out edges and thin things that break up, and `--ahead` the changes of
+  detail.
 - `--resolution` and `--spread` draw as `play` does on a slow computer.
 - `--out` has the moment of the worst fault: as it is seen on top, then as it has to be, and the
   difference 4 times stronger.
@@ -51,4 +51,4 @@ As a library: `Moment::new` takes a frame and its two pictures, and `motion` tel
 - `look.auto_exposure` and the eye that gets used to the light change slowly on purpose, so both pictures go
   without them.
 
-What it does not know is debt E320, and what it already found in the engine is E321.
+What it does not know is debt E320.

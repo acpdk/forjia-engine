@@ -5,6 +5,7 @@ mod maps;
 mod passes;
 mod rain_map;
 mod rooms;
+mod samples;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -13,18 +14,19 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use forja_schema::{Camera, Look, Screen};
 use glam::Mat4;
 
-pub(crate) use self::passes::begin_again;
-use self::passes::{begin_maps, begin_over, enter, sight_in};
+pub(crate) use self::passes::{begin_again, begin_maps};
+use self::passes::{begin_over, enter, sight_in};
 use crate::adapt::Adapt;
+use crate::clean::{Clean, More, Samples};
 use crate::cloths::{self, Cloths};
 use crate::coats::{self, Coats};
-use crate::contact::{Contact, create_shade};
+use crate::contact::{Contact, SHADE};
 use crate::cull::{self, Cull, Target};
 use crate::device::{Device, Known};
 use crate::error::gpu;
 use crate::eye::LightSense;
 use crate::fills::Filled;
-use crate::finish::{self, Finish, create_step};
+use crate::finish::{self, Finish};
 use crate::first_time::FirstTime;
 use crate::flat_bounces::FlatBounces;
 use crate::flat_shadows::{FlatMaps, FlatShadows};
@@ -36,13 +38,14 @@ use crate::kept::{Change, Copier, Emptier, KeptMaps, Map};
 use crate::labels::{self, Labels};
 use crate::lamp_shadows::LampShadow;
 use crate::letters::Letters;
-use crate::mirrors::{Mirrors, Surfaces};
+use crate::mirrors::Mirrors;
 use crate::mistakes::Watch;
 use crate::models::Models;
 use crate::order::{Order, Part};
 use crate::palette::Palette;
 use crate::particles::{self, Particles};
 use crate::past::Past;
+use crate::picture_device::PictureDevice;
 use crate::pools::PoolPainter;
 use crate::puppets::{self, Puppets};
 use crate::rain::{self, FromAbove, RainMap};
@@ -90,7 +93,7 @@ const BEFORE_THE_REST: u32 = 30;
 
 /// Draws frames on textures of its own.
 pub(crate) struct Painter {
-    pub(crate) device: Device,
+    pub(crate) device: PictureDevice,
     pub(crate) queue: wgpu::Queue,
     views: Views,
     sky: SkyPainter,
@@ -143,6 +146,7 @@ pub(crate) struct Painter {
     /// Made when a scene first has a room.
     reflections: OnceCell<Reflections>,
     steady: Steady,
+    clean: Clean,
     /// Made when a scene first has them.
     pub(crate) mirrors: OnceCell<Mirrors>,
     /// Width and height of the picture of a pixel art level.
@@ -329,7 +333,7 @@ impl Painter {
         let steady = Steady::new(&device);
         watch.end()?;
         Ok(Self {
-            device,
+            device: PictureDevice::new(device),
             queue,
             views,
             sky,
@@ -371,6 +375,7 @@ impl Painter {
             slots: Slots::default(),
             reflections: OnceCell::new(),
             steady,
+            clean: Clean::default(),
             mirrors: OnceCell::new(),
             small_size: None,
             shapes: None,
@@ -401,10 +406,10 @@ impl Painter {
         let memory = Watch::start(&self.device, wgpu::ErrorFilter::OutOfMemory);
         let watch = Watch::start(&self.device, wgpu::ErrorFilter::Validation);
         self.device.play(Uses::of_game(art));
-        self.items.get_ready(&self.device);
         self.forget_all();
         self.forget_last();
         let images = self.models.load_coat_images(&self.device, &self.queue, art);
+        self.items.get_ready(&self.device, art);
         self.coats.load(&self.device, art, &images);
         let result = self.models.load(&self.device, &self.queue, &self.views, art, &images);
         self.sprites.load(&self.device, &self.queue, art);
@@ -575,18 +580,20 @@ impl Painter {
             finish::share_of(picture.width(), resolution),
             finish::share_of(picture.height(), resolution),
         );
+        let mut camera = frame.camera.clone();
+        let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
+        let is_clean = self.small_size.is_none() && frame.quality.clean;
+        let is_steady = self.small_size.is_none() && frame.quality.steady && !is_clean;
+        if !is_steady || is_alone {
+            self.steady.forget();
+        }
+        self.device.begin();
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        let light = self.create_texture(LIGHT, usage, &[], width, height);
+        let light = self.device.take(LIGHT, usage, (width, height));
         if let Some(wanted) = self.wanted_light.borrow_mut().as_mut() {
             *wanted = Some(light.clone());
         }
         let light = light.create_view(&Default::default());
-        let mut camera = frame.camera.clone();
-        let grid = self.small_size.and_then(|size| Grid::snap(&mut camera, size));
-        let is_steady = self.small_size.is_none() && frame.quality.steady;
-        if !is_steady || is_alone {
-            self.steady.forget();
-        }
         let past = self.steady.take_past();
         let past = past.as_ref();
         // What was not loaded is drawn as a shape, to make the mistake visible.
@@ -634,7 +641,7 @@ impl Painter {
                 &self.device,
                 &frame.hairs,
                 past,
-                (&Sight::new(matrix, height), is_steady),
+                (&Sight::new(matrix, height), is_steady || is_clean),
                 |hair| self.models.carry(frame, hair.on.as_ref()),
             ),
             sprites,
@@ -674,7 +681,7 @@ impl Painter {
             let boxes = boxes.as_ref();
             boxes.and_then(|it| shadows::maps_of(&frame.sun, camera, aspect, it, matters))
         };
-        let is_many = is_steady && frame.quality.many_lamps;
+        let is_many = frame.quality.many_lamps;
         let many = is_many.then(|| {
             if is_alone {
                 self.slots.forget();
@@ -729,7 +736,6 @@ impl Painter {
         for _ in 0..if is_steady && is_alone { steady::PICTURES } else { 1 } {
             let shift = if is_steady { self.steady.shift() } else { [0.0; 2] };
             let has_grid = grid.is_some();
-            let many = many.as_ref().map(|kept| (kept, self.steady.count()));
             let flat = &flat;
             let camera = &camera;
             let has_mirrors = things.small.is_some();
@@ -741,12 +747,12 @@ impl Painter {
                 shift,
                 last,
                 matters,
-                many,
+                many: many.as_ref(),
                 flat,
                 has_mirrors,
-                follows: is_steady && !is_alone,
+                follows: (is_steady || is_clean) && !is_alone,
             };
-            let (depth, moves) = self.draw_seen(
+            let Seen { depth, before, moves, samples } = self.draw_seen(
                 encoder,
                 frame,
                 &things,
@@ -754,6 +760,13 @@ impl Painter {
                 (maps.as_ref(), rooms, world.as_ref()),
                 &light,
             );
+            if let Some(samples) = &samples {
+                let more =
+                    before.as_ref().map(|before| More { light: &light, depths: [before, &depth] });
+                joined = Some(self.clean.finish(&self.device, encoder, (samples, more), full));
+                self.end_stage(encoder, "samples");
+                break;
+            }
             joined = is_steady.then(|| {
                 let (light, camera, is_same) = (&light, &camera, is_alone);
                 let fresh = Fresh { light, depth, camera, moves, matrix, is_same, last };
@@ -786,7 +799,7 @@ impl Painter {
                 self.eye.follow(frame, self.small_size.is_some()),
             ),
             (light.0, light.1, picture),
-            (self.small_size.is_some(), is_steady),
+            (self.small_size.is_some(), is_steady || is_clean),
         );
         self.end_stage(encoder, "finish");
     }
@@ -795,7 +808,7 @@ impl Painter {
         self.small_size.is_none() && frame.look.as_ref().is_some_and(|look| look.mirrors)
     }
 
-    /// Draws in `light` what `eye` sees. Returns its depth, and where what moved was.
+    /// Draws in `light` what `eye` sees.
     fn draw_seen(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -804,12 +817,12 @@ impl Painter {
         eye: Eye<'_>,
         (maps, rooms, world): (Option<&SunMaps>, Option<view::Rooms<'_>>, Option<&Around>),
         light: &wgpu::TextureView,
-    ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
+    ) -> Seen {
         let eye_size = eye.size;
         let camera = eye.camera.position.into();
         let (width, height) = eye_size;
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        let depth = self.create_texture(DEPTH, usage, &[], width, height);
+        let depth = self.device.take(DEPTH, usage, (width, height));
         let has_contact = self.small_size.is_none()
             && frame.look.as_ref().is_some_and(|look| look.contact_shade || look.rain.is_some());
         let half = wgpu::Extent3d {
@@ -817,7 +830,7 @@ impl Painter {
             height: height.div_ceil(2),
             depth_or_array_layers: 1,
         };
-        let contact = has_contact.then(|| create_shade(&self.device, half));
+        let contact = has_contact.then(|| self.device.take_step(SHADE, (half.width, half.height)));
         let textures = (contact.as_ref(), rooms, world);
         let views = {
             let maps = maps.map(|maps| maps.map(|(map, _)| map));
@@ -852,7 +865,7 @@ impl Painter {
         let mut depth = depth.create_view(&Default::default());
         let has_mirrors = things.small.is_some();
         // A picture cannot be read while it is drawn.
-        let first = has_mirrors.then(|| create_step(&self.device, LIGHT, eye_size));
+        let first = has_mirrors.then(|| self.device.take_step(LIGHT, eye_size));
         let targets = (first.as_ref().unwrap_or(light), None, &depth);
         let lit = (&views.picture, &sight);
         let from = cull::Eye {
@@ -870,6 +883,7 @@ impl Painter {
             || !things.particles.is_empty()
             || !things.fills.is_empty()
             || !things.smoke.is_empty();
+        let is_clean = self.small_size.is_none() && frame.quality.clean;
         let keeps_depth = goes_on || frame.quality.steady;
         let mut coarse = None;
         let order = things.order(&sight);
@@ -883,10 +897,34 @@ impl Painter {
                 self.begin_picture(encoder, frame, (targets.0, no_depth, &views.picture));
             self.draw_parts(&mut pass, stage, things, (&order.behind, no_depth), None);
         }
-        let extras = (keeps_depth, Some(from), is_begun);
-        let mut pass = self.draw_lit(encoder, frame, things, targets, lit, extras);
+        let mut samples = None;
+        let mut before = None;
+        let mut pass = None;
+        if is_clean {
+            let has_more = goes_on || is_layered || !order.among.is_empty();
+            let drawn = self.draw_samples(
+                encoder,
+                frame,
+                things,
+                (targets.0, &depth),
+                lit,
+                (has_more, from, is_begun),
+            );
+            self.end_stage(encoder, "things");
+            if !has_more {
+                return Seen { depth, before, moves: None, samples: Some(drawn) };
+            }
+            if !goes_on {
+                self.clean.write_depth(&self.device, encoder, &drawn, &depth);
+            }
+            before = Some(depth.clone());
+            samples = Some(drawn);
+        } else {
+            let extras = (keeps_depth, Some(from), is_begun);
+            pass = Some(self.draw_lit(encoder, frame, things, targets, lit, extras));
+        }
         if goes_on {
-            drop(pass);
+            drop(pass.take());
             self.end_stage(encoder, "things");
             if let Some((first, small)) = first.as_ref().zip(things.small.as_ref()) {
                 let surfaces = self.draw_shiny(encoder, things, lit, &depth, eye_size);
@@ -897,6 +935,9 @@ impl Painter {
                 let follows = eye.follows.then_some(eye.camera);
                 mirrors.draw(&self.device, encoder, view, sources, small, (light, follows));
                 self.end_stage(encoder, "mirrors");
+            }
+            if let Some(samples) = &samples {
+                self.clean.write_depth(&self.device, encoder, samples, &depth);
             }
             if has_water {
                 let water = self.water.get_or_init(|| WaterPainter::new(&self.device, &self.views));
@@ -932,9 +973,12 @@ impl Painter {
                 &things.particles,
                 whole,
             );
-            pass = begin_again(encoder, light, &depth);
-            pass.set_bind_group(0, &views.picture, &[]);
         }
+        let mut pass = pass.unwrap_or_else(|| {
+            let mut pass = begin_again(encoder, light, &depth);
+            pass.set_bind_group(0, &views.picture, &[]);
+            pass
+        });
         let among = (order.among.as_slice(), &depth);
         self.draw_parts(&mut pass, stage, things, among, coarse.as_ref());
         if let Some(no_depth) = no_depth.as_ref().filter(|_| !order.front.is_empty()) {
@@ -946,9 +990,9 @@ impl Painter {
         drop(pass);
         // Without what goes over the others, the same pass draws both.
         self.end_stage(encoder, if goes_on { "smoke, particles and labels" } else { "things" });
-        let moves =
-            things.have_moved().then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
-        (depth, moves)
+        let moves = (!is_clean && things.have_moved())
+            .then(|| self.draw_moves(encoder, things, lit, &depth, eye_size));
+        Seen { depth, before, moves, samples }
     }
 
     /// Draws what is mixed with what is behind, in its order. `depth` is that of the pass.
@@ -989,7 +1033,7 @@ impl Painter {
         (width, height): (u32, u32),
     ) -> wgpu::TextureView {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
-        let depth = self.create_texture(DEPTH, usage, &[], width, height);
+        let depth = self.device.take(DEPTH, usage, (width, height));
         let depth = depth.create_view(&Default::default());
         drop(begin_maps(encoder, &depth, wgpu::LoadOp::Clear(1.0)));
         depth
@@ -1007,49 +1051,9 @@ impl Painter {
         let mut pass = begin_over(encoder, light, no_depth, load);
         pass.set_bind_group(0, view, &[]);
         if has_sky(frame, false) {
-            self.sky.draw(&mut pass, false);
+            self.sky.draw(&mut pass, Stage::Picture);
         }
         pass
-    }
-
-    /// Writes how each pixel shines. `depth` has everything.
-    fn draw_shiny(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        things: &Things<'_>,
-        (view, sight): (&wgpu::BindGroup, &Sight),
-        depth: &wgpu::TextureView,
-        size: (u32, u32),
-    ) -> Surfaces {
-        let surfaces = Surfaces::new(&self.device, size);
-        let targets = [&surfaces.normals, &surfaces.shares].map(|view| {
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })
-        });
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("shiny"),
-            color_attachments: &targets,
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: None,
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        pass.set_bind_group(0, view, &[]);
-        things.coats.draw(&mut pass, Stage::Shiny, sight);
-        self.models.draw(&mut pass, Stage::Shiny, &things.models, sight, false);
-        self.cloths.draw(&mut pass, Stage::Shiny, &things.cloths, sight);
-        self.draw_chosen(&mut pass, Stage::Shiny, things, sight);
-        drop(pass);
-        surfaces
     }
 
     /// Writes where each pixel of what moved was in the last picture. `depth` has everything.
@@ -1061,7 +1065,7 @@ impl Painter {
         depth: &wgpu::TextureView,
         size: (u32, u32),
     ) -> wgpu::TextureView {
-        let target = create_step(&self.device, MOVES, size);
+        let target = self.device.take_step(MOVES, size);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("moves"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1133,10 +1137,10 @@ impl Painter {
             })
             .forget_lifetime();
         pass.set_bind_group(0, view, &[]);
-        if !is_begun && has_sky(frame, is_room) {
-            self.sky.draw(&mut pass, is_room);
-        }
         let stage = if is_room { Stage::Room } else { Stage::of_picture(frame) };
+        if !is_begun && has_sky(frame, is_room) {
+            self.sky.draw(&mut pass, stage);
+        }
         self.draw_solid(&mut pass, stage, things, sight);
         if let Some(chosen) = &chosen {
             chosen.cull.draw(&self.device, &mut pass, stage, &chosen.seen, false);
@@ -1145,6 +1149,26 @@ impl Painter {
         }
         self.models.draw(&mut pass, stage, &things.models, sight, true);
         pass
+    }
+
+    /// Writes in `depth` how far everything is in the middle of each pixel, but hair, which is too thin.
+    fn draw_depth(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        things: &Things<'_>,
+        (depth, view, sight): (&wgpu::TextureView, &wgpu::BindGroup, &Sight),
+        chosen: Option<&Chosen<'_>>,
+    ) {
+        let mut pass = begin_maps(encoder, depth, wgpu::LoadOp::Clear(1.0));
+        pass.set_bind_group(0, view, &[]);
+        self.draw_solid(&mut pass, Stage::Depth, things, sight);
+        if let Some(chosen) = chosen {
+            chosen.cull.draw(&self.device, &mut pass, Stage::Depth, &chosen.seen, false);
+        }
+        drop(pass);
+        if let Some(chosen) = chosen {
+            drop(self.draw_rest(encoder, chosen, Stage::Depth, (None, depth, view)));
+        }
     }
 
     /// Chooses what `eye` sees first of what the graphics card may choose from.
@@ -1204,7 +1228,7 @@ impl Painter {
         (size, target): (wgpu::Extent3d, &wgpu::TextureView),
     ) {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING;
-        let depth = self.create_texture(DEPTH, usage, &[], size.width, size.height);
+        let depth = self.device.take(DEPTH, usage, (size.width, size.height));
         let depth_view = depth.create_view(&Default::default());
         let eye = cull::Eye {
             target: Target::Contact,
@@ -1213,28 +1237,8 @@ impl Painter {
             size: (size.width, size.height),
         };
         let chosen = self.choose(encoder, things, Some(eye));
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("depth"),
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        pass.set_bind_group(0, &views.depth, &[]);
-        self.draw_solid(&mut pass, Stage::Depth, things, sight);
-        if let Some(chosen) = &chosen {
-            chosen.cull.draw(&self.device, &mut pass, Stage::Depth, &chosen.seen, false);
-        }
-        drop(pass);
-        if let Some(chosen) = &chosen {
-            let targets = (None, &depth_view, &views.depth);
-            drop(self.draw_rest(encoder, chosen, Stage::Depth, targets));
-        }
+        let to = (&depth_view, &views.depth, sight);
+        self.draw_depth(encoder, things, to, chosen.as_ref());
         let contact = self.contact.get_or_init(|| Contact::new(&self.device, &self.views));
         contact.shade(&self.device, encoder, &views.depth, &depth, target, things.rain);
     }
@@ -1403,29 +1407,28 @@ impl Painter {
     /// A place to draw, that a window can show and a file can hold.
     pub(crate) fn create_picture(&self, width: u32, height: u32) -> wgpu::Texture {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        self.create_texture(COLOR, usage, &PICTURE_VIEWS, width, height)
-    }
-
-    fn create_texture(
-        &self,
-        format: wgpu::TextureFormat,
-        extra_usage: wgpu::TextureUsages,
-        view_formats: &[wgpu::TextureFormat],
-        width: u32,
-        height: u32,
-    ) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | extra_usage,
-            view_formats,
+            format: COLOR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+            view_formats: &PICTURE_VIEWS,
             texture_binding_view_dimension: None,
         })
     }
+}
+/// A picture that is not finished.
+struct Seen {
+    depth: wgpu::TextureView,
+    /// The depth before something was drawn over the samples, if anything was.
+    before: Option<wgpu::TextureView>,
+    /// Where what moved was.
+    moves: Option<wgpu::TextureView>,
+    /// When each pixel has several.
+    samples: Option<Samples>,
 }
 
 /// What the graphics card chose of what `eye` sees.

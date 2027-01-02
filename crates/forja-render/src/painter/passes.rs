@@ -36,7 +36,7 @@ pub(super) fn begin_over<'a>(
     })
 }
 
-pub(super) fn begin_maps<'a>(
+pub(crate) fn begin_maps<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
     load: wgpu::LoadOp<f32>,

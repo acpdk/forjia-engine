@@ -1,9 +1,10 @@
 use glam::{Mat4, Vec3, Vec4Swizzles};
 
 use crate::coats::{Behind, Film};
+use crate::picture_device::PictureDevice;
 use crate::sight::Ball;
 use crate::view::{Stage, Views};
-use crate::water::{begin, copy, create_like, uniform};
+use crate::water::{begin, copy, uniform};
 
 /// Draws what sees what is behind it, over a picture that has everything else.
 pub(crate) struct Through {
@@ -71,13 +72,13 @@ impl Through {
     /// with them too. The camera is in `view`, and `matrix` goes from the scene to the picture.
     pub(crate) fn draw(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (view, matrix, stage): (&wgpu::BindGroup, Mat4, Stage),
         things: &[Behind<'_>],
         (light, depth): (&wgpu::TextureView, &wgpu::TextureView),
     ) -> wgpu::TextureView {
-        let with_things = create_like(device, depth);
+        let with_things = device.take_like(depth);
         copy(encoder, depth, &with_things);
         let before = self.prepare(device, matrix, light, depth);
         for together in groups(things, matrix) {
@@ -94,7 +95,7 @@ impl Through {
     /// Lays `films` over the picture in `light`, one after another.
     pub(crate) fn lay(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (view, matrix): (&wgpu::BindGroup, Mat4),
         films: &[Film<'_>],
@@ -114,7 +115,7 @@ impl Through {
     /// Neither the picture nor its depth can be read while they are drawn, so they are copied here.
     fn prepare(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         matrix: Mat4,
         light: &wgpu::TextureView,
         depth: &wgpu::TextureView,
@@ -122,7 +123,7 @@ impl Through {
         // In 64 bits, because far things are only told apart by the last digits.
         let to_scene = matrix.as_dmat4().inverse().as_mat4().to_cols_array();
         let to_scene = uniform(device, &to_scene);
-        let (light, depth) = (create_like(device, light), create_like(device, depth));
+        let (light, depth) = (device.take_like(light), device.take_like(depth));
         let resources = [
             to_scene.as_entire_binding(),
             wgpu::BindingResource::TextureView(&depth),

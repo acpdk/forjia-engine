@@ -100,6 +100,9 @@ pub(crate) fn motion<G: Game>(game: &G, options: &MotionOptions) -> Result<Envel
         let mut played = without_slow_changes(frame);
         let mut right = played.clone();
         right.quality.fine_models = true;
+        // Many pictures of the same moment say better than four samples how it is.
+        right.quality.steady = played.quality.clean;
+        right.quality.clean = false;
         played.quality.resolution = options.resolution;
         played.quality.spread = options.spread;
         if picture < WARM_UP {

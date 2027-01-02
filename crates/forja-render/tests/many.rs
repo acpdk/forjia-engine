@@ -1,4 +1,4 @@
-//! Many lamps, of which each pixel looks at a few. Needs a graphics driver; on a computer without a
+//! Many lamps, of which each pixel looks at those that reach it. Needs a graphics driver; on a computer without a
 //! graphics card, Mesa's software one.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing, clippy::unwrap_used)]
 
@@ -62,7 +62,7 @@ fn assert_alike(a: &Image, b: &Image, most: f64, what: &str) {
 
 #[test]
 fn a_few_lamps_look_the_same_as_without_many_lamps() {
-    // No pixel has to choose. The maps have fewer pixels, so shadows are left for another test.
+    // The maps have fewer pixels, so shadows are left for another test.
     for projection in [PERSPECTIVE, Projection::Orthographic { height: 14.0 }] {
         let draw = |many| draw(&yard(projection.clone(), lamps(2, 9.0, false), many));
         assert_alike(&draw(false), &draw(true), 0.05, "4 lamps");
@@ -70,11 +70,20 @@ fn a_few_lamps_look_the_same_as_without_many_lamps() {
 }
 
 #[test]
-fn the_light_of_the_lamps_that_are_not_chosen_is_not_lost() {
+fn the_light_of_64_lamps_in_one_place_is_whole() {
     // Each of them reaches everything, and 64 is the most of one cell.
-    for projection in [PERSPECTIVE, Projection::Orthographic { height: 14.0 }] {
-        let draw = |many| draw(&yard(projection.clone(), lamps(8, 30.0, false), many));
-        assert_alike(&draw(false), &draw(true), 3.0, "64 lamps");
+    // Without other pictures to clean it, any noise would be seen.
+    for (projection, steady) in [
+        (PERSPECTIVE, true),
+        (PERSPECTIVE, false),
+        (Projection::Orthographic { height: 14.0 }, false),
+    ] {
+        let draw = |many| {
+            let mut frame = yard(projection.clone(), lamps(8, 30.0, false), many);
+            frame.quality.steady = steady;
+            draw(&frame)
+        };
+        assert_alike(&draw(false), &draw(true), 0.05, "64 lamps");
     }
 }
 

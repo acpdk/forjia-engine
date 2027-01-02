@@ -289,9 +289,8 @@ impl Models {
         all.map(|(model, coat)| (model.clone(), coat.cloned())).collect()
     }
 
-    /// Those of `looks` are ready at the end, and the others wait until they are used. With `bounces` the
-    /// light bounces in every look of the game.
-    fn prepare_pipelines(&self, device: &Device, looks: &BTreeSet<Look>, bounces: bool) {
+    /// Those of `looks` in `stages` are ready at the end, and the others wait until they are used.
+    fn prepare_pipelines(&self, device: &Device, looks: &BTreeSet<Look>, stages: &[Stage]) {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
@@ -304,15 +303,13 @@ impl Models {
             let shader = Shader::new(device, "models", Stage::source(source));
             pipelines_of(device, &self.layout, &shader, |_, _| false)
         });
-        let picture = if bounces { Stage::Around } else { Stage::Picture };
-        let stages = [picture, Stage::Depth, Stage::Shadows, Stage::Moved];
         let wanted = stages.iter().flat_map(|stage| looks.iter().map(move |look| (*stage, *look)));
         get_ready(device, wanted.filter_map(|it| pipelines.get(&it)));
     }
 
     /// Prepares the materials of the game for the models that are already loaded.
     fn load_coats(&mut self, device: &Device, art: &Art, images: &BTreeMap<String, CoatImages>) {
-        let bounces = art.looks.iter().any(|look| look.bounced_light);
+        let common = Stage::of_game(art);
         let load = |(name, material): (&String, &MaterialArt)| {
             let models = art.coated_models.iter().filter(|(_, it)| it == name);
             let parts = models.filter_map(|(model, _)| self.loaded.get(model));
@@ -322,14 +319,17 @@ impl Models {
             let shader = Shader::new(device, "material of the game", material.shader_of_models());
             let pipelines =
                 pipelines_of(device, &self.layout_with_coats, &shader, |stage, look| {
-                    let is_common = matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows);
-                    looks.contains(&look) && (is_common || (stage == Stage::Around && bounces))
+                    let is_common =
+                        common.contains(&stage) || matches!(stage, Stage::Depth | Stage::Shadows);
+                    is_common && looks.contains(&look)
                 });
             let mut models = art.coated_models.iter().filter(|(_, it)| it == name);
             let is_on_land = models.any(|(model, _)| art.lands.contains_key(model));
             // Also for a ground that takes the material later.
-            let on_lands =
-                self.lands.get().map(|it| it.pipelines_with(device, material, is_on_land));
+            let on_lands = self
+                .lands
+                .get()
+                .map(|it| it.pipelines_with(device, material, is_on_land.then_some(&common[..])));
             let (numbers, has_holes) = (material.numbers.clone(), material.has_holes());
             let (images, corners) = (images.get(name)?.clone(), material.corners);
             let (shader_of_chosen, of_chosen) = (material.shader_of_chosen(), OnceCell::new());
@@ -417,8 +417,9 @@ impl Models {
         if !art.models.is_empty() || art.breaks {
             let parts = self.loaded.values().flat_map(|loaded| &loaded.parts);
             let looks = parts.map(|part| part.look).chain(art.breaks.then_some(Look::OF_PIECES));
-            let bounces = !art.looks.is_empty() && art.looks.iter().all(|look| look.bounced_light);
-            self.prepare_pipelines(device, &looks.collect(), bounces);
+            let mut stages = Stage::of_game(art);
+            stages.extend([Stage::Depth, Stage::Shadows]);
+            self.prepare_pipelines(device, &looks.collect(), &stages);
         }
         if has_mirrors {
             small.finish(device, queue);
@@ -438,7 +439,7 @@ impl Models {
         frame: &Frame,
     ) -> Vec<Broken<Loaded>> {
         if !frame.pieces.is_empty() {
-            self.prepare_pipelines(device, &BTreeSet::new(), false);
+            self.prepare_pipelines(device, &BTreeSet::new(), &[]);
         }
         self.shards.take(frame, |mesh| {
             let material = self.plain.get_or_init(|| self.materials.plain(device, queue));
@@ -1379,7 +1380,7 @@ fn create_pipeline(
             ..Default::default()
         },
         depth_stencil: stage.depth(!look.is_see_through),
-        multisample: Default::default(),
+        multisample: stage.multisample(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(stage.entry_point()),

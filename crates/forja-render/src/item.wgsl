@@ -35,10 +35,16 @@ fn color_of(in: Corner) -> vec4f {
 
 @fragment
 fn fragment(in: Corner) -> @location(0) vec4f {
-    return color_of(in);
+    var light = vec4f(0);
+    if always() { light = color_of(in); }
+    return light;
 }
 
 @fragment
 fn fragment_in_room(in: Corner) -> Seen {
     return seen_in_room(color_of(in), in.color, in.world);
 }
+
+// For what has no holes.
+@fragment
+fn first_depth_whole() {}

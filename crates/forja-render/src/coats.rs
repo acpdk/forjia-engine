@@ -375,6 +375,7 @@ impl Coats {
         images: &BTreeMap<String, CoatImages>,
     ) {
         let bounces = art.looks.iter().any(|look| look.bounced_light);
+        let common = Stage::of_game(art);
         let load = |name: &String, material: &MaterialArt, images: &CoatImages| {
             let source = material.shader_of_shapes();
             let filling = material.fills.then(|| {
@@ -392,9 +393,11 @@ impl Coats {
                     create_pipeline(&device, &layout, shader, stage, has_holes)
                 });
                 // The others are for some games, and wait until they are used.
-                let is_common = stage == Stage::Picture
-                    || (!sees_behind && matches!(stage, Stage::Depth | Stage::Shadows));
-                let is_common = is_common || (stage == Stage::Around && bounces);
+                let is_common = if sees_behind {
+                    stage == Stage::Picture || (stage == Stage::Around && bounces)
+                } else {
+                    common.contains(&stage) || matches!(stage, Stage::Depth | Stage::Shadows)
+                };
                 (is_common && !material.fills, stage, pipeline)
             });
             get_ready(device, pipelines.iter().filter(|it| it.0).map(|it| &it.2));
@@ -409,7 +412,7 @@ impl Coats {
             }
             let cloth = material.goes_on_models().then(|| {
                 let is_used = art.coated_cloths.contains(name);
-                self.load_cloth(device, material, (has_holes, is_used))
+                self.load_cloth(device, material, (has_holes, is_used.then_some(&common[..])))
             });
             Loaded {
                 cloth,
@@ -430,12 +433,12 @@ impl Coats {
         self.loaded = loaded.collect();
     }
 
-    /// What draws a cloth with `material`, ready before the game starts when it `is_used`.
+    /// What draws a cloth with `material`, ready before the game starts for the stages in `used`.
     fn load_cloth(
         &self,
         device: &Device,
         material: &MaterialArt,
-        (has_holes, is_used): (bool, bool),
+        (has_holes, used): (bool, Option<&[Stage]>),
     ) -> BTreeMap<Stage, LatePipeline> {
         // Without a cloth that has it, not even its shader is compiled.
         let shader = Shader::new(device, "material of the game", material.shader_of_cloths());
@@ -444,7 +447,8 @@ impl Coats {
             let pipeline = LatePipeline::new(&shader, move |shader| {
                 cloths::create_pipeline(&device, &layout, shader, stage, has_holes)
             });
-            if is_used && matches!(stage, Stage::Picture | Stage::Depth | Stage::Shadows) {
+            let is_shadow = matches!(stage, Stage::Depth | Stage::Shadows);
+            if used.is_some_and(|used| is_shadow || used.contains(&stage)) {
                 LatePipeline::force(&pipeline);
             }
             (stage, pipeline)

@@ -174,3 +174,18 @@ fn shadow(in: Corner) {
     let found = surface_of(in, true);
     if found.opacity < found.cutoff { discard; }
 }
+
+// The same for each sample.
+@fragment
+fn first_depth(in: Corner) -> @builtin(sample_mask) u32 {
+    var covered = 0u;
+    if always() {
+        let found = surface_of(in, true);
+        covered = covered_by(found.opacity, found.cutoff);
+    }
+    return covered;
+}
+
+// For what has no holes.
+@fragment
+fn first_depth_whole() {}

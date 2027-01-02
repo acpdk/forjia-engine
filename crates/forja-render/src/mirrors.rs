@@ -6,6 +6,7 @@ use crate::device::Device;
 use crate::finish::create_step;
 use crate::frame::to_bytes;
 use crate::painter::LIGHT;
+use crate::picture_device::PictureDevice;
 use crate::reflections::SHARE;
 use crate::settle::Settle;
 use crate::small_world;
@@ -31,8 +32,8 @@ pub(crate) struct Surfaces {
 }
 
 impl Surfaces {
-    pub(crate) fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
-        let [normals, shares] = [LIGHT, SHARE].map(|format| create_step(device, format, size));
+    pub(crate) fn new(device: &PictureDevice, size: (u32, u32)) -> Self {
+        let [normals, shares] = [LIGHT, SHARE].map(|format| device.take_step(format, size));
         Self { normals, shares }
     }
 }
@@ -134,7 +135,7 @@ impl Mirrors {
     /// With `follows` it joins them to those of the last picture, seen by that camera.
     pub(crate) fn draw(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (view, matrix): (&wgpu::BindGroup, Mat4),
         (light, depth, surfaces): (&wgpu::TextureView, &wgpu::TextureView, &Surfaces),
@@ -148,13 +149,13 @@ impl Mirrors {
             contents: &to_bytes(&to_scene.to_cols_array()),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let [found, ways] = [0, 1].map(|_| create_step(device, LIGHT, size));
-        let flat = has_flat.then(|| create_step(device, LIGHT, size));
+        let [found, ways] = [0, 1].map(|_| device.take_step(LIGHT, size));
+        let flat = has_flat.then(|| device.take_step(LIGHT, size));
         let mut steps = vec![(&self.trace, [&self.nothing; 2], vec![&found, &ways])];
         if let Some(flat) = &flat {
             steps.push((&self.with_flat, [&found, &ways], vec![flat]));
         }
-        let apart = follows.map(|_| create_step(device, LIGHT, size));
+        let apart = follows.map(|_| device.take_step(LIGHT, size));
         let (pipeline, last) =
             apart.as_ref().map_or((&self.pipeline, target), |it| (&self.apart, it));
         steps.push((pipeline, [flat.as_ref().unwrap_or(&found), &ways], vec![last]));

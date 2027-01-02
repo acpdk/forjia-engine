@@ -66,6 +66,14 @@ fn found_later(roughness: f32) -> f32 {
     return mirrored_part(roughness);
 }
 
+// Which samples of the pixel have something, by how fast the opacity changes across it.
+fn covered_by(opacity: f32, cutoff: f32) -> u32 {
+    let change = max(length(vec2f(dpdx(opacity), dpdy(opacity))), 0.0001);
+    if cutoff <= 0 { return 15u; }
+    let count = u32(saturate((opacity - cutoff) / change + 0.5) * 4 + 0.5);
+    return array(0u, 1u, 9u, 11u, 15u)[count];
+}
+
 // A number from 0 to 1 for each whole place of a plane, and the same with smooth changes between them.
 fn drop_chance(at: vec2f) -> f32 {
     let bits = vec2u(vec2i(at)) * vec2u(1597334673, 3812015801);
@@ -145,7 +153,7 @@ fn rained(dry: Surface, world: vec3f) -> Surface {
 fn seen(in: Corner, is_front: bool) -> Seen {
     let shade = contact_at(in.clip);
     let surface = rained(surface_of(in, is_front), in.world);
-    if surface.opacity < surface.cutoff { discard; }
+    if !IS_CLEAN && surface.opacity < surface.cutoff { discard; }
     let alpha = select(1.0, surface.opacity, surface.is_thin);
     if surface.is_unlit {
         return Seen(vec4f(through_fog(surface.color, in.world), alpha), vec4f(0, 0, 0, alpha));
@@ -193,7 +201,7 @@ fn seen(in: Corner, is_front: bool) -> Seen {
     let of_lamps = LitSide(
         normal, eye, matt, select(vec3f(0), through, is_thin), reflection, roughness);
     var left = vec4u(0);
-    if are_many() { lit += many_lamps_on(of_lamps, in.world, in.clip); } else { left = lamps_near(in.clip); }
+    if are_many() { lit += many_lamps_on(of_lamps, in.world); } else { left = lamps_near(in.clip); }
     for (var index = next_lamp(&left); index < 128; index = next_lamp(&left)) {
         let ray = lamp_at(index, in.world, normal);
         var sent = matt + wide_highlight(normal, eye, ray.toward, roughness, ray.width, reflection);
@@ -207,7 +215,9 @@ fn seen(in: Corner, is_front: bool) -> Seen {
 
 @fragment
 fn fragment(in: Corner, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
-    return seen(in, is_front).light;
+    var light = vec4f(0);
+    if always() { light = seen(in, is_front).light; }
+    return light;
 }
 
 @fragment

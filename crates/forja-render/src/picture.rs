@@ -146,7 +146,7 @@ impl Renderer {
     }
 
     /// The light of each pixel of `frame` before it is turned into colours, linear, in rows from top to
-    /// bottom: without exposure, glow, smooth edges, texts or what `steady` joins. The scene is drawn with
+    /// bottom: without exposure, glow, smooth edges, texts or several samples. The scene is drawn with
     /// every pixel, whatever its `resolution`.
     ///
     /// # Errors
@@ -157,7 +157,7 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<Vec<[f32; 3]>, RenderError> {
-        let quality = Quality { resolution: 1.0, steady: false, ..frame.quality };
+        let quality = Quality { resolution: 1.0, steady: false, clean: false, ..frame.quality };
         let frame = Frame { quality, ..frame.clone() };
         self.painter.wanted_light.replace(Some(None));
         let bytes = self.record(&frame, (width, height), true, |encoder, _| {
@@ -895,29 +895,36 @@ mod tests {
             Water,
         ];
         let (art, plain, levels) = levels_with_one_thing();
-        let play = |may_show| {
+        let play = |look: &Option<forja_schema::Look>, may_show| {
+            let with_look = |frame: &Frame| {
+                let frame = Frame { look: look.clone(), ..frame.clone() };
+                Frame { quality: Quality::of(&frame), ..frame }
+            };
             let mut renderer = Renderer::new().unwrap();
             let _turn = renderer.turn();
-            renderer.load(&Art { may_show, ..art.clone() }).unwrap();
-            let image = renderer.render_next(&plain, 80, 80).unwrap();
+            let looks = look.iter().cloned().collect();
+            renderer.load(&Art { may_show, looks, ..art.clone() }).unwrap();
+            let image = renderer.render_next(&with_look(&plain), 80, 80).unwrap();
             let count = || {
                 let made = renderer.painter.device.get_internal_counters().hal;
                 made.render_pipelines.read().saturating_add(made.compute_pipelines.read())
             };
             let mut late = Vec::new();
             for (name, level) in &levels {
-                let before = count();
+                let (before, level) = (count(), with_look(level));
                 // Only the second one knows what moved.
-                renderer.render_next(level, 80, 80).unwrap();
-                renderer.render_next(level, 80, 80).unwrap();
+                renderer.render_next(&level, 80, 80).unwrap();
+                renderer.render_next(&level, 80, 80).unwrap();
                 late.extend((count() > before).then_some(*name));
             }
             (image, late)
         };
-        let (image, late) = play(None);
-        assert!(late.len() > 6, "{late:?}");
-        let (same, late) = play(Some(all.into()));
-        assert_eq!(late, Vec::<&str>::new());
-        assert!(image == same, "nobody sees how they are prepared");
+        for look in [None, Some(forja_schema::Look::default())] {
+            let (image, late) = play(&look, None);
+            assert!(late.len() > 6, "{late:?}");
+            let (same, late) = play(&look, Some(all.into()));
+            assert_eq!(late, Vec::<&str>::new(), "{look:?}");
+            assert!(image == same, "nobody sees how they are prepared");
+        }
     }
 }

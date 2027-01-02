@@ -1,11 +1,12 @@
 use std::cell::OnceCell;
+use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash};
 
-use forja_schema::{Camera, FAR_METRES, Projection};
+use forja_schema::{Camera, FAR_METRES, Look, Projection};
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
-use crate::contact::create_shade;
+use crate::contact::SHADE;
 use crate::device::Device;
 use crate::finish::create_step;
 use crate::flat_shadows::{self, FlatMaps};
@@ -22,7 +23,10 @@ use crate::steady::moved;
 use crate::summed::ALL_LEVELS;
 use crate::volume::create_cells;
 use crate::world::Around;
-use crate::{Frame, Item, PlacedLamp, reflections};
+use crate::{Art, Frame, Item, PlacedLamp, reflections};
+
+/// Samples of each pixel in a clean picture: every graphics card can do this many.
+pub(crate) const SAMPLES: u32 = 4;
 
 /// What is drawn: the picture, what the middle of a room sees, only how far each thing is, or what
 /// the sun sees.
@@ -38,6 +42,13 @@ pub(crate) enum Stage {
     /// What receives the light of a flat level and does not stop it.
     Backs,
     Room,
+    /// How far each sample of a picture of several samples is, before anything is lit.
+    First,
+    /// [`Self::Picture`], [`Self::Around`] and [`Self::Flat`] with several samples of each pixel. They only
+    /// light the samples that [`Self::First`] found.
+    CleanPicture,
+    CleanAround,
+    CleanFlat,
     Depth,
     Shadows,
     /// Where what moved was in the last picture.
@@ -89,8 +100,8 @@ pub(crate) struct Eye<'a> {
     pub(crate) has_mirrors: bool,
     /// Whether it follows the last picture, and is joined to it.
     pub(crate) follows: bool,
-    /// The lamps when they are many, and how many pictures are joined before.
-    pub(crate) many: Option<(&'a KeptLamps, u32)>,
+    /// The lamps when they are many.
+    pub(crate) many: Option<&'a KeptLamps>,
     pub(crate) flat: &'a FlatMaps,
 }
 
@@ -223,15 +234,35 @@ impl Stage {
     pub(crate) const SHARE: &str = include_str!("share.wgsl");
     pub(crate) const ALONE: &str = include_str!("alone.wgsl");
 
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Picture,
         Self::Around,
         Self::Flat,
         Self::Room,
+        Self::First,
+        Self::CleanPicture,
+        Self::CleanAround,
+        Self::CleanFlat,
         Self::Depth,
         Self::Shadows,
         Self::Moved,
         Self::Shiny,
+    ];
+
+    /// Those of images, which find how far they are while they are lit.
+    pub(crate) const OF_IMAGES: [Self; 12] = [
+        Self::Picture,
+        Self::Around,
+        Self::Flat,
+        Self::Blockers,
+        Self::Backs,
+        Self::Room,
+        Self::CleanPicture,
+        Self::CleanAround,
+        Self::CleanFlat,
+        Self::Depth,
+        Self::Shadows,
+        Self::Moved,
     ];
 
     /// Joins a shader with what all of them share.
@@ -270,12 +301,53 @@ impl Stage {
     /// function with that name.
     pub(crate) fn entry_point(self) -> &'static str {
         match self {
-            Self::Picture | Self::Around | Self::Flat | Self::Blockers | Self::Backs => "fragment",
             Self::Room => "fragment_in_room",
+            Self::First => "first_depth",
             Self::Depth | Self::Shadows => "shadow",
             Self::Moved => "moved",
             Self::Shiny => "shiny",
+            _ => "fragment",
         }
+    }
+
+    /// The same for what may have no holes.
+    pub(crate) fn entry_point_of(self, has_holes: bool) -> &'static str {
+        if self == Self::First && !has_holes { "first_depth_whole" } else { self.entry_point() }
+    }
+
+    /// The one with several samples of each pixel.
+    pub(crate) fn clean(self) -> Self {
+        match self {
+            Self::Picture => Self::CleanPicture,
+            Self::Around => Self::CleanAround,
+            Self::Flat => Self::CleanFlat,
+            _ => self,
+        }
+    }
+
+    /// What draws the solid things of the pictures of a game with `art`, to make it before the game starts.
+    pub(crate) fn of_game(art: &Art) -> Vec<Self> {
+        let of_look = |look: &Look| {
+            let stage = if look.bounced_light { Self::Around } else { Self::Picture };
+            let is_clean = look.smooth_edges && art.pixels.is_none();
+            if is_clean { vec![Self::First, stage.clean()] } else { vec![stage] }
+        };
+        let stages: BTreeSet<Self> = art.looks.iter().flat_map(of_look).collect();
+        if stages.is_empty() { vec![Self::Picture] } else { stages.into_iter().collect() }
+    }
+
+    /// The same for images, which a level seen without perspective draws with one sample of each pixel.
+    pub(crate) fn of_images(art: &Art) -> impl Iterator<Item = Self> {
+        [Self::Picture, Self::Depth, Self::Shadows].into_iter().chain(Self::of_game(art))
+    }
+
+    pub(crate) fn is_clean(self) -> bool {
+        matches!(self, Self::CleanPicture | Self::CleanAround | Self::CleanFlat)
+    }
+
+    pub(crate) fn multisample(self) -> wgpu::MultisampleState {
+        let count = if self.is_clean() || self == Self::First { SAMPLES } else { 1 };
+        wgpu::MultisampleState { count, ..Default::default() }
     }
 
     /// The function of the shader for each corner of what may move.
@@ -308,7 +380,18 @@ impl Stage {
             ],
             // What a mirror shows has it too.
             Self::Room => &[("KNOWS_AROUND", 0.0)],
-            Self::Depth | Self::Shadows | Self::Moved => {
+            Self::CleanPicture => {
+                &[("KNOWS_AROUND", 0.0), ("KNOWS_PREPARED", 0.0), ("IS_CLEAN", 1.0)]
+            }
+            Self::CleanAround => &[("KNOWS_SOFT", 1.0), ("IS_CLEAN", 1.0)],
+            Self::CleanFlat => &[
+                ("KNOWS_AROUND", 0.0),
+                ("KNOWS_PREPARED", 0.0),
+                ("KNOWS_FLAT", 1.0),
+                ("KNOWS_SOFT", 1.0),
+                ("IS_CLEAN", 1.0),
+            ],
+            Self::First | Self::Depth | Self::Shadows | Self::Moved => {
                 &[("KNOWS_AROUND", 0.0), ("KNOWS_PREPARED", 0.0), ("SHOWS_NORMALS", 0.0)]
             }
             _ => &[("KNOWS_AROUND", 0.0), ("KNOWS_PREPARED", 0.0)],
@@ -343,19 +426,22 @@ impl Stage {
         let write_mask = wgpu::ColorWrites::ALL;
         let target = |format| Some(wgpu::ColorTargetState { format, blend, write_mask });
         match self {
-            Self::Picture | Self::Around | Self::Flat | Self::Blockers | Self::Backs => {
-                vec![target(LIGHT)]
-            }
+            // The pass that it is part of has the light too.
+            Self::First => vec![Some(wgpu::ColorTargetState {
+                write_mask: wgpu::ColorWrites::empty(),
+                ..LIGHT.into()
+            })],
             Self::Room => vec![target(LIGHT), target(SHARE)],
             Self::Depth | Self::Shadows => Vec::new(),
             Self::Moved => vec![Some(MOVES.into())],
             Self::Shiny => vec![Some(LIGHT.into()), Some(SHARE.into())],
+            _ => vec![target(LIGHT)],
         }
     }
 
     /// Whether it needs the colour of things.
     pub(crate) fn is_lit(self) -> bool {
-        matches!(self, Self::Picture | Self::Around | Self::Flat | Self::Room)
+        matches!(self, Self::Picture | Self::Around | Self::Flat | Self::Room) || self.is_clean()
     }
 
     /// Whether it only draws what the picture already shows.
@@ -363,7 +449,21 @@ impl Stage {
         matches!(self, Self::Moved | Self::Shiny)
     }
 
+    /// For what [`Self::First`] draws too.
     pub(crate) fn depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {
+        let own = self.own_depth(writes)?;
+        if !(writes && self.is_clean()) {
+            return Some(own);
+        }
+        Some(wgpu::DepthStencilState {
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Equal),
+            ..own
+        })
+    }
+
+    /// For what is the first to say how far it is.
+    pub(crate) fn own_depth(self, writes: bool) -> Option<wgpu::DepthStencilState> {
         let bias = match self {
             // Pushes the shadow into the thing, more where the light grazes it.
             Self::Shadows => wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
@@ -528,7 +628,7 @@ impl Views {
             layout,
             sampler,
             no_shadows: create_map(device, (1, 1)),
-            no_contact: create_shade(device, wgpu::Extent3d::default()),
+            no_contact: create_step(device, SHADE, (1, 1)),
             no_reflections: reflections::no_reflections(device),
             no_volume: create_cells(device, true),
             no_world: no_world(device),
@@ -598,10 +698,10 @@ impl Views {
         let of_eye = (shift, last, size, matters);
         let numbers = view_bytes(matrix, camera, extras, of_eye, (frame, of_sun));
         let eye = Vec3::from(camera.position);
-        let found = tiles_of(frame, (many.map(|(kept, _)| kept), flat), Some(matrix), eye, size);
-        let many = many.map(|(kept, picture)| {
+        let found = tiles_of(frame, (many, flat), Some(matrix), eye, size);
+        let many = many.map(|kept| {
             let is_deep = matches!(camera.projection, Projection::Perspective { .. });
-            ManyLamps::new(kept, &flat.rows, &Grid { matrix: still, eye, is_deep }, picture)
+            ManyLamps::new(kept, &flat.rows, &Grid { matrix: still, eye, is_deep })
         });
         let lights = Lights {
             many: many.map(|it| many_buffers(device, &it)),

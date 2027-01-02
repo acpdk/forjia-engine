@@ -1,20 +1,16 @@
-// Light of any number of lamps for the same work: each pixel looks at a few of those that reach its
-// cell, and at the shadow of fewer, chosen by chance. What they bring counts for those left out, so
-// the mean of several pictures is right. It is the idea of idTech 8 and of HypeHype, but each pixel
-// chooses for itself, because `steady.wgsl` compares it with its neighbours.
+// Light of any number of lamps: each pixel looks only at those that reach its cell, and at the shadow
+// of those that bring enough of its light to tell. Nothing is left to chance, so one picture is right
+// alone and has no noise.
 
 struct Cells {
     // Metres in front of the camera where the cells begin and end.
     start: f32,
     end: f32,
-    // Counts the pictures that are joined.
-    picture: u32,
     // 0 when the lamps of each tile of the picture are used instead.
     is_on: u32,
     // The first of the lamps of each cell in `list`, times 256, and how many they are.
     lamps: array<u32, 3456>,
-    // Places in `many_lamps`, those of each cell together. When there are more than `LOOKED`, those
-    // that light it most go first.
+    // Places in `many_lamps`, those of each cell together.
     list: array<u32>,
 }
 @group(0) @binding(14) var<storage, read> many_lamps: array<Lamp>;
@@ -22,11 +18,11 @@ struct Cells {
 
 // Cells across, down and away from the camera, as in `many.rs`.
 const CELL_GRID = vec3u(16, 9, 24);
-// Lamps that each pixel looks at, as in `many.rs`, and how many of them are always the first.
-const LOOKED = 16u;
-const ALWAYS = 8u;
-// Lamps whose shadow each pixel looks at.
-const CHOSEN = 4.0;
+// The shadow of a lamp that brings less than this share of the light of a surface is not looked at
+// there. It takes the mean of the others.
+const FAINT = 0.02;
+// Most of the light that all those together may bring.
+const MOST_FAINT = 0.5;
 
 fn are_many() -> bool {
     return HAS_LAMPS && cells_of_lamps.is_on > 0;
@@ -45,32 +41,9 @@ fn lamps_of_cell(place: vec3f) -> vec2u {
     return vec2u(found >> 8, found & 255);
 }
 
-// How many lamps of a cell are looked at.
-fn looked_at(cell: vec2u) -> u32 {
-    return min(cell.y, LOOKED);
-}
-
-// For how many lamps each one after the first `ALWAYS` counts.
-fn counts_for(cell: vec2u) -> f32 {
-    return max(f32(cell.y - min(cell.y, ALWAYS)) / f32(LOOKED - ALWAYS), 1.0);
-}
-
-// The place in `many_lamps` of one of the lamps to look at. `chance` goes from 0 to 1.
-fn lamp_of_cell(cell: vec2u, index: u32, chance: f32) -> u32 {
-    var at = index;
-    if cell.y > LOOKED && index >= ALWAYS {
-        at = ALWAYS + u32((f32(index - ALWAYS) + chance) * counts_for(cell));
-    }
-    return cells_of_lamps.list[cell.x + min(at, cell.y - 1)];
-}
-
-// Two numbers from 0 to 1 that are far from those of the pixels around and of the pictures before:
-// the noise of Jorge Jimenez, moved in each picture as Martin Roberts says.
-fn chances_at(pixel: vec2f) -> vec2f {
-    let at = floor(pixel);
-    let ways = vec2f(0.06711056, 0.00583715);
-    let noise = fract(52.9829189 * fract(vec2f(dot(at, ways), dot(at.yx + 47, ways))));
-    return fract(noise + f32(cells_of_lamps.picture % 1024) * vec2f(0.7548777, 0.5698403));
+// One of the lamps of a cell.
+fn lamp_of_cell(cell: vec2u, index: u32) -> Lamp {
+    return many_lamps[cells_of_lamps.list[cell.x + index]];
 }
 
 // What the light of a lamp needs to know of what it falls on.
@@ -116,45 +89,45 @@ fn arrives(surface: LitSide, lamp: Lamp, place: vec3f) -> f32 {
     return lamp_shadow(lamp, -away, side);
 }
 
-// Light of all the lamps that a surface in a pixel sends to the camera.
-fn many_lamps_on(surface: LitSide, place: vec3f, pixel: vec4f) -> vec3f {
+fn lamp_brightness(light: vec3f) -> f32 {
+    return dot(light, vec3f(0.3, 0.5, 0.2));
+}
+
+// Light of all the lamps that a surface sends to the camera.
+fn many_lamps_on(surface: LitSide, place: vec3f) -> vec3f {
     let cell = lamps_of_cell(place);
-    let looked = looked_at(cell);
-    let others = counts_for(cell);
-    let chances = chances_at(pixel.xy);
     var sum = vec3f(0);
-    var brights: array<f32, 16>;
     var all = 0.0;
     var found = 0.0;
-    for (var index = 0u; index < looked; index++) {
-        let lamp = many_lamps[lamp_of_cell(cell, index, chances.x)];
-        let light = sent_by(surface, lamp, place, 1) * select(1.0, others, index >= ALWAYS);
+    for (var index = 0u; index < cell.y; index++) {
+        let lamp = lamp_of_cell(cell, index);
+        let light = sent_by(surface, lamp, place, 1);
         // Without shadows there is nothing more to look at.
-        let has_shadows = lamp.color.w > 0;
-        sum += select(light, vec3f(0), has_shadows);
-        let bright = select(0.0, dot(light, vec3f(0.3, 0.5, 0.2)), has_shadows);
-        brights[index] = bright;
+        if lamp.color.w <= 0 { sum += light; continue; }
+        let bright = lamp_brightness(light);
         all += bright;
         found += select(0.0, 1.0, bright > 0);
     }
-    // Marks at the same distance along the light of all of them, one after another: each lamp is
-    // chosen as many times as marks fall on it, so more when it is brighter.
-    let step = all / CHOSEN;
-    var walked = -chances.y;
-    for (var index = 0u; index < looked; index++) {
-        let bright = brights[index];
+    let faint = all * min(FAINT, MOST_FAINT / max(found, 1) / 2);
+    var others = vec3f(0);
+    var looked = 0.0;
+    var clear = 0.0;
+    for (var index = 0u; index < cell.y; index++) {
+        let lamp = lamp_of_cell(cell, index);
+        if lamp.color.w <= 0 { continue; }
+        let light = sent_by(surface, lamp, place, 1);
+        let bright = lamp_brightness(light);
         if bright <= 0 { continue; }
-        var counts = 1.0;
-        if found > CHOSEN {
-            let part = bright / step;
-            let marks = floor(walked + part) - floor(walked);
-            walked += part;
-            if marks <= 0 { continue; }
-            counts = marks / part;
+        // One way gives place to the other little by little, so that no edge is seen.
+        let worth = smoothstep(faint, 2 * faint, bright);
+        if worth > 0 {
+            let arrived = arrives(surface, lamp, place);
+            sum += worth * sent_by(surface, lamp, place, arrived);
+            looked += worth * bright;
+            clear += worth * bright * arrived;
         }
-        let lamp = many_lamps[lamp_of_cell(cell, index, chances.x)];
-        let light = sent_by(surface, lamp, place, arrives(surface, lamp, place));
-        sum += light * counts * select(1.0, others, index >= ALWAYS);
+        others += (1 - worth) * light;
     }
-    return sum;
+    // The brightest one is always looked at.
+    return sum + others * clear / max(looked, 1e-20);
 }

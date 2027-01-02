@@ -13,6 +13,7 @@ pub mod bends;
 mod bodies;
 mod broken;
 mod budget;
+mod clean;
 mod cloths;
 mod clusters;
 mod coarse;
@@ -66,6 +67,7 @@ mod particles;
 mod past;
 #[cfg(not(target_arch = "wasm32"))]
 mod picture;
+mod picture_device;
 mod pools;
 mod prepared;
 mod puppets;

@@ -49,10 +49,11 @@ impl Painter {
     fn get_ready_for(&self, first: &FirstTime, frames: &[Frame]) {
         let mut stages = vec![Stage::Depth, Stage::Shadows];
         for frame in frames {
-            stages.push(Stage::of_picture(frame));
+            let stage = Stage::of_picture(frame);
+            let is_clean = self.small_size.is_none() && Quality::of(frame).clean;
+            stages.extend(if is_clean { [Stage::First, stage.clean()] } else { [stage; 2] });
             stages.extend((!frame.rooms.is_empty()).then_some(Stage::Room));
             stages.extend(self.has_mirrors(frame).then_some(Stage::Shiny));
-            stages.extend(Quality::of(frame).steady.then_some(Stage::Moved));
         }
         let mut late = self.models.late(&stages);
         late.extend(self.items.late(&stages));

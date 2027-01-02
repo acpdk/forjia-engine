@@ -33,8 +33,7 @@ impl Painter {
             let (camera, size) = (region.camera(), region.cells);
             let view = (&camera, size);
             let view = self.views.bind_flat(&self.device, &self.queue, frame, view, (flat, light));
-            let depth =
-                self.create_texture(DEPTH, wgpu::TextureUsages::empty(), &[], size.0, size.1);
+            let depth = self.device.take(DEPTH, wgpu::TextureUsages::empty(), size);
             let depth = depth.create_view(&Default::default());
             let map = region.create_map(&self.device);
             let mut pass = begin_blockers(encoder, &flat_bounces::level(&map, 0), &depth);

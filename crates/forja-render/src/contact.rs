@@ -2,12 +2,13 @@ use wgpu::util::DeviceExt as _;
 
 use crate::device::Device;
 use crate::frame::to_bytes;
+use crate::picture_device::PictureDevice;
 use crate::rain::FromAbove;
 use crate::view::{Stage, Views};
 
 /// For each place: the light from all sides that reaches it, from 0 to 1, its distance to the camera,
 /// the share of the sun that something close hides, and how much of the rain falls there.
-const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const SHADE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The same before neighbours are joined: the distance is below 0 where something hides the sun.
 const ROUGH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
@@ -88,7 +89,7 @@ impl Contact {
     /// sees from above and the way from the scene to it.
     pub(crate) fn shade(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::BindGroup,
         depth: &wgpu::Texture,
@@ -96,7 +97,7 @@ impl Contact {
         rain: Option<FromAbove<'_>>,
     ) {
         let depths = depth.create_view(&Default::default());
-        let rough = create(device, depth.size(), ROUGH);
+        let rough = device.take_step(ROUGH, (depth.width(), depth.height()));
         let rain = rain.map(|(map, matrix)| {
             let numbers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("rain"),
@@ -116,7 +117,7 @@ impl Contact {
             })
             .collect();
         let smooth = if rain.is_some() { &self.smooth_in_rain } else { &self.smooth };
-        let smoothed = create_shade(device, depth.size());
+        let smoothed = device.take_step(SHADE, (depth.width(), depth.height()));
         for (pipeline, source, others, target) in [
             (&self.measure, &depths, &[][..], &rough),
             (smooth, &rough, &of_rain, &smoothed),
@@ -148,27 +149,4 @@ impl Contact {
             pass.draw(0..3, 0..1);
         }
     }
-}
-
-pub(crate) fn create_shade(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::TextureView {
-    create(device, size, SHADE)
-}
-
-fn create(
-    device: &wgpu::Device,
-    size: wgpu::Extent3d,
-    format: wgpu::TextureFormat,
-) -> wgpu::TextureView {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("contact"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    texture.create_view(&Default::default())
 }

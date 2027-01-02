@@ -277,7 +277,7 @@ fn create_pipeline(
             module: shader,
             entry_point: Some(stage.entry_point()),
             compilation_options: stage.options(),
-            targets: &stage.targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
+            targets: &stage.targets(Some(crate::particles::LEAVES)),
         }),
         multiview_mask: None,
         cache: None,

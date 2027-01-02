@@ -55,7 +55,7 @@ impl Mix {
             },
         };
         match self {
-            Self::Over => wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            Self::Over => crate::particles::LEAVES,
             Self::Multiply => color(wgpu::BlendFactor::Dst, wgpu::BlendFactor::Zero),
             Self::Screen => color(wgpu::BlendFactor::One, wgpu::BlendFactor::OneMinusSrc),
         }

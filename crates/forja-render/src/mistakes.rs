@@ -135,7 +135,7 @@ mod tests {
             let device = device.clone();
             LatePipeline::new(&shader, move |shader| {
                 let program = (shader, entry, &[][..]);
-                crate::finish::create_pipeline(&device, program, crate::painter::COLOR, None)
+                crate::finish::create_pipeline(&device, program, crate::painter::COLOR, (None, 1))
             })
         };
         let watch = Watch::start(&device, wgpu::ErrorFilter::Validation);

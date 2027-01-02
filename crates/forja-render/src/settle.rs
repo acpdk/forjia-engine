@@ -8,6 +8,7 @@ use crate::finish::create_step;
 use crate::frame::to_bytes;
 use crate::mirrors::Surfaces;
 use crate::painter::{DEPTH, LIGHT};
+use crate::picture_device::PictureDevice;
 
 /// Joins what the shiny surfaces of each picture reflect to that of those before.
 pub(crate) struct Settle {
@@ -44,7 +45,7 @@ impl Settle {
     /// Writes in `target` the picture with what it reflects. `matrix` goes from the scene to it.
     pub(crate) fn join(
         &self,
-        device: &wgpu::Device,
+        device: &PictureDevice,
         encoder: &mut wgpu::CommandEncoder,
         (camera, matrix, size): (&Camera, Mat4, (u32, u32)),
         (light, depth, surfaces, reflected): Fresh<'_>,
@@ -96,7 +97,7 @@ impl Settle {
             layout: &pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
-        let kept = create_step(device, LIGHT, size);
+        let kept = device.take_step(LIGHT, size);
         let targets = [target, &kept].map(|view| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
@@ -117,6 +118,9 @@ impl Settle {
         pass.set_bind_group(0, &sources, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);
+        for view in [&kept, depth, &surfaces.normals] {
+            device.keep(view);
+        }
         let (depth, normals) = (depth.clone(), surfaces.normals.clone());
         self.last.replace(Some(Kept { light: kept, depth, normals, matrix }));
     }
