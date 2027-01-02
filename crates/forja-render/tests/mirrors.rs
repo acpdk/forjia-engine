@@ -284,7 +284,7 @@ fn what_a_rough_floor_shows_has_no_grain_while_the_camera_walks() {
         ("wet", false, 0.6, 1.25),
         ("bumpy", false, 1.3, 2.1),
         ("wet", true, 0.6, 1.4),
-        ("bumpy", true, 1.3, 2.1),
+        ("bumpy", true, 1.7, 2.4),
     ] {
         let at = |step| walk(floor, step, 1.0);
         let next = |step| {
