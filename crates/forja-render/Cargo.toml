@@ -25,3 +25,5 @@ pollster.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# To count the pipelines that a picture makes.
+wgpu = { workspace = true, features = ["counters"] }

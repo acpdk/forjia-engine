@@ -15,6 +15,12 @@ const PROBE_SIGHT = 2.0;
 const PROBES_SIZE = vec2f(vec2i(PROBES.x * PROBES.z, PROBES.y * LEVELS * 2) * PROBE_SIDE);
 // How far a probe may move to each side to be out of things, as a part of the same distance.
 const PROBE_STEP = 0.35;
+// A probe tells in one number, with so many bits for each, its place among the 27 of `free_place`, and how wide and
+// how high the box around it is that has nothing inside. The box goes in steps of this part of the same distance.
+// Numbers of 16 bits keep no more than these 11.
+const PLACE_BITS = 5u;
+const ROOM_BITS = 3u;
+const ROOM_STEP = 0.25;
 
 // A probe that could count for less than this part of those before it is left out. What it takes to stay is
 // subtracted from the others too, so that none comes or goes at once.
@@ -31,14 +37,22 @@ override KNOWS_AROUND: bool = true;
 // The lowest corner of each box and the side of its cells, which is 0 when there are none.
 // Those of `prepared.wgsl` come after them.
 @group(0) @binding(12) var<uniform> levels: array<vec4f, LEVELS + PREPARED_LEVELS>;
-// Two squares for each probe: the light on a surface that looks at each side, with where the
-// probe moved in the last number, or -1 when it has no place out of things; and how far things are, with its square.
+// Two squares for each probe: the light on a surface that looks at each side, with where the probe moved and
+// its empty box in the last number, or -1 when it has no place out of things; and how far things are, with
+// its square.
 // Or the cubes of `prepared.wgsl`.
 @group(0) @binding(13) var probes: texture_2d<f32>;
 
 // Whether this picture has it.
 fn has_around() -> bool {
     return has_prepared() || (HAS_BOXES && KNOWS_AROUND && levels[0].w > 0);
+}
+
+// The place of a probe that has one, and how wide and how high its empty box is, in steps.
+fn told_by(number: f32) -> vec3i {
+    let bits = u32(number + 0.5);
+    let wide = extractBits(bits, PLACE_BITS, ROOM_BITS);
+    return vec3i(vec3u(extractBits(bits, 0u, PLACE_BITS), wide, bits >> (PLACE_BITS + ROOM_BITS)));
 }
 
 // The corner of a square of a probe, in pixels.
@@ -114,8 +128,8 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, least: f32
         let light = read_probe(probe, level, 0, folded);
         // In a solid thing it knows nothing.
         if light.a < 0 { continue; }
-        // Its place among the 27 of `free_place`.
-        let steps = i32(light.a + 0.5);
+        let told = told_by(light.a);
+        let steps = told.x;
         let moved = vec3f(vec3i(steps % 3, steps / 3 % 3, steps / 9) - 1) * PROBE_STEP;
         let ray = levels[level].xyz + (vec3f(probe) + 0.5 + moved) * gap - raised;
         let away = max(length(ray), 0.0001);
@@ -124,6 +138,14 @@ fn arriving_in(level: i32, place: vec3f, normal: vec3f, other: vec3f, least: f32
         let facing = dot(toward, normal) * 0.5 + 0.5;
         var weight = (facing * facing + 0.01) * near - little;
         if weight <= 0 { continue; }
+        // Nothing is between inside of its empty box, and most surfaces are there.
+        let room = vec2f(told.yz) * ROOM_STEP * gap;
+        if max(abs(ray.x), abs(ray.z)) <= room.x && abs(ray.y) <= room.y {
+            sum += vec4f(light.rgb, 1) * weight;
+            low += weight * vec4f(vec4i(index) == vec4i(0, 1, 2, 3));
+            high += weight * vec4f(vec4i(index) == vec4i(4, 5, 6, 7));
+            continue;
+        }
         // The chance that nothing is between, as Chebyshev says.
         let far = read_probe(probe, level, 1, fold_probe(-toward)).rg * vec2f(gap, gap * gap);
         // Around a corner things are nearer than the corner itself, and a probe mixes both.

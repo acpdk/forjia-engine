@@ -58,6 +58,19 @@ fn the_shadows_of_what_is_still_are_the_same_as_when_all_are_drawn_again() {
         draw(&kept, &yard(ball(step), 256));
     }
     same(&yard(1.3, 256), "they are still again");
+    // Some walk, and rest until they are still, each one at its own moment.
+    for step in 0..2 * PICTURES {
+        let mut frame = yard(ball(step), 256);
+        for (at, post) in frame.items[2..].iter_mut().step_by(40).enumerate() {
+            let walked = (step + at * 9).min(50 + at * 9).max(20 + at * 9) as f32;
+            post.position[2] += walked * 0.02;
+        }
+        if step % 7 == 0 || (58..62).contains(&step) || (88..92).contains(&step) {
+            same(&frame, "posts that walk and rest");
+        } else {
+            draw(&kept, &frame);
+        }
+    }
     let mut turned = yard(1.4, 256);
     turned.sun.direction = [-1.0, 2.0, 0.5];
     turned.lamps[0].item.position[0] = -2.0;
@@ -80,6 +93,8 @@ fn the_shadows_stay_the_same_while_the_camera_moves() {
         frame.camera.position = [by, 5.0 + by * 0.2, 9.0 - by];
         frame.camera.target = [by * 1.4, 0.0, -by * 0.3];
         frame.items[1].position[0] = by - 2.0;
+        // One that goes and rests, so that what is still changes too.
+        frame.items[140].position[1] += (step / 35 % 2) as f32;
         let image = draw(&kept, &frame);
         if step % 10 == 0 {
             alone.forget();

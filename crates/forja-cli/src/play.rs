@@ -25,6 +25,8 @@ use crate::levels::LevelFiles;
 use crate::orders::Orders;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pace::Rate;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::pointed::pointed_at;
 use crate::quality::QualityMode;
 use crate::recorder::Recorder;
 use crate::report::{frame_of, render_failure};
@@ -225,6 +227,14 @@ async fn show<'a, G: Game>(
     let mut renderer = renderer.map_err(render_failure)?;
     renderer.load(&art).map_err(render_failure)?;
     drop(art);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(picture) =
+        table.look(|seen| picture_of(&platform, seen, (options, clock.now(), None)))
+    {
+        renderer.get_ready(&picture.frame, picture.size).map_err(render_failure)?;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    forja_platform::give_back_memory();
     let screen = Screen::start(renderer, Some(window), clock, options.quality_mode);
     #[cfg(target_arch = "wasm32")]
     if let Some(picture) =
@@ -260,7 +270,7 @@ async fn show<'a, G: Game>(
         (&mut platform, &controls, &screen, &mut sound),
         &mut show_level,
         &mut recorder,
-        (options, clock),
+        (options, clock, levels),
     )
     .await;
     platform.feel(&Forces::default());
@@ -315,27 +325,27 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
     (platform, controls, screen, sound): (&mut Platform, &ControlMap, &Screen, &mut LiveSound),
     show_level: &mut ShowLevel<'_>,
     recorder: &mut Option<Recorder>,
-    (options, clock): (&PlayOptions, Clock),
+    (options, clock, levels): (&PlayOptions, Clock, &LevelFiles),
 ) -> Result<(u64, Spread), Envelope> {
     let (mut pauses, mut rules) = (0_u64, Spread::default());
     let (first, mut level) =
         table.look(|it| (it.world().ticks_played(), it.world().level().map(str::to_string)));
     let ticks = options.ticks.unwrap_or(u64::MAX).saturating_add(first);
     let mut orders = options.listen_to_orders();
-    orders.tell(table.look(place_of));
+    orders.tell(table.look(|it| place_of(it, levels)));
     table.begin(clock.now());
     let mut ticks_after_the_end = G::TICKS_PER_SECOND.saturating_mul(SECONDS_AFTER_THE_END);
     let mut was_hidden = false;
     while table.look(|it| it.world().ticks_played()) < ticks && ticks_after_the_end > 0 {
         wait_for_tick(platform, screen, || table.left(clock.now())).await;
-        orders.obey(|| table.look(place_of));
+        orders.obey(|| table.look(|it| place_of(it, levels)));
         let is_hidden = platform.is_hidden() && !orders.is_stepping();
         if is_hidden && !was_hidden && !orders.is_paused() {
             pauses = pauses.saturating_add(1);
         }
         let is_held = orders.is_paused() && !orders.is_stepping();
         if is_held || (is_hidden && T::WAITS_FOR_THE_PLAYER) {
-            pause((platform, screen, sound), table, &mut orders, options, clock).await;
+            pause((platform, screen, sound), table, &mut orders, (options, clock, levels)).await;
             screen.note_hidden();
             table.begin(clock.now());
         } else if is_hidden != was_hidden {
@@ -370,7 +380,11 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
             show_level(now.as_deref(), look.as_ref())?;
             level = now;
         }
-        table.look(|seen| {
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(unused_variables, reason = "a page loads at once")
+        )]
+        let is_shown = table.look(|seen| {
             // The speakers are stopped while it is played tick by tick.
             if step == Step::Played && !orders.is_stepping() {
                 sound.play_events(seen.world());
@@ -381,10 +395,23 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
                 platform.feel(&options.limit(seen.forces()));
             }
             let picture = picture_of(platform, seen, (options, input_at, press));
-            if let Some(picture) = picture.filter(|_| !was_hidden) {
-                screen.show(picture);
-            }
+            let picture = picture.filter(|_| !was_hidden);
+            let is_shown = picture.is_some();
+            picture.into_iter().for_each(|it| screen.show(it));
+            is_shown
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        if T::WAITS_FOR_THE_PLAYER && is_shown && screen.is_loading() {
+            // A game that goes on without being seen starts its level late and with a jump.
+            while screen.is_loading() && !screen.has_failed() {
+                if platform.is_closing() || platform.is_hidden() {
+                    break;
+                }
+                platform.wait(ORDERS_WAIT).await;
+            }
+            screen.note_hidden();
+            table.begin(clock.now());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let begun = screen
             .last_begun()
@@ -392,7 +419,7 @@ async fn run<'a, G: Game, T: Table<'a, G>>(
         #[cfg(target_arch = "wasm32")]
         let begun = None;
         table.shown(clock.now(), begun);
-        orders.played(|| table.look(place_of));
+        orders.played(|| table.look(|it| place_of(it, levels)));
     }
     Ok((pauses, rules))
 }
@@ -408,7 +435,7 @@ fn art_of(
             art.looks.extend(look.cloned());
             art
         }
-        None => levels.load_art(level, look)?,
+        None => levels.load_art_to_play(level, look)?,
     };
     // A browser never enlarges.
     Ok(Art { enlarges: cfg!(not(target_arch = "wasm32")), ..art })
@@ -435,12 +462,13 @@ fn picture_of<G: Game>(
 }
 
 /// Where the game is, for who directs it.
-fn place_of<G: Game>(simulation: &Simulation<'_, G>) -> Value {
+fn place_of<G: Game>(simulation: &Simulation<'_, G>, levels: &LevelFiles) -> Value {
     let world = simulation.world();
     json!({
         "tick": world.ticks_played(),
         "status": simulation.status(),
         "level": world.level(),
+        "scene": levels.path_of(world.level()),
     })
 }
 
@@ -450,8 +478,7 @@ async fn pause<'a, G: Game, T: Table<'a, G>>(
     (platform, screen, sound): (&mut Platform, &Screen, &LiveSound),
     table: &mut T,
     orders: &mut Orders,
-    options: &PlayOptions,
-    clock: Clock,
+    (options, clock, levels): (&PlayOptions, Clock, &LevelFiles),
 ) {
     platform.feel(&Forces::default());
     sound.set_paused(true);
@@ -461,8 +488,9 @@ async fn pause<'a, G: Game, T: Table<'a, G>>(
         && !orders.is_stepping()
         && !(platform.is_closing() || orders.is_closing() || screen.has_failed())
     {
+        tell_what_is_pointed_at(platform, table, orders, levels);
         platform.wait(wait).await;
-        orders.obey(|| table.look(place_of));
+        orders.obey(|| table.look(|it| place_of(it, levels)));
         // Nothing else draws the window again with its new size.
         if size != platform.window_pixels() && !platform.is_hidden() {
             size = platform.window_pixels();
@@ -472,9 +500,43 @@ async fn pause<'a, G: Game, T: Table<'a, G>>(
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    platform.let_point(false);
     platform.controls().begin_tick();
     platform.take_press();
     sound.set_paused(orders.is_paused());
+}
+
+/// While who directs the game has it paused, a click of the player says what they point at.
+#[cfg(not(target_arch = "wasm32"))]
+fn tell_what_is_pointed_at<'a, G: Game>(
+    platform: &mut Platform,
+    table: &mut impl Table<'a, G>,
+    orders: &Orders,
+    levels: &LevelFiles,
+) {
+    platform.let_point(orders.is_paused());
+    let Some(at) = platform.take_point() else { return };
+    let window = platform.window_pixels();
+    orders.tell(table.look(|seen| {
+        let mut place = place_of(seen, levels);
+        if let Value::Object(fields) = &mut place {
+            let level = seen.world().level();
+            let found = pointed_at(seen.world(), levels.scene(level), window, at);
+            fields.insert("pointed".to_string(), json!(found));
+        }
+        place
+    }));
+}
+
+/// Nobody directs a game in a page.
+#[cfg(target_arch = "wasm32")]
+fn tell_what_is_pointed_at<'a, G: Game>(
+    _: &mut Platform,
+    _: &mut impl Table<'a, G>,
+    _: &Orders,
+    _: &LevelFiles,
+) {
 }
 
 /// Sleeps until the tick is due and reads the devices last, so the tick sees the newest input.

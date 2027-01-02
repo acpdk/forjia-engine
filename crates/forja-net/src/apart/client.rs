@@ -9,7 +9,7 @@ use crate::apart::heard::{Heard, unpack, whole_of, with_changes};
 use crate::apart::messages::{FromClient, FromServer, Got, News, SURROUNDINGS};
 use crate::apart::motion::Motion;
 use crate::apart::zones::Zones;
-use crate::apart::{LEAVES_AT, distance, is_scenery};
+use crate::apart::{LEAVES_AT, SILENCE_OF_A_SERVER, distance, is_scenery};
 use crate::clock::Clock;
 use crate::easing::Easing;
 use crate::held::{Held, Tick, runs};
@@ -61,6 +61,8 @@ struct Line {
     parts: Vec<Option<Vec<u8>>>,
     /// What it says that the players do.
     does: BTreeMap<u16, Held>,
+    /// When it said something last, or when it was looked at for the first time.
+    heard_at: Option<Duration>,
 }
 
 impl<'a, G: Game> ApartClient<'a, G> {
@@ -95,7 +97,7 @@ impl<'a, G: Game> ApartClient<'a, G> {
             start: surroundings.clone(),
             surroundings,
             surrounded_by: None,
-            zones: Zones { sites, own: first },
+            zones: Zones::new(sites, first),
             lines: [(first, Line::default())].into(),
             looked_at: None,
             unread: Vec::new(),
@@ -145,6 +147,30 @@ impl<'a, G: Game> ApartClient<'a, G> {
         self.lines.keys().copied()
     }
 
+    /// Looks for another server when the one of the player says nothing. Call it often.
+    pub fn look_for_server(&mut self, now: Duration) {
+        if self.zones.count() == 1 {
+            return;
+        }
+        let own = self.zones.own;
+        let Some(line) = self.lines.get_mut(&own) else { return };
+        let heard_at = *line.heard_at.get_or_insert(now);
+        if now.saturating_sub(heard_at) <= SILENCE_OF_A_SERVER {
+            return;
+        }
+        self.zones.end(own);
+        if (0..self.zones.count()).all(|zone| self.zones.is_gone(zone)) {
+            // It is this computer that has no network. Whoever answers first says how it is.
+            (0..self.zones.count()).for_each(|zone| self.zones.grow(zone, 0.0));
+        }
+        let place = self.sure.rules().place_of(self.sure.world(), self.player);
+        self.zones.own = self.zones.home(place.unwrap_or(self.zones.site(own)));
+        for line in self.lines.values_mut() {
+            line.heard_at = None;
+        }
+        self.lines.entry(self.zones.own).or_default();
+    }
+
     /// The line to `server` is a new one, and it tells everything again.
     pub(crate) fn reconnected(&mut self, server: usize) {
         if let Some(line) = self.lines.get_mut(&server) {
@@ -185,6 +211,7 @@ impl<'a, G: Game> ApartClient<'a, G> {
         if let Some(arrival) = told.head.arrival {
             clock.note_arrival(now, arrival);
         }
+        line.heard_at = Some(now);
         self.unread.push((from, told));
         Ok(())
     }
@@ -288,11 +315,15 @@ impl<'a, G: Game> ApartClient<'a, G> {
             }
             News::Does(player, Some(held)) => drop(line.does.insert(player, held)),
             News::Does(player, None) => drop(line.does.remove(&player)),
-            News::At(server) if usize::from(server) < self.zones.sites.len() => {
+            News::At(server) if usize::from(server) < self.zones.count() => {
                 let server = usize::from(server);
                 self.lines.entry(server).or_default();
+                if self.zones.is_gone(server) {
+                    self.zones.grow(server, 0.0);
+                }
                 self.zones.own = server;
             }
+            News::Grown(zone, grown) => self.zones.grow(zone.into(), grown),
             news => drop(self.heard.take(from, news, origin, seconds)),
         }
     }
@@ -325,7 +356,7 @@ impl<'a, G: Game> ApartClient<'a, G> {
         self.sure.correct(tick, |world| {
             world.surround(surroundings);
             let far = |body: &Body| distance(body, place);
-            heard.put(world, (tick, G::TICKS_PER_SECOND), |_| false, far);
+            heard.put(world, (tick, G::TICKS_PER_SECOND), |_| false, (far, f32::INFINITY));
         });
         if looks_for_scenery {
             self.looked_at = Some(tick);
@@ -338,7 +369,7 @@ impl<'a, G: Game> ApartClient<'a, G> {
         let Some(place) = place else { return };
         self.zones.own = self.zones.home(place);
         let sight = G::SIGHT.unwrap_or(f32::INFINITY);
-        for zone in 0..self.zones.sites.len() {
+        for zone in 0..self.zones.count() {
             let far = self.zones.far(zone, place);
             // Before anything there is in sight, so that it is known in time.
             if far <= sight * LEAVES_AT {

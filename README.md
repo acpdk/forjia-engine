@@ -100,8 +100,8 @@ and the `longest`. A game that feels smooth has them all near the middle one:
   ticks per second all but a few are 2; other numbers make what moves shake.
 - `pictures.resolution`: the share of the width and height that was drawn before enlarging it: the `least`
   of the play, the `last` and how many `changes` there were. `play` lowers it, down to 0.5 at the lowest
-  rate of the quality mode, when pictures take too long, and raises it when there is time. Null in pixel art and with
-  `smooth_edges` off, which keep their pixels.
+  rate of the quality mode, when the last pictures say that the next one will be late, and raises it as soon as a third
+  of a second leaves time for more. Null in pixel art and with `smooth_edges` off, which keep their pixels.
 - `pictures.draw_ms`: to draw one, until the graphics card ends. A browser does not say it.
 - `pictures.input_to_picture_ms`: from reading the devices until their picture is given to the screen.
 - `pictures.presses`: [how long a press takes](#how-long-a-press-takes) until it is seen.
@@ -109,6 +109,7 @@ and the `longest`. A game that feels smooth has them all near the middle one:
 
 `measure` without `--tick` gives `draw_ms` and `rules_ms` of a play that nobody watches, as fast as the
 computer can. There `late` counts the pictures that took longer than there is for each, 1/60 of a second.
+What a level prepares while it loads does not count, because a player waits for it before the level begins.
 
 ### How long a press takes
 
@@ -153,19 +154,25 @@ With `--orders`, the program that started `play` directs it, as an editor does. 
 in the standard input, and reads one per line of the standard output:
 
 ```text
-game     {"tick": 0, "status": "playing", "level": null, "paused": false}
+game     {"tick": 0, "status": "playing", "level": null, "scene": "scenes/arena.json", "paused": false}
 program  {"order": "pause"}
-game     {"tick": 812, "status": "playing", "level": null, "paused": true}
+game     {"tick": 812, "status": "playing", "level": null, "scene": "scenes/arena.json", "paused": true}
 program  {"order": "step", "ticks": 1}
-game     {"tick": 813, "status": "playing", "level": null, "paused": true}
+game     {"tick": 813, "status": "playing", "level": null, "scene": "scenes/arena.json", "paused": true}
 program  {"order": "resume"}
 program  {"order": "close"}
 ```
 
+- `level` is null in the first scene, and `scene` is the file of the level.
 - The first line comes when the game begins. Then there is one after each order, which for `step` is after the
   last of its `ticks`, or `{"error": "..."}` if the order is not understood. The last line is the answer of `play`.
 - `step` pauses a game that was not. Its ticks use what the player holds then, and no sound is heard.
 - What the player does while it is paused does not count. The game stays in its window.
+- A click on the picture of a paused game says what is there, in a line like the others with `pointed`: up to 8
+  entities whose box is under the pointer, each with its `tags` and the `place` of its box that was clicked, in
+  metres, such as `[{"entity": "coin_1", "tags": ["coin"], "place": [0.1, 0.2, 4]}]`. What is drawn over
+  the others goes first, and grounds, maps, water, rooms and what only gives light, particles or smoke go last.
+  A game that captures the mouse lets it go meanwhile.
 - The end of the standard input closes the game as `close` does, so it never outlives the program that directs it.
 - Neither option goes with `--join`, nor is in a game [for players](#what-players-can-see) or in a browser.
 
@@ -286,6 +293,9 @@ A scene names its models and an entity uses one by its name:
   versions of each part of a model, and draws the simplest ones that look the same from where they are
   seen. A whole castle may be one model. There is nothing to prepare or adjust, and loading takes about
   3 seconds more for each million triangles on a computer with 4 processors.
+- A computer works that out the first time that it loads each model, and reads it from its disk after that, in the
+  `forja-engine` folder among the cache files of the user, which takes 1 GB at most and may be deleted at any time.
+  It is done again by itself when the model or the engine changes. Nothing of it goes with the game.
 - A graphics card of a computer compresses the textures as it loads them, to a quarter of the memory.
   It does so with those of 512 pixels or more a side, if both sides are a multiple of 4. Those that ask
   for square pixels, as pixel art does, keep their exact colours.
@@ -425,7 +435,10 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
   it had in the plays. What moved in the plays is not in it, but the 128 things nearest to the camera that
   were not there, or are elsewhere now, take away from what is near them the light that they stop, and send
   it their own. They count as a box or, models too, as a ball as long and wide as they are. Cloth, sprites
-  and what broke only receive this light. Where something was before it left, its shade stays. A lamp that
+  and what broke only receive this light. Where something was before it left, its shade stays,
+  unless it is named with `--opens`: `prepare-light SCENE --inputs FILE... --opens door gate` also computes
+  the light with each of those doors as open as some play had them, up to 8, and the light goes in and out
+  with them. Each one takes up to twice as long again, and two doors count as if each opened alone. A lamp that
   moves lights only what it reaches. Run it again when something still changes; `check` says when it is old.
 - `look` with `"mirrors": true` makes the shiny surfaces of models, such as a polished floor, a puddle
   or a metal, reflect the whole scene, where it is, also what is hidden or behind the camera. The rougher
@@ -479,8 +492,16 @@ targets of glTF. An entity says how much of each is seen, from 0 to 1, and sever
 - Rules may change `world.sky`, `world.fog` and `world.look` too.
 - A level prepares when it starts what its `look` turns on. If the rules may turn on more in the middle
   of it, say so in `"other_looks": [{"mirrors": true}]`, or the picture stops for a moment when it comes,
-  with `bounced_light` models send no light back, and with `mirrors` they are not reflected.
+  with `bounced_light` models send no light back, with `mirrors` they are not reflected, and with `rain`
+  nothing gets wet. A game without `rain` in any of them does not wait for its shaders.
   Commands that play warn of what is missing there. `exposure`, `glow` and the colours need nothing.
+- The same goes for things. `play` prepares while a level loads everything that its files name and what its
+  entities have. What only the rules make appear goes in `"may_show": ["water", "lamps"]`: `water`, `pools`,
+  `smoke`, `cloth`, `hair`, `labels`, `rooms`, `lamps`, `lamp_shadows`, `flat_shadows`, `sun_shadows` and
+  `fog`. Without it the picture stops for a moment the first time, and commands that play warn of it.
+- The game waits for the first picture of each level, so nothing happens in it before it is seen. The more a
+  level has or may show, the longer that takes, above all the first time on a computer: drivers keep what they
+  prepared for the next one. So say only what may really come.
 
 ## Materials of the game
 
@@ -1115,8 +1136,8 @@ resolution.
 - Rules change `body.blocks_light`, for a door that opens, and `body.lamp`.
 - `shadows` is another thing: it is for 3D levels, and costs more. Shapes and models receive these shadows but cast
   none. Water, smoke, fog and reflections do not receive them.
-- A game without `flat_shadows` spends nothing on them. The first picture with one prepares them, so put it in the scene
-  from the start and not in a rule later.
+- A game without `flat_shadows` spends nothing on them. If only a rule makes such a lamp, put `flat_shadows` in
+  `may_show` of the scene, or the picture stops for a moment when it comes.
 
 ### Light that bounces in a flat level
 
@@ -1656,7 +1677,7 @@ with `--debug`, but for `check` and `play`: `schema`, `check`, `run`,
 |---|---|
 | `crates/forja-schema` | Scene, input, bindings, sounds and promises formats, limits and diagnostics |
 | `crates/forja-core` | World, fixed ticks, seeded randomness, replay check |
-| `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought |
+| `crates/forja-files` | Reads the files of a game, from the disk or from those that a page brought, and keeps on the disk what the engine would work out again |
 | `crates/forja-assets` | Reads 3D models, their textures and PNG images |
 | `crates/forja-pieces` | Cuts a shape into the pieces it breaks into |
 | `crates/forja-matter` | Liquids and grains that flow, pile up and push things, in 2D |

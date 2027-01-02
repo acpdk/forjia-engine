@@ -1,4 +1,4 @@
-use std::cell::{LazyCell, OnceCell};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -141,7 +141,7 @@ impl Sprites {
         for it in art.sheets.values().filter(|it| it.sheet.thick) {
             let drawers = self.drawers.thick(it.sheet.smooth);
             for stage in Stage::of_images(art) {
-                drawers.get(&stage).map(LazyCell::force);
+                drawers.get(&stage).map(LatePipeline::force);
             }
         }
         let mipmaps = OnceCell::new();

@@ -126,7 +126,10 @@ fn another_program_directs_a_play_and_its_input_log_plays_the_same() {
     let mut lines = BufReader::new(game.stdout.take().unwrap()).lines();
     let mut next = || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
     let mut order = |order: Value| writeln!(orders, "{order}").unwrap();
-    assert_eq!(next(), json!({"tick": 0, "status": "playing", "level": null, "paused": false}));
+    let scene = "scenes/arena.json";
+    let begun =
+        json!({"tick": 0, "status": "playing", "level": null, "scene": scene, "paused": false});
+    assert_eq!(next(), begun);
     xdotool(&[&FIND_WINDOW[..], &["windowfocus", "--sync"]].concat());
     xdotool(&["keydown", "d"]);
     thread::sleep(4 * HALF_A_SECOND);
@@ -169,6 +172,42 @@ fn another_program_directs_a_play_and_its_input_log_plays_the_same() {
         assert_eq!(run["data"][same], answer["data"][same], "{same}: {run}");
     }
     std::fs::remove_file(inputs).unwrap();
+}
+
+#[test]
+#[ignore = "needs a screen and xdotool; scripts/ci.sh runs it"]
+fn a_click_on_a_paused_game_says_what_is_there() {
+    let _alone = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut game = start("scenes/arena.json", "dummy", &["--orders"]);
+    let mut orders = game.stdin.take().unwrap();
+    let mut lines = BufReader::new(game.stdout.take().unwrap()).lines();
+    let mut next = || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+    let mut order = |order: Value| writeln!(orders, "{order}").unwrap();
+    let click = |x: &str, y: &str| {
+        let move_there = ["mousemove", "--window", "%1", x, y, "click", "1"];
+        xdotool(&[&FIND_WINDOW[..], &move_there].concat());
+    };
+    next();
+    // While it is played, a click is only a control.
+    click("94", "135");
+    thread::sleep(HALF_A_SECOND);
+    order(json!({"order": "pause"}));
+    let paused = next();
+    assert_eq!((&paused["paused"], &paused["pointed"]), (&json!(true), &Value::Null));
+    thread::sleep(HALF_A_SECOND);
+    for (x, y, thing) in [("94", "135", "player"), ("160", "135", "coin_1")] {
+        click(x, y);
+        let told = next();
+        assert_eq!(told["pointed"][0]["entity"], thing, "{told}");
+        assert_eq!(told["pointed"][1]["entity"], "floor", "{told}");
+        assert_eq!((&told["tick"], &told["paused"]), (&paused["tick"], &json!(true)));
+        assert_eq!(told["scene"], "scenes/arena.json");
+    }
+    click("2", "2");
+    assert_eq!(next()["pointed"], json!([]), "there is nothing in the corner");
+    order(json!({"order": "close"}));
+    assert_eq!(next()["ok"], true);
+    assert!(game.wait().unwrap().success());
 }
 
 #[test]

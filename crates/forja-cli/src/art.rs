@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use forja_assets::{Font, Texture, read_file, read_text, volume_of};
@@ -68,11 +68,21 @@ pub(crate) fn load_art(path: &str, scene: &Scene) -> Result<Art, Envelope> {
             screen: scene.screen.clone(),
             looks: scene.look.iter().chain(&scene.other_looks).cloned().collect(),
             prepared_light,
+            may_show: None,
+            kept_in: kept_folder(),
             shapes: Shapes::default(),
         })
     } else {
         Err(Envelope::bad_file(path, &found))
     }
+}
+
+/// Where the engine keeps what it found out of models. A page has no disk.
+fn kept_folder() -> Option<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return forja_files::kept_folder();
+    #[cfg(target_arch = "wasm32")]
+    None
 }
 
 /// Makes a model of each ground, as large as the first entity that shows it.

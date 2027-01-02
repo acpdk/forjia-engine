@@ -9,7 +9,7 @@ use crate::device::Device;
 use crate::frame::item_bytes;
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{LatePipeline, Stage, Views, get_ready};
 use crate::{Art, Item, bends};
 
 /// Triangles of a shape that is as much work as a box.
@@ -62,11 +62,15 @@ impl Items {
     }
 
     /// Makes now what draws the pictures of a game, and not with its first shape.
-    pub(crate) fn get_ready(&self, art: &Art) {
-        let stages = Stage::of_game(art).iter().chain(&[Stage::Depth, Stage::Shadows]);
-        for pipeline in stages.filter_map(|it| self.pipelines.get(it)) {
-            LatePipeline::force(pipeline);
-        }
+    pub(crate) fn get_ready(&self, device: &Device, art: &Art) {
+        let mut stages = Stage::of_game(art);
+        stages.extend([Stage::Depth, Stage::Shadows]);
+        get_ready(device, self.late(&stages));
+    }
+
+    pub(crate) fn late(&self, stages: &[Stage]) -> Vec<&LatePipeline> {
+        let all = self.pipelines.iter().filter(|(it, _)| stages.contains(it));
+        all.map(|(_, it)| it).collect()
     }
 
     pub(crate) fn prepare(device: &wgpu::Device, items: &[Item], past: Option<&Past>) -> Prepared {

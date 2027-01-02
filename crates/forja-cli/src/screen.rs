@@ -101,6 +101,8 @@ struct Slot {
     /// Whether the player could not see the game before the next picture.
     was_hidden: bool,
     is_closed: bool,
+    /// Whether no picture was drawn since the last art came.
+    is_loading: bool,
     /// When the last picture began, if nobody has asked yet.
     begun: Option<Duration>,
 }
@@ -126,8 +128,11 @@ impl Screen {
                 if was_hidden {
                     times.stopped();
                 }
+                let has_loaded = art.is_some();
                 if let Some(art) = art {
                     easel.load(&art)?;
+                    drop(art);
+                    forja_platform::give_back_memory();
                     regulator.start_level();
                 }
                 if picture.window != window {
@@ -144,6 +149,9 @@ impl Screen {
                 let is_drawn = easel.draw(&picture)?;
                 let ended = clock.now();
                 easel.present()?;
+                if has_loaded {
+                    source.lock().is_loading = false;
+                }
                 let given_at = clock.now();
                 // The next picture is chosen as late as possible, so that its input is new.
                 easel.begin()?;
@@ -186,6 +194,13 @@ impl Screen {
     pub(crate) fn load(&self, art: Art) {
         let mut slot = self.next.lock();
         (slot.art, slot.picture) = (Some(art), None);
+        slot.is_loading = true;
+    }
+
+    /// Whether the level that came last was not drawn yet.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_loading(&self) -> bool {
+        self.next.lock().is_loading
     }
 
     /// Notes that the player could not see the game until now.

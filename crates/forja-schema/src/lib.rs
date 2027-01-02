@@ -31,6 +31,7 @@ mod scene;
 mod screen;
 mod shape;
 mod sky;
+mod slow;
 mod smoke;
 mod soft;
 mod sound_loop;
@@ -90,6 +91,7 @@ pub use scene::{
 pub use screen::Screen;
 pub use shape::Shape;
 pub use sky::Sky;
+pub use slow::SlowThing;
 pub use smoke::Smoke;
 pub use soft::{MAX_SOFT, Wind, Worn};
 pub use sound_loop::SoundLoop;

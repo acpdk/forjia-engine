@@ -703,7 +703,7 @@ fn reaches(placed: &PlacedLamp, place: Vec3) -> Option<(Vec3, f32, f32)> {
 }
 
 /// The ray of a place in a picture, from -1 to 1 to the right and up, from where the camera starts to see.
-pub(crate) fn ray_of(camera: &Camera, [x, y]: [f32; 2], aspect: f32) -> (Vec3, Vec3) {
+pub fn ray_of(camera: &Camera, [x, y]: [f32; 2], aspect: f32) -> (Vec3, Vec3) {
     let eye = Vec3::from(camera.position);
     let front = (Vec3::from(camera.target) - eye).normalize();
     let right = front.cross(Vec3::Y).normalize();

@@ -19,7 +19,7 @@ use crate::painter::LIGHT;
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::through::Through;
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{LatePipeline, Stage, Views, get_ready};
 use crate::{
     Art, Frame, Item, PlacedCloth, PlacedCoat, PlacedGrid, RenderError, bends, cull, grids,
 };
@@ -390,16 +390,14 @@ impl Coats {
                 }));
                 // The others are for some games, and wait until they are used.
                 let is_common = if sees_behind {
-                    stage == Stage::Picture
+                    stage == Stage::Picture || (stage == Stage::Around && bounces)
                 } else {
                     common.contains(&stage) || matches!(stage, Stage::Depth | Stage::Shadows)
                 };
-                let is_common = is_common || (stage == Stage::Around && bounces);
-                if is_common && !material.fills {
-                    LatePipeline::force(&pipeline);
-                }
-                (stage, pipeline)
+                (is_common && !material.fills, stage, pipeline)
             });
+            get_ready(device, pipelines.iter().filter(|it| it.0).map(|it| &it.2));
+            let pipelines = pipelines.map(|(_, stage, pipeline)| (stage, pipeline));
             let film = sees_behind.then(|| {
                 let (device, layout) = (device.clone(), layout.clone());
                 LatePipeline::new(Box::new(move || create_film(&device, &layout, &shader)))
@@ -410,7 +408,7 @@ impl Coats {
             }
             let cloth = material.goes_on_models().then(|| {
                 let is_used = art.coated_cloths.contains(name);
-                self.load_cloth(device, material, (has_holes, is_used.then_some(common)))
+                self.load_cloth(device, material, (has_holes, is_used.then_some(&common[..])))
             });
             Loaded {
                 cloth,
@@ -462,6 +460,18 @@ impl Coats {
             (stage, pipeline)
         });
         pipelines.into()
+    }
+
+    /// What draws shapes and cloths with the materials of the game in `stages`.
+    pub(crate) fn late(&self, stages: &[Stage], has_cloth: bool) -> Vec<&LatePipeline> {
+        let shapes = self.loaded.values().filter(|it| it.filling.is_none()).map(|it| &it.pipelines);
+        let cloths = self.loaded.values().filter_map(|it| it.cloth.as_ref()).filter(|_| has_cloth);
+        shapes
+            .chain(cloths)
+            .flatten()
+            .filter(|(it, _)| stages.contains(it))
+            .map(|(_, it)| it)
+            .collect()
     }
 
     /// Refuses a picture that would keep the graphics card busy for too long.

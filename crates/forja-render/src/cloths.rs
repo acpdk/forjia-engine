@@ -2,6 +2,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use forja_assets::in_parallel;
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -80,11 +81,17 @@ impl Cloths {
     ) -> Prepared<'a> {
         let mut prepared = Prepared::default();
         let (mut vertices, mut indices, mut corners) = (Vec::new(), Vec::new(), 0_usize);
-        for cloth in cloths {
-            let Some(grid) = Grid::smooth(cloth, &carry(cloth)) else { continue };
+        let carried: Vec<(&PlacedCloth, Mat4)> = cloths.iter().map(|it| (it, carry(it))).collect();
+        let shaped = in_parallel(&carried, |(cloth, carry)| {
+            let grid = Grid::smooth(cloth, carry)?;
             let last = past.and_then(|past| past.points(cloth.item.id, &grid.points));
             let has_moved = last.is_some_and(|last| last != grid.points);
-            vertices.extend(grid.vertices(last.unwrap_or(&grid.points)));
+            let vertices = grid.vertices(last.unwrap_or(&grid.points));
+            Some((grid, vertices, has_moved))
+        });
+        for (cloth, shaped) in cloths.iter().zip(shaped) {
+            let Some((grid, of_cloth, has_moved)) = shaped else { continue };
+            vertices.extend(of_cloth);
             let start = indices.len();
             let first = corners;
             corners = corners.saturating_add(grid.points.len());
@@ -143,6 +150,11 @@ impl Cloths {
             }
             pass.draw_indexed(triangles.clone(), 0, place..place.saturating_add(1));
         }
+    }
+
+    pub(crate) fn late(&self, device: &Device, stages: &[Stage]) -> Vec<&LatePipeline> {
+        let all = self.pipelines.get_or_init(|| self.create_pipelines(device));
+        all.iter().filter(|(it, _)| stages.contains(it)).map(|(_, it)| it).collect()
     }
 
     fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {

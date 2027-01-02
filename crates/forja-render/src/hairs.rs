@@ -1,6 +1,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
+use forja_assets::in_parallel;
 use forja_schema::{Hair, HairGuide, even_directions};
 use glam::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
@@ -35,6 +36,8 @@ const MOST_TRIED: f32 = 1_000_000.0;
 /// Locks that a hair follows.
 const FOLLOWED: usize = 3;
 const BYTES_PER_HAIR: u64 = 32;
+/// Hairs that one thread places at a time.
+const PLACED_TOGETHER: usize = 1_000;
 
 /// Draws hair.
 pub(crate) struct Hairs {
@@ -127,9 +130,9 @@ impl Hairs {
         for hair in hairs {
             let Some(points) = points_of(hair, &carry(hair)) else { continue };
             let key = (mark_of_roots(&hair.hair), hair.hair.strands);
-            let roots = self.roots.borrow().get(&key).cloned();
-            let roots = roots.unwrap_or_else(|| Roots::new(device, &hair.hair));
-            used.insert(key, roots.clone());
+            let known = || self.roots.borrow().get(&key).cloned();
+            let new = || known().unwrap_or_else(|| Roots::new(device, &hair.hair));
+            let roots: Roots = used.entry(key).or_insert_with(new).clone();
 
             let ball = Ball::of(&points);
             let last = past.and_then(|past| past.points(hair.item.id, &points));
@@ -231,6 +234,11 @@ impl Hairs {
         }
     }
 
+    pub(crate) fn late(&self, device: &Device, stages: &[Stage]) -> Vec<&LatePipeline> {
+        let all = self.pipelines.get_or_init(|| self.create_pipelines(device));
+        all.iter().filter(|(it, _)| stages.contains(it)).map(|(_, it)| it).collect()
+    }
+
     fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {
         let shader = Stage::compile(
             device,
@@ -290,28 +298,36 @@ fn create_pipeline(
 
 impl Roots {
     fn new(device: &wgpu::Device, hair: &Hair) -> Self {
-        let locks: Vec<Vec3> = hair.roots().into_iter().map(Vec3::from).collect();
-        let (places, share) = places_of(hair, &locks);
-        let mut roots: Vec<(u64, [f32; 3])> = (0..).map(mix).zip(places).collect();
-        roots.sort_unstable_by_key(|(order, _)| *order);
-        let bytes = roots.iter().flat_map(|(order, root)| {
-            let near = nearest(&locks, (*root).into(), hair);
-            // Another part of the same number, which has nothing to do with the order.
-            let chance = (order & 0xffff) as f32 / 65_536.0;
-            let numbers = near.map(|(_, weight)| weight);
-            let [a, b, c] = near.map(|(lock, _)| lock);
-            let mut bytes = to_bytes(&[&root[..], &[chance], &numbers].concat());
-            bytes.extend([a, b, c, 0]);
-            bytes
-        });
-        let contents: Vec<u8> = bytes.collect();
+        let (contents, count, share) = contents_of(hair);
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("roots of hair"),
             contents: &contents,
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Self { buffer, count: u32::try_from(roots.len()).unwrap_or(u32::MAX), share }
+        Self { buffer, count: u32::try_from(count).unwrap_or(u32::MAX), share }
     }
+}
+
+/// Where each hair grows and what it follows, as the shader reads it, how many there are, and the
+/// share of the ball that they cover.
+fn contents_of(hair: &Hair) -> (Vec<u8>, usize, f32) {
+    let locks: Vec<Vec3> = hair.roots().into_iter().map(Vec3::from).collect();
+    let (places, share) = places_of(hair, &locks);
+    let mut roots: Vec<(u64, [f32; 3])> = (0..).map(mix).zip(places).collect();
+    roots.sort_unstable_by_key(|(order, _)| *order);
+    let bytes_of = |(order, root): &(u64, [f32; 3])| {
+        let near = nearest(&locks, (*root).into(), hair);
+        // Another part of the same number, which has nothing to do with the order.
+        let chance = (order & 0xffff) as f32 / 65_536.0;
+        let numbers = near.map(|(_, weight)| weight);
+        let [a, b, c] = near.map(|(lock, _)| lock);
+        let mut bytes = to_bytes(&[&root[..], &[chance], &numbers].concat());
+        bytes.extend([a, b, c, 0]);
+        bytes
+    };
+    let groups: Vec<_> = roots.chunks(PLACED_TOGETHER).collect();
+    let bytes = in_parallel(&groups, |group| group.iter().flat_map(bytes_of).collect::<Vec<u8>>());
+    (bytes.concat(), roots.len(), share)
 }
 
 /// Changes with whatever says where the hairs grow and which locks they follow.
@@ -335,7 +351,10 @@ fn places_of(hair: &Hair, locks: &[Vec3]) -> (Vec<[f32; 3]>, f32) {
                 at.distance_squared(Vec3::from(*root)) < lock.radius * lock.radius
             })
         };
-        even_directions(count).into_iter().filter(is_near).collect::<Vec<_>>()
+        let all = even_directions(count);
+        let groups: Vec<_> = all.chunks(PLACED_TOGETHER).collect();
+        let near = |group: &&[[f32; 3]]| group.iter().copied().filter(is_near).collect::<Vec<_>>();
+        in_parallel(&groups, near).concat()
     };
     let share = (of(TRIED).len() as f32 / TRIED as f32).max(0.001);
     // A small part of a ball would need too many tries for all of them.
@@ -424,6 +443,25 @@ mod tests {
         assert!(away[0] <= away[1] && away[1] <= away[2], "{away:?}");
         assert!(locks.iter().filter(|it| it.distance(root) < away[2]).count() == 2);
         assert!((near.iter().map(|it| it.1).sum::<f32>() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn every_hair_of_many_is_there_once_and_follows_its_own_locks() {
+        let fur: Hair = serde_json::from_str(r#"{"length": 0.1, "strands": 3500}"#).unwrap();
+        let locks: Vec<Vec3> = fur.roots().into_iter().map(Vec3::from).collect();
+        let (bytes, count, _) = contents_of(&fur);
+        assert_eq!((bytes.len() as u64, count), (3_500 * BYTES_PER_HAIR, 3_500));
+        let mut roots: Vec<[f32; 3]> = Vec::new();
+        for hair in bytes.chunks(BYTES_PER_HAIR as usize) {
+            let root = [0, 4, 8].map(|at| f32::from_le_bytes(hair[at..at + 4].try_into().unwrap()));
+            assert_eq!(hair[28..31], nearest(&locks, root.into(), &fur).map(|it| it.0));
+            roots.push(root);
+        }
+        let in_order = |mut roots: Vec<[f32; 3]>| {
+            roots.sort_by(|a, b| b[1].total_cmp(&a[1]));
+            roots
+        };
+        assert_eq!(in_order(roots), even_directions(3_500));
     }
 
     #[test]

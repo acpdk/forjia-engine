@@ -51,6 +51,8 @@ mod pace;
 mod page_capture;
 mod play;
 #[cfg(not(target_arch = "wasm32"))]
+mod pointed;
+#[cfg(not(target_arch = "wasm32"))]
 mod prepare_light;
 #[cfg(not(target_arch = "wasm32"))]
 mod pretend;

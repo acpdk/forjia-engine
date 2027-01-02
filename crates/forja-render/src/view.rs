@@ -1,7 +1,10 @@
-use std::cell::{LazyCell, OnceCell};
+#[cfg(target_arch = "wasm32")]
+use std::cell::LazyCell;
+use std::cell::OnceCell;
+use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash};
 
-use forja_schema::{Camera, FAR_METRES, Projection};
+use forja_schema::{Camera, FAR_METRES, Look, Projection};
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
@@ -59,11 +62,31 @@ pub(crate) enum Stage {
 /// A pipeline made when it is first used, because a game without rooms should not wait for theirs.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type LatePipeline =
-    LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
+    std::sync::LazyLock<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
 /// Nothing of a browser may go to another thread.
 #[cfg(target_arch = "wasm32")]
 pub(crate) type LatePipeline =
     LazyCell<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline>>;
+
+/// Makes them now with every core, and not when they are first used.
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a browser says it to all"))]
+pub(crate) fn get_ready<'a>(
+    device: &wgpu::Device,
+    pipelines: impl IntoIterator<Item = &'a LatePipeline>,
+) {
+    let all: Vec<_> = pipelines.into_iter().collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::mistakes::bring(forja_assets::in_parallel(&all, |it| {
+        // Each thread has its own mistakes.
+        let watch = crate::mistakes::Watch::start(device, wgpu::ErrorFilter::Validation);
+        LatePipeline::force(it);
+        watch.end()
+    }));
+    #[cfg(target_arch = "wasm32")]
+    for it in all {
+        LatePipeline::force(it);
+    }
+}
 
 /// The first group of bindings of every shader that draws things: the camera, the sun and the
 /// shadows.
@@ -334,14 +357,19 @@ impl Stage {
     }
 
     /// What draws the solid things of the pictures of a game with `art`, to make it before the game starts.
-    pub(crate) fn of_game(art: &Art) -> &'static [Self] {
-        let is_clean = art.pixels.is_none() && art.looks.iter().any(|look| look.smooth_edges);
-        if is_clean { &[Self::First, Self::CleanPicture] } else { &[Self::Picture] }
+    pub(crate) fn of_game(art: &Art) -> Vec<Self> {
+        let of_look = |look: &Look| {
+            let stage = if look.bounced_light { Self::Around } else { Self::Picture };
+            let is_clean = look.smooth_edges && art.pixels.is_none();
+            if is_clean { vec![Self::First, stage.clean()] } else { vec![stage] }
+        };
+        let stages: BTreeSet<Self> = art.looks.iter().flat_map(of_look).collect();
+        if stages.is_empty() { vec![Self::Picture] } else { stages.into_iter().collect() }
     }
 
     /// The same for images, which a level seen without perspective draws with one sample of each pixel.
     pub(crate) fn of_images(art: &Art) -> impl Iterator<Item = Self> {
-        [Self::Picture, Self::Depth, Self::Shadows].into_iter().chain(Self::of_game(art).to_vec())
+        [Self::Picture, Self::Depth, Self::Shadows].into_iter().chain(Self::of_game(art))
     }
 
     pub(crate) fn is_clean(self) -> bool {
