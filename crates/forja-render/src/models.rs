@@ -144,6 +144,11 @@ struct Look {
     has_bones: bool,
 }
 
+impl Look {
+    /// That of everything that broke.
+    const OF_PIECES: Self = Self { is_see_through: false, is_double_sided: false, has_bones: true };
+}
+
 pub(crate) struct Loaded {
     bounds: [Vec3; 2],
     /// Middle and half the size of the box around what each bone moves, before it does.
@@ -254,7 +259,9 @@ impl Models {
         }
     }
 
-    fn prepare_pipelines(&self, device: &Device) {
+    /// Those of `looks` are ready at the end, and the others wait until they are used. With `bounces` the
+    /// light bounces in every look of the game.
+    fn prepare_pipelines(&self, device: &Device, looks: &BTreeSet<Look>, bounces: bool) {
         let source = concat!(
             include_str!("moved.wgsl"),
             include_str!("place.wgsl"),
@@ -263,13 +270,16 @@ impl Models {
             include_str!("model.wgsl"),
             include_str!("plain.wgsl")
         );
-        self.pipelines.get_or_init(|| {
+        let pipelines = self.pipelines.get_or_init(|| {
             let shader = Stage::compile(device, "models", source);
-            // Only these are for every game.
-            pipelines_of(device, &self.layout, &shader, |stage, _| {
-                !matches!(stage, Stage::Around | Stage::Flat | Stage::Room | Stage::Shiny)
-            })
+            pipelines_of(device, &self.layout, &shader, |_, _| false)
         });
+        let picture = if bounces { Stage::Around } else { Stage::Picture };
+        for stage in [picture, Stage::Depth, Stage::Shadows, Stage::Moved] {
+            for pipeline in looks.iter().filter_map(|look| pipelines.get(&(stage, *look))) {
+                LatePipeline::force(pipeline);
+            }
+        }
     }
 
     /// Prepares the materials of the game for the models that are already loaded.
@@ -333,9 +343,6 @@ impl Models {
         art: &Art,
         images: &BTreeMap<String, CoatImages>,
     ) -> Result<(), RenderError> {
-        if !art.models.is_empty() || art.breaks {
-            self.prepare_pipelines(device);
-        }
         let mut shared = SharedViews::new();
         let mut fields = Fields::default();
         let mut shapes = art.shapes();
@@ -380,6 +387,12 @@ impl Models {
             .iter()
             .map(|(name, model)| Ok((name.clone(), load((name, model), shapes.take(name))?)));
         self.loaded = loaded.collect::<Result<_, RenderError>>()?;
+        if !art.models.is_empty() || art.breaks {
+            let parts = self.loaded.values().flat_map(|loaded| &loaded.parts);
+            let looks = parts.map(|part| part.look).chain(art.breaks.then_some(Look::OF_PIECES));
+            let bounces = !art.looks.is_empty() && art.looks.iter().all(|look| look.bounced_light);
+            self.prepare_pipelines(device, &looks.collect(), bounces);
+        }
         if has_mirrors {
             small.finish(device, queue);
         }
@@ -398,7 +411,7 @@ impl Models {
         frame: &Frame,
     ) -> Vec<Broken<Loaded>> {
         if !frame.pieces.is_empty() {
-            self.prepare_pipelines(device);
+            self.prepare_pipelines(device, &BTreeSet::new(), false);
         }
         self.shards.take(frame, |mesh| {
             let material = self.plain.get_or_init(|| self.materials.plain(device, queue));

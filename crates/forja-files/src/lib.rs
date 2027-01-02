@@ -5,11 +5,15 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod disk;
+#[cfg(not(target_arch = "wasm32"))]
+mod kept;
 #[cfg(any(target_arch = "wasm32", test))]
 mod memory;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use disk::{is_inside, read};
+#[cfg(not(target_arch = "wasm32"))]
+pub use kept::{folder as kept_folder, keep, read_kept};
 #[cfg(target_arch = "wasm32")]
 pub use memory::{is_inside, keep, read};
 
