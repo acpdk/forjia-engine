@@ -57,6 +57,7 @@ mod mirrors;
 mod mistakes;
 mod models;
 mod order;
+mod origin;
 mod outlines;
 mod painter;
 mod paints;

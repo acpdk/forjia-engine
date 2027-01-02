@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use forja_core::Game;
+use forja_core::{Game, Vec3};
 use forja_judge::{Difference, Judge, Reference, Seen, Tile, compare, engine_light, shown};
 use forja_render::{Image, Renderer, used_to_light_of};
 use forja_schema::Colors;
@@ -83,7 +83,12 @@ pub(crate) fn judge<G: Game>(game: &G, options: &JudgeOptions) -> Result<Envelop
     let fast = engine_light(&renderer, &frame, size).map_err(render_failure)?;
     let look = frame.look.as_ref();
     let seen = look.map(|look| (look, used_to_light_of(&frame)));
-    let found = compare(&right, [&fast[0], &fast[1]], seen, ZONE);
+    let mut found = compare(&right, [&fast[0], &fast[1]], seen, ZONE);
+    // The frame is measured from near its camera, and the answer from the origin of the level.
+    let origin = Vec3::from(world.camera.position) - Vec3::from(frame.camera.position);
+    for tile in found.things.values_mut().chain(&mut found.worst) {
+        tile.place = tile.place.map(|place| place + origin);
+    }
     if let Some(out) = out {
         write_png(out, &three_pictures(&right, &fast[0], seen))?;
     }
@@ -178,8 +183,26 @@ fn three_pictures(right: &Reference, fast: &[glam::Vec3], look: Seen<'_>) -> Ima
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::tests::{Overflowing, answer};
     use forja_render::Frame;
     use forja_schema::{Camera, Projection, Shape};
+
+    #[test]
+    fn the_answer_says_where_things_are_in_the_level_however_far() {
+        let scene = json!({"format": 2, "seed": 1, "background": [0, 0, 0],
+            "camera": {"position": [20_000, 2, 4], "target": [20_000, 0, 0],
+                       "projection": {"kind": "perspective", "fov_degrees": 50}},
+            "sun": {"direction": [0.6, 0.7, 0.3], "color": [2, 2, 2], "ambient": [0.5, 0.5, 0.5]},
+            "entities": [
+                {"id": "floor", "position": [20_000, -0.5, 0], "size": [9, 1, 9], "color": [1, 1, 1]},
+                {"id": "box", "position": [20_000, 0.5, 0], "size": [1, 1, 1], "color": [1, 0.1, 0.1]}]});
+        let options = ["judge", "--width", "64", "--height", "64", "--tick", "1", "--paths", "2"];
+        let found = answer(&Overflowing, &scene.to_string(), &[], &options).json;
+        let zones = found["data"]["zones"].as_array().unwrap();
+        let east = |zone: &Value| zone["around"][0].as_f64();
+        assert!(zones.iter().filter_map(east).count() > 0, "{found}");
+        assert!(zones.iter().filter_map(east).all(|x| (x - 20_000.0).abs() < 9.0), "{found}");
+    }
 
     #[test]
     fn the_answer_names_the_thing_that_is_wrong_and_the_light_that_it_lacks() {
