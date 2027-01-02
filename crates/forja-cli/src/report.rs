@@ -160,6 +160,11 @@ pub(crate) fn describe_regions(regions: &Regions) -> Value {
 
 /// What the camera sees now.
 pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
+    level_frame_of::<G>(world).measured_from_near()
+}
+
+/// The same with the places of the level, however far they are.
+pub(crate) fn level_frame_of<G: Game>(world: &World<G::State>) -> Frame {
     let mut frame = Frame::new(world.camera.clone(), world.background);
     frame.sun = world.sun.clone();
     frame.sky = world.sky.clone();
@@ -307,7 +312,7 @@ pub(crate) fn frame_of<G: Game>(world: &World<G::State>) -> Frame {
         }
     }
     frame.quality = Quality::of(&frame);
-    frame.measured_from_near()
+    frame
 }
 
 /// The number of an entity by its name: FNV-1a.

@@ -94,7 +94,8 @@ impl RegionState {
             self.here.remove(&cell);
             self.put_away(regions, cell, bodies);
         }
-        self.put_away_strays(&grid, bodies);
+        let is_near = |other: [f32; 3]| grid.are_near(place, other, regions.distance_away());
+        self.put_away_strays(&grid, is_near, bodies);
 
         let mut missing: Vec<Cell> =
             cells(regions.distance).filter(|cell| !self.here.contains(cell)).collect();
@@ -153,15 +154,28 @@ impl RegionState {
 
     fn put_away(&mut self, regions: &Regions, cell: Cell, bodies: &mut BTreeMap<String, Body>) {
         let (grid, mut left) = (regions.grid(), Left::default());
-        for (id, original) in self.in_file(regions, cell) {
-            let is_here = |body: &Body| grid.is_in(body.position.to_array(), cell);
-            match bodies.get(&id) {
-                Some(body) if is_here(body) => {
-                    if let Some(body) = bodies.remove(&id).filter(|body| !is_as(body, &original)) {
-                        left.bodies.insert(id, body);
-                    }
-                }
-                _ => drop(left.gone.insert(id)),
+        let found = self.in_file(regions, cell).map(|(id, original)| {
+            let body = bodies.get(&id);
+            let is_here =
+                body.is_some_and(|it| grid.is_in(worn_place(it, bodies).to_array(), cell));
+            let is_same = is_here && body.is_some_and(|it| is_as(it, &original));
+            (id, original, is_here, is_same)
+        });
+        let found: Vec<_> = found.collect();
+        let same: BTreeSet<&str> =
+            found.iter().filter(|it| it.3).map(|(id, ..)| id.as_str()).collect();
+        for (id, original, is_here, _) in &found {
+            let Some(mut body) = is_here.then(|| bodies.remove(id)).flatten() else {
+                left.gone.insert(id.clone());
+                continue;
+            };
+            let wearer = body.worn.as_ref().filter(|it| original.worn.as_ref() == Some(*it));
+            if wearer.is_some_and(|it| same.contains(it.by.as_str())) {
+                // Who wears it comes back where the file says, and so does this.
+                (body.position, body.rotation) = (original.position, original.rotation);
+            }
+            if !is_as(&body, original) {
+                left.bodies.insert(id.clone(), body);
             }
         }
         if !(left.gone.is_empty() && left.bodies.is_empty()) {
@@ -169,12 +183,18 @@ impl RegionState {
         }
     }
 
-    /// Entities of regions that are where no region is there now, wherever they came from.
-    fn put_away_strays(&mut self, grid: &Grid, bodies: &mut BTreeMap<String, Body>) {
+    /// Entities of regions that are where no region is there now, wherever they came from. Around the map
+    /// they stay while they are near the player.
+    fn put_away_strays(
+        &mut self,
+        grid: &Grid,
+        is_near: impl Fn([f32; 3]) -> bool,
+        bodies: &mut BTreeMap<String, Body>,
+    ) {
         // The bodies of a region follow one another, and most of them are in it.
         let mut last = None;
         let is_stray = |(id, body): (&String, &Body)| {
-            let place = body.position.to_array();
+            let place = worn_place(body, bodies).to_array();
             let cell = grid.cell_at(place);
             if last == Some(cell) {
                 return None;
@@ -182,6 +202,9 @@ impl RegionState {
             let home = home_of(id)?;
             if self.here.contains(&cell) {
                 last = Some(cell);
+                return None;
+            }
+            if !grid.is_in(place, cell) && is_near(place) {
                 return None;
             }
             let owner = if grid.is_in(place, home) { home } else { cell };
@@ -199,6 +222,12 @@ impl RegionState {
 /// The region that the id of an entity says.
 fn home_of(id: &str) -> Option<Cell> {
     id.split_once(SEPARATOR)?.0.parse().ok()
+}
+
+/// Where a body is, or who wears it: what is worn is never in another region.
+fn worn_place(body: &Body, bodies: &BTreeMap<String, Body>) -> Vec3 {
+    let wearer = body.worn.as_ref().and_then(|worn| bodies.get(&worn.by));
+    wearer.unwrap_or(body).position
 }
 
 /// Whether a body is as its file says. What only fell into place counts as such: otherwise every pile

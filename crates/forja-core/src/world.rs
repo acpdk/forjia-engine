@@ -562,6 +562,7 @@ impl<S: Serialize> World<S> {
     /// the floor. `all` that are near come at once, instead of little by little.
     pub(crate) fn follow_regions(&mut self, scene: &Scene, all: bool) {
         if let Some(regions) = &scene.regions {
+            self.soft.follow_wearers(&mut self.bodies);
             self.regions.follow(regions, &self.camera, &mut self.bodies, all);
         }
     }

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::envelope::Envelope;
 use crate::files::{check_output_path, read_inputs, write_bytes};
 use crate::levels::LevelFiles;
-use crate::report::{frame_of, number_of};
+use crate::report::{level_frame_of, number_of};
 
 /// The camera is looked at once in each second of a play, and what moves these many times.
 const LOOKS_IN_A_SECOND: u32 = 4;
@@ -78,7 +78,7 @@ pub(crate) fn prepare_light<G: Game>(
         let mut turn = 0_u32;
         // Another level has its own light, so it is prepared alone.
         while replay.world().level().is_none() {
-            plays.look(frame_of::<G>(replay.world()), turn.is_multiple_of(LOOKS_IN_A_SECOND));
+            plays.look(level_frame_of::<G>(replay.world()), turn.is_multiple_of(LOOKS_IN_A_SECOND));
             turn = turn.saturating_add(1);
             let next = replay.world().ticks_played().saturating_add(ticks);
             replay.run_until(next);
@@ -295,11 +295,16 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("forja-prepare-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
+        let east = std::cell::Cell::new(0.0_f32);
         let write = |wall: f32, light: &str| {
-            let thing = |id: &str, position: [f32; 3], size: [f32; 3]| json!({"id": id, "position": position, "size": size, "color": [0.5, 0.5, 0.5]});
+            let x = east.get();
+            let thing = |id: &str, [right, y, z]: [f32; 3], size: [f32; 3]| {
+                let position = [x + right, y, z];
+                json!({"id": id, "position": position, "size": size, "color": [0.5, 0.5, 0.5]})
+            };
             let scene = json!({
                 "format": 2, "seed": 1, "background": [0, 0, 0],
-                "camera": {"position": [0, 1.5, 3], "target": [0, 0.5, 0],
+                "camera": {"position": [x, 1.5, 3], "target": [x, 0.5, 0],
                     "projection": {"kind": "perspective", "fov_degrees": 60}},
                 "sun": {"direction": [1, 2, 1], "color": [1, 1, 1], "ambient": [0.2, 0.2, 0.2]},
                 "look": {"bounced_light": true, "prepared_light": light},
@@ -307,7 +312,7 @@ mod tests {
                     thing("floor", [0.0, -0.5, 0.0], [6.0, 1.0, 6.0]),
                     thing("wall", [0.0, 1.0, wall], [4.0, 2.0, 0.2]),
                     thing("lift", [1.0, 0.5, 0.0], [0.5, 0.5, 0.5]),
-                    {"id": "flag", "position": [0, 1.5, 0], "size": [1, 1, 0.01], "color": [1, 0, 0], "cloth": {"held": "left"}},
+                    {"id": "flag", "position": [x, 1.5, 0], "size": [1, 1, 0.01], "color": [1, 0, 0], "cloth": {"held": "left"}},
                 ],
             });
             std::fs::write(path("scene.json"), scene.to_string()).unwrap();
@@ -335,8 +340,13 @@ mod tests {
         let still = run_with("prepare-light", &["--opens", "lift", "wall"]);
         let opens = run_with("prepare-light", &["--opens", "lift"]);
         let of_opens = run("check");
+        east.set(20_000.0);
+        write(-1.0, "a.light");
+        let far = (run("prepare-light"), run("check"));
         std::fs::remove_dir_all(&folder).unwrap();
 
+        assert_eq!(far.0["ok"], json!(true), "{far:?}");
+        assert_eq!((&far.1["ok"], &far.1["warnings"]), (&json!(true), &json!([])), "far away");
         assert_eq!(still["ok"], json!(false), "{still}");
         assert!(still.to_string().contains(r#""still":["wall"]"#), "{still}");
         assert_eq!(opens["data"]["left_out_because_they_move"], json!(["flag"]), "{opens}");

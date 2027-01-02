@@ -101,7 +101,8 @@ impl Scene {
     pub fn slow_things(&self) -> BTreeSet<SlowThing> {
         let sun = self.sun.as_ref().is_some_and(|sun| sun.shadows);
         let level = [(SlowThing::SunShadows, sun), (SlowThing::Fog, self.fog.is_some())];
-        let entities = self.all_entities().flat_map(|(_, entity)| entity.slow_things());
+        let regions = self.regions.iter().flat_map(crate::Regions::files).flat_map(|(_, it)| it);
+        let entities = self.entities.iter().chain(regions).flat_map(Entity::slow_things);
         self.may_show.iter().copied().chain(SlowThing::among(level)).chain(entities).collect()
     }
 }

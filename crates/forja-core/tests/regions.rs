@@ -384,3 +384,88 @@ fn a_thing_of_no_region_never_goes_away_and_a_copy_of_the_game_goes_on_as_it() {
     step(&mut copy, 20);
     assert_eq!(copy.world().hash().unwrap(), simulation.world().hash().unwrap());
 }
+
+/// Regions with a guard and a cape 60 cm behind him.
+fn guarded() -> Scene {
+    let mut scene = scene(false);
+    let region = json!({"format": 2, "entities": [
+        {"id": "guard", "position": [0, 1, 0], "size": [1, 1, 1], "color": [1, 1, 1]},
+        {"id": "cape", "position": [-0.6, 1, 0], "size": [1, 1, 1], "color": [1, 1, 1],
+         "cloth": {}, "worn": {"by": "guard"}}]});
+    parse_region(&region.to_string(), "road", &mut scene).unwrap();
+    scene
+}
+
+fn from_guard_to_cape(world: &World<u32>, region: &str) -> f32 {
+    let [guard, cape] =
+        ["guard", "cape"].map(|id| world.bodies[&format!("{region}.{id}")].position);
+    cape.x - guard.x
+}
+
+#[test]
+fn a_cape_stays_with_who_wears_it_when_their_region_goes_away() {
+    let scene = guarded();
+    // He stands with the cape on the other side of the border, and walks on while nobody is there.
+    let game = Walk(|world| {
+        let tick = world.tick();
+        if let Some(guard) = world.bodies.get_mut("1_0.guard") {
+            guard.position.x = if tick < 20 { 20.3 } else { 28.0 };
+        }
+        hero(world).position.x = if (10..20).contains(&tick) { 46.0 } else { 5.0 };
+    });
+    let mut simulation = Simulation::new(&game, &scene);
+    for ticks in [9, 21] {
+        step(&mut simulation, ticks);
+        let behind = from_guard_to_cape(simulation.world(), "1_0");
+        assert!((behind + 0.6).abs() < 0.001, "{behind}");
+    }
+
+    // He takes a step in each tick, also in the one in which his region goes away.
+    let game = Walk(|world| {
+        if let Some(guard) = world.bodies.get_mut("1_0.guard") {
+            guard.position.x += 0.01;
+        }
+        hero(world).position.x = if world.tick() % 20 < 10 { 5.0 } else { 305.0 };
+    });
+    let mut simulation = Simulation::new(&game, &scene);
+    step(&mut simulation, 205);
+    let behind = from_guard_to_cape(simulation.world(), "1_0");
+    assert!((behind + 0.6).abs() < 0.001, "after ten visits: {behind}");
+
+    // He goes far with the hero.
+    let game = Walk(|world| {
+        hero(world).position.x = 305.0;
+        world.bodies.get_mut("0_0.guard").unwrap().position.x = 306.0;
+    });
+    let mut simulation = Simulation::new(&game, &scene);
+    for _ in 0..3 {
+        step(&mut simulation, 1);
+        let behind = from_guard_to_cape(simulation.world(), "0_0");
+        assert!((behind + 0.6).abs() < 0.001, "{behind}");
+    }
+}
+
+#[test]
+fn who_follows_the_player_out_of_the_map_is_not_lost() {
+    let scene = scene(false);
+    let game = Walk(|world| {
+        let way = if world.tick() < 60 { -1.0 } else { 1.0 };
+        hero(world).position.x += way;
+        let beside = hero(world).position.x + 1.0;
+        world.bodies.get_mut("0_0.dog").unwrap().position.x = beside;
+    });
+    let mut simulation = Simulation::new(&game, &scene);
+    for _ in 0..120 {
+        step(&mut simulation, 1);
+        let beside = simulation.world().bodies["0_0.dog"].position.x - hero_x(&simulation);
+        assert!((beside - 1.0).abs() < 0.001);
+    }
+    let waits = Walk(|world| hero(world).position.x -= 1.0);
+    let mut simulation = Simulation::new(&waits, &scene);
+    simulation.correct(0, |world| {
+        world.bodies.get_mut("0_0.dog").unwrap().position.x = -8.0;
+    });
+    step(&mut simulation, 60);
+    assert!(!simulation.world().bodies.contains_key("0_0.dog"), "the hero left him behind");
+    assert!(simulation.world().body_away("0_0.dog").is_some());
+}

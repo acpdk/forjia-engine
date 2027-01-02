@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::commands::Files;
 use crate::envelope::Envelope;
 use crate::files::{check_output_path, write_png};
-use crate::report::{frame_of, number_of, render_failure};
+use crate::report::{level_frame_of, number_of, render_failure};
 
 /// Pictures drawn before the first one that is judged, so that it has as many before it as in a game.
 const WARM_UP: u32 = 20;
@@ -94,7 +94,7 @@ pub(crate) fn motion<G: Game>(game: &G, options: &MotionOptions) -> Result<Envel
         if ended || replay.world().level() != level.as_deref() {
             break;
         }
-        let mut frame = frame_of::<G>(replay.world());
+        let mut frame = level_frame_of::<G>(replay.world());
         let pictures = f64::from(picture) - f64::from(WARM_UP);
         go_on(&mut frame, options, (pictures / f64::from(G::PICTURES_PER_SECOND)) as f32);
         let mut played = without_slow_changes(frame);
@@ -103,13 +103,17 @@ pub(crate) fn motion<G: Game>(game: &G, options: &MotionOptions) -> Result<Envel
         played.quality.resolution = options.resolution;
         played.quality.spread = options.spread;
         if picture < WARM_UP {
-            fast.draw(&played, width, height).map_err(render_failure)?;
+            fast.draw(&played.measured_from_near(), width, height).map_err(render_failure)?;
             continue;
         }
-        let played = fast.render_next(&played, width, height).map_err(render_failure)?;
+        let played = fast
+            .render_next(&played.measured_from_near(), width, height)
+            .map_err(render_failure)?;
         // Neither its shadows may be those of the picture before.
         alone.forget();
-        let shown = alone.render(&right, width, height).map_err(render_failure)?;
+        let shown = alone
+            .render(&right.clone().measured_from_near(), width, height)
+            .map_err(render_failure)?;
         seen.add(&right, &art, (played, shown), replay.world().ticks_played());
     }
     if seen.moments.len() < FEWEST {

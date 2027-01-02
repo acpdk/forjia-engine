@@ -564,7 +564,7 @@ pub(crate) mod tests {
          "projection": {"kind": "orthographic", "height": 1}}, "entities": []}"#;
 
     /// Adds 100 to a number that holds at most 255.
-    struct Overflowing;
+    pub(crate) struct Overflowing;
 
     impl Game for Overflowing {
         type State = u8;

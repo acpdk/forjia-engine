@@ -291,6 +291,13 @@ impl Grid {
             }
     }
 
+    /// Whether two places are within `distance` metres of each other, along each axis of the grid.
+    pub fn are_near(&self, one: [f32; 3], other: [f32; 3], distance: f32) -> bool {
+        let apart = |axis: usize| one.get(axis).zip(other.get(axis)).map(|(a, b)| (a - b).abs());
+        let down = if self.plane == RegionPlane::Ground { 2 } else { 1 };
+        [0, down].into_iter().filter_map(apart).all(|it| it <= distance)
+    }
+
     /// The region where a place is, or the nearest one when it is outside the grid.
     pub fn cell_at(&self, place: [f32; 3]) -> Cell {
         let (column, row) = self.along(place);
@@ -568,6 +575,9 @@ mod tests {
         let found = scene.check_crowds().unwrap();
         assert_eq!(found.path, "regions.distance");
         assert!(found.message.starts_with("10001 entities"), "with the hero: {}", found.message);
+        let log = crate::InputLog { format: 1, players: None, ticks: 100_000, spans: Vec::new() };
+        let found = log.check_work(&scene).unwrap().message;
+        assert!(found.starts_with("10001 entities for 100000 ticks"), "{found}");
         scene.entities.clear();
         assert_eq!(scene.check_crowds(), None, "the forest is too far to be there too");
     }

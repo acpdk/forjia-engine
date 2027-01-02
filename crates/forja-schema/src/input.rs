@@ -156,7 +156,7 @@ impl InputLog {
 
     /// Whether playing this log in `scene` would take too long.
     pub fn check_work(&self, scene: &Scene) -> Option<Diagnostic> {
-        let (entities, most) = (work_of(&scene.entities), Self::most_ticks(scene));
+        let (entities, most) = (work_in(scene), Self::most_ticks(scene));
         (self.ticks.min(MAX_TICKS) > most).then(|| {
             Diagnostic::new(
                 "too_much_work",

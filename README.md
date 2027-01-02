@@ -539,7 +539,8 @@ fn surface(at: At, plain: Surface) -> Surface {
   light behind it that comes through, as in a curtain or a leaf), `is_unlit` (its colour as it is, without light)
   and `opacity` (where it is less than `cutoff`, 0.5, there is a hole, in its shadow too).
 - `at` says where the pixel is: `own`, metres from the middle of the thing, which turns and moves with
-  it; `world`, metres in the scene; `uv`, from 0 to 1 on each side of a box or around the others;
+  it; `world`, metres in the scene (when the camera is more than 8 km from its origin, from the nearest
+  multiple of 16,384 m along each axis); `uv`, from 0 to 1 on each side of a box or around the others;
   `size`, `normal`, `to_eye`, `seconds`, `numbers` and `wind`, that of the scene in metres per second, turned
   as `own`.
 - `smooth_chance(place)` is noise from 0 to 1 that is the same on every graphics card: a place 1 away
