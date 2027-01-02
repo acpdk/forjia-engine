@@ -227,39 +227,58 @@ fn a_mirror_shows_what_is_behind_the_camera() {
     assert_eq!(seen, [true, true, false, true]);
 }
 
+/// A camera that walks over a wet floor with boxes of two colours.
+fn walk(step: u16, resolution: f32) -> Frame {
+    let mut frame = frame("wet", true);
+    let along = f32::from(step) * 0.03;
+    frame.camera.position[2] -= along;
+    frame.camera.target[2] -= along;
+    frame.items = (0..9)
+        .map(|place: u8| {
+            let side = f32::from(place) * 0.5 - 2.0;
+            let color = if place.is_multiple_of(2) { [0.9, 0.1, 0.0] } else { [0.0, 0.1, 0.9] };
+            item(Vec3::new(side, 1.0, -1.5), 0.3, color)
+        })
+        .collect();
+    (frame.quality.steady, frame.quality.resolution) = (true, resolution);
+    frame
+}
+
+/// How much each pixel of the floor before the boxes differs in another way than those beside it.
+fn grain(one: &Image, other: &Image) -> f64 {
+    let change = |x: usize, y: usize| {
+        let place = (y * SIDE as usize + x) * 4;
+        f64::from(one.rgba[place]) - f64::from(other.rgba[place])
+    };
+    let pixels = (110..190).flat_map(|y| (20..180).map(move |x| (x, y)));
+    let beside = |x, y| (change(x - 1, y) + change(x + 1, y)) / 2.0;
+    let all: Vec<_> = pixels.map(|(x, y)| (change(x, y) - beside(x, y)).abs()).collect();
+    all.iter().sum::<f64>() / all.len() as f64
+}
+
 #[test]
 fn what_a_rough_floor_shows_has_no_grain_while_the_camera_walks() {
     let renderer = renderer(None);
-    let at = |step: u16| {
-        let mut frame = frame("wet", true);
-        let along = f32::from(step) * 0.03;
-        frame.camera.position[2] -= along;
-        frame.camera.target[2] -= along;
-        frame.items = (0..9)
-            .map(|place: u8| {
-                let side = f32::from(place) * 0.5 - 2.0;
-                let color = if place.is_multiple_of(2) { [0.9, 0.1, 0.0] } else { [0.0, 0.1, 0.9] };
-                item(Vec3::new(side, 1.0, -1.5), 0.3, color)
-            })
-            .collect();
-        frame.quality.steady = true;
-        frame
-    };
-    let next = |step| renderer.render_next(&at(step), SIDE, SIDE).unwrap();
+    let next = |step| renderer.render_next(&walk(step, 1.0), SIDE, SIDE).unwrap();
     let before = (0..20).map(next).last().unwrap();
-    let (walking, still) = (next(20), renderer.render(&at(20), SIDE, SIDE).unwrap());
-    // How much each pixel of the floor before the boxes differs in another way than those beside it.
-    let grain = |other: &Image| {
-        let change = |x: usize, y: usize| {
-            let place = (y * SIDE as usize + x) * 4;
-            f64::from(walking.rgba[place]) - f64::from(other.rgba[place])
-        };
-        let pixels = (110..190).flat_map(|y| (20..180).map(move |x| (x, y)));
-        let beside = |x, y| (change(x - 1, y) + change(x + 1, y)) / 2.0;
-        let all: Vec<_> = pixels.map(|(x, y)| (change(x, y) - beside(x, y)).abs()).collect();
-        all.iter().sum::<f64>() / all.len() as f64
-    };
-    let (flicker, wrong) = (grain(&before), grain(&still));
+    let (walking, still) = (next(20), renderer.render(&walk(20, 1.0), SIDE, SIDE).unwrap());
+    let (flicker, wrong) = (grain(&walking, &before), grain(&walking, &still));
     assert!(flicker < 0.6, "{flicker}");
     assert!(wrong < 1.25, "{wrong}");
+}
+
+#[test]
+fn reflections_get_no_grain_when_the_resolution_changes() {
+    let renderer = renderer(None);
+    let last_of = |first: f32| {
+        renderer.forget();
+        let next = |step| {
+            let resolution = if step < 20 { first } else { 0.9 };
+            renderer.render_next(&walk(step, resolution), SIDE, SIDE).unwrap()
+        };
+        (0..21).map(next).last().unwrap()
+    };
+    let (changed, same) = (last_of(1.0), last_of(0.9));
+    let grain = grain(&changed, &same);
+    assert!(grain < 0.6, "{grain}");
 }
