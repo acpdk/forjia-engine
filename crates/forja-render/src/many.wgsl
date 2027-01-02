@@ -25,7 +25,7 @@ const FAINT = 0.02;
 const MOST_FAINT = 0.5;
 
 fn are_many() -> bool {
-    return cells_of_lamps.is_on > 0;
+    return HAS_LAMPS && cells_of_lamps.is_on > 0;
 }
 
 // The first lamp of the cell where a place is, and how many there are.

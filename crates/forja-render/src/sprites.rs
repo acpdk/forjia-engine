@@ -12,6 +12,7 @@ use crate::flat_bounces::Region;
 use crate::flat_shadows::number_of_map;
 use crate::frame::{item_bytes, to_bytes};
 use crate::grid::Grid;
+use crate::late::LatePipeline;
 use crate::order::Turn;
 use crate::paints::{Mix, casts_shadow, paint_numbers};
 use crate::past::{Moves, Past, Steps};
@@ -19,7 +20,7 @@ use crate::sight::{Ball, Places, Sight, mark_of};
 use crate::sprite_drawers::{AllDrawers, Kind};
 use crate::sprite_sheets::{LoadedSheet, SheetLayouts, create_layout, upload};
 use crate::tile_maps::{LoadedMap, Tiles};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 use crate::{Art, Frame, Item, PlacedLamp, PlacedMap, PlacedSprite, SheetArt};
 
 const VERTICES: u32 = 4;

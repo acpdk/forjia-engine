@@ -82,6 +82,8 @@ pub struct Scene {
     /// What the rules may make appear while the level is played and no entity has when it starts, such as
     /// `["water", "lamps"]`. It is prepared while the level loads, so that the picture does not stop for
     /// a moment when it comes. What the scene shows from the start is prepared without saying it here.
+    /// The shaders of the level leave out the lamps, shadows of the sun, rooms and fog that are in
+    /// neither: one that comes anyway is drawn right, but its first picture takes longer.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub may_show: BTreeSet<SlowThing>,
     /// The 3D models of the level: a name for each `.glb` file. Paths are relative to the

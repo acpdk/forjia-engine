@@ -4,7 +4,8 @@ use forja_schema::SlowThing;
 
 use super::{COARSE_FROM, Painter};
 use crate::first_time::FirstTime;
-use crate::view::{Stage, get_ready};
+use crate::late::get_ready;
+use crate::view::Stage;
 use crate::{Frame, LEAST_RESOLUTION, Quality};
 
 /// Width and height of the pictures that only prepare a look. Not a power of two, as those of most

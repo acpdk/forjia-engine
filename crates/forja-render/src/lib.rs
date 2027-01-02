@@ -44,6 +44,7 @@ mod labels;
 mod lamp_shadows;
 mod lamps;
 mod land;
+mod late;
 mod layers;
 mod letters;
 #[allow(warnings, clippy::all)]
@@ -107,6 +108,7 @@ mod tile_maps;
 mod touched;
 #[cfg(not(target_arch = "wasm32"))]
 mod turns;
+mod uses;
 mod view;
 mod volume;
 mod water;

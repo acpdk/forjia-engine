@@ -7,9 +7,10 @@ use crate::bends::Orders;
 use crate::coats::ago_of;
 use crate::device::Device;
 use crate::frame::item_bytes;
+use crate::late::{LatePipeline, Shader, get_ready};
 use crate::past::{Moves, Past, Steps};
 use crate::sight::{Ball, Places, Sight};
-use crate::view::{LatePipeline, Stage, Views, get_ready};
+use crate::view::{Stage, Views};
 use crate::{Art, Item, bends};
 
 /// Triangles of a shape that is as much work as a box.
@@ -37,14 +38,14 @@ pub(crate) struct Prepared {
 
 impl Items {
     pub(crate) fn new(device: &Device, views: &Views) -> Self {
-        let shader = Stage::compile(
+        let shader = Shader::new(
             device,
             "items",
-            concat!(
+            Stage::source(concat!(
                 include_str!("moved.wgsl"),
                 include_str!("shape.wgsl"),
                 include_str!("item.wgsl")
-            ),
+            )),
         );
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("items"),
@@ -52,10 +53,10 @@ impl Items {
             immediate_size: 0,
         });
         let late = |stage| {
-            let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
-            LatePipeline::new(Box::new(move || {
-                create_pipeline(&device, &layout, &shader, stage, false)
-            }))
+            let (device, layout) = (device.clone(), layout.clone());
+            LatePipeline::new(&shader, move |shader| {
+                create_pipeline(&device, &layout, shader, stage, false)
+            })
         };
         let stages = Stage::ALL.into_iter().filter(|it| *it != Stage::Shiny);
         Self { pipelines: stages.map(|stage| (stage, late(stage))).collect() }

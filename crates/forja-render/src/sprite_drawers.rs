@@ -1,18 +1,18 @@
 //! The pipelines of sprites and tile maps.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
 
 use forja_schema::Blend;
 
 use crate::Art;
 use crate::bodies::Bodies;
 use crate::device::Device;
+use crate::late::{LatePipeline, Shader};
 use crate::paints::{Mix, Painters};
 use crate::past::Moves;
 use crate::sprite_sheets::SheetLayouts;
 use crate::sprites::NUMBERS;
-use crate::view::{LatePipeline, Stage};
+use crate::view::Stage;
 
 const PIXELS: &str = concat!(
     include_str!("moved.wgsl"),
@@ -79,7 +79,7 @@ impl AllDrawers {
         };
         let of = |label, source, sheet, stages: &[Stage]| {
             let layout = layout_of(label, sheet);
-            let program = Program::new(device, (label, source), layout, &IMAGE);
+            let program = Program::new(device, (label, Stage::SHARE, source), layout, &IMAGE);
             [false, true].map(|has_tiles| Drawers {
                 solid: stages
                     .iter()
@@ -93,9 +93,8 @@ impl AllDrawers {
         };
         let all = Stage::OF_IMAGES;
         let thick = |label, source, sheet| {
-            let program = Program::new(device, (label, source), layout_of(label, sheet), &BODY);
             // Its file says how it takes light.
-            let program = Program { share: "", ..program };
+            let program = Program::new(device, (label, "", source), layout_of(label, sheet), &BODY);
             all.map(|stage| (stage, program.late((stage, false, None)))).into()
         };
         Self {
@@ -186,45 +185,28 @@ pub(crate) type Look = (Stage, bool, Option<wgpu::BlendState>);
 /// A shader, compiled when something first needs it, and what it binds.
 pub(crate) struct Program {
     device: Device,
-    label: &'static str,
-    source: &'static str,
-    /// How it takes light, as in [`Stage::SHARE`].
-    share: &'static str,
     layout: wgpu::PipelineLayout,
-    shader: Arc<OnceLock<wgpu::ShaderModule>>,
+    shader: Shader,
     corners: &'static Corners,
 }
 
 impl Program {
+    /// `share` says how it takes light, as [`Stage::SHARE`].
     pub(crate) fn new(
         device: &Device,
-        (label, source): (&'static str, &'static str),
+        (label, share, source): (&'static str, &str, &str),
         layout: wgpu::PipelineLayout,
         corners: &'static Corners,
     ) -> Self {
-        Self {
-            device: device.clone(),
-            label,
-            source,
-            share: Stage::SHARE,
-            layout,
-            shader: Arc::default(),
-            corners,
-        }
+        let source = Stage::source_with(share, Stage::ALONE, source);
+        Self { device: device.clone(), layout, shader: Shader::new(device, label, source), corners }
     }
 
     pub(crate) fn late(&self, look: Look) -> LatePipeline {
-        let (device, layout, shader) =
-            (self.device.clone(), self.layout.clone(), Arc::clone(&self.shader));
-        let (label, source, corners) = (self.label, (self.share, self.source), self.corners);
-        LatePipeline::new(Box::new(move || {
-            let shader = shader.get_or_init(|| {
-                let (share, source) = source;
-                let source = Stage::source_with(share, Stage::ALONE, source);
-                Stage::compile_whole(&device, label, source)
-            });
+        let (device, layout, corners) = (self.device.clone(), self.layout.clone(), self.corners);
+        LatePipeline::new(&self.shader, move |shader| {
             create_pipeline(&device, (&layout, shader, corners), look)
-        }))
+        })
     }
 }
 

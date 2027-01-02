@@ -9,9 +9,10 @@ use wgpu::util::DeviceExt;
 use crate::PlacedHair;
 use crate::device::Device;
 use crate::frame::to_bytes;
+use crate::late::{LatePipeline, Shader};
 use crate::past::Past;
 use crate::sight::{Ball, Places, Sight, mark_of};
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 
 /// How many hairs, one over another, cover what is under them.
 const LAYERS: f32 = 5.0;
@@ -240,18 +241,20 @@ impl Hairs {
     }
 
     fn create_pipelines(&self, device: &Device) -> BTreeMap<Stage, LatePipeline> {
-        let shader = Stage::compile(
+        let shader = Shader::new(
             device,
             "hairs",
-            concat!(include_str!("moved.wgsl"), include_str!("hair.wgsl")),
+            Stage::source(concat!(include_str!("moved.wgsl"), include_str!("hair.wgsl"))),
         );
         // The shade of contact has too few pixels for something so thin.
         let stages = Stage::ALL
             .into_iter()
             .filter(|it| !matches!(it, Stage::First | Stage::Depth | Stage::Shiny));
         let late = |stage| {
-            let (device, layout, shader) = (device.clone(), self.layout.clone(), shader.clone());
-            LatePipeline::new(Box::new(move || create_pipeline(&device, &layout, &shader, stage)))
+            let (device, layout) = (device.clone(), self.layout.clone());
+            LatePipeline::new(&shader, move |shader| {
+                create_pipeline(&device, &layout, shader, stage)
+            })
         };
         stages.map(|stage| (stage, late(stage))).collect()
     }

@@ -1,6 +1,7 @@
 use crate::device::Device;
+use crate::late::{LatePipeline, Shader};
 use crate::painter::DEPTH;
-use crate::view::{LatePipeline, Stage, Views};
+use crate::view::{Stage, Views};
 
 /// Draws the sky behind everything.
 pub(crate) struct SkyPainter {
@@ -12,6 +13,7 @@ pub(crate) struct SkyPainter {
 impl SkyPainter {
     pub(crate) fn new(device: &Device, views: &Views) -> Self {
         let shader = Stage::compile(device, "sky", include_str!("sky.wgsl"));
+        let late = Shader::new(device, "sky", Stage::source(include_str!("sky.wgsl")));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sky"),
             bind_group_layouts: &[Some(&views.layout)],
@@ -26,10 +28,12 @@ impl SkyPainter {
         Self {
             picture: create_pipeline(device, &layout, &shader, (Stage::Picture, &picture)),
             room: create_pipeline(device, &layout, &shader, (Stage::Room, &in_room)),
-            clean: LatePipeline::new(Box::new({
+            clean: LatePipeline::new(&late, {
                 let device = device.clone();
-                move || create_pipeline(&device, &layout, &shader, (Stage::CleanPicture, &picture))
-            })),
+                move |shader| {
+                    create_pipeline(&device, &layout, shader, (Stage::CleanPicture, &picture))
+                }
+            }),
         }
     }
 
