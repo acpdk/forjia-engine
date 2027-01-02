@@ -193,7 +193,7 @@ bot   {"quit": true}
 
 - Game time only passes in those steps: `frames` of `--fps`, or `frame_dt` seconds. `+x` and `-x` are the
   two sides of the axis `x`.
-- **`state` needs no code.** It has `game.state` (`playing`, `won` or `lost`), `level.complete` (won),
+- **`state` needs no code.** It has `game.state` (`playing`, `won`, `lost` or `left`), `level.complete` (won),
   `level.name` (nothing in the first scene), `player.dead` (lost), the place and the `values` of the entity `player`, and every field of the
   `State` of the rules. A field inside another one goes with a dot, so `ui: Ui { screen }` is
   `ui.screen`. The fields of `State` win over the others: give it a `player: Player { dead }` when a
@@ -1217,6 +1217,12 @@ every brand. The controls of wheels and joysticks have numbers that depend on th
 SDL knows most wheels by their maker and model. When yours appears as `joystick`, use `joystick:` in
 the bindings, or set `SDL_JOYSTICK_WHEEL_DEVICES=0xVVVV/0xPPPP` with its USB numbers. No wheel or other
 real device has been tried yet; the tests use simulated ones.
+
+`pointer:x`, `pointer:y` and `pointer:down` say where the mouse is in the picture and whether its left button is
+held, for aiming and for menus of the game: from -1 to 1 to the right and down, whatever the window and its
+black bars. A finger that lands outside every area of `touch` does the same. Inputs keep them as any
+other axis, so a log plays again. `"hides_mouse": true` in the bindings hides the pointer of the system, for a game
+that draws its own, and a `status` of `Status::Left` closes the window at once, for a way out in its menus. `mouse:x` and `mouse:y` capture the mouse, and then it has no place.
 
 `touch` in the bindings puts round buttons and sticks on a touch screen, measured from its corners.
 `play` draws them as light circles, and no real touch screen has been tried. A `label` says what each

@@ -21,6 +21,9 @@ use crate::{Control, ControlState, PlatformError, TouchPad, WindowOptions};
 /// The number of the only touch screen.
 const TOUCH_SCREEN: u64 = 1;
 
+/// The number that SDL gives to the left button of the mouse.
+const LEFT_BUTTON: u8 = 1;
+
 /// The page and every device that it tells about.
 pub struct Platform {
     window: web_sys::Window,
@@ -31,6 +34,8 @@ pub struct Platform {
     touch: TouchPad,
     /// Whether the player seems to use a touch screen.
     has_touch: bool,
+    /// The share of the canvas that the picture covers.
+    picture: [f32; 2],
     /// The part of a notch that the wheel turned already.
     scrolled: f32,
 }
@@ -52,6 +57,7 @@ impl Platform {
             gamepads: Gamepads::default(),
             controls: ControlState::default(),
             touch: TouchPad::default(),
+            picture: [1.0; 2],
             scrolled: 0.0,
         })
     }
@@ -71,6 +77,9 @@ impl Platform {
         canvas.set_attribute("data-raw-handle", &CANVAS_NUMBER.to_string()).map_err(failure)?;
         if let Some(document) = document {
             document.set_title(&options.title);
+        }
+        if options.hide_mouse {
+            canvas.style().set_property("cursor", "none").map_err(failure)?;
         }
         listen(&self.window, &canvas, &self.inbox);
         let wishes = &mut self.inbox.borrow_mut().wishes;
@@ -109,6 +118,12 @@ impl Platform {
         self.inbox.borrow_mut().wishes.has_touch_areas = !touch.is_empty();
         self.touch.lift_all(&mut self.controls);
         self.touch = touch;
+    }
+
+    /// Says which share of the width and height of the canvas the picture covers, in its middle, so that
+    /// the pointer has a place in it. All of it until then.
+    pub fn place_picture(&mut self, share: [f32; 2]) {
+        self.picture = share;
     }
 
     /// The sound of the page. The browser prepares each time about `buffer_frames`, or the least that it
@@ -211,6 +226,13 @@ impl Platform {
                 if let Some(control) = Control::mouse_button(number) {
                     self.controls.press(KEYBOARD_AND_MOUSE, control, is_down);
                 }
+                if number == LEFT_BUTTON {
+                    self.controls.press(KEYBOARD_AND_MOUSE, Control::pointer_down(), is_down);
+                }
+            }
+            Said::PointerAt(at) => {
+                let place = self.screen().in_picture(at);
+                self.controls.point_at(place);
             }
             Said::MouseMoved([x, y]) => {
                 self.controls.push(mouse_x, x);
@@ -249,6 +271,6 @@ impl Platform {
     fn screen(&self) -> Screen {
         let size = self.canvas.as_ref().map(|it| [it.client_width(), it.client_height()]);
         let size = size.unwrap_or([1; 2]).map(|it| it as f32);
-        Screen { size, safe_from: [0.0; 2], safe_size: size }
+        Screen { size, safe_from: [0.0; 2], safe_size: size, picture: self.picture }
     }
 }

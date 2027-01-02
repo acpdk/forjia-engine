@@ -25,6 +25,7 @@ pub(crate) async fn capture<G: Game>(
         size: (0, 0),
         fullscreen: false,
         capture_mouse: false,
+        hide_mouse: false,
         close_on_escape: false,
     };
     let window = platform.open_window(&options).map_err(platform_failure)?;

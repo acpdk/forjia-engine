@@ -135,6 +135,13 @@ fn says_which_controls_do_not_exist() {
 }
 
 #[test]
+fn the_mouse_is_only_hidden_when_the_bindings_ask() {
+    let bindings = Bindings { format: 1, hides_mouse: true, ..Bindings::default() };
+    assert!(ControlMap::new(&bindings).unwrap().hides_mouse());
+    assert!(!holding(&["pointer:down"]).hides_mouse());
+}
+
+#[test]
 fn a_pedal_at_rest_never_hides_another_device() {
     let gas = moving(vec![analog("joystick:axis_0", true, true, 0.0, 1.0)]);
     let brake = holding(&["joystick:-axis_0"]);

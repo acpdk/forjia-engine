@@ -2,6 +2,7 @@ use crate::names::{GAMEPAD_AXES, GAMEPAD_BUTTONS, KEYS};
 
 const MOUSE_BUTTONS: [&str; 5] = ["left", "middle", "right", "x1", "x2"];
 const MOUSE_AXES: [&str; 3] = ["x", "y", "scroll"];
+const POINTER_AXES: [&str; 2] = ["x", "y"];
 const HAT_SIDES: [&str; 4] = ["up", "right", "down", "left"];
 
 /// The name of something a player can move, such as `key:w` or `wheel:axis_0`.
@@ -36,6 +37,16 @@ impl Control {
         MOUSE_AXES.map(|name| Self(format!("mouse:{name}")))
     }
 
+    /// Where the pointer is in the picture.
+    pub(crate) fn pointer_axes() -> [Self; 2] {
+        POINTER_AXES.map(|name| Self(format!("pointer:{name}")))
+    }
+
+    /// What the left button of the mouse holds, and a finger on the picture.
+    pub(crate) fn pointer_down() -> Self {
+        Self("pointer:down".to_string())
+    }
+
     /// `part` is one of [`GAMEPAD_AXES`] or [`GAMEPAD_BUTTONS`].
     pub(crate) fn gamepad(part: &str) -> Self {
         Self(format!("gamepad:{part}"))
@@ -68,6 +79,8 @@ impl Control {
             }
             "mouse" if MOUSE_BUTTONS.contains(&part) => Shape::Switch,
             "mouse" if MOUSE_AXES.contains(&part) => Shape::Analog,
+            "pointer" if POINTER_AXES.contains(&part) => Shape::Analog,
+            "pointer" if part == "down" => Shape::Switch,
             "gamepad" if GAMEPAD_AXES.contains(&part) => Shape::Analog,
             "gamepad" if GAMEPAD_BUTTONS.contains(&part) => Shape::Switch,
             "wheel" | "joystick" => numbered_shape(part)?,
@@ -88,6 +101,10 @@ impl Control {
 
     pub(crate) fn is_mouse_motion(&self) -> bool {
         matches!(self.0.as_str(), "mouse:x" | "mouse:y")
+    }
+
+    pub(crate) fn is_pointer(&self) -> bool {
+        self.0.starts_with("pointer:")
     }
 
     /// Whether it counts what happened since the last tick instead of keeping a position.
@@ -126,7 +143,9 @@ mod tests {
 
     #[test]
     fn knows_which_controls_exist() {
-        for name in ["key:w", "key:Left Shift", "key:left_shift", "key:;", "mouse:x1"] {
+        for name in
+            ["key:w", "key:Left Shift", "key:left_shift", "key:;", "mouse:x1", "pointer:down"]
+        {
             assert_eq!(Control::parse(name).map(|it| it.1), Some(Shape::Switch), "{name}");
         }
         for name in
@@ -137,6 +156,7 @@ mod tests {
         for name in [
             "mouse:x",
             "mouse:scroll",
+            "pointer:x",
             "gamepad:leftx",
             "wheel:axis_0",
             "joystick:axis_9",
@@ -151,6 +171,7 @@ mod tests {
             "key:nothing",
             "key:front",
             "mouse:6",
+            "pointer:left",
             "gamepad:axis_0",
             "wheel:axis_256",
             "wheel:axis_01",

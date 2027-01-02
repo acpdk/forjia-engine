@@ -301,6 +301,7 @@ pub(crate) fn status_name(status: Status) -> &'static str {
         Status::Playing => "Still playing",
         Status::Won => "Won",
         Status::Lost => "Lost",
+        Status::Left => "Left",
     }
 }
 

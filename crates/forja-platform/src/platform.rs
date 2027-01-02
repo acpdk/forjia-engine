@@ -39,12 +39,15 @@ pub struct Platform {
     /// Whether the player seems to use a touch screen.
     has_touch: bool,
     window: Option<&'static Window>,
+    /// The share of the window that the picture covers.
+    picture: [f32; 2],
     close_on_escape: bool,
     is_closing: bool,
     has_focus: bool,
     /// When SDL knew of the oldest press that nobody asked for yet, by its own clock.
     pressed_at: Option<u64>,
     captures_mouse: bool,
+    hides_mouse: bool,
     /// Whether clicks point at something instead of playing.
     can_point: bool,
     /// Where the last of those clicks was, in shares of the window.
@@ -90,10 +93,12 @@ impl Platform {
             touch: TouchPad::default(),
             has_touch: cfg!(any(target_os = "android", target_os = "ios")),
             window: None,
+            picture: [1.0; 2],
             close_on_escape: false,
             is_closing: false,
             pressed_at: None,
             captures_mouse: false,
+            hides_mouse: false,
             can_point: false,
             pointed_at: None,
         };
@@ -128,6 +133,8 @@ impl Platform {
         let window: &'static Window = Box::leak(Box::new(builder.build().map_err(failure)?));
         self.sdl.mouse().set_relative_mouse_mode(window, options.capture_mouse);
         self.captures_mouse = options.capture_mouse;
+        self.sdl.mouse().show_cursor(!options.hide_mouse);
+        self.hides_mouse = options.hide_mouse;
         self.close_on_escape = options.close_on_escape;
         self.has_focus = window.has_input_focus();
         self.window = Some(window);
@@ -163,6 +170,12 @@ impl Platform {
         self.touch = touch;
     }
 
+    /// Says which share of the width and height of the window the picture covers, in its middle, so that
+    /// the pointer has a place in it. All of it until then.
+    pub fn place_picture(&mut self, share: [f32; 2]) {
+        self.picture = share;
+    }
+
     /// Starts the sound system. The default speakers will prepare `buffer_frames` of sound at a time, or 128,
     /// if the system allows it.
     ///
@@ -192,7 +205,7 @@ impl Platform {
     pub fn touch_marks(&self) -> Vec<TouchMark> {
         match self.window {
             Some(window) if self.has_touch => {
-                self.touch.marks(touch_screen(window), window.pixel_density(), &self.controls)
+                self.touch.marks(self.screen(window), window.pixel_density(), &self.controls)
             }
             _ => Vec::new(),
         }
@@ -240,6 +253,7 @@ impl Platform {
         self.pointed_at = None;
         sdl3::hint::set("SDL_MOUSE_FOCUS_CLICKTHROUGH", if can_point { "1" } else { "0" });
         self.sdl.mouse().set_relative_mouse_mode(window, self.captures_mouse && !can_point);
+        self.sdl.mouse().show_cursor(can_point || !self.hides_mouse);
     }
 
     /// Where the player pointed at since the last call, in shares of the width and height of the window.
@@ -316,7 +330,7 @@ impl Platform {
     }
 
     fn handle_finger(&mut self, event: &Event) {
-        let screen = self.window.map_or(Screen::WHOLE, touch_screen);
+        let screen = self.window.map_or(Screen::WHOLE, |window| self.screen(window));
         match *event {
             Event::FingerDown { touch_id, finger_id, x, y, .. } => {
                 self.has_touch = true;
@@ -336,7 +350,8 @@ impl Platform {
     fn handle_mouse_or_joystick(&mut self, event: &Event) {
         let [mouse_x, mouse_y, scroll] = Control::mouse_axes();
         match *event {
-            Event::MouseMotion { xrel, yrel, .. } => {
+            Event::MouseMotion { x, y, xrel, yrel, .. } => {
+                self.point_at([x, y]);
                 self.controls.push(mouse_x, xrel);
                 self.controls.push(mouse_y, yrel);
             }
@@ -347,6 +362,7 @@ impl Platform {
                 self.controls.push(scroll, if is_flipped { -notches } else { notches });
             }
             Event::MouseButtonDown { mouse_btn, x, y, .. } => {
+                self.point_at([x, y]);
                 if self.can_point && mouse_btn == MouseButton::Left {
                     self.pointed_at = self.window.map(|window| share_of(window.size(), [x, y]));
                 }
@@ -399,6 +415,28 @@ impl Platform {
         if let Some(control) = Control::mouse_button(number) {
             self.controls.press(KEYBOARD_AND_MOUSE, control, is_down);
         }
+        if number == MouseButton::Left as u8 {
+            self.controls.press(KEYBOARD_AND_MOUSE, Control::pointer_down(), is_down);
+        }
+    }
+
+    /// The mouse is at a place of the window, unless the game captured it.
+    fn point_at(&mut self, [x, y]: [f32; 2]) {
+        let Some(window) = self.window.filter(|_| !self.captures_mouse) else { return };
+        let at = share_of(window.size(), [x, y]);
+        self.controls.point_at(self.screen(window).in_picture(at));
+    }
+
+    /// The whole window when the system does not say which part is free.
+    fn screen(&self, window: &Window) -> Screen {
+        let (width, height) = window.size();
+        let safe = window.safe_area().unwrap_or_else(|_| Rect::new(0, 0, width, height));
+        Screen {
+            size: [width as f32, height as f32],
+            safe_from: [safe.x() as f32, safe.y() as f32],
+            safe_size: [safe.width() as f32, safe.height() as f32],
+            picture: self.picture,
+        }
     }
 }
 
@@ -416,17 +454,6 @@ fn is_press(event: &Event) -> bool {
 
 fn share_of((width, height): (u32, u32), [x, y]: [f32; 2]) -> [f32; 2] {
     [x / width.max(1) as f32, y / height.max(1) as f32]
-}
-
-/// The whole window when the system does not say which part is free.
-fn touch_screen(window: &'static Window) -> Screen {
-    let (width, height) = window.size();
-    let safe = window.safe_area().unwrap_or_else(|_| Rect::new(0, 0, width, height));
-    Screen {
-        size: [width as f32, height as f32],
-        safe_from: [safe.x() as f32, safe.y() as f32],
-        safe_size: [safe.width() as f32, safe.height() as f32],
-    }
 }
 
 /// SDL counts axes from -32768 to 32767; both ends must reach 1.
