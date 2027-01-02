@@ -21,6 +21,10 @@ use rapier3d::{parry, prelude as rapier};
 
 pub(crate) use engine::Engine;
 
+/// Measured with 4 cores: with fewer, one thread is faster.
+#[cfg(not(target_arch = "wasm32"))]
+const MANY: usize = 400;
+
 fn vector(from: Vec3) -> Vector {
     from.to_array().into()
 }

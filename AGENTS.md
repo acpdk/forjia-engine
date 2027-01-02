@@ -5,7 +5,8 @@
 - **English only**, written for an AI agent to read: explicit, literal, one meaning per sentence.
 - **Before a PR**: `sh scripts/ci.sh fast` passes; `sh scripts/ci.sh full` when you touch the
   simulation or a build profile; `python3 scripts/compare_speed.py` when you touch what is drawn or
-  what runs in every tick. Windows and macOS run after the merge: if `ci-platforms` fails on
+  what runs in every tick. `ci-work` fails if pictures are more work than on `main`: make them cheaper, or say why
+  they cost more in a commit, with a line `Costs-more: REASON`. Windows and macOS run after the merge: if `ci-platforms` fails on
   `main`, revert first.
 - **The simulation is deterministic**: rules keep all state in `World`, get randomness from
   `World::random_u32` and never read time or files. Clippy rejects the listed functions in
